@@ -181,7 +181,8 @@ function briefEditor(ui, project, trigger, afterSave) {
   save.type = "submit";
   const actions = node("div", "work-tools");
   actions.append(save, button("Отмена", "button button-secondary", () => dialog.requestClose()));
-  form.append(markdownEditor(ui, input, {label:"Коротко о проекте · одна фраза до 2400 символов", render:value => recordDocument(project, value, ui)}),
+  form.append(markdownEditor(ui, input, {label:"Коротко о проекте · одна фраза до 2400 символов", inlineOnly:true,
+    render:value => recordDocument(project, value, ui)}),
     actions, messages);
   const dialog = openEditorDialog({title:"Редактировать сводку проекта", context:project.title, trigger,
     content:form, initialFocus:input, isBusy:() => save.disabled});

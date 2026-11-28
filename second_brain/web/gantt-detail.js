@@ -322,7 +322,7 @@ export function rowInspector(ui, settings) {
     const text = node("textarea");
     text.name = "text"; text.value = entry?.text || "";
     text.required = field === "latest";
-    form.append(markdownEditor(ui, text, {label: field === "brief" ? "Коротко" : "Текст события",
+    form.append(markdownEditor(ui, text, {label: field === "brief" ? "Коротко" : "Текст события", minHeading:3,
       render: value => prose(value, field === "brief" ? "gantt-summary-text" : "gantt-event-text")}));
     const date = node("input");
     if (field === "latest") {

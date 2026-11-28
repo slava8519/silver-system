@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {formatMarkdown} from "../second_brain/web/markdown-format.js";
 import {recordDocument, recordSection} from "../second_brain/web/record-document.js";
 import {reportDocument, reportPlainText} from "../second_brain/web/report-document.js";
 
@@ -52,6 +53,73 @@ test("chat copy keeps the original indentation, task markers, link target and pl
     .replace("**Выезд**", "Выезд")
     .replace("[Расписание](https://example.org/train)", "Расписание (https://example.org/train)"));
   assert.equal(reportPlainText("Пример\n\n```\n**данные**\n```"), "Пример\n\n**данные**");
+});
+
+test("highlight, emphasis combinations and exact backtick spans survive the editor preview and plain-text copy", () => {
+  globalThis.document = {createElement: name => new Element(name)};
+  const body = [
+    "==**Важно**: <img src=x>==, ~~отложено~~, ***сегодня*** и **_завтра_**.",
+    "`==буквально==` и `` `a|b` ``.", "", "\\==без выделения\\==",
+    "", "| Код | Срок |", "| --- | --- |", "| `` `a|b` `` | ==сейчас== |",
+    "", "```md", "==исходник==", "```"
+  ].join("\n");
+  const doc = reportDocument(body);
+  const [paragraph, escaped] = doc.elements("p");
+  const [mark] = paragraph.elements("mark");
+  assert.equal(mark.elements("strong")[0].textContent, "Важно");
+  assert.equal(mark.textContent, "Важно: <img src=x>");
+  assert.equal(mark.elements("img").length, 0);
+  assert.equal(paragraph.elements("del")[0].textContent, "отложено");
+  assert.equal(paragraph.elements("em")[0].elements("strong")[0].textContent, "сегодня");
+  assert.equal(paragraph.elements("strong")[0].elements("em")[0].textContent, "завтра");
+  assert.deepEqual(paragraph.elements("code").map(el => el.textContent), ["==буквально==", "`a|b`"]);
+  assert.equal(escaped.textContent, "==без выделения==");
+  assert.equal(escaped.elements("mark").length, 0);
+  const cells = doc.elements("div")[0].elements("table")[0].elements("tbody")[0].elements("tr")[0].elements("td");
+  assert.equal(cells[0].elements("code")[0].textContent, "`a|b`");
+  assert.equal(cells[1].elements("mark")[0].textContent, "сейчас");
+  assert.equal(doc.elements("pre")[0].textContent.trim(), "==исходник==");
+  assert.match(reportPlainText(body), /^Важно: <img src=x>, отложено, сегодня и завтра\.\n==буквально== и `a\|b`\./);
+});
+
+test("formatting one word of an emphasized phrase respects the boundaries of code, links and nested marks", () => {
+  globalThis.document = {createElement: name => new Element(name)};
+  const source = "**Жирный и *курсив***. ***Оба** и курсив*. ==`a == b`==. **[Сайт](https://example.org/x**y)**";
+  const link = (label, href) => Object.assign(new Element("a"), {textContent:label, href});
+  const [paragraph] = reportDocument(source, link).elements("p");
+  const [bold, linked] = paragraph.elements("strong");
+  assert.equal(bold.textContent, "Жирный и курсив");
+  assert.equal(bold.elements("em")[0].textContent, "курсив");
+  assert.equal(paragraph.elements("em")[0].elements("strong")[0].textContent, "Оба");
+  assert.equal(paragraph.elements("mark")[0].elements("code")[0].textContent, "a == b");
+  assert.equal(linked.elements("a")[0].href, "https://example.org/x**y");
+  assert.equal(reportPlainText("file_name_part и *без конца"), "file_name_part и *без конца");
+});
+
+test("a long inline code delimiter at the beginning of a line stays inline after formatting", () => {
+  globalThis.document = {createElement: name => new Element(name)};
+  const literal = "`a``";
+  const edit = formatMarkdown("code", literal, 0, literal.length);
+  const body = [edit.replacement + " <!-- скрыто -->", "Дальше", "", "```js", "**в блоке**", "```"].join("\n");
+  const doc = reportDocument(body);
+  assert.equal(doc.elements("p")[0].elements("code")[0].textContent, literal);
+  assert.match(doc.elements("p")[0].textContent, /Дальше$/);
+  assert.deepEqual(doc.elements("pre").map(el => el.textContent), ["**в блоке**\n"]);
+  assert.equal(reportPlainText(body), literal + " \nДальше\n\n**в блоке**");
+});
+
+test("heading levels stay distinct inside a card and consecutive quoted lines stay together", () => {
+  globalThis.document = {createElement: name => new Element(name)};
+  const source = "# Раздел\n  ## Подраздел\n### Детали\n > Первая строка\n> **вторая**\n>\n> Новый абзац\nДальше";
+  const doc = reportDocument(source);
+  assert.deepEqual(doc.elements("h2").map(el => [el.className, el.textContent]),
+    [["markdown-heading-1", "Раздел"], ["markdown-heading-2", "Подраздел"]]);
+  assert.equal(doc.elements("h3")[0].textContent, "Детали");
+  const [quote] = doc.elements("blockquote");
+  assert.equal(doc.elements("blockquote").length, 1);
+  assert.deepEqual(quote.elements("p").map(el => el.textContent), ["Первая строка\nвторая", "Новый абзац"]);
+  assert.equal(quote.elements("p")[0].elements("strong")[0].textContent, "вторая");
+  assert.equal(doc.elements("p")[0].textContent, "Дальше");
 });
 
 test("copying a report omits editor comments and preserves literal Markdown examples", () => {

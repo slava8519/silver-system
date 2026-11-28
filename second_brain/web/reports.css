@@ -66,6 +66,10 @@
 .report-prose { font: 400 16px/1.65 var(--sans); max-width: 74ch; overflow-wrap: anywhere; }
 .report-prose :is(h2,h3,h4,h5,h6) { font: 550 21px/1.25 var(--serif); margin: 20px 0 6px; color: #243827; letter-spacing: -.02em; }
 .report-prose h2 { font-size: 25px; }
+.report-prose .markdown-heading-1 { font-size: 1.9em; }
+.report-prose .markdown-heading-4 { font-size: 1.15em; }
+.report-prose .markdown-heading-5, .report-prose .markdown-heading-6 { font-size: 1em; }
+.report-prose mark { color: #332d18; background: #f8e7a4; border-radius: .15em; }
 .report-prose p { margin: 11px 0; }
 .report-prose :is(ul,ol) { padding-left: 1.35em; margin: 6px 0 14px; }
 .report-prose li + li { margin-top: 5px; }
@@ -79,7 +83,7 @@
 .record-prose p, .record-prose li, .record-prose blockquote { white-space: normal; }
 .record-prose > :first-child { margin-block-start: 0; }
 .record-prose > :last-child { margin-block-end: 0; }
-.record-prose code { font-size: .91em; background: #f0f2ea; padding: .08em .26em; border-radius: 3px; }
+.report-prose code { font-size: .91em; background: #f0f2ea; padding: .08em .26em; border-radius: 3px; }
 .markdown-table { max-width: 100%; overflow-x: auto; margin-block: .75em; }
 .markdown-table table { border-collapse: collapse; font-size: .94em; }
 .markdown-table th, .markdown-table td { text-align: start; padding: .35em .75em; border: 1px solid var(--work-stroke); }

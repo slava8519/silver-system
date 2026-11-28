@@ -26,6 +26,7 @@ class MarkdownEditorBrowserTests(unittest.TestCase):
                      for name in ("ИТ-проекты", "Личное", "Парфюмерия")]
             note = storage.create(root, "note", "Замена диска", "Стенд доступен.", direction=areas[0])
             record = storage.read_record(note)
+            project = storage.create(root, "project", "Обновление стенда", direction=areas[0])
             quote = "Встреча у вокзала согласована."
             source = storage.create(root, "note", "Маршрут", quote, direction=areas[1])
             source_line = source.read_text(encoding="utf-8").splitlines().index(quote) + 1
@@ -41,7 +42,8 @@ class MarkdownEditorBrowserTests(unittest.TestCase):
             plan = planning.create_plan("Зимние пробы")
             task = planning.create_task("Сравнить пробы", direction=areas[2], due="2026-11-30")
             planning.add_task(plan["id"], task["id"])
-            data = {"card": record["id"], "issue": issue["id"], "template": template["id"],
+            data = {"card": record["id"], "project": storage.read_record(project)["id"],
+                    "issue": issue["id"], "template": template["id"],
                     "plan": plan["id"], "task": task["id"],
                     "issuePath": str(root / issue["path"])}
             profile = Path(directory) / "chrome"
@@ -72,7 +74,9 @@ class MarkdownEditorBrowserTests(unittest.TestCase):
                 thread.join()
                 httpd.server_close()
 
-            self.assertIn("**Диски заменены.**", storage.read_record(note)["body"])
+            body = storage.read_record(note)["body"]
+            for markup in ("**Диски заменены.**", "==Проверка==", "- [ ] Первый диск\n- [ ] Второй диск"):
+                self.assertIn(markup, body)
             saved = reports.get_issue(root, issue["id"])
             self.assertIn("Внешняя правка.", saved["body"])
             self.assertNotIn("Устаревший черновик.", saved["body"])
@@ -83,6 +87,6 @@ class MarkdownEditorBrowserTests(unittest.TestCase):
             self.assertEqual((current["version"], current["audience"], current["body"]),
                              (3, "Участники поездки", "## Проверка маршрута\n\n**Место уточнено.**"))
             detail = Gantt(root).detail(task["id"])
-            self.assertEqual(detail["brief"]["text"], "Кедр выбран для второй пробы.")
+            self.assertEqual(detail["brief"]["text"], "### Итог\n\nКедр выбран для второй пробы.")
             self.assertTrue(detail["brief"]["manual"])
             self.assertEqual((detail["forecast"], detail["due"]), ("2026-11-29", "2026-11-30"))

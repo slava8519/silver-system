@@ -1,31 +1,75 @@
 // Vault Markdown is rendered with text nodes and a fixed set of elements.
+// A code span ends at a backtick run exactly as long as its opening run.
+const codeSpan = /(?<!`)(?<ticks>`+)(?!`)(?<code>.+?)(?<!`)\k<ticks>(?!`)/;
+const inlineTokens = new RegExp([
+  /\\(?<escaped>[\\\[\]*_`|~=#+>.-])/, codeSpan,
+  /\[\[(?<wiki>[^\]\n]+?)\]\]/,
+  /\[(?<label>(?:\\.|[^\]\\])+)\]\((?<target><[^>]+>|(?:[^()\s]|\([^()\s]*\))+)\)/,
+  /(?<marks>\*+|_+|~~|==)/
+].map(pattern => pattern.source).join("|"), "gu");
+const tableTokens = new RegExp([/\\./, /\[\[[^\]]*\]\]/, codeSpan, /[^|`\\[]+/, /./]
+  .map(pattern => pattern.source).join("|"), "gu");
+
+const inlineTags = {"*":"em", "_":"em", "**":"strong", "__":"strong", "~~":"del", "==":"mark"};
+
+// Keep open markers as literal text until a closing run can wrap their contents.
+// Links and code have already become single nodes, so their punctuation is literal.
+function formatRun(parts, open, marks, before, after) {
+  const char = marks[0], punctuation = /[\p{P}\p{S}]/u;
+  const left = /\S/.test(after) && (!punctuation.test(after) || /\s/.test(before) || punctuation.test(before));
+  const right = /\S/.test(before) && (!punctuation.test(before) || /\s/.test(after) || punctuation.test(after));
+  let remaining = marks.length;
+  if (right && (char !== "_" || !left || punctuation.test(after))) {
+    while (remaining && open[char].length) {
+      const start = open[char].at(-1);
+      if (start.index === parts.length - 1) break;
+      const width = Math.min(2, start.count, remaining);
+      const element = document.createElement(inlineTags[char.repeat(width)]);
+      for (const child of parts.splice(start.index + 1)) element.append(child);
+      // An unmatched marker inside a completed span stays literal inside it.
+      for (const stack of Object.values(open)) {
+        while (stack.length && stack.at(-1).index > start.index) stack.pop();
+      }
+      start.count -= width;
+      remaining -= width;
+      if (start.count) parts[start.index] = char.repeat(start.count);
+      else { parts.pop(); open[char].pop(); }
+      parts.push(element);
+    }
+  }
+  if (!remaining) return;
+  if (left && (char !== "_" || !right || punctuation.test(before))) open[char].push({index:parts.length, count:remaining});
+  parts.push(char.repeat(remaining));
+}
+
 function appendInline(parent, value, linkFor, wikiLink) {
-  const pattern = /\\([\\\[\]*_`|])|`+([^`]+?)`+|\[\[([^\]\n]+?)\]\]|\[((?:\\.|[^\]\\])+)\]\((<[^>]+>|(?:[^()\s]|\([^()\s]*\))+)\)|\*\*(.+?)\*\*|__(.+?)__|\*([^*\s][^*]*?)\*|(?<![\p{L}\d_])_([^_\s][^_]*?)_(?![\p{L}\d_])|~~(.+?)~~/gu;
+  const parts = [], open = {"*":[], "_":[], "~":[], "=":[]};
   let end = 0;
-  for (const match of value.matchAll(pattern)) {
-    parent.append(decodeEntities(value.slice(end, match.index)));
-    const [, escaped, code, wiki, label, target, bold, boldAlt, italic, italicAlt, strike] = match;
-    if (escaped) parent.append(escaped);
-    else if (wiki) {
+  for (const match of value.matchAll(inlineTokens)) {
+    if (match.index > end) parts.push(decodeEntities(value.slice(end, match.index)));
+    end = match.index + match[0].length;
+    const {escaped, code, wiki, label, target, marks} = match.groups;
+    if (marks) formatRun(parts, open, marks, value[match.index - 1] || " ", value[end] || " ");
+    else if (escaped) parts.push(escaped);
+    else if (code) {
+      const element = document.createElement("code");
+      element.textContent = code.startsWith(" ") && code.endsWith(" ") && code.trim() ? code.slice(1, -1) : code;
+      parts.push(element);
+    } else if (wiki) {
       const [dest, ...alias] = wiki.replace(/\\\|/g, "|").split("|");
       const [path, ...heading] = dest.split("#");
       const filename = path.split("/").pop().replace(/\.md$/i, "");
       const name = alias.join("|").trim() || [filename, heading.join("#")].filter(Boolean).join(" › ") || dest;
-      parent.append(wikiLink ? wikiLink(name, dest.trim()) : match[0]);
+      parts.push(wikiLink ? wikiLink(name, dest.trim()) : match[0]);
     } else if (label) {
       const name = decodeEntities(label.replace(/\\([\\\[\]*_`])/g, "$1"));
-      parent.append(linkFor?.(name, target.replace(/^<|>$/g, "")) || name);
-    } else {
-      const element = document.createElement(code ? "code" : strike ? "del" : italic || italicAlt ? "em" : "strong");
-      if (code) element.textContent = code;
-      else appendInline(element, bold || boldAlt || italic || italicAlt || strike, linkFor, wikiLink);
-      parent.append(element);
+      parts.push(linkFor?.(name, target.replace(/^<|>$/g, "")) || name);
     }
-    end = match.index + match[0].length;
   }
   const tail = value.slice(end);
   const block = wikiLink && /(?:^|\s)\^([A-Za-z0-9-]+)\s*$/.exec(tail);
   if (block) parent.id = "md-block-" + block[1];
+  for (const part of parts) parent.append(part);
   parent.append(decodeEntities(block ? tail.slice(0, block.index) : tail));
 }
 
@@ -35,7 +79,7 @@ function decodeEntities(value) {
 
 function tableCells(line) {
   const cells = [""];
-  for (const [token] of line.trim().replace(/^\||(?<!\\)\|$/g, "").matchAll(/\\.|\[\[[^\]]*\]\]|`[^`]*`|[^|`\\[]+|./g)) {
+  for (const [token] of line.trim().replace(/^\||(?<!\\)\|$/g, "").matchAll(tableTokens)) {
     if (token === "|") cells.push("");
     else cells[cells.length - 1] += token;
   }
@@ -78,7 +122,9 @@ function markdownLines(markdown) {
       if (closing) fence = "";
       continue;
     }
-    if (delimiter && !comment) {
+    // A backtick in a backtick fence's info string makes it an ordinary line.
+    // This also lets a long inline code span begin at the very start of a line.
+    if (delimiter && !comment && (delimiter[1][0] !== "`" || !delimiter[2].includes("`"))) {
       fence = delimiter[1];
       lines.push({kind:"open", text:line});
       continue;
@@ -186,10 +232,31 @@ export function reportDocument(markdown, linkFor, {wikiLink, omitTitle} = {}) {
     paragraph = paragraph?.tagName === "P" ? paragraph : null;
     if (!line.trim()) { paragraph = null; continue; }
     lists.length = 0;
-    const heading = /^(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/.exec(line);
-    if (heading || /^>\s?/.test(line) || /^(---+|\*\*\*)\s*$/.test(line)) {
-      const element = document.createElement(heading ? "h" + Math.max(2, heading[1].length) : line.startsWith(">") ? "blockquote" : "hr");
-      if (element.tagName !== "HR") inline(element, heading ? heading[2] : line.replace(/^>\s?/, ""));
+    const heading = /^ {0,3}(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/.exec(line);
+    if (/^ {0,3}>/.test(line)) {
+      const quote = document.createElement("blockquote");
+      let quotedParagraph = null;
+      for (;; index++) {
+        const content = lines[index].text.replace(/^ {0,3}>[ \t]?/, "");
+        if (!content.trim()) quotedParagraph = null;
+        else {
+          if (!quotedParagraph) {
+            quotedParagraph = document.createElement("p");
+            quote.append(quotedParagraph);
+          } else if (/(?: {2,}|\\)$/.test(lines[index - 1].text)) quotedParagraph.append(document.createElement("br"));
+          else quotedParagraph.append("\n");
+          inline(quotedParagraph, content.replace(/\\$/, ""));
+        }
+        if (lines[index + 1]?.kind !== "text" || !/^ {0,3}>/.test(lines[index + 1].text)) break;
+      }
+      doc.append(quote);
+      paragraph = null;
+    } else if (heading || /^(---+|\*\*\*)\s*$/.test(line)) {
+      const element = document.createElement(heading ? "h" + Math.max(2, heading[1].length) : "hr");
+      if (heading) {
+        element.className = "markdown-heading-" + heading[1].length;
+        inline(element, heading[2]);
+      }
       const sameTitle = heading?.[1] === "#" && !doc.children.length && element.textContent.trim() === omitTitle;
       if (!sameTitle) doc.append(element);
       paragraph = null;
@@ -210,7 +277,7 @@ export function reportPlainText(markdown) {
     if (kind === "open" || kind === "close") continue;
     if (kind === "code") { lines.push(line); continue; }
     const span = document.createElement("span");
-    appendInline(span, line.replace(/^#{1,6}\s+/, ""), (label, target) =>
+    appendInline(span, line.replace(/^ {0,3}#{1,6}\s+/, ""), (label, target) =>
       /^https?:\/\//i.test(target) && label !== target ? label + " (" + target + ")" : label);
     lines.push(span.textContent);
   }

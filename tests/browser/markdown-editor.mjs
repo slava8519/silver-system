@@ -4,7 +4,7 @@ import {setTimeout as delay} from "node:timers/promises";
 import {connectPage} from "./chromium.mjs";
 
 const [portFile, base, fixture] = process.argv.slice(2);
-const {card, issue, template, plan, task, issuePath} = JSON.parse(fixture);
+const {card, project, issue, template, plan, task, issuePath} = JSON.parse(fixture);
 const {command, diagnostics, close} = await connectPage(portFile);
 const dialog = 'document.querySelector("dialog.editor-dialog[open]")';
 const textarea = `${dialog}?.querySelector('textarea[name="body"], textarea[name="text"], .markdown-editor textarea')`;
@@ -30,6 +30,10 @@ async function until(expression) {
 async function click(label, scope = "document") {
   const button = `[...(${scope}?.querySelectorAll('button,a,summary') || [])]
     .find(el => el.textContent.trim() === ${quote(label)} && el.checkVisibility() && !el.disabled)`;
+  await clickElement(button);
+}
+
+async function clickElement(button) {
   const {x, y} = await until(`(() => {
     const el = ${button}; if (!el) return;
     el.scrollIntoView({block:"center", inline:"nearest"});
@@ -42,10 +46,40 @@ async function click(label, scope = "document") {
 }
 
 async function key(name, code, modifiers = 0) {
-  const keyCode = {Escape:27, Tab:9, KeyS:83}[code];
-  for (const type of ["rawKeyDown", "keyUp"]) {
-    await command("Input.dispatchKeyEvent", {type, key:name, code, modifiers, windowsVirtualKeyCode:keyCode});
+  const keyCode = {Escape:27, Enter:13, Tab:9, KeyI:73, KeyK:75, KeyS:83}[code];
+  for (const type of [code === "Enter" ? "keyDown" : "rawKeyDown", "keyUp"]) {
+    await command("Input.dispatchKeyEvent", {type, key:name, code, modifiers, windowsVirtualKeyCode:keyCode,
+      ...(type === "keyDown" ? {text:"\r"} : {})});
   }
+}
+
+const palette = `${dialog}?.querySelector(".markdown-palette")`;
+const disclosure = `${dialog}?.querySelector(".markdown-editor button[aria-expanded]")`;
+
+async function openFormats() {
+  await clickElement(disclosure);
+  await until(`${palette}?.checkVisibility() && ${disclosure}.getAttribute("aria-expanded") === "true"`);
+}
+
+async function selectText(text) {
+  const start = await evaluate(`${textarea}.value.indexOf(${quote(text)})`);
+  assert.notEqual(start, -1);
+  await evaluate(`${textarea}.focus(); ${textarea}.setSelectionRange(${start}, ${start + text.length})`);
+}
+
+function selectedText() {
+  return evaluate(`${textarea}.value.slice(${textarea}.selectionStart, ${textarea}.selectionEnd)`);
+}
+
+async function useFormat(format, scope = palette) {
+  const selector = quote(`[data-format="${format}"]`);
+  await clickElement(`[...(${scope}?.querySelectorAll(${selector}) || [])].find(el => el.checkVisibility())`);
+  await until(`document.activeElement === ${textarea}`);
+}
+
+function availableFormats() {
+  return evaluate(`[...${palette}.querySelectorAll("[data-format]")]
+    .filter(el => el.checkVisibility() && !el.disabled).map(el => el.dataset.format)`);
 }
 
 async function writeText(value) {
@@ -87,10 +121,35 @@ try {
   assert.equal(await evaluate("document.activeElement.textContent.trim()"), "Редактировать");
 
   await click("Редактировать");
-  const cardText = "## Стенд\n\n**Диски заменены.**\n\n| Узел | Статус |\n| --- | --- |\n| Система | Готова |";
-  await writeText(cardText);
+  const plain = "## Стенд\n\nДиски заменены.\n\nПроверка\n\nПервый диск\nВторой диск\n\n" +
+    "| Узел | Статус |\n| --- | --- |\n| Система | Готова |";
+  await writeText(plain);
+  await selectText("Диски заменены.");
+  await key("i", "KeyI", 2);
+  assert.ok((await evaluate(`${textarea}.value`)).includes("*Диски заменены.*"));
+  assert.ok(await evaluate('document.execCommand("undo")'));
+  assert.equal(await evaluate(`${textarea}.value`), plain);
+  await selectText("Диски заменены.");
+  await useFormat("bold", `${dialog}.querySelector(".markdown-format")`);
+  assert.equal(await selectedText(), "Диски заменены.");
+
+  await selectText("Проверка");
+  await key("k", "KeyK", 4);
+  assert.equal(await selectedText(), "https://");
+  assert.ok(await evaluate('document.execCommand("undo")'));
+  await selectText("Проверка");
+  await openFormats();
+  await useFormat("highlight");
+  assert.equal(await selectedText(), "Проверка");
+  await selectText("Первый диск\nВторой диск");
+  await openFormats();
+  await useFormat("task");
+  const cardText = await evaluate(`${textarea}.value`);
+  assert.ok(cardText.includes("- [ ] Первый диск\n- [ ] Второй диск"));
   await click("Предпросмотр", dialog);
   await until(`${dialog}?.querySelector("table")?.innerText.includes("Готова")`);
+  assert.equal(await evaluate(`${dialog}.querySelector(".markdown-preview mark").textContent`), "Проверка");
+  assert.equal(await evaluate(`${dialog}.querySelectorAll('.markdown-preview input[type="checkbox"]').length`), 2);
   await click("Markdown", dialog);
   assert.equal(await evaluate(`${textarea}.value`), cardText);
   await key("Escape", "Escape");
@@ -101,9 +160,34 @@ try {
   assert.equal(await evaluate(`${textarea}.value`), cardText);
   await key("s", "KeyS", 2);
   await until(`!${dialog} && document.querySelector(".record-prose strong")?.textContent === "Диски заменены."`);
+  assert.equal(await evaluate('document.querySelector(".record-prose mark").textContent'), "Проверка");
+  assert.equal(await evaluate(`document.querySelectorAll('.record-prose input[type="checkbox"]').length`), 2);
 
   await evaluate("history.back()");
   await until('location.hash === "#records"');
+
+  await visit("#record/" + project);
+  await click("Изменить", 'document.querySelector(".project-brief")');
+  await openFormats();
+  const briefFormats = await availableFormats();
+  assert.ok(briefFormats.includes("link") && briefFormats.includes("wiki"));
+  assert.ok(["h1", "h2", "h3", "bullet", "ordered", "task", "quote", "fence", "divider", "table"]
+    .every(id => !briefFormats.includes(id)));
+  await key("Escape", "Escape");
+  await until(`${dialog}?.open && !${palette}.checkVisibility() && ${disclosure}.getAttribute("aria-expanded") === "false"`);
+  assert.ok(await evaluate(`document.activeElement === ${disclosure}`));
+  await key("Enter", "Enter");
+  await until(`${palette}.checkVisibility()`);
+  await key("Tab", "Tab");
+  assert.equal(await evaluate("document.activeElement.dataset.format"), "bold");
+  await key("Escape", "Escape");
+  assert.ok(await evaluate(`document.activeElement === ${disclosure}`));
+  await writeText("См. Замена диска");
+  await selectText("Замена диска");
+  await openFormats();
+  await useFormat("wiki");
+  await click("Сохранить", dialog);
+  await until(`!${dialog} && document.querySelector(".project-brief .record-prose a")?.textContent === "Замена диска"`);
 
   await viewport(390, 844);
   await visit("#reports/issue?id=" + issue);
@@ -111,6 +195,18 @@ try {
   await checkDialog();
   const issueText = "## Маршрут\n\nВокзал подтверждён.";
   await writeText(issueText);
+  await selectText("Вокзал");
+  await openFormats();
+  const fitsMobile = await evaluate(`(() => {
+    const scroll = ${dialog}.querySelector(".editor-dialog-scroll");
+    const panel = ${palette}.getBoundingClientRect();
+    return scroll.scrollWidth <= scroll.clientWidth + 1 && panel.left >= 0 && panel.right <= innerWidth + 1;
+  })()`);
+  assert.ok(fitsMobile, "Formatting controls must fit the mobile editor");
+  await useFormat("strike");
+  assert.equal(await selectedText(), "Вокзал");
+  assert.ok(await evaluate('document.execCommand("undo")'));
+  assert.equal(await evaluate(`${textarea}.value`), issueText);
   await click("Предпросмотр", dialog);
   await until(`${dialog}.innerText.includes("Вокзал подтверждён.")`);
   await click("Сохранить", dialog);
@@ -152,9 +248,17 @@ try {
   await click("Коротко", 'document.querySelector(".gantt-inspector-switch")');
   await click("Изменить", 'document.querySelector(".gantt-brief")');
   await checkDialog();
-  await writeText("Кедр выбран для второй пробы.");
+  await openFormats();
+  const ganttFormats = await availableFormats();
+  assert.ok(ganttFormats.includes("h3") && !ganttFormats.includes("h1") && !ganttFormats.includes("h2"));
+  await key("Escape", "Escape");
+  await until(`${dialog}?.open && !${palette}.checkVisibility()`);
+  await writeText("Итог\n\nКедр выбран для второй пробы.");
+  await selectText("Итог");
+  await openFormats();
+  await useFormat("h3");
   await click("Сохранить", dialog);
-  await until(`!${dialog} && document.querySelector(".gantt-summary-text")?.textContent.includes("Кедр выбран")`);
+  await until(`!${dialog} && document.querySelector(".gantt-summary-text h3")?.textContent === "Итог"`);
   assert.ok(await evaluate(`location.hash.includes(${quote(task)})`));
 
   await click("История", 'document.querySelector(".gantt-inspector-switch")');
