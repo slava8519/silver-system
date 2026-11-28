@@ -1,0 +1,20 @@
+{
+  "name": "second-brain-local",
+  "interface": {
+    "displayName": "Второй мозг"
+  },
+  "plugins": [
+    {
+      "name": "second-brain",
+      "source": {
+        "source": "local",
+        "path": "./plugins/second-brain"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

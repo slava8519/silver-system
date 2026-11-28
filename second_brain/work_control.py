@@ -28,6 +28,7 @@ def enable(httpd):
     key = secrets.token_bytes(32)
     run = Path.home() / ".second-brain" / "run"
     path = run / (instance + ".key")
+    endpoint = run / f"{httpd.vault_binding}.{instance}.{httpd.server_port}.endpoint"
     try:
         run.parent.mkdir(mode=0o700, exist_ok=True)
         run.mkdir(mode=0o700, exist_ok=True)
@@ -43,6 +44,15 @@ def enable(httpd):
         message = f"stop:{instance}:{httpd.server_port}:{httpd.vault_binding}".encode("ascii")
         httpd.work_control = instance
         httpd.stop_proof = hmac.digest(key, message, "sha256").hex()
-        yield
+        # Keep the port discoverable for clients opening a vault already served by the CLI or Obsidian.
+        try:
+            endpoint.touch(mode=0o600, exist_ok=False)
+        except OSError:
+            yield
+        else:
+            try:
+                yield
+            finally:
+                endpoint.unlink(missing_ok=True)
     finally:
         path.unlink(missing_ok=True)

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "second-brain",
+  "version": "0.2.0",
+  "description": "Создание и подключение Markdown-хранилища «Второй мозг» для Codex и Obsidian, запуск его локальной админки.",
+  "repository": "https://github.com/slava8519/silver-system",
+  "extensions": {
+    "com.openai": {
+      "onboardingSkill": "./skills/brain-setup/SKILL.md",
+      "interface": {
+        "displayName": "Второй мозг",
+        "shortDescription": "Подключите хранилище и откройте его админку",
+        "longDescription": "Подключите существующее хранилище или создайте папку для записей. Откройте локальную админку, чтобы разобрать входящие, отредактировать карточку или посмотреть Гант.",
+        "category": "Productivity",
+        "capabilities": ["Read", "Write"],
+        "defaultPrompt": [
+          "Открыть админку",
+          "Подключи моё существующее хранилище",
+          "Создай новое хранилище Второго мозга"
+        ]
+      }
+    }
+  }
+}

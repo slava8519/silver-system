@@ -2,6 +2,7 @@ private/
 local/
 .obsidian/
 /NEXT-SESSION.md
+/dist/codex-marketplace/
 .DS_Store
 __pycache__/
 *.pyc

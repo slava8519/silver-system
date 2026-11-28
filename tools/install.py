@@ -1,7 +1,7 @@
 """Install the verified contents of an extracted Second Brain package (Python 3.9+)."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import hashlib
 import json
 import os
@@ -413,7 +413,7 @@ def install_lock(root):
         os.close(fd)
 
 
-def install(package, destination, demo=False, backup_dir=None):
+def install(package, destination, demo=False, backup_dir=None, should_install=None):
     root = root_path(destination)
     package = root_path(package)
     payload_root = package / "payload"
@@ -425,17 +425,20 @@ def install(package, destination, demo=False, backup_dir=None):
     if backup and (backup.is_relative_to(root) or root.is_relative_to(backup) or
                    backup.is_relative_to(package) or package.is_relative_to(backup)):
         raise InstallError("Резервной копии нужен отдельный каталог вне хранилища и комплекта.")
-    with sqlite3.connect(":memory:") as db:
+    with closing(sqlite3.connect(":memory:")) as db:
         db.execute("CREATE VIRTUAL TABLE probe USING fts5(body)")
     data, files = read_payload(package)
     root.parent.mkdir(parents=True, exist_ok=True)
     with install_lock(root), tempfile.TemporaryDirectory(dir=root.parent, prefix=".second-brain-stage-") as temporary:
+        empty = not root.exists() or not any(root.iterdir())
+        # A caller connecting a vault can reuse an installation another process just finished.
+        if should_install is not None and not should_install(root, empty):
+            return {"vault": str(root), "filesChanged": 0, "demoCreated": False, "backup": None}
         stage = Path(temporary)
         previous_raw = content(inside(root, BASE))
         previous = manifest(previous_raw) if previous_raw is not None else None
         legacy, legacy_directories = migration_files(root)
         portable_paths(files.keys() | (previous or {}).get("files", {}).keys() | legacy.keys())
-        empty = not root.exists() or not any(root.iterdir())
         seed_demo = demo and empty
         if demo and not seed_demo and not inside(root, ".second-brain-demo/seed.json").is_file():
             raise InstallError("Для демо выберите новый или пустой каталог. Рабочие записи уже существуют.")
