@@ -34,12 +34,12 @@ export function planProjects(ui, planId, {open, currentPlan, refreshChart}) {
     const dialog = openEditorDialog({title:trigger.textContent, context:currentPlan().title, trigger, content:form,
       isBusy:() => saving});
     const errorBox = node("div");
-    form.append(node("p", "gantt-context", "Загрузка…"));
+    const cancel = button("Отменить", "button button-secondary", () => dialog.requestClose());
+    form.append(node("p", "gantt-context", "Загрузка…"), cancel);
     try {
       const config = await build();
       if (!form.isConnected) return;
       form.replaceChildren();
-      const cancel = button("Отмена", "button button-secondary", () => dialog.requestClose());
       const controls = node("div", "work-tools");
       const save = node("button", "button button-secondary", config.submit);
       save.type = "submit";
@@ -96,7 +96,7 @@ export function planProjects(ui, planId, {open, currentPlan, refreshChart}) {
         }
       });
     } catch (error) {
-      if (form.isConnected) form.replaceChildren(notice(error.message), button("Закрыть", "text-link plan-project-action", () => dialog.requestClose()));
+      if (form.isConnected) form.replaceChildren(notice(error.message), cancel);
     }
   }
 

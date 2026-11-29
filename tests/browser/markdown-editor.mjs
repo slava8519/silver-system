@@ -125,6 +125,21 @@ async function checkDialog() {
   })()`);
   assert.ok(geometry.every(edge => Math.abs(edge) <= 2), `Expected full workspace, gaps: ${geometry}`);
   assert.ok(await evaluate(`${dialog}.contains(document.activeElement)`));
+  const actions = await evaluate(`(() => {
+    const editor = ${dialog};
+    const buttons = [...editor.querySelectorAll("button")].filter(el => el.checkVisibility());
+    const exits = buttons.filter(el => ["Закрыть", "Отмена", "Отменить"].includes(el.textContent.trim()));
+    const save = buttons.find(el => el.type === "submit");
+    const cancel = exits.find(el => el.textContent.trim() === "Отменить");
+    if (!save || !cancel) return {labels:exits.map(el => el.textContent)};
+    const left = save.getBoundingClientRect(), right = cancel.getBoundingClientRect();
+    return {labels:exits.map(el => el.textContent), adjacent:save.nextElementSibling === cancel,
+      sameRow:Math.abs((left.top + left.bottom) - (right.top + right.bottom)) < 4,
+      gap:right.left - left.right, fits:left.left >= 0 && right.right <= innerWidth + 1};
+  })()`);
+  assert.deepEqual(actions.labels, ["Отменить"], "Expected one exit action in the editor");
+  assert.ok(actions.adjacent && actions.sameRow && actions.fits && actions.gap >= 0 && actions.gap <= 32,
+    `Cancel should be directly beside the submit button: ${JSON.stringify(actions)}`);
 }
 
 async function visit(hash) {
@@ -192,6 +207,7 @@ try {
 
   await visit("#record/" + project);
   await click("Изменить", 'document.querySelector(".project-brief")');
+  await checkDialog();
   await openFormats();
   const briefFormats = await availableFormats();
   assert.ok(briefFormats.includes("link") && briefFormats.includes("wiki"));
@@ -217,8 +233,22 @@ try {
   await visit("#reports/issue?id=" + issue);
   await click("Редактировать текст");
   await checkDialog();
+  await viewport(1366, 650);
+  await checkDialog();
+  const originalIssue = await readFile(issuePath, "utf8");
+  await click("Отменить", dialog);
+  await until(`!${dialog}`);
+  assert.equal(await evaluate("document.activeElement.textContent.trim()"), "Редактировать текст");
+  assert.equal(await readFile(issuePath, "utf8"), originalIssue);
+  await viewport(390, 844);
+  await click("Редактировать текст");
   const issueText = "## Маршрут\n\nВокзал подтверждён.";
   await writeText(issueText);
+  await click("Отменить", dialog);
+  await until(`${dialog}?.querySelector("dialog.editor-discard:modal")`);
+  await click("Вернуться к правке", dialog);
+  assert.equal(await evaluate(`${textarea}.value`), issueText);
+  assert.equal(await readFile(issuePath, "utf8"), originalIssue);
   await selectText("Вокзал");
   await openFormats();
   const fitsMobile = await evaluate(`(() => {
@@ -245,12 +275,13 @@ try {
   await key("s", "KeyS", 4);
   await until(`/изменил|изменён|верси[яию]/i.test(${dialog}?.innerText || "")`);
   assert.equal(await evaluate(`${textarea}.value`), "Устаревший черновик.");
-  await click("Закрыть", dialog);
+  await click("Отменить", dialog);
   await click("Закрыть без сохранения", dialog);
   await until(`!${dialog}`);
 
   await visit("#reports/template?id=" + template);
   await click("Редактировать шаблон");
+  await checkDialog();
   await writeText("## Проверка маршрута\n\n**Место уточнено.**");
   await click("Предпросмотр", dialog);
   await until(`${dialog}?.querySelector(".markdown-preview strong")?.textContent === "Место уточнено."`);
@@ -287,6 +318,7 @@ try {
 
   await click("История", 'document.querySelector(".gantt-inspector-switch")');
   await click("Добавить", 'document.querySelector(".gantt-history")');
+  await checkDialog();
   await writeText("Сравнение согласовано.");
   await openFormats();
   for (const [word, format, expected] of [

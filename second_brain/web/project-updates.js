@@ -180,7 +180,7 @@ function briefEditor(ui, project, trigger, afterSave) {
   const save = node("button", "button button-primary", "Сохранить");
   save.type = "submit";
   const actions = node("div", "work-tools");
-  actions.append(save, button("Отмена", "button button-secondary", () => dialog.requestClose()));
+  actions.append(save, button("Отменить", "button button-secondary", () => dialog.requestClose()));
   form.append(markdownEditor(ui, input, {label:"Коротко о проекте · одна фраза до 2400 символов", inlineOnly:true,
     render:value => recordDocument(project, value, ui)}),
     actions, messages);

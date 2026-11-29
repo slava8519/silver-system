@@ -35,7 +35,7 @@ export function cyclePreview(ui, plan, root, trigger, showClosed) {
   const feedback = node("div");
   feedback.setAttribute("role", "status");
   const confirm = button("Закрыть цикл и сохранить итог", "button button-primary", save);
-  const dismiss = button("Отмена", "button button-secondary", () => dialog.requestClose());
+  const dismiss = button("Отменить", "button button-secondary", () => dialog.requestClose());
   actions.append(confirm, dismiss);
   panel.append(content, actions, feedback);
   const dialog = openEditorDialog({title:"Итог перед закрытием", context:plan.title, trigger,

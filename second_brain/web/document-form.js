@@ -17,6 +17,7 @@ export function documentForm(ui, {form, fields, original, read, valuesOf, save, 
   const actions = node("div", "work-tools editor-actions");
   actions.append(submit);
   if (cancel) actions.append(cancel);
+  else if (dialog) actions.append(button("Отменить", "button button-secondary", () => session.requestClose()));
   form.append(feedback, actions);
   const session = dialog && openEditorDialog({...dialog, content:form, isDirty:dirty, isBusy:() => busy});
 

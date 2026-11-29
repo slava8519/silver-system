@@ -5,6 +5,7 @@ const path = require('path');
 const VIEW = 'second-brain-gantt'; // Preserve existing workspace layouts and hotkeys.
 const DEFAULT_PORT = 8766;
 const OVERVIEW = '/#overview';
+const OPEN_BROWSER = 'Открыть в браузере';
 
 function validPort(value) {
   return /^\d{1,5}$/.test(String(value)) && Number(value) >= 1 && Number(value) <= 65535;
@@ -38,7 +39,10 @@ class AdminView extends ItemView {
 
   async onOpen() {
     this.contentEl.addClass('second-brain-gantt');
-    this.browserAction = this.addAction('external-link', 'Открыть в браузере', () => this.openBrowser());
+    this.browserAction = this.addAction('external-link', OPEN_BROWSER, () => this.openBrowser());
+    this.browserAction.empty();
+    this.browserAction.addClass('second-brain-open-browser');
+    this.browserAction.createSpan({ text: OPEN_BROWSER });
     this.browserAction.hidden = true;
     this.registerDomEvent(this.contentEl.ownerDocument.defaultView, 'message', event => {
       if (!this.frame || event.source !== this.frame.contentWindow || event.origin !== this.origin) return;
@@ -58,7 +62,7 @@ class AdminView extends ItemView {
   onPaneMenu(menu, source) {
     super.onPaneMenu(menu, source);
     if (!this.frame) return;
-    menu.addItem(item => item.setTitle('Открыть в браузере').setIcon('external-link').onClick(() => this.openBrowser()));
+    menu.addItem(item => item.setTitle(OPEN_BROWSER).setIcon('external-link').onClick(() => this.openBrowser()));
     menu.addItem(item => item.setTitle('Остановить админку').setIcon('square').onClick(() => this.plugin.stop()));
   }
 

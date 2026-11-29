@@ -309,7 +309,7 @@ export function rowInspector(ui, settings) {
     const commands = node("div", "work-tools");
     const submit = node("button", "button button-primary", label);
     submit.type = "submit";
-    commands.append(submit, button("Отмена", "button button-secondary", () => dialog.requestClose()));
+    commands.append(submit, button("Отменить", "button button-secondary", () => dialog.requestClose()));
     const feedback = node("div", "gantt-form-feedback");
     feedback.setAttribute("aria-live", "polite");
     form.append(commands, feedback);

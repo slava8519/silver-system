@@ -6,12 +6,11 @@ body:has(.editor-dialog[open]) { overflow: hidden; }
 .editor-dialog[open] { display: flex; flex-direction: column; }
 .editor-dialog::backdrop, .editor-discard::backdrop { background: #22362880; }
 .editor-dialog-head {
-  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  flex: none; min-width: 0;
   padding: 12px clamp(16px,4vw,58px); border-bottom: 1px solid var(--work-stroke); background: var(--card);
 }
-.editor-heading { min-width: 0; }
-.editor-heading h2 { margin: 0; font: 500 clamp(22px,2.5vw,32px)/1.2 var(--serif); overflow-wrap: anywhere; letter-spacing: -.025em; }
-.editor-heading p { margin: 3px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 14px; }
+.editor-dialog-head h2 { margin: 0; font: 500 clamp(22px,2.5vw,32px)/1.2 var(--serif); overflow-wrap: anywhere; letter-spacing: -.025em; }
+.editor-dialog-head p { margin: 3px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 14px; }
 .editor-dialog-scroll { flex: 1; overflow: auto; overscroll-behavior: contain; min-height: 0; padding: 18px clamp(12px,4vw,52px) 0; }
 .editor-dialog-scroll > form {
   margin: 0 auto; width: 100%; max-width: 1080px; padding: 0; border: 0; background: transparent;

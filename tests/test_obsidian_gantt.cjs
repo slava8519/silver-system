@@ -27,6 +27,7 @@ class Element {
     return child;
   }
   createDiv(attrs) { return this.createEl('div', attrs); }
+  createSpan(attrs) { return this.createEl('span', attrs); }
 }
 
 async function fixture(initial = stopped) {
@@ -59,7 +60,12 @@ async function fixture(initial = stopped) {
   class ItemView {
     constructor() { this.app = app; this.contentEl = new Element('div'); }
     registerDomEvent(target, name, callback) { assert.equal(name, 'message'); listener = callback; }
-    addAction(icon, title, callback) { return {icon, title, click: callback}; }
+    addAction(icon, title, callback) {
+      const control = new Element('button', { 'aria-label': title });
+      control.createEl('svg', { icon });
+      control.addEventListener('click', callback);
+      return control;
+    }
     onPaneMenu() {}
   }
   class Plugin {
@@ -95,6 +101,9 @@ test('restoring a stopped tab stays idle; ribbon starts full workspace, stop rel
   await f.restore();
   const v = f.view();
   assert.equal(f.server.starts, 0);
+  assert.equal(v.browserAction.hidden, true);
+  assert.equal(v.browserAction.attrs['aria-label'], 'Открыть в браузере');
+  assert.deepEqual(v.browserAction.children.map(el => [el.tag, el.attrs.text]), [['span', 'Открыть в браузере']]);
   assert.match(v.contentEl.children[0].children[0].attrs.text, /выключена/);
   await f.ribbon();
   const frame = v.frame;

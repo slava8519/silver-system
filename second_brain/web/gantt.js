@@ -924,7 +924,7 @@ export function planningView(ui) {
             save.type = "submit";
             const status = node("div"); status.setAttribute("role", "status");
             const commands = node("div", "work-tools");
-            commands.append(save, button("Отмена", "button button-secondary", () => dialog.requestClose()));
+            commands.append(save, button("Отменить", "button button-secondary", () => dialog.requestClose()));
             form.append(ui.labelled("Родительская работа в этом плане", select), commands, status);
             const dialog = openEditorDialog({title:"Вложенность работы", context:row.title, trigger:parents,
               content:form, initialFocus:select, isBusy:() => save.disabled});

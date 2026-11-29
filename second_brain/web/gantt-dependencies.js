@@ -27,7 +27,7 @@ export function newWorkForm(ui, plan, trigger, finish) {
   form.append(labelled("Согласованный срок (необязательно)", due));
   const tools = node("div", "work-tools");
   const submit = node("button", "button button-primary", project ? "Добавить в проект" : "Добавить в план"); submit.type = "submit";
-  tools.append(submit, button("Отмена", "button button-secondary", () => dialog.requestClose()));
+  tools.append(submit, button("Отменить", "button button-secondary", () => dialog.requestClose()));
   const output = node("div");
   form.append(tools, output);
   form.addEventListener("submit", async event => {

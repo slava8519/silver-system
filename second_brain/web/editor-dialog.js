@@ -30,13 +30,11 @@ export function openEditorDialog({title, context, content, trigger = document.ac
   const dialog = element("dialog", "editor-dialog");
   dialog.setAttribute("aria-labelledby", "editor-dialog-title");
   const head = element("header", "editor-dialog-head");
-  const heading = element("div", "editor-heading");
   const name = element("h2", "", title);
   name.id = "editor-dialog-title";
   name.tabIndex = -1;
-  heading.append(name);
-  if (context) heading.append(element("p", "", context));
-  head.append(heading, action("Закрыть", false, () => requestClose()));
+  head.append(name);
+  if (context) head.append(element("p", "", context));
   const scroll = element("div", "editor-dialog-scroll");
   scroll.append(content);
   dialog.append(head, scroll);

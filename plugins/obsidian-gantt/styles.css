@@ -1,3 +1,11 @@
+.view-action.second-brain-open-browser {
+  width: auto;
+  white-space: nowrap;
+}
+.view-action.second-brain-open-browser > span {
+  font-size: var(--font-ui-small);
+  line-height: var(--icon-size);
+}
 .workspace-leaf-content .view-content.second-brain-gantt {
   padding: 0;
   display: flex;

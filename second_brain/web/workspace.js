@@ -470,7 +470,7 @@ import { showVaultCheck } from "./vault-check.js";
     documentForm({node, button, notice}, {form, fields:controls, original:record, valuesOf,
       read:record && read,
       dialog:record && {title:"Редактировать карточку", context:record.title, initialFocus:body, trigger},
-      cancel:!record && link("Отмена", compact ? "#activity" : "#records", "button button-secondary"),
+      cancel:!record && link("Отменить", compact ? "#activity" : "#records", "button button-secondary"),
       save(values, baseline, revision) {
         const payload = {title:values.title.trim(), body:values.body, aliases:values.aliases.split("\n").map(v => v.trim()).filter(Boolean),
           direction:type.value === "direction" ? null : values.direction || null};
