@@ -141,6 +141,8 @@ def project_entry(entry):
 
 def origin_location(source):
     result = {key: source[key] for key in ("path", "line")}
+    if source.get("sectionState"):
+        result["sectionState"] = source["sectionState"]
     if source.get("available") is False:
         result["available"] = False
     return result

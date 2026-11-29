@@ -37,7 +37,8 @@ class WorkspaceQueryTests(unittest.TestCase):
             self.assertEqual(line, item["answer"])
 
     def test_source_decisions_exclude_editor_comments_and_fenced_examples(self):
-        hidden = "<!-- Черновик\nРешили покрасить зал.\n-->\n~~~md\nРешили убрать зал.\n~~~\n"
+        hidden = ("<!-- Черновик\nРешили покрасить зал.\n-->\n~~~md\nРешили убрать зал.\n~~~\n"
+                  "%% Черновик в Obsidian\nРешили закрыть зал.\n%%\nПример %% Решили перенести окна. %%\n")
         project = self.create("project", "Пробный зал", hidden, direction=self.garden["id"])
         prompt = {"query": "Что решили по проекту «Пробный зал»?"}
         for scope in ({"directionIds": [self.garden["id"]]}, {}):

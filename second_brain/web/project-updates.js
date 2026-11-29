@@ -39,6 +39,7 @@ function appendSources({node, link}, parent, entry) {
     const label = archived ? "Оригинал" : title;
     evidence.append(node("summary", "", label + " · строка " + source.line));
     if (source.quote) evidence.append(node("blockquote", "", source.quote));
+    if (source.sectionState === "legacy") evidence.append(node("small", "", "Строка совпала. Исходный раздел в прежней ссылке не записан."));
     if (source.available === false) evidence.append(node("small", "", "Источник изменился или недоступен."));
     else if (/^\/(?:original|source)\//.test(source.href || "")) {
       evidence.append(link(archived ? "Открыть полный оригинал" : "Открыть источник", source.href, "text-link"));

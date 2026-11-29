@@ -764,6 +764,7 @@ class Handler(BaseHTTPRequestHandler):
                 visible = [(number, lines[number-1])]
             else:
                 record, source = self.reader.open_citation({"id": record_id, "line": number, "ref": ref,
+                                                           "section": params.get("section", [None])[0],
                                                            "archivePlan": params.get("archivePlan", [None])[0]})
                 if source["start"] < record["body_start"]:
                     visible = ((item["n"], item["text"]) for item in source["lines"])
@@ -782,6 +783,8 @@ class Handler(BaseHTTPRequestHandler):
         context = (f'<p class="source-path">{escape(source["path"])}</p>'
                    f'<p class="source-range">Строка {source["start"]}</p><div class="source-lines">')
         content = context + "".join(rows) + "</div>"
+        if source.get("section") and not params.get("section"):
+            content = "<p>В прежней ссылке исходный раздел не записан. Сверьте совпавшую строку с заголовком.</p>" + content
         if "evidenceHref" in source:
             if source["evidence"].get("available") is False:
                 content += '<p>Оригинал требует сверки. Сохранённая цитата — ' + escape(source["evidence"]["quote"]) + '</p>'

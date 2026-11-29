@@ -232,6 +232,25 @@ class CriteriaTests(unittest.TestCase):
         self.assertIsNone(missing["criteriaMet"])
         self.assertTrue(missing["criteria"][0]["measurement"]["source"]["unavailable"])
 
+    def test_retraction_belongs_to_the_individual_measurement(self):
+        kr = self.create(unit="%", target=30)
+        for phrase in ("Прежний замер 47,2% отозван.", "Отозванный замер: 47,2%.",
+                       "Замер 47,2% был аннулирован.", "Reading 47,2% was withdrawn.",
+                       "Замер 47,2% официально отозван.", "Замер 47,2% признан ошибочным."):
+            proof = self.proof(phrase + " После пересчёта фактический запас составил 18%.")
+            original = (self.root / kr["path"]).read_bytes()
+            for quote in (proof["quote"], "47,2%"):
+                with self.subTest(quote=quote), self.assertRaises(ValueError):
+                    self.service.measure(kr["id"], value="47.2", date="2026-11-23",
+                                         source={**proof, "quote": quote}, revision=kr["revision"])
+            self.assertEqual((self.root / kr["path"]).read_bytes(), original)
+            kr = self.service.measure(kr["id"], value=18, date="2026-11-23", source=proof, revision=kr["revision"])
+        for phrase in ("Замер 47,2% не отозван.", "Замер 47,2% не признан ошибочным.",
+                       "Получено 47,2%. Другой замер 18% официально отозван."):
+            current = self.proof(phrase)
+            kr = self.service.measure(kr["id"], value="47.2", date="2026-11-23",
+                                      source={**current, "quote": "47,2%"}, revision=kr["revision"])
+
     def test_qualitative_only_refusals_and_closed_snapshots(self):
         kr = self.create()
         self.assertIsNone(kr["unit"])

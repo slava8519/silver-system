@@ -1,13 +1,11 @@
 """Line-level evidence for reports, including plain Markdown in older vaults."""
 
-from bisect import bisect_right
-from collections import Counter
 from pathlib import PurePosixPath, PureWindowsPath
 import re
 
-from . import archive_reader, evidence, storage
-from .markdown_sections import headings
-from .query import _line_ref, _state_sources
+from . import archive_reader, evidence, project_updates, storage
+from .markdown_sections import quote_is_visible, section_at as _section_at, section_index as _section_index
+from .query import ProjectEntrySources, _line_ref, _state_sources
 
 
 _PROJECT_FIELD_PREFIXES = tuple(key + ":" for key in storage.PROJECT_EVIDENCE_FIELDS)
@@ -68,35 +66,24 @@ def _project_field_refs(root, relative, lines):
     return {source["start"]: source["ref"] for _, source in _state_sources(root, path, record)}
 
 
-def _section_index(lines):
-    start = 0
-    if lines and lines[0] == "---":
-        start = next((n + 1 for n in range(1, len(lines)) if lines[n] in ("---", "...")), 0)
-    rows, parents = [], []
-    for index, (level, title, _) in headings(lines, start=start).items():
-        while parents and parents[-1][0] >= level:
-            parents.pop()
-        parent = parents[-1][1] if parents else 0
-        rows.append((index + 1, parent, title))
-        parents.append((level, index + 1))
-    totals = Counter((parent, title) for _, parent, title in rows)
-    seen = Counter()
-    numbers = [0]
-    locations = {0: ("", "")}
-    for number, parent, title in rows:
-        key = (parent, title)
-        seen[key] += 1
-        ancestors, positions = locations[parent]
-        slot = f"{seen[key]}/{totals[key]}"
-        locations[number] = ((ancestors + "\n" if ancestors else "") + title,
-                             (positions + "." if positions else "") + slot)
-        numbers.append(number)
-    return numbers, locations
-
-
-def _section_at(index, number):
-    numbers, locations = index
-    return locations[numbers[bisect_right(numbers, number) - 1]]
+def _supports_quote(root, path, lines, number, quote, *, archived=None):
+    """A visible quotation from generated project prose also depends on its primary evidence."""
+    if PurePosixPath(path).suffix.lower() != ".md":
+        return True
+    if not quote_is_visible(lines, number, quote):
+        return False
+    if not any(line.startswith(project_updates._ENTRY) for line in lines):
+        return True
+    if archived is not None:
+        record = archived
+    elif archive_reader.archive_path(path):
+        record = archive_reader.read_path(root, path)
+    else:
+        try:
+            record, _ = storage._parse_record(root / path, "\n".join(lines).encode(), kinds=("project",))
+        except storage.UnmanagedMarkdown:
+            return True
+    return ProjectEntrySources(root, require_originals=True).accepts_line(record, number)
 
 
 def validate_saved(item):
@@ -150,6 +137,7 @@ def verify(root, provided):
         text = lines[number - 1]
         original = evidence.is_original_path(relative)
         identity = PurePosixPath(relative).stem if original else _identity(lines)
+        archived = None
         if archive_reader.archive_path(relative):
             archived = archive_reader.read_path(root, relative)
             if number not in archive_reader.visible_lines(archived):
@@ -158,9 +146,12 @@ def verify(root, provided):
             original_text = archive_reader.original_citation(archived, number, item.get("ref"))
             if original_text is not None:
                 text = original_text
+                lines[number - 1] = text
         quote = item.get("quote", text.strip())
         if not isinstance(quote, str) or not quote.strip() or len(quote) > 600 or quote not in text:
             raise ValueError(f"Нужна точная цитата до 600 символов: {relative}, строка {number}.")
+        if not _supports_quote(root, relative, lines, number, quote, archived=archived):
+            raise storage.ConflictError(f"Сверьте видимый текст и первоисточник цитаты: {relative}, строка {number}.")
         line_ref = _line_ref(text)
         supplied_id = item.get("id", identity)
         if supplied_id != identity and not (original and supplied_id and supplied_id == _identity(lines)):
@@ -302,6 +293,11 @@ def resolve(root, saved, href, *, context=False, originals=None):
                 text = visible[number]
                 if saved["quote"] not in text or (scope is None and text.startswith(_PROJECT_FIELD_PREFIXES)):
                     return result
+                archive_lines = selected_record["raw"].splitlines()
+                archive_lines[number-1] = text
+                if not _supports_quote(root, selected.relative_to(root).as_posix(), archive_lines, number,
+                                       saved["quote"], archived=selected_record):
+                    return result
                 result.update(path=selected.relative_to(root).as_posix(), line=number, available=True)
                 if context:
                     result["lines"] = [{"n": n, "text": visible[n]} for n in range(number-2, number+3) if n in visible]
@@ -318,7 +314,7 @@ def resolve(root, saved, href, *, context=False, originals=None):
                         or _section_at(current_sections, number) != _section_at(current_sections, matches[0])):
                     return result
             number = matches[0]
-        if saved["quote"] not in lines[number - 1]:
+        if saved["quote"] not in lines[number - 1] or not _supports_quote(root, path, lines, number, saved["quote"]):
             return result
         result.update(path=path, line=number, available=True)
         if context:

@@ -3,13 +3,15 @@
 import calendar
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
+from io import BytesIO
 import json
 from pathlib import Path
 import re
 from urllib.parse import quote
+import unicodedata
 import uuid
 
-from . import brief, report_sources, storage
+from . import brief, evidence, report_sources, storage
 from .markdown_sections import fenced_lines
 from .report_defaults import BUILTIN_TEMPLATES
 from .weekly_report import _issue_catalog, legacy_snapshot_links
@@ -24,7 +26,8 @@ _SOURCE = "<!-- report-source "
 _TEMPLATE_FIELDS = ("version", "audience", "guidance", "parent_revision")
 _ISSUE_FIELDS = ("template_id", "template_version", "template_revision", "series_id", "period_start",
                  "period_end", "created_at", "as_of", "release_date",
-                 "editorial_status", "finalized_at", "finalized_unavailable", "finalized_hash", "publication_status", "draft")
+                 "editorial_status", "finalized_at", "finalized_unavailable", "finalized_hash", "publication_status", "draft",
+                 "source_path", "published_source")
 _SERIES_FIELDS = ("template_id", "cadence", "period_start")
 
 
@@ -376,6 +379,48 @@ def _issue_summary(row):
             **({"releaseDate": row["release_date"]} if row.get("release_date") else {})}
 
 
+def _publication_copy(root, row, body, sources, *, detail=False):
+    """Compare the manuscript with the separate copy of the published text, when identified."""
+    unknown = {"publicationState": "unknown"}
+    if row.get("publication_status") != "posted":
+        return {}
+    if not row.get("source_path") and not row.get("published_source"):
+        return unknown
+    try:
+        relative = row.get("published_source")
+        if not relative:
+            # Imported originals carry a digest of the original relative path in their filename.
+            # Other documents cited by the same issue can themselves be published reports.
+            digest = sha256(unicodedata.normalize("NFC", row["source_path"]).encode()).hexdigest()
+            prefix = f"Sources/Originals/Import/{digest[:2]}/{digest[:12]} · "
+            paths = {s["path"] for s in sources if s["path"].startswith(prefix)}
+            if len(paths) != 1:
+                return unknown
+            relative = paths.pop()
+        path = report_sources._relative(relative)
+        if path.parts[:2] != ("Sources", "Originals"):
+            return unknown
+        if evidence.is_original_path(relative):
+            data = "\n".join(evidence.original_lines(root, path)).encode()
+        else:
+            data = storage._inside(root, path).read_bytes()
+        header = storage.read_header_from(BytesIO(data))
+        if not row.get("published_source") and not storage._header_has(header, b"publication_status:", "posted"):
+            return unknown
+        published = data[len(header):].decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n").strip("\n")
+        if not published.strip():
+            return unknown
+    except (OSError, ValueError):
+        return unknown
+    state = "current" if body.replace("\r\n", "\n").replace("\r", "\n") == published else "changed"
+    result = {"publicationState": state}
+    if detail:
+        result["publishedPath"] = relative
+        if state == "changed":
+            result["publishedBody"] = published
+    return result
+
+
 def _legacy_summary(row):
     return {**row, "kind": "weekly_review", "templateId": None, "templateVersion": None, "seriesId": None,
             "createdAt": row.get("closedAt"), "asOf": None}
@@ -405,6 +450,20 @@ def list_issues(root, *, series_id=None, match=None, status=None, limit=20, offs
                                   r.get("createdAt") or "", r["id"]),
                    reverse=True)
         page = _page(items, limit, offset)
+        for item in page["items"]:
+            if item.get("editorialStatus") != "posted":
+                continue
+            item["publicationState"] = "unknown"
+            row = rows[item["path"]]
+            if row.get("published_source") or row.get("source_path"):
+                try:
+                    path = storage._inside(root, item["path"])
+                    full, _ = storage._parse_record(path, path.read_bytes(), kinds=("report_issue",),
+                                                    optional_scalars=_ISSUE_FIELDS)
+                    body, sources = issue_content(full)
+                    item.update(_publication_copy(root, full, body, sources))
+                except (ValueError, OSError):
+                    warnings.append({"path": item["path"], "reason": "Не удалось сверить редакцию выпуска."})
         if conflicts:
             page.update(conflictCount=len(conflicts), conflicts=conflicts[:limit])
         if warnings:
@@ -474,6 +533,7 @@ def _extract_issue(root, id):
         raise FileNotFoundError("Выпуск не найден.")
     body, saved = issue_content(record)
     return {**_issue_summary({**record, "path": path.relative_to(root).as_posix()}), "body": body,
+            **_publication_copy(root, record, body, saved, detail=True),
             **({"finalizedUnavailable": record["finalized_unavailable"]} if record.get("finalized_unavailable") and _editorial_status(record) == "final" else {}),
             "revision": record["revision"], "templateRevision": record.get("template_revision")}, saved
 
@@ -698,10 +758,12 @@ def _approval_history(header, record):
     if not record.get("finalized_at"):
         return header
     previous = {"finalizedAt": record["finalized_at"]}
-    if _approval_state(record) == "changed":
+    if record.get("finalized_hash"):
         previous["contentHash"] = record["finalized_hash"]
+        if _approval_state(record) == "verified":
+            previous["revision"] = record["revision"]
     else:
-        previous["revision"] = record["revision"]
+        previous["approvalState"] = "unknown"
     if record.get("finalized_unavailable"):
         previous["finalizedUnavailable"] = record["finalized_unavailable"]
     newline = storage.header_newline(header)

@@ -5,6 +5,7 @@ import re
 
 from . import archive_reader, query, storage
 from .inbox import Inbox
+from .markdown_sections import same_section
 
 
 _MONTHS = ("января", "февраля", "марта", "апреля", "мая", "июня",
@@ -88,16 +89,18 @@ def linked_source(source, *, allow_originals=False):
     path = _source_shape(source["path"], allow_originals)
     if (not isinstance(source["id"], str) or not source["id"] or type(source["line"]) is not int
             or source["line"] < 1 or not re.fullmatch("[0-9a-f]{64}", source["ref"])
+            or "section" in source and (not isinstance(source["section"], str)
+                                        or not re.fullmatch(r"[0-9a-f]{64}(?:\.[0-9a-f]{64})?", source["section"]))
             or not isinstance(source["quote"], str)):
         raise ValueError("Неполная ссылка на источник в карточке.")
     if path.parts[0] == "Sources":
         if source["id"] != path.stem:
             raise ValueError("ID оригинала не совпадает с путём.")
         return {**source, "href": f'/original/{path.stem}?start={source["line"]}'}
-    return {**source, "href": query._source_link(source, source["line"], source["ref"])}
+    return {**source, "href": query._source_link(source, source["line"], source["ref"], section=source.get("section"))}
 
 
-def verify_source_line(root, item, *, records=None, allow_originals=False):
+def verify_source_line(root, item, *, records=None, allow_originals=False, bind_section=False):
     """Read the caller's quote and its complete line from the same file revision."""
     if not isinstance(item, dict):
         raise ValueError("Проверьте формат ссылки на строку.")
@@ -131,9 +134,15 @@ def verify_source_line(root, item, *, records=None, allow_originals=False):
         if not fragment:
             raise ValueError("В шапке проекта доступны статус, срок, следующий шаг и владелец.")
     else:
-        fragment = query.source_fragment(root, path, record, number, cited_ref=item.get("ref"))
+        fragment = query.source_fragment(root, path, record, number, cited_ref=item.get("ref"),
+                                         bind_section=bind_section or "section" in item)
     line_text = next(row["text"] for row in fragment["lines"] if row["n"] == number)
     source, line_text = _verified(item, record["id"], fragment["ref"], line_text)
+    if record["type"] != "project_history" and "section" in item and (
+            not isinstance(item["section"], str) or not same_section(item["section"], fragment.get("section", ""))):
+        raise storage.ConflictError("Раздел источника изменился. Перечитайте основание.")
+    if "section" in fragment:
+        source["section"] = fragment["section"]
     if fragment.get("archivePlan"):
         source["archivePlan"] = fragment["archivePlan"]
     return source, line_text
@@ -235,12 +244,13 @@ def require_event_date(date, sources):
         raise ValueError("Дата события должна быть подтверждена цитатой источника.")
 
 
-def resolve_source(root, reference, *, records=None, allow_originals=False):
+def resolve_source(root, reference, *, records=None, allow_originals=False, bind_section=False):
     """Resolve a previously saved passage after a file rename or a line move."""
     ref = linked_source(reference, allow_originals=allow_originals)
     try:
-        source, _ = verify_source_line(root, ref, records=records, allow_originals=allow_originals)
-        return linked_source(source, allow_originals=allow_originals)
+        source, _ = verify_source_line(root, ref, records=records, allow_originals=allow_originals,
+                                       bind_section=bind_section)
+        resolved = linked_source(source, allow_originals=allow_originals)
     except (OSError, ValueError):
         if is_original_path(ref["path"]):
             # An immutable original has no replacement card or moved passage.
@@ -251,7 +261,13 @@ def resolve_source(root, reference, *, records=None, allow_originals=False):
             raise storage.ConflictError("Цитата в исходной записи изменилась.")
         resolved = {**ref, "path": fragment["path"], "id": record["id"], "line": fragment["start"],
                     "href": fragment["href"]}
+        if record["type"] == "project_history":
+            resolved.pop("section", None)
+        elif bind_section and fragment.get("section"):
+            resolved["section"] = fragment["section"]
         resolved.pop("archivePlan", None)
         if fragment.get("archivePlan"):
             resolved["archivePlan"] = fragment["archivePlan"]
-        return resolved
+    if bind_section and resolved.get("section") and not reference.get("section"):
+        resolved["sectionState"] = "legacy"
+    return resolved

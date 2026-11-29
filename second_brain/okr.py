@@ -132,6 +132,14 @@ _BOUND_BEFORE = re.compile(r"(?:[<>≤≥≠≈~]=?|!=|\b(?:ниже|выше|м
                            r"не\s+(?:выше|ниже|превышает|достигает)|до|свыше|от|около|примерно|"
                            r"less\s+than|more\s+than|at\s+(?:least|most)|below|above|under|over|about))\s*$", re.I)
 _BOUND_AFTER = re.compile(r"\s+(?:или\s+(?:меньше|больше|менее|более|выше|ниже)|or\s+(?:less|more))\b", re.I)
+_RETRACTED = (r"(?:отозван|аннулирован|отмен[её]н)(?:а|о|ы)?|признан(?:а|о|ы)?\s+ошибочн\w+|"
+              r"retracted|withdrawn|invalidated")
+_RETRACTED_BEFORE = re.compile(
+    rf"\b(?P<negated>не\s+|not\s+)?(?:{_RETRACTED}|отозванн\w+|аннулированн\w+|отозвали)"
+    r"\s*(?:(?:прежн\w*|замер\w*|измерени\w*|значени\w*|результат\w*|measurement|reading|value)\b\s*)*"
+    r"(?:в\s+|на\s+)?[:—–-]?\s*$", re.I)
+_RETRACTED_AFTER = re.compile(rf"\s*(?:[—–-]\s*)?(?:(?:был[оаи]?|was|were|официально|officially)\s+)*"
+                              rf"(?:{_RETRACTED})\b", re.I)
 
 
 def _is_reported_quantity(line, start, end):
@@ -139,6 +147,9 @@ def _is_reported_quantity(line, start, end):
     if _BOUND_BEFORE.search(line[:start]) or _BOUND_AFTER.match(line[end:]):
         return False
     before = _CLAUSE_BREAK.split(line[:start])[-1]
+    retraction = _RETRACTED_BEFORE.search(before)
+    if (retraction and not retraction["negated"]) or _RETRACTED_AFTER.match(line[end:]):
+        return False
     roles = list(_ROLE.finditer(before))
     if (roles and roles[-1].lastgroup == "unobserved") or re.search(r"\b(?:не|not)\s*$", before, re.I):
         return False
@@ -180,6 +191,7 @@ def _check_quote(value, unit, date, quote, *, full_line=None, allow_counts=False
             value, unit_pattern, line, dates, excerpts, check_role=full_line is not None):
         return
     units = re.compile(_QUANTITY + r"\s*" + unit_pattern)
+    cited_quantity = False
     for m in units.finditer(line):
         # Earlier journals accepted «10 прогонов» within «6 из 10 прогонов».
         # Keep them readable. New observations always have the full source line.
@@ -190,9 +202,10 @@ def _check_quote(value, unit, date, quote, *, full_line=None, allow_counts=False
         if _number(m[1].translate(_UNGROUP)) != value:
             continue
         if any(a <= m.start() and m.end() <= b for a, b in excerpts):
+            cited_quantity = True
             if full_line is None or _is_reported_quantity(line, m.start(), m.end()):
                 return
-    if full_line is not None and any(role.lastgroup == "unobserved" for role in _ROLE.finditer(line)):
+    if full_line is not None and (cited_quantity or any(role.lastgroup == "unobserved" for role in _ROLE.finditer(line))):
         raise ValueError("Укажите цитату с фактически измеренным значением.")
     if full_line is not None and line != full_line:
         raise ValueError(f"Фраза за {date} не подтверждает {value} {unit}. Уточните цитату или значение.")

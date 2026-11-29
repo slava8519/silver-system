@@ -2,7 +2,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from second_brain import project_updates as updates, storage
+from second_brain import evidence, project_updates as updates, storage
 from second_brain.__main__ import command_line, run
 
 
@@ -22,6 +22,45 @@ class ProjectUpdatesTests(unittest.TestCase):
     def save(self, field, text, **kwargs):
         fields = {"sources": [self.source], "revision": storage.read_record(self.path)["revision"]}
         return updates.write_update(self.root, self.id, field=field, text=text, **{**fields, **kwargs})
+
+    def test_project_sources_keep_their_heading_when_the_same_quote_occurs_twice(self):
+        initial = self.note.read_text().replace(self.quote, "## Чтение\n" + self.quote + "\n## Чтение\n" + self.quote)
+        self.note.write_text(initial)
+        first = initial.splitlines().index(self.quote) + 1
+        source = {**self.source, "line": first}
+        record = self.save("brief", "Первая площадка готова.", sources=[source])
+        stored = record["brief"]["sources"][0]
+        legacy = {key: stored[key] for key in ("id", "path", "line", "quote", "ref")}
+        self.assertIn("section=", stored["href"])
+        self.note.write_text(initial.replace(self.quote, "Ожидаем подтверждения.", 1))
+        for item in (legacy, stored):
+            with self.assertRaises(storage.ConflictError):
+                evidence.resolve_source(self.root, item)
+        self.note.write_text(initial.replace(self.quote, "\n\n" + self.quote, 1))
+        for item in (legacy, stored):
+            self.assertEqual(evidence.resolve_source(self.root, item)["line"], first + 2)
+        # The owner can explicitly choose the other heading even with unchanged prose.
+        self.note.write_text(initial)
+        replaced = self.save("brief", "Первая площадка готова.", sources=[{**source, "line": first + 2}])
+        self.assertNotEqual(record["revision"], replaced["revision"])
+        self.assertNotEqual(stored["section"], replaced["brief"]["sources"][0]["section"])
+
+    def test_section_rename_requires_a_unique_quote_before_and_after(self):
+        duplicated = "## Один\n" + self.quote + "\n## Два\n" + self.quote
+        original = self.note.read_text()
+        self.note.write_text(original.replace(self.quote, duplicated))
+        source = {**self.source, "line": self.source["line"] + 1}
+        ref, _ = evidence.verify_source_line(self.root, source, bind_section=True)
+        # The first (revoked) quote disappears; the other section is also renamed.
+        self.note.write_text(original.replace(self.quote, "## Один\nОтозвано.\n## Новый\n" + self.quote))
+        with self.assertRaises(storage.ConflictError):
+            evidence.resolve_source(self.root, ref)
+        unique = original.replace(self.quote, "## Один\n" + self.quote + "\n## Два\nОжидаем проверку.")
+        self.note.write_text(unique)
+        ref, _ = evidence.verify_source_line(self.root, source, bind_section=True)
+        self.note.write_text(unique.replace("## Один", "## Новый\n").replace("Ожидаем проверку.", self.quote))
+        with self.assertRaises(storage.ConflictError):
+            evidence.resolve_source(self.root, ref)
 
     def test_summary_event_original_dates_and_history(self):
         self.assertIsNone(updates.read_updates(self.root, self.id)["brief"])

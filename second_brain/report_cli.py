@@ -80,7 +80,7 @@ def _text_file(path):
 
 
 def _receipt(result):
-    summary = {k: v for k, v in result.items() if k not in ("body", "guidance", "history", "sources")}
+    summary = {k: v for k, v in result.items() if k not in ("body", "guidance", "history", "sources", "publishedBody")}
     if "sources" in result:
         summary["sourceCount"] = len(result["sources"])
     return summary

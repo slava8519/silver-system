@@ -16,7 +16,7 @@ from . import storage
 from .people import People, _parse_facts
 
 
-_VERSION = 10  # Rebuild evidence postings without editor comments or fenced examples.
+_VERSION = 11  # Rebuild older postings that indexed Obsidian comments as visible prose.
 _NON_ASCII_BREAK = re.compile(r"[^\w\s\x00-\x7f](?=[^\W_])")
 _SCHEMA = """
 CREATE TABLE metadata(signature TEXT NOT NULL);

@@ -42,6 +42,26 @@ class ReportInterfaceTests(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_reapproving_edited_unsigned_issue_preserves_only_known_previous_approval(self):
+        created = self.cli("report-save", "Проверка редакций", "--template", "free-report", "--template-version", "1",
+                           "--body", "Выполнено две проверки.", "--draft")
+        saved = self.cli("report-finalize", created["id"], "--revision", created["revision"])
+        path = self.root / saved["path"]
+        signed = path.read_text()
+        legacy = "".join(line for line in signed.splitlines(keepends=True) if not line.startswith("finalized_hash:"))
+        path.write_text(legacy.replace("Выполнено две проверки.", "Выполнено три проверки."))
+        read = self.cli("report-show", created["id"])
+        self.assertEqual(read["approvalState"], "legacy")
+        accepted = self.request("/api/reports/finalize", {"id": created["id"], "revision": read["revision"]})
+        history = [json.loads(line.split(": ", 1)[1]) for line in path.read_text().splitlines()
+                   if line.startswith("# Предыдущее утверждение: ")]
+        self.assertEqual(history, [{"finalizedAt": saved["finalizedAt"], "approvalState": "unknown"}])
+        self.assertNotEqual(accepted["finalizedAt"], saved["finalizedAt"])
+        approved = path.read_bytes()
+        replay = self.cli("report-finalize", created["id"], "--revision", accepted["revision"])
+        self.assertEqual(replay, accepted)
+        self.assertEqual(path.read_bytes(), approved)
+
     def test_issue_from_stdin_keeps_template_version_and_opens_verified_lines(self):
         definition = {"title": "Протокол наблюдений", "body": "## Результат", "audience": "Участники пробы",
                       "guidance": "Опишите результат наблюдения.", "requestId": "scent-format"}

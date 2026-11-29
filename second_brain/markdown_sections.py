@@ -1,5 +1,8 @@
 """Keep fenced Markdown examples outside the sections managed by card editors."""
 
+from bisect import bisect_right
+from collections import Counter
+from hashlib import sha256
 import re
 
 
@@ -34,16 +37,16 @@ def fenced_lines(lines, *, comments=False):
     return code, opening
 
 
-# A quoted or escaped Markdown example of an HTML delimiter is still visible text.
-_INLINE_OR_COMMENT = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|\\[\\<`]|(?P<opener><!--)")
+# Inline code and escaped delimiters are literal Markdown, including Obsidian's %% comments.
+_INLINE_OR_COMMENT = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|\\[\\<%`]|(?P<opener><!--|%%)")
 
 
 def prose_lines(lines, *, keep_markers=()):
     """Yield visible prose with source line indices, omitting comments and fenced examples."""
     fence = ""
-    comment = False
+    closer = ""
     for index, line in enumerate(lines):
-        if not comment:
+        if not closer:
             match = FENCE.match(line)
             if fence:
                 if match and match[1].startswith(fence) and not match[2].strip():
@@ -52,27 +55,44 @@ def prose_lines(lines, *, keep_markers=()):
             if match and (match[1][0] != "`" or "`" not in match[2]):
                 fence = match[1]
                 continue
-        if not comment and line.startswith(keep_markers):
+        if not closer and line.startswith(keep_markers):
             yield index, line
             continue
         visible = []
         rest = line
         while rest:
-            if comment:
-                _, stop, rest = rest.partition("-->")
-                comment = not stop
+            if closer:
+                _, stop, rest = rest.partition(closer)
+                if stop:
+                    closer = ""
             else:
-                opener = next((m for m in _INLINE_OR_COMMENT.finditer(rest) if m["opener"]), None) if "<!--" in rest else None
+                opener = (next((m for m in _INLINE_OR_COMMENT.finditer(rest) if m["opener"]), None)
+                          if "<!--" in rest or "%%" in rest else None)
                 if opener is None:
                     visible.append(rest)
                     break
                 visible.append(rest[:opener.start()])
                 rest = rest[opener.end():]
-                comment = True
-        if visible or (not line and not comment):
+                closer = "-->" if opener["opener"] == "<!--" else "%%"
+        if visible or (not line and not closer):
             text = "".join(visible)
             if text.strip() or not line.strip():
                 yield index, text
+
+
+def _body_start(lines):
+    if lines and lines[0] == "---":
+        return next((i + 1 for i in range(1, len(lines)) if lines[i] in ("---", "...")), 0)
+    return 0
+
+
+def quote_is_visible(lines, number, quote):
+    """Check a one-based citation against Markdown prose or an explicitly cited property."""
+    body = _body_start(lines)
+    if number <= body:
+        return quote in lines[number - 1]
+    index = number - body - 1
+    return any(i == index and quote in text for i, text in prose_lines(lines[body:number]))
 
 
 _ATX = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*)|$)")
@@ -101,17 +121,17 @@ def headings(lines, *, start=0):
     paragraph; its whole title belongs to the following section.
     """
     plain = [text.rstrip("\r\n") for text in lines]
-    fenced, _ = fenced_lines(plain, comments=True)
+    visible = {start + i: text for i, text in prose_lines(plain[start:])}
     found = {}
     paragraph = None
     in_table = in_list = False
     for i in range(start, len(plain)):
-        line = plain[i]
-        if i in fenced:
+        line = visible.get(i)
+        if line is None:
             paragraph = None
             in_table = in_list = False
             continue
-        in_table = (in_table and "|" in line) or (i + 1 < len(plain) and _table_starts(line, plain[i+1]))
+        in_table = (in_table and "|" in line) or _table_starts(line, visible.get(i+1, ""))
         in_list = bool(_LIST_ITEM.match(line) or (in_list and (not line or line[0].isspace())))
         if in_table:
             paragraph = None
@@ -129,7 +149,7 @@ def headings(lines, *, start=0):
         underline = _SETEXT.match(line)
         if underline:
             if paragraph is not None:
-                title = " ".join(part.strip() for part in plain[paragraph:i])
+                title = " ".join(visible[n].strip() for n in range(paragraph, i))
                 found[paragraph] = (1 if underline[1].startswith("=") else 2, title, i+1)
             paragraph = None
         elif not line.strip() or _NON_PARAGRAPH.match(line):
@@ -137,3 +157,65 @@ def headings(lines, *, start=0):
         elif paragraph is None:
             paragraph = i
     return found
+
+
+def section_index(lines, *, start=None):
+    """Index heading paths and distinguish repeated sibling headings by occurrence."""
+    if start is None:
+        start = _body_start(lines)
+    rows, parents = [], []
+    for index, (level, title, _) in headings(lines, start=start).items():
+        while parents and parents[-1][0] >= level:
+            parents.pop()
+        parent = parents[-1][1] if parents else 0
+        rows.append((index + 1, parent, title))
+        parents.append((level, index + 1))
+    totals = Counter((parent, title) for _, parent, title in rows)
+    seen = Counter()
+    numbers = [0]
+    locations = {0: ("", "")}
+    for number, parent, title in rows:
+        key = (parent, title)
+        seen[key] += 1
+        ancestors, positions = locations[parent]
+        slot = f"{seen[key]}/{totals[key]}"
+        locations[number] = ((ancestors + "\n" if ancestors else "") + title,
+                             (positions + "." if positions else "") + slot)
+        numbers.append(number)
+    return numbers, locations
+
+
+def section_at(index, number):
+    numbers, locations = index
+    return locations[numbers[bisect_right(numbers, number) - 1]]
+
+
+def section_fingerprint(index, number, *, unique=False, project=False):
+    """Bind a quote to its heading; a unique line may follow an isolated heading rename."""
+    title, position = section_at(index, number)
+    primary = sha256((title + "\0" + position).encode()).hexdigest()
+    if not unique or not title:
+        return primary
+    numbers, locations = index
+    selected = numbers[bisect_right(numbers, number) - 1]
+    managed = {"Коротко", "Последнее", "История сводки проекта"} if project else set()
+    outline = []
+    for line in numbers[1:]:
+        path = locations[line][0].split("\n")
+        if managed.intersection(path):
+            if line == selected:
+                return primary
+            continue
+        # Keep every other heading, its order and nesting. Project summary and event
+        # sections can be created or moved by refresh without editing the source.
+        label = "\0" if line == selected else path[-1]
+        outline.append(str(len(path)) + ":" + label)
+    if len(outline) < 2:
+        return primary
+    return primary + "." + sha256("\n".join(outline).encode()).hexdigest()
+
+
+def same_section(saved, current):
+    name, _, outline = saved.partition(".")
+    current_name, _, current_outline = current.partition(".")
+    return name == current_name or bool(outline and outline == current_outline)

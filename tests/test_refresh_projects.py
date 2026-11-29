@@ -135,6 +135,18 @@ class RefreshProjectsTests(unittest.TestCase):
         self.assertEqual(event["sources"][0]["quote"], "Решили заказать пробный тираж.")
         self.assertTrue(event["sources"][0]["available"])
         self.assertEqual(event["sources"][0]["path"], changed.relative_to(self.root).as_posix())
+        # Reordering the generated sections is independent of the original decision.
+        text = changed.read_text()
+        brief = text.index("## Коротко")
+        events = text.index("## Последнее")
+        history = text.index("## История сводки проекта")
+        left, right = sorted((brief, events))
+        changed.write_text(text[:left] + text[right:history] + text[left:right] + text[history:])
+        for _ in range(2):
+            self.assertEqual(self.run_refresh()["changed"], 0)
+            source = project_updates.read_updates(self.root, key)["events"][0]["sources"][0]
+            self.assertTrue(source["available"])
+            self.assertEqual(changed.read_text().splitlines()[source["line"] - 1], source["quote"])
 
     def test_refresh_protects_manual_deletion_and_advances_unambiguous_dated_ai_summary(self):
         key, path = self.card("Палитра", status="Согласован план")

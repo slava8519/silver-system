@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import unquote
 
-from second_brain import reports, storage
+from second_brain import project_updates, reports, storage
 from second_brain.query import WorkspaceQuery, _line_ref, _state_sources
 from second_brain.vault_check import check_vault
 from second_brain.cycles import Cycles
@@ -38,6 +38,79 @@ class Reports(unittest.TestCase):
 
     def period(self, series, start, end, **kwargs):
         return self.issue(series_id=series["id"], template_id=series["templateId"], start=start, end=end, **kwargs)
+
+    def test_project_brief_in_report_rechecks_the_primary_source(self):
+        fact = "Основной стенд принят."
+        claim = "Принять основной стенд."
+        note = storage.create(self.root, "note", "Протокол", fact)
+        original = note.read_bytes()
+        ref = {"path": note.relative_to(self.root).as_posix(), "line": storage.read_record(note)["body_start"]}
+        for title in ("Работа", "Итог двух проектов"):
+            project = storage.create(self.root, "project", title)
+            record = storage.read_record(project)
+            project_updates.write_update(self.root, record["id"], field="brief", text=claim,
+                                         sources=[{**ref, "quote": fact if title == "Работа" else claim}],
+                                         revision=record["revision"])
+            current = project_updates.read_updates(self.root, record["id"])["brief"]
+            ref = {"path": project.relative_to(self.root).as_posix(), "line": current["line"], "quote": claim}
+        issue = self.issue(sources=[ref], draft=True)
+        self.assertTrue(issue["sources"][0]["available"])
+        note.write_bytes(original.replace(fact.encode(), "Приёмка отложена.".encode()))
+        source = reports.read_issue_source(self.root, issue["id"], 0)
+        self.assertEqual((source["available"], source["quote"], source["lines"]), (False, claim, []))
+        with self.assertRaises(storage.ConflictError):
+            reports.finalize_issue(self.root, issue["id"], revision=issue["revision"])
+        with self.assertRaises(storage.ConflictError):
+            self.issue(sources=[ref], request_id="direct-save")
+        note.write_bytes(original)
+        self.assertEqual(reports.finalize_issue(self.root, issue["id"], revision=issue["revision"])["editorialStatus"], "final")
+
+    def test_hidden_report_quote_requires_review_but_safe_relocation_and_restoration_work(self):
+        title, fact = "Основание.md", "Подтвердили решение."
+        path = self.root / "Notes" / title
+        path.write_text("# Итог\n" + fact + "\n")
+        ref = {"path": "Notes/" + title, "line": 2, "quote": fact}
+        issue = self.issue(sources=[ref], draft=True)
+        for start, end in (("<!--", "-->"), ("~~~md", "~~~"), ("%%", "%%")):
+            with self.subTest(start=start):
+                path.write_text("# Итог\n"+ start +"\n"+ fact +"\n"+ end +"\n")
+                self.assertFalse(reports.read_issue_source(self.root, issue["id"], 0)["available"])
+                with self.assertRaises(storage.ConflictError):
+                    self.issue(sources=[{**ref, "line": 3}], request_id="hidden-source")
+                with self.assertRaises(storage.ConflictError):
+                    reports.finalize_issue(self.root, issue["id"], revision=issue["revision"])
+        path.write_text("# Итог\n\n"+fact+"\n")
+        self.assertEqual(reports.read_issue_source(self.root, issue["id"], 0)["line"], 3)
+        path.write_text("# Итог\n"+fact+" <!-- черновая правка -->\n")
+        shown = self.issue(sources=[ref], request_id="visible-excerpt")
+        self.assertTrue(shown["sources"][0]["available"])
+        with self.assertRaises(storage.ConflictError):
+            self.issue(sources=[{**ref, "quote":"черновая правка"}], request_id="hidden-excerpt")
+        reports.finalize_issue(self.root, issue["id"], revision=issue["revision"], reviewed_unavailable=[1])
+
+    def test_project_brief_backed_by_an_inbox_original_uses_its_contents_and_format(self):
+        fact = "Ответ согласован."
+        for ext, text, line, valid in (("md", "<!-- Черновик\n"+fact+"\n-->\n", 2, False),
+                                      ("txt", "~~~\n"+fact+"\n~~~\n", 2, True)):
+            with self.subTest(ext=ext):
+                original = self.root/"Sources"/"Originals"/(sha256(text.encode()).hexdigest()+"."+ext)
+                original.write_text(text)
+                project = storage.create(self.root, "project", "Проверка оригинала "+ext)
+                record = storage.read_record(project)
+                project_updates.write_update(self.root, record["id"], field="brief", text=fact,
+                                             sources=[{"path": original.relative_to(self.root).as_posix(),
+                                                       "line": line, "quote": fact}], revision=record["revision"])
+                brief = project_updates.read_updates(self.root, record["id"])["brief"]
+                ref = {"path": project.relative_to(self.root).as_posix(), "line": brief["line"]}
+                if valid:
+                    issue = self.issue(sources=[ref], draft=True)
+                    original.unlink()
+                    self.assertFalse(reports.get_issue(self.root, issue["id"])["sources"][0]["available"])
+                    original.write_text(text)
+                    self.assertTrue(reports.get_issue(self.root, issue["id"])["sources"][0]["available"])
+                else:
+                    with self.assertRaises(storage.ConflictError):
+                        self.issue(sources=[ref])
 
     def test_unrelated_duplicate_issue_leaves_catalog_series_and_unique_issues_available(self):
         series = self.series()
@@ -89,6 +162,8 @@ class Reports(unittest.TestCase):
         reports.finalize_issue(self.root, issue["id"], revision=issue["revision"], reviewed_unavailable=[1])
         final = reports.get_issue(self.root, issue["id"])
         self.assertEqual(final["finalizedUnavailable"], "1")
+        signed = (self.root / final["path"]).read_text().splitlines()
+        content_hash = json.loads(next(line.split(": ", 1)[1] for line in signed if line.startswith("finalized_hash:")))
         no_op = reports.edit_issue(self.root, issue["id"], revision=final["revision"], body=final["body"])
         self.assertEqual(no_op["revision"], final["revision"])
         edited = reports.edit_issue(self.root, issue["id"], revision=final["revision"], body="Перепроверено ещё раз.")
@@ -99,7 +174,8 @@ class Reports(unittest.TestCase):
         previous = next(line for line in (self.root / draft["path"]).read_text().splitlines()
                         if line.startswith("# Предыдущее утверждение: "))
         self.assertEqual(json.loads(previous.split(": ", 1)[1]),
-                         {"revision": final["revision"], "finalizedAt": final["finalizedAt"], "finalizedUnavailable": "1"})
+                         {"revision": final["revision"], "contentHash": content_hash,
+                          "finalizedAt": final["finalizedAt"], "finalizedUnavailable": "1"})
         with self.assertRaises(storage.ConflictError):
             reports.finalize_issue(self.root, issue["id"], revision=edited["revision"])
         reports.finalize_issue(self.root, issue["id"], revision=edited["revision"], reviewed_unavailable=[1])
@@ -314,6 +390,47 @@ class Reports(unittest.TestCase):
         self.assertFalse(reports.report_sources.resolve(self.root, legacy, "")["available"])
         path.write_text("\n" + original)
         self.assertEqual(reports.read_issue_source(self.root, issue["id"], 0)["line"], 5)
+
+    def test_published_issue_keeps_original_and_identifies_the_local_manuscript(self):
+        before, after = "Проба выдержана 10 дней.", "Проба выдержана 12 дней."
+        original = self.root / "Sources/Originals/Согласованный выпуск.md"
+        original.parent.mkdir(parents=True, exist_ok=True)
+        original.write_bytes(("---\r\npublication_status: posted\r\n---\r\n" + before + "\r\n").encode())
+        issue = self.issue(body=before)
+        path = self.root / issue["path"]
+        local = path.read_text().replace('editorial_status: "final"', 'publication_status: posted\npublished_source: "Sources/Originals/Согласованный выпуск.md"')
+        path.write_text(local)
+        def check(state):
+            detail = reports.get_issue(self.root, issue["id"])
+            listed = reports.list_issues(self.root, status="posted")["items"][0]
+            self.assertEqual((detail["publicationState"], listed["publicationState"]), (state, state))
+            self.assertEqual(detail["editorialStatus"], "posted")
+            self.assertNotIn("publishedBody", listed)
+            return detail
+        self.assertNotIn("publishedBody", check("current"))
+        path.write_text(local.replace(before, after))
+        changed = check("changed")
+        self.assertEqual((changed["body"], changed["publishedBody"]), (after, before))
+        original.rename(original.with_suffix(".old"))
+        self.assertNotIn("publishedPath", check("unknown"))
+        path.write_text(local.replace("Sources/Originals/Согласованный выпуск.md", "../Согласованный выпуск.md"))
+        self.assertNotIn("publishedBody", check("unknown"))
+
+    def test_publication_cannot_use_another_issues_source_as_its_original(self):
+        article = "Подтверждённый текст выпуска."
+        prior_path = "Exports/Недельная сводка.md"
+        prefix = sha256(prior_path.encode()).hexdigest()
+        relative = f"Sources/Originals/Import/{prefix[:2]}/{prefix[:12]} · Недельная сводка.md"
+        original = self.root / relative
+        original.parent.mkdir(parents=True)
+        original.write_text("---\npublication_status: posted\n---\n" + article)
+        issue = self.issue(body=article, sources=[{"path": relative, "line": 2, "quote": "publication_status: posted"}])
+        path = self.root / issue["path"]
+        local = path.read_text().replace('editorial_status: "final"', 'publication_status: posted\nsource_path: "' + prior_path + '"')
+        path.write_text(local)
+        self.assertEqual(reports.get_issue(self.root, issue["id"])["publicationState"], "current")
+        path.write_text(local.replace(prior_path, "Exports/Другой выпуск.md"))
+        self.assertEqual(reports.list_issues(self.root, status="posted")["items"][0]["publicationState"], "unknown")
 
     def test_archived_text_and_markdown_are_bound_to_the_hash_of_the_whole_original(self):
         for ext in ("txt", "md"):

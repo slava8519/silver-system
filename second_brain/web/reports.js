@@ -10,6 +10,12 @@ const cadenceNames = {daily: "Ежедневно", weekly: "Еженедельн
 const sections = {issues: "Выпуски", series: "Серии", templates: "Шаблоны"};
 export const issueStatusNames = {draft: "Черновик", final: "Готовый выпуск", posted: "Опубликован"};
 const templateOrigins = {custom: "Пользовательские", builtin: "Коробочные"};
+function publicationLabel(issue) {
+  if (issue.publicationState === "changed") return "Опубликован · локальная правка";
+  if (issue.publicationState === "unknown") return "Опубликован · редакция не сверена";
+  return issueStatusNames[issue.editorialStatus];
+}
+
 const issueFilters = {draft: "Черновики", final: "Готовые", posted: "Опубликованные"};
 const dates = new Intl.DateTimeFormat("ru", {day: "numeric", month: "short", year: "numeric", timeZone: "UTC"});
 function period(start, end) {
@@ -111,7 +117,7 @@ export function reportsView(ui) {
     let kind = item.seriesTitle || (item.seriesId ? "Выпуск серии" : "Разовый отчёт");
     if (item.kind === "weekly_review") kind = "Недельный обзор плана";
     const details = node("div");
-    const status = item.approvalState === "legacy" ? "Готовый выпуск · редакция не сверена" : issueStatusNames[item.editorialStatus];
+    const status = item.approvalState === "legacy" ? "Готовый выпуск · редакция не сверена" : publicationLabel(item);
     details.append(node("h3", "", item.title), node("small", "", [status, kind].filter(Boolean).join(" · ")));
     row.append(details, node("span", "report-period", period(item.start, item.end)), node("span", "report-arrow", "→"));
     row.lastElementChild.setAttribute("aria-hidden", "true");
@@ -268,7 +274,7 @@ export function reportsView(ui) {
     const heading = node("h1", "report-paper-title", issue.title);
     const stamp = period(issue.start, issue.end);
     paper.append(heading);
-    const status = node("p", "report-version", issueStatusNames[issue.editorialStatus]);
+    const status = node("p", "report-version", publicationLabel(issue));
     if (issue.editorialStatus) paper.append(status);
     if (issue.releaseDate) paper.append(node("p", "report-meta", "Дата выпуска " + period(issue.releaseDate, issue.releaseDate)));
     if (stamp) paper.append(node("p", "report-meta", stamp));
@@ -321,11 +327,25 @@ export function reportsView(ui) {
     }
     const edit = button("Редактировать текст", secondary, () => openEdit(edit));
     edit.dataset.editDocument = "";
+    const localCopy = issue.publicationState === "changed" || issue.publicationState === "unknown";
     paper.append(copyControls(ui, [
-      {label: "Скопировать текст", primary: true, text: () => reportPlainText(issue.body), success: "Текст выпуска скопирован."},
-      {label: "Markdown", ariaLabel: "Скопировать Markdown", text: () => issue.body, success: "Markdown скопирован."}
+      {label: localCopy ? "Скопировать локальный текст" : "Скопировать текст", primary: true, text: () => reportPlainText(issue.body), success: "Текст выпуска скопирован."},
+      {label: localCopy ? "Локальный Markdown" : "Markdown", ariaLabel: localCopy ? "Скопировать локальный Markdown" : "Скопировать Markdown", text: () => issue.body, success: "Markdown скопирован."}
     ], [edit]), documentView);
+    if (issue.publishedPath) {
+      const original = node("details", "report-sources");
+      original.append(node("summary", "", "Открыть опубликованный текст"));
+      paper.append(original);
+      original.addEventListener("toggle", () => {
+        if (original.open && original.childElementCount === 1) {
+          original.append(prose(vault, issue.publishedBody ?? issue.body, issue.publishedPath));
+        }
+      });
+    }
     aside.append(node("h3", "", "Сведения о выпуске"));
+    if (issue.publicationState === "unknown") {
+      aside.append(node("p", "report-meta", "Публикация записана. Совпадение локального текста с опубликованной редакцией проверить не удалось."));
+    }
     if (issue.templateId || issue.seriesId) {
       const info = node("div", "report-side-note");
       if (issue.seriesId) info.append(link(issue.seriesTitle || "Открыть серию", route("series-detail", {id: issue.seriesId}), "text-link"));

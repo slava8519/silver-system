@@ -27,10 +27,10 @@ def _source(root, item, *, resolve=False):
     if not isinstance(item, dict) or not isinstance(item.get("path"), str):
         raise ValueError("Укажите путь, строку и цитату источника проекта.")
     if resolve:
-        return evidence.resolve_source(root, item, allow_originals=True)
+        return evidence.resolve_source(root, item, allow_originals=True, bind_section=True)
     if not isinstance(item.get("quote"), str) or not item["quote"].strip():
         raise ValueError("Укажите точную цитату источника.")
-    return evidence.verify_source_line(root, item, allow_originals=True)[0]
+    return evidence.verify_source_line(root, item, allow_originals=True, bind_section=True)[0]
 
 
 def _sources(root, values, actor):
@@ -248,17 +248,17 @@ def _text(value):
 
 def _same(root, entry, text, actor, date, sources):
     def keys(items):
-        return {(s["id"], s["ref"], s["quote"]) for s in items}
+        return {(s["id"], s["ref"], s["quote"], s.get("section", "").partition(".")[0]) for s in items}
     if (entry["text"], entry["author"], entry["date"]) != (text, actor, date):
         return False
     wanted = keys(sources)
     if keys(entry["sources"]) == wanted:
         return True
-    # A saved citation acquires the quarter's identity after its line moves to an archive.
-    if not any(archive_reader.archive_path(item["path"]) for item in sources):
-        return False
+    # Re-resolve the old citation before recording an apparent source change:
+    # its heading may have been renamed, or its line moved into an archive.
     try:
-        return keys(_source(root, item, resolve=True) for item in entry["sources"]) == wanted
+        resolved = [_source(root, item, resolve=True) for item in entry["sources"]]
+        return keys(_source(root, item) for item in resolved) == wanted
     except (OSError, ValueError):
         return False
 

@@ -8,6 +8,7 @@ import sqlite3
 from urllib.parse import quote
 
 from . import archive_reader, questions, search_index, storage
+from .markdown_sections import quote_is_visible, same_section, section_fingerprint, section_index
 from .search import visible_body_lines
 
 
@@ -15,9 +16,11 @@ def _line_ref(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def _source_link(record, number, ref, archive_plan=None):
+def _source_link(record, number, ref, archive_plan=None, *, section=None):
     plan = archive_plan or record.get("archivePlan")
     suffix = "&archivePlan=" + quote(plan, safe="") if plan else ""
+    if section:
+        suffix += "&section=" + quote(section, safe="")
     return f"/source/{quote(record['id'], safe='')}?line={number}&ref={ref}{suffix}#cited-line"
 
 
@@ -37,7 +40,7 @@ def _state_sources(root, path, record):
                       "lines": [{"n": number, "text": line}], "ref": ref, "href": _source_link(record, number, ref)}
 
 
-def source_fragment(root, path, record, number, *, linked=True, visible=None, cited_ref=None):
+def source_fragment(root, path, record, number, *, linked=True, visible=None, cited_ref=None, bind_section=True):
     """Build a citation from a single file revision, including its nearby lines."""
     first = record["body_start"]
     lines = record["body"].splitlines()
@@ -58,7 +61,12 @@ def source_fragment(root, path, record, number, *, linked=True, visible=None, ci
     if linked:
         ref = cited_ref if cited_text is not None else _line_ref(lines[index])
         plan = archive_reader.latest_plan(record) if record["type"] == "project" else None
-        source.update(ref=ref, href=_source_link(record, number, ref, plan))
+        section = None
+        if bind_section and record["type"] in ("project", "note"):
+            section = section_fingerprint(section_index(lines, start=0), index + 1,
+                                          unique=lines.count(lines[index]) == 1, project=record["type"] == "project")
+            source["section"] = section
+        source.update(ref=ref, href=_source_link(record, number, ref, plan, section=section))
         if record["type"] == "project_history":
             source["id"] = record["id"]
         if plan:
@@ -70,13 +78,15 @@ def source_fragment(root, path, record, number, *, linked=True, visible=None, ci
     return source
 
 
-class _ProjectAnswerSources:
-    """Check the Markdown origins of generated summaries and events selected for an answer."""
+class ProjectEntrySources:
+    """Check the underlying sources of a generated project summary or event."""
 
-    def __init__(self, root):
+    def __init__(self, root, *, require_originals=False):
         self.root = root
+        self.require_originals = require_originals
         self.records = {}
         self.checked = {}
+        self.checking = set()
         self.visible_notes = {}
         self.rows = {}
         self.warnings = set()
@@ -86,29 +96,52 @@ class _ProjectAnswerSources:
         # An immutable Inbox original has its own verification and availability
         # indicator. Markdown origins can additionally move into comments or examples.
         if evidence.is_original_path(source["path"]):
-            return True
-        key = (source["id"], source["ref"], source["quote"])
-        if key not in self.checked:
+            if not self.require_originals:
+                return True
             try:
-                resolved = evidence.resolve_source(self.root, source, records=self.records, allow_originals=True)
-                path = storage._inside(self.root, resolved["path"])
-                if path not in self.records:
-                    self.records[path] = (archive_reader.read_path(self.root, path)
-                                          if archive_reader.archive_path(Path(resolved["path"]))
-                                          else storage.read_record(path, include_raw=True))
-                origin = self.records[path]
-                available = True
-                if origin["type"] == "note":
-                    if path not in self.visible_notes:
-                        self.visible_notes[path] = dict(visible_body_lines(origin))
-                    available = source["quote"] in self.visible_notes[path].get(resolved["line"], "")
+                evidence.verify_source_line(self.root, source, records=self.records, allow_originals=True)
+                if source["path"].endswith(".md"):
+                    lines = evidence.original_lines(self.root, source["path"], cache=self.records)
+                    return quote_is_visible(lines, source["line"], source["quote"])
+                return True
             except (ValueError, OSError):
-                available = False
+                return False
+        section = source.get("section")
+        plan = source.get("archivePlan")
+        if (section is not None and not isinstance(section, str)) or (plan is not None and not isinstance(plan, str)):
+            return False
+        key = (source["id"], source["ref"], source["quote"], source["line"], section, plan)
+        if key in self.checked:
+            return self.checked[key]
+        if key in self.checking:
+            return False
+        self.checking.add(key)
+        try:
+            resolved = evidence.resolve_source(self.root, source, records=self.records, allow_originals=True, bind_section=True)
+            path = storage._inside(self.root, resolved["path"])
+            if path not in self.records:
+                self.records[path] = (archive_reader.read_path(self.root, path)
+                                      if archive_reader.archive_path(Path(resolved["path"]))
+                                      else storage.read_record(path, include_raw=True))
+            origin = self.records[path]
+            if origin["type"] == "note":
+                if path not in self.visible_notes:
+                    self.visible_notes[path] = dict(visible_body_lines(origin))
+                available = source["quote"] in self.visible_notes[path].get(resolved["line"], "")
+            else:
+                available = self.accepts_line(origin, resolved["line"])
+            if available and resolved.get("sectionState") == "legacy":
+                self.warnings.add(f"«{origin['title']}» — строка совпала, исходный раздел в прежней ссылке не записан.")
+        except (ValueError, OSError):
+            available = False
+        finally:
+            self.checking.remove(key)
+        if available or not self.checking:
             self.checked[key] = available
-        return self.checked[key]
+        return available
 
     def accepts(self, entry, title):
-        if entry["manual"] or not entry["sources"] or any(self._available(src) for src in entry["sources"]):
+        if entry["manual"] or any(self._available(src) for src in entry["sources"]):
             return True
         self.warnings.add(f"«{title}» — основание автоматической записи требует сверки.")
         return False
@@ -324,7 +357,7 @@ class WorkspaceQuery:
             return {"items": items[:limit], "total": len(items), "truncated": len(items[:limit]) < len(items),
                     "message": " ".join(filter(None, [message, *gaps]))}
 
-        origins = _ProjectAnswerSources(self.root)
+        origins = ProjectEntrySources(self.root)
         update_request = questions.project_update_request(query, projects)
         if update_request and (not history or "event" in update_request[0]):
             if history:
@@ -397,9 +430,11 @@ class WorkspaceQuery:
     def open_citation(self, data):
         record_id, number, ref = data.get("id"), data.get("line"), data.get("ref")
         plan = data.get("archivePlan")
+        section = data.get("section")
         if (not isinstance(record_id, str) or not record_id or type(number) is not int or number < 1
                 or not isinstance(ref, str) or not re.fullmatch("[0-9a-f]{64}", ref)
-                or plan is not None and (not isinstance(plan, str) or not re.fullmatch("[0-9a-f]{64}", plan))):
+                or plan is not None and (not isinstance(plan, str) or not re.fullmatch("[0-9a-f]{64}", plan))
+                or section is not None and (not isinstance(section, str) or not re.fullmatch(r"[0-9a-f]{64}(?:\.[0-9a-f]{64})?", section))):
             raise ValueError("Ссылка на строку источника неполна.")
         if self.include_people and record_id.startswith("person:"):
             from .people import People
@@ -427,9 +462,25 @@ class WorkspaceQuery:
                 return record, source
         available = dict(visible_body_lines(record))
         lines = record["body"].splitlines()
-        def matches(n):
-            return _line_ref(lines[n - record["body_start"]]) == ref
+        first = record["body_start"]
+        sections = section_index(lines, start=0) if record["type"] in ("project", "note") else None
         prior_rotation = record["type"] == "project" and archive_reader.latest_plan(record) != plan
+        if sections is not None and section is None and not prior_rotation:
+            # Old links only carry the line number and text hash. A match in a different
+            # section from that coordinate cannot establish the original statement.
+            if len(sections[0]) > 1 and not first <= number < first + len(lines):
+                raise storage.ConflictError("Не удалось подтвердить исходный раздел ссылки.")
+            section = section_fingerprint(sections, max(1, number - first + 1))
+
+        def matches(n):
+            line = lines[n - first]
+            if _line_ref(line) != ref:
+                return False
+            if sections is None or section is None:
+                return True
+            current = section_fingerprint(sections, n - first + 1, unique="." in section and lines.count(line) == 1,
+                                          project=record["type"] == "project")
+            return same_section(section, current)
         original = archive_reader.original_citation(record, number, ref)
         if prior_rotation or number not in available or (original is None and not matches(number)):
             candidates = [n for n in available if matches(n)]
