@@ -64,6 +64,14 @@ async function verifyDraft(route, changed) {
   if (scope) await set(scope, "Команда поддержки");
   const expected = await read(fields);
   for (const [name, value] of Object.entries(changed)) assert.equal(expected[name], value);
+  if (scope) {
+    const oneSeries = await read(() => document.querySelector('[name="seriesId"] option[value]:not([value=""])').value);
+    await set('[name="seriesId"]', oneSeries);
+    await until(() => document.querySelector('[name="start"]').readOnly);
+    await set('[name="seriesId"]', "");
+    await until(() => !document.querySelector('[name="start"]').readOnly);
+    assert.deepEqual(await read(fields), expected);
+  }
   await click('#workspace-nav [href="#reports"]');
   await until(() => !document.querySelector(".report-form"));
   await read(() => history.back());
@@ -229,7 +237,8 @@ try {
     const series = await verifyDraft("#reports/new-series", {
       title:"Новая серия " + suffix, templateId:"free-report", cadence:"monthly", start:"2026-11-01"
     });
-    const issue = await verifyDraft("#reports/new", {title:"Новый выпуск " + suffix, body:"Сверка выполнена."});
+    const issue = await verifyDraft("#reports/new", {title:"Новый выпуск " + suffix, body:"Сверка выполнена.",
+      templateId:"weekly-direction", start:"2026-10-01", end:"2026-10-08"});
     const blockedStorage = {
       template:await verifyBlockedStorage("#reports/edit-template", {
         title:"Шаблон при заполненном хранилище " + suffix, audience:"Участники",

@@ -99,6 +99,22 @@ class RefreshProjectsTests(unittest.TestCase):
         self.assertEqual(before, path.read_bytes())
         self.assertEqual(project_updates.read_updates(self.root, key)["total"], 0)
 
+    def test_hidden_decision_cannot_become_project_brief_or_event(self):
+        hidden = "<!-- Черновик\nРешили заказать черновой тираж.\n-->\n"
+        key, path = self.card("Оформление", hidden)
+        self.assertEqual(self.run_refresh()["changed"], 0)
+        shown = project_updates.read_updates(self.root, key)
+        self.assertIsNone(shown["brief"])
+        self.assertEqual(shown["events"], [])
+        visible = "Решили заказать утверждённый тираж."
+        record = storage.read_record(path)
+        storage.update(self.root, key, record["body"] + "\nСинтаксис комментария начинается с `<!--`.\n" + visible, record["revision"])
+        self.assertEqual(self.run_refresh()["eventsAdded"], 1)
+        event, = project_updates.read_updates(self.root, key)["events"]
+        self.assertEqual(event["sources"][0]["quote"], visible)
+        self.assertTrue(event["sources"][0]["available"])
+        self.assertEqual(self.run_refresh()["changed"], 0)
+
     def test_tentative_examples_and_duplicates_do_not_block_an_independent_project(self):
         _, first = self.card("Дубль", "Решили заказать тираж.")
         copy = first.with_name("Копия.md")

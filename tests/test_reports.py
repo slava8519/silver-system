@@ -236,6 +236,85 @@ class Reports(unittest.TestCase):
         proof.write_text("Контроль\n\nПроверено\n")
         self.assertEqual(reports.read_issue_source(self.root, issue["id"], 0)["line"], 3)
 
+    def test_external_edit_requires_fresh_approval_and_legacy_final_is_identified(self):
+        saved = self.issue()
+        path = self.root / saved["path"]
+        text = "Добавлен результат второго замера."
+        path.write_text(path.read_text().replace(saved["body"], text))
+        changed = reports.get_issue(self.root, saved["id"])
+        self.assertEqual((changed["editorialStatus"], changed["approvalState"]), ("draft", "changed"))
+        self.assertNotIn("finalizedAt", changed)
+        self.assertEqual(changed["previousFinalizedAt"], saved["finalizedAt"])
+        self.assertEqual(reports.list_issues(self.root, status="final")["total"], 0)
+        self.assertEqual(reports.list_issues(self.root, status="draft")["items"][0]["id"], saved["id"])
+        renewed = reports.finalize_issue(self.root, saved["id"], revision=changed["revision"])
+        self.assertNotEqual(renewed["finalizedAt"], saved["finalizedAt"])
+        self.assertEqual(renewed, reports.finalize_issue(self.root, saved["id"], revision=renewed["revision"]))
+        self.assertIn(saved["finalizedAt"], path.read_text())
+        path.write_text("".join(line for line in path.read_text().splitlines(keepends=True)
+                                if not line.startswith("finalized_hash:")))
+        old = reports.get_issue(self.root, saved["id"])
+        self.assertEqual((old["editorialStatus"], old["approvalState"]), ("final", "legacy"))
+        reviewed = reports.finalize_issue(self.root, saved["id"], revision=old["revision"])
+        self.assertNotEqual(reviewed["finalizedAt"], old["finalizedAt"])
+        self.assertNotIn("approvalState", reports.get_issue(self.root, saved["id"]))
+
+    def test_series_evidence_list_preserves_order_identity_and_unavailable_kept_refs(self):
+        series = self.series()
+        path = self.root / "Notes/Результаты.md"
+        path.write_text("Старт через час.\nФиниш через два часа.\n")
+        first = {"path": "Notes/Результаты.md", "line": 1}
+        second = {**first, "line": 2}
+        issue = self.period(series, "2026-11-02", "2026-11-08", draft=True, sources=[first])
+        path.write_text(path.read_text().replace("Старт через час.", "Старт не подтверждён."))
+        keep = {"keep": issue["sources"][0]["keep"]}
+        with self.assertRaises(ValueError):
+            reports.edit_issue(self.root, issue["id"], body="Два замера.", revision=issue["revision"],
+                               sources=[keep, {**second, "quote": "другой результат"}])
+        self.assertEqual(reports.get_issue(self.root, issue["id"])["revision"], issue["revision"])
+        edited = reports.edit_issue(self.root, issue["id"], body="Два замера.", revision=issue["revision"],
+                                    sources=[second, keep])
+        shown = reports.get_issue(self.root, issue["id"])
+        self.assertEqual([s["available"] for s in shown["sources"]], [True, False])
+        self.assertEqual([s["line"] for s in shown["sources"]], [2, 1])
+        self.assertEqual((shown["id"], shown["seriesId"], shown["end"]), (issue["id"], series["id"], issue["end"]))
+        with self.assertRaises(storage.ConflictError):
+            reports.edit_issue(self.root, issue["id"], body="Устарело.", revision=issue["revision"], sources=[])
+        reports.edit_issue(self.root, issue["id"], body=shown["body"], revision=edited["revision"], sources=[])
+        self.assertEqual(reports.get_issue(self.root, issue["id"])["sources"], [])
+        self.assertEqual(reports.list_issues(self.root, series_id=series["id"])["total"], 1)
+
+    def test_report_citation_stays_in_the_recorded_section_after_retraction(self):
+        path = self.root / "Notes/Sites.md"
+        original = "# Trial\n\n## Main\nAccepted.\n\n## Backup\nAccepted.\n"
+        path.write_text(original)
+        issue = self.issue(draft=True, sources=[{"path": "Notes/Sites.md", "line": 4}])
+        def source():
+            return reports.read_issue_source(self.root, issue["id"], 0)
+        path.write_text(original.replace("Accepted.", "Pending.", 1))
+        self.assertFalse(source()["available"])
+        self.assertEqual((source()["quote"], source()["sectionTitle"]), ("Accepted.", "Trial › Main"))
+        with self.assertRaises(storage.ConflictError):
+            reports.finalize_issue(self.root, issue["id"], revision=issue["revision"])
+        path.write_text("\n\n" + original)
+        self.assertEqual((source()["available"], source()["line"]), (True, 6))
+        path.write_text(original.replace("## Main", "## Third"))
+        self.assertFalse(source()["available"])
+
+    def test_report_source_does_not_switch_between_sibling_sections_with_the_same_title(self):
+        path = self.root / "Notes/Sites.md"
+        original = "# Испытания\n\n## Проверка\nПринято.\n\n## Проверка\nПринято.\n"
+        path.write_text(original)
+        issue = self.issue(draft=True, sources=[{"path": "Notes/Sites.md", "line": 4}])
+        source = reports.read_issue_source(self.root, issue["id"], 0)
+        self.assertTrue(source["available"])
+        path.write_text(original.replace("Принято.", "Ожидаем.", 1))
+        self.assertFalse(reports.read_issue_source(self.root, issue["id"], 0)["available"])
+        legacy = {k: v for k, v in source.items() if not k.startswith("section")}
+        self.assertFalse(reports.report_sources.resolve(self.root, legacy, "")["available"])
+        path.write_text("\n" + original)
+        self.assertEqual(reports.read_issue_source(self.root, issue["id"], 0)["line"], 5)
+
     def test_archived_text_and_markdown_are_bound_to_the_hash_of_the_whole_original(self):
         for ext in ("txt", "md"):
             with self.subTest(ext=ext):

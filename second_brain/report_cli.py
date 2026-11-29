@@ -28,7 +28,7 @@ def add_commands(commands):
         parser.add_argument("--offset", type=brief.offset, default=0)
 
     show = command("report-show", "прочитать сохранённый выпуск и его источники")
-    edit = command("report-edit", "сохранить правку текста прочитанного выпуска")
+    edit = command("report-edit", "сохранить правку текста и оснований прочитанного выпуска")
     edit.add_argument("--revision", required=True, help="ревизия выпуска из report-show")
     finalize = command("report-finalize", "утвердить прочитанную ревизию черновика")
     finalize.add_argument("--revision", required=True, help="ревизия черновика из report-show")
@@ -68,10 +68,11 @@ def add_commands(commands):
     new_issue.add_argument("--start", help="первый день периода включительно, YYYY-MM-DD")
     new_issue.add_argument("--end", help="последний день периода включительно, YYYY-MM-DD")
     new_issue.add_argument("--as-of", help="дата актуальности сведений, YYYY-MM-DD")
-    sources = new_issue.add_mutually_exclusive_group()
-    sources.add_argument("--source", action="append", nargs=3, metavar=("ПУТЬ", "СТРОКА", "ЦИТАТА"),
-                         help="относительный путь в хранилище, номер строки с 1, цитата (можно повторять)")
-    sources.add_argument("--sources-file", metavar="ПУТЬ", help="массив JSON с path, line, quote и необязательным claim")
+    for parser in (new_issue, edit):
+        sources = parser.add_mutually_exclusive_group()
+        sources.add_argument("--source", action="append", nargs=3, metavar=("ПУТЬ", "СТРОКА", "ЦИТАТА"),
+                             help="относительный путь в хранилище, номер строки с 1, цитата (можно повторять)")
+        sources.add_argument("--sources-file", metavar="ПУТЬ", help="массив JSON с path, line, quote и необязательным claim")
 
 
 def _text_file(path):
@@ -112,8 +113,6 @@ def run(root, args):
     if args.body_file == "-" and getattr(args, "sources_file", None) == "-":
         raise ValueError("Передайте через stdin либо текст отчёта, либо JSON источников. Для другого укажите файл.")
     body = _text_file(args.body_file) if args.body_file is not None else args.body
-    if args.command == "report-edit":
-        return reports.edit_issue(root, args.id, revision=args.revision, body=body)
     if args.command == "report-template-save":
         result = reports.save_template(root, title=args.title, id=args.id, revision=args.revision, audience=args.audience,
                                        guidance=args.guidance, body=body, request_id=args.request_id)
@@ -122,8 +121,12 @@ def run(root, args):
             sources = json.loads(_text_file(args.sources_file))
             if not isinstance(sources, list):
                 raise ValueError("В файле источников ожидается массив JSON.")
+        elif args.source is not None:
+            sources = [{"path": path, "line": int(line), "quote": quote} for path, line, quote in args.source]
         else:
-            sources = [{"path": path, "line": int(line), "quote": quote} for path, line, quote in args.source or []]
+            sources = None
+        if args.command == "report-edit":
+            return reports.edit_issue(root, args.id, revision=args.revision, body=body, sources=sources)
         result = reports.save_issue(root, title=args.title, template_id=args.template, template_version=args.template_version,
                                     template_revision=args.template_revision, body=body, sources=sources,
                                     series_id=args.series, start=args.start, end=args.end,

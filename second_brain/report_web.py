@@ -58,8 +58,8 @@ def write(root, name, data):
         return reports.finalize_issue(root, data["id"], revision=data["revision"],
                                       reviewed_unavailable=data.get("reviewedUnavailable"))
     if name == "edit":
-        _fields(data, ("id", "revision", "body"))
-        return reports.edit_issue(root, data["id"], revision=data["revision"], body=data["body"])
+        _fields(data, ("id", "revision", "body"), ("sources",))
+        return reports.edit_issue(root, data["id"], revision=data["revision"], body=data["body"], sources=data.get("sources"))
     if name == "issue":
         _fields(data, ("title", "templateId", "templateVersion", "body"),
                 ("sources", "seriesId", "start", "end", "asOf", "requestId", "templateRevision", "draft"))
@@ -74,6 +74,10 @@ def write(root, name, data):
 
 def source_html(source):
     content = f'<p class="source-path">{escape(source["path"])}</p>'
+    if source.get("sectionTitle"):
+        content += f'<p>{escape(source["sectionTitle"])}</p>'
+    if source.get("claim"):
+        content += f'<p>{escape(source["claim"])}</p>'
     if not source["available"]:
         return (content + '<p>Не удалось подтвердить строку в текущем файле. В выпуске сохранена цитата.</p>'
                 + f'<blockquote>{escape(source["quote"])}</blockquote>')

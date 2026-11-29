@@ -177,6 +177,7 @@ test("card reader formats a note and opens headings, named wiki links and origin
     "| Окно | В работе |", "| --- | --- |", "| [[Projects/План\\|Май]] | `A|B` |", "",
     "- [x] Собрано", "- [ ] <img src=x onerror=alert(1)>", "",
     "[Квартал](../../Archive/ProjectHistory/kit/2026-Q2-" + digest + ".md#Май)", "",
+    "![[Sources/Attachments/Летний день.PNG|Снимок]] · [[Archive/Проверки/Смена.pdf|Памятка]] · [[Итог 08.06.26|Отчёт]]",
     "[Источник, строка 17](../../Sources/Originals/" + digest + ".txt) [сайт](https://example.org/)", "",
     "~~~", "[[Совпадение|не ссылка]]", "~~~", "<!-- внутренний маркер -->",
     "[плохая ссылка](javascript:alert(1)) [наружу](../../../file.md) [[.hidden/Secret|скрытая]]",
@@ -201,6 +202,9 @@ test("card reader formats a note and opens headings, named wiki links and origin
   assert.equal(route("Май").get("path"), "Projects/План.md");
   assert.equal(route("Квартал").get("path"), "Archive/ProjectHistory/kit/2026-Q2-" + digest + ".md");
   assert.equal(route("Квартал").get("section"), "Май");
+  assert.equal(route("Снимок").get("file"), "Sources/Attachments/Летний день.PNG");
+  assert.equal(route("Памятка").get("file"), "Archive/Проверки/Смена.pdf");
+  assert.equal(route("Отчёт").get("path"), "Итог 08.06.26.md");
   assert.match(byName.get("в начало").href, /^#record\/kit\?/);
   assert.equal(byName.get("Оригинал · строка 17").href, "/original/" + digest + "?start=17");
   assert.equal(byName.get("сайт").rel, "noopener noreferrer");

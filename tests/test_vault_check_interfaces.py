@@ -123,7 +123,9 @@ class VaultCheckInterfaces(unittest.TestCase):
         for name in ("ИТ-проекты", "Личное", "Парфюмерия"):
             path = storage.create(self.root, "direction", name)
             path.with_name(name + "-копия.md").write_bytes(path.read_bytes())
-        self.request("/api/workspace", status=400)
+        overview = self.request("/api/workspace")
+        self.assertEqual(overview["warningTotal"], 3)
+        self.assertTrue(all("копия.md" in hint for hint in overview["warnings"]))
         first = self.cli("check", "--limit", "1", status=1)
         self.assertEqual(first, self.request("/api/check?limit=1"))
         self.assertGreaterEqual(first["issues"]["total"], 3)

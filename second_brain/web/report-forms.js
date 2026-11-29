@@ -125,7 +125,7 @@ export async function templateForm(view, ui, vault, params, trigger) {
   }
 }
 
-function sourceList(ui, form, initial, changed) {
+export function sourceList(ui, form, initial, changed) {
   const {node, button, labelled, notice} = ui;
   const sources = [...initial];
   const section = node("section", "report-source-editor");
@@ -215,16 +215,27 @@ export async function issueForm(view, ui, vault, params) {
   e.form.append(head, title.label, dates, instructions, body.label);
   const getSources = sourceList(ui, e.form, e.draft?.sources || [], () => e.form.dispatchEvent(new Event("change")));
   let template = null, series = null, token = 0, loading = false, revision;
+  let oneOff = e.draft?.oneOff;
   const initialVersion = e.draft?.version || params.get("version");
   async function select(first = false) {
-    const seq = ++token, previous = template;
+    const seq = ++token, previous = template, previousSeries = series;
     loading = true;
     series = seriesList.find(row => row.id === seriesField.input.value) || null;
     templateField.input.disabled = Boolean(series);
-    if (series) templateField.input.value = series.templateId;
-    if (!(first && e.draft) && (series || !first)) {
-      start.input.value = series?.nextStart || (previous && !start.input.readOnly ? start.input.value : "");
-      end.input.value = series?.nextEnd || (previous && !end.input.readOnly ? end.input.value : "");
+    if (series) {
+      if (!previousSeries && !(first && e.draft?.fields.seriesId)) {
+        oneOff = {templateId:templateField.input.value, start:start.input.value, end:end.input.value,
+          ...(template?.id === templateField.input.value ? {version:template.version, revision} : {})};
+      }
+      templateField.input.value = series.templateId;
+      if (!(first && e.draft)) {
+        start.input.value = series.nextStart || "";
+        end.input.value = series.nextEnd || "";
+      }
+    } else if (previousSeries) {
+      templateField.input.value = oneOff?.templateId || params.get("template") || templates[0]?.id || "";
+      start.input.value = oneOff?.start || "";
+      end.input.value = oneOff?.end || "";
     }
     dates.open = Boolean(series || start.input.value || end.input.value || asOf.input.value);
     dateSummary.textContent = series ? "Период серии · " + period(start.input.value, end.input.value) : "Период отчёта и дата проверки данных";
@@ -238,10 +249,11 @@ export async function issueForm(view, ui, vault, params) {
     try {
       const query = {id: templateField.input.value};
       if (first && initialVersion) query.version = initialVersion;
+      else if (!series && previousSeries && oneOff?.version) query.version = oneOff.version;
       const next = await get("template", query);
       if (seq !== token || !view.isConnected) return;
       template = next;
-      revision = first && e.draft?.revision ? e.draft.revision : next.revision;
+      revision = (first ? e.draft?.revision : !series && previousSeries && oneOff?.revision) || next.revision;
       if (!body.input.value || (previous && body.input.value === previous.body)) {
         body.input.value = next.body; body.input.dispatchEvent(new Event("input"));
       }
@@ -281,7 +293,7 @@ export async function issueForm(view, ui, vault, params) {
       ...(start.input.value ? {start: start.input.value, end: end.input.value} : {})};
   }, result => route("issue", {id: result.id}), {
     alternateSubmit: ready,
-    extra: () => ({version: template?.version, revision, sources: getSources(false), scope: scope.value}),
+    extra: () => ({version: template?.version, revision, sources: getSources(false), scope: scope.value, oneOff}),
     conflict: async feedback => {
       const open = link("Сверить шаблон", route("template", {id: template.id, version: template.version}), "text-link");
       open.target = "_blank"; open.rel = "noopener";

@@ -254,6 +254,20 @@ test('only a source message from the bound frame opens a file in the current vau
   assert.deepEqual(f.opened, [5, 11]);
 });
 
+test('an attachment link from the workspace opens the original vault file', async () => {
+  const f = await fixture(running);
+  await f.restore();
+  const {vault, workspace} = f.plugin.app;
+  const file = vault.getAbstractFileByPath('Tasks/one.md');
+  file.extension = 'pdf';
+  file.path = 'Archive/Протокол A.pdf';
+  vault.getAbstractFileByPath = path => path === file.path ? file : null;
+  const opened = [];
+  workspace.getLeaf = () => ({openFile: async target => opened.push(target.path)});
+  f.send({source:f.view().frame.contentWindow, origin, data:{type:'second-brain-open-source', path:file.path}});
+  assert.deepEqual(opened, [file.path]);
+});
+
 test('snapshot navigation preserves a Live Preview draft and places the cursor on the source row', async () => {
   const f = await fixture(running);
   await f.restore();

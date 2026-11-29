@@ -324,6 +324,27 @@ def _header_matches(header, field, values):
     return False
 
 
+def partition_records(records, key):
+    """Keep unique cards and retain all paths for every ambiguous lookup key."""
+    unique, conflicts = {}, {}
+    for path, record in records:
+        identity = key(record)
+        if identity in conflicts:
+            conflicts[identity].append(path)
+        elif identity in unique:
+            other, _ = unique.pop(identity)
+            conflicts[identity] = [other, path]
+        else:
+            unique[identity] = path, record
+    return unique.values(), conflicts
+
+
+def duplicate_message(paths):
+    shown = ", ".join(map(str, paths[:3]))
+    remainder = f" (ещё {len(paths) - 3})" if len(paths) > 3 else ""
+    return f"Один ID найден в нескольких файлах: {shown}{remainder}. Сверьте ID карточек."
+
+
 def record_headers(root, kinds, identifiers=None, *, skip_invalid=False):
     """Read metadata by type and ID, also after moves between managed folders."""
     if identifiers is not None and not identifiers:
@@ -378,7 +399,7 @@ def find_record(root: Path, record_id: str) -> Path:
     if not matches:
         raise FileNotFoundError(f"Запись не найдена: {record_id}")
     if len(matches) != 1:
-        raise ValueError(f"Один ID найден в нескольких файлах: {record_id}")
+        raise ConflictError(duplicate_message([p.relative_to(root) for p in matches]))
     return matches[0]
 
 

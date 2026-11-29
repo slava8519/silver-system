@@ -149,6 +149,40 @@ class CriteriaTests(unittest.TestCase):
         kr = self.observe(kr, 0, 95, day, self.proof("Цель 95%. Фактическое покрытие 95%."))
         self.assertTrue(kr["criteriaMet"])
 
+    def test_bounds_do_not_supply_an_exact_reading_even_with_a_short_quote(self):
+        kr = self.add(self.create(unit="%", target=95), "Порог", "numeric", primary=True, operator=">=")
+        day = "2026-11-22"
+        measured = self.observe(kr, 0, 20, day, self.proof("Измерено 20%."))
+        for statement in ("Измеренное покрытие < 95%.", "Получено ниже 95%.", "Измерено не более 95%.",
+                          "Покрытие ≤95%.", "Покрытие 95% или меньше."):
+            source = self.proof(statement)
+            for quote in (statement, "95%"):
+                with self.subTest(statement=statement, quote=quote), self.assertRaises(ValueError):
+                    self.observe(measured, 0, 95, day, {**source, "quote": quote})
+        self.assertEqual(self.service.show(kr["id"])["revision"], measured["revision"])
+        confirmed = self.observe(measured, 0, 95, day, self.proof("Вчера было ниже 95%. Сегодня измерено 95%."))
+        self.assertTrue(confirmed["criteriaMet"])
+
+    def test_fresh_correction_can_restore_source_of_an_earlier_reading(self):
+        kr = self.add(self.create(unit="%", target=90), "Основной", "numeric", primary=True, operator=">=")
+        kr = self.add(kr, "Второй", "numeric", unit="%", target=90, operator=">=")
+        low, high = self.proof("Получено 20%."), self.proof("Получено 95%.")
+        for index, baseline in ((0, False), (1, False), (1, True)):
+            with self.subTest(index=index, baseline=baseline):
+                def write(card, value, proof):
+                    return self.observe(card, index, value, "2026-11-22", proof, baseline=baseline)
+                initial = write(kr, 20, low)
+                wrong = write(initial, 95, high)
+                fixed = write(wrong, 20, low)
+                self.assertNotEqual(wrong["revision"], fixed["revision"])
+                condition = fixed["criteria"][index]
+                log = condition["baselineHistory" if baseline else "history"]
+                self.assertEqual([row["value"] for row in log], ["20", "95", "20"])
+                self.assertEqual(condition["baseline" if baseline else "measurement"]["source"]["quote"], low["quote"])
+                self.assertEqual(write(fixed, 20, low), fixed)
+                self.assertEqual(write(initial, 95, high), fixed)
+                kr = fixed
+
     def test_count_in_secondary_criterion_and_existing_denominator_entries(self):
         date = "2026-11-22"
         kr = self.create(unit="прогонов")

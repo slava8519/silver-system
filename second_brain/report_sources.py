@@ -1,9 +1,12 @@
 """Line-level evidence for reports, including plain Markdown in older vaults."""
 
+from bisect import bisect_right
+from collections import Counter
 from pathlib import PurePosixPath, PureWindowsPath
 import re
 
 from . import archive_reader, evidence, storage
+from .markdown_sections import headings
 from .query import _line_ref, _state_sources
 
 
@@ -65,6 +68,37 @@ def _project_field_refs(root, relative, lines):
     return {source["start"]: source["ref"] for _, source in _state_sources(root, path, record)}
 
 
+def _section_index(lines):
+    start = 0
+    if lines and lines[0] == "---":
+        start = next((n + 1 for n in range(1, len(lines)) if lines[n] in ("---", "...")), 0)
+    rows, parents = [], []
+    for index, (level, title, _) in headings(lines, start=start).items():
+        while parents and parents[-1][0] >= level:
+            parents.pop()
+        parent = parents[-1][1] if parents else 0
+        rows.append((index + 1, parent, title))
+        parents.append((level, index + 1))
+    totals = Counter((parent, title) for _, parent, title in rows)
+    seen = Counter()
+    numbers = [0]
+    locations = {0: ("", "")}
+    for number, parent, title in rows:
+        key = (parent, title)
+        seen[key] += 1
+        ancestors, positions = locations[parent]
+        slot = f"{seen[key]}/{totals[key]}"
+        locations[number] = ((ancestors + "\n" if ancestors else "") + title,
+                             (positions + "." if positions else "") + slot)
+        numbers.append(number)
+    return numbers, locations
+
+
+def _section_at(index, number):
+    numbers, locations = index
+    return locations[numbers[bisect_right(numbers, number) - 1]]
+
+
 def validate_saved(item):
     if not isinstance(item, dict):
         raise ValueError("Повреждён раздел оснований выпуска.")
@@ -74,7 +108,11 @@ def validate_saved(item):
             or not isinstance(item.get("quote"), str) or not 0 < len(item["quote"]) <= 600
             or "claim" in item and not isinstance(item["claim"], str)
             or "id" in item and not isinstance(item["id"], str)
-            or "scope" in item and item["scope"] not in ("field", "text")):
+            or "scope" in item and item["scope"] not in ("field", "text")
+            or "sectionRef" in item and not (isinstance(item["sectionRef"], str) and re.fullmatch("[0-9a-f]{64}", item["sectionRef"]))
+            or "sectionTitle" in item and not isinstance(item["sectionTitle"], str)
+            or "sectionSlot" in item and not (isinstance(item["sectionSlot"], str)
+                                               and re.fullmatch(r"(?:[1-9][0-9]*/[1-9][0-9]*(?:\.[1-9][0-9]*/[1-9][0-9]*){0,5})?", item["sectionSlot"]))):
         raise ValueError("Проверьте ссылку и цитату в разделе оснований выпуска.")
 
 
@@ -144,6 +182,13 @@ def verify(root, provided):
                 plan = archive_reader.latest_plan(project)
                 if plan:
                     source["archivePlan"] = plan
+        if not original and scope != "field" and not archive_reader.archive_path(relative):
+            section, slot = _section_at(_section_index(lines), number)
+            source.update(sectionRef=_line_ref(section), sectionSlot=slot)
+            if item.get("sectionRef", source["sectionRef"]) != source["sectionRef"] or item.get("sectionSlot", slot) != slot:
+                raise storage.ConflictError("Раздел источника изменился. Перечитайте основание.")
+            if section:
+                source["sectionTitle"] = section.replace("\n", " › ")[:300]
         if scope:
             source["scope"] = scope
         if identity:
@@ -219,15 +264,20 @@ def resolve(root, saved, href, *, context=False, originals=None):
         path, lines = _locate(root, saved, originals)
         scope = saved.get("scope")
         fields = _project_field_refs(root, path, lines)
+        sections = _section_index(lines) if "sectionRef" in saved else None
         legacy_project = scope is None and saved.get("id") and saved["path"].startswith("Projects/")
         def matches_line(n):
             text = lines[n - 1]
+            if sections is not None:
+                section, slot = _section_at(sections, n)
+                if _line_ref(section) != saved["sectionRef"] or saved.get("sectionSlot", slot) != slot:
+                    return False
             if scope == "field":
                 return fields is not None and fields.get(n) == saved["ref"]
             if text.startswith(_PROJECT_FIELD_PREFIXES) and (fields is not None or legacy_project):
                 # Old issues stored a plain hash for fields and prose alike. A line
                 # resembling project state can only confirm such a field in its header.
-                if scope == "text" and n in fields:
+                if scope == "text" and fields is not None and n in fields:
                     return False
                 if scope is None and (fields is None or n not in fields):
                     return False
@@ -260,6 +310,13 @@ def resolve(root, saved, href, *, context=False, originals=None):
             matches = [n for n in range(1, len(lines) + 1) if matches_line(n)]
             if len(matches) != 1:
                 return result
+            if ("sectionSlot" not in saved and scope != "field" and not (fields and matches[0] in fields)
+                    and not evidence.is_original_path(path) and not archive_reader.archive_path(path)):
+                # For earlier reports the old location is the only section hint.
+                current_sections = sections or _section_index(lines)
+                if (number > len(lines)
+                        or _section_at(current_sections, number) != _section_at(current_sections, matches[0])):
+                    return result
             number = matches[0]
         if saved["quote"] not in lines[number - 1]:
             return result

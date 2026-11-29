@@ -58,10 +58,41 @@ def _lines(data):
     return text.splitlines()
 
 
-def review_lines(lines):
+def _frontmatter_formatting(lines):
+    """Identify formatting in a leading properties block, preserving original line numbers."""
+    if not lines or lines[0].rstrip() != "---":
+        return set()
+    formatting = {1}
+    has_property = skip_value = False
+    for number, line in enumerate(lines[1:], 2):
+        if line.rstrip() in ("---", "..."):
+            return formatting | {number} if has_property else set()
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if line[0].isspace() or line.startswith("- "):
+            if not has_property:
+                return set()
+            if skip_value:
+                formatting.add(number)
+            continue
+        field = re.fullmatch(r"([^:#]+):(?:[ \t]+(.*)|$)", line)
+        if not field:
+            return set()
+        has_property = True
+        key = field[1].strip(" \"'").casefold()
+        value = (field[2] or "").strip(" \"'").casefold()
+        skip_value = key in ("cssclasses", "cssclass")
+        document_kind = key == "type" and value in ("meeting", "minutes", "note", "встреча", "протокол", "заметка")
+        if skip_value or document_kind:
+            formatting.add(number)
+    return set()
+
+
+def review_lines(lines, *, markdown=True):
+    formatting = _frontmatter_formatting(lines) if markdown else set()
     result = set()
     for number, line in enumerate(lines, 1):
-        if not line.strip() or _TRANSCRIPT_HEADING.fullmatch(line):
+        if number in formatting or not line.strip() or _TRANSCRIPT_HEADING.fullmatch(line):
             continue
         heading = _HEADING.match(line)
         if heading:
@@ -364,7 +395,7 @@ class Inbox:
         if remaining == "finish":
             new_queue = None
         elif remaining == "queue" and (previous is None or old_queue):
-            candidates = set(old_queue["lines"]) if old_queue else review_lines(lines)
+            candidates = set(old_queue["lines"]) if old_queue else review_lines(lines, markdown=incoming.suffix.lower() == ".md")
             candidates.difference_update(f["line"] for f in facts)
             label = old_queue["path"] if old_queue else incoming.relative_to(self.root).as_posix()
             new_queue = {"path": label, "lines": sorted(candidates)} if candidates else None

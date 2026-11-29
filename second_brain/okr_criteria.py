@@ -9,7 +9,7 @@ import uuid
 
 from . import evidence, storage
 from .okr import (_check_date, _check_quote, _check_revision, _dated_observation, _latest_observation,
-                  _measured_date, _number, _text, _valid_revision)
+                  _measured_date, _number, _observation_replayed, _text, _valid_revision)
 
 
 _BEGIN, _END = "<!-- okr-criteria -->", "<!-- /okr-criteria -->"
@@ -67,11 +67,6 @@ def _observation(root, criterion, value, date, source):
     checked, line = evidence.verify_source_line(root, source)
     _validate_observation(criterion, value, date, checked["quote"], line)
     return {"value": value, "date": date, "source": checked}
-
-
-def _same(a, b):
-    return (a["value"] == b["value"] and a["date"] == b["date"]
-            and all(a["source"][k] == b["source"][k] for k in ("id", "ref", "quote")))
 
 
 def _visible(event, criterion):
@@ -316,7 +311,7 @@ def observe_criterion(service, identifier, criterion_id, *, value, date, source,
             raise ValueError("Базовое значение применимо к числовому критерию.")
         obs = _observation(service.root, c, value, date, source)
         history = c["baselineHistory" if baseline else "history"]
-        if any(_same(previous, obs) for previous in history):
+        if _observation_replayed(reversed(history), obs, fresh_revision=revision == record["revision"]):
             return service._summarize(path, record, detailed=True)
         _check_revision(record, revision)
         event = {"event": "baseline" if baseline else "measure", "id": criterion_id,

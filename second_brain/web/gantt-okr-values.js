@@ -41,14 +41,10 @@ export function checkOutcome(row) {
 export function readiness(progress) {
   return progressText(progress?.value);
 }
-const progressFormat = new Intl.NumberFormat("ru-RU", {maximumFractionDigits:2});
+export {readiness as aggregateReadiness};
 const shareFormat = new Intl.NumberFormat("ru-RU", {style:"percent", maximumFractionDigits:2});
 const preciseShare = new Intl.NumberFormat("ru-RU", {style:"percent", maximumSignificantDigits:18});
 const weightFormat = new Intl.NumberFormat("ru-RU", {style:"percent", maximumFractionDigits:4});
-
-export function aggregateReadiness(progress) {
-  return progress?.value == null ? "—" : progressFormat.format(Number(progress.value)) + "%";
-}
 
 export function fractionPercent(weight) {
   if (weight == null) return "—";

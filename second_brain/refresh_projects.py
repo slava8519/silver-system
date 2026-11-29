@@ -11,6 +11,7 @@ from urllib.parse import unquote, urlsplit
 from . import archive_reader, evidence, project_updates as updates, storage
 from .batch import Batch
 from .routing import Routing
+from .markdown_sections import prose_lines
 
 
 _DECISION = re.compile(r"^(?:[-*] )?(?:(\d{4}-\d{2}-\d{2})[. ·:—-]+)?"
@@ -111,11 +112,8 @@ def _decisions(record, path, root):
         for row, _, _ in rows:
             managed.update(range(row["line"], row["end"] + 1))
     lines = record["body"].splitlines()
-    _, code = updates._sections(lines)
     tentative_level = None
-    for i, text in enumerate(lines):
-        if i in code:
-            continue
+    for i, text in prose_lines(lines):
         heading = _HEADING.match(text)
         if heading:
             level = len(heading[1])
@@ -135,8 +133,10 @@ def _decisions(record, path, root):
         if tentative_level or not match or line in managed or "?" in plain or len(text) > 600 or "`" in text:
             continue
         quote = text.strip()
+        if quote not in lines[i]:
+            continue  # An event needs a contiguous quotation in the original Markdown.
         source = {"id": record["id"], "path": path.relative_to(root).as_posix(),
-                  "line": line, "quote": quote, "ref": _hash(text)}
+                  "line": line, "quote": quote, "ref": _hash(lines[i])}
         if archive_plan:
             source["archivePlan"] = archive_plan
         # Keep an independent line in this same file uniquely attributable after a move.

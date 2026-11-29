@@ -170,8 +170,9 @@ class DemoVault:
             if not matches:
                 return _unanswered()
             _, number = next(iter(matches))
-            source = source_fragment(self.root, path, record, number, linked=False)
-            line = record["body"].splitlines()[number - record["body_start"]]
+            visible = dict(search.visible_body_lines(record, history=False))
+            source = source_fragment(self.root, path, record, number, linked=False, visible=visible)
+            line = visible[number]
             return {"answer": line, "supported": True, "source": source}
 
         hits = search.search(self.root, query, limit=1, record_id=record_id)
@@ -180,21 +181,27 @@ class DemoVault:
         hit = hits[0]
         path = storage.find_record(self.root, record_id)
         record = storage.read_record(path)
-        body = record["body"].splitlines()
-        first = record["body_start"]
         number = hit["start"]
-        if not first <= number < first + len(body) or hit["text"] != body[number - first]:
+        visible = dict(search.visible_body_lines(record, history=False))
+        if visible.get(number) != hit["text"]:
             return _unanswered()
+        if questions.is_question_line(visible[number]):
+            matches, _ = questions.passages(query, [{**record, "candidate_lines": list(visible.items())}])
+            if not matches:
+                return _unanswered(source_fragment(self.root, path, record, number, visible=visible,
+                                                   linked=self.query.allows(record)))
+            _, number = next(iter(matches))
         interval = questions.elapsed_intervals(query)
-        if interval and not questions.observed_interval(interval, body[number - first]):
-            observed = next((i for i, line in enumerate(body, first) if questions.observed_interval(interval, line)), None)
+        if interval and not questions.observed_interval(interval, visible[number]):
+            observed = next((i for i, line in visible.items() if not questions.is_question_line(line)
+                             and questions.observed_interval(interval, line)), None)
             if observed is None:
-                source = source_fragment(self.root, path, record, number, linked=self.query.allows(record))
+                source = source_fragment(self.root, path, record, number, visible=visible, linked=self.query.allows(record))
                 return _unanswered(source, "Поиск не нашёл наблюдения через сутки." if daily
                                    else "Поиск не нашёл наблюдения за указанный интервал.")
             number = observed
-        source = source_fragment(self.root, path, record, number, linked=self.query.allows(record))
-        line = body[number - first]
+        source = source_fragment(self.root, path, record, number, visible=visible, linked=self.query.allows(record))
+        line = visible[number]
         # An alias or title may retrieve a file even when its contents are unrelated.
         body_words = search._normalize(line)
         terms = re.findall(r'"([^"]+)"', search._match_query(query))

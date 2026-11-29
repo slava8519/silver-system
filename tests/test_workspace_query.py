@@ -36,6 +36,18 @@ class WorkspaceQueryTests(unittest.TestCase):
             line = (self.root / opened["path"]).read_text().splitlines()[opened["start"] - 1]
             self.assertEqual(line, item["answer"])
 
+    def test_source_decisions_exclude_editor_comments_and_fenced_examples(self):
+        hidden = "<!-- Черновик\nРешили покрасить зал.\n-->\n~~~md\nРешили убрать зал.\n~~~\n"
+        project = self.create("project", "Пробный зал", hidden, direction=self.garden["id"])
+        prompt = {"query": "Что решили по проекту «Пробный зал»?"}
+        for scope in ({"directionIds": [self.garden["id"]]}, {}):
+            self.assertEqual(self.reader.ask({**prompt, **scope})["items"], [])
+        visible = "Решили открыть зал в субботу."
+        storage.update(self.root, project["id"], hidden + visible, project["revision"])
+        item, = self.reader.ask(prompt)["items"]
+        self.assertEqual(item["answer"], visible)
+        self.assertEqual((self.root / item["source"]["path"]).read_text().splitlines()[item["source"]["start"]-1], visible)
+
     def test_direction_filter_cannot_broaden_a_limited_reader(self):
         limited = query.WorkspaceQuery(self.root, [self.garden["id"]])
         prompt = {"query": "Что решили по Ирису и Эхо?"}

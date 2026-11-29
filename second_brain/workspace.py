@@ -11,6 +11,7 @@ from . import storage
 # Public API spelling and the corresponding user-editable YAML fields.
 FIELDS = {"title": "title", "aliases": "aliases", "direction": "direction",
           "status": "status", "due": "due", "projectStart": "project_start", "nextStep": "next_step"}
+_LINKED_KINDS = {"People": ("person",), "Plans": ("plan",), "Reports": ("report_issue", "weekly_review")}
 
 
 class Workspace:
@@ -39,7 +40,6 @@ class Workspace:
     def overview(self):
         from .check_records import card_headers
         records = []
-        ids = set()
         folders = {}
         people_count = 0
         for current, directories, filenames in os.walk(self.root):
@@ -52,27 +52,33 @@ class Workspace:
             if parent in folders:
                 paths = (parent / name for name in filenames if not name.startswith("."))
                 folders[parent]["files"] = sum(not path.is_symlink() and path.is_file() for path in paths)
-        for path, record in card_headers(self.root):
+        headers = list(card_headers(self.root))
+        for path, _ in headers:
+            if path.parent in folders and not path.name.startswith("."):
+                folders[path.parent]["count"] += 1
+        # The three general record types share one lookup namespace.
+        lookup_kinds = set(storage.KINDS) | {"person", "team", "task", "plan"}
+        lookups = ((path, record) for path, record in headers if record["type"] in lookup_kinds)
+        unique, conflicts = storage.partition_records(
+            lookups, lambda record: ("record" if record["type"] in storage.KINDS else record["type"], record["id"]))
+        for path, record in unique:
             kind = record["type"]
-            if kind in storage.KINDS or kind in ("person", "team", "task", "plan"):
-                # The three general record types share one lookup namespace.
-                identity = ("record" if kind in storage.KINDS else kind, record["id"])
-                if identity in ids:
-                    raise ValueError(f"Один ID найден в нескольких файлах: {record['id']}")
-                ids.add(identity)
             if kind in storage.KINDS:
                 records.append(self._summary(path, record))
             if kind == "person":
                 people_count += 1
-            if path.parent in folders and not path.name.startswith("."):
-                folders[path.parent]["count"] += 1
         # The top-down walk inserted each parent before its descendants.
         for path in reversed(folders):
             if path.parent in folders:
                 folders[path.parent]["files"] += folders[path]["files"]
                 folders[path.parent]["count"] += folders[path]["count"]
         rows = sorted(folders.values(), key=lambda row: row["path"])
-        return {"name": self.root.name, "records": records, "folders": rows, "peopleCount": people_count}
+        result = {"name": self.root.name, "records": records, "folders": rows, "peopleCount": people_count}
+        if conflicts:
+            result["warnings"] = [storage.duplicate_message([path.relative_to(self.root) for path in paths])
+                                  for paths in list(conflicts.values())[:3]]
+            result["warningTotal"] = len(conflicts)
+        return result
 
     def _detail(self, path, expected_id=None, *, current=False, line=None, revision=None, data=None):
         if data is None:
@@ -125,7 +131,8 @@ class Workspace:
         parts = relative.split("/") if isinstance(relative, str) else []
         name_only = len(parts) == 1 and short
         archive = len(parts) == 4 and parts[:2] == ["Archive", "ProjectHistory"]
-        if (not (name_only or len(parts) >= 2 and parts[0] in storage.KINDS.values() or archive)
+        path_allowed = len(parts) >= 2 and (parts[0] in storage.KINDS.values() or parts[0] in ("Plans", "Reports"))
+        if (not (name_only or path_allowed or archive)
                 or not parts[-1].lower().endswith(".md")
                 or any(not part or part.startswith(".") or "\\" in part or ":" in part
                        or any(ord(char) < 32 for char in part) for part in parts)):
@@ -142,22 +149,24 @@ class Workspace:
             name = name_key(parts[-1])
             matches = [p for p in storage.iter_markdown_paths(self.root)
                        if name_key(p.name) == name and not any(part.startswith(".") for part in p.relative_to(self.root).parts)]
-            from .people import People
-            matches.extend(p for p in People(self.root).paths()
-                           if name_key(p.name) == name and storage._header_has(storage.read_header(p), b"type:", "person"))
+            for folder, kinds in _LINKED_KINDS.items():
+                matches.extend(p for p in storage.iter_markdown_paths(self.root, folders=(folder,))
+                               if name_key(p.name) == name and not any(part.startswith(".") for part in p.relative_to(self.root).parts)
+                               and storage._header_matches(storage.read_header(p), b"type:", kinds))
             if len(matches) > 1:
                 raise ValueError("Найдено несколько файлов с таким именем. Уточните путь в ссылке.")
             if matches:
                 path = matches[0]
         if path is None or not path.is_file():
             raise FileNotFoundError(relative)
-        if path.relative_to(self.root).parts[0] == "People":
-            # The people screen applies its own visibility rules. Return only its address here.
+        kinds = _LINKED_KINDS.get(path.relative_to(self.root).parts[0])
+        if kinds:
+            # The destination screen handles its own permissions, revision and presentation.
             try:
-                person, _ = storage._parse_record(path, storage.read_header(path), kinds={"person"})
+                record, _ = storage._parse_record(path, storage.read_header(path), kinds=kinds)
             except storage.UnmanagedMarkdown:
                 raise FileNotFoundError(relative) from None
-            return {"type": "person", "id": person["id"]}
+            return {"type": record["type"], "id": record["id"]}
         try:
             return self._detail(path, current=current)
         except storage.UnmanagedMarkdown:

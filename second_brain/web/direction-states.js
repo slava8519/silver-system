@@ -59,7 +59,9 @@ function directionCard(ui, area) {
   const event = area.latest;
   const history = node("div", "direction-latest");
   const label = node("div", "direction-event-head");
-  label.append(node("h4", "direction-label", area.hasUndated && event?.date ? "Последнее по дате" : "Последнее событие"));
+  const headingText = area.sameDayTotal ? "События за последнюю дату"
+    : area.hasUndated && event?.date ? "Последнее по дате" : "Последнее событие";
+  label.append(node("h4", "direction-label", headingText));
   if (event?.date) {
     const stamp = node("time", "direction-date", dateFormat.format(new Date(event.date + "T00:00:00Z")));
     stamp.dateTime = event.date;
@@ -67,12 +69,17 @@ function directionCard(ui, area) {
   } else if (event) label.append(node("span", "direction-date", "Дата не указана"));
   history.append(label);
   if (event) {
-    history.append(node("p", "direction-event-text", event.text));
-    const origin = node("div", "direction-evidence");
-    if (event.record.id !== area.id) origin.append(node("span", "", event.record.title));
-    const source = sourceLink(ui, event);
-    if (source) origin.append(source);
-    if (origin.childElementCount) history.append(origin);
+    const entries = [event, ...(area.sameDay || [])];
+    for (const entry of entries) {
+      history.append(node("p", "direction-event-text", entry.text));
+      const origin = node("div", "direction-evidence");
+      if (entry.record.id !== area.id) origin.append(node("span", "", entry.record.title));
+      const source = sourceLink(ui, entry);
+      if (source) origin.append(source);
+      if (origin.childElementCount) history.append(origin);
+    }
+    if (area.sameDayTotal + 1 > entries.length)
+      history.append(node("p", "direction-empty", `Показано ${entries.length} из ${area.sameDayTotal + 1} событий за дату.`));
   } else {
     history.append(node("p", "direction-empty", area.hasUndated
       ? "У событий нет дат. Определить последнее пока нельзя." : "События пока не записаны."));

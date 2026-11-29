@@ -24,7 +24,12 @@ export function localNote(cardPath, href, {wiki = false} = {}) {
       parts.push(part);
     }
   }
-  if (wiki && parts.length && !/\.md$/i.test(parts.at(-1))) parts[parts.length - 1] += ".md";
+  const filename = parts.at(-1) || "";
+  // A dotted title such as “QA-Radio 08.06.26” can still be an extensionless note.
+  const attachment = /\.(?:pdf|png|jpe?g|gif|bmp|webp|avif|svg|tiff?|heic|mp[34]|m4[av]|mov|ogg|ogv|webm|wav|flac)$/i.test(filename)
+    || (parts[0] === "Sources" && parts[1] === "Attachments" && /\.[^.]+$/.test(filename));
+  if (attachment && !/\.md$/i.test(filename)) return {path:parts.join("/"), subpath, attachment:true};
+  if (wiki && parts.length && !/\.md$/i.test(filename)) parts[parts.length - 1] += ".md";
   return /\.md$/i.test(parts.at(-1) || "") ? {path: parts.join("/"), subpath} : null;
 }
 

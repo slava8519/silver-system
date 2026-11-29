@@ -3,7 +3,7 @@ import {markdownEditor} from "./markdown-editor.js";
 import {cardLinks} from "./gantt-detail.js";
 import {copyControls, reportPlainText} from "./report-document.js";
 import {recordDocument} from "./record-document.js";
-import {issueForm, seriesForm, templateForm} from "./report-forms.js";
+import {issueForm, seriesForm, sourceList, templateForm} from "./report-forms.js";
 import {templateChanges} from "./report-template-changes.js";
 
 const cadenceNames = {daily: "Ежедневно", weekly: "Еженедельно", biweekly: "Раз в две недели", monthly: "Ежемесячно", quarterly: "Ежеквартально", yearly: "Ежегодно"};
@@ -111,7 +111,7 @@ export function reportsView(ui) {
     let kind = item.seriesTitle || (item.seriesId ? "Выпуск серии" : "Разовый отчёт");
     if (item.kind === "weekly_review") kind = "Недельный обзор плана";
     const details = node("div");
-    const status = issueStatusNames[item.editorialStatus];
+    const status = item.approvalState === "legacy" ? "Готовый выпуск · редакция не сверена" : issueStatusNames[item.editorialStatus];
     details.append(node("h3", "", item.title), node("small", "", [status, kind].filter(Boolean).join(" · ")));
     row.append(details, node("span", "report-period", period(item.start, item.end)), node("span", "report-arrow", "→"));
     row.lastElementChild.setAttribute("aria-hidden", "true");
@@ -276,21 +276,50 @@ export function reportsView(ui) {
     const documentView = prose(vault, issue.body, issue.path, issue.legacySnapshotLinks);
     const first = documentView.firstElementChild;
     if (first?.tagName === "H2" && first.textContent === issue.title) first.remove();
-    const edit = button("Редактировать текст", secondary, () => {
+    const canEditSources = issue.kind === "report_issue" && issue.editorialStatus !== "posted";
+    function openEdit(trigger, focusSources = false) {
       const form = node("form");
       const body = node("textarea");
       body.name = "body";
       body.value = issue.body;
       body.required = true;
       form.append(markdownEditor(ui, body, {label:"Текст выпуска", render:text => prose(vault, text, issue.path)}));
-      documentForm(ui, {form, fields:{body}, original:issue,
-        valuesOf:latest => ({body:latest.body.replace(/\r\n?/g, "\n")}),
+      const fields = {body};
+      let getSources;
+      function sourceValues(current) {
+        return JSON.stringify(current.sources.map(({keep, path, line, quote, claim}) => ({keep, path, line, quote, claim})));
+      }
+      if (canEditSources) {
+        const holder = node("div"), model = node("input");
+        model.type = "hidden"; model.name = "Источники выпуска";
+        model.value = sourceValues(issue);
+        fields.sources = model;
+        form.append(holder, model);
+        const render = () => {
+          holder.replaceChildren();
+          getSources = sourceList(ui, holder, JSON.parse(model.value), () => {
+            model.value = JSON.stringify(getSources(false));
+          });
+        };
+        model.addEventListener("input", render);
+        render();
+      }
+      documentForm(ui, {form, fields, original:issue,
+        valuesOf:latest => ({body:latest.body.replace(/\r\n?/g, "\n"),
+          ...(canEditSources ? {sources:sourceValues(latest)} : {})}),
         read:() => get("issue", {id}),
-        save:(values, baseline, revision) => api("reports/edit", {id, revision, body:values.body}),
+        save:(values, baseline, revision) => {
+          const selected = getSources?.();
+          return api("reports/edit", {id, revision, body:values.body,
+            ...(selected && values.sources !== baseline.sources
+              ? {sources:selected.map(item => item.keep ? {keep:item.keep} : item)} : {})});
+        },
         onSaved:ui.refreshAfterEdit,
-        dialog:{title:"Редактировать отчёт", context:issue.title, trigger:edit, initialFocus:body}
+        dialog:{title:"Редактировать отчёт", context:issue.title, trigger,
+          initialFocus:focusSources ? form.querySelector(".report-source-head button") : body}
       });
-    });
+    }
+    const edit = button("Редактировать текст", secondary, () => openEdit(edit));
     edit.dataset.editDocument = "";
     paper.append(copyControls(ui, [
       {label: "Скопировать текст", primary: true, text: () => reportPlainText(issue.body), success: "Текст выпуска скопирован."},
@@ -317,15 +346,26 @@ export function reportsView(ui) {
         if (source.quote) entry.append(node("blockquote", "", source.quote));
         const label = source.path + " · строка " + source.line;
         if (source.available !== false && source.href) entry.append(link(label, source.href, "text-link"));
-        else entry.append(node("small", "", "Источник " + (i + 1) + " · " + label + " · строка недоступна"));
+        else {
+          entry.append(node("small", "", "Источник " + (i + 1) + " · " + label + " · строка недоступна"));
+          if (source.href) entry.append(link("Сохранённая цитата", source.href, "text-link"));
+        }
         group.append(entry);
       });
       paper.append(group);
     }
+    if (canEditSources) {
+      const editSources = button("Изменить источники", secondary, () => openEdit(editSources, true));
+      aside.append(editSources);
+    }
+    const approvalNotice = node("p", "report-meta");
+    if (issue.approvalState === "legacy") approvalNotice.textContent = "Утверждение записано в прежней версии. Для проверки текущего текста утвердите эту редакцию.";
+    if (issue.approvalState === "changed") approvalNotice.textContent = "После утверждения выпуск изменён в Markdown. Сверьте эту редакцию перед финализацией.";
+    if (approvalNotice.textContent) aside.append(approvalNotice);
     if (issue.finalizedUnavailable) aside.append(node("p", "report-meta",
       "При финализации были недоступны источники № " + issue.finalizedUnavailable + "."));
     if (issue.path) aside.append(cardLinks(ui, vault.root)("Открыть файл в Obsidian ↗", issue.path));
-    if (issue.editorialStatus === "draft") {
+    if (issue.editorialStatus === "draft" || issue.approvalState === "legacy") {
       const feedback = node("div");
       const finalize = button(unavailable.length ? "Финализировать с недоступными источниками" : "Финализировать выпуск", primary, async () => {
         if (finalize.disabled) return;
@@ -336,6 +376,7 @@ export function reportsView(ui) {
           issue.revision = result.revision;
           issue.editorialStatus = result.editorialStatus;
           status.textContent = issueStatusNames[result.editorialStatus];
+          approvalNotice.remove();
           const done = node("p", "report-status", unavailable.length ?
             "Выпуск финализирован с оговоркой. Недоступные источники № " + unavailable.join(", ") + "." : "Выпуск финализирован.");
           done.setAttribute("role", "status");

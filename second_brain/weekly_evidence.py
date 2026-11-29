@@ -35,33 +35,49 @@ def _period(closed, start, end, timezone_name):
 def _task_records(planning, rows):
     """Usually only the snapshot's named task files are needed. Follow renames by ID."""
     pending = previous_versions(planning.root)
-    records, moved = {}, set()
+    records, problems, moved = {}, {}, set()
+
+    def problem(path, error):
+        relative = path.relative_to(planning.root).as_posix()
+        return str(error).replace(str(path), relative) if str(path) in str(error) else f"{relative} — {error}"
+
     for row in rows:
         if not row.get("path") or not row.get("revision"):
             continue
         relative = PurePosixPath(row["path"])
         if relative.parts[:1] != ("Tasks",) or ".." in relative.parts or relative.suffix.lower() != ".md":
             raise ValueError("Проверьте путь к работе в снимке.")
-        path = storage._inside(planning.root, relative)
-        if path.is_file():
-            raw = path.read_bytes()
-            if path in pending:
-                before, after_hash = pending[path]
-                if sha256(raw).hexdigest() == after_hash:
-                    raw = before
-            try:
+        path = planning.root / relative
+        try:
+            path = storage._inside(planning.root, relative)
+            if path.is_file():
+                raw = path.read_bytes()
+                if path in pending:
+                    before, after_hash = pending[path]
+                    if sha256(raw).hexdigest() == after_hash:
+                        raw = before
                 record, _ = storage._parse_record(path, raw, kinds=("task",), optional_scalars=TASK_SCALARS)
-            except storage.UnmanagedMarkdown:
-                record = None
-            if record and record["id"] == row["id"]:
-                records[row["id"]] = record, relative.as_posix()
-                continue
+                if record["id"] == row["id"]:
+                    records[row["id"]] = record, relative.as_posix()
+                    continue
+        except storage.UnmanagedMarkdown:
+            pass
+        except (ValueError, OSError) as error:
+            problems[row["id"]] = problem(path, error)
         moved.add(row["id"])
     if moved:
-        for path, _, record, _ in planning._entries("task"):
-            if record["id"] in moved:
-                records[record["id"]] = record, path.relative_to(planning.root).as_posix()
-    return records
+        def unreadable(path, error):
+            try:
+                header = storage.read_header(path)
+            except (ValueError, OSError):
+                return
+            for identifier in moved:
+                if storage._header_has(header, b"id:", identifier):
+                    problems[identifier] = problem(path, error)
+
+        for path, _, record, _ in planning._read_entries("task", moved, on_error=unreadable):
+            records[record["id"]] = record, path.relative_to(planning.root).as_posix()
+    return records, problems
 
 
 def _recorded(updated, cutoff, unchanged=False):
@@ -201,7 +217,7 @@ def build_weekly_evidence(root, plan_id, *, start=None, end=None, timezone_name=
         start, end = _period(closed, start, end, timezone_name)
         cutoff = closed, "." in plan["closedAt"]
         facts, warnings = [], []
-        records = _task_records(planning, plan["items"])
+        records, problems = _task_records(planning, plan["items"])
         legacy_rows = [row for row in plan["items"] if not row.get("revision") and not row.get("missing")]
         if legacy_rows:
             source = _snapshot_fact(plan, legacy_rows[0])["sources"]
@@ -212,7 +228,11 @@ def build_weekly_evidence(root, plan_id, *, start=None, end=None, timezone_name=
             snapshot = _snapshot_fact(plan, row)
             facts.append(snapshot)
             notes = []
-            facts.extend(_events(row, records.get(row["id"]), cutoff, start, end, snapshot, planning.root, notes))
+            identifier = row["id"]
+            if identifier in problems and identifier not in records:
+                notes.append(f'«{snapshot["title"]}» — карточка событий недоступна: {problems[identifier]}')
+            else:
+                facts.extend(_events(row, records.get(identifier), cutoff, start, end, snapshot, planning.root, notes))
             for note in dict.fromkeys(notes):
                 warnings.append({"text": note, "sources": [dict(snapshot["sources"][0])]})
         return {"planId": plan_id, "planTitle": plan["title"], "planPath": plan["path"], "closedAt": plan["closedAt"],

@@ -2,7 +2,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from second_brain import brief, search, storage
+from second_brain import brief, project_updates, search, storage
 from second_brain.batch import Batch
 from second_brain.query import WorkspaceQuery
 from second_brain.workspace import Workspace
@@ -16,6 +16,36 @@ class ProjectUpdateQueries(unittest.TestCase):
         self.batch = Batch(self.root)
         self.reader = WorkspaceQuery(self.root)
         self.workspace = Workspace(self.root)
+
+    def test_generated_answers_require_their_visible_markdown_origin_after_refresh_or_index_rebuild(self):
+        path = storage.create(self.root, "project", "Издание")
+        identifier = storage.read_record(path)["id"]
+        claim = "Решили печатать карты на матовой бумаге."
+        note = storage.create(self.root, "note", "Протокол", claim)
+        source = {"path": note.relative_to(self.root).as_posix(), "line": storage.read_record(note)["body_start"],
+                  "quote": claim}
+        for field in ("event", "brief"):
+            project_updates.write_update(self.root, identifier, field=field, text=claim, sources=[source],
+                                         revision=storage.read_record(path)["revision"])
+        original = note.read_bytes()
+        questions = ("Что решили по проекту «Издание»?", "Коротко по проекту «Издание»",
+                     "Что изменилось по проекту «Издание»?")
+        for question in questions:
+            self.assertEqual(self.reader.ask({"query": question})["items"][0]["answer"], claim)
+        note.write_text(note.read_text().replace(claim, "<!-- Черновик\n" + claim + "\n-->"))
+        before = path.read_bytes()
+        for question in questions:
+            answer = self.reader.ask({"query": question})
+            self.assertEqual(answer["items"], [])
+            self.assertIn("требует сверки", answer["message"])
+        self.assertEqual(before, path.read_bytes())
+        self.assertEqual(project_updates.read_updates(self.root, identifier)["events"][0]["text"], claim)
+        with path.open("a") as stream:
+            stream.write("\n## Решения владельца\nРешили печатать синие карты.\n")
+        result = self.reader.ask({"query": questions[0]})
+        self.assertEqual(result["items"][0]["answer"], "Решили печатать синие карты.")
+        note.write_bytes(original)
+        self.assertEqual(self.reader.ask({"query": questions[1]})["items"][0]["answer"], claim)
 
     def project(self, direction, title, alias):
         area = storage.read_record(storage.create(self.root, "direction", direction))["id"]

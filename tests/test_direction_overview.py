@@ -14,6 +14,22 @@ from second_brain.schedule import Schedule
 
 
 class DirectionOverviewTests(unittest.TestCase):
+    def test_same_date_uses_project_journal_order_independently_of_citation_position(self):
+        area, _ = self.create("direction", "Эксплуатация")
+        project, card = self.create("project", "Проверки", direction=area)
+        morning, evening = "Утром дверь закрыта.", "Вечером дверь открыта."
+        day = "2026-11-28"
+        _, note = self.create("note", "Протокол", f"{day} · {evening}\n{day} · {morning}", direction=area)
+        for text in (morning, evening):
+            quote = f"{day} · {text}"
+            line = note.read_text().splitlines().index(quote) + 1
+            project_updates.write_update(self.root, project, field="event", text=text, date=day,
+                                         sources=[{"path": str(note.relative_to(self.root)), "line": line, "quote": quote}],
+                                         revision=storage.read_record(card)["revision"])
+        row = self.row(area)
+        self.assertEqual(row["latest"]["text"], evening)
+        self.assertEqual([item["text"] for item in row["sameDay"]], [morning])
+
     def test_setext_and_nested_event_headings_keep_the_source_line(self):
         for heading, events in (("## Коротко", "## События"), ("Коротко\n-------", "События\n-------")):
             body = (heading + "\nПодписан договор.\n\n" + events + "\n### Ноябрь\n"

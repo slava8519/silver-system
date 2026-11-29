@@ -93,6 +93,25 @@ class WeeklyEvidenceTests(unittest.TestCase):
         self.assertEqual(warning['sources'], snapshot['sources'])
         self.assertEqual(path.read_text(), legacy)
 
+    def test_each_task_with_a_newer_schema_keeps_its_snapshot_and_other_events(self):
+        old = self.planning.create_task('Старая версия')
+        self.planning.add_task(self.plan['id'], old['id'])
+        self.event('2026-11-21T11:00:00+00:00')
+        self.close()
+        path = self.root / old['path']
+        original = path.read_bytes()
+        path.write_bytes(original.replace(b'schema_version: 1', b'schema_version: 2', 1))
+        # The fallback used to follow a renamed task must also isolate unreadable siblings.
+        other_path = self.root / self.task['path']
+        other_path.rename(other_path.with_name('Проверка переименована.md'))
+        result = self.review()
+        self.assertEqual(sorted(f['kind'] for f in result['facts']), ['event', 'snapshot', 'snapshot'])
+        warning, = result['warnings']
+        self.assertIn(old['path'], warning['text'])
+        self.assertIn('схемы 2', warning['text'])
+        path.write_bytes(original)
+        self.assertFalse(self.review()['warnings'])
+
     def test_unknown_native_change_does_not_restore_removed_managed_event(self):
         self.event('2026-11-21T11:00:00+00:00')
         path = self.root / self.task['path']

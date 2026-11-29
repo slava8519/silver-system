@@ -128,7 +128,7 @@ test("selected task separates readiness from completion and an old snapshot neve
   const snapshot = data => snapshotInspector(ui, {plan, row:{...row, ...data}, root});
   assert.ok(!snapshot({}).textContent.includes("Готовность при закрытии"));
   assert.ok(snapshot({readiness:{...readiness, value:"32.5", kind:"fact"}}).textContent
-    .includes("Готовность при закрытии33% · Факт · " + dateText(readiness.date)));
+    .includes("Готовность при закрытии32,5% · Факт · " + dateText(readiness.date)));
 });
 
 test("task, KR and closed plan open the cited Inbox original in the browser and the bound Obsidian frame", () => {

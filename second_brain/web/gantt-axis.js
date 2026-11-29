@@ -6,6 +6,7 @@ const dayMonth = print({day: "numeric", month: "short"});
 const monthYear = print({month: "long", year: "numeric"});
 const monthName = print({month: "short"});
 const numericDate = print({day: "2-digit", month: "2-digit"});
+const percentNumber = new Intl.NumberFormat("ru-RU", {maximumFractionDigits:2});
 
 export const dateLabels = Object.freeze({
   start: "Начало", due: "Согласованный срок", forecast: "Прогноз", completed: "Факт завершения"
@@ -26,7 +27,11 @@ export function progressValue(value) {
 
 export function progressText(value) {
   const number = progressValue(value);
-  return number === null ? "—" : Math.round(number) + "%";
+  if (number === null) return "—";
+  const text = percentNumber.format(number);
+  if (text === "0" && number > 0) return "<0,01%";
+  if (text === "100" && number < 100) return ">99,99%";
+  return text + "%";
 }
 
 // The chart describes stored dates relative to the selected snapshot. A

@@ -70,6 +70,64 @@ def source_fragment(root, path, record, number, *, linked=True, visible=None, ci
     return source
 
 
+class _ProjectAnswerSources:
+    """Check the Markdown origins of generated summaries and events selected for an answer."""
+
+    def __init__(self, root):
+        self.root = root
+        self.records = {}
+        self.checked = {}
+        self.visible_notes = {}
+        self.rows = {}
+        self.warnings = set()
+
+    def _available(self, source):
+        from . import evidence
+        # An immutable Inbox original has its own verification and availability
+        # indicator. Markdown origins can additionally move into comments or examples.
+        if evidence.is_original_path(source["path"]):
+            return True
+        key = (source["id"], source["ref"], source["quote"])
+        if key not in self.checked:
+            try:
+                resolved = evidence.resolve_source(self.root, source, records=self.records, allow_originals=True)
+                path = storage._inside(self.root, resolved["path"])
+                if path not in self.records:
+                    self.records[path] = (archive_reader.read_path(self.root, path)
+                                          if archive_reader.archive_path(Path(resolved["path"]))
+                                          else storage.read_record(path, include_raw=True))
+                origin = self.records[path]
+                available = True
+                if origin["type"] == "note":
+                    if path not in self.visible_notes:
+                        self.visible_notes[path] = dict(visible_body_lines(origin))
+                    available = source["quote"] in self.visible_notes[path].get(resolved["line"], "")
+            except (ValueError, OSError):
+                available = False
+            self.checked[key] = available
+        return self.checked[key]
+
+    def accepts(self, entry, title):
+        if entry["manual"] or not entry["sources"] or any(self._available(src) for src in entry["sources"]):
+            return True
+        self.warnings.add(f"«{title}» — основание автоматической записи требует сверки.")
+        return False
+
+    def accepts_line(self, record, number):
+        from . import project_updates
+        key = record["id"]
+        if key not in self.rows:
+            rows = {}
+            if project_updates._ENTRY in record["body"]:
+                for entry in project_updates.projection(record)[0]:
+                    if not entry["manual"]:
+                        for n in range(entry["line"], entry["end"] + 1):
+                            rows[n] = entry
+            self.rows[key] = rows
+        entry = self.rows[key].get(number)
+        return not entry or self.accepts(entry, record["title"])
+
+
 class WorkspaceQuery:
     """Read project and note bodies in a vault, optionally limited to named direction IDs."""
 
@@ -108,15 +166,22 @@ class WorkspaceQuery:
         except (OSError, ValueError):
             ref.update(available=False, quote=fact["quote"], line=fact["line"])
 
-    def _project_updates(self, request, scoped, limit, *, allow_state):
+    def _project_updates(self, request, scoped, limit, *, allow_state, origins):
         from . import project_updates
         fields, names, message, period = request
         briefs, events, gaps = [], [], []
         total = 0
         for record_id, label in names.items():
             path, record = scoped[record_id]
+            unavailable = set()
+            def accept(entry):
+                if entry["field"] not in fields or origins.accepts(entry, label):
+                    return True
+                unavailable.add(entry["field"])
+                return False
             updates = project_updates.read_record_updates(self.root, path, record, limit=limit,
-                                                          start=period[0], end=period[1], include_archived="event" in fields)
+                                                          start=period[0], end=period[1], include_archived="event" in fields,
+                                                          accept_entry=accept)
             warnings = updates.get("warnings", [])
             if warnings:
                 gaps.append(f"«{label}» — часть журнала требует сверки. " + " ".join(warnings))
@@ -132,12 +197,12 @@ class WorkspaceQuery:
                         if kind in ("status", "next_step"):
                             briefs.append((record, path, label, kind, {"text": current[kind], "source": source}))
                             total += 1
-                elif not warnings:
+                elif not warnings and "brief" not in unavailable:
                     gaps.append(f"«{label}» — сводка «Коротко» пока не записана.")
             if "event" in fields:
                 total += updates["total"]
                 events.extend((record, path, label, "event", entry) for entry in updates["events"])
-                if not updates["total"] and not warnings:
+                if not updates["total"] and not warnings and "event" not in unavailable:
                     gap = ("в журнале проекта нет датированных событий за указанный период" if any(period)
                            else "в отдельном журнале проекта пока нет записей")
                     gaps.append(f"«{label}» — {gap}.")
@@ -161,7 +226,7 @@ class WorkspaceQuery:
                 item["date"] = entry["date"]
             items.append(item)
         return {"items": items, "total": total, "truncated": total > len(items),
-                "message": " ".join(filter(None, [message, *gaps]))}
+                "message": " ".join(filter(None, [message, *gaps, *sorted(origins.warnings)]))}
 
     def ask(self, data):
         query = data.get("query")
@@ -259,13 +324,15 @@ class WorkspaceQuery:
             return {"items": items[:limit], "total": len(items), "truncated": len(items[:limit]) < len(items),
                     "message": " ".join(filter(None, [message, *gaps]))}
 
+        origins = _ProjectAnswerSources(self.root)
         update_request = questions.project_update_request(query, projects)
         if update_request and (not history or "event" in update_request[0]):
             if history:
                 update_request = (["event"], *update_request[1:])
             for identifier in update_request[1]:
                 load(identifier)
-            return self._project_updates(update_request, scoped, limit or 5, allow_state=not questions.asks_for_brief(query))
+            return self._project_updates(update_request, scoped, limit or 5,
+                                         allow_state=not questions.asks_for_brief(query), origins=origins)
         if self.include_people and not history:
             from .people import People
             facts = search_index.shared_facts(db, scope) if db is not None else People(self.root).shared_facts(direction_ids=scope)
@@ -281,16 +348,19 @@ class WorkspaceQuery:
             for identifier, (_, record) in scoped.items():
                 if mentions and identifier not in mentions:
                     continue
+                guard = {}
+                if record["type"] in ("project", "project_history"):
+                    guard["accept_line"] = lambda n, key=identifier: origins.accepts_line(load(key), n)
                 if lines is not None and record["type"] != "person-fact":
                     if identifier not in lines:
                         continue
                     # A recorded decision can inherit its meaning from a section heading.
                     # Other unnamed subjects are scored solely from matching source lines.
                     if not decisions:
-                        yield {**record, "candidate_lines": lines[identifier], "history_only": history}
+                        yield {**record, **guard, "candidate_lines": lines[identifier], "history_only": history}
                         continue
                 current = load(identifier)
-                yield {**current, "candidate_lines": visible_body_lines(current, history=history), "history_only": history}
+                yield {**current, **guard, "candidate_lines": visible_body_lines(current, history=history), "history_only": history}
 
         matches, missing = questions.passages(query, [r for _, r in scoped.values()], candidates_for=candidates,
                                               history=history)
@@ -319,7 +389,7 @@ class WorkspaceQuery:
             message = "В выбранных записях не найден фрагмент, подтверждающий ответ."
         elif missing:
             message = "Не найден подтверждающий фрагмент для: " + ", ".join(missing) + "."
-        result = {"items": items, "message": message}
+        result = {"items": items, "message": " ".join(filter(None, [message, *sorted(origins.warnings)]))}
         if limit is not None:
             result.update(total=len(matches), truncated=len(matches) > len(items))
         return result

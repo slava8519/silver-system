@@ -34,6 +34,47 @@ def fenced_lines(lines, *, comments=False):
     return code, opening
 
 
+# A quoted or escaped Markdown example of an HTML delimiter is still visible text.
+_INLINE_OR_COMMENT = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|\\[\\<`]|(?P<opener><!--)")
+
+
+def prose_lines(lines, *, keep_markers=()):
+    """Yield visible prose with source line indices, omitting comments and fenced examples."""
+    fence = ""
+    comment = False
+    for index, line in enumerate(lines):
+        if not comment:
+            match = FENCE.match(line)
+            if fence:
+                if match and match[1].startswith(fence) and not match[2].strip():
+                    fence = ""
+                continue
+            if match and (match[1][0] != "`" or "`" not in match[2]):
+                fence = match[1]
+                continue
+        if not comment and line.startswith(keep_markers):
+            yield index, line
+            continue
+        visible = []
+        rest = line
+        while rest:
+            if comment:
+                _, stop, rest = rest.partition("-->")
+                comment = not stop
+            else:
+                opener = next((m for m in _INLINE_OR_COMMENT.finditer(rest) if m["opener"]), None) if "<!--" in rest else None
+                if opener is None:
+                    visible.append(rest)
+                    break
+                visible.append(rest[:opener.start()])
+                rest = rest[opener.end():]
+                comment = True
+        if visible or (not line and not comment):
+            text = "".join(visible)
+            if text.strip() or not line.strip():
+                yield index, text
+
+
 _ATX = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*)|$)")
 _SETEXT = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
 _NON_PARAGRAPH = re.compile(r"^(?: {4}| {0,3}(?:\t|>|[-+*]\s|\d+[.)]\s|<|\[[^\]]+\]:))")

@@ -100,9 +100,14 @@ test("Forecast, actual and baseline date produce an interval when no due date is
   assert.equal(scheduleMarks({baseline:"2026-11-10"},november)[0].kind, "baseline");
 });
 
-test("Readiness labels round to whole percentages while bars retain the recorded fraction", () => {
-  assert.equal(progressText("62.04"),"62%");
-  assert.equal(progressText("50.5"),"51%");
+test("Readiness labels retain fractions and distinguish near-boundary values", () => {
+  assert.equal(progressText("62.04"),"62,04%");
+  assert.equal(progressText("50.5"),"50,5%");
+  assert.equal(progressText("99.6"),"99,6%");
+  assert.equal(progressText("0.4"),"0,4%");
+  assert.equal(progressText("0.002"),"<0,01%");
+  assert.equal(progressText("99.999"),">99,99%");
+  assert.equal(progressText("100"),"100%");
   assert.equal(progressValue("50.5"),50.5);
   assert.equal(progressText("0"),"0%");
   assert.equal(progressText(null),"—");

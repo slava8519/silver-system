@@ -49,6 +49,32 @@ class RelationMapTests(unittest.TestCase):
         with self.assertRaisesRegex(storage.ConflictError, "нескольких файлах"):
             self.service.query("focus", id=good)
 
+    def test_duplicate_reports_paths_and_leaves_independent_records_and_relations_open(self):
+        from second_brain import brief
+        from second_brain.workspace import Workspace
+        area = self.card("direction", "Огород")
+        unique = self.card("project", "Полив", direction=area)
+        duplicate = self.card("project", "Теплица", direction=area)
+        original = storage.find_record(self.root, duplicate)
+        clone = original.with_name("Теплица (копия).md")
+        clone.write_bytes(original.read_bytes())
+        paths = [str(p.relative_to(self.root)) for p in (original, clone)]
+        summary = brief.overview(Workspace(self.root).overview(), None)
+        self.assertEqual(summary["counts"]["project"], 1)
+        focused = self.service.query("focus", id=unique)
+        self.assertEqual(focused["focus"]["id"], unique)
+        for warning in (summary["warnings"][0], focused["warnings"][0]["message"]):
+            for path in paths:
+                self.assertIn(path, warning)
+        self.assertEqual([row["id"] for row in self.group(area, "projects")], [unique])
+        with self.assertRaises(storage.ConflictError):
+            self.service.query("focus", id=duplicate)
+        before = original.read_bytes()
+        with self.assertRaises(storage.ConflictError):
+            storage.update(self.root, duplicate, "Произвольный текст", storage.read_record(original)["revision"])
+        self.assertEqual(before, original.read_bytes())
+        self.assertEqual(before, clone.read_bytes())
+
     def test_direct_edges_work_in_both_directions_across_three_domains(self):
         for title in ("ИТ", "Дом", "Парфюмерия"):
             direction = self.card("direction", title)

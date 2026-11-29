@@ -411,6 +411,11 @@ def _related(term, words):
                for w in words)
 
 
+def is_question_line(line):
+    text = re.sub(r"\s+\^[\w-]+\s*$", "", line).rstrip()
+    return text.rstrip('»”"*_').endswith(("?", "?!"))
+
+
 def _best_line(record, details, interval, decisions, goals, named, *, observation):
     history = record.get("history_only", False)
     if named and record["type"] == "project" and not (history or interval or decisions or goals):
@@ -434,7 +439,7 @@ def _best_line(record, details, interval, decisions, goals, named, *, observatio
                 sections.pop()
             sections.append((level, heading[2]))
             continue
-        if not line.strip():
+        if not line.strip() or is_question_line(line):
             continue
         if interval and not (observed_interval(interval, line) if observation else interval <= elapsed_intervals(line)):
             continue
@@ -462,7 +467,7 @@ def _best_line(record, details, interval, decisions, goals, named, *, observatio
             context = " ".join(heading_text for _, heading_text in sections)
             recorded = _RECORDED_DECISION.search(line)
             proposal = _PROPOSAL.search(line)
-            if (line.rstrip().endswith("?") or _PENDING.search(line) or _PENDING.search(context)
+            if (_PENDING.search(line) or _PENDING.search(context)
                     or _PROPOSAL.search(context) or (proposal and (not recorded or proposal.start() < recorded.start()))):
                 continue
             if recorded or any(_DECISION.match(w) for w in word_stems(context)):
@@ -473,6 +478,8 @@ def _best_line(record, details, interval, decisions, goals, named, *, observatio
                 continue
         score = (overlap, decision_rank, int(not goal_line))
         if best is None or score > best[0]:
+            if "accept_line" in record and not record["accept_line"](n):
+                continue
             best = (score, n)
     return best
 

@@ -71,6 +71,10 @@ class BatchTests(unittest.TestCase):
             ("Статус проекта готов? Когда отпуска?", "готов", "готов", False),
             ("Верно ли, что статус готов", "готов", "готов", False),
             ("Статус проекта готов. Когда отпуска?", "готов", "готов", True),
+            ("Если тест пройдёт, статус будет готов.", "готов", "готов", False),
+            ("Статус будет готов, если тест пройдёт.", "готов", "Статус будет готов, если тест пройдёт.", False),
+            ("Статус проекта готов. Если тест пройдёт, начнём выпуск.", "готов", "готов", True),
+            ("Если тест пройдёт, запланируем выпуск. Статус проекта готов.", "готов", "готов", True),
         )):
             with self.subTest(source=source, excerpt=excerpt):
                 item = self.incoming(f"статус-{number}.txt", source + f" Запись {number}.")
@@ -284,6 +288,18 @@ class BatchTests(unittest.TestCase):
         with self.assertRaises(storage.ConflictError):
             self.batch.apply(self.plan(second))
         self.assertNotEqual(self.batch.pending()[0]["revision"], second["revision"])
+
+    def test_obsidian_formatting_skips_only_metadata_and_keeps_decisions_and_source_lines(self):
+        from second_brain.inbox import review_lines
+        lines = ["---", "type: meeting", "cssclasses:", "  - minutes", "решение: Перенести встречу.", "---",
+                 "# Протокол", "Подтверждена роль.", "---", "Следующая тема."]
+        self.assertEqual(review_lines(lines), {5, 8, 9, 10})
+        self.assertIn(1, review_lines(lines, markdown=False))
+        self.assertIn(2, review_lines(["---", "Текст встречи.", "---"]))
+        self.assertIn(2, review_lines(["---", "type: meeting"]))
+        item = self.incoming("Протокол со свойствами.md", "\n".join(lines[:8]))
+        result = self.batch.apply(self.plan(item))
+        self.assertEqual([row["line"] for row in result["triage"]], [5, 8])
 
     def test_manual_and_batch_review_keep_substantive_headings_at_their_original_lines(self):
         decision = "Решено перенести испытания на 18 декабря."

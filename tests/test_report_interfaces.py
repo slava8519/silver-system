@@ -259,7 +259,9 @@ class ReportInterfaceTests(unittest.TestCase):
         saved = self.cli("report-finalize", draft["id"], "--revision", historical["revision"])
         after = path.read_bytes()
         added = ('editorial_status: "final"\r\nfinalized_at: "' + saved["finalizedAt"] + '"\r\n').encode()
-        self.assertEqual(after.replace(added, b"", 1), before)
+        seal, = [line for line in after.splitlines(keepends=True) if line.startswith(b"finalized_hash:")]
+        self.assertRegex(seal, rb'^finalized_hash: "[0-9a-f]{64}"\r\n$')
+        self.assertEqual(after.replace(added + seal, b"", 1), before)
         result = self.cli("report-show", draft["id"])
         self.assertEqual(result["editorialStatus"], "final")
         for field in ("path", "body", "templateRevision", "title", "sources"):

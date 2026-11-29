@@ -87,26 +87,32 @@ class _Catalog:
                     pass
             self.issues[key] = {"path": relative, "message": str(error)[:brief.EXCERPT_LENGTH]}
 
-        with storage._vault_lock(self.root, write=False):
+        def entries():
             for path, record in storage.iter_records(self.root, on_error=unreadable):
-                self._add(path, record)
                 if read_source and record["id"] == focus_id:
                     raw = storage.read_record(path, include_raw=True)
                     if raw["revision"] != record["revision"]:
                         raise storage.ConflictError("Карточка изменилась. Обновите карту.")
                     self.source_text = raw["raw"]
+                yield path, record
             for kind in planning.FOLDERS:
-                for path, data, record, _ in service._read_entries(kind, on_error=unreadable):
-                    self._add(path, record)
+                for path, data, record, _ in service._read_entries(kind, on_error=unreadable, include_duplicates=True):
                     if read_source and record["id"] == focus_id:
-                        self.source_text = data.decode()
+                        self.source_text = data.decode("utf-8")
+                    yield path, record
+
+        with storage._vault_lock(self.root, write=False):
+            unique, self.conflicts = storage.partition_records(entries(), lambda record: record["id"])
+            for key, paths in self.conflicts.items():
+                relative = [p.relative_to(self.root).as_posix() for p in paths]
+                self.issues[key] = {"path": relative[0], "message": storage.duplicate_message(relative)}
+            for path, record in unique:
+                self._add(path, record)
         self.broken = [key for key, target in self.direction_links.items()
                        if self.cards.get(target, {}).get("type") != "direction"]
 
     def _add(self, path, record):
         key, kind = record["id"], record["type"]
-        if key in self.cards:
-            raise ValueError(f"Один ID найден в нескольких файлах: {key}")
         relative = path.relative_to(self.root).as_posix()
         source = {"id": key, "path": relative, "line": record["field_lines"]["title"], "revision": record["revision"]}
         card = {"id": key, "type": kind, "title": record["title"], "path": relative, "source": source}
@@ -192,6 +198,8 @@ class _Catalog:
     def focus(self, key):
         if not key:
             raise ValueError("Укажите ID карточки для карты.")
+        if key in self.conflicts:
+            raise storage.ConflictError(self.issues[key]["message"])
         if self.unreadable_focus and (key in self.cards or len(self.unreadable_focus) > 1):
             paths = self.unreadable_focus + ([self.cards[key]["path"]] if key in self.cards else [])
             raise storage.ConflictError("Один ID найден в нескольких файлах: " + ", ".join(paths))

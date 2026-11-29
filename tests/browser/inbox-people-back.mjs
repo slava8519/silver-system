@@ -81,6 +81,15 @@ try {
       await evaluate('document.querySelector(".team-list a.record-row").click()');
       await until('location.hash.startsWith("#person/")');
       await until('document.querySelector("main:not([aria-busy]) h1")?.textContent === ' + JSON.stringify(names[0]));
+      if (names[0] === "Тестовый участник 24") {
+        await evaluate('document.querySelector(".edit-person-fact").click()');
+        await evaluate('var editor=document.querySelector(".fact-correction textarea"); editor.value="Сверяет обложки."; editor.dispatchEvent(new Event("input"))');
+        await evaluate('document.querySelector(".person-fact a[href^=\'/evidence/\']").click()');
+        await until('location.pathname.startsWith("/evidence/")');
+        await evaluate('history.back()');
+        await until('document.querySelector(".fact-correction textarea")?.value === "Сверяет обложки."');
+        await evaluate('document.querySelector(".fact-correction button:last-child").click()');
+      }
       await evaluate(back);
       await directoryCount(names.length);
       assert.equal(await evaluate("location.hash"), hash);

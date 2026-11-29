@@ -28,7 +28,14 @@ function browserRoute(route, origin) {
 async function openVaultSource(app, { path, line, subpath, snapshot }, original = false) {
   if (typeof path !== 'string' || path.includes('\\') ||
       path.split('/').some(part => !part || part.startsWith('.'))) return;
-  const file = app.vault.getAbstractFileByPath(path);
+  let file = app.vault.getAbstractFileByPath(path);
+  if (!original && !snapshot && line == null && /\.(?:pdf|png|jpe?g|gif|bmp|webp|avif|svg|tiff?|heic|mp[34]|m4[av]|mov|ogg|ogv|webm|wav|flac)$/i.test(path)) {
+    if (!file && !path.includes('/')) file = app.metadataCache.getFirstLinkpathDest(path, '');
+    if (file instanceof TFile && file.extension.toLowerCase() !== 'md') {
+      await app.workspace.getLeaf('tab').openFile(file);
+      return;
+    }
+  }
   if (!(file instanceof TFile) || !(file.extension.toLowerCase() === 'md' || (original && file.extension.toLowerCase() === 'txt'))) {
     new Notice('Исходная запись больше не доступна по этому пути.');
     return;

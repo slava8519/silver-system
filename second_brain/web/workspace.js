@@ -181,9 +181,16 @@ import { showVaultCheck } from "./vault-check.js";
     return a;
   }
 
+  function showCatalogWarnings() {
+    for (const warning of data.warnings || []) main.append(notice(warning));
+    if (data.warningTotal > (data.warnings?.length || 0))
+      main.append(link("Все замечания к карточкам", "#check"));
+  }
+
   async function overview() {
     main.append(pageHead(data.name, sections.overview, link("Проверить хранилище", "#check", "button button-secondary"),
       button("Обновить обзор", "button button-secondary", render), newLink()));
+    showCatalogWarnings();
     const receipt = cleanupNotice(node);
     if (receipt) main.append(receipt);
     const stats = node("nav", "work-stats");
@@ -233,6 +240,7 @@ import { showVaultCheck } from "./vault-check.js";
   function recordsPage(params) {
     const create = newLink();
     main.append(pageHead(data.name, sections.records, create));
+    showCatalogWarnings();
     const sectionNode = node("section", "work-panel");
     const filters = node("div", "filter-row");
     const keyword = node("input");
@@ -294,8 +302,9 @@ import { showVaultCheck } from "./vault-check.js";
     const record = await api("record?" + new URLSearchParams(selector));
     const id = record.id;
     if (version !== pageVersion) return;
-    if (record.type === "person") {
-      history.replaceState(history.state, "", "#person/" + encodeURIComponent(id));
+    const destination = {person:"#person/", plan:"#plan/", report_issue:"#reports/issue?id=", weekly_review:"#reports/issue?id="}[record.type];
+    if (destination) {
+      history.replaceState(history.state, "", destination + encodeURIComponent(id));
       return render();
     }
     const actions = [];

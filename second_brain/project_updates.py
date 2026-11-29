@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from . import archive_reader, evidence, storage
-from .markdown_sections import FENCE, fenced_lines
+from .markdown_sections import FENCE, fenced_lines, prose_lines
 from .planning import validate_due
 
 
@@ -54,12 +54,13 @@ def _sections(lines):
     """Headings in examples and ambiguous legacy headings are ordinary Markdown."""
     headings = {title: field for field, title in _HEADINGS.items()}
     sections = {}
-    code, _ = fenced_lines(lines)
-    for i, line in enumerate(lines):
-        if i not in code and line in headings:
+    visible = dict(prose_lines(lines, keep_markers=(_ENTRY, _LINKS, _END, _SECTION_END, _HISTORY)))
+    code = set(range(len(lines))).difference(visible)
+    for i, line in visible.items():
+        if line in headings:
             field = headings[line]
             sections[field] = None if field in sections else i
-    return sections, code
+    return sections, code, visible
 
 
 def _entry(lines, begin, field, base, code):
@@ -95,15 +96,15 @@ def _layout(record, *, strict=False, warnings=None):
     lines = record["body"].splitlines()
     base = record["body_start"]
     headings = {title: field for field, title in _HEADINGS.items()}
-    sections, code = _sections(lines)
+    sections, code, visible = _sections(lines)
     entries, hidden = [], set()
     field = None
     i = 0
     while i < len(lines):
-        line = lines[i]
         if i in code:
             i += 1
             continue
+        line = visible[i]
         if line in headings:
             candidate = headings[line]
             field = candidate if sections[candidate] == i else None
@@ -154,7 +155,7 @@ def _layout(record, *, strict=False, warnings=None):
             while i + 1 < len(lines) and i+1 not in code and lines[i+1].strip() and not lines[i+1].startswith(
                     ("# ", "## ", "<!-- brain-project", _END, _SECTION_END)):
                 i += 1
-            text = "\n".join(lines[begin:i+1]).strip()
+            text = "\n".join(visible[n] for n in range(begin, i+1)).strip()
             entries.append((_row(text, field, base+begin, base+i), begin, i+1))
         i += 1
     return sections, entries, hidden
@@ -183,7 +184,8 @@ def archived_events(root, path, record, *, warnings=None):
                 yield {**entry, "path": relative, "archiveId": part["id"]}
 
 
-def read_record_updates(root, path, record, limit=5, offset=0, *, start=None, end=None, include_archived=True):
+def read_record_updates(root, path, record, limit=5, offset=0, *, start=None, end=None, include_archived=True,
+                        accept_entry=None):
     if type(limit) is not int or not 1 <= limit <= 20 or type(offset) is not int or offset < 0:
         raise ValueError("Укажите размер страницы от 1 до 20 и неотрицательное смещение.")
     warnings = []
@@ -196,6 +198,10 @@ def read_record_updates(root, path, record, limit=5, offset=0, *, start=None, en
     if start or end:
         events = [event for event in events if event["date"] and (not start or start <= event["date"])
                   and (not end or event["date"] <= end)]
+    if accept_entry is not None:
+        if summary and not accept_entry(summary):
+            summary = None
+        events = [event for event in events if accept_entry(event)]
     # New entries are inserted at the start of the section. A stable sort keeps
     # entry order for two events on the same date, including two undated events.
     events.sort(key=lambda event: event["date"] or "", reverse=True)
@@ -348,7 +354,7 @@ def _apply(root, path, record, *, actor, sources, date=None, text=None, summary=
             missing.extend([newline, _HISTORY_TITLE + newline])
         missing.append(_HISTORY + storage.comment_json(change) + " -->" + newline)
     if missing:
-        _, append_at = fenced_lines(lines)
+        _, append_at = fenced_lines(lines, comments=True)
         if append_at and not lines[append_at-1].endswith(("\n", "\r")):
             missing.insert(0, newline)
         lines[append_at:append_at] = missing

@@ -15,6 +15,7 @@ export function intakeViews(helpers) {
   // Keep the composer for the lifetime of this workspace, including pending uploads.
   const composers = new Map();
   const reviewDrafts = new Map();
+  const correctionDrafts = new Map();
   function personRow(person, direction) {
     const row = link("", personURL(person.id) + (direction ? "?" + paramsFor({direction}) : ""), "record-row");
     const copy = node("div", "record-main");
@@ -320,13 +321,27 @@ export function intakeViews(helpers) {
     await Promise.all([showSource(1), loadCandidates()]);
   }
 
-  async function person(view, {id, params, vault, directions}) {
+  async function person(view, {id, params, vault, binding, directions}) {
     const personal = params.get("personal") === "1";
     const direction = params.get("direction");
     const scope = direction ? {direction} : {};
     const args = {id, ...scope, ...(personal ? {personal:1} : {})};
     const endpoint = "person?" + paramsFor(args);
     let current = await api(endpoint);
+    const draftKey = "second-brain:person-correction:" + JSON.stringify([binding, id, personal, direction]);
+    let draft = correctionDrafts.get(draftKey);
+    if (!draft) {
+      try { draft = JSON.parse(sessionStorage.getItem(draftKey)); } catch { /* Browser storage is optional. */ }
+    }
+    function remember(value) {
+      draft = value;
+      if (value) correctionDrafts.set(draftKey, value);
+      else correctionDrafts.delete(draftKey);
+      try {
+        if (value) sessionStorage.setItem(draftKey, JSON.stringify(value));
+        else sessionStorage.removeItem(draftKey);
+      } catch { /* The draft stays available for navigation inside this workspace. */ }
+    }
     const listURL = "#people" + (direction ? "?" + paramsFor(scope) : "");
     const changeScope = personal ? scope : {...scope, personal:1};
     const toggle = link(personal ? "Скрыть личные сведения" : "Показать личные сведения", personURL(id) + (Object.keys(changeScope).length ? "?" + paramsFor(changeScope) : ""), "button button-secondary");
@@ -355,6 +370,7 @@ export function intakeViews(helpers) {
     function renderFacts() {
       list.replaceChildren();
       if (!current.facts.length) list.append(node("p", "muted", personal ? "В этой области пока нет подтверждённых сведений." : "В этой области пока нет общих сведений."));
+      let resume;
       for (const fact of current.facts) {
         const card = node("article", "person-fact");
         const tags = node("div", "person-scope");
@@ -371,6 +387,7 @@ export function intakeViews(helpers) {
           const otherEdits = [...list.querySelectorAll(".edit-person-fact")].filter(b => b !== edit);
           otherEdits.forEach(b => { b.disabled = true; });
           const editor = correctionForm(fact, () => {
+            remember(null);
             editor.remove();
             edit.hidden = false;
             otherEdits.forEach(b => { b.disabled = false; });
@@ -380,6 +397,7 @@ export function intakeViews(helpers) {
           editor.querySelector("textarea").focus();
         });
         edit.classList.add("edit-person-fact");
+        if (draft?.factId === fact.id) resume = edit;
         actions.append(edit);
         card.append(tags, text, actions);
         if (fact.history?.length) {
@@ -397,15 +415,19 @@ export function intakeViews(helpers) {
         }
         list.append(card);
       }
+      resume?.click();
     }
 
     function correctionForm(fact, cancel) {
-      let revision = current.revision;
+      const restored = draft?.factId === fact.id ? draft : null;
+      let revision = restored?.revision || current.revision;
       const form = node("form", "fact-correction");
       const input = node("textarea");
       input.rows = 3;
       input.required = true;
-      input.value = fact.text;
+      input.value = restored?.text ?? fact.text;
+      function saveDraft() { remember({factId:fact.id, revision, text:input.value}); }
+      input.addEventListener("input", saveDraft);
       const feedback = node("div", "editor-feedback");
       feedback.setAttribute("aria-live", "polite");
       const save = node("button", "button button-primary", "Сохранить уточнение");
@@ -419,7 +441,8 @@ export function intakeViews(helpers) {
         save.disabled = true;
         feedback.replaceChildren();
         try {
-          await api("person/correct", {id, factId:fact.id, revision, text:input.value.trim(), personal});
+          await api("person/correct", {id, factId:fact.id, revision, text:input.value.trim(), personal}, binding);
+          remember(null);
           current = await api(endpoint);
           renderFacts();
         } catch (error) {
@@ -432,6 +455,7 @@ export function intakeViews(helpers) {
             feedback.append(node("strong","","Текущая формулировка в файле"), node("blockquote","intake-quote", updated.text),
               button("Сверил с файлом — продолжить", "button button-secondary", () => {
                 revision = latest.revision;
+                saveDraft();
                 feedback.replaceChildren(node("p","muted","Проверьте свой текст перед сохранением."));
                 save.disabled = false;
                 input.focus();

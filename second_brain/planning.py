@@ -75,7 +75,7 @@ class Planning:
             rows = list(self._read_entries(kind, identifiers))
         yield from rows
 
-    def _read_entries(self, kind, identifiers=None, *, on_error=None):
+    def _read_entries(self, kind, identifiers=None, *, on_error=None, include_duplicates=False):
         from .plan_transaction import previous_versions
         pending = previous_versions(self.root) if kind == "task" else {}
         seen = set()
@@ -107,7 +107,7 @@ class Planning:
                 on_error(path, error)
                 continue
             identifier = record["id"]
-            if identifier in seen:
+            if identifier in seen and not include_duplicates:
                 raise ValueError(f"Один ID найден в нескольких файлах: {identifier}")
             seen.add(identifier)
             if identifiers is None or identifier in identifiers:

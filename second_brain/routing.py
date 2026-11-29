@@ -26,10 +26,13 @@ _NEGATED_SUFFIX = re.compile(r"[\s*`_»\"”]*(?:пока\s+|ещ[её]\s+)?не
 _SENTENCES = re.compile(r".+?(?:[?!！？;。]|\.(?=\s|$)|$)")
 _QUESTION_START = re.compile(r"^[\s«„\"“—–-]*(?:[\w-]+\s+){1,3}ли\b", re.I)
 _CONFIRMATION = re.compile(r"^\s*(?:подтверждаю|согласовано|решено|confirmed)\b", re.I)
+_POSSIBLE_STATUS = re.compile(
+    r"\b(?:если|при\s+условии|в\s+случае|при\s+успешн\w*|будет|будут|станет|станут|"
+    r"может\s+стать|if|unless|would|will|provided\s+that)\b", re.I)
 
 
-def _check_field_excerpt(value, quote, line):
-    """Check complete source occurrences and flag a value that is being asked about."""
+def _check_field_excerpt(value, quote, line, field):
+    """Check every selected occurrence against the full sentence that contains it."""
     term = value.strip()
     boundary_left = r"(?<!\w)" if re.match(r"\w", term[0]) else ""
     boundary_right = r"(?!\w)" if re.match(r"\w", term[-1]) else ""
@@ -40,7 +43,7 @@ def _check_field_excerpt(value, quote, line):
     sentence = next(sentences)
     previous_end = 0
     found = False
-    asked = False
+    needs_confirmation = False
     for match in expression.finditer(line):
         while excerpt and excerpt.end() < match.end():
             excerpt = next(excerpts, None)
@@ -51,13 +54,14 @@ def _check_field_excerpt(value, quote, line):
                 raise ValueError("Значение поля пропускает отрицание в строке оригинала.")
             while sentence.end() < match.end():
                 sentence = next(sentences)
-            if sentence[0].endswith(("?", "？")) or _QUESTION_START.match(sentence[0]):
-                asked = True
+            if (sentence[0].endswith(("?", "？")) or _QUESTION_START.match(sentence[0])
+                    or (field == "status" and _POSSIBLE_STATUS.search(sentence[0]))):
+                needs_confirmation = True
             found = True
         previous_end = match.end()
     if not found:
         raise ValueError("Укажите полные слова поля из строки оригинала.")
-    return asked
+    return needs_confirmation
 
 
 def _hash(data):
@@ -319,15 +323,15 @@ class Routing:
         replay = _replayed(before, header, prefix, signature, action.get("expected_revision"))
         if replay:
             return {**result, **replay}
-        asked = _check_field_excerpt(value, quote, evidence["text"])
-        if asked:
+        needs_confirmation = _check_field_excerpt(value, quote, evidence["text"], field)
+        if needs_confirmation:
             # Only the stored reply to this question may establish the field.
             short_reply = re.compile(r"^\s*(?:да|yes)\s*[,—–:-]\s*(?:(?:статус|срок|следующий шаг)"
                                      r"(?: проекта)?\s*[:—–-]?\s*)?" + re.escape(value) + r"\s*[.!]?\s*$", re.I)
             confirmed = next((s[0] for s in _SENTENCES.finditer(clarification or "")
                               if (_CONFIRMATION.match(s[0]) or short_reply.fullmatch(s[0])) and value in s[0]), None)
-            if not confirmed or _check_field_excerpt(value, confirmed, confirmed):
-                raise ValueError("В строке задан вопрос. Уточните у владельца и явно подтвердите значение поля.")
+            if not confirmed or _check_field_excerpt(value, confirmed, confirmed, field):
+                raise ValueError("Строка не подтверждает текущее значение. Уточните его у владельца.")
         rule = self._policy(action)
         if field not in rule["project_fields"]:
             raise ValueError("Правило направления не разрешает запись в это общее поле проекта.")
@@ -346,7 +350,7 @@ class Routing:
         link = _link(f"Источник, строка {line}", original, path.parent)
         old_text = f" (прежде — {_label(old)})" if old and old != value else ""
         entry = f"- {_LABELS[field]} — {_label(value)}{old_text}. {link}"
-        if asked:
+        if needs_confirmation:
             entry += " · " + _link("Подтверждение владельца", Inbox(self.root)._receipt(source_id), path.parent)
         content += newline + entry.encode() + newline
         return {**result, **_save_marked(path, before, content, header, prefix, signature)}

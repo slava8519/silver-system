@@ -87,6 +87,8 @@ def owner_context(context):
 def overview(full, direction_id):
     counts = dict.fromkeys(storage.KINDS, 0)
     result = {"name": full["name"], "counts": counts}
+    if full.get("warnings"):
+        result.update(warnings=full["warnings"], warningTotal=full["warningTotal"])
     if direction_id is None and full["peopleCount"]:
         result["peopleCount"] = full["peopleCount"]
     for record in full["records"]:

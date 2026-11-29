@@ -110,10 +110,18 @@ class OverviewPageTests(unittest.TestCase):
             self.browser_html("record/" + project["id"] + "?line=110", profile, "workspace-back.mjs")
 
     def test_inbox_and_directory_restore_drafts_filters_and_parent_routes(self):
+        from second_brain.capture import Capture
+        from second_brain.inbox import Inbox
         from second_brain.teams import Teams
         people = Teams(self.root)
         for number in range(1, 26):
-            people.create_person(f"Тестовый участник {number:02}", request_id=f"directory-back-{number}")
+            person = people.create_person(f"Тестовый участник {number:02}", request_id=f"directory-back-{number}")
+            if number == 24:
+                area = storage.read_record(storage.create(self.root, "direction", "Издательство"))
+                role = "Готовит обложки."
+                item = Capture(self.root).save_text(role, "Редколлегия")
+                Inbox(self.root).process({"path": item["path"], "revision": item["revision"], "person": {"id": person["id"]},
+                    "facts": [{"kind": "role", "direction": area["id"], "visibility": "shared", "line": 1, "text": role}]})
         with TemporaryDirectory() as profile:
             self.browser_html("inbox", profile, "inbox-people-back.mjs")
 

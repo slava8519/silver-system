@@ -16,7 +16,7 @@ from . import storage
 from .people import People, _parse_facts
 
 
-_VERSION = 9  # Re-index UTF-8 BOM cards previously catalogued as ordinary Markdown.
+_VERSION = 10  # Rebuild evidence postings without editor comments or fenced examples.
 _NON_ASCII_BREAK = re.compile(r"[^\w\s\x00-\x7f](?=[^\W_])")
 _SCHEMA = """
 CREATE TABLE metadata(signature TEXT NOT NULL);
@@ -309,7 +309,7 @@ def find(db, identifier):
     rows = list(db.execute("SELECT path,type FROM documents WHERE id=? AND type IN ('direction','note','project')",
                            (identifier,)))
     if len(rows) > 1:
-        raise ValueError(f"Один ID найден в нескольких файлах: {identifier}")
+        raise storage.ConflictError(storage.duplicate_message([row["path"] for row in rows]))
     if not rows:
         raise FileNotFoundError(f"Запись не найдена: {identifier}")
     return rows[0]

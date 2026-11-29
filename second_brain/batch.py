@@ -337,7 +337,7 @@ class Batch:
         return {"path": path.relative_to(self.root).as_posix()}
 
     @staticmethod
-    def _actions(actions, raw, question, digest, remaining=None):
+    def _actions(actions, raw, question, digest, remaining=None, *, markdown=True):
         try:
             lines = inbox._lines(raw)
         except ValueError as error:
@@ -370,7 +370,7 @@ class Batch:
             if not actions:
                 raise ValueError("Укажите действие для уточнённого фрагмента.")
             return reviewed
-        candidates = inbox.review_lines(lines) if remaining is None else remaining
+        candidates = inbox.review_lines(lines, markdown=markdown) if remaining is None else remaining
         skipped = [{"kind": "triage", "line": num, "quote": lines[num - 1],
                     "reason": "Для этой строки не указано подтверждённое действие."}
                    for num in sorted(candidates - covered)]
@@ -487,7 +487,8 @@ class Batch:
                         raise storage.ConflictError("Уточнение изменилось. Перечитайте ответ владельца перед разбором.")
                 actions = (self._attachment_actions(plan["actions"], question) if attachment
                            else self._actions(plan["actions"], raw, question, digest,
-                                              set(remainder["lines"]) if remainder else None))
+                                              set(remainder["lines"]) if remainder else None,
+                                              markdown=incoming.suffix.lower() == ".md"))
                 if not original.exists():
                     with storage._staged(original, raw) as staged:
                         os.link(staged, original)

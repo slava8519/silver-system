@@ -162,11 +162,14 @@ class _Direction:
             brief_total = len(self.choices)
             if not briefs and self.description:
                 briefs, brief_total = [self.description], 1
-        events = sorted(self.events.values(), key=lambda e: (e["date"] or "", e["record"]["id"], e["source"]["line"]),
-                        reverse=True)
+        # A project journal already places its latest entry first for a given date.
+        # Citation coordinates describe the source document, not the order of events.
+        events = sorted(self.events.values(), key=lambda event: event["date"] or "", reverse=True)
         latest = events[0] if events and (events[0]["date"] or len(events) == 1) else None
+        same_day = [event for event in events[1:] if latest and latest["date"] and event["date"] == latest["date"]]
         return {**{k: self.card[k] for k in ("id", "title", "path")}, "projectCount": self.projects,
                 "taskCount": self.tasks, "briefs": briefs, "briefTotal": brief_total, "latest": latest,
+                "sameDay": same_day[:4], "sameDayTotal": len(same_day),
                 "hasUndated": any(e["date"] is None for e in events)}
 
 

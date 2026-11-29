@@ -128,10 +128,16 @@ _ROLE = re.compile(rf"\b(?:(?P<unobserved>{_UNATTAINED}|{_TARGET})|{_ACTUAL})\b"
 _CLAUSE_BREAK = re.compile(r"[;|!?()]|[.,](?!\d)|\b(?:но|однако|but)\b", re.I)
 _TRAILING_TARGET = re.compile(rf"\s*(?:(?:[—–-]|это|is|was)\s*(?:это\s+)?{_TARGET}|"
                               rf"(?:(?:[—–-]|is|was)\s*)?{_UNATTAINED})\b", re.I)
+_BOUND_BEFORE = re.compile(r"(?:[<>≤≥≠≈~]=?|!=|\b(?:ниже|выше|менее|более|меньше|больше|"
+                           r"не\s+(?:выше|ниже|превышает|достигает)|до|свыше|от|около|примерно|"
+                           r"less\s+than|more\s+than|at\s+(?:least|most)|below|above|under|over|about))\s*$", re.I)
+_BOUND_AFTER = re.compile(r"\s+(?:или\s+(?:меньше|больше|менее|более|выше|ниже)|or\s+(?:less|more))\b", re.I)
 
 
 def _is_reported_quantity(line, start, end):
     """Whether this occurrence measures a result, as opposed to stating a goal."""
+    if _BOUND_BEFORE.search(line[:start]) or _BOUND_AFTER.match(line[end:]):
+        return False
     before = _CLAUSE_BREAK.split(line[:start])[-1]
     roles = list(_ROLE.finditer(before))
     if (roles and roles[-1].lastgroup == "unobserved") or re.search(r"\b(?:не|not)\s*$", before, re.I):
@@ -236,6 +242,20 @@ def _check_revision(record, revision):
 def _valid_revision(revision):
     if not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{64}", revision):
         raise ValueError("Укажите прочитанную ревизию карточки ключевого результата.")
+
+
+def _observation_replayed(newest_first, observation, *, fresh_revision):
+    for previous in newest_first:
+        if previous["date"] != observation["date"]:
+            continue
+        if previous["value"] == observation["value"] and all(
+                previous["source"][key] == observation["source"][key] for key in ("id", "ref", "quote")):
+            return True
+        # A fresh edit can restore an earlier reading for that day. A delayed
+        # retry may match any saved reading but must never write it again.
+        if fresh_revision:
+            break
+    return False
 
 
 def _identity(namespace, request_id, fields, payload):
@@ -607,11 +627,10 @@ class KeyResults:
             checked, full_line = evidence.verify_source_line(self.root, source)
             _check_quote(value, record["unit"], date, checked["quote"], full_line=full_line, allow_counts=True)
             rows, end = _ledger(record)
-            for _, past in rows:
-                prior = past["source"]
-                if (past["value"] == value and past["date"] == date
-                        and all(prior[k] == checked[k] for k in ("id", "ref", "quote"))):
-                    return self._summarize(path, record, detailed=True)
+            observation = {"value": value, "date": date, "source": checked}
+            if _observation_replayed((past for _, past in rows), observation,
+                                     fresh_revision=revision == record["revision"]):
+                return self._summarize(path, record, detailed=True)
             _check_revision(record, revision)
             link = storage.markdown_link(f'Строка {checked["line"]} · {checked["path"]}',
                                          self.root / checked["path"], path.parent)

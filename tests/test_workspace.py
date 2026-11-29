@@ -9,6 +9,19 @@ from second_brain.workspace import Workspace
 
 
 class WorkspaceTests(unittest.TestCase):
+    def test_short_links_to_plans_and_reports_use_their_own_readers(self):
+        for folder, kind, title in (("Plans", "plan", "Период 2026"), ("Reports", "report_issue", "Обзор 20.09.26"),
+                                    ("Reports", "weekly_review", "Недельный результат")):
+            with self.subTest(kind=kind):
+                name = title + ".md"
+                path = self.root / folder / name
+                path.write_text(f"---\ntype: {kind}\nschema_version: 1\nid: abc\ntitle: {title}\n---\nТекст")
+                self.assertEqual(self.space.linked_record(name, short=True), {"type": kind, "id": "abc"})
+                storage.create(self.root, "note", title, "Другая запись.")
+                with self.assertRaisesRegex(ValueError, "Уточните путь"):
+                    self.space.linked_record(name, short=True)
+                self.assertEqual(self.space.linked_record(f"{folder}/{name}"), {"type": kind, "id": "abc"})
+
     def test_short_wikilink_resolves_people_without_exposing_their_body_or_guessing(self):
         card = self.root / "People" / "Алекс.md"
         card.write_text('---\ntype: person\nschema_version: 1\nid: alex\ntitle: Алекс\n---\nЛичная запись.')
@@ -90,6 +103,14 @@ class WorkspaceTests(unittest.TestCase):
         original_title = initial.index("## Итог") + 1
         doc = self.space.get_record(card["id"], revision=card["revision"], line=original_title)
         self.assertNotIn("resolvedLine", doc)
+
+    def test_template_versions_have_separate_files_and_a_shared_id(self):
+        from second_brain import reports
+        fields = dict(title="Заметки периода", audience="Владелец", guidance="Сверить факты", body="Первая версия.")
+        first = reports.save_template(self.root, **fields)
+        reports.save_template(self.root, **{**fields, "body": "Уточнённая версия."},
+                              id=first["id"], revision=first["revision"])
+        self.assertNotIn("warnings", self.space.overview())
 
     def test_open_and_overview_read_an_existing_vault_without_bootstrapping(self):
         missing = self.root.parent / "No Vault"

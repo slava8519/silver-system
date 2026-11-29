@@ -3,7 +3,7 @@
 import json
 import re
 
-from .markdown_sections import fenced_lines, headings
+from .markdown_sections import headings, prose_lines
 
 
 _ARCHIVE_LINK = re.compile(r"^\[(?:Открыть запись в архиве|[0-9]{4}-Q[1-4])\]\([^)]*/Archive/ProjectHistory/")
@@ -20,22 +20,24 @@ _HISTORY = re.compile(
 
 def lines(record, *, hidden=None):
     """Yield source number, searchable text and whether the line belongs to history."""
+    body = record["body"].splitlines()
+    visible = dict(prose_lines(body))
     if record["type"] == "project_history":
         from .archive_reader import visible_lines
         for number, text in visible_lines(record).items():
-            yield number, text, True
+            index = number - record["body_start"]
+            if index in visible:
+                yield number, visible[index], True
         return
     from . import project_updates
     if hidden is None:
         hidden = project_updates.projection(record)[1] if record["type"] == "project" else ()
-    body = record["body"].splitlines()
-    code, _ = fenced_lines(body)
     section_heads = headings(body)
     history_level = 0
     summary_log = False
     for i, text in enumerate(body):
         number = record["body_start"] + i
-        if i not in code and (text.startswith("<!-- brain-history-archive: ") or _ARCHIVE_LINK.match(text)):
+        if _ARCHIVE_LINK.match(text):
             continue
         heading = section_heads.get(i)
         if heading:
@@ -46,8 +48,8 @@ def lines(record, *, hidden=None):
                 history_level = level if journal or _HISTORY.fullmatch(title) else 0
             if record["type"] == "project" and title.casefold() == "архив истории":
                 continue
-        if number not in hidden:
-            yield number, text, bool(history_level)
+        if i in visible and number not in hidden:
+            yield number, visible[i], bool(history_level)
         elif summary_log and text.startswith(project_updates._HISTORY) and text.endswith(" -->"):
             try:
                 change = json.loads(text[len(project_updates._HISTORY):-4])

@@ -60,6 +60,30 @@ class DemoTests(unittest.TestCase):
         self.assertTrue(result["supported"])
         self.assertIn("ванили", result["answer"])
 
+    def test_question_in_guided_note_is_not_its_own_answer(self):
+        question = self.demo.guide()["scenarios"][1]["questions"][0]
+        key = self.demo.catalog["records"][question["recordTitle"]]
+        path = storage.find_record(self.root, key)
+        text = question["text"]
+        fact = "Запасной ключ хранится в красном чехле."
+        for body, expected in [(text, False), (text + "\n" + fact, True), (fact + "\n" + text, True)]:
+            storage.update(self.root, key, body, storage.read_record(path)["revision"])
+            reply = self.demo.ask({"questionId": question["id"]})
+            self.assertEqual(reply["supported"], expected)
+            if expected:
+                self.assertEqual(reply["answer"], fact)
+                self.assertEqual(path.read_text().splitlines()[reply["source"]["start"] - 1], fact)
+
+    def test_inline_editor_comment_does_not_hide_a_visible_demo_answer(self):
+        key = self.demo.catalog["records"]["Памятка для поездок"]
+        p = storage.find_record(self.root, key)
+        fact = "Запасной ключ хранится в синем чехле."
+        storage.update(self.root, key, fact + " <!-- редакторская пометка -->", storage.read_record(p)["revision"])
+        reply = self.demo.ask({"questionId": "2-1"})
+        self.assertTrue(reply["supported"])
+        self.assertEqual(reply["answer"].strip(), fact)
+        self.assertNotIn("пометка", str(reply["source"]["lines"]))
+
     def test_elapsed_observation_skips_instruction_and_cites_measured_line(self):
         identifier = self.demo.catalog["records"]["Проба № 3"]
         path = storage.find_record(self.root, identifier)

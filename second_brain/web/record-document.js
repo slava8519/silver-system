@@ -35,9 +35,10 @@ export function recordDocument(record, markdown, ui, {omitTitle, nativeLink, rep
       if (n) label = "Файл плана · Итог цикла";
     }
     const shortName = wiki && /^[^/#]+(?:#|$)/.test(href);
+    if (shortName && target.attachment) target.path = target.path.split("/").pop();
     const cardFolder = /^(?:Directions|Notes|Projects|Archive\/ProjectHistory)\//.test(target.path);
     let url;
-    if (!ui.compact && (cardFolder || shortName)) {
+    if (!ui.compact && !target.attachment && (cardFolder || shortName)) {
       const query = new URLSearchParams();
       if (target.subpath) query.set("section", target.subpath.slice(1));
       if (!shortName && target.path === record.path && record.id && record.type !== "markdown") {
