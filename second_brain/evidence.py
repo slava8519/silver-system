@@ -16,6 +16,20 @@ _DATE_PATTERNS = (
 )
 _ORIGINAL = re.compile(r"Sources/Originals/([0-9a-f]{64})\.(?:txt|md)\Z")
 _DAY_MONTH = re.compile(r"(?<!\w)(\d{1,2})\s+(" + "|".join(_MONTHS) + r")\b", re.I)
+_RESULT = re.compile(
+    r"\b(?:(?:заверш[её]н|выполнен|закончен|сделан|принят|сдан|готов|подписан|"
+    r"получен|передан|отправлен|проверен|доставлен|опубликован|закрыт|утвержд[её]н|"
+    r"пройден|подготовлен|согласован|собран|установлен|сравн[её]н)(?:а|о|ы)?|"
+    r"(?:завершил|выполнил|закончил|сделал|принял|сдал|подписал|получил|передал|отправил|"
+    r"проверил|доставил|опубликовал|закрыл|подготовил|согласовал|собрал|установил|"
+    r"забрал|сравнил)(?:а|о|и)?|состоял(?:ась|ось|ся|ись)|"
+    r"done|completed|finished|accepted|delivered|signed|received)\b", re.I)
+_TENTATIVE_RESULT = re.compile(
+    r"\?|(?<!в )\b(?:срок(?:а|и)?|дедлайн|deadline)\b|"
+    r"\b(?:не|нет|ли|бы|если|якобы|возможно|вероятно|без\s+подтверждения|по\s+плану|"
+    r"дат[ауы]\s+(?:сдачи|завершения|выполнения|окончания)|"
+    r"частичн\w*|наполовину|почти|долж\w*|буд(?:ет|ут)|планир\w*|запланир\w*|ожида\w*|прогноз\w*|"
+    r"not|never|if|should|will|expected|planned|partially|almost)\b", re.I)
 
 
 def is_original_path(relative):
@@ -52,11 +66,11 @@ def _source_shape(relative, allow_originals):
         return path
     if allow_originals and is_original_path(relative):
         return path
-    if (path.as_posix() != relative or len(path.parts) < 2 or path.parts[0] not in ("Notes", "Projects")
+    if (path.as_posix() != relative or len(path.parts) < 2 or path.parts[0] not in storage.KINDS.values()
             or path.suffix.lower() != ".md" or any(p.startswith(".") for p in path.parts)):
         if allow_originals:
-            raise ValueError("Укажите Markdown-карточку в Notes/ или Projects/ либо сохранённый текст в Sources/Originals/.")
-        raise ValueError("Источник должен быть Markdown-карточкой в Notes/ или Projects/.")
+            raise ValueError("Укажите заметку или проект в папках карточек либо сохранённый текст в Sources/Originals/.")
+        raise ValueError("Укажите заметку или проект в папках карточек хранилища.")
     return path
 
 
@@ -127,8 +141,21 @@ def _verified(item, identifier, fingerprint, line_text):
     return source, line_text
 
 
+def _completion_statements(line, dates):
+    start = 0
+    for stop in re.finditer(r"[;!?]|\.(?!\d)|\Z", line):
+        # "2026-11-20. Проверка завершена." is a single dated observation.
+        if stop[0] == "." and any(start <= a and b <= stop.start()
+                and not line[start:a].strip(" -*#\t") and line[b:stop.start()].strip() in ("", "года", "г")
+                for a, b in dates):
+            continue
+        if stop.end() > start:
+            yield start, stop.end()
+        start = stop.end()
+
+
 def _completion_date_in_quote(date, quote, line):
-    """Accept one matching date, including a day and month originally recorded without a year."""
+    """Check the result and its date together, including the context outside a shortened quote."""
     dates = date_spans(line)
     for match in _DAY_MONTH.finditer(line):
         # A quotation ending before the year cannot discard a contradictory year in the source.
@@ -136,8 +163,19 @@ def _completion_date_in_quote(date, quote, line):
             month = _MONTHS.index(match[2].lower()) + 1
             dates[match.span()] = f"{date[:4]}-{month:02}-{int(match[1]):02}"
     for quoted in re.finditer(re.escape(quote), line):
-        found = {value for (start, end), value in dates.items() if quoted.start() <= start and end <= quoted.end()}
-        if found == {date}:
+        claimed = {(a, b): v for (a, b), v in dates.items() if quoted.start() <= a and b <= quoted.end()}
+        if date not in claimed.values():
+            continue
+        completed = set()
+        for left, right in _completion_statements(line, dates):
+            if _TENTATIVE_RESULT.search(line, left, right):
+                continue
+            if any(left <= a and b <= right for a, b in claimed) and any(
+                    quoted.start() <= result.start() and result.end() <= quoted.end()
+                    for result in _RESULT.finditer(line, left, right)):
+                # Include every date in the full statement; a shorter quote must not hide ambiguity.
+                completed.update(v for (a, b), v in dates.items() if left <= a and b <= right)
+        if completed == {date}:
             return True
     return False
 
@@ -154,7 +192,8 @@ def verify_sources(root, provided, *, allow_originals=False, completion_date=Non
         if source not in sources:
             sources.append(source)
     if completion_date and not confirmed_date:
-        raise ValueError("Укажите цитату с однозначной датой завершения или явное подтверждение владельца.")
+        raise ValueError("Укажите цитату с подтверждённым результатом и однозначной датой завершения "
+                         "или явное подтверждение владельца.")
     return sources
 
 

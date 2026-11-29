@@ -1,4 +1,5 @@
 import argparse
+from datetime import date, timedelta
 from concurrent.futures import ThreadPoolExecutor
 import tempfile
 import threading
@@ -48,6 +49,42 @@ class WeightedProgress(unittest.TestCase):
         return self.service.set_readiness(task["id"], value=value, date=date, kind=kind, actor="manual",
                                           reason="Сверка владельца в лаборатории",
                                           revision=self.planning.task(task["id"])["revision"])
+
+    def test_future_readings_stay_in_history_without_overriding_today_or_a_closed_snapshot(self):
+        today = date.today()
+        past, future = ((today + timedelta(days=n)).isoformat() for n in (-1, 30))
+        task = self.task("Испытания")
+        kr = self.create_result([task])
+        self.weight(kr, 1, task)
+        self.weight(kr, 1)
+        path = self.root / task["path"]
+        note = storage.create(self.root, "note", "Протокол", "Проверено 100%.")
+        source = {"path": note.relative_to(self.root).as_posix(), "line": storage.read_record(note)["body_start"]}
+        self.reading(task, 20, date=past)
+        previous = path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "будущ"):
+            self.reading(task, 100, date=future)
+        self.assertEqual(path.read_bytes(), previous)
+        with self.assertRaisesRegex(ValueError, "будущ"):
+            self.results.measure(kr["id"], value=100, date=future, source=source, revision=kr["revision"])
+
+        # Simulate rows that older installations allowed, including in the primary metric journal.
+        with patch("second_brain.okr.calendar_date") as clock:
+            clock.today.return_value = date.fromisoformat(future)
+            self.reading(task, 100, date=future)
+            self.results.measure(kr["id"], value=100, date=future, source=source,
+                                 revision=self.results.show(kr["id"])["revision"])
+        self.assertIsNone(self.results.show(kr["id"])["measurement"])
+        self.assertEqual([r["value"] for r in self.results.show(kr["id"])["history"]], ["100"])
+        self.assertEqual(self.service.readiness(task["id"])["readiness"]["value"], "20")
+        current = self.reading(task, 25, date=today.isoformat())
+        self.assertEqual(current["readiness"]["value"], "25")
+        self.assertEqual([r["value"] for r in self.service.readiness(task["id"])["items"]], ["100", "25", "20"])
+        cycles = Cycles(self.root)
+        cycles.close(self.plan, cycles.preview(self.plan)["revision"])
+        board = self.results.board(self.plan)
+        self.assertEqual(board["progress"]["value"], "25")
+        self.assertIsNone(board["objectives"][0]["results"][0]["measurement"])
 
     def test_missing_readiness_source_reaches_check_and_live_board_without_changing_frozen_plan(self):
         task = self.task("Проверить выпуск")

@@ -11,7 +11,7 @@ from . import storage
 from .evidence import linked_source, require_event_date, verify_sources
 from .markdown_sections import fenced_lines
 from .planning import Planning, TASK_SCALARS, validate_due
-from .schedule import _current_field, schedule_history
+from .schedule import _current_field, resolved_history, schedule_history
 
 
 _HEADINGS = {"brief": "Коротко", "latest": "Последнее"}
@@ -264,7 +264,7 @@ class Gantt:
         dates = schedule_history(record, path.relative_to(self.root).as_posix())
         return {**self.planning._task_summary(path, record, self.planning._project_directions([record])),
                 "readiness": current_readiness(self.root, record),
-                "scheduleHistory": dates[-8:][::-1], "scheduleHistoryTotal": len(dates),
+                "scheduleHistory": list(resolved_history(self.root, reversed(dates[-8:]))), "scheduleHistoryTotal": len(dates),
                 **_row_fields(record, all_entries=all_entries)}
 
     def edit(self, data, *, accepted_manual_revision=None):

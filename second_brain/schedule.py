@@ -6,7 +6,7 @@ import json
 import re
 
 from . import storage
-from .evidence import linked_source, verify_sources
+from .evidence import linked_source, resolve_source, verify_sources
 from .planning import Planning, TASK_SCALARS, validate_due
 
 
@@ -49,8 +49,27 @@ def schedule_history(record, relative_path):
     return [{k: v for k, v in entry.items() if k != "requestHash"} for entry in _entries(record, relative_path)]
 
 
+def resolved_history(root, entries):
+    """Resolve citations for the displayed changes while retaining the saved quote on failure."""
+    records = {}
+    for entry in entries:
+        sources = []
+        for ref in entry["sources"]:
+            try:
+                source = resolve_source(root, ref, records=records)
+            except (OSError, ValueError):
+                source = {**ref, "unavailable": True}
+                source.pop("href", None)
+            sources.append(source)
+        yield {**entry, "sources": sources}
+
+
 def _current_field(record, header, field):
     return validate_due(storage.editable_scalar(record, header, field))
+
+
+def owner_basis(change):
+    return bool(change.get("reason") and (change["actor"] == "manual" or change["ownerConfirmed"]))
 
 
 def _request(field, value, actor, reason, sources, owner_confirmed):
@@ -102,7 +121,7 @@ class Schedule:
 
     def history(self, task_id):
         path, _, record, _ = self.planning._find("task", task_id)
-        return schedule_history(record, path.relative_to(self.root).as_posix())
+        return list(resolved_history(self.root, schedule_history(record, path.relative_to(self.root).as_posix())))
 
     def _context(self, record, path):
         plans = [{k: p[k] for k in ("id", "title", "path")} for p in self.planning.plans_for_task(record["id"])]
@@ -112,8 +131,7 @@ class Schedule:
 
     def _preview(self, context, record, header, request):
         before = _current_field(record, header, request["field"])
-        owner_basis = request["reason"] and (request["actor"] == "manual" or request["ownerConfirmed"])
-        date = request["after"] if request["field"] == "completed" and not owner_basis else None
+        date = request["after"] if request["field"] == "completed" and not owner_basis(request) else None
         sources = verify_sources(self.root, request["sources"], completion_date=date)
         verified = {**request, "sources": sources}
         revision = _hash(["schedule", record["id"], record["revision"], verified,

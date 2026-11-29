@@ -23,6 +23,19 @@ class RefreshProjectsTests(unittest.TestCase):
         with storage._write_lock(self.root):
             return refresh_projects(self.root)
 
+    def test_refresh_follows_project_and_evidence_note_into_other_card_folders(self):
+        key, original = self.card("Перенесённый проект", "Решили провести замер.")
+        moved = original.rename(self.root / "Notes" / original.name)
+        note = storage.create(self.root, "note", "Протокол", "Решили обсудить [[Notes/Перенесённый проект]] на встрече.")
+        note.rename(self.root / "Directions" / note.name)
+        first = self.run_refresh()
+        self.assertEqual((first["examined"], first["eventsAdded"], first["issues"]), (1, 2, []))
+        saved = project_updates.read_updates(self.root, key)
+        self.assertEqual({e["sources"][0]["path"] for e in saved["events"]},
+                         {"Directions/Протокол.md", moved.relative_to(self.root).as_posix()})
+        self.assertTrue(all(e["sources"][0]["available"] for e in saved["events"]))
+        self.assertEqual(self.run_refresh()["eventsAdded"], 0)
+
     def test_a_fresh_decision_after_rotation_cites_the_current_project(self):
         decision = "Решили печатать карты на матовой бумаге."
         key, path = self.card("Тираж", f"## История статусов\n### 2024-01-10 — образцы\n{decision}\n\n"

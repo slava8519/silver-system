@@ -17,6 +17,8 @@ class Element {
 const templates = [{id: "base", title: "Коробочный формат", origin: "builtin", version: 2},
   ...Array.from({length: 8}, (_, index) => ({id: "own-" + index, title: "Свой формат " + index, origin: "custom", version: 1}))];
 async function render(page, query = "", catalog = templates) {
+  globalThis.location = {hash: "#reports/" + page + (query ? "?" + query : "")};
+  globalThis.history = {state: null, replaceState(state) { this.state = state; }};
   const node = (tag, cls, text) => new Element(tag, cls, text);
   const view = node("main");
   const ui = {

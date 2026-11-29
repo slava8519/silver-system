@@ -56,6 +56,26 @@ class Reports(unittest.TestCase):
         for path in paths:
             self.assertIn(path, str(error.exception))
 
+    def test_finalization_rejects_replacing_prose_with_the_issues_own_template_version(self):
+        template = reports.get_template(self.root, "weekly-direction", 1)
+        issue = self.issue(template_id=template["id"], draft=True)
+        reports.save_template(self.root, **self.form, id=template["id"], revision=template["revision"])
+        edit = reports.edit_issue(self.root, issue["id"], revision=issue["revision"], body=template["body"])
+        with self.unchanged(), self.assertRaisesRegex(ValueError, "Заполните шаблон"):
+            reports.finalize_issue(self.root, issue["id"], revision=edit["revision"])
+        original = self.root / reports.get_template(self.root, template["id"], 1)["path"]
+        previous_bytes = original.read_bytes()
+        original.write_bytes(previous_bytes + b"\nManual edit.\n")
+        with self.unchanged(), self.assertRaisesRegex(storage.ConflictError, "шаблона"):
+            reports.finalize_issue(self.root, issue["id"], revision=edit["revision"])
+        original.write_bytes(previous_bytes)
+        self.assertEqual(reports.get_issue(self.root, issue["id"])["editorialStatus"], "draft")
+        filled = reports.edit_issue(self.root, issue["id"], revision=edit["revision"], body=issue["body"])
+        final = reports.finalize_issue(self.root, issue["id"], revision=filled["revision"])
+        self.assertEqual(final["editorialStatus"], "final")
+        with self.unchanged(), self.assertRaisesRegex(ValueError, "Заполните шаблон"):
+            reports.edit_issue(self.root, issue["id"], revision=final["revision"], body=template["body"])
+
     def test_finalization_rechecks_sources_and_records_only_reviewed_unavailable_sources(self):
         path = storage.create(self.root, "note", "Замер отчёта", body="Получено 7 из 10.")
         line = storage.read_record(path)["body_start"]

@@ -7,7 +7,7 @@ import re
 from urllib.parse import unquote
 import uuid
 
-from . import brief, people, storage
+from . import brief, people, plan_transaction, storage
 
 
 _GROUPS = {"team": "People/Groups"}
@@ -126,8 +126,9 @@ class Teams:
 
     def _groups(self, identifiers=None):
         seen = set()
+        previous = plan_transaction.previous_versions(self.root)
         for path in self.people.paths(identifiers):
-            data = path.read_bytes()
+            data = previous[path][0] if path in previous else path.read_bytes()
             try:
                 record, header = storage._parse_record(path, data, kinds=_GROUPS)
             except storage.UnmanagedMarkdown:
@@ -239,6 +240,7 @@ class Teams:
         name = _string(name, "название группы").strip()
         with storage._write_lock(self.root):
             path, before, record, header = self._group(identifier)
+            profile_edit = self._renamed_profile_link(identifier, path, name)
             if record["title"] != name:
                 _check_revision(revision, record["revision"])
                 header = storage._patch_header(header, record, {"title": name})
@@ -250,8 +252,37 @@ class Teams:
                 previous = storage.markdown_label(record["title"])
                 current = storage.markdown_label(name)
                 _log(lines, f"Название группы «{previous}» → «{current}» ({storage.markdown_label(identifier)})", newline)
-                return self._save_group(path, before, header, lines)
+                if profile_edit is None:
+                    return self._save_group(path, before, header, lines)
+                after = header + "".join(lines).encode()
+                saved, _ = storage._parse_record(path, after, kinds=_GROUPS)
+                result = self._detail(path, saved)
+                plan_transaction.publish(self.root, [(path, before, after), profile_edit])
+                return result
+            if profile_edit:
+                storage.replace_bytes(*profile_edit)
             return self._detail(path, record)
+
+    def _renamed_profile_link(self, identifier, group_path, name):
+        path, data, lines, refs, _ = self._profile(selected_team=identifier)
+        if "team" not in refs or refs["team"][0] != identifier:
+            return None
+        index = refs["team"][1]
+        row = lines[index]
+        marker = _link_marker(row, "team")
+        link = storage.markdown_link(name, group_path, path.parent)
+        before = row[:marker.start()]
+        if before.endswith(link + " "):
+            return None
+        # Replace the generated link next to its identity marker. Keep other
+        # text on this line and all historical links byte-for-byte.
+        previous = re.match(r"(Моя команда — )\[(?:\\.|[^\]\\])*\]\([^)]+\)", before)
+        if previous:
+            before = previous[1] + link + before[previous.end():]
+        if not before.endswith(link + " "):
+            before += link + " "
+        lines[index] = before + row[marker.start():]
+        return path, data, "".join(lines).encode()
 
     def _markdown_link(self, row, directory):
         return storage.markdown_link(row["name"], self.root / row["path"], directory)
@@ -296,9 +327,15 @@ class Teams:
                 return self._save_group(path, before, header, lines)
             return self._detail(path, record)
 
-    def _profile(self):
+    def _profile(self, *, selected_team=None):
         path = storage._inside(self.root, _PROFILE)
-        data = path.read_bytes() if path.exists() else None
+        previous = plan_transaction.previous_versions(self.root)
+        if path in previous:
+            data = previous[path][0]
+        else:
+            data = path.read_bytes() if path.exists() else None
+        if selected_team is not None and storage.id_marker("team", selected_team).encode() not in (data or b""):
+            return path, data, [], {}, None
         lines = data.decode().splitlines(keepends=True) if data is not None else []
         refs, bounds = _links(lines, _CONTEXT, ("owner", "team"))
         return path, data, lines, refs, bounds

@@ -13,7 +13,7 @@ def _other_cards(root, issues):
     """Count source cards and historical snapshots that have no generated summary."""
     cards = dict.fromkeys(("direction", "note", "group", "okr", "weeklyReview"), 0)
     for folders, kinds in (
-        (("Directions", "Notes"), {"direction": "direction", "note": "note"}),
+        (storage.KINDS.values(), {"direction": "direction", "note": "note"}),
         (("People",), {"team": "group"}),
         (("Plans/OKR",), {"objective": "okr", "key_result": "okr"}),
         (("Reports",), {"weekly_review": "weeklyReview"}),

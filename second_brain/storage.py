@@ -287,7 +287,7 @@ def iter_markdown_paths(root: Path, *, folders=None):
                 yield path
 
 
-def iter_records(root: Path, *, direction_ids=None):
+def iter_records(root: Path, *, direction_ids=None, on_error=None):
     """When scoped, load bodies only for records belonging to the requested directions."""
     allowed = frozenset(direction_ids) if direction_ids is not None else None
     for path in iter_markdown_paths(root):
@@ -299,6 +299,11 @@ def iter_records(root: Path, *, direction_ids=None):
         try:
             record = read_record(path)
         except UnmanagedMarkdown:
+            continue
+        except (OSError, ValueError) as error:
+            if on_error is None:
+                raise
+            on_error(path, error)
             continue
         if allowed is None or (record["id"] if record["type"] == "direction" else record["direction"]) in allowed:
             yield path, record

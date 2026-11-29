@@ -136,45 +136,54 @@ export function batchViews({node, link, button, section, labelled, notice, api, 
       card.append(node("p", "muted", "Проверьте квитанцию разбора в Obsidian и обновите страницу."), node("code", "record-path", item.receipt_path));
       return card;
     }
-    function ready(clarification) {
-      const reply = node("div", "batch-reply");
-      const state = node("p", "intake-success", "Уточнение для следующего разбора");
+    const answer = node("div", "batch-reply");
+    card.append(answer);
+
+    function show(saved, focus = false) {
+      const state = node("p", "intake-success", saved.applying ? "Разбор начат" : "Уточнение для следующего разбора");
       state.setAttribute("role", "status");
-      reply.append(state, node("p", "", clarification));
-      return reply;
-    }
-    if (item.status === "ready") {
-      card.append(ready(item.clarification));
-      return card;
-    }
-    const form = node("form", "batch-answer");
-    const input = node("input");
-    input.name = "clarification";
-    input.required = true;
-    const save = node("button", "button button-secondary", "Передать уточнение");
-    save.type = "submit";
-    const feedback = node("div", "editor-feedback");
-    feedback.setAttribute("aria-live", "polite");
-    form.append(labelled("Ваше уточнение", input), feedback, save);
-    form.addEventListener("submit", async event => {
-      event.preventDefault();
-      if (save.disabled) return;
-      const clarification = input.value.trim();
-      if (!clarification) { feedback.replaceChildren(notice("Введите уточнение.")); input.focus(); return; }
-      save.disabled = true;
-      feedback.replaceChildren();
-      try {
-        const result = await api("inbox/resolve", {id:item.id, clarification});
-        const reply = ready(result.clarification);
-        form.replaceWith(reply);
-        reply.tabIndex = -1;
-        reply.focus({preventScroll:true});
-      } catch (error) {
-        feedback.append(notice(error.message));
-        save.disabled = false;
+      answer.replaceChildren(state, node("p", "", saved.clarification));
+      if (!saved.applying) {
+        const edit = button("Исправить уточнение", "button button-secondary", () => editAnswer(saved));
+        answer.append(edit);
+        if (focus) edit.focus({preventScroll:true});
       }
-    });
-    card.append(form);
+    }
+    function editAnswer(saved) {
+      const form = node("form", "batch-answer");
+      const input = node("input");
+      input.name = "clarification";
+      input.value = saved?.clarification || "";
+      input.required = true;
+      const save = node("button", "button button-secondary", saved ? "Сохранить исправление" : "Передать уточнение");
+      save.type = "submit";
+      const feedback = node("div", "editor-feedback");
+      feedback.setAttribute("aria-live", "polite");
+      form.append(labelled("Ваше уточнение", input), feedback, save);
+      const cancel = saved && button("Отменить", "button button-secondary", () => show(saved, true));
+      if (cancel) form.append(cancel);
+      form.addEventListener("submit", async event => {
+        event.preventDefault();
+        if (save.disabled) return;
+        const clarification = input.value.trim();
+        if (!clarification) { feedback.replaceChildren(notice("Введите уточнение.")); input.focus(); return; }
+        save.disabled = true;
+        if (cancel) cancel.disabled = true;
+        feedback.replaceChildren();
+        try {
+          const result = await api("inbox/resolve", {id:item.id, clarification, revision:saved?.clarification_revision});
+          show(result, true);
+        } catch (error) {
+          feedback.append(notice(error.message));
+          save.disabled = false;
+          if (cancel) cancel.disabled = false;
+        }
+      });
+      answer.replaceChildren(form);
+      if (saved) input.focus();
+    }
+    if (item.status === "ready") show(item);
+    else editAnswer();
     return card;
   }
 

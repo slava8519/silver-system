@@ -43,6 +43,10 @@ class OverviewPageTests(unittest.TestCase):
             cwd=Path(__file__).resolve().parents[1], text=True, timeout=10)
         return json.loads(result)
 
+    def test_catalog_context_and_report_drafts_in_chromium(self):
+        with TemporaryDirectory() as profile:
+            self.browser_html("records", profile, "catalog-and-report-drafts.mjs")
+
     def test_empty_states_leave_existing_overview_and_navigation_available(self):
         states = self.get("/api/direction-states")
         self.assertEqual((states["items"], states["total"], states["truncated"]), ([], 0, False))

@@ -169,14 +169,12 @@ def _archive_references(root, path, data):
                 yield path, i + 1, target
 
 
-def _check_okr_sources(root, path, source_lines, report, *, readiness=False):
+def _check_sources(root, path, source_lines, report, *, prefix="okr", subject="измерения КР", allow_originals=False):
     records = {}
-    subject = "готовности задачи" if readiness else "измерения КР"
-    prefix = "readiness" if readiness else "okr"
     for number, source in source_lines:
         location = f'{source["path"]}, строка {source["line"]}'
         try:
-            evidence.resolve_source(root, source, records=records, allow_originals=readiness)
+            evidence.resolve_source(root, source, records=records, allow_originals=allow_originals)
         except (FileNotFoundError, ValueError):
             report.add(f"{prefix}.source_unavailable", path, number,
                        f"Не удалось подтвердить цитату {subject}. Проверьте {location}.")
@@ -218,10 +216,12 @@ def _body_links(root, record, path, report, declared_archives):
         if start and due and start > due:
             report.add("record.date", path, record["field_lines"]["due"], "Согласованный срок раньше начала работы.")
         gantt._row_fields(record, all_entries=True)
-        schedule_history(record, path)
+        completion_sources = ((change["line"], source) for change in schedule_history(record, path)
+                              if change["field"] == "completed" for source in change["sources"])
+        _check_sources(root, path, completion_sources, report, prefix="completion", subject="завершения задачи")
         readings = okr_progress._readings(record)
-        _check_okr_sources(root, path, ((row["line"], row["source"]) for row in readings if row["source"]),
-                           report, readiness=True)
+        _check_sources(root, path, ((row["line"], row["source"]) for row in readings if row["source"]),
+                       report, prefix="readiness", subject="готовности задачи", allow_originals=True)
     elif kind == "report_issue":
         reports.issue_content(record)
     elif kind == "person":
@@ -249,7 +249,7 @@ def _body_links(root, record, path, report, declared_archives):
         source_lines = [(base + i, row["source"]) for i, row in rows]
         okr_criteria._read(record, source_lines=source_lines)
         okr_progress._weights(record)
-        _check_okr_sources(root, path, source_lines, report)
+        _check_sources(root, path, source_lines, report)
 
 
 _REFS = {"note": {"direction": "direction"}, "project": {"direction": "direction"},

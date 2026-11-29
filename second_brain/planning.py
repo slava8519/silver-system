@@ -75,7 +75,7 @@ class Planning:
             rows = list(self._read_entries(kind, identifiers))
         yield from rows
 
-    def _read_entries(self, kind, identifiers=None):
+    def _read_entries(self, kind, identifiers=None, *, on_error=None):
         from .plan_transaction import previous_versions
         pending = previous_versions(self.root) if kind == "task" else {}
         seen = set()
@@ -100,6 +100,11 @@ class Planning:
                             data = before
                     record, header = storage._parse_record(path, data, kinds=(kind,), optional_scalars=fields)
             except storage.UnmanagedMarkdown:
+                continue
+            except (OSError, ValueError) as error:
+                if on_error is None:
+                    raise
+                on_error(path, error)
                 continue
             identifier = record["id"]
             if identifier in seen:

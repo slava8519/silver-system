@@ -7,11 +7,11 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import storage
-from .evidence import resolve_source
+from .evidence import resolve_source, verify_sources
 from .gantt import _changes, _entries, _source_keys
 from .plan_transaction import previous_versions
 from .planning import Planning, TASK_SCALARS, validate_due
-from .schedule import schedule_history
+from .schedule import owner_basis, schedule_history
 
 
 _DATE_LABELS = (("start", "плановое начало"), ("due", "согласованный срок"),
@@ -162,10 +162,17 @@ def _events(row, current, cutoff, start, end, snapshot, root, warnings):
             history = [change for change in schedule_history(record, path) if change["field"] == "completed"
                        and _recorded(change["updated"], cutoff, unchanged)]
             if history and history[-1]["after"] == completion:
+                change = history[-1]
                 try:
-                    completion_sources += _sources(root, history[-1]["sources"])
+                    sources = _sources(root, change["sources"])
+                    if not owner_basis(change):
+                        # Older writers required only the date in the quote.
+                        verify_sources(root, sources, completion_date=completion)
+                    completion_sources += sources
                 except (ValueError, OSError):
                     warnings.append(f'«{common["title"]}» — исходная запись о завершении требует сверки.')
+                    if not owner_basis(change):
+                        return
     elif row.get("revision") and not row.get("missing"):
         warnings.append(f'«{common["title"]}» — карточка событий недоступна.')
     if in_period:

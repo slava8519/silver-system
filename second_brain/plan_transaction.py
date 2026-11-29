@@ -1,4 +1,4 @@
-"""Publish a forecast scenario across Markdown files under the vault lock.
+"""Publish related Markdown edits under the vault lock.
 
 While a transaction is pending, planning readers see the previous generation.
 After a process interruption the next writer restores that generation. The
@@ -31,13 +31,17 @@ def previous_versions(root):
             raise ValueError
         for entry in entries:
             rel = Path(entry["path"])
-            if (rel.is_absolute() or rel.parts[:1] != ("Tasks",) or ".." in rel.parts
+            if (rel.is_absolute() or not (rel.parts[:1] in (("Tasks",), ("People",)) or rel.as_posix() == "Settings/Owner.md")
+                    or ".." in rel.parts
                     or rel.suffix.lower() != ".md" or not re.fullmatch("[0-9a-f]{64}", entry["afterHash"])):
                 raise ValueError
             path = storage._inside(root, rel)
             if path in versions:
                 raise ValueError
             versions[path] = (entry["before"].encode(), entry["afterHash"])
+        roots = [path.relative_to(root).parts[0] for path in versions]
+        if not (all(name == "Tasks" for name in roots) or sorted(roots) == ["People", "Settings"]):
+            raise ValueError
         return versions
     except (TypeError, KeyError, AttributeError, ValueError) as error:
         raise storage.ConflictError(f"Повреждён журнал незавершённого сценария {journal.name}.") from error

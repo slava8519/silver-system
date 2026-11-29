@@ -30,6 +30,25 @@ class RelationMapTests(unittest.TestCase):
         source = item["source"]
         return self.service.read_source(source["id"], source["line"], source["revision"])["text"]
 
+    def test_unreadable_unrelated_note_is_local_to_its_identity(self):
+        good = self.card("project", "Берёзовый аккорд", aliases=["Мёд"])
+        note = storage.create(self.root, "note", "Сторонняя карточка")
+        broken = storage.read_record(note)["id"]
+        note.write_text(note.read_text().replace("schema_version: 1", "schema_version: 2"))
+        home = self.service.query()
+        self.assertEqual(home["warningTotal"], 1)
+        self.assertIn(note.name, home["warnings"][0]["path"])
+        for term in ("Березовый", "Берёзовый", "Мед", "Мёд"):
+            item, = self.service.query("search", query=term)["items"]
+            self.assertEqual(item["id"], good)
+        focus = self.service.query("focus", id=good)["focus"]
+        self.assertIn("Берёзовый аккорд", self.source(focus))
+        with self.assertRaisesRegex(ValueError, "версия схемы 2"):
+            self.service.query("focus", id=broken)
+        note.write_text(note.read_text().replace(broken, good))
+        with self.assertRaisesRegex(storage.ConflictError, "нескольких файлах"):
+            self.service.query("focus", id=good)
+
     def test_direct_edges_work_in_both_directions_across_three_domains(self):
         for title in ("ИТ", "Дом", "Парфюмерия"):
             direction = self.card("direction", title)

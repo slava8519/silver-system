@@ -16,6 +16,13 @@ EXTENSIONS = {".md", ".txt"}
 _ARCHIVE_SUFFIX = re.compile(r"\.[a-z0-9]{1,16}\Z")
 _REMAINDER = "<!-- inbox-remaining: "
 _HEADING = re.compile(r"^\s{0,3}#{1,6}(?:\s|$)")
+_SECTION_LABELS = {
+    "", "встреча", "встреча команды", "протокол", "протокол встречи", "повестка",
+    "участники", "итоги", "решения", "договорённости", "следующие шаги",
+    "контекст", "заметки", "вопросы", "расшифровка", "стенограмма",
+    "meeting", "meeting notes", "minutes", "agenda", "attendees", "decisions",
+    "action items", "next steps", "notes", "transcript",
+}
 _TRANSCRIPT_HEADING = re.compile(
     r"# Расшифровка \[исходного вложения\]\(\.\./\.\./Sources/Originals/([0-9a-f]{64})\.[a-z0-9]{1,16}\)")
 KINDS = {"role": "Роль", "fact": "Факт", "observation": "Наблюдение"}
@@ -52,8 +59,17 @@ def _lines(data):
 
 
 def review_lines(lines):
-    has_body = any(line.strip() and not _HEADING.match(line) for line in lines)
-    return {n for n, line in enumerate(lines, 1) if line.strip() and not (has_body and _HEADING.match(line))}
+    result = set()
+    for number, line in enumerate(lines, 1):
+        if not line.strip() or _TRANSCRIPT_HEADING.fullmatch(line):
+            continue
+        heading = _HEADING.match(line)
+        if heading:
+            label = re.sub(r"(?:^|\s)#+\s*$", "", line[heading.end():]).strip().rstrip(":").casefold()
+            if label in _SECTION_LABELS:
+                continue
+        result.add(number)
+    return result
 
 
 def manual_remainder(raw):
@@ -421,7 +437,16 @@ class Inbox:
         fact = next((item for item in card["facts"] if item["id"] == fact_id), None)
         if not fact:
             raise FileNotFoundError("Фрагмент в выбранной области не найден.")
-        evidence = self.evidence(fact["sourceId"], fact["line"])
-        if not fact["quote"] or fact["quote"] not in evidence["text"]:
+        return self.read_fact_quote(fact)
+
+    def read_fact_quote(self, fact, *, originals=None):
+        source_id, line = fact["sourceId"], fact["line"]
+        if originals is not None and source_id in originals:
+            path, lines = originals[source_id]
+        else:
+            path, lines = self.original_text(source_id)
+            if originals is not None:
+                originals[source_id] = path, lines
+        if not 1 <= line <= len(lines) or not fact["quote"] or fact["quote"] not in lines[line - 1]:
             raise storage.ConflictError("Цитата не совпадает со строкой оригинала.")
-        return {**evidence, "text": fact["quote"]}
+        return {"path": path.relative_to(self.root).as_posix(), "start": line, "end": line, "text": fact["quote"]}

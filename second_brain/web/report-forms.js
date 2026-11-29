@@ -19,7 +19,7 @@ function editor(ui, view, vault, heading, key) {
   view.append(form);
   const cacheKey = "second-brain:report-form:" + JSON.stringify([vault.root, key]);
   let draft = drafts.get(cacheKey);
-  if (!draft && key[0] === "issue") {
+  if (!draft) {
     try { draft = JSON.parse(sessionStorage.getItem(cacheKey)); } catch { /* Browser storage is optional. */ }
   }
   const fields = {};
@@ -47,15 +47,13 @@ function editor(ui, view, vault, heading, key) {
     function remember() {
       const saved = {fields: Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v.value])), requestId, sentSignature, ...settings.extra?.()};
       drafts.set(cacheKey, saved);
-      if (endpoint === "issue") {
-        try {
-          sessionStorage.setItem(cacheKey, JSON.stringify(saved));
-          unpersisted.delete(cacheKey);
-          if (!unpersisted.size) window.removeEventListener("beforeunload", protectDrafts);
-        } catch {
-          unpersisted.add(cacheKey);
-          window.addEventListener("beforeunload", protectDrafts);
-        }
+      try {
+        sessionStorage.setItem(cacheKey, JSON.stringify(saved));
+        unpersisted.delete(cacheKey);
+        if (!unpersisted.size) window.removeEventListener("beforeunload", protectDrafts);
+      } catch {
+        unpersisted.add(cacheKey);
+        window.addEventListener("beforeunload", protectDrafts);
       }
     }
     form.addEventListener("input", remember);
@@ -75,11 +73,9 @@ function editor(ui, view, vault, heading, key) {
         remember();
         const result = await api("reports/" + endpoint, body.id ? body : {...body, requestId});
         drafts.delete(cacheKey);
-        if (endpoint === "issue") {
-          try { sessionStorage.removeItem(cacheKey); } catch { /* Storage may be disabled. */ }
-          unpersisted.delete(cacheKey);
-          if (!unpersisted.size) window.removeEventListener("beforeunload", protectDrafts);
-        }
+        try { sessionStorage.removeItem(cacheKey); } catch { /* Storage may be disabled. */ }
+        unpersisted.delete(cacheKey);
+        if (!unpersisted.size) window.removeEventListener("beforeunload", protectDrafts);
         if (form.isConnected) go(target(result));
       } catch (error) {
         if (!form.isConnected) return;

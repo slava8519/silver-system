@@ -92,6 +92,22 @@ class WorkspaceQuery:
             self.direction_ids is None or record["direction"] in self.direction_ids
         )
 
+    def _verify_person_source(self, source, cards, originals):
+        from .inbox import Inbox
+        from .people import People
+        ref = source["evidence"]
+        person = ref["personId"]
+        if person not in cards:
+            cards[person] = {fact["id"]: fact for fact in People(self.root).detail(person)["facts"]}
+        fact = cards[person].get(ref["factId"])
+        if not fact:
+            raise storage.ConflictError("Карточка человека изменилась. Повторите вопрос.")
+        try:
+            Inbox(self.root).read_fact_quote(fact, originals=originals)
+            ref["available"] = True
+        except (OSError, ValueError):
+            ref.update(available=False, quote=fact["quote"], line=fact["line"])
+
     def _project_updates(self, request, scoped, limit, *, allow_state):
         from . import project_updates
         fields, names, message, period = request
@@ -282,6 +298,7 @@ class WorkspaceQuery:
             # A project and its quarterly parts share the same name in a question.
             missing = [label for label in missing if label not in matches.values()]
         items = []
+        people_cards, originals = {}, {}
         for (record_id, number), label in islice(matches.items(), limit):
             record = load(record_id)
             path, _ = scoped[record_id]
@@ -293,6 +310,8 @@ class WorkspaceQuery:
                 visible = dict(visible_body_lines(record, history=history))
                 source = source_fragment(self.root, path, record, number, visible=visible)
                 answer = visible[number]
+                if "evidence" in source:
+                    self._verify_person_source(source, people_cards, originals)
             items.append({"id": record_id, "title": record["title"], "label": label,
                           "supported": True, "answer": answer, "source": source})
         message = ""
@@ -320,6 +339,7 @@ class WorkspaceQuery:
                     if _line_ref(fact["text"]) != ref:
                         raise storage.ConflictError("Формулировка изменилась. Задайте вопрос ещё раз.")
                     source = source_fragment(self.root, self.root / fact["path"], record, fact["cardLine"])
+                    self._verify_person_source(source, {fact["personId"]: {fact["id"]: fact}}, {})
                     return record, source
             raise FileNotFoundError("Подтверждённый общий факт не найден.")
         if archive_reader.is_archive_id(record_id):

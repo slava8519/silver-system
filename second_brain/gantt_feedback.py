@@ -8,6 +8,7 @@ from .dependencies import dependency_history, predecessor_ids
 from .gantt import _row_fields
 from .okr_progress import _readings
 from .okr_editing import manual_wording
+from .plan_dates import _history as due_history
 from .planning import Planning
 from .project_feedback import ProjectFeedback
 from .schedule import schedule_history
@@ -28,6 +29,9 @@ def _snapshot(record, path, *, fields=None):
         # Retain review tokens from vaults that have only the original two dates.
         dates.extend([record.get("forecast"), record.get("completed"), history[-1]["revision"] if history else None])
     snapshot = [record["id"], dates, decisions]
+    deadlines = due_history(record, path)
+    if deadlines:
+        snapshot.append(["due", deadlines[-1]["revision"]])
     predecessors = sorted(predecessor_ids(record))
     kind = record.get("task_kind", "task")
     if predecessors or kind != "task":
@@ -46,18 +50,19 @@ def _snapshot(record, path, *, fields=None):
         snapshot.append(["wording", [text for _, text in wording]])
     token = hashlib.sha256(json.dumps(snapshot, ensure_ascii=False,
                                       separators=(",", ":")).encode()).hexdigest()
-    return token, len(manual) + len(manual_readings) + len(wording), bool(history or last_edit), len(predecessors), wording
+    return token, len(manual) + len(manual_readings) + len(wording), bool(history or last_edit), len(predecessors), wording, len(deadlines)
 
 
 def pending_task(record, relative, *, fields=None):
-    token, manual_count, has_history, predecessor_count, wording = _snapshot(record, relative, fields=fields)
+    token, manual_count, has_history, predecessor_count, wording, due_total = _snapshot(record, relative, fields=fields)
     previous = record.get("gantt_reviewed")
     dates = {key: record.get(key) for key in ("start", "due", "forecast", "completed")}
     kind = record.get("task_kind", "task")
-    if (previous or manual_count or has_history or any(dates.values()) or predecessor_count
+    if (previous or manual_count or has_history or due_total or any(dates.values()) or predecessor_count
             or kind == "milestone") and previous != token:
         return {"id": record["id"], "title": record["title"], "path": relative,
                 **({"wordingLine": wording[-1][0]} if wording else {}),
+                **({"dueHistoryTotal": due_total} if due_total else {}),
                 **dates, "manualEntries": manual_count, "kind": kind, "predecessorCount": predecessor_count,
                 "firstReview": previous is None, "token": token}
 

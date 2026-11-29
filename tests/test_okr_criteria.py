@@ -1,5 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date, timedelta
 from pathlib import Path
+from unittest.mock import patch
 import tempfile
 import unittest
 from codecs import BOM_UTF8
@@ -39,6 +41,26 @@ class CriteriaTests(unittest.TestCase):
     def observe(self, kr, index, value, date, proof, *, baseline=False):
         return self.service.observe_criterion(kr["id"], kr["criteria"][index]["id"], value=value, date=date,
                                               source=proof, revision=kr["revision"], baseline=baseline)
+
+    def test_future_secondary_observation_and_baseline_stay_out_of_current_criterion(self):
+        future = date.today() + timedelta(days=2)
+        now = date.today().isoformat()
+        kr = self.add(self.create(), "Покрытие", "numeric", unit="%", operator=">=", target=95)
+        target = self.proof("Подтверждено 100%.")
+        for baseline in (False, True):
+            with self.assertRaisesRegex(ValueError, "будущ"):
+                self.observe(kr, 0, 100, future.isoformat(), target, baseline=baseline)
+        with patch("second_brain.okr.calendar_date") as clock:
+            clock.today.return_value = future
+            kr = self.observe(kr, 0, 100, future.isoformat(), target, baseline=True)
+            kr = self.observe(kr, 0, 100, future.isoformat(), target)
+        kr = self.observe(kr, 0, 20, now, self.proof("Подтверждено 20%."))
+        self.assertEqual([r["value"] for r in kr["criteria"][0]["history"]], ["20", "100"])
+        for item in (kr, self.service.board(self.plan["id"])["objectives"][0]["results"][0]):
+            criterion = item["criteria"][0]
+            self.assertEqual(criterion["measurement"]["value"], "20")
+            self.assertIsNone(criterion["baseline"])
+            self.assertFalse(criterion["met"])
 
     def test_primary_baseline_new_measurements_and_boolean_must_all_be_proven(self):
         kr = self.create(unit="%", target=5)
@@ -98,6 +120,30 @@ class CriteriaTests(unittest.TestCase):
         newer = self.service.set_criterion_target(n["id"], c["id"], operator="=", target="16.1", revision=updated["revision"])
         self.assertFalse(newer["criteriaMet"])
         self.assertEqual(len(newer["history"]), 1)
+
+    def test_target_and_measured_numbers_from_the_same_day_require_the_observed_clause(self):
+        kr = self.add(self.create(unit="%", target=95), "Покрытие", "numeric", primary=True, operator=">=")
+        day = "2026-11-22"
+        path = self.root / kr["path"]
+        for line, target_quote, actual_quote in (
+            (f"{day}. Целевое покрытие 95%. Фактически измерено 20%.", "95%", "20%"),
+            ("Цель 95%, фактически 20%.", "Цель 95%", "фактически 20%"),
+            ("При целевых 95% фактическое покрытие 20%.", "95%", "20%"),
+            ("95% — цель, 20% — факт.", "95%", "20%"),
+            ("Target 95%; measured 20%.", "95%", "20%"),
+        ):
+            proof = self.proof(line)
+            before = path.read_bytes()
+            for excerpt in (line, target_quote):
+                with self.assertRaisesRegex(ValueError, "измеренн"):
+                    self.observe(kr, 0, 95, day, {**proof, "quote": excerpt})
+                self.assertEqual(path.read_bytes(), before)
+            for excerpt in (line, actual_quote):
+                kr = self.observe(kr, 0, 20, day, {**proof, "quote": excerpt})
+                self.assertFalse(kr["criteriaMet"])
+        # Meeting the goal is valid when the cited observation actually reports that value.
+        kr = self.observe(kr, 0, 95, day, self.proof("Цель 95%. Фактическое покрытие 95%."))
+        self.assertTrue(kr["criteriaMet"])
 
     def test_count_in_secondary_criterion_and_existing_denominator_entries(self):
         date = "2026-11-22"

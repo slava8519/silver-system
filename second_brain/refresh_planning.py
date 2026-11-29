@@ -1,6 +1,6 @@
 """Refresh a task's Gantt text from evidence already assigned to that task."""
 
-from datetime import datetime
+from datetime import date, datetime
 
 from . import evidence, storage
 from .cycles import CYCLE_SEAL
@@ -14,7 +14,8 @@ def _dated_facts(record, relative):
     # Multiple decisions about one day are revisions. Use its last recorded
     # reading; an estimate does not establish measured progress.
     readings = _readings(record)
-    effective = {reading["date"]: reading for reading in readings}
+    today = date.today().isoformat()
+    effective = {reading["date"]: reading for reading in readings if reading["date"] <= today}
     facts = []
     for day, reading in effective.items():
         source = reading["source"]

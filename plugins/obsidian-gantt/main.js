@@ -1,6 +1,7 @@
 const { ItemView, Notice, Plugin, PluginSettingTab, Setting, TFile, resolveSubpath } = require('obsidian');
 const { shell } = require('electron');
 const path = require('path');
+const { createHash } = require('crypto');
 
 const VIEW = 'second-brain-gantt'; // Preserve existing workspace layouts and hotkeys.
 const DEFAULT_PORT = 8766;
@@ -24,11 +25,11 @@ function browserRoute(route, origin) {
   }
 }
 
-async function openVaultSource(app, { path, line, subpath, snapshot }) {
+async function openVaultSource(app, { path, line, subpath, snapshot }, original = false) {
   if (typeof path !== 'string' || path.includes('\\') ||
       path.split('/').some(part => !part || part.startsWith('.'))) return;
   const file = app.vault.getAbstractFileByPath(path);
-  if (!(file instanceof TFile) || file.extension.toLowerCase() !== 'md') {
+  if (!(file instanceof TFile) || !(file.extension.toLowerCase() === 'md' || (original && file.extension.toLowerCase() === 'txt'))) {
     new Notice('Исходная запись больше не доступна по этому пути.');
     return;
   }
@@ -44,7 +45,7 @@ async function openVaultSource(app, { path, line, subpath, snapshot }) {
   const { workspace } = app;
   // Live Preview reformats Markdown tables when the cursor enters a cell.
   // Keep closed snapshots byte-for-byte intact and leave an existing editing tab alone.
-  const raw = snapshot === true && target !== null;
+  const raw = (snapshot === true || original) && target !== null;
   const existing = workspace.getLeavesOfType('markdown').find(leaf => {
     const view = leaf.getViewState().state;
     return view?.file === path && (!raw || (view.mode === 'source' && view.source === true));
@@ -62,6 +63,34 @@ async function openVaultSource(app, { path, line, subpath, snapshot }) {
     const cursor = {line:target, ch:0};
     leaf.view.editor.setCursor(cursor);
     leaf.view.editor.scrollIntoView({from:cursor, to:cursor});
+  }
+}
+
+function bindPersonSources(app, element, sourcePath) {
+  if (!sourcePath?.startsWith('People/')) return;
+  for (const link of element.querySelectorAll('a[href]')) {
+    const label = /^Источник, строка ([1-9]\d*)$/.exec(link.textContent.trim());
+    if (!label) continue;
+    const href = link.getAttribute('data-href') || link.getAttribute('href');
+    if (!href) continue;
+    const relative = path.posix.join(path.posix.dirname(sourcePath), href);
+    const file = app.vault.getAbstractFileByPath(relative) || app.metadataCache.getFirstLinkpathDest(href, sourcePath);
+    const original = file && /^Sources\/Originals\/([0-9a-f]{64})\.(?:md|txt)$/i.exec(file.path);
+    if (!original) continue;
+    link.onclick = async event => {
+      event.preventDefault();
+      event.stopPropagation();
+      try {
+        const bytes = Buffer.from(await app.vault.readBinary(file));
+        if (createHash('sha256').update(bytes).digest('hex') !== original[1]) {
+          new Notice('Содержимое оригинала изменилось. Сверьте сохранённую цитату.');
+          return;
+        }
+        await openVaultSource(app, {path:file.path, line:Number(label[1])}, true);
+      } catch {
+        new Notice('Не удалось открыть источник факта.');
+      }
+    };
   }
 }
 
@@ -249,7 +278,8 @@ module.exports = class SecondBrainPlugin extends Plugin {
     this.server = new this.AdminServer({ ...this.options, root: this.root });
     this.registerView(VIEW, leaf => new AdminView(leaf, this));
     this.registerObsidianProtocolHandler('second-brain-snapshot', params => this.openSnapshot(params));
-    this.registerMarkdownPostProcessor(element => {
+    this.registerMarkdownPostProcessor((element, context) => {
+      bindPersonSources(this.app, element, context?.sourcePath);
       // A copied or renamed vault can contain an issue saved under its old name.
       for (const link of element.querySelectorAll('a[href^="obsidian://second-brain-snapshot?"]')) {
         const url = new URL(link.href);

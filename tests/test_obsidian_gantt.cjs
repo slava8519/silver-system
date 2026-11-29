@@ -1,5 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -32,7 +33,7 @@ class Element {
 
 async function fixture(initial = stopped) {
   let factory, listener, ribbon, leaf;
-  const opened = [], external = [], commands = {};
+  const opened = [], external = [], notices = [], commands = {};
   let status = initial;
   const server = {
     starts: 0,
@@ -82,7 +83,9 @@ async function fixture(initial = stopped) {
     addSettingTab() {}
   }
   const modules = {
-    obsidian: { ItemView, Plugin, PluginSettingTab: class {}, TFile, Notice: class {},
+    obsidian: { ItemView, Plugin, PluginSettingTab: class {}, TFile, Notice: class {
+      constructor(message) { notices.push(message); }
+    },
       resolveSubpath: (_cache, subpath) => subpath === '#Ход работ' ? {start: {line: 11}} : null },
     electron: { shell: { openExternal: href => external.push(href) } },
     [path.join(packageDir, 'server.js')]: { AdminServer: class {
@@ -92,11 +95,11 @@ async function fixture(initial = stopped) {
       }
     } }
   };
-  const context = { require: name => modules[name] || require(name), module: {}, URL };
+  const context = { require: name => modules[name] || require(name), module: {}, URL, Buffer };
   vm.runInNewContext(source, context);
   const plugin = new context.module.exports();
   await plugin.onload();
-  return { plugin, opened, external, commands, ribbon, server,
+  return { plugin, opened, external, notices, commands, ribbon, server,
     view: () => leaf?.view, restore: () => app.workspace.getLeaf().setViewState(),
     send: event => listener(event), state: value => { status = value; } };
 }
@@ -108,6 +111,69 @@ test('a weekly snapshot protocol resolves its two stable identifiers in the loca
   await f.commands['second-brain-snapshot']({plan:'frozen-plan', task:'work-1'});
   assert.deepEqual(resolved, ['frozen-plan', 'work-1']);
 });
+
+for (const extension of ['md', 'txt']) {
+  test(`existing person-card links open the verified source lines in a ${extension} transcript`, async () => {
+    const f = await fixture();
+    const {vault, workspace, metadataCache} = f.plugin.app;
+    const transcript = Buffer.from('# Встреча\r\nПервая цитата.\r\nПояснение.\r\nВторая цитата.\r\n');
+    let contents = transcript;
+    const digest = createHash('sha256').update(transcript).digest('hex');
+    const file = vault.getAbstractFileByPath('Tasks/one.md');
+    file.path = `Sources/Originals/${digest}.${extension}`;
+    file.extension = extension;
+    vault.getAbstractFileByPath = target => target === file.path ? file : null;
+    vault.readBinary = async target => {
+      assert.equal(target, file);
+      return Uint8Array.from(contents).buffer;
+    };
+    const href = '../' + file.path;
+    const archived = 'People/Archive/Ранние записи.md';
+    metadataCache.getFirstLinkpathDest = (linkpath, sourcePath) =>
+      linkpath === href && sourcePath === archived ? file : null;
+    const visits = [], cursors = [], scrolled = [];
+    workspace.getLeaf = () => ({
+      async setViewState({type, state}) {
+        assert.equal(type, 'markdown');
+        visits.push({...state});
+        this.view = {getMode: () => 'source', editor: {
+          setCursor(pos) { cursors.push({...pos}); },
+          scrollIntoView({from}) { scrolled.push({...from}); }
+        }};
+      }
+    });
+    function renderLink(line, sourcePath) {
+      const anchor = {
+        textContent: 'Источник, строка ' + line,
+        getAttribute: name => name === 'href' ? href : null
+      };
+      f.commands.renderMarkdown({querySelectorAll: selector => selector === 'a[href]' ? [anchor] : []}, {sourcePath});
+      return anchor;
+    }
+    async function click(anchor) {
+      let handled = false;
+      await anchor.onclick({preventDefault() { handled = true; }, stopPropagation() {}});
+      assert.ok(handled);
+    }
+    const first = renderLink(2, 'People/Собеседник.md');
+    const fourth = renderLink(4, archived);
+    for (const link of [first, fourth]) await click(link);
+    assert.deepEqual(visits, Array(2).fill({file:file.path, mode:'source', source:true}));
+    assert.deepEqual(cursors, [{line:1, ch:0}, {line:3, ch:0}]);
+    assert.deepEqual(scrolled, cursors);
+    assert.deepEqual(f.notices, []);
+
+    contents = Buffer.concat([transcript, Buffer.from('Изменение.')]);
+    await click(fourth);
+    assert.equal(visits.length, 2);
+    assert.equal(cursors.length, 2);
+    assert.match(f.notices.at(-1), /оригинал.*изменил/i);
+    contents = transcript;
+    await click(fourth);
+    assert.deepEqual(cursors.at(-1), {line:3, ch:0});
+    assert.equal(visits.length, 3);
+  });
+}
 
 test('restoring a stopped tab stays idle; ribbon starts full workspace, stop releases it and ribbon restarts', async () => {
   const f = await fixture();

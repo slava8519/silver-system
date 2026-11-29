@@ -9,7 +9,7 @@ const scopes = {all:"Все", projects:"Проекты", plans:"Планы"};
 const order = new Intl.Collator("ru", {numeric:true, sensitivity:"base"});
 const planURL = id => "#plan/" + encodeURIComponent(id);
 const projectURL = id => "#project-gantt/" + encodeURIComponent(id);
-const normalize = value => (value || "").toLocaleLowerCase("ru").replace(/ё/g, "е");
+export const catalogSearchText = value => (value || "").normalize("NFKC").toLocaleLowerCase("ru").replace(/ё/g, "е");
 const byTitle = (a, b) => order.compare(a.title,b.title) || order.compare(a.id,b.id);
 const planOrder = (a, b) => Number(a.status === "closed") - Number(b.status === "closed") || byTitle(a,b);
 
@@ -30,7 +30,7 @@ export function projectDates(row) {
 }
 
 function matches(row, terms) {
-  const title = normalize(row.title + " " + (row.objective || ""));
+  const title = catalogSearchText(row.title + " " + (row.objective || ""));
   return terms.every(term => title.includes(term));
 }
 
@@ -218,7 +218,7 @@ export async function activityCatalog(ui, view, defaultScope = "all") {
 
   function draw() {
     const dir = direction.value;
-    const terms = normalize(search.value.trim()).split(/\s+/).filter(Boolean);
+    const terms = catalogSearchText(search.value.trim()).split(/\s+/).filter(Boolean);
     const areaFilter = row => !dir || row.direction === dir;
     const projectRows = projects.filter(row => areaFilter(row) && matches(row,terms));
     const planRows = matchingPlans(plans, dir, terms);

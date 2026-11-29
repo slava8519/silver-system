@@ -25,6 +25,34 @@ class TeamTests(unittest.TestCase):
     def group(self, name):
         return self.teams.create(name, request_id=name)
 
+    def test_selected_team_rename_updates_both_files_and_preserves_history(self):
+        group = self.group("Старая команда")
+        member = self.person("Лия")
+        group = self.teams.member(group["id"], member["id"], revision=group["revision"], present=True)
+        ctx = self.teams.set_context(revision=self.teams.context()["revision"], team=group["id"])
+        owner_path, team_path = self.root / ctx["path"], self.root / group["path"]
+        owner_bytes, team_bytes = owner_path.read_bytes(), team_path.read_bytes()
+        publish = storage.replace_bytes
+        def fail_profile(path, before, after):
+            if path == owner_path:
+                raise OSError("Имитирован сбой записи профиля.")
+            return publish(path, before, after)
+        with patch.object(storage, "replace_bytes", side_effect=fail_profile), self.assertRaises(OSError):
+            self.teams.rename(group["id"], "Новая команда", group["revision"])
+        self.assertEqual((owner_path.read_bytes(), team_path.read_bytes()), (owner_bytes, team_bytes))
+        renamed = self.teams.rename(group["id"], "Новая команда", group["revision"])
+        after = self.teams.context()
+        self.assertEqual(after["members"], ctx["members"])
+        self.assertEqual(after["team"]["id"], group["id"])
+        self.assertIn("[Новая команда]", fragment(self.root, after["path"], after["teamLine"], after["teamLine"]))
+        self.assertIn("[Новая команда]", owner_path.read_text().splitlines()[after["teamLine"]-1])
+        self.assertIn("[Старая команда]", owner_path.read_text().split("## История изменений")[1])
+        # A vault previously renamed with an older release can retry the same name.
+        fixed = owner_path.read_bytes()
+        owner_path.write_bytes(owner_bytes)
+        self.teams.rename(group["id"], "Новая команда", renamed["revision"])
+        self.assertEqual(owner_path.read_bytes(), fixed)
+
     def test_unknown_schema_in_unrelated_person_does_not_hide_owner_or_roster(self):
         owner = self.person("Ада")
         outsider = self.person("Зоя")
@@ -128,7 +156,9 @@ class TeamTests(unittest.TestCase):
         self.assertEqual(purged["total"], 0)
         current_group.unlink()
         self.assertTrue(self.teams.context()["team"]["missing"])
-        cleared = self.teams.set_context(revision=chosen["revision"], owner=None)
+        with self.assertRaises(storage.ConflictError):
+            self.teams.set_context(revision=chosen["revision"], owner=None)
+        cleared = self.teams.set_context(revision=absent["revision"], owner=None)
         self.assertIsNone(cleared["owner"])
         self.assertEqual(cleared["team"]["id"], group["id"])
         self.assertIsNone(self.teams.set_context(revision=cleared["revision"], team=None)["team"])

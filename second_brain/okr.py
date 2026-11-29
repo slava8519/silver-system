@@ -1,5 +1,6 @@
 """Optional key results with measured evidence and references to existing tasks."""
 
+from datetime import date as calendar_date
 from decimal import Decimal
 import hashlib
 import json
@@ -64,10 +65,19 @@ def _parse_key_result(path, data, *, objective_ids=None):
     return record, header
 
 
-def _measured_date(value):
+def _measured_date(value, *, observed=False):
     if value is None:
         raise ValueError("Укажите дату измерения.")
-    return planning.validate_due(value)
+    value = planning.validate_due(value)
+    if observed and value > calendar_date.today().isoformat():
+        raise ValueError("Дата фактического замера не может быть в будущем. Укажите дату наблюдения.")
+    return value
+
+
+def _latest_observation(rows):
+    """Latest entry effective today; future rows in older journals remain available in history."""
+    today = calendar_date.today().isoformat()
+    return next((row for row in reversed(rows) if row["date"] <= today), None)
 
 
 _GROUPED_INTEGER = r"[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})+"
@@ -107,7 +117,27 @@ def _dated_observation(date, line, quote):
     return candidates[0]
 
 
-def _count_in_quote(value, unit, line, dates, excerpts):
+# Number roles are scoped to the clause in the source, even when the picker submits only "95%".
+_TARGET = (r"(?:целев\w*|целью|цель|цели|порог(?:а|ом|е|у|ов\w*)?|ориентир\w*|"
+           r"план(?:а|у|ом|ов\w*)?|прогноз\w*|ожида\w*|target|threshold|goal|forecast|planned|expected)")
+_ACTUAL = (r"(?:факт(?:ическ\w*)?|измер\w*|замер\w*|получ\w*|зафиксир\w*|составил\w*|"
+           r"подтвержд\w*|выполн\w*|достиг\w*|actual|measured|observed)")
+_ROLE = re.compile(rf"\b(?:(?P<target>{_TARGET})|{_ACTUAL})\b", re.I)
+_CLAUSE_BREAK = re.compile(r"[;|!?()]|[.,](?!\d)|\b(?:но|однако|but)\b", re.I)
+_TRAILING_TARGET = re.compile(rf"\s*(?:[—–-]|это|is|was)\s*(?:это\s+)?{_TARGET}\b", re.I)
+
+
+def _is_reported_quantity(line, start, end):
+    """Whether this occurrence measures a result, as opposed to stating a goal."""
+    before = _CLAUSE_BREAK.split(line[:start])[-1]
+    roles = list(_ROLE.finditer(before))
+    if roles and roles[-1].lastgroup == "target":
+        return False
+    after = line[end:]
+    return not _TRAILING_TARGET.match(after)
+
+
+def _count_in_quote(value, unit, line, dates, excerpts, *, check_role):
     # «6 из 10 успешных прогонов»: only the numerator is the observed count.
     # Match the whole number first, then inspect its left boundary so that a
     # rejected signed/grouped number cannot match again from a later digit.
@@ -121,7 +151,8 @@ def _count_in_quote(value, unit, line, dates, excerpts):
             continue
         done, total = (Decimal(number.translate(_UNGROUP)) for number in pair.groups())
         if done == Decimal(value) and done <= total and any(a <= pair.start() and pair.end() <= b for a, b in excerpts):
-            return True
+            if not check_role or _is_reported_quantity(line, pair.start(), pair.end()):
+                return True
     return False
 
 
@@ -136,7 +167,8 @@ def _check_quote(value, unit, date, quote, *, full_line=None, allow_counts=False
         dates = _check_date(date, line)
     unit_pattern = re.escape(unit) + r"(?![\w/])"
     excerpts = [m.span() for m in re.finditer(re.escape(quote), line)]
-    if allow_counts and unit[0].isalpha() and _count_in_quote(value, unit_pattern, line, dates, excerpts):
+    if allow_counts and unit[0].isalpha() and _count_in_quote(
+            value, unit_pattern, line, dates, excerpts, check_role=full_line is not None):
         return
     units = re.compile(_QUANTITY + r"\s*" + unit_pattern)
     for m in units.finditer(line):
@@ -149,7 +181,10 @@ def _check_quote(value, unit, date, quote, *, full_line=None, allow_counts=False
         if _number(m[1].translate(_UNGROUP)) != value:
             continue
         if any(a <= m.start() and m.end() <= b for a, b in excerpts):
-            return
+            if full_line is None or _is_reported_quantity(line, m.start(), m.end()):
+                return
+    if full_line is not None and any(role.lastgroup == "target" for role in _ROLE.finditer(line)):
+        raise ValueError("Укажите цитату с фактически измеренным значением. Цель или прогноз не подтверждают замер.")
     if full_line is not None and line != full_line:
         raise ValueError(f"Фраза за {date} не подтверждает {value} {unit}. Уточните цитату или значение.")
     if allow_counts:
@@ -387,7 +422,10 @@ class KeyResults:
         # Markdown shows the newest first. When two observations share a date,
         # the one added last sits above its predecessor.
         history = sorted((row for _, row in reversed(rows)), key=lambda row: row["date"])
-        for row in history if detailed else history[-1:]:
+        measurement = _latest_observation(history)
+        if not detailed:
+            history = [measurement] if measurement else []
+        for row in history:
             source = row["source"]
             try:
                 row["source"] = evidence.resolve_source(self.root, source)
@@ -406,7 +444,7 @@ class KeyResults:
         target = record.get("target")
         result.update(path=path.relative_to(self.root).as_posix(), revision=record["revision"],
                       target=target, targetLine=record["field_lines"]["target"] if target is not None else None,
-                      measurement=history[-1] if history else None)
+                      measurement=measurement)
         if detailed:
             ids, _ = planning._membership(record["body"])
             needed = set(ids)
@@ -556,7 +594,7 @@ class KeyResults:
 
     def measure(self, identifier, *, value, date, source, revision):
         _valid_revision(revision)
-        value, date = _number(value), _measured_date(date)
+        value, date = _number(value), _measured_date(date, observed=True)
         with storage._write_lock(self.root):
             entry = self._find(identifier)
             path, _, record, _ = entry

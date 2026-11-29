@@ -491,6 +491,19 @@ def _validate_issue_prose(body):
         raise ValueError("Добавьте текст выпуска под заголовками.")
 
 
+def _require_filled_template(body, template):
+    if body.strip().replace("\r\n", "\n") == template["body"].strip().replace("\r\n", "\n"):
+        raise ValueError("Заполните шаблон текстом выпуска.")
+
+
+def _check_final_text(root, record, prose):
+    template, _ = _template_record(root, _id(record["template_id"]), _version(record["template_version"]))
+    if record.get("template_revision") and template["revision"] != record["template_revision"]:
+        raise storage.ConflictError("Файл использованной версии шаблона изменился. Сверьте его перед сохранением выпуска.")
+    _validate_issue_prose(prose)
+    _require_filled_template(prose, template)
+
+
 def save_issue(root, *, title, body, template_id, template_version, sources=None, series_id=None,
                start=None, end=None, request_id=None, template_revision=None, as_of=None, draft=False):
     root = Path(root).resolve()
@@ -542,8 +555,7 @@ def save_issue(root, *, title, body, template_id, template_version, sources=None
         selected = _template_record(root, template_id, version)[0]
         if template_revision is not None and template_revision != selected["revision"]:
             raise storage.ConflictError("Файл выбранной версии шаблона изменился. Проверьте текст перед сохранением.")
-        if body.strip() == selected["body"].strip():
-            raise ValueError("Заполните шаблон текстом выпуска.")
+        _require_filled_template(body, selected)
         evidence = report_sources.verify(root, sources)
         _freeze_builtin(root, template_id)
         template = _template_record(root, template_id, version)[0]
@@ -612,9 +624,12 @@ def edit_issue(root, id, *, revision, body):
     with storage._write_lock(root):
         path = _issue_path(root, id)
         data = path.read_bytes()
-        record, header = storage._parse_record(path, data, kinds=("report_issue", "weekly_review"))
+        record, header = storage._parse_record(path, data, kinds=("report_issue", "weekly_review"), optional_scalars=_ISSUE_FIELDS)
         if record["id"] != id or record["revision"] != revision:
             raise storage.ConflictError("Выпуск изменился. Перечитайте его перед сохранением.")
+        if (record["type"] == "report_issue" and _editorial_status(record) in ("final", "posted")
+                and record.get("template_id") and record.get("template_version")):
+            _check_final_text(root, record, body)
         newline = storage.markdown_newline(record["body"], header)
         body = _edited_issue_body(record, body, newline)
         if not header.endswith((b"\n", b"\r")):
@@ -647,7 +662,8 @@ def finalize_issue(root, id, *, revision, reviewed_unavailable=None):
         if not isinstance(reviewed_unavailable, list) or any(type(i) is not int or i < 1 for i in reviewed_unavailable):
             raise ValueError("Укажите порядковые номера недоступных источников выпуска, начиная с 1.")
         originals = {}
-        _, saved = issue_content(record)
+        prose, saved = issue_content(record)
+        _check_final_text(root, record, prose)
         unavailable = [i + 1 for i, source in enumerate(saved)
                        if not report_sources.resolve(root, source, _source_href(id, i), originals=originals)["available"]]
         if unavailable != sorted(reviewed_unavailable):

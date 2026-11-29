@@ -7,9 +7,11 @@ from unittest.mock import patch
 
 from second_brain import storage
 from second_brain.gantt import Gantt
+from second_brain.gantt_feedback import GanttFeedback
 from second_brain.plan_dates import Deadlines
 from second_brain.planning import Planning
 from second_brain.schedule import Schedule
+from second_brain.vault_check import check_vault
 
 
 class ScheduleTests(unittest.TestCase):
@@ -99,10 +101,47 @@ class ScheduleTests(unittest.TestCase):
         ref, = saved["change"]["sources"]
         self.assertIn(ref["id"], ref["href"])
         self.assertIn(ref["ref"], ref["href"])
-        note.rename(note.with_name("Другое имя.md"))
+        moved = note.rename(note.with_name("Другое имя.md"))
         replay = self.schedule.apply(self.identifier, "completed", "2020-04-21", preview["revision"], **args)
         self.assertTrue(replay["replayed"])
-        self.assertEqual(self.schedule.history(self.identifier)[0]["sources"], [ref])
+        def displayed():
+            cli_source, = self.schedule.history(self.identifier)[0]["sources"]
+            gantt_source, = Gantt(self.root).detail(self.identifier)["scheduleHistory"][0]["sources"]
+            self.assertEqual(cli_source, gantt_source)
+            return cli_source
+
+        self.assertEqual(displayed()["path"], moved.relative_to(self.root).as_posix())
+        self.assertEqual(check_vault(self.root)["issues"]["total"], 0)
+        moved.write_bytes(original.replace(quote.encode(), "Результат неизвестен.".encode()))
+        source = displayed()
+        self.assertTrue(source["unavailable"])
+        self.assertEqual(source["quote"], quote)
+        self.assertNotIn("href", source)
+        issue, = check_vault(self.root)["issues"]["items"]
+        self.assertEqual((issue["code"], issue["path"], issue["line"]),
+                         ("completion.source_unavailable", self.task["path"], saved["change"]["line"]))
+        moved.write_bytes(original)
+        self.assertFalse(displayed().get("unavailable"))
+        self.assertEqual(check_vault(self.root)["issues"]["total"], 0)
+
+    def test_returning_to_a_reviewed_deadline_keeps_both_changes_pending(self):
+        feedback = GanttFeedback(self.root)
+        deadlines = Deadlines(self.root)
+        def pending():
+            return list(feedback.pending(self.plans[0]["id"]))
+        initial, = pending()
+        feedback.acknowledge(self.identifier, initial["token"])
+        self.assertEqual(pending(), [])
+        for value in ("2020-04-25", "2020-04-24"):
+            change = deadlines.preview(self.identifier, value)
+            deadlines.apply(self.identifier, value, change["revision"])
+        current, = pending()
+        self.assertEqual(current["dueHistoryTotal"], 2)
+        self.assertEqual([item["after"] for item in deadlines.history(self.identifier)], ["2020-04-25", "2020-04-24"])
+        with self.assertRaises(storage.ConflictError):
+            feedback.acknowledge(self.identifier, initial["token"])
+        feedback.acknowledge(self.identifier, current["token"])
+        self.assertEqual(pending(), [])
 
     def test_completion_date_must_be_supported_by_a_checked_quote(self):
         line = "Работа завершена 21 апреля 2020 года."
@@ -119,6 +158,44 @@ class ScheduleTests(unittest.TestCase):
                 self.put("completed", day, actor="ai", sources=[{**source, "quote": quote or text}])
             self.assertEqual(self.path.read_bytes(), before)
         self.assertEqual(self.put("completed", "2020-03-04", actor="ai", sources=[source])["completed"], "2020-03-04")
+
+    def test_completion_needs_an_affirmative_result_in_its_dated_statement(self):
+        source_file = storage.create(self.root, "note", "Протокол приёмки", "Результаты")
+        header = source_file.read_bytes()
+        before = self.path.read_bytes()
+        day = "2020-04-21"
+        for text, excerpt in (
+            ("2020-04-21 проверка не завершена, результат не принят.", None),
+            ("Проверка ещё не завершена 2020-04-21.", "завершена 2020-04-21"),
+            ("2020-04-21 — согласованный срок проверки.", None),
+            ("Проверка будет завершена 2020-04-21.", None),
+            ("Принят ли результат 2020-04-21?", None),
+            ("Срок — 2020-04-21; проверка завершена 2020-04-22.", None),
+            ("Срок проверки 2020-04-21. Результат принят позднее.", None),
+            ("Срок сдачи утверждён 2020-04-21.", None),
+            ("2020-04-21 готовится протокол.", "2020-04-21 готов"),
+            ("Проверка 2020-04-21 почти завершена.", None),
+            ("2020-04-21 проверка пройдена. Ещё одна проверка пройдена 2020-04-22.", None),
+        ):
+            source_file.write_bytes(header + b"\n" + text.encode())
+            ref = {"path": source_file.relative_to(self.root).as_posix(), "line": len(source_file.read_text().splitlines()),
+                   "quote": excerpt or text}
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, "подтверждённым результатом"):
+                self.put("completed", day, actor="ai", sources=[ref])
+            self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(self.schedule.history(self.identifier), [])
+        for text in (
+            "2020-04-21 проверка завершена, результат принят.",
+            "2020-04-21. Проверка пройдена без замечаний. Когда будет следующая проверка?",
+            "Стенд установлен 2020-04-21. Следующий срок 2020-04-22.",
+            "Срок — 2020-04-20. Образцы сравнили 2020-04-21.",
+            "Дорожный набор забрали 2020-04-21; 2020-04-22 планируется поездка.",
+        ):
+            source_file.write_bytes(header + b"\n" + text.encode())
+            with self.subTest(text=text):
+                accepted = self.schedule.preview(self.identifier, "completed", day, actor="ai",
+                                                 sources=[{**ref, "quote": text}])
+                self.assertEqual(accepted["after"], day)
 
     def test_replay_after_later_change_and_conflicts(self):
         preview = self.schedule.preview(self.identifier, "forecast", "2020-04-25", actor="ai")

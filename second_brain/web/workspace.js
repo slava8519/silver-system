@@ -3,6 +3,7 @@ import { workspaceBack } from "./workspace-navigation.js";
 import { cleanupNotice, mountCleanup } from "./demo-cleanup.js";
 import { intakeViews } from "./intake.js";
 import { planningView } from "./gantt.js";
+import { catalogSearchText } from "./project-activity.js";
 import { activityHelp } from "./activity-help.js";
 import { mountRelationMap } from "./relation-map.js";
 import { relationMapHelp } from "./relation-map-help.js";
@@ -147,9 +148,11 @@ import { showVaultCheck } from "./vault-check.js";
     return header;
   }
 
-  function newLink(kind = "note", direction = "") {
-    const href = "#new/" + kind + (direction ? "?" + new URLSearchParams({direction}) : "");
-    return link("Создать карточку", href, "button button-primary");
+  function newRecordURL(kind = "note", direction = "") {
+    return "#new/" + kind + (direction ? "?" + new URLSearchParams({direction}) : "");
+  }
+  function newLink(kind, direction) {
+    return link("Создать карточку", newRecordURL(kind, direction), "button button-primary");
   }
 
   const intake = intakeViews({node, link, button, option, section, labelled, notice, api, go, counted, pageHead, recordURL});
@@ -228,7 +231,8 @@ import { showVaultCheck } from "./vault-check.js";
   }
 
   function recordsPage(params) {
-    main.append(pageHead(data.name, sections.records, newLink()));
+    const create = newLink();
+    main.append(pageHead(data.name, sections.records, create));
     const sectionNode = node("section", "work-panel");
     const filters = node("div", "filter-row");
     const keyword = node("input");
@@ -243,10 +247,11 @@ import { showVaultCheck } from "./vault-check.js";
     filters.append(labelled("Найти карточку", keyword), labelled("Тип", type), labelled("Направление", area));
     const list = node("div", "record-list");
     function filter() {
-      const term = keyword.value.trim().toLocaleLowerCase();
+      create.href = newRecordURL(type.value || "note", type.value === "direction" || area.value === "none" ? "" : area.value);
+      const term = catalogSearchText(keyword.value.trim());
       const matches = data.records.filter(r => (!type.value || r.type === type.value) &&
         (!area.value || (area.value === "none" ? !r.direction && r.type !== "direction" : r.direction === area.value || r.id === area.value)) &&
-        [r.title, ...(r.aliases || [])].some(t => t.toLocaleLowerCase().includes(term)));
+        [r.title, ...(r.aliases || [])].some(t => catalogSearchText(t).includes(term)));
       list.replaceChildren(...matches.map(recordRow));
       if (!matches.length) list.append(node("p", "muted", data.records.length ? "По этому фильтру карточек не найдено." : "В хранилище пока нет карточек."));
     }

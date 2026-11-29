@@ -41,7 +41,10 @@ def answer(result, limit):
         entry = {"id": item["id"], "label": item["label"], "answer": excerpt[:EXCERPT_LENGTH],
                  "source": {key: citation[key] for key in ("path", "start", "end")}}
         if "evidence" in citation:
-            entry["source"]["evidence"] = citation["evidence"]
+            evidence = dict(citation["evidence"])
+            if "quote" in evidence:
+                clip_fields(evidence, ("quote",))
+            entry["source"]["evidence"] = evidence
         if "origin" in citation:
             entry["source"]["origin"] = origin_location(citation["origin"])
         for key in ("kind", "date"):

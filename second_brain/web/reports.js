@@ -124,6 +124,16 @@ export function reportsView(ui) {
     if (name === "templates") more.setAttribute("aria-label", "Показать ещё шаблоны · " + templateOrigins[args.origin]);
     more.hidden = true;
     box.append(rows, status, more);
+    const stateKey = JSON.stringify([location.hash, name, args]);
+    const previous = history.state?.reportLists?.[stateKey];
+    function remember(href) {
+      const lists = {...history.state?.reportLists, [stateKey]: {count: rows.childElementCount, href}};
+      history.replaceState({...history.state, reportLists: lists}, "");
+    }
+    rows.addEventListener("click", event => {
+      const target = event.target.closest("a");
+      if (target && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) remember(target.href);
+    });
     let offset = 0;
     async function load(append) {
       if (more.disabled) return;
@@ -140,6 +150,7 @@ export function reportsView(ui) {
         }
         more.hidden = !page.nextOffset;
         offset = page.nextOffset;
+        if (append) remember(null);
         onTotal?.(page.total);
         if (!page.total) {
           if (name === "issues" && (args.match || args.status)) {
@@ -152,9 +163,16 @@ export function reportsView(ui) {
         }
       } catch (error) {
         status.replaceChildren(notice(error.message), button("Повторить загрузку", secondary, () => load(append)));
+        return false;
       } finally { more.disabled = false; }
+      return true;
     }
-    await load(false);
+    do {
+      if (!await load(false)) return;
+    } while (offset && rows.childElementCount < previous?.count);
+    if (previous?.href) {
+      Array.from(rows.querySelectorAll("a")).find(a => a.href === previous.href)?.focus();
+    }
   }
   async function templateGroups(box, {origin, match} = {}) {
     const groups = Object.entries(templateOrigins).filter(([key]) => !origin || key === origin);

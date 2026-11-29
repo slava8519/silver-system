@@ -85,11 +85,15 @@ def _journal(previous, digest):
                     raise ValueError()
                 job["done"] = True
                 questions.pop(event["job"], None)
-            elif op == "clarify":
+            elif op in ("clarify", "correct"):
                 item = questions[event["id"]]
-                if item["status"] != "open" or not people._single_line(event["clarification"]):
+                if (item["id"] in jobs or not people._single_line(event["clarification"])
+                        or (op == "clarify" and item["status"] != "open")
+                        or (op == "correct" and (item["status"] != "ready"
+                            or event["previous"] != item["clarification_revision"]))):
                     raise ValueError()
-                item.update(status="ready", clarification=event["clarification"])
+                item.update(status="ready", clarification=event["clarification"],
+                            clarification_revision=inbox._digest(row), corrected=op == "correct")
             else:
                 raise ValueError()
     except (ValueError, TypeError, KeyError, IndexError) as error:
@@ -161,7 +165,8 @@ class Batch:
         for item in questions.values():
             if item["status"] == "ready" and item["id"] not in jobs:
                 result.append({**base, "status": "ready", "triage_id": item["id"], "line": item["line"],
-                               "quote": item["quote"], "reason": item["reason"], "clarification": item["clarification"]})
+                               "quote": item["quote"], "reason": item["reason"], "clarification": item["clarification"],
+                               "clarification_revision": item["clarification_revision"]})
         return result
 
     def pending(self):
@@ -197,7 +202,8 @@ class Batch:
         return result
 
     def triage(self):
-        return [item for _, _, questions, _ in self._receipts() for item in questions.values()]
+        return [{**item, "applying": True} if item["id"] in jobs else item
+                for _, jobs, questions, _ in self._receipts() for item in questions.values()]
 
     def _append(self, path, digest, event, label=""):
         previous = self.inbox._receipt_bytes(path, digest)
@@ -229,23 +235,30 @@ class Batch:
                 staged.chmod(stat.S_IMODE(path.stat().st_mode))
                 os.replace(staged, path)
 
-    def resolve(self, identifier, clarification):
+    def resolve(self, identifier, clarification, *, revision=None):
         digest = _identity(identifier)
         if not people._single_line(clarification):
             raise ValueError("Введите уточнение для этого фрагмента в одной строке.")
         path = self.inbox._receipt(digest)
         with storage._write_lock(self.root):
-            _, questions = _journal(self.inbox._receipt_bytes(path, digest), digest)
+            jobs, questions = _journal(self.inbox._receipt_bytes(path, digest), digest)
             item = questions.get(identifier)
             if not item:
                 raise FileNotFoundError("Открытый вопрос не найден.")
+            if identifier in jobs:
+                raise storage.ConflictError("Разбор уже начался. Сверьте результат перед следующей правкой.")
+            if revision is not None and item.get("clarification_revision") != revision:
+                raise storage.ConflictError("Уточнение изменилось. Перечитайте ответ владельца.")
+            if item.get("clarification") == clarification:
+                return item
+            event = {"op": "clarify", "id": identifier, "clarification": clarification}
             if item["status"] == "ready":
-                if item["clarification"] != clarification:
-                    raise storage.ConflictError("Для этого вопроса уже сохранено другое уточнение.")
-            else:
-                self._append(path, digest, {"op": "clarify", "id": identifier, "clarification": clarification},
-                             f'- Уточнение владельца к строке {item["line"]}: {inbox._label(clarification)}')
-            return {**item, "status": "ready", "clarification": clarification}
+                if revision is None:
+                    raise storage.ConflictError("Уже сохранено другое уточнение. Для исправления укажите ревизию ответа.")
+                event.update(op="correct", previous=revision)
+            self._append(path, digest, event, f'- Уточнение владельца к строке {item["line"]}: {inbox._label(clarification)}')
+            return {**item, "status": "ready", "clarification": clarification, "corrected": event["op"] == "correct",
+                    "clarification_revision": inbox._digest(people._marker(_MARKER, event).encode())}
 
     @staticmethod
     def _review_conflicts(actions, digest):
@@ -417,7 +430,7 @@ class Batch:
         return {**result, **finish_review(self.inbox, result["path"], result["revision"])}
 
     def _apply(self, plan):
-        if (not isinstance(plan, dict) or plan.keys() - {"path", "revision", "actions", "triage_id"}
+        if (not isinstance(plan, dict) or plan.keys() - {"path", "revision", "actions", "triage_id", "clarification_revision"}
                 or not isinstance(plan.get("actions"), list) or not isinstance(plan.get("path"), str)):
             raise ValueError("Передайте path, revision и список actions для одного документа.")
         digest = plan.get("revision")
@@ -468,6 +481,9 @@ class Batch:
                 question = questions.get(name)
                 if name != _FIRST and (not question or question["status"] != "ready"):
                     raise storage.ConflictError("Для повторного разбора дождитесь уточнения владельца.")
+                if question and ("clarification_revision" in plan or question["corrected"]):
+                    if plan.get("clarification_revision") != question["clarification_revision"]:
+                        raise storage.ConflictError("Уточнение изменилось. Перечитайте ответ владельца перед разбором.")
                 actions = (self._attachment_actions(plan["actions"], question) if attachment
                            else self._actions(plan["actions"], raw, question, digest,
                                               set(remainder["lines"]) if remainder else None))

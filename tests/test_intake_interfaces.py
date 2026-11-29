@@ -26,6 +26,24 @@ class IntakeInterfaces(unittest.TestCase):
                                          cwd=Path(__file__).resolve().parents[1], text=True, timeout=10)
         return json.loads(result)
 
+    def test_role_answer_checks_the_original_after_indexing_and_preserves_the_card(self):
+        self.cli("rebuild")
+        def ask():
+            return self.cli("ask", "Какие роли у Дарьи Мироновой?", "--brief")["items"][0]
+        before = ask()
+        source = before["source"]["evidence"]
+        self.assertTrue(source["available"])
+        passage = self.cli("evidence", source["personId"], source["factId"])
+        path = self.root / passage["path"]
+        original = path.read_bytes()
+        path.write_bytes(original + b"\nChanged.")
+        after = ask()
+        self.assertEqual(before["answer"], after["answer"])
+        self.assertFalse(after["source"]["evidence"]["available"])
+        self.assertEqual(after["source"]["evidence"]["quote"], passage["text"])
+        path.write_bytes(original)
+        self.assertEqual(ask(), before)
+
     def test_cli_intake_scope_and_original_read(self):
         inbox = self.cli("inbox")
         followup, = [item for item in inbox["items"] if not item["processed"]]

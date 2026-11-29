@@ -8,7 +8,7 @@ import re
 
 from . import brief, evidence, planning, storage
 from .okr import (KeyResults, _GROUPED_INTEGER, _UNGROUP, _check_date, _check_quote, _dated_observation,
-                  _measured_date, _number, _text, _valid_revision)
+                  _is_reported_quantity, _latest_observation, _measured_date, _number, _text, _valid_revision)
 
 
 _WEIGHT = " <!-- okr-edge-weight: "
@@ -58,7 +58,8 @@ def _check_readiness_fact(value, date, quote, *, count=None, full_line=None):
         if [text.translate(_UNGROUP).lstrip("0") or "0" for text in pair.groups()] != [str(done), str(total)]:
             continue
         if any(span.start() <= pair.start() and pair.end() <= span.end() for span in re.finditer(re.escape(quote), line)):
-            return
+            if full_line is None or _is_reported_quantity(line, pair.start(), pair.end()):
+                return
     raise ValueError("В цитате нужна целая пара «выполнено из всего» или «выполнено/всего».")
 
 
@@ -144,8 +145,7 @@ def _resolve(root, row, *, sources=None):
 
 def current_readiness(root, record, *, sources=None):
     """Read the latest dated entry from this exact task revision, including a recorded zero."""
-    readings = _readings(record)
-    return _resolve(root, readings[-1], sources=sources) if readings else None
+    return _resolve(root, _latest_observation(_readings(record)), sources=sources)
 
 
 def _updated_body(record, header, *, heading, index=None, line=None, after=None):
@@ -482,17 +482,17 @@ class Progress:
             raise ValueError("Укажите размер страницы 1–20 и неотрицательное смещение.")
         with storage._vault_lock(self.root, write=False):
             path, _, record, _ = self.planning._find("task", task_id)
-            rows = list(reversed(_readings(record)))
-            page = brief.page(rows, limit, offset)
+            rows = _readings(record)
+            page = brief.page(reversed(rows), limit, offset)
             return {**self.planning._summary(path, record), **page, "limit": limit, "offset": offset,
-                    "readiness": _resolve(self.root, rows[0]) if rows else None,
+                    "readiness": _resolve(self.root, _latest_observation(rows)),
                     "items": [_resolve(self.root, row) for row in page["items"]]}
 
     def set_readiness(self, task_id, *, value, date, kind, revision, actor, reason=None, source=None,
                       owner_confirmed=False, count=None, from_gantt=False):
         _valid_revision(revision)
         value = _bounded_number(value, 100)
-        date = _measured_date(date)
+        date = _measured_date(date, observed=kind == "fact")
         if kind not in ("fact", "estimate") or actor not in ("ai", "manual") or type(owner_confirmed) is not bool:
             raise ValueError("Проверьте вид готовности, автора и подтверждение владельца.")
         if reason is not None:
@@ -515,7 +515,7 @@ class Progress:
             if count is not None:
                 decision["count"] = list(count)
             rows = _readings(record)
-            latest = rows[-1] if rows else None
+            latest = _latest_observation(rows)
             same_day = next((r for r in reversed(rows) if r["date"] == date), None)
             if same_day:
                 previous = {k: same_day.get(k) for k in decision}
@@ -541,6 +541,6 @@ class Progress:
             after = max((row["line"] - record["body_start"] for row in rows), default=None)
             updated = _updated_body(record, header, heading="## История готовности", line=line, after=after)
             parsed, _ = storage._parse_record(path, updated, kinds=("task",))
-            latest = _readings(parsed)[-1]
+            latest = _latest_observation(_readings(parsed))
             storage.replace_bytes(path, original, updated)
             return {**self.planning._summary(path, parsed), "readiness": _resolve(self.root, latest)}

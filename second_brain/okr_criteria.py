@@ -8,7 +8,8 @@ import re
 import uuid
 
 from . import evidence, storage
-from .okr import _check_date, _check_quote, _check_revision, _dated_observation, _measured_date, _number, _text, _valid_revision
+from .okr import (_check_date, _check_quote, _check_revision, _dated_observation, _latest_observation,
+                  _measured_date, _number, _text, _valid_revision)
 
 
 _BEGIN, _END = "<!-- okr-criteria -->", "<!-- /okr-criteria -->"
@@ -62,7 +63,7 @@ def _validate_observation(criterion, value, date, quote, line=None):
 
 
 def _observation(root, criterion, value, date, source):
-    value, date = _value(criterion, value), _measured_date(date)
+    value, date = _value(criterion, value), _measured_date(date, observed=True)
     checked, line = evidence.verify_source_line(root, source)
     _validate_observation(criterion, value, date, checked["quote"], line)
     return {"value": value, "date": date, "source": checked}
@@ -187,13 +188,16 @@ def summarize(root, record, metric_history, detailed):
                 c[key] = metric_history
             else:
                 ordered = sorted(c[key], key=lambda row: row["date"])
-                c[key] = [_resolve(root, obs) for obs in (ordered if detailed else ordered[-1:])]
+                if not detailed:
+                    latest = _latest_observation(ordered)
+                    ordered = [latest] if latest else []
+                c[key] = [_resolve(root, obs) for obs in ordered]
         if c["primary"]:
             c["target"] = record.get("target")
             if c["unit"] != record["unit"]:
                 raise storage.ConflictError("Единица основной метрики и её критерия расходятся.")
-        measure = c["measurement"] = c["history"][-1] if c["history"] else None
-        c["baseline"] = c["baselineHistory"][-1] if c["baselineHistory"] else None
+        measure = c["measurement"] = _latest_observation(c["history"])
+        c["baseline"] = _latest_observation(c["baselineHistory"])
         c["met"] = None
         after_baseline = not c["baseline"] or measure and measure["date"] >= c["baseline"]["date"]
         if measure and after_baseline and not measure["source"].get("unavailable"):

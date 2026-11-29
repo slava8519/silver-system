@@ -147,6 +147,24 @@ class WeeklyEvidenceTests(unittest.TestCase):
         later = self.review(start='2020-03-05', end='2020-03-08')
         self.assertEqual([fact['kind'] for fact in later['facts']], ['snapshot'])
 
+    def test_legacy_date_only_check_does_not_generate_a_new_confirmation(self):
+        schedule = Schedule(self.root)
+        self.note.write_text(self.note.read_text().replace('Проверка назначена. 2026-11-20',
+                                                          'Проверка не завершена 4 марта.'))
+        args = dict(actor='ai', sources=[{'path': 'Notes/Свидетельство.md', 'line': self.line}])
+        with patch('second_brain.evidence._completion_date_in_quote', return_value=True), patch('second_brain.schedule.datetime') as clock:
+            clock.now.return_value = datetime.fromisoformat('2020-03-08T12:00:00+00:00')
+            proposal = schedule.preview(self.task['id'], 'completed', '2020-03-04', **args)
+            schedule.apply(self.task['id'], 'completed', '2020-03-04', proposal['revision'], **args)
+        self.close('2020-03-08T18:00:00.100000+00:00')
+        plan = self.root / self.plan['path']
+        sealed = plan.read_bytes()
+        result = self.review(start='2020-03-02', end='2020-03-08')
+        self.assertEqual([item['kind'] for item in result['facts']], ['snapshot'])
+        self.assertEqual(result['facts'][0]['dates']['completed'], '2020-03-04')
+        self.assertEqual(len(result['warnings']), 1)
+        self.assertEqual(plan.read_bytes(), sealed)
+
     def test_legacy_second_precision_boundaries(self):
         for precise_close in (False, True):
             stamp = '2026-11-22T23:30:00.500000+03:00' if precise_close else '2026-11-22T23:30:00+03:00'

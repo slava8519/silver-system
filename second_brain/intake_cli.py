@@ -71,6 +71,7 @@ def add_commands(commands):
     resolve = commands.add_parser("inbox-resolve", help="вернуть один вопрос в работу с ответом владельца")
     resolve.add_argument("id")
     resolve.add_argument("clarification")
+    resolve.add_argument("--revision", help="прочитанная clarification_revision для исправления ответа")
     rule = commands.add_parser("inbox-rule", help="сохранить правило направления из JSON на stdin")
     for parser in (capture_text, capture_file, inbox, archive, preview, original, process, people, person, correct, evidence,
                    pending, rules, triage, apply, resolve, rule):
@@ -133,7 +134,7 @@ def run(root, args):
             return Batch(root).apply(data)
         batch = Batch(root)
         if args.command == "inbox-resolve":
-            return batch.resolve(args.id, args.clarification)
+            return batch.resolve(args.id, args.clarification, revision=args.revision)
         rows = batch.pending() if args.command == "inbox-new" else batch.triage()
         return brief.page(rows, args.limit, args.offset)
     if args.command == "inbox":

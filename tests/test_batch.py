@@ -198,6 +198,30 @@ class BatchTests(unittest.TestCase):
         self.assertTrue(all(i["processed"] for i in self.inbox.list_items()))
         self.assertEqual(len(list((self.root / "Sources/Originals").iterdir())), 1)
 
+    def test_owner_can_correct_an_answer_before_its_job_begins(self):
+        item = self.incoming("Уточнение.md", "Ольга согласовала расходы.")
+        question, = self.batch.apply(self.plan(item))["triage"]
+        original = self.batch.resolve(question["id"], "Это Ольга Серова.")
+        ready, = self.batch.pending()
+        self.assertEqual(ready["clarification_revision"], original["clarification_revision"])
+        corrected = self.batch.resolve(question["id"], "Это Ольга Седова.", revision=ready["clarification_revision"])
+        with self.assertRaises(storage.ConflictError):
+            self.batch.resolve(question["id"], "Третий ответ.", revision=ready["clarification_revision"])
+        action = {"kind": "context", "line": question["line"], "quote": question["quote"]}
+        with self.assertRaises(storage.ConflictError):
+            self.batch.apply({**self.plan(ready, action), "clarification_revision": ready["clarification_revision"]})
+        with self.assertRaises(storage.ConflictError):
+            self.batch.apply(self.plan(ready, action))
+        now, = self.batch.pending()
+        self.assertEqual(now["clarification"], corrected["clarification"])
+        result = self.batch.apply({**self.plan(now, action), "clarification_revision": now["clarification_revision"]})
+        journal = (self.root / result["processedPath"]).read_text()
+        self.assertIn(original["clarification"], journal)
+        self.assertIn(corrected["clarification"], journal)
+        self.assertFalse(self.batch.triage())
+        with self.assertRaises(FileNotFoundError):
+            self.batch.resolve(question["id"], "Запоздалое исправление.", revision=now["clarification_revision"])
+
     def test_owner_clarification_after_file_replaced_uses_only_old_fragment(self):
         item = self.incoming("Задача.md", "Заказ готовить. В других делах порядок.\nЧерновик.")
         result = self.batch.apply(self.plan(item, {"kind": "triage", "line": 1, "quote": "Заказ готовить",
@@ -236,6 +260,25 @@ class BatchTests(unittest.TestCase):
         with self.assertRaises(storage.ConflictError):
             self.batch.apply(self.plan(second))
         self.assertNotEqual(self.batch.pending()[0]["revision"], second["revision"])
+
+    def test_manual_and_batch_review_keep_substantive_headings_at_their_original_lines(self):
+        decision = "Решено перенести испытания на 18 декабря."
+        for index, heading in enumerate(("## " + decision, decision)):
+            text = f"# Встреча команды\nУчастница согласовала порядок {index}.\n{heading}\n### Решения ###\n##"
+            item = self.incoming(f"Встреча-{index}.md", text)
+            manual = self.inbox.process({"path": item["path"], "revision": item["revision"], "remaining": "queue",
+                                         "person": {"new": True, "name": f"Участница {index}"},
+                                         "facts": [{"kind": "fact", "direction": self.direction, "visibility": "shared",
+                                                    "line": 2, "text": f"Участница согласовала порядок {index}."}]})
+            self.assertTrue(manual["remainingQueued"])
+            self.assertEqual(self.inbox.remaining(item["revision"])["lines"], [{"n": 3, "text": heading}])
+            saved = self.batch.apply(self.plan(item))
+            self.assertEqual([(q["line"], q["quote"]) for q in saved["triage"]], [(3, heading)])
+        fresh = self.incoming("Отдельный разбор.md", "# Протокол\n## Решения\n## " + decision)
+        self.assertEqual([(q["line"], q["quote"]) for q in self.batch.apply(self.plan(fresh))["triage"]],
+                         [(3, "## " + decision)])
+        structure = self.incoming("Только рубрики.md", "# Протокол\n### Решения ###\n##")
+        self.assertEqual(self.batch.apply(self.plan(structure))["triage"], [])
 
     def test_manual_selection_queues_only_other_lines_and_uses_archived_version(self):
         item = self.incoming("Встреча.md", "# Встреча\nЗакрытая заметка Риты.\nКонцерт готов.\nНужен зал.")

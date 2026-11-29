@@ -3,6 +3,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 from . import brief, planning, storage
+from .search import _normalize
 from .cycles import _META, _ROW, closed_metadata, frozen_rows
 from .okr_links import _connections
 from .project_membership import _members as project_members
@@ -63,7 +64,7 @@ def _plan_links(record, closed):
 class _Catalog:
     """In-memory reading of one vault generation. Bodies stay out of the response."""
 
-    def __init__(self, service, source_id=None):
+    def __init__(self, service, focus_id=None, *, read_source=False):
         self.root = service.root
         self.cards = {}
         self.aliases = {}
@@ -72,18 +73,32 @@ class _Catalog:
         self.issues = {}
         self.direction_links = {}
         self.source_text = None
+        self.unreadable_focus = []
+
+        def unreadable(path, error):
+            relative = path.relative_to(self.root).as_posix()
+            key = relative
+            if focus_id:
+                try:
+                    if storage._header_has(storage.read_header(path), b"id:", focus_id):
+                        key = focus_id
+                        self.unreadable_focus.append(relative)
+                except (OSError, ValueError):
+                    pass
+            self.issues[key] = {"path": relative, "message": str(error)[:brief.EXCERPT_LENGTH]}
+
         with storage._vault_lock(self.root, write=False):
-            for path, record in storage.iter_records(self.root):
+            for path, record in storage.iter_records(self.root, on_error=unreadable):
                 self._add(path, record)
-                if record["id"] == source_id:
+                if read_source and record["id"] == focus_id:
                     raw = storage.read_record(path, include_raw=True)
                     if raw["revision"] != record["revision"]:
                         raise storage.ConflictError("Карточка изменилась. Обновите карту.")
                     self.source_text = raw["raw"]
             for kind in planning.FOLDERS:
-                for path, data, record, _ in service._read_entries(kind):
+                for path, data, record, _ in service._read_entries(kind, on_error=unreadable):
                     self._add(path, record)
-                    if record["id"] == source_id:
+                    if read_source and record["id"] == focus_id:
                         self.source_text = data.decode()
         self.broken = [key for key, target in self.direction_links.items()
                        if self.cards.get(target, {}).get("type") != "direction"]
@@ -177,7 +192,13 @@ class _Catalog:
     def focus(self, key):
         if not key:
             raise ValueError("Укажите ID карточки для карты.")
+        if self.unreadable_focus and (key in self.cards or len(self.unreadable_focus) > 1):
+            paths = self.unreadable_focus + ([self.cards[key]["path"]] if key in self.cards else [])
+            raise storage.ConflictError("Один ID найден в нескольких файлах: " + ", ".join(paths))
         if key not in self.cards:
+            if key in self.issues:
+                issue = self.issues[key]
+                raise ValueError(f"{issue['path']} — {issue['message']}")
             raise FileNotFoundError(f"Карточка не найдена: {key}")
         card = self.cards[key].copy()
         if card["type"] == "task":
@@ -212,17 +233,17 @@ class _Catalog:
                 for key in self.broken)
 
     def page(self, items, search, offset, limit):
-        term = search.strip().casefold()
+        term = _normalize(search.strip())
         def aliases_for(card):
             # Only current, resolved cards expose aliases. Snapshots carry their own titles.
             return self.aliases[card["id"]] if card.get("aliases") else ()
 
         def order(card):
-            title = card["title"].casefold()
+            title = _normalize(card["title"])
             if not term or term == title:
                 rank = 0
             else:
-                aliases = [name.casefold() for name in aliases_for(card)]
+                aliases = [_normalize(name) for name in aliases_for(card)]
                 if term in aliases:
                     rank = 1
                 elif any(value.startswith(term) for value in [title, *aliases]):
@@ -237,11 +258,11 @@ class _Catalog:
         scored.sort(key=lambda entry: entry[0])
         results = [dict(card) for _, card in scored[offset:offset + limit]]
         for item in results:
-            if term and term != item["title"].casefold():
+            if term and term != _normalize(item["title"]):
                 aliases = aliases_for(item)
-                alias = next((name for name in aliases if term == name.casefold()), None)
-                if alias is None and term not in item["title"].casefold():
-                    alias = next((name for name in aliases if term in name.casefold()), None)
+                alias = next((name for name in aliases if term == _normalize(name)), None)
+                if alias is None and term not in _normalize(item["title"]):
+                    alias = next((name for name in aliases if term in _normalize(name)), None)
                 if alias:
                     item["matchedAlias"] = alias
                     brief.clip_fields(item, ("matchedAlias",))
@@ -260,7 +281,7 @@ class RelationMap:
             raise ValueError("Укажите неотрицательное смещение и от 1 до 20 результатов.")
         if not isinstance(query, str):
             raise ValueError("Строка поиска должна быть текстом.")
-        catalog = _Catalog(self.planning)
+        catalog = _Catalog(self.planning, id)
         warnings = catalog.warnings(id)
         if action == "search":
             return {**catalog.page(catalog.cards.values(), query, offset, limit), **warnings}
@@ -300,7 +321,7 @@ class RelationMap:
     def read_source(self, id, line, revision=None):
         if type(line) is not int or line < 1:
             raise ValueError("Укажите положительный номер строки.")
-        catalog = _Catalog(self.planning, source_id=id)
+        catalog = _Catalog(self.planning, id, read_source=True)
         card = catalog.focus(id)
         sources = [edge.source for edge in catalog.neighbors(card) if edge.source["id"] == id]
         if card.get("source"):

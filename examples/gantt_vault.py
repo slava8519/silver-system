@@ -171,7 +171,8 @@ def _project_updates(root):
         action = {"kind": "project_event", "project": project["id"], "direction": project["direction"],
                   "rule_revision": rule["revision"], "expected_revision": storage.read_record(path)["revision"],
                   "line": line, "quote": source_line, "date": date, "text": quote, "summary": summary}
-        result = batch.apply({"path": saved["path"], "revision": source["revision"], "actions": [action]})
+        title_context = {"kind": "context", "line": 1, "quote": f"# {title}"}
+        result = batch.apply({"path": saved["path"], "revision": source["revision"], "actions": [title_context, action]})
         if result["triage"] or len(result["applied"]) != 1 or result["applied"][0]["summaryStatus"] != "updated":
             raise ValueError(f"Проверьте разбор учебного протокола «{title}».")
     project_link = storage.markdown_link("Переезд базы заказов", path, root)

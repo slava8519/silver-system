@@ -143,12 +143,12 @@ def _decisions(record, path, root):
         yield {"source": source, "text": f"«{plain.strip()}»", "date": match[1]}
 
 
-def _linked_notes(root, projects, issues):
+def _linked_notes(root, projects, note_paths, issues):
     by_path = {p: key for key, copies in projects.items() for p, _, _ in copies}
     project_stems = {p.stem.casefold() for p in by_path}
     filenames = None
     grouped = defaultdict(list)
-    for path in storage.iter_markdown_paths(root, folders=[storage.KINDS["note"]]):
+    for path in note_paths:
         try:
             record = storage.read_record(path)
             if record["type"] != "note":
@@ -170,7 +170,7 @@ def _linked_notes(root, projects, issues):
                     name = link[1].strip().removesuffix(".md")
                     if "/" in name:
                         target = (root / (name + ".md")).resolve()
-                        if name.startswith("Projects/"):
+                        if target in by_path or name.startswith("Projects/"):
                             targets.add(by_path.get(target))
                     elif name.casefold() in project_stems:
                         if filenames is None:
@@ -323,17 +323,21 @@ def refresh_projects(root):
     receipts = _receipts(root, counts["issues"])
     routing = Routing(root)
     projects = defaultdict(list)
-    for path in storage.iter_markdown_paths(root, folders=[storage.KINDS["project"]]):
+    note_paths = []
+    for path in storage.iter_markdown_paths(root):
         try:
-            record = storage.read_record(path)
+            record, _ = storage._parse_record(path, storage.read_header(path))
             if record["type"] == "project":
+                record = storage.read_record(path)
                 counts["examined"] += 1
                 projects[record["id"]].append((path, record.get("direction"), record["revision"]))
+            elif record["type"] == "note":
+                note_paths.append(path)
         except storage.UnmanagedMarkdown:
             continue
         except (OSError, ValueError) as error:
             counts["issues"].append({"path": path.relative_to(root).as_posix(), "reason": str(error)})
-    notes = _linked_notes(root, projects, counts["issues"])
+    notes = _linked_notes(root, projects, note_paths, counts["issues"])
     for key, copies in projects.items():
         if len(copies) > 1:
             counts["issues"].extend({"path": p.relative_to(root).as_posix(), "reason": "ID проекта повторяется."}

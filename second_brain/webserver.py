@@ -187,7 +187,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, Inbox(self.server.vault.root).process(data))
                 return
             if self.mode == "work" and path == "/api/inbox/resolve":
-                self._send(200, Batch(self.server.vault.root).resolve(data.get("id"), data.get("clarification")))
+                self._send(200, Batch(self.server.vault.root).resolve(data.get("id"), data.get("clarification"),
+                                                                     revision=data.get("revision")))
                 return
             if self.mode == "work" and path == "/api/inbox/rule":
                 self._send(200, Routing(self.server.vault.root).save_rule(data))
@@ -782,6 +783,8 @@ class Handler(BaseHTTPRequestHandler):
                    f'<p class="source-range">Строка {source["start"]}</p><div class="source-lines">')
         content = context + "".join(rows) + "</div>"
         if "evidenceHref" in source:
+            if source["evidence"].get("available") is False:
+                content += '<p>Оригинал требует сверки. Сохранённая цитата — ' + escape(source["evidence"]["quote"]) + '</p>'
             content += f'<p><a href="{escape(source["evidenceHref"], quote=True)}">Сверить с оригиналом</a></p>'
         document = self._source_document(record["title"], content, back, label)
         self._send(200, document, "text/html; charset=utf-8")
