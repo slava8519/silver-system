@@ -72,8 +72,7 @@ export function markdownEditor(ui, field, {label, render = reportDocument, inlin
 
   function apply(id) {
     const edit = formatMarkdown(id, field.value, field.selectionStart, field.selectionEnd);
-    setPalette(false);
-    field.focus();
+    field.focus({preventScroll:true});
     if (!edit) return;
     const {from, to, replacement, selectionStart, selectionEnd} = edit;
     if (field.maxLength >= 0 && field.value.length - (to - from) + replacement.length > field.maxLength) {
@@ -122,6 +121,11 @@ export function markdownEditor(ui, field, {label, render = reportDocument, inlin
     }
   }
   formatting.append(toggle);
+  // Keep the textarea's native selection visible while using a command with the mouse.
+  editor.addEventListener("pointerdown", event => {
+    if (event.pointerType === "mouse" && event.button === 0 && document.activeElement === field &&
+        event.target.closest("button[data-format], .markdown-format-toggle")) event.preventDefault();
+  });
   field.addEventListener("keydown", event => {
     if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.isComposing) return;
     // Physical keys keep the same shortcuts available with a Cyrillic keyboard layout.
@@ -138,15 +142,11 @@ export function markdownEditor(ui, field, {label, render = reportDocument, inlin
     setPalette(false);
     toggle.focus();
   });
-  editor.addEventListener("focusout", event => {
-    if (event.relatedTarget && (!editor.contains(event.relatedTarget) || event.relatedTarget === field)) setPalette(false);
-  });
-
   function drawPreview() {
     if (!output.hidden) output.replaceChildren(field.value.trim() ? render(field.value) : node("p", "muted", "Текст пока пуст."));
   }
   function show(read) {
-    setPalette(false);
+    if (read) setPalette(false);
     field.hidden = read;
     formatting.hidden = read;
     output.hidden = !read;
@@ -158,6 +158,7 @@ export function markdownEditor(ui, field, {label, render = reportDocument, inlin
   field.addEventListener("input", () => { feedback.textContent = ""; drawPreview(); });
   bar.append(modes, formatting);
   editor.append(caption, bar, palette, field, output, feedback);
+  setPalette(false);
   show(false);
   return editor;
 }

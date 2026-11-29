@@ -55,10 +55,11 @@ async function key(name, code, modifiers = 0) {
 
 const palette = `${dialog}?.querySelector(".markdown-palette")`;
 const disclosure = `${dialog}?.querySelector(".markdown-editor button[aria-expanded]")`;
+const paletteOpen = `${palette}?.checkVisibility() && ${disclosure}.getAttribute("aria-expanded") === "true"`;
 
 async function openFormats() {
   await clickElement(disclosure);
-  await until(`${palette}?.checkVisibility() && ${disclosure}.getAttribute("aria-expanded") === "true"`);
+  await until(paletteOpen);
 }
 
 async function selectText(text) {
@@ -69,6 +70,29 @@ async function selectText(text) {
 
 function selectedText() {
   return evaluate(`${textarea}.value.slice(${textarea}.selectionStart, ${textarea}.selectionEnd)`);
+}
+
+// Hit the two caret positions in a short, unwrapped first line. Chromium performs
+// the selection and focus change exactly as it does for a physical mouse drag.
+async function dragSelectWord(word) {
+  const points = await evaluate(`(() => {
+    const field = ${textarea};
+    field.scrollIntoView({block:"center"});
+    const style = getComputedStyle(field);
+    const box = field.getBoundingClientRect();
+    const ruler = document.createElement("canvas").getContext("2d");
+    ruler.font = style.fontSize + " " + style.fontFamily;
+    const start = field.value.indexOf(${quote(word)});
+    if (start < 0) throw Error("Нет слова для выделения");
+    const x = offset => box.left + field.clientLeft + parseFloat(style.paddingLeft)
+      + ruler.measureText(field.value.slice(0, offset)).width - field.scrollLeft;
+    const y = box.top + field.clientTop + parseFloat(style.paddingTop) + parseFloat(style.lineHeight) / 2;
+    return {from:x(start), to:x(start + ${word.length}), y};
+  })()`);
+  await command("Input.dispatchMouseEvent", {type:"mousePressed", x:points.from, y:points.y, button:"left", buttons:1, clickCount:1});
+  await command("Input.dispatchMouseEvent", {type:"mouseMoved", x:points.to, y:points.y, button:"left", buttons:1});
+  await command("Input.dispatchMouseEvent", {type:"mouseReleased", x:points.to, y:points.y, button:"left", clickCount:1});
+  assert.equal(await selectedText(), word);
 }
 
 async function useFormat(format, scope = palette) {
@@ -142,12 +166,12 @@ try {
   await useFormat("highlight");
   assert.equal(await selectedText(), "Проверка");
   await selectText("Первый диск\nВторой диск");
-  await openFormats();
   await useFormat("task");
   const cardText = await evaluate(`${textarea}.value`);
   assert.ok(cardText.includes("- [ ] Первый диск\n- [ ] Второй диск"));
   await click("Предпросмотр", dialog);
   await until(`${dialog}?.querySelector("table")?.innerText.includes("Готова")`);
+  assert.equal(await evaluate(`${palette}.checkVisibility()`), false);
   assert.equal(await evaluate(`${dialog}.querySelector(".markdown-preview mark").textContent`), "Проверка");
   assert.equal(await evaluate(`${dialog}.querySelectorAll('.markdown-preview input[type="checkbox"]').length`), 2);
   await click("Markdown", dialog);
@@ -264,6 +288,23 @@ try {
   await click("История", 'document.querySelector(".gantt-inspector-switch")');
   await click("Добавить", 'document.querySelector(".gantt-history")');
   await writeText("Сравнение согласовано.");
+  await openFormats();
+  for (const [word, format, expected] of [
+    ["Сравнение", "highlight", "==Сравнение== согласовано."],
+    ["согласовано", "italic", "==Сравнение== *согласовано*."],
+  ]) {
+    await dragSelectWord(word);
+    assert.ok(await evaluate(paletteOpen), "Selecting in the textarea should keep formatting open");
+    await useFormat(format);
+    assert.equal(await evaluate(`${textarea}.value`), expected);
+    assert.equal(await selectedText(), word);
+    assert.ok(await evaluate(paletteOpen), "Formatting should keep the palette open for the next selection");
+  }
+  await key("Escape", "Escape");
+  assert.ok(await evaluate(`${dialog}?.open && !${palette}.checkVisibility() && document.activeElement === ${disclosure}`));
+  await click("Предпросмотр", dialog);
+  assert.deepEqual(await evaluate(`[...${dialog}.querySelectorAll(".markdown-preview mark, .markdown-preview em")].map(el => el.textContent)`),
+    ["Сравнение", "согласовано"]);
   await click("Сохранить", dialog);
   await until(`!${dialog} && document.querySelector('.gantt-inspector[data-pane="history"] .gantt-history')?.innerText.includes("Сравнение согласовано.")`);
 

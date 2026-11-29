@@ -88,5 +88,6 @@ class MarkdownEditorBrowserTests(unittest.TestCase):
                              (3, "Участники поездки", "## Проверка маршрута\n\n**Место уточнено.**"))
             detail = Gantt(root).detail(task["id"])
             self.assertEqual(detail["brief"]["text"], "### Итог\n\nКедр выбран для второй пробы.")
+            self.assertEqual([event["text"] for event in detail["latest"]], ["==Сравнение== *согласовано*."])
             self.assertTrue(detail["brief"]["manual"])
             self.assertEqual((detail["forecast"], detail["due"]), ("2026-11-29", "2026-11-30"))
