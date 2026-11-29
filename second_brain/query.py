@@ -468,7 +468,7 @@ class WorkspaceQuery:
         if sections is not None and section is None and not prior_rotation:
             # Old links only carry the line number and text hash. A match in a different
             # section from that coordinate cannot establish the original statement.
-            if len(sections[0]) > 1 and not first <= number < first + len(lines):
+            if len(sections.numbers) > 1 and not first <= number < first + len(lines):
                 raise storage.ConflictError("Не удалось подтвердить исходный раздел ссылки.")
             section = section_fingerprint(sections, max(1, number - first + 1))
 

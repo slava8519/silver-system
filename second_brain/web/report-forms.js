@@ -18,10 +18,8 @@ function editor(ui, view, vault, heading, key) {
   const feedback = node("div", "report-feedback");
   view.append(form);
   const cacheKey = "second-brain:report-form:" + JSON.stringify([vault.root, key]);
-  let draft = drafts.get(cacheKey);
-  if (!draft) {
-    try { draft = JSON.parse(sessionStorage.getItem(cacheKey)); } catch { /* Browser storage is optional. */ }
-  }
+  let draft;
+  try { draft = JSON.parse(drafts.get(cacheKey) ?? sessionStorage.getItem(cacheKey)); } catch { /* Browser storage is optional. */ }
   const fields = {};
   function field(name, label, tag = "input", value = "", required = false) {
     const input = node(tag);
@@ -34,7 +32,30 @@ function editor(ui, view, vault, heading, key) {
   }
   let requestId = draft?.requestId || crypto.randomUUID();
   let sentSignature = draft?.sentSignature;
+  let attempts = draft?.attempts || [];
+  let retryRevision = draft?.retryRevision;
+  const receipt = () => api("reports/issue-request?" + new URLSearchParams({requestId}));
+  function watchDraft(extra) {
+    function remember() {
+      const values = Object.fromEntries(Object.entries(fields).map(([key, input]) => [key, input.value]));
+      const saved = JSON.stringify({fields:values, requestId, sentSignature, attempts, retryRevision, ...extra?.()});
+      drafts.set(cacheKey, saved);
+      try {
+        sessionStorage.setItem(cacheKey, saved);
+        unpersisted.delete(cacheKey);
+        if (!unpersisted.size) window.removeEventListener("beforeunload", protectDrafts);
+      } catch {
+        unpersisted.add(cacheKey);
+        window.addEventListener("beforeunload", protectDrafts);
+      }
+      return saved;
+    }
+    form.addEventListener("input", remember);
+    form.addEventListener("change", remember);
+    return remember;
+  }
   function finish(verb, endpoint, payload, target, settings = {}) {
+    const remember = settings.remember || watchDraft();
     const submit = node("button", "button button-primary", verb);
     submit.type = "submit";
     const actions = node("div", "work-tools");
@@ -44,34 +65,41 @@ function editor(ui, view, vault, heading, key) {
     actions.append(submit);
     if (settings.alternateSubmit) actions.append(settings.alternateSubmit);
     actions.append(status); form.append(feedback, actions);
-    function remember() {
-      const saved = {fields: Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v.value])), requestId, sentSignature, ...settings.extra?.()};
-      drafts.set(cacheKey, saved);
-      try {
-        sessionStorage.setItem(cacheKey, JSON.stringify(saved));
-        unpersisted.delete(cacheKey);
-        if (!unpersisted.size) window.removeEventListener("beforeunload", protectDrafts);
-      } catch {
-        unpersisted.add(cacheKey);
-        window.addEventListener("beforeunload", protectDrafts);
-      }
-    }
-    form.addEventListener("input", remember);
-    form.addEventListener("change", remember);
     form.addEventListener("submit", async event => {
       event.preventDefault();
       if (submit.disabled) return;
       submit.disabled = true;
-      form.inert = true;
+      // Keep the live status and error feedback exposed while the fields are locked.
+      const locked = Array.from(form.children).filter(child => child !== actions && child !== feedback && !child.inert);
+      for (const child of locked) child.inert = true;
       if (settings.alternateSubmit) settings.alternateSubmit.disabled = true;
+      let knownIssue, sentOneOff = false;
       try {
         feedback.replaceChildren();
         const body = payload(event.submitter);
+        status.textContent = event.submitter && event.submitter === settings.alternateSubmit
+          ? "Сохраняем готовый выпуск…" : settings.pendingLabel || "Сохраняем…";
         const signature = JSON.stringify(body);
-        if (sentSignature && sentSignature !== signature) requestId = crypto.randomUUID();
+        const changed = sentSignature && sentSignature !== signature;
+        if ((changed || attempts.length > 1) && endpoint === "issue" && !JSON.parse(sentSignature).seriesId) {
+          knownIssue = await receipt();
+          if (!form.isConnected) return;
+          if (knownIssue.found && (body.seriesId || !knownIssue.canRevise || !attempts.includes(knownIssue.attempt))) {
+            throw new Error("Этот выпуск уже сохранён. Откройте его, чтобы сверить и внести правку.");
+          }
+          if (knownIssue.found) retryRevision = knownIssue.revision;
+          if (changed && knownIssue.found) attempts = [knownIssue.attempt];
+        } else if (changed) {
+          requestId = crypto.randomUUID();
+          attempts = []; retryRevision = undefined;
+        }
+        sentOneOff = endpoint === "issue" && !body.seriesId;
+        if (sentOneOff && (!attempts.length || changed)) attempts = [...attempts, crypto.randomUUID()];
         sentSignature = signature;
-        remember();
-        const result = await api("reports/" + endpoint, body.id ? body : {...body, requestId});
+        const submitted = remember();
+        const result = await api("reports/" + endpoint, body.id ? body : {...body, requestId,
+          ...(sentOneOff && {draftAttempt:attempts.at(-1), retryRevision})});
+        if (drafts.get(cacheKey) !== submitted) return;
         drafts.delete(cacheKey);
         try { sessionStorage.removeItem(cacheKey); } catch { /* Storage may be disabled. */ }
         unpersisted.delete(cacheKey);
@@ -80,19 +108,29 @@ function editor(ui, view, vault, heading, key) {
       } catch (error) {
         if (!form.isConnected) return;
         feedback.replaceChildren(notice(error.message));
-        if (error.status === 409 && settings.conflict) {
+        if (sentOneOff && (!error.status || error.status >= 500 || error.status === 409)) {
+          knownIssue = await receipt().catch(() => null);
+          if (!form.isConnected) return;
+        }
+        if (knownIssue?.found) {
+          const open = ui.link("Открыть сохранённый выпуск", ui.route("issue", {id:knownIssue.id}), "text-link");
+          open.target = "_blank"; open.rel = "noopener";
+          feedback.append(open);
+        } else if (sentOneOff && !error.status && knownIssue) {
+          feedback.append(notice("Выпуск пока не найден. Можно повторить сохранение."));
+        } else if (error.status === 409 && settings.conflict) {
           try { await settings.conflict(feedback); } catch (readError) { feedback.append(notice(readError.message)); }
         }
         feedback.scrollIntoView({block: "nearest"});
       } finally {
-        form.inert = false;
+        for (const child of locked) child.inert = false;
+        status.textContent = "";
         submit.disabled = false;
         if (settings.alternateSubmit) settings.alternateSubmit.disabled = false;
       }
     });
-    return remember;
   }
-  return {field, form, draft, finish};
+  return {field, form, draft, watchDraft, finish};
 }
 
 export async function templateForm(view, ui, vault, params, trigger) {
@@ -125,12 +163,13 @@ export async function templateForm(view, ui, vault, params, trigger) {
   }
 }
 
-export function sourceList(ui, form, initial, changed) {
+export function sourceList(ui, form, initial, changed, pending) {
   const {node, button, labelled, notice} = ui;
   const sources = [...initial];
   const section = node("section", "report-source-editor");
   const header = node("div", "report-source-head"), rows = node("ul"), holder = node("div");
-  const add = button("Добавить источник", secondary, () => open(false));
+  let readPending;
+  const add = button("Добавить источник", secondary, () => { open(false); changed(); });
   header.append(node("h3", "report-subhead", "Источники"), add);
   section.append(header, rows, holder); form.append(section);
   function draw() {
@@ -147,40 +186,51 @@ export function sourceList(ui, form, initial, changed) {
     }
     rows.hidden = !sources.length;
   }
-  function close() { add.hidden = false; holder.replaceChildren(); add.focus(); }
-  function open(manual) {
+  function close() { readPending = null; add.hidden = false; holder.replaceChildren(); changed(); add.focus(); }
+  function open(manual, saved, focus = true) {
     add.hidden = true; holder.replaceChildren();
     const fields = node("div", "report-source-fields");
     const feedback = node("div");
     holder.append(fields);
+    const claim = node("input");
+    claim.value = saved?.claim || "";
     let selected;
     if (manual) {
       const path = node("input"), line = node("input"), quote = node("input");
       line.type = "number"; line.min = 1;
+      path.value = saved?.path || ""; line.value = saved?.line || ""; quote.value = saved?.quote || "";
+      readPending = () => ({manual, path:path.value, line:line.value, quote:quote.value, claim:claim.value});
       fields.append(labelled("Путь к файлу от корня хранилища", path), labelled("Номер строки", line), labelled("Точная цитата (по желанию)", quote));
       selected = () => {
         if (!path.value.trim() || !(Number(line.value) >= 1)) throw new Error("Укажите путь к файлу и номер строки.");
         return {path: path.value.trim(), line: Number(line.value), ...(quote.value ? {quote: quote.value} : {})};
       };
-    } else selected = sourcePicker(ui, fields);
-    const claim = node("input");
+    } else {
+      selected = sourcePicker(ui, fields, saved?.picker);
+      readPending = () => ({manual, picker:selected.draft(), claim:claim.value});
+    }
     fields.append(labelled("Какой тезис подтверждает источник (по желанию)", claim));
     const tools = node("div", "work-tools");
     tools.append(button("Приложить источник", secondary, () => {
       try {
         const src = selected();
         if (claim.value.trim()) src.claim = claim.value.trim();
-        sources.push(src); draw(); close(); changed();
+        sources.push(src); draw(); close();
       } catch (error) { feedback.replaceChildren(notice(error.message)); }
     }), button("Отмена", "intake-action", close));
-    holder.append(button(manual ? "Выбрать строку в заметке или проекте" : "Указать путь и строку вручную", "intake-action", () => open(!manual)), feedback, tools);
-    fields.querySelector("input")?.focus();
+    holder.append(button(manual ? "Выбрать строку в заметке или проекте" : "Указать путь и строку вручную", "intake-action", () => {
+      open(!manual, {claim:claim.value}); changed();
+    }), feedback, tools);
+    if (focus) fields.querySelector("input")?.focus();
   }
   draw();
-  return (validate = true) => {
+  if (pending) open(pending.manual, pending, false);
+  const getSources = (validate = true) => {
     if (validate && holder.childElementCount) throw new Error("Приложите выбранный источник или закройте его форму.");
     return sources;
   };
+  getSources.pending = () => readPending?.();
+  return getSources;
 }
 
 export async function issueForm(view, ui, vault, params) {
@@ -213,19 +263,36 @@ export async function issueForm(view, ui, vault, params) {
   const periodNote = node("p", "report-status");
   dates.append(periodNote);
   e.form.append(head, title.label, dates, instructions, body.label);
-  const getSources = sourceList(ui, e.form, e.draft?.sources || [], () => e.form.dispatchEvent(new Event("change")));
-  let template = null, series = null, token = 0, loading = false, revision;
+  const getSources = sourceList(ui, e.form, e.draft?.sources || [], () => e.form.dispatchEvent(new Event("change")), e.draft?.pendingSource);
+  let template = null, series = null, token = 0, loading = false;
   let oneOff = e.draft?.oneOff;
-  const initialVersion = e.draft?.version || params.get("version");
-  async function select(first = false) {
+  const initialId = templateField.input.value;
+  let selection = e.draft?.selection;
+  if (!selection && e.draft?.version) {
+    // Older drafts stored the last loaded version separately from the selected ID.
+    const current = templates.find(row => row.id === initialId);
+    const foreignRevision = templates.some(row => row.id !== initialId && row.revision === e.draft.revision)
+      || (oneOff?.revision && oneOff.revision === e.draft.revision && oneOff.templateId !== initialId);
+    if (!foreignRevision && current && e.draft.version <= current.version) {
+      selection = {templateId:initialId, version:e.draft.version, revision:e.draft.revision};
+    } else if (!seriesField.input.value && oneOff?.templateId === initialId) {
+      selection = oneOff;
+    }
+  }
+  if (!selection && params.get("template") === initialId && !seriesField.input.value) {
+    selection = {templateId:initialId, version:params.get("version")};
+  }
+  async function select(first = false, retry = false) {
     const seq = ++token, previous = template, previousSeries = series;
     loading = true;
+    template = null;
+    rules.replaceChildren();
+    ruleHeading.textContent = "Загрузка правил шаблона…";
     series = seriesList.find(row => row.id === seriesField.input.value) || null;
     templateField.input.disabled = Boolean(series);
     if (series) {
       if (!previousSeries && !(first && e.draft?.fields.seriesId)) {
-        oneOff = {templateId:templateField.input.value, start:start.input.value, end:end.input.value,
-          ...(template?.id === templateField.input.value ? {version:template.version, revision} : {})};
+        oneOff = {...selection, templateId:templateField.input.value, start:start.input.value, end:end.input.value};
       }
       templateField.input.value = series.templateId;
       if (!(first && e.draft)) {
@@ -237,6 +304,15 @@ export async function issueForm(view, ui, vault, params) {
       start.input.value = oneOff?.start || "";
       end.input.value = oneOff?.end || "";
     }
+    const id = templateField.input.value;
+    const saved = first || retry ? selection : !series && previousSeries ? oneOff : null;
+    selection = saved?.templateId === id
+      ? {templateId:id, version:saved.version, revision:saved.revision}
+      : {templateId:id};
+    if (previous && body.input.value === previous.body) {
+      body.input.value = "";
+      body.input.dispatchEvent(new Event("input"));
+    }
     dates.open = Boolean(series || start.input.value || end.input.value || asOf.input.value);
     dateSummary.textContent = series ? "Период серии · " + period(start.input.value, end.input.value) : "Период отчёта и дата проверки данных";
     periodNote.replaceChildren();
@@ -247,22 +323,19 @@ export async function issueForm(view, ui, vault, params) {
     }
     start.input.readOnly = end.input.readOnly = Boolean(series);
     try {
-      const query = {id: templateField.input.value};
-      if (first && initialVersion) query.version = initialVersion;
-      else if (!series && previousSeries && oneOff?.version) query.version = oneOff.version;
-      const next = await get("template", query);
+      const next = await get("template", selection.version ? {id, version:selection.version} : {id});
       if (seq !== token || !view.isConnected) return;
       template = next;
-      revision = (first ? e.draft?.revision : !series && previousSeries && oneOff?.revision) || next.revision;
-      if (!body.input.value || (previous && body.input.value === previous.body)) {
+      selection = {templateId:id, version:next.version, revision:selection.revision || next.revision};
+      if (!body.input.value) {
         body.input.value = next.body; body.input.dispatchEvent(new Event("input"));
       }
       rules.replaceChildren(node("p", "report-value", next.audience), node("p", "report-value", next.guidance));
-      if (revision !== next.revision) {
+      if (selection.revision !== next.revision) {
         instructions.open = true;
         rules.append(ui.notice("Файл шаблона изменился после начала работы. Сверьте текущие правила с текстом черновика."),
           ui.button("Использовать проверенные правила", secondary, () => {
-            revision = next.revision;
+            selection = {...selection, revision:next.revision};
             rules.replaceChildren(node("p", "report-value", next.audience), node("p", "report-value", next.guidance));
             e.form.dispatchEvent(new Event("change"));
           }));
@@ -272,28 +345,34 @@ export async function issueForm(view, ui, vault, params) {
       ruleHeading.textContent = "Правила шаблона · версия " + next.version;
       if (!first) e.form.dispatchEvent(new Event("change"));
     } catch (error) {
-      if (seq === token) { template = null; rules.replaceChildren(ui.notice(error.message), ui.button("Загрузить снова", secondary, () => select(first))); instructions.open = true; }
+      if (seq === token) {
+        ruleHeading.textContent = "Правила шаблона";
+        rules.replaceChildren(ui.notice(error.message), ui.button("Загрузить снова", secondary, () => select(first, true)));
+        instructions.open = true;
+      }
     } finally { if (seq === token) loading = false; }
   }
   seriesField.input.addEventListener("change", () => select());
   templateField.input.addEventListener("change", () => select());
+  const scope = node("input");
+  scope.value = e.draft?.scope || "";
+  const remember = e.watchDraft(() => ({selection, sources: getSources(false), pendingSource:getSources.pending(), scope: scope.value, oneOff}));
   await select(true);
   if (!view.isConnected) return;
   const ready = node("button", secondary, "Сохранить готовый выпуск");
   ready.type = "submit";
-  const scope = node("input");
-  scope.value = e.draft?.scope || "";
-  const remember = e.finish("Сохранить черновик", "issue", submitter => {
+  e.finish("Сохранить черновик", "issue", submitter => {
     if (loading || !template) throw new Error("Дождитесь загрузки шаблона.");
     if (!series && Boolean(start.input.value) !== Boolean(end.input.value)) throw new Error("Для периода укажите обе даты.");
     if (body.input.value.trim() === template.body.trim()) throw new Error("Заполните текст выпуска по выбранному шаблону.");
-    return {title: title.input.value, body: body.input.value, templateId: template.id, templateVersion: template.version, templateRevision: revision, sources: getSources(),
+    return {title: title.input.value, body: body.input.value, templateId: template.id, templateVersion: template.version, templateRevision: selection.revision, sources: getSources(),
       ...(submitter === ready ? {} : {draft: true}),
       ...(series ? {seriesId: series.id} : {}), ...(asOf.input.value ? {asOf: asOf.input.value} : {}),
       ...(start.input.value ? {start: start.input.value, end: end.input.value} : {})};
   }, result => route("issue", {id: result.id}), {
     alternateSubmit: ready,
-    extra: () => ({version: template?.version, revision, sources: getSources(false), scope: scope.value, oneOff}),
+    pendingLabel: "Сохраняем черновик…",
+    remember,
     conflict: async feedback => {
       const open = link("Сверить шаблон", route("template", {id: template.id, version: template.version}), "text-link");
       open.target = "_blank"; open.rel = "noopener";

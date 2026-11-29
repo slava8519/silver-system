@@ -1,6 +1,7 @@
 """Select source lines by subject, record names and explicitly recorded decisions."""
 
 import re
+import unicodedata
 from datetime import date
 from difflib import SequenceMatcher
 from fractions import Fraction
@@ -150,12 +151,39 @@ def _mentions(words, record, *, state_query=False):
     return max(matches, key=lambda m: (m.complete, m.end - m.start), default=None)
 
 
-def _named_records(tokens, records, state_query):
+def _literal_name(text):
+    return unicodedata.normalize("NFC", text.strip().casefold())
+
+
+def _literal_names(records):
+    names = {}
+    for record in records:
+        for name in [*record["aliases"], record["title"]]:
+            names.setdefault(_literal_name(name), {})[record["id"]] = name
+    return names
+
+
+def _named_records(text, records, state_query):
+    tokens = list(word_stems(text))
+    exact = {}
+    quoted = list(_QUOTED_NAME.finditer(text))
+    if quoted:
+        literal_names = _literal_names(records)
+        for match in quoted:
+            matches = literal_names.get(_literal_name(match[0][1:-1]))
+            if matches:
+                start = len(list(word_stems(text[:match.start()])))
+                end = start + len(list(word_stems(match[0])))
+                exact.update({key: _Mention(start, end, name, True) for key, name in matches.items()})
+                # Keep the offsets for other subjects while excluding fuzzy matches inside this name.
+                tokens[start:end] = [""] * (end - start)
     matches = {r["id"]: m for r in records if (m := _mentions(tokens, r, state_query=state_query))}
     complete = {(m.start, m.end) for m in matches.values() if m.complete}
-    return {key: m for key, m in matches.items() if not any(
+    selected = {key: m for key, m in matches.items() if not any(
         start <= m.start and m.end <= end and (not m.complete or (start, end) != (m.start, m.end))
         for start, end in complete)}
+    selected.update(exact)
+    return selected
 
 
 def _subjects(text):
@@ -170,8 +198,8 @@ def _subjects(text):
 
 
 def _quoted_projects(quoted, projects):
-    name = list(word_stems(quoted[0][1:-1]))
-    return {key: m for key, m in _named_records(name, projects, True).items()
+    name = list(word_stems(quoted[0]))
+    return {key: m for key, m in _named_records(quoted[0], projects, True).items()
             if m.complete and m.start == 0 and m.end == len(name)}
 
 
@@ -195,7 +223,7 @@ def _clauses(query, records):
         if bare and len(anchors) == 1:
             anchor = anchors[0]
             projects = [r for r in records if r["type"] in ("project", "project_history")]
-            mentions = _named_records(list(word_stems(anchor)), projects, True)
+            mentions = _named_records(anchor, projects, True)
             explicit = re.search(r"\b(?:проект\w*|projects?)\b", anchor, re.I)
             if explicit:
                 quoted = _QUOTED_NAME.match(anchor[explicit.end():].lstrip())
@@ -248,14 +276,17 @@ def _project_spans(query, records):
         return [word[:-1] if len(word) > 3 and word.endswith("о") else word for word in word_stems(value)]
 
     names = {}
-    for record in records:
-        if record["type"] == "project":
-            for name in [record["title"], *record["aliases"]]:
-                phrase = tuple(tokens(name))
-                if phrase:
-                    names.setdefault(phrase, {})[record["id"]] = name
-    quoted = [(m.start(), m.end(), names.get(tuple(tokens(m[0][1:-1])), {}))
-              for m in _QUOTED_NAME.finditer(query)]
+    literal_names = _literal_names(r for r in records if r["type"] == "project")
+    for projects in literal_names.values():
+        for identifier, name in projects.items():
+            phrase = tuple(tokens(name))
+            if phrase:
+                names.setdefault(phrase, {})[identifier] = name
+    quoted = []
+    for match in _QUOTED_NAME.finditer(query):
+        label = match[0][1:-1]
+        matches = literal_names.get(_literal_name(label)) or names.get(tuple(tokens(label)), {})
+        quoted.append((match.start(), match.end(), matches))
     words, positions = [], []
     for term in re.finditer(r"[^\W_]+", query):
         for word in tokens(term[0]):
@@ -515,10 +546,11 @@ def passages(query, records, *, candidates_for=None, history=False):
             # The requested interval is verified separately. Its words must not
             # count as evidence for a different subject such as a price.
             interval = elapsed_intervals(subject)
-            tokens = list(word_stems(_INTERVAL.sub(" ", subject)))
+            subject_terms = _INTERVAL.sub(" ", subject)
+            tokens = list(word_stems(subject_terms))
             if not tokens and not interval:
                 continue
-            mentions = inherited_projects or _named_records(tokens, records, state_query)
+            mentions = inherited_projects or _named_records(subject_terms, records, state_query)
             names = {word for m in mentions.values() for word in tokens[m.start:m.end]}
             terms = set(tokens) - names - _FILLER
             if history:

@@ -27,7 +27,7 @@ _TEMPLATE_FIELDS = ("version", "audience", "guidance", "parent_revision")
 _ISSUE_FIELDS = ("template_id", "template_version", "template_revision", "series_id", "period_start",
                  "period_end", "created_at", "as_of", "release_date",
                  "editorial_status", "finalized_at", "finalized_unavailable", "finalized_hash", "publication_status", "draft",
-                 "source_path", "published_source")
+                 "source_path", "published_source", "draft_attempt", "draft_write_hash")
 _SERIES_FIELDS = ("template_id", "cadence", "period_start")
 
 
@@ -641,8 +641,34 @@ def _check_final_text(root, record, prose):
     _require_filled_template(prose, template)
 
 
+def _draft_write_intact(record, data):
+    line = record["field_lines"].get("draft_write_hash")
+    if not line or record.get("editorial_status") != "draft" or record.get("publication_status"):
+        return False
+    lines = data.splitlines(keepends=True)
+    del lines[line - 1]
+    return record["draft_write_hash"] == sha256(b"".join(lines)).hexdigest()
+
+
+def issue_request(root, request_id):
+    """Resolve a one-off issue submission even when its response was lost."""
+    identifier = _request_id("report-issue", _text(request_id, "Идентификатор запроса", 128, line=True))
+    root = Path(root).resolve()
+    with storage._vault_lock(root, write=False):
+        try:
+            path = _issue_path(root, identifier)
+        except FileNotFoundError:
+            return {"found": False}
+        data = path.read_bytes()
+        record, _ = storage._parse_record(path, data, kinds=("report_issue",), optional_scalars=_ISSUE_FIELDS)
+        return {"found": True, "id": identifier, "revision": record["revision"],
+                "attempt": record.get("draft_attempt"), "canRevise": _draft_write_intact(record, data)
+                and path.parent == root / "Reports"}
+
+
 def save_issue(root, *, title, body, template_id, template_version, sources=None, series_id=None,
-               start=None, end=None, request_id=None, template_revision=None, as_of=None, draft=False):
+               start=None, end=None, request_id=None, template_revision=None, as_of=None, draft=False,
+               draft_attempt=None, retry_revision=None):
     root = Path(root).resolve()
     if type(draft) is not bool:
         raise ValueError("Для поля draft укажите true или false.")
@@ -657,6 +683,13 @@ def save_issue(root, *, title, body, template_id, template_version, sources=None
     identifier = _request_id("report-issue", request_id)
     if series_id is not None:
         identifier = str(uuid.uuid5(uuid.NAMESPACE_URL, f"second-brain/report-period/{_id(series_id)}/{start}"))
+    if draft_attempt is not None:
+        _id(draft_attempt)
+        if not request_id or series_id is not None:
+            raise ValueError("Для повтора разового выпуска нужен идентификатор запроса.")
+    if retry_revision is not None and (not draft_attempt or not isinstance(retry_revision, str)
+                                       or not re.fullmatch(r"[0-9a-f]{64}", retry_revision)):
+        raise ValueError("Для повтора нужна прочитанная ревизия разового выпуска.")
     fingerprint = [title, body, _id(template_id), version, sources or [], series_id, start, end]
     if as_of is not None:
         as_of = _day(as_of).isoformat()
@@ -669,16 +702,23 @@ def save_issue(root, *, title, body, template_id, template_version, sources=None
         if not folder.is_dir():
             raise ValueError("В выбранном хранилище нужна папка Reports.")
         _, claimed = _issue_catalog(root)
+        previous = None
         if claimed.get(identifier):
             path = _issue_path(root, identifier)
             try:
-                old, _ = storage._parse_record(path, storage.read_header(path), kinds=("report_issue",),
-                                                optional_scalars=_ISSUE_FIELDS)
+                data = path.read_bytes() if retry_revision else storage.read_header(path)
+                old, _ = storage._parse_record(path, data, kinds=("report_issue",), optional_scalars=_ISSUE_FIELDS)
             except storage.UnmanagedMarkdown:
                 raise storage.ConflictError(f"Этот ID уже записан в {path.relative_to(root)}.")
-            if old.get("creation_hash") != key:
+            if old.get("creation_hash") == key:
+                return {**get_issue(root, identifier), "replayed": True}
+            if not retry_revision:
                 raise storage.ConflictError("Выпуск для этого периода или запроса уже существует с другими данными.")
-            return {**get_issue(root, identifier), "replayed": True}
+            if old["revision"] != retry_revision or path.parent != folder or not _draft_write_intact(old, data):
+                raise storage.ConflictError("Сохранённый выпуск изменился. Откройте его и сверьте правку.")
+            previous = data
+        elif retry_revision:
+            raise storage.ConflictError("Сохранённый выпуск больше не найден. Проверьте карточку перед повтором.")
         if series_id is not None:
             series = _records(root, SERIES, "report_series", _SERIES_FIELDS).get(series_id)
             if series is None:
@@ -709,7 +749,15 @@ def save_issue(root, *, title, body, template_id, template_version, sources=None
         rendered = _render_issue(root, body, template, evidence)
         if not draft:
             fields["finalized_hash"] = _approval_hash(fields, rendered)
-        storage._publish_record(root, fields, rendered, kinds={"report_issue": "Reports"})
+        if previous is not None:
+            fields["created_at"] = old["created_at"]
+        if draft_attempt is not None and draft:
+            fields["draft_attempt"] = draft_attempt
+            fields["draft_write_hash"] = sha256(_bytes(fields, rendered)).hexdigest()
+        if previous is not None:
+            storage.replace_bytes(path, previous, _bytes(fields, rendered))
+        else:
+            storage._publish_record(root, fields, rendered, kinds={"report_issue": "Reports"})
         return {**get_issue(root, identifier), "replayed": False}
 
 

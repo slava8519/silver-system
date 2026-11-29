@@ -211,8 +211,11 @@ def read_record_updates(root, path, record, limit=5, offset=0, *, start=None, en
         for item in entry["sources"]:
             try:
                 sources.append({**_source(root, item, resolve=True), "available": True})
-            except (ValueError, OSError):
-                sources.append({**{k: item[k] for k in ("path", "line", "quote")}, "available": False})
+            except (ValueError, OSError) as error:
+                unavailable = {k: item[k] for k in ("path", "line", "quote")}
+                if item.get("section") and isinstance(error, storage.ConflictError):
+                    unavailable["reviewRecordId"] = item["id"]
+                sources.append({**unavailable, "available": False})
         return {**entry, "sources": sources}
 
     return {**({"archives": archives} if archives else {}),

@@ -1,9 +1,11 @@
 from pathlib import Path
+import json
 import tempfile
 import unittest
 
-from second_brain import evidence, project_updates as updates, storage
+from second_brain import evidence, project_updates as updates, reports, storage
 from second_brain.__main__ import command_line, run
+from second_brain.query import WorkspaceQuery
 
 
 class ProjectUpdatesTests(unittest.TestCase):
@@ -61,6 +63,82 @@ class ProjectUpdatesTests(unittest.TestCase):
         self.note.write_text(unique.replace("## Один", "## Новый\n").replace("Ожидаем проверку.", self.quote))
         with self.assertRaises(storage.ConflictError):
             evidence.resolve_source(self.root, ref)
+
+    def test_only_heading_rename_keeps_answer_event_report_and_saved_source(self):
+        raw = self.note.read_text().replace("Начало.", "Протокол\n--------\nОсмотр пройден.")
+        self.note.write_text(raw)
+        line = raw.splitlines().index(self.quote) + 1
+        source = {**self.source, "line": line}
+        claim = "Решили принять результаты осмотра."
+        self.save("event", claim, sources=[source])
+        page = self.save("brief", claim, sources=[source])
+        saved = page["brief"]["sources"][0]
+        issue = reports.save_issue(self.root, title="Итог осмотра", body=claim,
+                                   template_id="free-report", template_version=1, draft=True,
+                                   sources=[{"path": page["path"], "line": page["brief"]["line"], "quote": claim}])
+        reader = WorkspaceQuery(self.root)
+        renamed = self.note.rename(self.note.with_name("Проверка.md"))
+        corrected = raw.replace("Протокол\n--------", "Новый протокол\n--------\n")
+        renamed.write_text(corrected)
+        page = updates.read_updates(self.root, self.id)
+        for entry in (page["brief"], page["events"][0]):
+            new = entry["sources"][0]
+            self.assertEqual((new["available"], new["path"], new["line"]), (True, "Notes/Проверка.md", line + 1))
+        self.assertEqual(reader.open_citation(saved)[1]["start"], line + 1)
+        self.assertEqual(reader.ask({"query": "Коротко по проекту «Переезд»"})["items"][0]["answer"], claim)
+        self.assertTrue(reports.read_issue_source(self.root, issue["id"], 0)["available"])
+        before = self.path.read_bytes()
+        self.save("brief", claim, sources=[{"path": new["path"], "line": new["line"], "quote": self.quote}])
+        self.assertEqual(self.path.read_bytes(), before)
+        for changed in (corrected.replace("Осмотр пройден.", "Другая площадка."),
+                        corrected + "\n" + self.quote,
+                        corrected.replace(self.quote, "## Резервная площадка\n" + self.quote),
+                        corrected.replace(self.quote, "<!-- " + self.quote + " -->")):
+            renamed.write_text(changed)
+            with self.assertRaises(storage.ConflictError):
+                reader.open_citation(saved)
+            self.assertFalse(updates.read_updates(self.root, self.id)["brief"]["sources"][0]["available"])
+            self.assertFalse(reports.read_issue_source(self.root, issue["id"], 0)["available"])
+
+    def test_older_heading_hash_requires_explicit_rebinding_and_preserves_history(self):
+        self.note.write_text(self.note.read_text().replace("Начало.", "## Осмотр"))
+        claim = "Осмотр принят."
+        confirmation = "Второй участник согласовал результат."
+        other = storage.create(self.root, "note", "Вторая проверка", confirmation)
+        other_ref = {"path": other.relative_to(self.root).as_posix(), "line": storage.read_record(other)["body_start"],
+                     "quote": confirmation}
+        page = self.save("brief", claim, sources=[self.source, other_ref])
+        saved = page["brief"]["sources"][0]
+        previous = saved["section"].split(".")[0]
+        self.assertNotEqual(previous, saved["section"])
+        self.path.write_text(self.path.read_text().replace(saved["section"], previous))
+        self.note.write_text(self.note.read_text().replace("## Осмотр", "## Решение"))
+        current = updates.read_updates(self.root, self.id)
+        old = current["brief"]["sources"][0]
+        self.assertFalse(old["available"])
+        self.assertEqual(old["reviewRecordId"], saved["id"])
+        parser = command_line()
+        args = ["--vault", str(self.root), "project-update", self.id, "--field", "brief", "--revision", current["revision"],
+                "--text", claim, "--source", old["path"], "--line", str(old["line"]), "--quote", old["quote"],
+                "--source", other_ref["path"], "--line", str(other_ref["line"])]
+        before = self.path.read_bytes()
+        for missing_or_stale in ([], ["--quote", "Несогласованное изменение."]):
+            with self.assertRaises(ValueError):
+                run(parser.parse_args(args + missing_or_stale))
+            self.assertEqual(self.path.read_bytes(), before)
+        new_brief = run(parser.parse_args(args + ["--quote", confirmation]))["brief"]
+        renewed, retained = new_brief["sources"]
+        self.assertEqual(new_brief["author"], current["brief"]["author"])
+        self.assertEqual(retained, current["brief"]["sources"][1])
+        self.assertTrue(renewed["available"])
+        self.assertEqual(renewed["quote"], self.quote)
+        changes = [json.loads(line[len(updates._HISTORY):-4]) for line in self.path.read_text().splitlines()
+                   if line.startswith(updates._HISTORY)]
+        self.assertEqual(changes[-1]["before"]["sources"][0]["section"], previous)
+        self.assertEqual(changes[-1]["before"]["sources"][1]["id"], retained["id"])
+        self.assertEqual(changes[-1]["before"]["author"], current["brief"]["author"])
+        with self.assertRaises(storage.ConflictError):
+            WorkspaceQuery(self.root).open_citation({**saved, "section": previous})
 
     def test_summary_event_original_dates_and_history(self):
         self.assertIsNone(updates.read_updates(self.root, self.id)["brief"])

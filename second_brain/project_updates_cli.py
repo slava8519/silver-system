@@ -23,9 +23,9 @@ def add_commands(commands):
     edit.add_argument("--field", choices=("brief", "event"), required=True)
     edit.add_argument("--text", required=True)
     edit.add_argument("--date")
-    edit.add_argument("--source", required=True)
-    edit.add_argument("--line", type=int, required=True)
-    edit.add_argument("--quote", required=True)
+    edit.add_argument("--source", action="append", required=True, help="путь к источнику, повторите для каждого основания")
+    edit.add_argument("--line", type=int, action="append", required=True, help="номер строки в соответствующем источнике")
+    edit.add_argument("--quote", action="append", required=True, help="точная цитата из соответствующей строки")
     edit.add_argument("--accept-manual", metavar="РЕВИЗИЯ", help="сохранить формулировку, принятую владельцем для этой версии")
 
 
@@ -37,9 +37,12 @@ def run(root, args):
     if args.command == "project-updates":
         result = project_updates.read_updates(root, args.id, args.limit, args.offset)
     else:
-        source = {"path": args.source, "line": args.line, "quote": args.quote}
+        if not len(args.source) == len(args.line) == len(args.quote):
+            raise ValueError("Для каждого основания укажите полный набор --source, --line и --quote в одном порядке.")
+        sources = [{"path": path, "line": line, "quote": quote}
+                   for path, line, quote in zip(args.source, args.line, args.quote)]
         result = project_updates.write_update(root, args.id, field=args.field, revision=args.revision,
-                                              text=args.text, date=args.date, sources=[source],
+                                              text=args.text, date=args.date, sources=sources,
                                               accepted_manual_revision=args.accept_manual)
     for row in [result["brief"], *result["events"]]:
         if row:

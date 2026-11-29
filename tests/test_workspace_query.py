@@ -285,6 +285,30 @@ class WorkspaceQueryTests(unittest.TestCase):
             self.assertEqual((event["date"], event["answer"]), ("2026-11-28", "Сверка Радар"))
             self.assertEqual(recent["total"], 2)
 
+    def test_quoted_projects_keep_significant_words_in_titles_and_aliases(self):
+        self.create("project", "Партия", "Решили отложить отправку.", aliases=["Образец"])
+        fresh = self.create("project", "Партия А", "Решили отправить сегодня.", aliases=["Образец А", "Общий"])
+        other = self.create("project", "Партия Б", aliases=["Общий"])
+        for card, day in ((fresh, "2026-11-28"), (other, "2025-06-01")):
+            project_updates.write_update(self.root, card["id"], field="event", text="Принята " + card["title"],
+                                         actor="manual", revision=card["revision"], date=day)
+        for name in ("Партия А", "образец а"):
+            decisions = self.reader.ask({"query": f"Что решили по проекту «{name}»?"})
+            self.assertEqual([item["id"] for item in decisions["items"]], [fresh["id"]])
+            for first, second in ((name, other["title"]), (other["title"], name)):
+                with self.subTest(first=first, second=second):
+                    result = self.reader.ask({"query": f"Последние события по проектам «{first}» и «{second}»",
+                                              "limit": 1})
+                    self.assertEqual((result["message"], result["total"]), ("", 2))
+                    item, = result["items"]
+                    self.assertEqual((item["id"], item["date"]), (fresh["id"], "2026-11-28"))
+                    source = item["source"]
+                    line = (self.root / source["path"]).read_text().splitlines()[source["start"] - 1]
+                    self.assertEqual(line, "Принята Партия А")
+        ambiguous = self.reader.ask({"query": "Последние события по проекту «Общий»"})
+        self.assertEqual(ambiguous["items"], [])
+        self.assertIn("нескольким проектам", ambiguous["message"])
+
 
 if __name__ == "__main__":
     unittest.main()

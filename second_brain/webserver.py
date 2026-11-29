@@ -270,7 +270,16 @@ class Handler(BaseHTTPRequestHandler):
         elif self.mode == "work" and path == "/api/record":
             current = params.get("view") == "current"
             if "path" in params:
-                record = self.server.vault.linked_record(params["path"], short=params.get("short") == "1", current=current)
+                target = params["path"]
+                try:
+                    record = self.server.vault.linked_record(target, short=params.get("short") == "1", current=current)
+                except FileNotFoundError:
+                    if self.server.vault.root.is_dir():
+                        message = f"Документ «{target}» не найден. Проверьте имя или путь в исходной записи."
+                    else:
+                        message = "Хранилище недоступно. Проверьте, на месте ли его папка."
+                    self._send(404, {"error": message})
+                    return
             elif params.get("id"):
                 record = self.server.vault.get_record(params["id"], current=current, revision=params.get("revision"),
                                                       line=int(params["line"]) if "line" in params else None)

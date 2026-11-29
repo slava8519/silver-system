@@ -18,6 +18,9 @@ def _page(data):
 def read(root, name, data):
     from . import reports
 
+    if name == "issue-request":
+        _fields(data, ("requestId",))
+        return reports.issue_request(root, data["requestId"])
     if name == "issues":
         _fields(data, optional=("limit", "offset", "seriesId", "match", "status"))
         return reports.list_issues(root, series_id=data.get("seriesId"), match=data.get("match"),
@@ -62,13 +65,14 @@ def write(root, name, data):
         return reports.edit_issue(root, data["id"], revision=data["revision"], body=data["body"], sources=data.get("sources"))
     if name == "issue":
         _fields(data, ("title", "templateId", "templateVersion", "body"),
-                ("sources", "seriesId", "start", "end", "asOf", "requestId", "templateRevision", "draft"))
+                ("sources", "seriesId", "start", "end", "asOf", "requestId", "templateRevision", "draft", "draftAttempt", "retryRevision"))
         return reports.save_issue(root, title=data["title"], template_id=data["templateId"],
                                   template_version=data["templateVersion"], body=data["body"], sources=data.get("sources"),
                                   template_revision=data.get("templateRevision"),
                                   series_id=data.get("seriesId"), start=data.get("start"), end=data.get("end"),
                                   as_of=data.get("asOf"), draft=data.get("draft", False),
-                                  request_id=data.get("requestId"))
+                                  request_id=data.get("requestId"), draft_attempt=data.get("draftAttempt"),
+                                  retry_revision=data.get("retryRevision"))
     raise FileNotFoundError()
 
 

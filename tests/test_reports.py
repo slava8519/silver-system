@@ -542,6 +542,32 @@ class Reports(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "служебная разметка"):
             self.issue(body="Раздел вне примера\n" + reports._END, request_id=None)
 
+    def test_lost_draft_response_supports_one_conditional_correction(self):
+        self.assertEqual(reports.issue_request(self.root, "alder"), {"found": False})
+        first = self.issue(draft=True, draft_attempt="original")
+        receipt = reports.issue_request(self.root, "alder")
+        self.assertEqual((receipt["id"], receipt["revision"], receipt["attempt"], receipt["canRevise"]),
+                         (first["id"], first["revision"], "original", True))
+        correction = dict(draft=True, draft_attempt="corrected", retry_revision=receipt["revision"],
+                          title="Исправленный заголовок", body="Добавлен подтверждённый результат.", as_of="2026-11-29")
+        with ThreadPoolExecutor(2) as pool:
+            writes = list(pool.map(lambda _: self.issue(**correction), range(2)))
+        self.assertEqual([r["id"] for r in writes], [first["id"], first["id"]])
+        self.assertEqual(sorted(r["replayed"] for r in writes), [False, True])
+        current = reports.get_issue(self.root, first["id"])
+        self.assertEqual((current["body"], current["title"], current["createdAt"], current["asOf"], current["path"]),
+                         (correction["body"], correction["title"], first["createdAt"], "2026-11-29", first["path"]))
+        with self.assertRaises(storage.ConflictError):
+            self.issue(**{**correction, "body":"Другая вкладка."})
+        path = self.root / current["path"]
+        altered = path.read_bytes().replace(b"schema_version:", "# Ручная пометка владельца\nschema_version:".encode(), 1)
+        path.write_bytes(altered)
+        external = reports.issue_request(self.root, "alder")
+        self.assertFalse(external["canRevise"])
+        with self.assertRaises(storage.ConflictError):
+            self.issue(**{**correction, "retry_revision":external["revision"], "body":"Попытка перезаписи."})
+        self.assertEqual(path.read_bytes(), altered)
+
     def test_replay_after_manual_issue_edit_title_collision_and_source_loss(self):
         (self.archive / "Ольховая проба.md").write_text("Свободная заметка\n")
         proof = self.root / "Home.md"

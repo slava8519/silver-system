@@ -47,6 +47,14 @@ class OverviewPageTests(unittest.TestCase):
         with TemporaryDirectory() as profile:
             self.browser_html("records", profile, "catalog-and-report-drafts.mjs")
 
+    def test_report_draft_lifecycle_in_chromium(self):
+        with TemporaryDirectory() as profile:
+            self.browser_html("reports", profile, "report-draft-lifecycle.mjs")
+
+    def test_new_report_restores_unattached_source_in_chromium(self):
+        with TemporaryDirectory() as profile:
+            self.browser_html("reports/new", profile, "report-source-draft.mjs")
+
     def test_empty_states_leave_existing_overview_and_navigation_available(self):
         states = self.get("/api/direction-states")
         self.assertEqual((states["items"], states["total"], states["truncated"]), ([], 0, False))
@@ -211,7 +219,20 @@ class OverviewPageTests(unittest.TestCase):
                         "Notes/Outside.md", "Notes/Test.exe", "Notes/..\\Home.md", "People/Test.md"):
             with self.subTest(invalid=invalid):
                 self.get("/api/record", path=invalid, expected=400)
-        self.get("/api/record", path="Notes/Missing.md", expected=404)
+        for missing, short in (("Нет такой заметки.md", "1"), ("Notes/Sampling/Нет такой заметки.md", "0")):
+            with self.subTest(missing=missing):
+                error = self.get("/api/record", path=missing, short=short, expected=404)["error"]
+                self.assertIn(f"Документ «{missing}» не найден", error)
+                self.assertNotIn("хранилище", error.lower())
+        self.assertEqual(self.get("/api/record", path=path), by_path)
+
+    def test_missing_vault_is_identified_when_following_a_document_link(self):
+        self.root.rename(self.root.with_name("Перемещённое хранилище"))
+        for name, short in (("Первая запись.md", "1"), ("Notes/Первая запись.md", "0")):
+            with self.subTest(name=name):
+                error = self.get("/api/record", path=name, short=short, expected=404)["error"]
+                self.assertIn("Хранилище недоступно", error)
+                self.assertNotIn(name, error)
 
     def test_current_project_by_id_path_and_short_name_omits_the_full_markdown(self):
         old = "Снимок до переключения."

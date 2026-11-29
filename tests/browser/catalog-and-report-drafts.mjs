@@ -23,7 +23,13 @@ async function until(fn, ...args) {
     if (value) return value;
     await delay(30);
   } while (Date.now() < deadline);
-  throw Error("Timed out waiting for " + fn + " at " + await read(() => location.hash));
+  const state = await read(() => {
+    const last = performance.getEntriesByType("resource").filter(row => row.name.includes("/api/reports/")).at(-1);
+    return {route:location.hash, lastRequest:last?.name, httpStatus:last?.responseStatus,
+      feedback:document.querySelector(".report-feedback")?.innerText,
+      rules:document.querySelector(".report-instructions")?.textContent};
+  });
+  throw Error("Timed out waiting for " + fn + ": " + JSON.stringify(state));
 }
 
 async function navigate(hash, selector) {
@@ -67,13 +73,29 @@ async function verifyDraft(route, changed) {
   if (scope) {
     const oneSeries = await read(() => document.querySelector('[name="seriesId"] option[value]:not([value=""])').value);
     await set('[name="seriesId"]', oneSeries);
-    await until(() => document.querySelector('[name="start"]').readOnly);
+    await until(() => {
+      const rules = document.querySelector(".report-instructions a");
+      return rules && new URLSearchParams(rules.hash.split("?")[1]).get("id") === document.querySelector('[name="templateId"]').value;
+    });
+    // Leave while the restored one-off template is in flight, as on a slower vault.
+    await read(() => {
+      const original = window.fetch;
+      window.fetch = async (...args) => {
+        if (!String(args[0]).startsWith("/api/reports/template?")) return original(...args);
+        window.fetch = original;
+        const response = await original(...args);
+        await new Promise(resolve => { window.releaseTemplate = resolve; });
+        return response;
+      };
+    });
     await set('[name="seriesId"]', "");
+    await until(() => typeof window.releaseTemplate === "function");
     await until(() => !document.querySelector('[name="start"]').readOnly);
     assert.deepEqual(await read(fields), expected);
   }
   await click('#workspace-nav [href="#reports"]');
   await until(() => !document.querySelector(".report-form"));
+  if (scope) await read(() => { window.releaseTemplate(); delete window.releaseTemplate; });
   await read(() => history.back());
   await until(s => document.querySelector(s), inputForm);
   assert.deepEqual(await read(fields), expected);

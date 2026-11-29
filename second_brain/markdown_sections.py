@@ -4,6 +4,7 @@ from bisect import bisect_right
 from collections import Counter
 from hashlib import sha256
 import re
+from typing import NamedTuple
 
 
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)")
@@ -159,12 +160,20 @@ def headings(lines, *, start=0):
     return found
 
 
+class SectionIndex(NamedTuple):
+    numbers: list
+    locations: dict
+    headings: dict
+    lines: list
+
+
 def section_index(lines, *, start=None):
     """Index heading paths and distinguish repeated sibling headings by occurrence."""
     if start is None:
         start = _body_start(lines)
     rows, parents = [], []
-    for index, (level, title, _) in headings(lines, start=start).items():
+    parsed = headings(lines, start=start)
+    for index, (level, title, _) in parsed.items():
         while parents and parents[-1][0] >= level:
             parents.pop()
         parent = parents[-1][1] if parents else 0
@@ -182,12 +191,11 @@ def section_index(lines, *, start=None):
         locations[number] = ((ancestors + "\n" if ancestors else "") + title,
                              (positions + "." if positions else "") + slot)
         numbers.append(number)
-    return numbers, locations
+    return SectionIndex(numbers, locations, parsed, lines)
 
 
 def section_at(index, number):
-    numbers, locations = index
-    return locations[numbers[bisect_right(numbers, number) - 1]]
+    return index.locations[index.numbers[bisect_right(index.numbers, number) - 1]]
 
 
 def section_fingerprint(index, number, *, unique=False, project=False):
@@ -196,12 +204,12 @@ def section_fingerprint(index, number, *, unique=False, project=False):
     primary = sha256((title + "\0" + position).encode()).hexdigest()
     if not unique or not title:
         return primary
-    numbers, locations = index
-    selected = numbers[bisect_right(numbers, number) - 1]
+    slot = bisect_right(index.numbers, number) - 1
+    selected = index.numbers[slot]
     managed = {"Коротко", "Последнее", "История сводки проекта"} if project else set()
     outline = []
-    for line in numbers[1:]:
-        path = locations[line][0].split("\n")
+    for line in index.numbers[1:]:
+        path = index.locations[line][0].split("\n")
         if managed.intersection(path):
             if line == selected:
                 return primary
@@ -210,8 +218,13 @@ def section_fingerprint(index, number, *, unique=False, project=False):
         # sections can be created or moved by refresh without editing the source.
         label = "\0" if line == selected else path[-1]
         outline.append(str(len(path)) + ":" + label)
-    if len(outline) < 2:
-        return primary
+    if len(outline) == 1:
+        # Without another heading, verify the section body as well as the unique
+        # cited line. Generated project history starts at a separate heading.
+        level, _, body_start = index.headings[selected - 1]
+        end = index.numbers[slot + 1] - 1 if slot + 1 < len(index.numbers) else len(index.lines)
+        outline.append(f"single-heading:{level}")
+        outline.extend(line for line in index.lines[body_start:end] if line.strip())
     return primary + "." + sha256("\n".join(outline).encode()).hexdigest()
 
 

@@ -40,8 +40,13 @@ function appendSources({node, link}, parent, entry) {
     evidence.append(node("summary", "", label + " · строка " + source.line));
     if (source.quote) evidence.append(node("blockquote", "", source.quote));
     if (source.sectionState === "legacy") evidence.append(node("small", "", "Строка совпала. Исходный раздел в прежней ссылке не записан."));
-    if (source.available === false) evidence.append(node("small", "", "Источник изменился или недоступен."));
-    else if (/^\/(?:original|source)\//.test(source.href || "")) {
+    if (source.available === false) {
+      evidence.append(node("small", "", "Источник изменился или недоступен."));
+      if (source.reviewRecordId) {
+        evidence.append(link("Открыть карточку для сверки", "#record/" + encodeURIComponent(source.reviewRecordId) + "?view=full", "text-link"),
+          node("small", "", "После сверки укажите в Codex путь, строку и цитату. Если у записи несколько оснований, попросите сохранить остальные."));
+      }
+    } else if (/^\/(?:original|source)\//.test(source.href || "")) {
       evidence.append(link(archived ? "Открыть полный оригинал" : "Открыть источник", source.href, "text-link"));
     }
     parent.append(evidence);
