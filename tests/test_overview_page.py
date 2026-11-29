@@ -57,7 +57,7 @@ class OverviewPageTests(unittest.TestCase):
                 self.assertIn(f'href="#{route}"', shell)
         self.assertIn('href="/about.html"', shell)
 
-    def browser_html(self, route, profile):
+    def browser_html(self, route, profile, script="document.mjs"):
         chrome = (shutil.which("chromium") or shutil.which("google-chrome")
                   or "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
         if not Path(chrome).is_file():
@@ -72,7 +72,7 @@ class OverviewPageTests(unittest.TestCase):
             with subprocess.Popen([*chrome_args, "--remote-debugging-port=0", "about:blank"],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as browser:
                 try:
-                    helper = Path(__file__).parent / "browser/document.mjs"
+                    helper = Path(__file__).parent / "browser" / script
                     result = subprocess.run([node, str(helper), str(port_file), url],
                                             capture_output=True, text=True, timeout=30)
                     if result.returncode != 77:  # Older Node versions lack a built-in WebSocket.
@@ -87,6 +87,8 @@ class OverviewPageTests(unittest.TestCase):
                             browser.wait(timeout=5)
                         except subprocess.TimeoutExpired:
                             browser.kill()
+        if script != "document.mjs":
+            self.skipTest("Для переходов в браузере нужен Node.js со встроенным WebSocket.")
         # Keep the Chromium-only path for installations without a supported Node.
         for _ in range(3):
             html = subprocess.check_output([
@@ -95,6 +97,25 @@ class OverviewPageTests(unittest.TestCase):
             if '<main id="content" tabindex="-1" aria-busy="true"' not in html:
                 return html
         self.fail(f"Страница #{route} не дождалась ответа API.")
+
+    def test_back_from_source_and_gantt_restores_filtered_list(self):
+        body = "\n".join(f"Проверка {i}" for i in range(150))
+        project = storage.read_record(storage.create(self.root, "project", "Маяк", body))
+        storage.create(self.root, "project", "Кедр")
+        with TemporaryDirectory() as profile:
+            self.browser_html("record/" + project["id"] + "?line=110", profile, "workspace-back.mjs")
+
+    def test_create_rename_and_reopen_inline_okr_initiatives(self):
+        from second_brain.okr import KeyResults
+        keys = KeyResults(self.root)
+        direction = storage.read_record(storage.create(self.root, "direction", "Личное"))["id"]
+        plan = Planning(self.root).create_plan("Декабрь")
+        goal = keys.create_objective("Подготовить поездку", plan_id=plan["id"], direction=direction)
+        result = keys.create("Собрать вещи", objective_id=goal["id"])
+        with TemporaryDirectory() as profile:
+            self.browser_html("okr?plan=" + plan["id"], profile, "okr-initiatives.mjs")
+        initiative, = keys.show(result["id"])["tasks"]
+        self.assertEqual(initiative["title"], "Собрать аптечку")
 
     def test_one_planning_tab_for_bookmarks_filtered_catalog_and_chart(self):
         plan = Planning(self.root).create_plan("Зимние пробы")
@@ -215,7 +236,7 @@ class OverviewPageTests(unittest.TestCase):
             self.assertIn('href="#record/' + key + '"', html)
             self.assertNotIn("Редактировать</a>", html)
             archived = self.browser_html("record/" + key + "?" + urlencode(old), profile)
-            self.assertIn('class="source-line highlight"><span class="line-number">' + str(bookmark["resolvedLine"]) +
+            self.assertIn('class="source-line highlight" aria-current="true"><span class="line-number">' + str(bookmark["resolvedLine"]) +
                           '</span><code class="line-text">' + sentence, archived)
             self.assertNotIn("Карточка изменилась после открытия обзора", archived)
             kept = "- 2020-01-06 — Зимняя проба 6."

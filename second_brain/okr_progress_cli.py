@@ -79,16 +79,22 @@ def _progress_page(service, args):
         weights = selected.get("taskWeights", {})
     summary = selected.get("progress") if args.result or args.objective else board.get("progress")
     output = {k: selected[k] for k in ("id", "title", "path") if k in selected}
+    if selected.get("exclusion"):
+        output["exclusion"] = selected["exclusion"]
     output.update(historical=board["historical"], progress=None)
     if summary:
         output["progress"] = {k: v for k, v in summary.items()
-                              if k not in ("missingWeights", "missingValues", "contributions")}
+                              if k not in ("missingWeights", "missingValues", "contributions", "effectiveWeights")}
         output["progress"].update(missingWeightCount=len(summary["missingWeights"]),
                                   missingValueCount=len(summary["missingValues"]))
     rows = brief.page(members, args.limit, args.offset)
     items = []
     for member in rows["items"]:
         item = {k: member.get(k) for k in ("id", "title", "path")}
+        item["effectiveWeight"] = (summary or {}).get("effectiveWeights", {}).get(member["id"])
+        exclusion = member.get("exclusion") or selected.get("exclusion")
+        if exclusion:
+            item["exclusion"] = exclusion
         if args.objective or args.result:
             item["weight"] = weights.get(member["id"])
             item["contribution"] = summary["contributions"].get(member["id"]) if summary else None

@@ -1,8 +1,9 @@
+import {planScopeButton, planScopeLabel} from "./gantt-scope.js";
 import {archiveStamp} from "./gantt-cycle.js";
 import {dateText} from "./gantt-axis.js";
 import {cardLinks} from "./gantt-detail.js";
-import {assignmentEditor, linkEditor, taskScope} from "./gantt-okr-forms.js";
-import {boardURL, checkSummary, contributionPoints, fractionPercent, planName, primaryOf, quantity, reading, readiness, symbols, threshold} from "./gantt-okr-values.js";
+import {assignmentEditor, initiativeButton, linkEditor, rowActions, taskScope, wordingButton} from "./gantt-okr-forms.js";
+import {boardURL, checkSummary, contributionPoints, effectiveWeightLabels, fractionPercent, planName, primaryOf, quantity, reading, readiness, symbols, threshold, weightDescription} from "./gantt-okr-values.js";
 import {evidence} from "./gantt-okr-source.js";
 import {criterionEditor, observationEditor, readinessEditor, relationsEditor, thresholdEditor, weightEditor} from "./gantt-okr-tracking.js";
 
@@ -85,18 +86,33 @@ function criteriaPanel(ui, card, historical, done) {
   return box;
 }
 
-function initiativesPanel(ui, card, rows, plan, historical, options, planURL, done) {
+export function initiativesPanel(ui, card, rows, plan, historical, options, planURL, done, inline = false) {
   const {node, link} = ui;
   const box = section(ui,"Инициативы");
+  if (inline) box.classList.add("okr-inline-panel");
+  if (!historical) {
+    const tools = node("div", "okr-initiative-tools");
+    tools.append(initiativeButton(ui, card, options.projects || [], () => done("Инициатива добавлена.", "initiatives")));
+    box.append(tools);
+  }
   if (card.progress) {
     const coverage = node("p","okr-coverage");
     const parts = [];
-    if (card.progress.weightSum != null) parts.push("Распределено веса: " + fractionPercent(card.progress.weightSum));
+    const included = card.exclusion ? 0 : rows.filter(row => !row.exclusion).length;
+    if (card.exclusion) parts.push(card.progress.retained
+      ? "Все инициативы вне расчёта. Показана сохранённая готовность КР."
+      : "КР вне расчёта периода. Веса инициатив относятся к собственной готовности КР.");
+    else if (included < rows.length) parts.push("В расчёте " + included + " из " + rows.length);
+    if (card.progress.weightSum != null && included > 0) {
+      const label = included < rows.length ? "Исходный вес включённых инициатив" : "Распределено веса";
+      parts.push(label + " · " + fractionPercent(card.progress.weightSum));
+    }
     if (card.progress.missingWeights.length) parts.push("Без веса: " + card.progress.missingWeights.length);
     if (card.progress.missingValues.length) parts.push("Без готовности: " + card.progress.missingValues.length);
     coverage.textContent = parts.join(" · "); box.append(coverage);
   }
   if (rows.length) {
+    const weights = effectiveWeightLabels(card.progress);
     const t = table(ui,["Инициатива","Вес в КР","Готовность","Вклад в КР"], "okr-initiative-table");
     const body = t.createTBody();
     for (const row of rows) {
@@ -105,15 +121,29 @@ function initiativesPanel(ui, card, rows, plan, historical, options, planURL, do
       if (row.missing) th.textContent = "Карточка недоступна · " + row.id;
       else if (plan) th.append(link(row.title,planURL(plan.id,row.id),"text-link"));
       else th.append(cardLinks(ui,card.root)(row.title,row.path));
+      const exclusion = row.exclusion || card.exclusion;
+      if (exclusion) {
+        th.classList.add("okr-excluded");
+        th.append(node("small", "okr-scope-note", planScopeLabel(exclusion)));
+      }
       const scope = taskScope(row); if (scope) th.append(node("small","okr-sub",scope));
+      if (!historical && !row.missing && row.revision) {
+        const rename = wordingButton(ui, row, "task", () => done("Формулировка инициативы сохранена.", "initiatives"), card.id);
+        const scopeAction = planScopeButton(ui, {plan, kind:"task", id:row.id, title:row.title, exclusion,
+          refresh:message => done(message, "initiatives")});
+        th.append(rowActions(ui, "Действия с инициативой «" + row.title + "»", rename, scopeAction));
+      }
       if (row.plans?.length) {
         const plans = node("details","okr-other-plans"); plans.append(node("summary","text-link","В планах"));
         for (const p of row.plans) plans.append(link(planName(p),planURL(p.id,row.id),"text-link"));
         th.append(plans);
       }
       r.append(th);
-      const weight = card.taskWeights?.[row.id];
-      cell(ui,r,"Вес в КР",fractionPercent(weight));
+      const weight = weightDescription(weights, card.progress, row.id, card.taskWeights?.[row.id]);
+      const weightCell = cell(ui,r,"Вес в КР",weight.text);
+      for (const note of [weight.baseNote, weight.precisionNote]) {
+        if (note) weightCell.append(node("small","okr-sub",note));
+      }
       const state = row.readiness;
       const actual = cell(ui,r,"Готовность",readiness(state));
       if (state) {
@@ -130,8 +160,9 @@ function initiativesPanel(ui, card, rows, plan, historical, options, planURL, do
   } else box.append(node("p","gantt-context","Связанных инициатив пока нет."));
   if (!historical) {
     const tasks = options.tasks || [];
-    addControls(ui, box, linkEditor(ui,card,tasks,() => done("Инициатива привязана.","initiatives")),
-      (card.objectiveId || rows.length) && weightEditor(ui,card,rows,done),readinessEditor(ui,rows,done),relationsEditor(ui,card,rows,options,done));
+    const linkTask = linkEditor(ui,card,tasks,() => done("Инициатива привязана.","initiatives"));
+    addControls(ui, box, linkTask, (card.objectiveId || rows.length) && weightEditor(ui,card,rows,done),
+      !inline && readinessEditor(ui,rows,done), !inline && relationsEditor(ui,card,rows,options,done));
   }
   return box;
 }
@@ -173,6 +204,11 @@ export async function cardPage(ui, view, id, planId, planURL) {
     nav.append(link(plan ? "← " + plan.title : "← Проекты и Гант",boardURL(currentPlan),"back-link"));
     if (plan) nav.append(link("Ветвь КР в Ганте",planURL(plan.id) + "?" + new URLSearchParams({okr:id}),"text-link"));
     const actions = [];
+    if (!historical) {
+      actions.push(wordingButton(ui, card, "key_result", () => load("Формулировка КР сохранена.")));
+      const scopeAction = planScopeButton(ui, {plan, kind:"key_result", id, title:card.title, exclusion:card.exclusion, refresh:load});
+      if (scopeAction) actions.push(scopeAction);
+    }
     if (!historical) actions.push(cardLinks(ui,card.root)("Карточка в Obsidian ↗",card.path));
     const header = pageHead("Цель · " + card.objective,card.title,...actions);header.classList.add("okr-period-head");
     const status = node("p","gantt-status",message);status.setAttribute("role","status");
@@ -190,11 +226,19 @@ export async function cardPage(ui, view, id, planId, planURL) {
       card.criteriaMet === null ? "Проверены не все условия" : card.criteriaMet ? "Все условия выполнены" : "Есть невыполненное условие");
     if (card.progress) metric("Готовность инициатив",readiness(card.progress),card.progress?.value != null ?
       (card.progress.hasEstimates ? "С учётом оценок" : "По фактической готовности") : "Для расчёта нужны веса и готовность");
-    if (card.weight != null) metric("Вес КР в цели",fractionPercent(card.weight),goalProgress ?
-      "Вклад в готовность цели · " + contributionPoints(goalProgress,card.id) : "");
+    if (card.objectiveId) {
+      const weight = weightDescription(effectiveWeightLabels(goalProgress), goalProgress, card.id, card.weight);
+      const note = [weight.baseNote, weight.precisionNote];
+      if (goalProgress) note.push("Вклад в готовность цели · " + contributionPoints(goalProgress,card.id));
+      metric("Вес КР в цели", weight.text, note.filter(Boolean).join(" · "));
+    }
     const criteria = criteriaPanel(ui,card,historical,load);
     const initiatives = initiativesPanel(ui,card,rows,plan,historical,options,planURL,load);
     view.replaceChildren(nav,header,status);
+    if (card.exclusion) {
+      header.classList.add("okr-excluded-head");
+      view.append(node("p","okr-scope-note",planScopeLabel(card.exclusion)));
+    }
     if (historical) view.append(node("p","cycle-stamp",archiveStamp(plan)?.text || "Снимок на момент закрытия · " + dateText(plan.closedAt.slice(0,10))));
     if (overview.children.length) view.append(overview);
     view.append(criteria,initiatives);

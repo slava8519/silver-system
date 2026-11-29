@@ -6,6 +6,7 @@ import json
 from . import storage
 from .dependencies import dependency_history, predecessor_ids
 from .gantt import _row_fields
+from .okr_progress import _readings
 from .planning import Planning
 from .project_feedback import ProjectFeedback
 from .schedule import schedule_history
@@ -34,9 +35,14 @@ def _snapshot(record, path, *, fields=None):
     last_edit = next((e for e in reversed(dependency_history(record, path)) if e["actor"] == "manual"), None)
     if last_edit:
         snapshot.append([last_edit["updated"], last_edit["action"], last_edit["predecessor"]])
+    # An acknowledged percentage is stable across unrelated edits and line shifts.
+    manual_readings = [{k: v for k, v in reading.items() if k != "line"} for reading in _readings(record)
+                       if reading.get("origin") == "gantt" and reading["actor"] == "manual"]
+    if manual_readings:
+        snapshot.append(["readiness", manual_readings])
     token = hashlib.sha256(json.dumps(snapshot, ensure_ascii=False,
                                       separators=(",", ":")).encode()).hexdigest()
-    return token, len(manual), bool(history or last_edit), len(predecessors)
+    return token, len(manual) + len(manual_readings), bool(history or last_edit), len(predecessors)
 
 
 def pending_task(record, relative, *, fields=None):

@@ -1,4 +1,5 @@
 import { openObsidianSource, workspaceLink } from "./obsidian-workspace.js";
+import { workspaceBack } from "./workspace-navigation.js";
 import { cleanupNotice, mountCleanup } from "./demo-cleanup.js";
 import { intakeViews } from "./intake.js";
 import { planningView } from "./gantt.js";
@@ -44,6 +45,7 @@ import { showVaultCheck } from "./vault-check.js";
   const embedded = compact || fullWorkspace;
   document.body.classList.toggle("gantt-embed", compact);
   document.body.classList.toggle("workspace-embed", fullWorkspace);
+  const updateBack = workspaceBack(document.getElementById("workspace-back"), compact);
   const typeNames = { direction: "Направление", project: "Проект", note: "Заметка" };
   const sections = { overview: "Обзор хранилища", records: "Карточки" };
   const fields = { status: "Статус", projectStart: "Согласованное начало", due: "Срок", nextStep: "Следующий шаг" };
@@ -232,6 +234,7 @@ import { showVaultCheck } from "./vault-check.js";
     const keyword = node("input");
     keyword.type = "search";
     keyword.placeholder = "Название или другое имя";
+    keyword.value = params.get("q") || "";
     const type = node("select"), area = node("select");
     type.append(option("", "Все типы"), ...Object.entries(typeNames).map(([k,v]) => option(k,v)));
     type.value = params.get("type") || "";
@@ -247,8 +250,16 @@ import { showVaultCheck } from "./vault-check.js";
       list.replaceChildren(...matches.map(recordRow));
       if (!matches.length) list.append(node("p", "muted", data.records.length ? "По этому фильтру карточек не найдено." : "В хранилище пока нет карточек."));
     }
-    [type, area].forEach(control => control.addEventListener("change", filter));
-    keyword.addEventListener("input", filter);
+    function applyFilters() {
+      const query = new URLSearchParams();
+      for (const [key, field] of [["type", type], ["direction", area], ["q", keyword]]) {
+        if (field.value) query.set(key, field.value);
+      }
+      history.replaceState(history.state, "", "#records" + (query.size ? "?" + query : ""));
+      filter();
+    }
+    [type, area].forEach(control => control.addEventListener("change", applyFilters));
+    keyword.addEventListener("input", applyFilters);
     filter();
     sectionNode.append(filters, list);
     main.append(sectionNode);
@@ -376,11 +387,15 @@ import { showVaultCheck } from "./vault-check.js";
     sourceSummary.title = record.path;
     sourceBox.append(sourceSummary, node("p", "record-path", record.path));
     const lines = node("div", "source-lines");
+    lines.tabIndex = 0;
+    lines.setAttribute("role", "region");
+    lines.setAttribute("aria-label", "Строки файла " + record.path);
     function showSource() {
       if (!sourceBox.open || lines.childElementCount) return;
       record.raw.split(/\r?\n/).forEach((line,index) => {
         const n = index + 1;
         const row = node("div","source-line" + (n === selectedLine ? " highlight" : ""));
+        if (n === selectedLine) row.setAttribute("aria-current", "true");
         row.append(node("span","line-number",n),node("code","line-text",line || " "));
         lines.append(row);
       });
@@ -396,8 +411,10 @@ import { showVaultCheck } from "./vault-check.js";
       panel.append(body);
     }
     if (!record.body && !record.aliases?.length && record.type !== "project") panel.append(node("p","muted","Текст карточки пока пуст."));
-    if (selectedLine && requestedLine) lines.querySelector(".highlight")?.scrollIntoView({block: "center"});
-    else if (params.get("section")) {
+    if (selectedLine) {
+      const highlight = lines.querySelector(".highlight");
+      if (highlight) lines.scrollTop = highlight.offsetTop - (lines.clientHeight - highlight.offsetHeight) / 2;
+    } else if (params.get("section")) {
       const heading = recordSection(main, params.get("section"));
       if (heading) heading.scrollIntoView({block:"start"});
       else meta.append(node("p", "muted", "Раздел «" + params.get("section") + "» не найден."));
@@ -494,15 +511,16 @@ import { showVaultCheck } from "./vault-check.js";
     if (/^#plans(?:$|\?)/.test(location.hash)) {
       const filters = new URLSearchParams(location.hash.split("?")[1]);
       if (!filters.has("view")) filters.set("view", "plans");
-      history.replaceState(null, "", "#activity?" + filters);
+      history.replaceState(history.state, "", "#activity?" + filters);
     }
-    if (compact && !/^#(?:plan\/|project-gantt\/|activity(?:-help)?(?:$|\?)|okr(?:$|[/?])|new\/project(?:$|\?))/.test(location.hash)) history.replaceState(null, "", "#activity?view=plans");
-    if (location.hash.split("?")[0] === "#ask") history.replaceState(null, "", "#overview");
+    if (compact && !/^#(?:plan\/|project-gantt\/|activity(?:-help)?(?:$|\?)|okr(?:$|[/?])|new\/project(?:$|\?))/.test(location.hash)) history.replaceState(history.state, "", "#activity?view=plans");
+    if (location.hash.split("?")[0] === "#ask") history.replaceState(history.state, "", "#overview");
     const raw = location.hash.slice(1) || "overview";
     const split = raw.indexOf("?");
     const route = split < 0 ? raw : raw.slice(0,split);
     const params = new URLSearchParams(split < 0 ? "" : raw.slice(split + 1));
     const [page, recordId] = route.split("/");
+    updateBack();
     const isPlan = ["activity", "activity-help", "okr", "project-gantt", "plan"].includes(page);
     document.body.classList.toggle("gantt-screen", Boolean(recordId) && (page === "plan" || page === "project-gantt"));
     const nav = page === "check" ? "overview" : page === "map-help" ? "map" : isPlan ? "activity" : page === "person" ? "people" : ["new","edit","record"].includes(page) ? "records" : page;
@@ -522,7 +540,7 @@ import { showVaultCheck } from "./vault-check.js";
         main.replaceChildren(view);
         await showVaultCheck(view, params, {node, link, button, section, api, pageHead, counted,
           openSource: fullWorkspace ? openObsidianSource : null, rerun: () => go("#check"),
-          pin: url => { if (version === pageVersion && location.hash === "#" + raw) history.replaceState(null, "", url); }});
+          pin: url => { if (version === pageVersion && location.hash === "#" + raw) history.replaceState(history.state, "", url); }});
       } else if (page === "reports") {
         const view = node("div", "reports-view");
         main.replaceChildren(view);
@@ -540,7 +558,7 @@ import { showVaultCheck } from "./vault-check.js";
         await recordPage(decodeURIComponent(recordId || ""), params, version);
       } else if (page === "edit" && recordId) {
         const id = decodeURIComponent(recordId);
-        history.replaceState(null, "", recordURL(id));
+        history.replaceState(history.state, "", recordURL(id));
         await recordPage(id, params, version, true);
       } else if (page === "new") {
         await editPage(null, recordId, params, version);
@@ -579,7 +597,10 @@ import { showVaultCheck } from "./vault-check.js";
     }
   }
   document.querySelector(".skip-link").addEventListener("click",event => { event.preventDefault(); main.focus(); });
+  const scrollPositions = new WeakMap();
   window.navigation?.addEventListener("navigate", event => {
+    const current = window.navigation.currentEntry;
+    if (current && event.hashChange) scrollPositions.set(current, window.scrollY);
     if (!editorDialogOpen() || !event.hashChange || !event.cancelable) return;
     event.preventDefault();
     const destination = event.destination;
@@ -589,7 +610,15 @@ import { showVaultCheck } from "./vault-check.js";
     });
   });
   window.addEventListener("hashchange", event => {
-    const navigate = () => { main.focus({preventScroll:true}); window.scrollTo(0,0); render(); };
+    const navigate = async () => {
+      const entry = window.navigation?.currentEntry;
+      main.focus({preventScroll:true});
+      window.scrollTo(0,0);
+      await render();
+      if (entry && entry === window.navigation.currentEntry && scrollPositions.has(entry)) {
+        window.scrollTo(0, scrollPositions.get(entry));
+      }
+    };
     if (!editorDialogOpen()) { navigate(); return; }
     // Older browsers deliver Back only after committing it. Restore the draft
     // above the destination so continuing the edit preserves a working Back link.

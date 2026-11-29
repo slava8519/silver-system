@@ -31,8 +31,8 @@ RUNTIME_FILES = {
         check_sources.py cycles.py demo.py demo_cleanup.py dependencies.py direction_overview.py
         evidence.py examples.py gantt.py gantt_brief_format.py gantt_feedback.py gantt_group_cards.py
         gantt_groups.py inbox.py inbox_activity.py inbox_archive.py intake_cli.py legacy_examples.py markdown_sections.py okr.py
-        okr_cli.py okr_criteria.py okr_links.py okr_progress.py okr_progress_cli.py okr_web.py
-        people.py plan_dates.py plan_readiness.py plan_transaction.py plan_tree.py planning.py planning_cli.py
+        okr_cli.py okr_criteria.py okr_editing.py okr_links.py okr_progress.py okr_progress_cli.py okr_web.py
+        people.py plan_dates.py plan_readiness.py plan_scope.py plan_transaction.py plan_tree.py planning.py planning_cli.py
         project_activity.py project_activity_cli.py project_feedback.py project_gantt.py
         project_membership.py project_updates.py project_updates_cli.py query.py questions.py
         refresh.py refresh_people.py refresh_planning.py refresh_projects.py relation_map.py
@@ -47,11 +47,11 @@ RUNTIME_FILES = {
         gantt-dependencies.js gantt-detail-text.js gantt-detail.js gantt-inspector.css gantt-layers.css
         gantt-layers.js gantt-okr-detail.js gantt-okr-forms.js gantt-okr-source.js gantt-okr-tracking.js
         gantt-okr-values.js gantt-okr.js gantt-rows.js gantt-tree.js gantt-work-events.js gantt.css
-        gantt.js inbox-activity.js index.html intake.js note-links.js obsidian-workspace.js overview-commands.js
+        gantt.js gantt-scope.js inbox-activity.js index.html intake.js note-links.js obsidian-workspace.js overview-commands.js
         overview-folders.js overview.css project-activity.js project-participation.js project-updates.js record-document.js
         relation-map-help.js relation-map.css relation-map.js report-document.js report-forms.js
         report-template-changes.js reports.css reports.js teams.js vault-check.js workspace.css
-        workspace.html workspace.js
+        workspace.html workspace.js workspace-navigation.js
     """,
     "second_brain/web/images": "desk.jpg perfume.jpg personal.jpg work.jpg",
     PLUGIN: "README.md " + " ".join(PLUGIN_FILES),

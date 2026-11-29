@@ -337,7 +337,7 @@ class Handler(BaseHTTPRequestHandler):
     def _planning_request(self, path, data, *, post):
         if not path.startswith("/api/plan"):
             return False
-        row_actions = {"/api/plan/task/edit", "/api/plan/dependency",
+        row_actions = {"/api/plan/task/edit", "/api/plan/dependency", "/api/plan/okr/readiness",
                        "/api/plan/due/preview", "/api/plan/due/apply",
                        "/api/plan/schedule/preview", "/api/plan/schedule/apply",
                        "/api/plan/scenario/preview", "/api/plan/scenario/apply"}
@@ -367,7 +367,8 @@ class Handler(BaseHTTPRequestHandler):
                         raise storage.ConflictError("План уже закрыт. Для изменения работы откройте текущую карточку.")
                     if not any(row["id"] == data.get("id") for row in plan["items"]):
                         raise storage.ConflictError("Состав плана изменился. Откройте план заново.")
-                result = self._plan_data(path, {k: v for k, v in data.items() if k not in context_keys}, post=True)
+                result = self._plan_data(path, {k: v for k, v in data.items() if k not in context_keys},
+                                         post=True, gantt_view=True)
         else:
             result = self._plan_data(path, data, post=post)
         if result is None:
@@ -375,7 +376,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, result)
         return True
 
-    def _plan_data(self, path, data, *, post):
+    def _plan_data(self, path, data, *, post, gantt_view=False):
         from .gantt import Gantt
         from .plan_dates import Deadlines
         from .planning import Planning
@@ -450,9 +451,14 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Проверьте размер страницы и смещение.")
             result = Progress(root).readiness(identifier, limit=limit, offset=offset)
         elif post and path in {"/api/plan/okr/" + action for action in
-                              ("criterion", "criterion-target", "measure", "observe", "weight", "readiness")}:
+                              ("criterion", "criterion-target", "measure", "observe", "weight", "readiness", "rename", "initiative")}:
             from .okr_web import write
-            return write(root, path.rsplit("/", 1)[1], data)
+            return write(root, path.rsplit("/", 1)[1], data, gantt_view=gantt_view)
+        elif post and path == "/api/plan/scope":
+            from .plan_scope import set_scope
+            if data.keys() != {"id", "kind", "rowId", "reason", "revision"}:
+                raise ValueError("Укажите план, вид и ID строки, причину или null и прочитанную версию плана.")
+            result = set_scope(root, identifier, data["kind"], data["rowId"], data["reason"], data["revision"])
         elif post and path == "/api/plan/parent":
             from .plan_tree import set_parent
             if data.keys() != {"id", "taskId", "parentId", "revision"}:

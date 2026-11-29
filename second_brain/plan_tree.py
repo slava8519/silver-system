@@ -106,7 +106,7 @@ def outline(board):
         entries.append({"key": key, "kind": kind, "id": identifier, "title": title,
                         "parentKey": parent_key, "level": level, "resultId": result_id})
 
-    def tasks(branch, root_key, level):
+    def tasks(branch, root_key, level, exclusion=None):
         ids = branches.get(branch, [])
         included = set(ids)
         contextual = set()
@@ -127,23 +127,36 @@ def outline(board):
             identifier, previous, depth = stack.pop()
             key = (branch or "outside") + "/task/" + identifier
             append(key, "task", identifier, rows[identifier].get("title") or identifier, previous, depth, branch)
+            own = rows[identifier].get("exclusion")
+            decision = own if own and own["kind"] in ("task", "group") else exclusion or own
+            if decision:
+                entries[-1]["exclusion"] = decision
             entries[-1].update(contextOnly=identifier in contextual, linkedToResult=branch in links.get(identifier, ()))
             stack.extend((child, key, depth + 1) for child in reversed(children.get(identifier, [])))
 
     for goal in goals:
         goal_key = "objective/" + goal["id"]
         append(goal_key, "objective", goal["id"], goal["title"])
+        if goal.get("exclusion"):
+            entries[-1]["exclusion"] = goal["exclusion"]
         entries[-1]["readiness"] = (goal.get("progress") or {}).get("value")
         entries[-1]["hasEstimates"] = (goal.get("progress") or {}).get("hasEstimates")
         for kr in goal["results"]:
             key = "result/" + kr["id"]
             append(key, "result", kr["id"], kr["title"], goal_key, 1, kr["id"])
+            exclusion = kr.get("exclusion") or goal.get("exclusion")
+            if exclusion:
+                entries[-1]["exclusion"] = exclusion
             entries[-1]["readiness"] = (kr.get("progress") or {}).get("value")
             entries[-1]["hasEstimates"] = (kr.get("progress") or {}).get("hasEstimates")
-            tasks(kr["id"], key, 2)
+            tasks(kr["id"], key, 2, exclusion)
     if branches.get(None):
         if goals:
             append("outside", "outside", None, "Другие работы плана")
+            decision = next((e for e in board.get("plan", {}).get("exclusions", ())
+                             if (e["kind"], e["id"]) == ("group", "outside")), None)
+            if decision:
+                entries[-1]["exclusion"] = decision
         tasks(None, "outside" if goals else None, 1 if goals else 0)
     return entries
 
@@ -161,13 +174,24 @@ def add_commands(commands):
     group.add_argument("--parent")
     group.add_argument("--clear", action="store_true")
     parent.add_argument("--revision", required=True)
-    for parser in (tree, parent):
+    scope = commands.add_parser("plan-scope", help="исключить строку из расчёта одного плана или вернуть её")
+    scope.add_argument("id")
+    scope.add_argument("kind", choices=("task", "key_result", "objective", "group"))
+    scope.add_argument("row")
+    action = scope.add_mutually_exclusive_group(required=True)
+    action.add_argument("--exclude", metavar="ПРИЧИНА")
+    action.add_argument("--restore", action="store_true")
+    scope.add_argument("--revision", required=True)
+    for parser in (tree, parent, scope):
         parser.set_defaults(plan_tree=True)
 
 
 def run(root, args):
     from .okr import KeyResults
     from .planning import Planning
+    if args.command == "plan-scope":
+        from .plan_scope import set_scope
+        return set_scope(root, args.id, args.kind, args.row, args.exclude, args.revision)
     if args.command == "plan-parent":
         return set_parent(Planning(root), args.id, args.task, args.parent, args.revision)
     board = KeyResults(root).board(args.id)

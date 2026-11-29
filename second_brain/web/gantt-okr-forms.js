@@ -1,3 +1,5 @@
+import {openEditorDialog} from "./editor-dialog.js";
+
 // Each editor is built on demand so a board with many results keeps its reading view light.
 export function editor(ui, caption, submitText, build) {
   const {node, button, notice} = ui;
@@ -192,4 +194,84 @@ export function assignmentEditor(ui, card, options) {
       ui.go("#okr?" + new URLSearchParams({plan: objective.planId}));
     };
   });
+}
+
+function actionDialog(ui, caption, context, trigger, submitLabel, build, done) {
+  const form = ui.node("form", "gantt-form");
+  const {focus, save} = build(form);
+  const submit = ui.node("button", "button button-primary", submitLabel);
+  submit.type = "submit";
+  const actions = ui.node("div", "work-tools");
+  const errors = ui.node("div"); errors.setAttribute("role", "alert");
+  const dialog = openEditorDialog({title:caption, context, trigger, content:form,
+    initialFocus:focus, isBusy:() => submit.disabled});
+  actions.append(submit, ui.button("Отмена", "button button-secondary", () => dialog.requestClose()));
+  form.append(errors, actions);
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    submit.disabled = true;
+    errors.replaceChildren();
+    try {
+      const saved = await save();
+      dialog.close();
+      try {
+        await done(saved);
+      } catch (error) {
+        if (trigger.isConnected) trigger.after(ui.notice("Сохранено. Не удалось обновить страницу. " + error.message));
+      }
+    } catch (error) {
+      errors.replaceChildren(ui.notice(error.message));
+      if (error.status === 409) errors.append(ui.button("Перечитать карточку", "text-link", () => {
+        dialog.requestClose(() => ui.go(location.hash));
+      }));
+    } finally { submit.disabled = false; }
+  });
+}
+
+const wordingLabels = {
+  objective: ["Изменить цель", "Формулировка цели"],
+  key_result: ["Изменить КР", "Формулировка ключевого результата"],
+  task: ["Изменить инициативу", "Формулировка инициативы"]
+};
+
+export function wordingButton(ui, row, kind, done, resultId) {
+  const [caption, label] = wordingLabels[kind];
+  const button = ui.button(caption, "okr-row-action", () => {
+    actionDialog(ui, caption, row.title, button, "Сохранить", form => {
+      const title = ui.node("textarea");
+      title.name = "title"; title.rows = 3; title.required = true; title.value = row.title;
+      form.append(ui.labelled(label, title));
+      return {focus:title, save:() => ui.api("plan/okr/rename", {
+        id:row.id, kind, title:title.value.trim().replace(/\s*[\r\n]+\s*/g, " "), revision:row.revision, ...(resultId ? {resultId} : {})
+      })};
+    }, done);
+  });
+  return button;
+}
+
+export function initiativeButton(ui, card, projects, done) {
+  const caption = "Добавить инициативу";
+  const button = ui.button(caption, "button button-secondary okr-add-initiative", () => {
+    actionDialog(ui, caption, card.title, button, "Создать инициативу", form => {
+      const title = field(ui, form, "Название инициативы", "title");
+      const project = ui.node("select"); project.name = "projectId";
+      project.append(ui.option("", "Без проекта · в направлении КР"));
+      for (const entry of projects) project.append(ui.option(entry.id, entry.title));
+      if (projects.length) form.append(ui.labelled("Проект", project));
+      const requestId = crypto.randomUUID();
+      return {focus:title, save:() => ui.api("plan/okr/initiative", {id:card.id, revision:card.revision,
+        title:title.value.trim(), requestId, ...(project.value ? {projectId:project.value} : {})})};
+    }, done);
+  });
+  return button;
+}
+
+export function rowActions(ui, label, ...actions) {
+  const box = ui.node("details", "okr-row-actions");
+  const summary = ui.node("summary", "", "Действия");
+  summary.setAttribute("aria-label", label);
+  const menu = ui.node("div", "okr-row-menu");
+  menu.append(...actions.filter(Boolean)); box.append(summary, menu);
+  return box;
 }

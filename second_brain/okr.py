@@ -286,11 +286,16 @@ class KeyResults:
                 "emptyResultIds": empty_results}
         structure = {"objectives": list(goals.values()), "gaps": gaps}
         from .okr_progress import enrich_board
+        from .plan_scope import decisions
+        exclusions = decisions(plan)
+        if exclusions:
+            view["exclusions"] = exclusions
         enrich_board(self.root, view, structure)
         return view, structure
 
     def board(self, plan_id):
         from .cycles import closed_metadata
+        from .okr_progress import add_board_shares
         with storage._vault_lock(self.root, write=False):
             path, _, record, _ = self.planning._find("plan", plan_id)
             closed = closed_metadata(record)
@@ -302,6 +307,7 @@ class KeyResults:
                 enrich_frozen_contributions(plan["items"], structure)
             else:
                 plan, structure = self._active_board(path, record)
+            add_board_shares(structure)
             items = plan.pop("items")
             empty = {"objectives": [], "gaps": {"unlinkedTaskIds": [], "emptyObjectiveIds": [],
                                                 "missingTaskIds": [t["id"] for t in items if t.get("missing")],

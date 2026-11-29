@@ -51,6 +51,26 @@ class KeyResultWebTests(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_edit_goal_result_and_new_project_initiative_from_period(self):
+        area = storage.read_record(storage.create(self.root, "direction", "Личное"))["id"]
+        project = storage.read_record(storage.create(self.root, "project", "Переезд", direction=area))["id"]
+        plan = Planning(self.root).create_plan("Декабрь")
+        goal = self.service.create_objective("Переехать", plan_id=plan["id"], direction=area)
+        result = self.service.create("Подготовить коробки", objective_id=goal["id"])
+        def write(action, row, **fields):
+            return self.request("/api/plan/okr/" + action, data={"id":row["id"], "revision":row["revision"], **fields})
+        created = write("initiative", result, title="Купить коробки", projectId=project, requestId="boxes")
+        self.assertEqual(created, write("initiative", result, title="Купить коробки", projectId=project, requestId="boxes"))
+        write("rename", goal, kind="objective", title="Сменить квартиру")
+        write("rename", self.service.show(result["id"]), kind="key_result", title="Упаковать посуду")
+        write("rename", created, kind="task", title="Купить коробки для посуды", resultId=result["id"])
+        board = self.request("/api/plan/okr-board?id=" + plan["id"])
+        self.assertEqual((board["objectives"][0]["title"], board["objectives"][0]["results"][0]["title"]),
+                         ("Сменить квартиру", "Упаковать посуду"))
+        self.assertEqual((board["items"][0]["project"], board["items"][0]["title"]), (project, "Купить коробки для посуды"))
+        self.request("/api/plan/okr/rename", 409, data={"id":goal["id"], "revision":goal["revision"],
+                                                       "kind":"objective", "title":"Устаревшее изменение"})
+
     def test_empty_vault_and_result_without_a_measurement(self):
         self.assertEqual(self.request("/api/plan/okrs")["items"], [])
         self.assertFalse((self.root / "Plans" / "OKR").exists())

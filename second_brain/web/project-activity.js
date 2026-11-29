@@ -103,7 +103,7 @@ export async function activityCatalog(ui, view, defaultScope = "all") {
     const helpState = new URLSearchParams(state);
     if (scope !== "all") helpState.set("view",scope);
     help.href = "#activity-help" + (helpState.size ? "?" + helpState : "");
-    if (next !== location.hash) history.replaceState(null,"",next);
+    if (next !== location.hash) history.replaceState(history.state,"",next);
   }
   function update() { page = 1; draw(); }
   search.addEventListener("input",update); direction.addEventListener("change",update);

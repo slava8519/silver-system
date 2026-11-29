@@ -7,6 +7,7 @@ import {workEvents} from "./gantt-work-events.js";
 import {progressText, dateLabels, dateText, dayOf, isoDay, todayDay} from "./gantt-axis.js";
 import {dependencySection, scenarioForm} from "./gantt-dependencies.js";
 import {inspectorText, readinessText} from "./gantt-detail-text.js";
+import {planScopeLabel} from "./gantt-scope.js";
 
 function authorText(entry) {
   if (!entry) return "";
@@ -115,7 +116,7 @@ export function rowInspector(ui, settings) {
     return sources;
   }
 
-  let editDate;
+  let editDate, editReadiness;
   if (group) {
     facts.append(node("p", "gantt-context", readOnly ? group.label + " · снимок плана" : group.label));
     const measures = node("dl", "gantt-facts");
@@ -145,11 +146,23 @@ export function rowInspector(ui, settings) {
       facts.append(members);
     }
   } else appendTaskFacts();
+  if (settings.exclusion || settings.scopeButton) {
+    const participation = node("div", "gantt-row-scope");
+    if (settings.exclusion) participation.append(node("p", "gantt-scope-label", planScopeLabel(settings.exclusion)));
+    if (settings.scopeButton) participation.append(settings.scopeButton);
+    facts.append(participation);
+  }
 
   function appendTaskFacts() {
     const dates = node("dl", "gantt-facts");
     const state = task.readiness;
     const readiness = node("dd", "", readinessText(state));
+    if (!readOnly) {
+      editReadiness = button(state?.value != null ? "Изменить" : "Указать", "gantt-action gantt-readiness-edit",
+        () => readinessForm(editReadiness));
+      editReadiness.setAttribute("aria-label", "Изменить готовность");
+      readiness.append(editReadiness);
+    }
     if (state?.reason || state?.source) {
       const basis = node("details", "gantt-schedule-history");
       basis.append(node("summary", "", "Основание готовности"));
@@ -187,6 +200,24 @@ export function rowInspector(ui, settings) {
     dateActions.append(editDate);
     if (!task.completed) dateActions.append(scenario);
     facts.append(dates, dateActions, cardActions);
+    if (settings.plan.scope === "project") {
+      const plans = node("details", "gantt-members");
+      const links = node("div", "gantt-plan-links");
+      plans.append(node("summary", "", "Участие работы в планах"), links);
+      let loaded = false;
+      plans.addEventListener("toggle", async () => {
+        if (!plans.open || loaded) return;
+        loaded = true;
+        links.textContent = "Загружаем планы…";
+        try {
+          const data = await api("plan/task-location?id=" + encodeURIComponent(task.id));
+          links.replaceChildren(node("p", "gantt-context", data.plans.length ?
+            "Откройте период, чтобы изменить участие работы в расчёте ОКР." : "Работа пока не входит в активные планы."));
+          for (const period of data.plans) links.append(link(period.title, settings.urlFor(period.id, task.id), "text-link"));
+        } catch (error) { loaded = false; links.replaceChildren(notice(error.message)); }
+      });
+      facts.append(plans);
+    }
     const recorded = ["baseline", "due", "forecast", "completed"].filter(field => task[field] && task[field + "Line"]);
     if (recorded.length || task.scheduleHistory?.length) {
       const basis = node("details", "gantt-schedule-history");
@@ -305,6 +336,41 @@ export function rowInspector(ui, settings) {
     form.setAttribute("aria-label", title);
     return form;
   }
+  function readinessForm(trigger = editReadiness) {
+    selectPane("work");
+    const form = openForm("Изменить готовность");
+    form.classList.add("gantt-decision-form");
+    const value = node("input");
+    value.type = "number"; value.name = "value"; value.min = "0"; value.max = "100";
+    value.step = "any"; value.inputMode = "decimal"; value.required = true;
+    value.value = task.readiness?.value ?? "";
+    const date = node("input");
+    date.type = "date"; date.name = "date"; date.required = true; date.value = isoDay(todayDay());
+    const kind = node("select"); kind.name = "kind";
+    kind.append(ui.option("estimate", "Оценка"), ui.option("fact", "Подтверждённый факт"));
+    kind.value = task.readiness?.kind || "estimate";
+    const reason = node("input");
+    reason.type = "text"; reason.name = "reason";
+    const fields = node("div", "gantt-decision-fields");
+    fields.append(labelled("Готовность, %", value), labelled("Тип значения", kind), labelled("На дату", date));
+    form.append(fields, labelled("Комментарий (необязательно)", reason));
+    const {submit, feedback} = actions(form, "Сохранить готовность", trigger, value);
+    value.select();
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (submit.disabled) return;
+      form.inert = submit.disabled = true;
+      try {
+        const saved = await api("plan/okr/readiness", {id:task.id, revision:task.revision, value:value.value,
+          date:date.value, kind:kind.value, reason:reason.value.trim() || "Ручная правка в Ганте."});
+        await refresh(saved.readiness.date > date.value ? "Готовность за " + dateText(date.value) +
+          " внесена в историю. Текущее значение — " + readinessText(saved.readiness) + "." : "Готовность сохранена.");
+        settings.restoreReadinessFocus?.(trigger);
+      } catch (error) {
+        await displayError(error, feedback);
+      } finally { form.inert = submit.disabled = false; }
+    });
+  }
   function actions(form, label, trigger, initialFocus) {
     const commands = node("div", "work-tools");
     const submit = node("button", "button button-primary", label);
@@ -368,7 +434,10 @@ export function rowInspector(ui, settings) {
     const info = node("details", "gantt-conflict");
     info.open = true;
     info.append(node("summary", "", "Текущая карточка"));
-    if (!group) info.append(node("p", "", Object.entries(dateLabels).map(([field, label]) => label + " · " + dateText(current[field])).join(" / ")));
+    if (!group) {
+      info.append(node("p", "", "Готовность · " + readinessText(current.readiness)));
+      info.append(node("p", "", Object.entries(dateLabels).map(([field, label]) => label + " · " + dateText(current[field])).join(" / ")));
+    }
     info.append(prose(current.brief?.text || "Сводка пока не записана.", "gantt-summary-text"));
     for (const entry of current.latest) info.append(prose(dateText(entry.date) + " · " + entry.text, "gantt-event-text"));
     feedback.append(info, button("Отбросить правку и перечитать карточку", "button button-secondary", () => refresh("Карточка перечитана.")));
@@ -442,7 +511,7 @@ export function rowInspector(ui, settings) {
       } finally { submit.disabled = field.disabled = date.disabled = reason.disabled = false; }
     });
   }
-  return {element: panel, dateForm};
+  return {element: panel, dateForm, readinessForm};
 }
 
 export {rowInspector as taskInspector};

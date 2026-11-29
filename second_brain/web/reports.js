@@ -406,7 +406,7 @@ export function reportsView(ui) {
     if (page === "template") return readTemplate(view, id, params.get("version"), vault);
     if (page === "edit-template" && id) {
       const version = params.get("version");
-      history.replaceState(null, "", route("template", {id, version}));
+      history.replaceState(history.state, "", route("template", {id, version}));
       await readTemplate(view, id, version, vault);
       if (view.isConnected) view.querySelector("[data-edit-template]").click();
       return;

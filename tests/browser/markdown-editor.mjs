@@ -355,6 +355,31 @@ try {
   await click("Сохранить прогноз", dialog);
   await until(`!${dialog} && document.querySelector(".gantt-inspector")?.innerText.includes("Кедр выбран")`);
   assert.ok(await evaluate(`location.hash.includes(${quote(task)})`));
+  const percent = 'document.querySelector("tr[data-task] .gantt-percent-edit")';
+  await clickElement(percent);
+  await until(`${dialog}?.querySelector('input[name="value"]') === document.activeElement`);
+  await evaluate(`${dialog}.querySelector('[name="value"]').value = "0"`);
+  await click("Сохранить готовность", dialog);
+  await until(`!${dialog} && ${percent}?.textContent === "≈0%"`);
+  await viewport(390, 844);
+  await click("Работа", 'document.querySelector(".gantt-inspector-switch")');
+  await clickElement('document.querySelector(".gantt-readiness-edit")');
+  assert.equal(await evaluate(`${dialog}.querySelector('[name="value"]').value`), "0");
+  assert.ok(await evaluate(`${dialog}.scrollWidth <= ${dialog}.clientWidth + 1`));
+  await evaluate(`${dialog}.querySelector('[name="value"]').value = "75";
+    ${dialog}.querySelector('[name="kind"]').value = "fact";
+    ${dialog}.querySelector('[name="reason"]').value = "Владелец проверил три пробы из четырёх."`);
+  await click("Сохранить готовность", dialog);
+  await until(`!${dialog} && ${percent}?.textContent === "75%"`);
+  await click("Исключить из расчёта");
+  await until(`${dialog}?.querySelector('[name="reason"]') === document.activeElement`);
+  await command("Input.insertText", {text:"Перенос на следующий квартал"});
+  await click("Исключить из расчёта", dialog);
+  await until(`!${dialog} && document.querySelector("tr[data-task].gantt-excluded")?.innerText.includes("Перенос на следующий квартал")`);
+  assert.equal(await evaluate(`${percent}.textContent`), "75%");
+  await click("Вернуть в расчёт");
+  await click("Вернуть в расчёт", dialog);
+  await until(`!${dialog} && !document.querySelector("tr[data-task].gantt-excluded")`);
 } finally {
   await close();
 }

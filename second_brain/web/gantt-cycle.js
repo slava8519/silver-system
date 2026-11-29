@@ -2,6 +2,7 @@ import {openEditorDialog} from "./editor-dialog.js";
 import {dateLabels, dateText, dayOf} from "./gantt-axis.js";
 import {cardLinks} from "./gantt-detail.js";
 import {readinessText} from "./gantt-detail-text.js";
+import {planScopeLabel} from "./gantt-scope.js";
 import {evidence} from "./gantt-okr-source.js";
 
 const stamp = new Intl.DateTimeFormat("ru-RU", {dateStyle: "long", timeStyle: "short"});
@@ -131,6 +132,7 @@ export function snapshotInspector(ui, {plan, row, root, urlFor, deselect}) {
   close.setAttribute("aria-label", "Снять выделение");
   heading.append(title, close);
   panel.append(heading);
+  if (row.exclusion) panel.append(node("p", "gantt-scope-label", planScopeLabel(row.exclusion)));
   const context = [row.kind === "milestone" ? "Веха" : null, row.directionTitle, row.projectTitle].filter(Boolean);
   if (context.length) panel.append(node("p", "gantt-context", context.join(" · ")));
   const columns = node("div", "cycle-columns");

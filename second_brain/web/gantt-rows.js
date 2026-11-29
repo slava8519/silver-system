@@ -39,13 +39,15 @@ export function describeRow(plan, key) {
     }
     const goal = entry.kind === "objective";
     return {kind:goal ? "objective" : "key_result", id:entry.id, label:goal ? "Цель" : "КР",
-      title:entry.title, progress:{value:entry.readiness, hasEstimates:entry.hasEstimates},
+      title:entry.title, exclusion:entry.exclusion, progress:{value:entry.readiness, hasEstimates:entry.hasEstimates},
       rows:plan.items.filter(row => members.has(row.id))};
   }
   if (key === "group/outside") {
     if (!tree.some(node => node.key === "outside")) return null;
     const ids = new Set(tree.filter(node => node.kind === "task" && !node.resultId && !node.contextOnly).map(node => node.id));
-    return {kind:"group", id:"outside", label:"Группа плана", title:"Другие работы плана", rows:plan.items.filter(row => ids.has(row.id))};
+    return {kind:"group", id:"outside", label:"Группа плана", title:"Другие работы плана",
+      exclusion:plan.exclusions?.find(item => item.kind === "group" && item.id === "outside"),
+      rows:plan.items.filter(row => ids.has(row.id))};
   }
   const match = /^group\/(direction|project)\/(.*)$/.exec(key);
   if (!match || plan.scope === "project") return null;
@@ -53,5 +55,6 @@ export function describeRow(plan, key) {
   const rows = plan.items.filter(row => (row[field] || "") === id);
   if (!rows.length) return null;
   return {kind:"group", id:field + "/" + id, label:"Группа плана",
+    exclusion:plan.exclusions?.find(item => item.kind === "group" && item.id === field + "/" + id),
     title:rows[0][field + "Title"] || (field === "project" ? "Без проекта" : "Без направления"), rows};
 }

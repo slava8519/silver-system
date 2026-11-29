@@ -111,7 +111,7 @@ export function weightEditor(ui, result, rows, done) {
     const options = rows.filter(row => !row.missing).map(row => [row.id, row.title]);
     if (result.objectiveId) options.unshift(["kr", "Ключевой результат в цели"]);
     const item = choice(ui, form, "Чей вес изменить", "taskId", options);
-    const weight = decimal(ui, form, "Доля от 0 до 1", "weight");
+    const weight = decimal(ui, form, "Исходная доля от 0 до 1", "weight");
     const remove = tick(ui, form, "Снять вес", "clear");
     function fill() { weight.value = (item.value === "kr" ? result.weight : result.taskWeights?.[item.value]) ?? ""; }
     item.addEventListener("change", fill); fill();

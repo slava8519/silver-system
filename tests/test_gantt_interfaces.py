@@ -113,6 +113,36 @@ class GanttInterfaces(unittest.TestCase):
                     self.assertIn("Markdown", error["error"])
                     self.assertEqual(path.read_bytes(), before)
 
+    def test_owner_readiness_in_project_and_plan_survives_conflicts_and_closure(self):
+        project = storage.read_record(storage.create(self.root, "project", "Обновление стенда"))["id"]
+        task = self.planning.create_task("Подготовить стенд", project=project)
+        period = self.planning.create_plan("Первый квартал")
+        self.planning.add_task(period["id"], task["id"])
+        endpoint = "/api/plan/okr/readiness"
+        payload = {"id":task["id"], "revision":task["revision"], "value":"0", "date":"2026-11-28",
+                   "kind":"estimate", "reason":"Договорились начать после поставки."}
+        self.assertEqual(self.request(endpoint, {**payload, "planId":self.plan["id"]})[0], 409)
+        status, saved, _ = self.request(endpoint, {**payload, "projectId":project})
+        self.assertEqual(status, 200, saved)
+        decision = saved["readiness"]
+        self.assertEqual((decision["value"], decision["actor"], decision["origin"]), ("0", "manual", "gantt"))
+        self.assertEqual(self.request(endpoint, {**payload, "projectId":project})[1]["revision"], saved["revision"])
+        update = {**payload, "value":"73.5", "planId":period["id"]}
+        self.assertEqual(self.request(endpoint, update)[0], 409)
+        status, changed, _ = self.request(endpoint, {**update, "revision":saved["revision"]})
+        self.assertEqual(status, 200, changed)
+        self.assertEqual(self.cli("task-readiness", task["id"], "--limit", "1")["readiness"]["value"], "73.5")
+        self.assertIsNone(self.planning.task(task["id"])["completed"])
+        changes = self.request(endpoint + "?id=" + task["id"])[1]["items"]
+        self.assertEqual([item["value"] for item in changes], ["73.5", "0"])
+        pending = next(row for row in GanttFeedback(self.root).pending(period["id"]) if row["id"] == task["id"])
+        self.assertEqual(pending["manualEntries"], 2)
+        preview = self.request("/api/plan/close/preview", {"id":period["id"]})[1]
+        self.assertEqual(self.request("/api/plan/close/apply", {"id":period["id"], "revision":preview["revision"]})[0], 200)
+        self.assertEqual(self.request(endpoint, {**update, "value":"100", "revision":changed["revision"]})[0], 409)
+        row = self.request("/api/plan?id=" + period["id"])[1]["items"][0]
+        self.assertEqual(row["readiness"]["value"], "73.5")
+
     def test_review_reappears_after_native_edit_and_survives_ai_only_edits(self):
         feedback = GanttFeedback(self.root)
         for row in list(feedback.pending()):

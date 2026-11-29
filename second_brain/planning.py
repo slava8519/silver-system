@@ -212,6 +212,8 @@ class Planning:
         result = self._plan_summary(path, plan, closed)
         if closed is not None:
             result["items"] = frozen_rows(plan, closed)
+            if closed.get("exclusions"):
+                result["exclusions"] = closed["exclusions"]
             if closed.get("includedProjects"):
                 result["includedProjectCount"] = len(closed["includedProjects"])
             return result

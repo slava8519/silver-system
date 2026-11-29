@@ -9,7 +9,7 @@ import re
 from urllib.parse import unquote, urlsplit
 
 from . import archive_reader, cycles, dependencies, gantt, okr, okr_criteria, okr_links, okr_progress, people
-from . import plan_tree, planning, project_membership, project_updates, reports, storage, teams
+from . import plan_scope, plan_tree, planning, project_membership, project_updates, reports, storage, teams
 from .gantt_group_cards import GROUP_FIELDS, GROUP_FOLDER
 from .markdown_sections import fenced_lines
 from .schedule import schedule_history
@@ -180,6 +180,7 @@ def _body_links(record, path, report, declared_archives):
         if closed:
             cycles.frozen_rows(record, closed)
             return
+        plan_scope.decisions(record)
         plan_tree.check_parents(plan_tree.parent_links(record["body"]))
     if kind in ("plan", "key_result"):
         planning._membership(record["body"])

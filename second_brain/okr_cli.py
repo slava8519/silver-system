@@ -21,6 +21,19 @@ def add_commands(commands):
     objective.add_argument("--direction", required=True, metavar="ID")
     objective.add_argument("--request-id", required=True)
 
+    rename = commands.add_parser("okr-rename", help="изменить формулировку цели, КР или инициативы")
+    rename.add_argument("kind", choices=("objective", "key_result", "task"))
+    rename.add_argument("id")
+    rename.add_argument("title")
+    rename.add_argument("--result", help="ID КР для инициативы")
+    rename.add_argument("--revision", required=True)
+    initiative = commands.add_parser("okr-initiative-create", help="создать инициативу и связать её с КР")
+    initiative.add_argument("id", metavar="KR_ID")
+    initiative.add_argument("title")
+    initiative.add_argument("--project", help="проект для новой задачи")
+    initiative.add_argument("--revision", required=True)
+    initiative.add_argument("--request-id", required=True)
+
     board = commands.add_parser("okr-plan", help="показать цели, результаты, дедуплицированные работы или пробелы плана")
     board.add_argument("id", metavar="PLAN_ID")
     board.add_argument("--view", choices=("objectives", "results", "tasks", "gaps"), default="objectives")
@@ -93,13 +106,15 @@ def add_commands(commands):
         parser.add_argument("--quote", help="точная выдержка из строки")
     for parser in (measure, link, unlink, context, assign, condition, threshold, observe):
         parser.add_argument("--revision", required=True, help="прочитанная ревизия ключевого результата")
-    for parser in (objective, board, create, listing, show, link, unlink, context, measure, assign,
+    for parser in (objective, board, create, rename, initiative, listing, show, link, unlink, context, measure, assign,
                    condition, threshold, observe, criterion):
         parser.set_defaults(okr=True)
 
 
 def _summary(record):
     result = {key: record[key] for key in ("id", "title", "objective", "objectiveId", "planId", "direction", "path", "unit", "target", "targetLine")}
+    if record.get("exclusion"):
+        result["exclusion"] = record["exclusion"]
     brief.clip_fields(result, ("title", "objective", "unit"))
     return result
 
@@ -137,7 +152,7 @@ def _board_page(board, args):
                  "measurement": _short_measurement(r["measurement"]), **_assessment(r)} for r in children]
     elif args.view == "tasks":
         fields = ("id", "title", "path", "kind", "project", "projectTitle", "direction", "directionTitle", "missing",
-                  "start", "baseline", "due", "forecast", "completed", "snapshotLine")
+                  "start", "baseline", "due", "forecast", "completed", "snapshotLine", "exclusion")
         rows = [{k: r[k] for k in fields if k in r} for r in tasks]
     else:
         sources = {"unlinkedTaskIds": tasks, "missingTaskIds": tasks,
@@ -152,6 +167,8 @@ def _board_page(board, args):
     for row in page["items"]:
         brief.clip_fields(row, [k for k in ("title", "directionTitle", "projectTitle") if k in row])
     plan = dict(board["plan"])
+    if "exclusions" in plan:
+        plan["exclusionCount"] = len(plan.pop("exclusions"))
     brief.clip_fields(plan, ("title",))
     return {"plan": plan, "view": args.view, "historical": board["historical"],
             "hierarchyRecorded": board["hierarchyRecorded"], "counts": total, **page}
@@ -203,6 +220,13 @@ def run(root, args):
     from .okr import KeyResults
 
     service = KeyResults(root)
+    if args.command == "okr-rename":
+        from .okr_editing import rename
+        return rename(service, args.id, kind=args.kind, title=args.title, revision=args.revision, result_id=args.result)
+    if args.command == "okr-initiative-create":
+        from .okr_editing import create_initiative
+        return create_initiative(service, args.id, title=args.title, project=args.project,
+                                 revision=args.revision, request_id=args.request_id)
     if args.command == "okr-criterion-show":
         card = service.show(args.id)
         item = next((c for c in card["criteria"] if c["id"] == args.criterion_id), None)

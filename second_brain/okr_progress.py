@@ -16,6 +16,7 @@ _KIND = {"fact": "факт", "estimate": "оценка"}
 _TASK_FORMULA = "Σ(вес задачи × готовность задачи)"
 _GOAL_FORMULA = "Σ(вес КР × готовность КР)"
 _PLAN_FORMULA = "Среднее арифметическое готовности всех целей"
+_INCLUDED_GOAL_MEAN = "Среднее арифметическое готовности включённых целей"
 _INTEGER = rf"(?:{_GROUPED_INTEGER}|[0-9]+)"
 _COUNT_PAIR = re.compile(rf"(?<![\w.,:+−/\-])({_INTEGER})(?:\s*/\s*|\s+из\s+)({_INTEGER})"
                          r"(?![\w/:%+−-]|[.,][0-9])", re.IGNORECASE)
@@ -168,7 +169,71 @@ def _plain(value):
     return result.rstrip("0").rstrip(".") if "." in result else result
 
 
-def _weighted(children, weights, formula):
+def _quotient(numerator, denominator):
+    with localcontext() as ctx:
+        ctx.clear_flags()
+        value = numerator / denominator
+        if ctx.flags[Inexact]:
+            value = value.quantize(Decimal("0.000001"))
+        return _plain(value)
+
+
+def _share(weight, total):
+    # Finite decimal shares stay exact. Repeating shares use significant digits so
+    # even a small positive share stays distinct from an expressly excluded edge.
+    with localcontext() as ctx:
+        ctx.prec = 600
+        ctx.clear_flags()
+        value = Decimal(weight) / total
+        if ctx.flags[Inexact]:
+            ctx.prec = 18
+            value = +value
+        return _plain(value)
+
+
+def _add_edge_shares(progress, weights, formula):
+    if not progress or not progress["formula"].startswith(formula):
+        # Imported quarterly totals can use a separate, owner-defined calculation.
+        return
+    included = progress["contributions"]
+    if len(included) == len(weights):
+        progress["effectiveWeights"] = weights
+        return
+    total = Decimal(progress["weightSum"])
+    normalizable = 0 < total <= 1 and not progress["missingWeights"]
+    shares = {}
+    for key, weight in weights.items():
+        if key not in included or weight == "0":
+            shares[key] = "0"
+        elif normalizable and weight is not None:
+            shares[key] = _share(weight, total)
+        else:
+            shares[key] = None
+    progress["effectiveWeights"] = shares
+
+
+def add_board_shares(structure):
+    """Project local edge weights from the same live or frozen rows as their contributions."""
+    if not structure:
+        return
+    goals = structure["objectives"]
+    for goal in goals:
+        for kr in goal["results"]:
+            weights = {key: kr.get("taskWeights", {}).get(key) for key in kr["taskIds"]}
+            _add_edge_shares(kr.get("progress"), weights, _TASK_FORMULA)
+        weights = {kr["id"]: kr.get("weight") for kr in goal["results"]}
+        _add_edge_shares(goal.get("progress"), weights, _GOAL_FORMULA)
+    progress = structure.get("progress")
+    if progress and progress["formula"] in (_PLAN_FORMULA, _INCLUDED_GOAL_MEAN):
+        included = sum(not goal.get("exclusion") for goal in goals)
+        share = _share(1, included) if included else None
+        progress["effectiveWeights"] = {g["id"]: "0" if g.get("exclusion") else share for g in goals}
+
+
+def _weighted(children, weights, formula, excluded=()):
+    if excluded:
+        children = [child for child in children if child[0] not in excluded]
+        formula += " / сумму весов включённых строк"
     total = Decimal(0)
     weighted = Decimal(0)
     contributions = {}
@@ -194,8 +259,17 @@ def _weighted(children, weights, formula):
             if value is None:
                 missing_values.append(key)
             estimates |= estimated
-        complete = children and not (missing_weights or missing_values) and total == 1
-        result = _result(formula, len(children), _plain(weighted) if complete else None,
+        covered = 0 < total <= 1 if excluded else total == 1
+        complete = children and covered and not (missing_weights or missing_values)
+        value = None
+        if excluded and covered and not missing_weights:
+            contributions = {key: _quotient(Decimal(points), total) if points is not None else None
+                             for key, points in contributions.items()}
+        elif excluded:
+            contributions = {key: "0" if weights.get(key) == "0" else None for key in contributions}
+        if complete:
+            value = _quotient(weighted, total) if excluded else _plain(weighted)
+        result = _result(formula, len(children), value,
                          _plain(total), missing_weights, missing_values, estimates)
         return {**result, "contributions": contributions}
 
@@ -207,11 +281,7 @@ def _mean(goals):
         with localcontext() as ctx:
             ctx.prec = 600
             total = sum(Decimal(g["progress"]["value"]) for g in goals)
-            average = total / len(goals)
-            # Quarter means may repeat indefinitely. Keep finite inputs exact.
-            if ctx.flags[Inexact]:
-                average = average.quantize(Decimal("0.000001"))
-            value = _plain(average)
+            value = _quotient(total, len(goals))
     return _result(_PLAN_FORMULA, len(goals), value, None, [], missing,
                    any(g["progress"]["hasEstimates"] for g in goals))
 
@@ -244,23 +314,62 @@ def _task_readings(root, items):
     return tasks
 
 
-def _task_progress(identifiers, weights, readings):
+def _task_progress(identifiers, weights, readings, excluded=()):
     children = []
     for identifier in identifiers:
         reading = readings.get(identifier)
         children.append((identifier, reading["value"] if reading else None,
                          bool(reading and reading["kind"] == "estimate")))
-    return _weighted(children, weights, _TASK_FORMULA)
+    return _weighted(children, weights, _TASK_FORMULA, excluded)
 
 
-def _goal_progress(results):
+def _goal_progress(results, excluded=()):
     children = [(kr["id"], kr["progress"]["value"], kr["progress"]["hasEstimates"]) for kr in results]
-    return _weighted(children, {kr["id"]: kr["weight"] for kr in results}, _GOAL_FORMULA)
+    return _weighted(children, {kr["id"]: kr["weight"] for kr in results}, _GOAL_FORMULA, excluded)
 
 
 def enrich_card(root, card):
+    # Live KR cards can also be opened independently of the period page.
+    if card.get("planId"):
+        from .cycles import closed_metadata
+        from .plan_scope import decisions
+        service = KeyResults(root)
+        try:
+            plan = service.planning._find("plan", card["planId"])[2]
+        except FileNotFoundError:
+            plan = None  # An independently opened result can outlive its period card.
+        active = plan is not None and closed_metadata(plan) is None
+        if active:
+            card["effectiveWeight"] = card.get("weight")
+        if active and decisions(plan):
+            board = service.board(plan["id"])
+            parent = next((g for g in board["objectives"] if g["id"] == card["objectiveId"]), None)
+            selected = next((kr for kr in parent["results"] if kr["id"] == card["id"]), None) if parent else None
+            if selected is None or selected["revision"] != card["revision"]:
+                raise storage.ConflictError("Ключевой результат изменился. Откройте его ещё раз.")
+            card["progress"] = selected["progress"]
+            card["effectiveWeight"] = parent["progress"]["effectiveWeights"][card["id"]]
+            if selected.get("exclusion"):
+                card["exclusion"] = selected["exclusion"]
+            rows = {row["id"]: row for row in board["items"]}
+            for task in card["tasks"]:
+                row = rows[task["id"]]
+                task.update(readiness=row["readiness"], revision=row["revision"])
+                exclusion = row.get("exclusion") or selected.get("exclusion")
+                if exclusion:
+                    task["exclusion"] = exclusion
+            return
     readings = _task_readings(root, card["tasks"])
     card["progress"] = _task_progress(readings.keys(), card["taskWeights"], readings)
+    weights = {key: card["taskWeights"].get(key) for key in readings}
+    _add_edge_shares(card["progress"], weights, _TASK_FORMULA)
+
+
+def _retained_progress(progress):
+    # All child edges were removed from the period. Keep the original standalone
+    # percentage on this row, without attributing any points to the removed edges.
+    return {**progress, "retained": True, "contributions": {},
+            "formula": progress["formula"] + " по исходным весам исключённых строк"}
 
 
 def enrich_frozen_contributions(items, structure):
@@ -285,12 +394,32 @@ def enrich_board(root, view, structure):
     if missing:
         _task_readings(root, missing)
     readings = {task["id"]: task["readiness"] for task in view["items"]}
+    from .plan_scope import mark_rows, propagate_exclusions
+    if view.get("exclusions"):
+        mark_rows(view, structure)
+    excluded_tasks = {task["id"] for task in view["items"] if task.get("exclusion")}
     for goal in structure["objectives"]:
         results = goal["results"]
         for result in results:
-            result["progress"] = _task_progress(result["taskIds"], result["taskWeights"], readings)
-        goal["progress"] = _goal_progress(results)
-    structure["progress"] = _mean(structure["objectives"])
+            excluded = excluded_tasks.intersection(result["taskIds"])
+            result["progress"] = _task_progress(result["taskIds"], result["taskWeights"], readings, excluded)
+            if excluded and len(excluded) == len(result["taskIds"]):
+                original = _task_progress(result["taskIds"], result["taskWeights"], readings)
+                result["progress"] = _retained_progress(original)
+                result.setdefault("exclusion", {"kind": "children", "id": result["id"],
+                                                "reason": "Все инициативы исключены из расчёта"})
+        excluded = {kr["id"] for kr in results if kr.get("exclusion")}
+        goal["progress"] = _goal_progress(results, excluded)
+        if excluded and len(excluded) == len(results):
+            goal["progress"] = _retained_progress(_goal_progress(results))
+            goal.setdefault("exclusion", {"kind": "children", "id": goal["id"],
+                                         "reason": "Все ключевые результаты исключены из расчёта"})
+    included = [goal for goal in structure["objectives"] if not goal.get("exclusion")]
+    structure["progress"] = _mean(included)
+    if len(included) < len(structure["objectives"]):
+        structure["progress"]["formula"] = _INCLUDED_GOAL_MEAN
+    if view.get("exclusions"):
+        propagate_exclusions(view, structure)
 
 
 class Progress:
@@ -356,7 +485,7 @@ class Progress:
                     "items": [_resolve(self.root, row) for row in page["items"]]}
 
     def set_readiness(self, task_id, *, value, date, kind, revision, actor, reason=None, source=None,
-                      owner_confirmed=False, count=None):
+                      owner_confirmed=False, count=None, from_gantt=False):
         _valid_revision(revision)
         value = _bounded_number(value, 100)
         date = _measured_date(date)
@@ -377,6 +506,8 @@ class Progress:
                     _check_readiness_fact(value, date, source["quote"], count=count, full_line=full_line)
             decision = {"value": value, "date": date, "kind": kind, "actor": actor, "ownerConfirmed": owner_confirmed,
                         "reason": reason, "source": source}
+            if from_gantt:
+                decision["origin"] = "gantt"
             if count is not None:
                 decision["count"] = list(count)
             rows = _readings(record)

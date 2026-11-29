@@ -83,5 +83,7 @@ export function inspectorText(ui, className, value, cardPath, markdownLink, jour
 export function readinessText(state) {
   if (state?.value == null) return "Не указана";
   const basis = {estimate: "Оценка", fact: "Факт"}[state.kind];
-  return [progressText(state.value), basis, state.date && dateText(state.date)].filter(Boolean).join(" · ");
+  const author = state.actor === "manual" ? "Вручную" : state.actor === "ai"
+    ? (state.ownerConfirmed ? "ИИ · принято владельцем" : "ИИ") : "";
+  return [progressText(state.value), basis, state.date && dateText(state.date), author].filter(Boolean).join(" · ");
 }

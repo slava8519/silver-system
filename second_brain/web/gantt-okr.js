@@ -1,8 +1,9 @@
+import {planScopeButton, planScopeLabel} from "./gantt-scope.js";
 import {archiveStamp} from "./gantt-cycle.js";
 import {dateText} from "./gantt-axis.js";
-import {objectiveEditor, resultEditor, taskScope} from "./gantt-okr-forms.js";
-import {boardURL, resultURL, planName, threshold, reading, readiness, checkSummary} from "./gantt-okr-values.js";
-import {cardPage} from "./gantt-okr-detail.js";
+import {objectiveEditor, resultEditor, rowActions, taskScope, wordingButton} from "./gantt-okr-forms.js";
+import {aggregateReadiness, boardURL, resultURL, planName, threshold, reading, readiness, checkSummary, effectiveWeightLabels, weightDescription} from "./gantt-okr-values.js";
+import {cardPage, initiativesPanel} from "./gantt-okr-detail.js";
 import {activityCatalog} from "./project-activity.js";
 
 const catalogTitle = "Цели и ключевые результаты";
@@ -14,8 +15,18 @@ async function boardPage(ui, view, planId, planURL) {
   const {api, node, link, labelled, option, pageHead, counted} = ui;
   const board = await api("plan/okr-board?id=" + encodeURIComponent(planId));
   if (!view.isConnected) return;
-  const options = board.historical ? {plans: (await api("plans")).items} : await api("plan/okr-options");
+  let options = board.historical ? {plans: (await api("plans")).items} : await api("plan/okr-options");
   if (!view.isConnected) return;
+  const state = history.state?.okrBoard;
+  const expanded = new Set(state?.planId === planId ? state.expanded : []);
+  function remember() {
+    history.replaceState({...history.state, okrBoard:{planId, expanded:[...expanded]}}, "");
+  }
+  async function refresh(message, focusId) {
+    const [fresh, choices] = await Promise.all([api("plan/okr-board?id=" + encodeURIComponent(planId)), api("plan/okr-options")]);
+    options = choices;
+    draw(fresh, message, focusId);
+  }
   function draw(data, message = "", focusId) {
     if (!view.isConnected) return;
     const {plan, objectives} = data;
@@ -39,10 +50,18 @@ async function boardPage(ui, view, planId, planURL) {
       counted(initiatives.size, ["инициатива","инициативы","инициатив"])]) totals.append(node("span", "", value));
     bar.append(totals);
     if (data.progress?.value != null) bar.append(node("span","okr-period-progress",
-      "Готовность инициатив · " + readiness(data.progress) + (data.progress.hasEstimates ? " с оценками" : "")));
+      "Готовность инициатив · " + aggregateReadiness(data.progress) + (data.progress.hasEstimates ? " с оценками" : "")));
     content.append(bar);
     if (historical) content.append(node("p", "cycle-stamp", archiveStamp(plan)?.text || "Снимок на момент закрытия" + (plan.closedAt ? " · " + dateText(plan.closedAt.slice(0,10)) : "")));
-    async function created(saved, text) { draw(await api("plan/okr-board?id=" + encodeURIComponent(plan.id)), text, saved.id); }
+    function created(saved, text) { return refresh(text, saved.id); }
+    function editActions(row, kind) {
+      const isGoal = kind === "objective";
+      return rowActions(ui, (isGoal ? "Действия с целью «" : "Действия с КР «") + row.title + "»",
+        wordingButton(ui, row, kind, () => refresh("Формулировка сохранена.", row.id)),
+        planScopeButton(ui, {plan, kind, id:row.id, title:row.title, exclusion:row.exclusion,
+          refresh:message => refresh(message, row.id)}));
+    }
+    const taskRows = new Map(data.items.map(row => [row.id, row]));
     const targetNodes = new Map();
     if (objectives.length) {
       const table = node("table", "okr-table");
@@ -51,13 +70,27 @@ async function boardPage(ui, view, planId, planURL) {
       const header = table.createTHead().insertRow();
       for (const label of labels) { const cell = node("th","",label); cell.scope = "col"; header.append(cell); }
       table.prepend(caption);
+      const goalWeights = effectiveWeightLabels(data.progress);
       for (const objective of objectives) {
+        const resultWeights = effectiveWeightLabels(objective.progress);
         const body = table.createTBody();
         const goal = node("th", "okr-goal"); goal.scope = "rowgroup"; goal.rowSpan = Math.max(1, objective.results.length);
         const title = node("span", "okr-goal-name", objective.title); title.tabIndex = -1;
-        goal.append(title); targetNodes.set(objective.id, title);
-        if (objective.directionTitle) goal.append(node("small", "okr-sub", objective.directionTitle));
-        if (objective.progress?.value != null) goal.append(node("small", "okr-sub", "Готовность " + readiness(objective.progress)));
+        const goalSummary = node("div", "okr-goal-summary"); goal.append(goalSummary);
+        goalSummary.append(title); targetNodes.set(objective.id, title);
+        if (goalWeights.has(objective.id)) {
+          const weight = weightDescription(goalWeights, data.progress, objective.id);
+          const line = node("small", "okr-sub", "Вес в плане · " + weight.text);
+          if (weight.precisionNote) line.append(node("span", "okr-base-weight", weight.precisionNote));
+          goalSummary.append(line);
+        }
+        if (objective.directionTitle) goalSummary.append(node("small", "okr-sub", objective.directionTitle));
+        if (objective.progress?.value != null) goalSummary.append(node("small", "okr-sub", "Готовность " + aggregateReadiness(objective.progress)));
+        if (objective.exclusion) {
+          goal.classList.add("okr-excluded");
+          goalSummary.append(node("small", "okr-scope-note", planScopeLabel(objective.exclusion)));
+        }
+        if (!historical) goalSummary.append(editActions(objective, "objective"));
         for (const [index, result] of (objective.results.length ? objective.results : [null]).entries()) {
           const row = body.insertRow();
           if (!index) row.append(goal);
@@ -65,6 +98,17 @@ async function boardPage(ui, view, planId, planURL) {
           const name = node("th","okr-kr"); name.scope="row";
           const a = link(result.title, resultURL(result.id, plan.id), "text-link");
           name.append(a); targetNodes.set(result.id, a); row.append(name);
+          const weight = weightDescription(resultWeights, objective.progress, result.id, result.weight);
+          const weightLine = node("small", "okr-sub okr-weight", "Вес в цели · " + weight.text);
+          for (const note of [weight.baseNote, weight.precisionNote]) {
+            if (note) weightLine.append(node("span", "okr-base-weight", note));
+          }
+          name.append(weightLine);
+          if (result.exclusion) {
+            name.classList.add("okr-excluded");
+            name.append(node("small", "okr-scope-note", planScopeLabel(result.exclusion)));
+          }
+          if (!historical) name.append(editActions(result, "key_result"));
           function cell(index, value) {
             const td = node("td", "", value); td.dataset.label = labels[index]; row.append(td); return td;
           }
@@ -73,8 +117,42 @@ async function boardPage(ui, view, planId, planURL) {
           const current = cell(2, fact === "—" && check ? check : fact);
           if (fact !== "—" && check) current.append(node("small", "okr-sub", check));
           cell(3, threshold(result));
-          const work = cell(4, counted(result.taskIds.length, ["работа","работы","работ"]));
-          if (result.progress?.value != null) work.append(node("small", "okr-sub", readiness(result.progress) + (result.progress.hasEstimates ? " с оценками" : "")));
+          const work = cell(4, "");
+          const count = counted(result.taskIds.length, ["инициатива","инициативы","инициатив"]);
+          const toggle = ui.button(count, "okr-expand", () => {
+            if (expanded.has(result.id)) expanded.delete(result.id);
+            else expanded.add(result.id);
+            remember(); showPanel();
+          });
+          const panelId = "okr-initiatives-" + encodeURIComponent(result.id);
+          toggle.setAttribute("aria-controls", panelId);
+          work.append(toggle);
+          if (result.progress?.value != null) {
+            const meter = node("span", "okr-readiness-meter");
+            const fill = node("span"); fill.style.width = Number(result.progress.value) + "%";
+            meter.append(fill); meter.setAttribute("aria-hidden", "true");
+            work.append(meter, node("small", "okr-sub", readiness(result.progress) + (result.progress.hasEstimates ? " с оценками" : "")));
+          }
+          let detail;
+          function showPanel() {
+            const open = expanded.has(result.id);
+            toggle.setAttribute("aria-expanded", String(open));
+            toggle.setAttribute("aria-label", (open ? "Свернуть" : "Раскрыть") + " инициативы · " + result.title);
+            if (open && !detail) {
+              detail = node("tr", "okr-expanded-row");
+              const td = node("td"); td.colSpan = 4;
+              const rows = result.taskIds.map(id => taskRows.get(id) || {id, missing:true});
+              const panel = initiativesPanel(ui, {...result, root:data.root}, rows, plan, historical, options, planURL,
+                message => refresh(message, panelId), true);
+              panel.id = panelId; td.append(panel); detail.append(td);
+              row.after(detail); goal.rowSpan += 1;
+              targetNodes.set(panelId, toggle);
+            } else if (!open && detail) {
+              detail.remove(); detail = null; goal.rowSpan -= 1;
+              targetNodes.delete(panelId);
+            }
+          }
+          showPanel();
         }
       }
       content.append(table);
@@ -104,7 +182,7 @@ async function boardPage(ui, view, planId, planURL) {
       }
       box.append(list); content.append(box);
     }
-    targetNodes.get(focusId)?.focus();
+    targetNodes.get(focusId)?.focus({preventScroll:true});
   }
   draw(board);
 }

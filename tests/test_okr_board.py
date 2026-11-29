@@ -85,6 +85,71 @@ class OkrBoardTests(unittest.TestCase):
         with self.assertRaises(storage.ConflictError):
             self.goal("Другая цель", request_id="g1")
 
+    def test_manual_wording_edits_history_and_existing_task_references(self):
+        from second_brain.okr_editing import rename
+        goal = self.goal()
+        task = self.plan.create_task("Старое название")
+        kr = self.result(goal, task_ids=[task["id"]])
+        # Obsidian may use its own heading and CRLF line endings.
+        task_path = self.root / task["path"]
+        task_path.write_bytes(task_path.read_text().replace("# Старое название", "# Моя заметка").replace("\n", "\r\n").encode())
+        with self.assertRaises(storage.ConflictError):
+            rename(self.kr, task["id"], kind="task", title="Новая инициатива", result_id=kr["id"], revision=task["revision"])
+        for item, kind, updated in ((goal, "objective", "Иная цель"), (kr, "key_result", "Точная формулировка КР"),
+                                    (self.plan.task(task["id"]), "task", "Новая инициатива")):
+            result = rename(self.kr, item["id"], kind=kind, title=updated,
+                            result_id=kr["id"], revision=item["revision"])
+            self.assertEqual((result["id"], result["path"]), (item["id"], item["path"]))
+            saved = (self.root / item["path"]).read_text()
+            self.assertIn(item["title"] + " → " + updated, saved)
+            self.assertIn(updated, saved.splitlines()[result["titleLine"] - 1])
+            self.assertEqual(rename(self.kr, item["id"], kind=kind, title=updated,
+                                   result_id=kr["id"], revision=item["revision"]), result)
+        self.assertIn("# Моя заметка\r\n".encode(), task_path.read_bytes())
+        self.assertEqual(task_path.read_bytes().count(b"\n"), task_path.read_bytes().count(b"\r\n"))
+        board = self.kr.board(self.q4["id"])
+        self.assertEqual(board["objectives"][0]["title"], "Иная цель")
+        self.assertEqual(board["objectives"][0]["results"][0]["title"], "Точная формулировка КР")
+        self.assertEqual(board["items"][0]["title"], "Новая инициатива")
+        other = self.result(goal)
+        with self.assertRaises(ValueError):
+            rename(self.kr, task["id"], kind="task", title="Чужая задача", result_id=other["id"],
+                   revision=self.plan.task(task["id"])["revision"])
+        self.cycles.close(self.q4["id"], self.cycles.preview(self.q4["id"])["revision"])
+        with self.assertRaises(storage.ConflictError):
+            rename(self.kr, kr["id"], kind="key_result", title="После закрытия", revision=self.kr.show(kr["id"])["revision"])
+
+    def test_create_initiative_retry_conflict_rollback_and_cli_for_three_directions(self):
+        from unittest.mock import patch
+        from second_brain.okr_editing import create_initiative
+        parser = command_line()
+        for area in (self.area, self.personal, self.fragrance):
+            with self.subTest(area=area):
+                goal = self.goal(area=area)
+                result = self.result(goal)
+                task_args = ["okr-initiative-create", result["id"], "Новая работа", "--revision", result["revision"],
+                             "--request-id", "one"]
+                def cli(*args):
+                    return run(parser.parse_args(["--vault", str(self.root), *args]))
+                count = len(self.plan.tasks())
+                with patch.object(self.kr, "link", side_effect=ValueError("failed")):
+                    with self.assertRaises(ValueError):
+                        create_initiative(self.kr, result["id"], title="Новая работа", request_id="one",
+                                          revision=result["revision"])
+                self.assertEqual(len(self.plan.tasks()), count)
+                saved = cli(*task_args)
+                self.assertEqual(cli(*task_args), saved)
+                with self.assertRaises(storage.ConflictError):
+                    create_initiative(self.kr, result["id"], title="Черновик", request_id="two",
+                                      revision=result["revision"])
+                self.assertEqual(len(self.plan.tasks()), count + 1)
+                self.assertEqual(self.plan.task(saved["id"])["direction"], area)
+                self.assertEqual(self.kr.show(result["id"])["tasks"][0]["id"], saved["id"])
+                receipt = cli("okr-rename", "task", saved["id"], "Новая формулировка", "--result",
+                              result["id"], "--revision", saved["revision"])
+                self.assertEqual(receipt["id"], saved["id"])
+                self.assertLess(len(json.dumps(receipt, ensure_ascii=False).encode()), 600)
+
     def test_assign_legacy_card_preserves_history_manual_text_and_refs(self):
         goal = self.goal()
         wrong = self.goal("Путешествовать", area=self.personal)

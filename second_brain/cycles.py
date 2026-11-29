@@ -46,6 +46,8 @@ def closed_metadata(plan):
 
 def _cells(row):
     title = storage.markdown_label(row.get("title") or row["id"]).replace("|", "&#124;")
+    if row.get("exclusion"):
+        title += " · Исключено · " + storage.markdown_label(row["exclusion"]["reason"]).replace("|", "&#124;")
     kind = "Нет карточки" if row.get("missing") else ("Веха" if row["kind"] == "milestone" else "Задача")
     return "| " + " | ".join([title, kind, *(row[k] or "—" for k in _DATES)]) + " | "
 
@@ -91,10 +93,14 @@ def _okr_lines(meta, rows):
         heading = "#### " + storage.markdown_label(goal["title"])
         if goal.get("directionTitle"):
             heading += " · " + storage.markdown_label(goal["directionTitle"])
+        if goal.get("exclusion"):
+            heading += " · Исключено · " + storage.markdown_label(goal["exclusion"]["reason"])
         lines.extend([heading + progress_text(goal), ""])
         for result in goal["results"]:
             unit = storage.markdown_label(result["unit"] or "")
             line = "- " + storage.markdown_label(result["title"])
+            if result.get("exclusion"):
+                line += " · Исключено · " + storage.markdown_label(result["exclusion"]["reason"])
             if result.get("weight") is not None:
                 line += " · вес КР " + result["weight"]
             if result["target"] is not None:
@@ -224,6 +230,8 @@ class Cycles:
             closed_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
             meta = {"version": 1, "id": plan_id, "title": plan["title"], "revision": revision,
                     "closedAt": closed_at, "okr": preview["okr"]}
+            if preview.get("exclusions"):
+                meta["exclusions"] = preview["exclusions"]
             if preview.get("groupJournals"):
                 meta["groupJournals"] = preview["groupJournals"]
             if preview.get("includedProjects"):

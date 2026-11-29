@@ -229,8 +229,9 @@ class Gantt:
         from .okr import KeyResults
         from .plan_tree import outline as plan_outline
         board = KeyResults(self.root).board(plan_id)
-        outline = [{"id": goal["id"], "title": goal["title"],
-                    "results": [{k: kr[k] for k in ("id", "title", "taskIds")} for kr in goal["results"]]}
+        outline = [{**{k: goal[k] for k in ("id", "title", "exclusion") if k in goal},
+                    "results": [{k: kr[k] for k in ("id", "title", "taskIds", "exclusion") if k in kr}
+                                for kr in goal["results"]]}
                    for goal in board["objectives"]]
         return {**board["plan"], "items": board["items"], "objectives": outline, "tree": plan_outline(board),
                 "progress": board.get("progress")}

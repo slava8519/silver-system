@@ -4,7 +4,17 @@
   --work-cream: #efeee2;
   --work-stroke: #d9ddcf;
 }
-.masthead { background: #f7f8f1; position: relative; z-index: 6; }
+.masthead { background: #f7f8f1; position: sticky; top: 0; z-index: 6; }
+.workspace-back:not([hidden]) {
+  display: inline-flex; align-items: center; gap: 5px; flex: none; min-height: 32px;
+  padding: 3px 9px; border: 1px solid #bbc8b7; border-radius: 6px; background: var(--card);
+  color: var(--forest); text-decoration: none; font: 600 13px/1.4 var(--sans);
+}
+.workspace-back span { font-size: 17px; line-height: 1; }
+.workspace-back:is(:hover,:focus-visible) { background: #e8efe2; border-color: var(--work-moss); }
+.gantt-embed .masthead:has(.workspace-back:not([hidden])) { display: block; }
+.gantt-embed .masthead-inner > :not(.workspace-back) { display: none; }
+.gantt-embed .masthead .masthead-inner { min-height: 36px; }
 .skip-link:focus { z-index: 7; }
 .masthead .masthead-inner {
   position: relative; display: flex; align-items: center; gap: clamp(14px,2vw,32px);
@@ -60,7 +70,14 @@ input[type=checkbox] { accent-color: var(--forest); }
 .record-facts dt { font-size: 12px; color: var(--muted); }
 .record-facts dd { margin: 3px 0 0; overflow-wrap: anywhere; }
 .record-source { margin-block: 15px; }
-.record-source .source-lines { margin-top: 12px; }
+.record-source .source-lines {
+  position: relative; max-height: min(52vh, 34rem); overflow: auto; scrollbar-gutter: stable;
+  margin-top: 8px; padding-block: 6px; border: 1px solid var(--work-stroke);
+  border-radius: 6px; background: #fafbf6; overscroll-behavior: contain;
+}
+.record-meta .record-source { min-width: 0; }
+.record-source .source-line { grid-template-columns: 3ch minmax(0,1fr); }
+.record-source .source-line.highlight { color: #253c29; }
 .record-source summary { overflow-wrap: anywhere; }
 .record-head .work-tools { justify-content: end; }
 .record-head .work-tools:empty { display: none; }
@@ -274,4 +291,8 @@ summary.folder-row:is(:hover,:focus-visible) { background: #edf2e6; }
 }
 @media (max-width: 560px) {
   .masthead .brand-name { display: none; }
+  .masthead .masthead-inner { gap: 8px; padding-inline: 10px; }
+  .masthead-inner:has(.workspace-back:not([hidden])) .wordmark { display: none; }
+  .section-picker { max-width: 40vw; }
+  .section-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }

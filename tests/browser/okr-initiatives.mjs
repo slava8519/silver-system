@@ -1,0 +1,49 @@
+import assert from "node:assert/strict";
+import {connectPage} from "./chromium.mjs";
+
+async function exercise() {
+  async function find(selector, text = "") {
+    const until = Date.now() + 6000;
+    do {
+      const el = document.querySelector(selector);
+      if (el && el.textContent.includes(text)) return el;
+      await new Promise(resolve => setTimeout(resolve, 35));
+    } while (Date.now() < until);
+    throw Error("Не найдено " + selector + " " + text + "\n" + document.body.innerText);
+  }
+  const toggle = await find('.okr-expand[aria-expanded="false"]');
+  toggle.click();
+  (await find(".okr-inline-panel .okr-add-initiative")).click();
+  const title = await find("dialog[open] input[name=title]");
+  if (document.activeElement !== title) throw Error("Фокус вне поля названия инициативы");
+  title.value = "Проверить аптечку";
+  title.form.requestSubmit();
+
+  const row = await find(".okr-inline-panel th[scope=row]", title.value);
+  row.querySelector(".okr-row-actions > summary").click();
+  row.querySelector(".okr-row-action").click();
+  const wording = await find("dialog[open] textarea[name=title]");
+  if (wording.value !== title.value) throw Error("Редактор не восстановил текущую формулировку");
+  wording.value = "Собрать аптечку";
+  wording.form.requestSubmit();
+  await find(".okr-inline-panel th[scope=row]", wording.value);
+
+  (await find(".okr-kr > a")).click();
+  await find(".okr-detail-nav");
+  (await find("#workspace-back")).click();
+  await find('.okr-expand[aria-expanded="true"]');
+  await find(".okr-inline-panel th[scope=row]", wording.value);
+  if (document.documentElement.scrollWidth > innerWidth) throw Error("Доска вышла за ширину экрана");
+}
+
+const [portFile, url] = process.argv.slice(2);
+const {command, diagnostics, close} = await connectPage(portFile);
+try {
+  await command("Emulation.setDeviceMetricsOverride", {width:390, height:844, deviceScaleFactor:1, mobile:true});
+  await command("Page.navigate", {url});
+  const {exceptionDetails} = await command("Runtime.evaluate", {expression:`(${exercise})()`, awaitPromise:true});
+  assert.ok(!exceptionDetails, exceptionDetails?.exception?.description || exceptionDetails?.text);
+  assert.deepEqual(diagnostics, []);
+} finally {
+  await close();
+}

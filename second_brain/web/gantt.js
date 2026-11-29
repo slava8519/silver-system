@@ -8,6 +8,7 @@ import {branchDates, initialFolds, kindPrefix, revealTask, treeRows} from "./gan
 import {okrLink, openOKR} from "./gantt-okr.js";
 import {layerPicker, positionPicker, readLayers} from "./gantt-layers.js";
 import {describeRow, recordedSpan, selectionParams} from "./gantt-rows.js";
+import {planScopeButton, planScopeLabel} from "./gantt-scope.js";
 import {activityCatalog} from "./project-activity.js";
 import {planProjects} from "./project-participation.js";
 import {projectUpdatesPanel} from "./project-updates.js";
@@ -42,6 +43,7 @@ export function planningView(ui) {
     const {name: vault, root} = catalog || initial;
     const query = new URLSearchParams(location.hash.split("?")[1]);
     let plan = initial, selected = selectedId || query.get("row"), detail = null, inspector = null;
+    let selectedEntryKey = null;
     const rootKey = (projectView ? "project/" : "plan/") + id;
     const closed = !projectView && plan.status === "closed";
     const archive = closed ? archiveStamp(plan) : null;
@@ -164,7 +166,7 @@ export function planningView(ui) {
     function report(error) { if (view.isConnected) feedback.replaceChildren(notice(error.message)); }
     function setSelected(id) {
       selected = id;
-      history.replaceState(null, "", chartURL(id, scope));
+      history.replaceState(history.state, "", chartURL(id, scope));
     }
     function journalFor(group) {
       const address = {planId, kind:group.kind, id:group.id};
@@ -225,15 +227,16 @@ export function planningView(ui) {
       if (!editorDialogOpen() && !dragging && !document.hidden) refresh().catch(report);
     }
     window.addEventListener("focus", onFocus, {signal: life.signal});
-    async function choose(id, proposal, keepFocus = false) {
+    async function choose(id, proposal, keepFocus = false, entryKey = null) {
       if (editorDialogOpen()) return;
-      if (id === selected && (detail || closed) && !proposal) return;
+      if (id === selected && entryKey === selectedEntryKey && (detail || closed) && !proposal) return;
       const previous = selected;
       const sequence = ++refreshVersion;
       try {
         const next = id ? await readDetail(id) : null;
         if (!view.isConnected || sequence !== refreshVersion) return;
         setSelected(id);
+        selectedEntryKey = entryKey;
         detail = next;
         feedback.textContent = "";
         const row = plan.items.find(item => item.id === id);
@@ -246,7 +249,8 @@ export function planningView(ui) {
         drawInspector();
         if (row) stage.querySelector(".is-selected")?.scrollIntoView({block:"nearest"});
         detailPlace.scrollTop = 0;
-        if (proposal) inspector.dateForm(proposal);
+        if (proposal?.field === "readiness") inspector.readinessForm(proposal.trigger);
+        else if (proposal) inspector.dateForm(proposal);
         else if (!id && previous) {
           [...stage.querySelectorAll("[data-selection]")].find(control => control.dataset.selection === previous)?.focus({preventScroll:true});
         } else if (id && !keepFocus && window.matchMedia("(max-width: 600px)").matches) {
@@ -427,7 +431,7 @@ export function planningView(ui) {
         filter.addEventListener("change", () => {
           if (editorDialogOpen()) { filter.value = scope; return; }
           updateChart(() => { scope = filter.value; folded.clear(); }, "scope");
-          history.replaceState(null, "", chartURL(selected, scope));
+          history.replaceState(history.state, "", chartURL(selected, scope));
           if (selected && !(describeRow(plan, selected) ? hasVisibleSelection() : scopeRows.some(row => row.id === selected))) choose(null);
           else if (!selected) drawInspector();
         });
@@ -598,15 +602,25 @@ export function planningView(ui) {
         toggle.append(node("span", "gantt-disclosure", open ? "▾" : "▸"));
         return toggle;
       }
-      function percentage(tr, value, estimated, context = "") {
+      function percentage(tr, value, estimated, context = "", row = null, entryKey = null) {
         const cell = tr.insertCell();
         cell.className = "gantt-percent";
         const known = progressValue(value) !== null;
         const text = known ? (estimated ? "≈" : "") + progressText(value) : "—";
         const descriptor = known ? (estimated ? "Оценка готовности" : "Готовность") + " " + progressText(value) : "Готовность не записана";
-        cell.textContent = text;
         cell.title = descriptor + (context ? " · " + context : "");
-        cell.setAttribute("aria-label", cell.title);
+        if (row && !closed && !row.missing) {
+          const edit = button(known ? text : "Указать", "gantt-percent-edit", event =>
+            choose(row.id, {field:"readiness", trigger:event.currentTarget}, false, entryKey));
+          edit.dataset.readinessTask = row.id;
+          if (entryKey) edit.dataset.entryKey = entryKey;
+          edit.title = cell.title + " · изменить";
+          edit.setAttribute("aria-label", "Изменить готовность · " + row.title + " · " + descriptor);
+          cell.append(edit);
+        } else {
+          cell.textContent = text;
+          cell.setAttribute("aria-label", cell.title);
+        }
         return cell;
       }
       function progressBand(className, left, right, start, end, value) {
@@ -623,7 +637,7 @@ export function planningView(ui) {
         }
         return band;
       }
-      function groupRow(key, label, depth, caption, meta = "", span = null, expandable = true, value, estimated, selection = key) {
+      function groupRow(key, label, depth, caption, meta = "", span = null, expandable = true, value, estimated, selection = key, exclusion) {
         const tr = body.insertRow();
         tr.className = caption === "КР" ? "gantt-group gantt-result" : "gantt-group gantt-section";
         if (selection === rootKey) tr.classList.add("gantt-root");
@@ -636,6 +650,11 @@ export function planningView(ui) {
         const prefix = kindPrefix(caption, label);
         if (prefix) pick.append(node("span", "gantt-tree-kind", prefix));
         pick.append(node("span", "gantt-group-label", label));
+        if (selection.startsWith("group/")) exclusion ||= plan.exclusions?.find(item => item.kind === "group" && item.id === selection.slice(6));
+        if (exclusion) {
+          tr.classList.add("gantt-excluded");
+          pick.append(node("span", "gantt-scope-label", planScopeLabel(exclusion)));
+        }
         if (meta) pick.append(node("small", "", meta));
         fold.append(pick);
         tr.insertCell().append(fold);
@@ -675,7 +694,8 @@ export function planningView(ui) {
         for (const entry of folded.has(rootKey) ? [] : entries) {
           if (entry.row) taskRow(entry.row, entry);
           else groupRow(entry.key, entry.title, entry.level, {objective:"Цель", result:"КР"}[entry.kind],
-                        "", spans.get(entry.key), entry.expandable, entry.readiness, entry.hasEstimates, entry.kind === "outside" ? "group/outside" : entry.key);
+                        "", spans.get(entry.key), entry.expandable, entry.readiness, entry.hasEstimates,
+                        entry.kind === "outside" ? "group/outside" : entry.key, entry.exclusion);
         }
       } else {
         const groups = new Map();
@@ -696,6 +716,9 @@ export function planningView(ui) {
       }
       function taskRow(row, entry) {
         const tr = body.insertRow();
+        const exclusion = entry?.exclusion || row.exclusion;
+        const occurrence = entry?.key || null;
+        if (exclusion) tr.classList.add("gantt-excluded");
         const title = tr.insertCell(); title.className = "gantt-row-name";
         title.style.setProperty("--depth", Math.min((entry?.level ?? (grouping === "none" ? 0 : 1)) + 1, 6));
         if (row.missing && !closed) {
@@ -711,11 +734,12 @@ export function planningView(ui) {
         if (entry) {
           if (entry.expandable) title.append(toggleButton(entry.key, row.title, "gantt-tree-toggle"));
           if (entry.reference) {
-            const ref = button("↗ " + (row.title || row.id), "gantt-tree-reference", () => choose(row.id));
+            const ref = button("↗ " + (row.title || row.id), "gantt-tree-reference", () => choose(row.id, null, false, occurrence));
             const context = entry.contextOnly ? "Родительская работа" : "Общая работа";
             ref.title = context + " · открыть карточку";
             title.append(ref);
-            percentage(tr, row.readiness?.value, row.readiness?.kind === "estimate");
+            if (exclusion) title.append(node("span", "gantt-scope-label", planScopeLabel(exclusion)));
+            percentage(tr, row.readiness?.value, row.readiness?.kind === "estimate", "", row, occurrence);
             const cell = tr.insertCell();
             if (mode === "chart") {
               cell.className = "gantt-cell-track";
@@ -730,7 +754,9 @@ export function planningView(ui) {
           }
         }
         tr.dataset.task = row.id;
-        const task = button(row.title || row.id, "gantt-task", () => choose(row.id));
+        const task = button("", "gantt-task", () => choose(row.id, null, false, occurrence));
+        task.append(node("span", "gantt-task-title", row.title || row.id));
+        if (exclusion) task.append(node("span", "gantt-scope-label", planScopeLabel(exclusion)));
         task.dataset.selection = row.id;
         const dependent = entry?.resultId && entry.linkedToResult === false;
         if (dependent) task.title = "Подработа в этой ветви. Её готовность не входит в расчёт КР.";
@@ -742,8 +768,8 @@ export function planningView(ui) {
         title.append(task);
         const measured = row.readiness?.value;
         const state = scheduleState(row, statusDay);
-        if (state.kind) tr.classList.add("has-" + state.kind);
-        const progress = percentage(tr, measured, row.readiness?.kind === "estimate", state.text);
+        if (state.kind && !exclusion) tr.classList.add("has-" + state.kind);
+        const progress = percentage(tr, measured, row.readiness?.kind === "estimate", exclusion ? planScopeLabel(exclusion) : state.text, row, occurrence);
         if (mode === "list") {
           for (const field of Object.keys(timelineDates)) tr.insertCell().textContent = row[field] ? dateText(row[field]) : "—";
         } else {
@@ -780,7 +806,7 @@ export function planningView(ui) {
           cell.className = "gantt-cell-track";
           cell.append(lane);
         }
-        tr.addEventListener("click", event => { if (!event.target.closest("button,.gantt-grip")) choose(row.id); });
+        tr.addEventListener("click", event => { if (!event.target.closest("button,.gantt-grip")) choose(row.id, null, false, occurrence); });
       }
       function track(group) {
         const lane = node("div", group ? "gantt-lane gantt-group-lane" : "gantt-lane");
@@ -868,6 +894,9 @@ export function planningView(ui) {
     function drawInspector(pane) {
       inspector = null;
       const group = describeRow(plan, selected);
+      function scopeSettings(kind, id, title, exclusion) {
+        return {exclusion, scopeButton:planScopeButton(ui, {plan, kind, id, title, exclusion, refresh:refreshAfterEdit})};
+      }
       if (group?.kind === "project" && detail) {
         const project = node("section", "gantt-project-inspector");
         const header = node("div", "gantt-pane-heading");
@@ -880,6 +909,7 @@ export function planningView(ui) {
         detailPlace.replaceChildren(project);
       } else if (group && detail) {
         inspector = rowInspector(ui, {task:{...detail, readOnly:closed || detail.readOnly}, group, plan, root,
+          ...scopeSettings(group.kind, group.id, group.title, group.exclusion),
           pane, refresh:refreshAfterEdit, deselect: () => choose(null), selectMember: member => {
             if (editorDialogOpen()) return;
             if (scope && !scopeRows.some(row => row.id === member)) {
@@ -894,9 +924,19 @@ export function planningView(ui) {
           root, urlFor, deselect: () => choose(null)}));
       } else if (selected && detail) {
         const membership = projectView ? {projectId: id} : {planId};
+        const row = plan.items.find(r => r.id === selected);
+        const entry = selectedEntryKey && grouping === "tree" && plan.tree?.find(e => e.key === selectedEntryKey && e.id === selected);
         const rowUI = {...ui, api: (path, payload) => api(path,
           payload && path.startsWith("plan/") ? {...payload, ...membership} : payload)};
-        inspector = rowInspector(rowUI, {task: detail, row: plan.items.find(r => r.id === selected), plan, root,
+        inspector = rowInspector(rowUI, {task: detail, row, plan, root, urlFor,
+          ...scopeSettings("task", selected, row.title, entry?.exclusion || row.exclusion),
+          restoreReadinessFocus: trigger => {
+            const target = trigger.dataset.readinessTask
+              ? [...stage.querySelectorAll(".gantt-percent-edit")].find(button =>
+                button.dataset.readinessTask === row.id && button.dataset.entryKey === trigger.dataset.entryKey)
+              : detailPlace.querySelector(".gantt-readiness-edit");
+            target?.focus({preventScroll:true});
+          },
           pane, refresh:refreshAfterEdit, deselect: () => choose(null), selectRelated: async id => {
             const row = plan.items.find(item => item.id === id);
             if (!row) return;
