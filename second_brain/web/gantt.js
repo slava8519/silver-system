@@ -44,6 +44,7 @@ export function planningView(ui) {
     const query = new URLSearchParams(location.hash.split("?")[1]);
     let plan = initial, selected = selectedId || query.get("row"), detail = null, inspector = null;
     let selectedEntryKey = null;
+    let inspectorTrigger = null;
     const rootKey = (projectView ? "project/" : "plan/") + id;
     const closed = !projectView && plan.status === "closed";
     const archive = closed ? archiveStamp(plan) : null;
@@ -227,6 +228,21 @@ export function planningView(ui) {
       if (!editorDialogOpen() && !dragging && !document.hidden) refresh().catch(report);
     }
     window.addEventListener("focus", onFocus, {signal: life.signal});
+    async function activateRow(event, id, entryKey = null) {
+      const trigger = event.currentTarget;
+      const keyboard = event.detail === 0;
+      await choose(id, undefined, keyboard, entryKey);
+      if (keyboard && selected === id && view.isConnected) {
+        inspectorTrigger = trigger;
+        detailPlace.querySelector("h2")?.focus({preventScroll:true});
+      }
+    }
+    detailPlace.addEventListener("keydown", event => {
+      if (event.key === "Escape" && selected && !event.defaultPrevented && !editorDialogOpen()) {
+        event.preventDefault();
+        choose(null);
+      }
+    });
     async function choose(id, proposal, keepFocus = false, entryKey = null) {
       if (editorDialogOpen()) return;
       if (id === selected && entryKey === selectedEntryKey && (detail || closed) && !proposal) return;
@@ -236,6 +252,7 @@ export function planningView(ui) {
         const next = id ? await readDetail(id) : null;
         if (!view.isConnected || sequence !== refreshVersion) return;
         setSelected(id);
+        if (id) inspectorTrigger = null;
         selectedEntryKey = entryKey;
         detail = next;
         feedback.textContent = "";
@@ -252,7 +269,9 @@ export function planningView(ui) {
         if (proposal?.field === "readiness") inspector.readinessForm(proposal.trigger);
         else if (proposal) inspector.dateForm(proposal);
         else if (!id && previous) {
-          [...stage.querySelectorAll("[data-selection]")].find(control => control.dataset.selection === previous)?.focus({preventScroll:true});
+          const rowControl = [...stage.querySelectorAll("[data-selection]")].find(control => control.dataset.selection === previous);
+          (inspectorTrigger?.isConnected ? inspectorTrigger : rowControl)?.focus({preventScroll:true});
+          inspectorTrigger = null;
         } else if (id && !keepFocus && window.matchMedia("(max-width: 600px)").matches) {
           detailPlace.querySelector("h2")?.focus({preventScroll: true});
         }
@@ -645,7 +664,7 @@ export function planningView(ui) {
         fold.style.setProperty("--depth", selection === rootKey ? 0 : Math.min(depth + 1, 6));
         if (expandable) fold.append(toggleButton(key, label, "gantt-group-toggle"));
         else fold.append(node("span", "gantt-fold-space"));
-        const pick = button("", "gantt-group-select", () => choose(selection));
+        const pick = button("", "gantt-group-select", event => activateRow(event, selection));
         pick.dataset.selection = selection;
         const prefix = kindPrefix(caption, label);
         if (prefix) pick.append(node("span", "gantt-tree-kind", prefix));
@@ -734,7 +753,7 @@ export function planningView(ui) {
         if (entry) {
           if (entry.expandable) title.append(toggleButton(entry.key, row.title, "gantt-tree-toggle"));
           if (entry.reference) {
-            const ref = button("↗ " + (row.title || row.id), "gantt-tree-reference", () => choose(row.id, null, false, occurrence));
+            const ref = button("↗ " + (row.title || row.id), "gantt-tree-reference", event => activateRow(event, row.id, occurrence));
             const context = entry.contextOnly ? "Родительская работа" : "Общая работа";
             ref.title = context + " · открыть карточку";
             title.append(ref);
@@ -754,7 +773,7 @@ export function planningView(ui) {
           }
         }
         tr.dataset.task = row.id;
-        const task = button("", "gantt-task", () => choose(row.id, null, false, occurrence));
+        const task = button("", "gantt-task", event => activateRow(event, row.id, occurrence));
         task.append(node("span", "gantt-task-title", row.title || row.id));
         if (exclusion) task.append(node("span", "gantt-scope-label", planScopeLabel(exclusion)));
         task.dataset.selection = row.id;

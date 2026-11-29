@@ -25,9 +25,9 @@ def source_page(root, action, data):
         raise ValueError("Выберите от 1 до 20 строк и неотрицательное смещение.")
     match = data.get("match", "").strip().casefold()
     if action == "sources":
-        rows = ({"id": r["id"], "title": r["title"], "path": p.relative_to(root).as_posix()}
-                for p, r in storage.iter_records(root) if r["type"] in ("note", "project")
-                and match in (r["title"] + " " + p.relative_to(root).as_posix()).casefold())
+        rows = ({key: r[key] for key in ("id", "title", "path")}
+                for r in storage.record_headers(root, ("note", "project"), skip_invalid=True)
+                if match in (r["title"] + " " + r["path"]).casefold())
         return brief.page(rows, limit, offset)
     path = storage.find_record(root, data.get("id"))
     record = storage.read_record(path, include_raw=True)
@@ -60,7 +60,7 @@ def write(root, action, data, *, gantt_view=False):
         from .okr_editing import rename
         _fields(data, common | {"title", "kind"}, ("resultId",))
         return rename(kr, data["id"], kind=data["kind"], title=data["title"], revision=data["revision"],
-                      result_id=data.get("resultId"))
+                      result_id=data.get("resultId"), actor="manual")
     if action == "initiative":
         from .okr_editing import create_initiative
         _fields(data, common | {"title", "requestId"}, ("projectId",))
@@ -88,8 +88,26 @@ def write(root, action, data, *, gantt_view=False):
         _fields(data, common | {"weight"}, ("taskId",))
         return Progress(root).set_weight(data["id"], weight=data["weight"], revision=data["revision"],
                                          task_id=data.get("taskId"))
-    _fields(data, common | {"value", "date", "kind"}, ("reason", "source", "ownerConfirmed"))
-    return Progress(root).set_readiness(data["id"], value=data["value"], date=data["date"], kind=data["kind"],
-                                        revision=data["revision"], actor="manual", reason=data.get("reason"),
-                                        source=data.get("source"), owner_confirmed=data.get("ownerConfirmed", False),
-                                        from_gantt=gantt_view)
+    required = common | {"value", "date", "kind"}
+    if not gantt_view:
+        if not {"resultId", "expectedPlanId"} <= data.keys():
+            raise storage.ConflictError("Форма устарела. Перечитайте текущую карточку перед изменением готовности.")
+        required |= {"resultId", "expectedPlanId"}
+    _fields(data, required, ("reason", "source", "ownerConfirmed", "count"))
+    with storage._write_lock(root):
+        if not gantt_view:
+            from .planning import _membership
+            try:
+                result = kr._find(data["resultId"])[2]
+                objective = result.get("objective_id")
+                plan_id = kr._objective(objective)["planId"] if objective else None
+                if plan_id is not None:
+                    kr._active_plan(plan_id, closed_message="План закрыт. Для изменения готовности откройте текущую карточку работы.")
+            except FileNotFoundError as error:
+                raise storage.ConflictError("Карточка КР или её план больше недоступны. Обновите карточку.") from error
+            if plan_id != data["expectedPlanId"] or data["id"] not in _membership(result["body"])[0]:
+                raise storage.ConflictError("План или состав инициатив КР изменился. Обновите карточку.")
+        return Progress(root).set_readiness(data["id"], value=data["value"], date=data["date"], kind=data["kind"],
+                                            revision=data["revision"], actor="manual", reason=data.get("reason"),
+                                            source=data.get("source"), owner_confirmed=data.get("ownerConfirmed", False),
+                                            count=data.get("count"), from_gantt=gantt_view)

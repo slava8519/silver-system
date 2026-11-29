@@ -19,13 +19,7 @@ def included_projects(root, plan, projects=None):
     if not identifiers:
         return []
     if projects is None:
-        projects = {}
-        for _, record in storage.iter_records(root):
-            key = record["id"]
-            if key in identifiers and record["type"] == "project":
-                if key in projects:
-                    raise ValueError(f"Один ID найден в нескольких карточках проектов: {key}")
-                projects[key] = record
+        projects = {r["id"]: r for r in storage.record_headers(root, ("project",), identifiers)}
     return [{"id": key, "title": projects.get(key, {}).get("title"),
              "direction": projects.get(key, {}).get("direction")} for key in identifiers]
 
@@ -76,7 +70,7 @@ class ProjectMembership:
             if (project_id in members) == present:
                 return self._result(path, plan, project_id, present=present, changed=False)
             _check_revision(revision, plan["revision"])
-            newline = "\r\n" if header.startswith(b"---\r\n") else "\n"
+            newline = storage.header_newline(header)
             if present:
                 project_path, project = self._project(project_id)
                 title = project["title"]
@@ -113,7 +107,7 @@ class ProjectMembership:
             if task_id in direct or task_id in linked.get(plan_id, ()):
                 return {**self._result(path, plan, project_id, present=True, changed=False), "taskId": task_id}
             _check_revision(revision, plan["revision"])
-            newline = "\r\n" if header.startswith(b"---\r\n") else "\n"
+            newline = storage.header_newline(header)
             planning._insert_task(lines, end, task, target, path, newline)
             saved = self._save(entry, lines, project_id=project_id, title=project["title"], present=True,
                                actor=actor, newline=newline, task_id=task_id, task_title=task["title"])

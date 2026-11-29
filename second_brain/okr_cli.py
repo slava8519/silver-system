@@ -157,6 +157,8 @@ def _board_page(board, args):
     else:
         sources = {"unlinkedTaskIds": tasks, "missingTaskIds": tasks,
                    "emptyObjectiveIds": goals, "emptyResultIds": children}
+        if "unavailableReadinessTaskIds" in board["gaps"]:
+            sources["unavailableReadinessTaskIds"] = tasks
         rows = []
         for kind, entities in sources.items():
             affected = set(board["gaps"][kind])
@@ -222,7 +224,8 @@ def run(root, args):
     service = KeyResults(root)
     if args.command == "okr-rename":
         from .okr_editing import rename
-        return rename(service, args.id, kind=args.kind, title=args.title, revision=args.revision, result_id=args.result)
+        return rename(service, args.id, kind=args.kind, title=args.title, revision=args.revision, result_id=args.result,
+                      actor="ai")
     if args.command == "okr-initiative-create":
         from .okr_editing import create_initiative
         return create_initiative(service, args.id, title=args.title, project=args.project,

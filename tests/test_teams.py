@@ -25,6 +25,26 @@ class TeamTests(unittest.TestCase):
     def group(self, name):
         return self.teams.create(name, request_id=name)
 
+    def test_unknown_schema_in_unrelated_person_does_not_hide_owner_or_roster(self):
+        owner = self.person("Ада")
+        outsider = self.person("Зоя")
+        group = self.group("Семья")
+        roster = self.teams.member(group["id"], owner["id"], present=True, revision=group["revision"])
+        context = self.teams.set_context(revision=self.teams.context()["revision"], owner=owner["id"], team=group["id"])
+        path = self.root / outsider["path"]
+        path.write_bytes(path.read_bytes().replace(b"schema_version: 1", b"schema_version: 2"))
+        self.assertEqual(self.teams.people.detail(owner["id"])["id"], owner["id"])
+        self.assertEqual(self.teams.show(group["id"]), roster)
+        self.assertEqual(self.teams.context(), context)
+        for offset in (0, 1):
+            page = self.teams.people.candidate_page("Ад", limit=1, offset=offset)
+            self.assertEqual(page["items"], [] if offset else [owner])
+            self.assertIn(outsider["path"], page["warning"])
+        with self.assertRaises(storage.UnsupportedSchema):
+            self.teams.people.candidates("Ад")
+        with self.assertRaisesRegex(ValueError, r"версия схемы 2.*Зоя"):
+            self.teams.people.detail(outsider["id"])
+
     def test_empty_context_reads_without_creating_files_or_picking_someone(self):
         before = set(self.root.rglob("*"))
         blank = self.teams.context()

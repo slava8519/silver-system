@@ -8,7 +8,7 @@ import re
 import uuid
 
 from . import evidence, storage
-from .okr import _check_date, _check_quote, _check_revision, _measured_date, _number, _text, _valid_revision
+from .okr import _check_date, _check_quote, _check_revision, _dated_observation, _measured_date, _number, _text, _valid_revision
 
 
 _BEGIN, _END = "<!-- okr-criteria -->", "<!-- /okr-criteria -->"
@@ -36,15 +36,22 @@ def _value(criterion, value):
     return value
 
 
-def _validate_observation(criterion, value, date, quote, line):
+def _validate_observation(criterion, value, date, quote, line=None):
     if criterion["kind"] == "numeric":
-        _check_quote(value, criterion["unit"], date, quote, full_line=line)
+        _check_quote(value, criterion["unit"], date, quote, full_line=line, allow_counts=True)
         return
-    _check_date(date, line)
-    # The owner classifies the cited statement. Where the statement explicitly
-    # records a yes/no answer, reject a contradictory submitted choice.
     def answers(text):
         return {word.casefold() in ("да", "yes", "true") for word in _YES_NO.findall(text)}
+    # An entire multi-date line selected in the browser is also the saved quotation.
+    if line is None and len(answers(quote)) > 1:
+        line = quote
+    if line is None:
+        line = quote
+        _check_date(date, line)
+    else:
+        line, quote, _ = _dated_observation(date, line, quote)
+    # The owner classifies the cited statement. Where the statement explicitly
+    # records a yes/no answer, reject a contradictory submitted choice.
     full, excerpt = answers(line), answers(quote)
     bare = quote.strip().casefold() in ("да", "нет", "yes", "no", "true", "false")
     if ((full and value not in full) or (excerpt and value not in excerpt)
@@ -93,7 +100,7 @@ def _row(event, criterion):
     return _visible(event, criterion) + _PREFIX + storage.comment_json(event) + " -->"
 
 
-def _read(record):
+def _read(record, *, source_lines=None):
     lines = record["body"].splitlines()
     if not any(marker in record["body"] for marker in (_BEGIN, _END, _PREFIX)):
         return {}, None
@@ -148,9 +155,11 @@ def _read(record):
                     value = _value(criterion, event["value"])
                     date = _measured_date(event["date"])
                     source = evidence.linked_source(event["source"])
-                    _validate_observation(criterion, value, date, source["quote"], source["quote"])
+                    _validate_observation(criterion, value, date, source["quote"])
                     ledger = criterion["baselineHistory" if action == "baseline" else "history"]
                     ledger.append({"value": value, "date": date, "source": source})
+                    if source_lines is not None:
+                        source_lines.append((record["body_start"] + i, source))
                 else:
                     raise ValueError
             if visible != _visible(event, criterion):
@@ -207,7 +216,7 @@ def summarize(root, record, metric_history, detailed):
 def _save(service, entry, end, rows, *, target=None):
     from .okr import _parse_key_result
     path, original, record, header = entry
-    newline = "\r\n" if header.startswith(b"---\r\n") else "\n"
+    newline = storage.header_newline(header)
     if target is not None:
         header = storage._patch_header(header, record, {"target": target})
     lines = record["body"].splitlines(keepends=True)

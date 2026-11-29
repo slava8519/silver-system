@@ -13,6 +13,23 @@ from second_brain.webserver import server
 
 
 class KeyResultWebTests(unittest.TestCase):
+    def test_planning_reads_only_the_related_cards(self):
+        area = storage.read_record(storage.create(self.root, "direction", "Полевые работы"))["id"]
+        project = storage.create(self.root, "project", "Экспедиция", direction=area)
+        project_id = storage.read_record(project)["id"]
+        planning = Planning(self.root)
+        plan = planning.create_plan("Сезон")
+        goal = self.service.create_objective("Завершить замеры", plan_id=plan["id"], direction=area)
+        task = planning.create_task("Собрать образцы", project=project_id)
+        kr = self.service.create("Образцы описаны", objective_id=goal["id"], task_ids=[task["id"]])
+        personal = storage.create(self.root, "note", "Другая тема", "Заметка в другой части хранилища.")
+        personal.write_bytes(personal.read_bytes().replace(b"schema_version: 1", b"schema_version: 2"))
+        self.assertEqual(planning.task(task["id"])["direction"], area)
+        self.assertEqual(self.request("/api/plan/okr-board?id=" + plan["id"])["items"][0]["projectTitle"], "Экспедиция")
+        self.assertEqual(self.request("/api/plan/okr?id=" + kr["id"])["directionTitle"], "Полевые работы")
+        self.assertEqual(self.request("/api/plan/okr-options")["tasks"][0]["projectTitle"], "Экспедиция")
+        self.assertEqual([r["id"] for r in self.request("/api/plan/okr-sources")["items"]], [project_id])
+
     def test_source_picker_keeps_current_project_coordinates_after_rotation(self):
         path = storage.create(self.root, "project", "Сад", body=(
             "## История статусов\n### 2024-01-01\nПолив согласован.\n"
@@ -81,6 +98,39 @@ class KeyResultWebTests(unittest.TestCase):
         self.assertEqual(self.request("/api/plan/okr?id=" + card["id"])["tasks"], [])
         self.request("/api/plan/okr?id=missing", 404)
 
+    def test_result_readiness_checks_current_plan_and_membership(self):
+        area = storage.read_record(storage.create(self.root, "direction", "Дом"))["id"]
+        planning = Planning(self.root)
+        task = planning.create_task("Собрать вещи")
+        plan = planning.create_plan("Декабрь")["id"]
+        goal = self.service.create_objective("Переехать", plan_id=plan, direction=area)
+        result = self.service.create("Коробки готовы", objective="Переезд", direction=area,
+                                     task_ids=[task["id"]], unit="шт")
+        url = "/api/plan/okr/readiness"
+        payload = {"id": task["id"], "resultId": result["id"], "expectedPlanId": None,
+                   "revision": task["revision"], "date": "2026-11-29", "value": "10",
+                   "kind": "estimate", "reason": "Решение владельца"}
+        # Existing stand-alone results remain editable until linked to a plan.
+        payload["revision"] = self.request(url, data=payload)["revision"]
+        result = self.service.assign_objective(result["id"], goal["id"], result["revision"])
+        payload["value"] = "20"
+        self.request(url, 409, data=payload)
+        payload["expectedPlanId"] = plan
+        saved = self.request(url, data=payload)
+        self.assertEqual(saved["readiness"]["value"], "20")
+        self.assertNotIn("origin", saved["readiness"])
+        payload.update(revision=saved["revision"], value="30")
+        planning.add_task(plan, task["id"])
+        result = self.service.unlink(result["id"], task["id"], result["revision"])
+        self.request(url, 409, data=payload)
+        self.service.link(result["id"], task["id"], result["revision"])
+        cycles = Cycles(self.root)
+        cycles.close(plan, cycles.preview(plan)["revision"])
+        self.assertIn("текущую карточку", self.request(url, 409, data=payload)["error"])
+        old_tab = {k: v for k, v in payload.items() if k not in {"resultId", "expectedPlanId"}}
+        self.assertIn("Перечитайте текущую карточку", self.request(url, 409, data=old_tab)["error"])
+        self.assertEqual(planning.task(task["id"])["revision"], saved["revision"])
+
     def test_record_criteria_from_source_picker_and_view_weighted_work_in_closed_period(self):
         area = storage.read_record(storage.create(self.root, "direction", "Работа"))["id"]
         planning = Planning(self.root)
@@ -105,7 +155,8 @@ class KeyResultWebTests(unittest.TestCase):
         result = post("weight", result, weight="1")
         self.assertIsNone(self.service.show(result_id)["measurement"])
         result = post("weight", result, taskId=task["id"], weight="1")
-        post("readiness", task, kind="estimate", value="50.5", date="2026-11-23", reason="Ручная оценка")
+        post("readiness", task, kind="estimate", value="50.5", date="2026-11-23", reason="Ручная оценка",
+             resultId=result_id, expectedPlanId=plan)
         read = self.request("/api/plan/okr-board?id=" + plan)
         self.assertEqual(read["progress"]["value"], "50.5")
         live_chart = self.request("/api/plan?id=" + plan)
@@ -121,8 +172,10 @@ class KeyResultWebTests(unittest.TestCase):
         self.assertFalse(result["criteriaMet"])
         cycle = Cycles(self.root)
         cycle.close(plan, cycle.preview(plan)["revision"])
+        active_plan = planning.create_plan("Следующий период")["id"]
+        planning.add_task(active_plan, task["id"])
         post("readiness", planning.task(task["id"]), kind="fact", value="100", date="2026-11-25",
-             reason="Подтверждено после закрытия")
+             reason="Подтверждено после закрытия", planId=active_plan)
         note.write_text(note.read_text().replace("Вне покрытия 4%.", "Вне покрытия 9%."))
         self.assertTrue(self.service.show(result_id)["measurement"]["source"]["unavailable"])
         old = self.request("/api/plan/okr-board?id=" + plan)

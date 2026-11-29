@@ -73,6 +73,9 @@ def _measured_date(value):
 _GROUPED_INTEGER = r"[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})+"
 _QUANTITY = rf"(?<![\w.,+−/-])([+−-]?(?:(?:{_GROUPED_INTEGER}|[0-9]+)(?:[.,][0-9]+)?|[.,][0-9]+))"
 _UNGROUP = str.maketrans("", "", " \u00a0\u202f")
+_COUNT_INTEGER = rf"(?:{_GROUPED_INTEGER}|[0-9]+)"
+_AFTER_COUNT_OF = re.compile(r"[0-9]\s+из\s+$", re.IGNORECASE)
+_COUNT_MODIFIER = r"(?i:[а-яё-]+(?:ых|их))"
 
 
 def _check_date(date, line):
@@ -82,20 +85,75 @@ def _check_date(date, line):
     return dates
 
 
-def _check_quote(value, unit, date, quote, *, full_line=None):
+def _dated_observation(date, line, quote):
+    """Select the same dated statement for both the source context and its quoted value."""
+    dates = _check_date(date, line)
+    if len(set(dates.values())) <= 1:
+        return line, quote, dates
+    candidates = []
+    # Splitting outside decimals and written dates keeps both 0.5 and 22.11.2026 intact.
+    for statement in re.split(r"(?<=[.!?])\s+|[;|]", line):
+        statement = statement.strip()
+        stated_dates = evidence.date_spans(statement)
+        if set(stated_dates.values()) != {date}:
+            continue
+        if quote in statement:
+            candidates.append((statement, quote, stated_dates))
+        elif statement in quote:
+            # The browser submits the entire selected line.
+            candidates.append((statement, statement, stated_dates))
+    if len(candidates) != 1:
+        raise ValueError("В строке несколько дат. Выберите отдельную фразу с датой и её результатом.")
+    return candidates[0]
+
+
+def _count_in_quote(value, unit, line, dates, excerpts):
+    # «6 из 10 успешных прогонов»: only the numerator is the observed count.
+    # Match the whole number first, then inspect its left boundary so that a
+    # rejected signed/grouped number cannot match again from a later digit.
+    pattern = rf"(?<![0-9])({_COUNT_INTEGER})\s+(?i:из)\s+({_COUNT_INTEGER})\s+(?:{_COUNT_MODIFIER}\s+)*{unit}"
+    for pair in re.finditer(pattern, line):
+        if pair.start() and re.match(r"[\w.,:+−/-]", line[pair.start() - 1]):
+            continue
+        if _AFTER_COUNT_OF.search(line, 0, pair.start()):
+            continue
+        if any(a < pair.end(2) and pair.start() < b for a, b in dates):
+            continue
+        done, total = (Decimal(number.translate(_UNGROUP)) for number in pair.groups())
+        if done == Decimal(value) and done <= total and any(a <= pair.start() and pair.end() <= b for a, b in excerpts):
+            return True
+    return False
+
+
+def _check_quote(value, unit, date, quote, *, full_line=None, allow_counts=False):
     # A short quotation must contain a whole measured quantity from the
     # original line. Substrings of a signed value, a date or a group of
     # thousands can otherwise masquerade as independent measurements.
     line = full_line if full_line is not None else quote
-    dates = _check_date(date, line)
-    units = re.compile(_QUANTITY + r"\s*" + re.escape(unit) + r"(?![\w/])")
+    if full_line is not None:
+        line, quote, dates = _dated_observation(date, line, quote)
+    else:
+        dates = _check_date(date, line)
+    unit_pattern = re.escape(unit) + r"(?![\w/])"
+    excerpts = [m.span() for m in re.finditer(re.escape(quote), line)]
+    if allow_counts and unit[0].isalpha() and _count_in_quote(value, unit_pattern, line, dates, excerpts):
+        return
+    units = re.compile(_QUANTITY + r"\s*" + unit_pattern)
     for m in units.finditer(line):
+        # Earlier journals accepted «10 прогонов» within «6 из 10 прогонов».
+        # Keep them readable. New observations always have the full source line.
+        if allow_counts and full_line is not None and _AFTER_COUNT_OF.search(line, 0, m.start()):
+            continue
         if any(a < m.end(1) and m.start(1) < b for a, b in dates):
             continue
         if _number(m[1].translate(_UNGROUP)) != value:
             continue
-        if any(q.start() <= m.start() and m.end() <= q.end() for q in re.finditer(re.escape(quote), line)):
+        if any(a <= m.start() and m.end() <= b for a, b in excerpts):
             return
+    if full_line is not None and line != full_line:
+        raise ValueError(f"Фраза за {date} не подтверждает {value} {unit}. Уточните цитату или значение.")
+    if allow_counts:
+        raise ValueError("Приведите значение с единицей измерения или полный счёт «сколько из скольких» с единицей.")
     raise ValueError("В цитате должны быть записаны измеренное значение и его единица рядом.")
 
 
@@ -123,7 +181,7 @@ def _ledger(record):
             date = _measured_date(stamp)
             value = _number(raw_value)
             source = evidence.linked_source(json.loads(raw_source[:-4]))
-            _check_quote(value, record["unit"], date, source["quote"])
+            _check_quote(value, record["unit"], date, source["quote"], allow_counts=True)
         except (KeyError, ValueError, TypeError) as error:
             raise storage.ConflictError(
                 f'Проверьте измерение в «{record["title"]}», строка {i + record["body_start"]}.'
@@ -194,11 +252,11 @@ class KeyResults:
             raise FileNotFoundError(f"Цель не найдена: {identifier}")
         return found[0]
 
-    def _active_plan(self, identifier):
+    def _active_plan(self, identifier, *, closed_message="План закрыт. Выберите активный план."):
         from .cycles import closed_metadata
         path, _, record, _ = self.planning._find("plan", identifier)
         if closed_metadata(record) is not None:
-            raise storage.ConflictError("План закрыт. Выберите активный план.")
+            raise storage.ConflictError(closed_message)
         return path, record
 
     def create_objective(self, title, *, plan_id, direction, request_id=None):
@@ -258,8 +316,7 @@ class KeyResults:
         plan_id = plan["id"]
         goals = {o["id"]: o for o in self._objectives({plan_id})}
         directions = {goal["direction"] for goal in goals.values()}
-        names = {r["id"]: r["title"] for _, r in storage.iter_records(self.root)
-                 if r["id"] in directions and r["type"] == "direction"} if directions else {}
+        names = {r["id"]: r["title"] for r in storage.record_headers(self.root, ("direction",), directions)}
         for goal in goals.values():
             goal["directionTitle"] = names.get(goal["direction"])
             goal.pop("creation_hash")
@@ -307,6 +364,10 @@ class KeyResults:
                 enrich_frozen_contributions(plan["items"], structure)
             else:
                 plan, structure = self._active_board(path, record)
+                needs_review = [row["id"] for row in plan["items"]
+                                if ((row.get("readiness") or {}).get("source") or {}).get("unavailable")]
+                if needs_review:
+                    structure["gaps"]["unavailableReadinessTaskIds"] = needs_review
             add_board_shares(structure)
             items = plan.pop("items")
             empty = {"objectives": [], "gaps": {"unlinkedTaskIds": [], "emptyObjectiveIds": [],
@@ -448,7 +509,7 @@ class KeyResults:
 
     def _insert(self, entry, position, line):
         path, data, record, header = entry
-        newline = "\r\n" if header.startswith(b"---\r\n") else "\n"
+        newline = storage.header_newline(header)
         lines = record["body"].splitlines(keepends=True)
         lines.insert(position, line + newline)
         updated = header + "".join(lines).encode()
@@ -472,7 +533,7 @@ class KeyResults:
             if record["direction"] != parent["direction"]:
                 raise ValueError("Выберите цель в том же направлении, что и ключевой результат.")
             header = storage._patch_header(header, record, {"objective_id": objective_id})
-            newline = "\r\n" if header.startswith(b"---\r\n") else "\n"
+            newline = storage.header_newline(header)
             link = storage.markdown_link(parent["title"], self.root / parent["path"], path.parent)
             note = f"Цель плана — {link} {storage.id_marker('objective', objective_id)}"
             updated = header + (record["body"] + newline + newline + note + newline).encode()
@@ -502,7 +563,7 @@ class KeyResults:
             if not record["unit"]:
                 raise ValueError("У этого результата нет основной числовой метрики. Выберите критерий.")
             checked, full_line = evidence.verify_source_line(self.root, source)
-            _check_quote(value, record["unit"], date, checked["quote"], full_line=full_line)
+            _check_quote(value, record["unit"], date, checked["quote"], full_line=full_line, allow_counts=True)
             rows, end = _ledger(record)
             for _, past in rows:
                 prior = past["source"]

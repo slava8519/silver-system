@@ -70,18 +70,26 @@ export function teamViews(ui) {
   }
 
   // Searches and page turns share the same request counter so a late reply cannot replace newer choices.
-  async function pages(host, {load, row, empty, searchLabel, first, itemsKey="items"}) {
+  async function pages(host, {load, row, empty, searchLabel, first, itemsKey="items", directoryParams}) {
     const list = node("div", "team-list");
     list.setAttribute("aria-live", "polite");
-    let sequence = 0, match = "";
+    let sequence = 0, match = directoryParams?.get("match") || "";
+    function selectPage(offset) {
+      if (!directoryParams) return show(offset);
+      const next = new URLSearchParams(directoryParams);
+      if (match) next.set("match", match); else next.delete("match");
+      if (offset) next.set("offset", offset); else next.delete("offset");
+      go("#people" + (next.size ? "?" + next : ""));
+    }
     if (searchLabel) {
       const form = node("form", "people-search");
       const input = node("input");
       input.type = "search";
+      input.value = match;
       const find = node("button", "button button-secondary", "Найти");
       form.append(labelled(searchLabel, input), find);
       form.addEventListener("submit", event => {
-        event.preventDefault(); match = input.value.trim(); show(0);
+        event.preventDefault(); match = input.value.trim(); selectPage(0);
       });
       host.append(form);
     }
@@ -93,16 +101,18 @@ export function teamViews(ui) {
         if (run !== sequence || !list.isConnected) return;
         const items = page[itemsKey];
         list.replaceChildren(...items.map(item => row(item, page)));
+        if (page.warning) list.append(notice(page.warning));
         if (!items.length) list.append(node("p", "muted", match ? "Совпадений не найдено." : empty));
         if (offset || offset + items.length < page.total) {
           const nav = node("div", "work-tools intake-pager");
-          if (offset) nav.append(button("Назад", "intake-action", () => show(Math.max(0,offset-pageSize))));
-          if (offset + items.length < page.total) nav.append(button("Дальше", "intake-action", () => show(offset+items.length)));
+          if (offset) nav.append(button("Назад", "intake-action", () => selectPage(Math.max(0,offset-pageSize))));
+          if (offset + items.length < page.total) nav.append(button("Дальше", "intake-action", () => selectPage(offset+items.length)));
           list.append(nav);
         }
       } catch (error) { if (run === sequence) list.replaceChildren(notice(error.message)); }
     }
-    await show(0,first);
+    const offset = Number(directoryParams?.get("offset") || 0);
+    await show(Number.isSafeInteger(offset) && offset >= 0 ? offset : 0, first);
   }
 
   function picker(searchFor, caption, choose) {
@@ -188,6 +198,7 @@ export function teamViews(ui) {
     if (area) box.append(link("Все люди", "#people", "text-link"));
     view.append(box);
     await pages(box, {
+      directoryParams:params,
       searchLabel:teams ? "Название команды" : "Имя или другое название",
       load:args => api(endpoint(teams ? "teams" : "people", {...args, ...(!teams && direction ? {direction} : {})})),
       row: item => {

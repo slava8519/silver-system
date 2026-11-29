@@ -12,7 +12,7 @@ import uuid
 from . import brief, report_sources, storage
 from .markdown_sections import fenced_lines
 from .report_defaults import BUILTIN_TEMPLATES
-from .weekly_report import _issue_catalog
+from .weekly_report import _issue_catalog, legacy_snapshot_links
 
 TEMPLATES = "Settings/Templates/Reports"
 SERIES = "Settings/Formats/ReportSeries"
@@ -24,7 +24,7 @@ _SOURCE = "<!-- report-source "
 _TEMPLATE_FIELDS = ("version", "audience", "guidance", "parent_revision")
 _ISSUE_FIELDS = ("template_id", "template_version", "template_revision", "series_id", "period_start",
                  "period_end", "created_at", "as_of", "release_date",
-                 "editorial_status", "finalized_at", "publication_status", "draft")
+                 "editorial_status", "finalized_at", "finalized_unavailable", "publication_status", "draft")
 _SERIES_FIELDS = ("template_id", "cadence", "period_start")
 
 
@@ -213,7 +213,7 @@ def save_template(root, *, title, audience, guidance, body, id=None, revision=No
         return get_template(root, identifier, version)
 
 
-def _records(root, folder, kind, fields):
+def _records(root, folder, kind, fields, *, by_path=False):
     """List compact headers without opening issue prose or mistaking a free-form note for a report."""
     rows = {}
     for path in storage.iter_markdown_paths(root, folders=(folder,)):
@@ -221,9 +221,11 @@ def _records(root, folder, kind, fields):
         if not re.search(rb"(?m)^type:[ \t]*[\"']?" + kind.encode() + rb"[\"']?[ \t]*(?:#.*)?\r?$", data):
             continue
         rec, _ = storage._parse_record(path, data, kinds=(kind,), optional_scalars=fields)
-        if rec["id"] in rows:
-            raise storage.ConflictError(f"Один ID найден в нескольких файлах: {rec['id']}.")
-        rows[rec["id"]] = {**rec, "path": path.relative_to(root).as_posix()}
+        relative = path.relative_to(root).as_posix()
+        key = relative if by_path else rec["id"]
+        if key in rows:
+            raise storage.ConflictError(f"Один ID найден в нескольких файлах: {rows[key]['path']}, {relative}.")
+        rows[key] = {**rec, "path": relative}
     return rows
 
 
@@ -276,7 +278,7 @@ def list_series(root, limit=20, offset=0, due_on=None):
         due_on = _day(due_on).isoformat()
     with storage._vault_lock(root, write=False):
         records = _records(root, SERIES, "report_series", _SERIES_FIELDS)
-        issues = _records(root, "Reports", "report_issue", _ISSUE_FIELDS)
+        issues = _records(root, "Reports", "report_issue", _ISSUE_FIELDS, by_path=True)
         rows = [_series_view(row, issues) for row in sorted(records.values(), key=lambda r: r["title"].casefold())]
         return _page((r for r in rows if due_on is None or r["nextEnd"] <= due_on), limit, offset)
 
@@ -287,7 +289,7 @@ def get_series(root, id):
         row = _records(root, SERIES, "report_series", _SERIES_FIELDS).get(_id(id))
         if row is None:
             raise FileNotFoundError("Серия не найдена.")
-        return _series_view(row, _records(root, "Reports", "report_issue", _ISSUE_FIELDS))
+        return _series_view(row, _records(root, "Reports", "report_issue", _ISSUE_FIELDS, by_path=True))
 
 
 def create_series(root, *, title, template_id, cadence, start, request_id=None):
@@ -348,18 +350,26 @@ def list_issues(root, *, series_id=None, match=None, status=None, limit=20, offs
         raise ValueError("Неизвестный статус выпуска.")
     term = _text(match, "Поиск по названию", 180, line=True, required=False).casefold() if match is not None else ""
     with storage._vault_lock(root, write=False):
-        rows = _records(root, "Reports", "report_issue", _ISSUE_FIELDS)
-        items = [_issue_summary(r) for r in rows.values() if series_id is None or r.get("series_id") == series_id]
+        rows = _records(root, "Reports", "report_issue", _ISSUE_FIELDS, by_path=True)
+        legacy, claimed = _issue_catalog(root)
+        for row in rows.values():
+            claimed[row["id"]].add(row["path"])
+        conflicts = [{"id": key, "paths": sorted(paths)} for key, paths in sorted(claimed.items()) if len(paths) > 1]
+        items = [_issue_summary(r) for r in rows.values() if len(claimed[r["id"]]) == 1
+                 and (series_id is None or r.get("series_id") == series_id)]
         if status is not None:
             items = [item for item in items if item.get("editorialStatus") == status]
         elif series_id is None:
-            items.extend(_legacy_summary(r) for r in _issue_catalog(root)[0])
+            items.extend(_legacy_summary(r) for r in legacy if len(claimed[r["id"]]) == 1)
         if term:
             items = [item for item in items if term in item["title"].casefold()]
         items.sort(key=lambda r: (r.get("releaseDate") or r.get("end") or (r.get("createdAt") or "")[:10],
                                   r.get("createdAt") or "", r["id"]),
                    reverse=True)
-        return _page(items, limit, offset)
+        page = _page(items, limit, offset)
+        if conflicts:
+            page.update(conflictCount=len(conflicts), conflicts=conflicts[:limit])
+        return page
 
 
 def _issue_parts(record):
@@ -408,18 +418,23 @@ def issue_content(record):
 
 
 def _extract_issue(root, id):
-    row = _records(root, "Reports", "report_issue", _ISSUE_FIELDS).get(_id(id))
-    if row is None:
+    path = _issue_path(root, id)
+    data = path.read_bytes()
+    try:
+        record, _ = storage._parse_record(path, data, kinds=("report_issue",), optional_scalars=_ISSUE_FIELDS)
+    except storage.UnmanagedMarkdown:
         for issue in _issue_catalog(root)[0]:
             if issue["id"] == id:
                 path = storage._inside(root, issue["path"])
                 record, _ = storage._parse_record(path, path.read_bytes(), kinds=("weekly_review",))
-                return {**_legacy_summary(issue), "revision": record["revision"], "body": record["body"].strip("\r\n")}, []
+                body = record["body"].strip("\r\n")
+                links = legacy_snapshot_links(root, issue, body)
+                return {**_legacy_summary(issue), "revision": record["revision"], "body": body,
+                        **({"legacySnapshotLinks": links} if links else {})}, []
         raise FileNotFoundError("Выпуск не найден.")
-    path = storage._inside(root, row["path"])
-    record, _ = storage._parse_record(path, path.read_bytes(), kinds=("report_issue",), optional_scalars=_ISSUE_FIELDS)
     body, saved = issue_content(record)
-    return {**_issue_summary({**record, "path": row["path"]}), "body": body,
+    return {**_issue_summary({**record, "path": path.relative_to(root).as_posix()}), "body": body,
+            **({"finalizedUnavailable": record["finalized_unavailable"]} if record.get("finalized_unavailable") else {}),
             "revision": record["revision"], "templateRevision": record.get("template_revision")}, saved
 
 
@@ -503,15 +518,17 @@ def save_issue(root, *, title, body, template_id, template_version, sources=None
         folder = storage._inside(root, "Reports")
         if not folder.is_dir():
             raise ValueError("В выбранном хранилище нужна папка Reports.")
-        rows = _records(root, "Reports", "report_issue", _ISSUE_FIELDS)
         _, claimed = _issue_catalog(root)
-        old = rows.get(identifier)
-        if old:
-            if len(claimed.get(identifier, ())) != 1 or old.get("creation_hash") != key:
+        if claimed.get(identifier):
+            path = _issue_path(root, identifier)
+            try:
+                old, _ = storage._parse_record(path, storage.read_header(path), kinds=("report_issue",),
+                                                optional_scalars=_ISSUE_FIELDS)
+            except storage.UnmanagedMarkdown:
+                raise storage.ConflictError(f"Этот ID уже записан в {path.relative_to(root)}.")
+            if old.get("creation_hash") != key:
                 raise storage.ConflictError("Выпуск для этого периода или запроса уже существует с другими данными.")
             return {**get_issue(root, identifier), "replayed": True}
-        if claimed.get(identifier):
-            raise storage.ConflictError("Этот ID уже записан в Reports. Проверьте свойства существующего выпуска.")
         if series_id is not None:
             series = _records(root, SERIES, "report_series", _SERIES_FIELDS).get(series_id)
             if series is None:
@@ -552,7 +569,8 @@ def _issue_path(root, id):
     if not matches:
         raise FileNotFoundError("Выпуск не найден.")
     if len(matches) != 1:
-        raise storage.ConflictError("Один ID найден в нескольких файлах отчётов.")
+        paths = ", ".join(sorted(path.relative_to(root).as_posix() for path in matches))
+        raise storage.ConflictError(f"Один ID найден в нескольких файлах отчётов: {paths}.")
     return matches[0]
 
 
@@ -606,7 +624,7 @@ def edit_issue(root, id, *, revision, body):
         return {"id": id, "path": path.relative_to(root).as_posix(), "revision": sha256(updated).hexdigest()}
 
 
-def finalize_issue(root, id, *, revision):
+def finalize_issue(root, id, *, revision, reviewed_unavailable=None):
     """Approve the draft revision the owner read, preserving the issue and its source appendix."""
     root = Path(root).resolve()
     with storage._write_lock(root):
@@ -624,11 +642,23 @@ def finalize_issue(root, id, *, revision):
             return {**receipt, "editorialStatus": status, "finalizedAt": record.get("finalized_at")}
         if status != "draft":
             raise ValueError("Финализировать можно выпуск со статусом «Черновик».")
+        if reviewed_unavailable is None:
+            reviewed_unavailable = []
+        if not isinstance(reviewed_unavailable, list) or any(type(i) is not int or i < 1 for i in reviewed_unavailable):
+            raise ValueError("Укажите порядковые номера недоступных источников выпуска, начиная с 1.")
+        originals = {}
+        _, saved = issue_content(record)
+        unavailable = [i + 1 for i, source in enumerate(saved)
+                       if not report_sources.resolve(root, source, _source_href(id, i), originals=originals)["available"]]
+        if unavailable != sorted(reviewed_unavailable):
+            raise storage.ConflictError("Доступность источников изменилась. Перечитайте выпуск и сверьте основания.")
         storage.editable_scalar(record, header, "editorial_status")
         if storage.editable_scalar(record, header, "finalized_at"):
             raise ValueError("В черновике уже задано время финализации. Сверьте свойства выпуска.")
         now = datetime.now(timezone.utc).isoformat()
         fields = {"editorial_status": "final", "finalized_at": now}
+        if unavailable:
+            fields["finalized_unavailable"] = ", ".join(map(str, unavailable))
         updated = storage._patch_header(header, record, fields) + data[len(header):]
         storage.replace_bytes(path, data, updated)
         return {**receipt, "editorialStatus": "final", "finalizedAt": now, "revision": sha256(updated).hexdigest()}

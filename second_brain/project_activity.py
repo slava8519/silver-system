@@ -125,7 +125,7 @@ class ProjectActivity:
             contexts = context_projects(self.root, record, project_cache)
             goal = goals.get(record.get("objective_id"))
             if goal and goal["planId"] in plan_ids:
-                goal["results"].append({"id": record["id"], "taskIds": ids, "contextProjects": contexts})
+                goal["results"].append({"id": record["id"], "title": record["title"], "taskIds": ids, "contextProjects": contexts})
             else:
                 scope = {tasks[key]["project"] for key in ids if key in tasks and tasks[key]["project"]}
                 scope.update(p["id"] for p in contexts)
@@ -164,6 +164,8 @@ class ProjectActivity:
             areas.update(p["direction"] for p in included if p.get("direction"))
             plan.update(_dated_work(rows), objectiveCount=len(goal_rows) if known else None,
                         resultCount=len(results) if known else None, hierarchyRecorded=known,
+                        results=[{"id": r["id"], "title": r["title"], "direction": g.get("direction")}
+                                 for g in goal_rows for r in g["results"]],
                         missingTaskCount=sum(bool(row.get("missing")) for row in rows),
                         directionIds=sorted(areas), projects=links)
             for link in links:

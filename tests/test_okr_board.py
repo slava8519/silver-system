@@ -148,7 +148,43 @@ class OkrBoardTests(unittest.TestCase):
                 receipt = cli("okr-rename", "task", saved["id"], "Новая формулировка", "--result",
                               result["id"], "--revision", saved["revision"])
                 self.assertEqual(receipt["id"], saved["id"])
+                self.assertIn(" · ИИ · ", (self.root / receipt["path"]).read_text())
                 self.assertLess(len(json.dumps(receipt, ensure_ascii=False).encode()), 600)
+
+    def test_review_wording_for_owners_only_and_preserve_ambiguous_legacy_history(self):
+        from second_brain.gantt_feedback import GanttFeedback
+        from second_brain.okr_editing import rename
+        review = GanttFeedback(self.root)
+        goal = self.goal()
+        task = self.plan.create_task("Инициатива", due="2026-11-29")
+        result = self.result(goal, task_ids=[task["id"]])
+        legacy = self.kr.create("Прежний КР", objective="Цель без плана", direction=self.area, unit="шт")
+        prior, = review.pending()
+        review.acknowledge(task["id"], prior["token"])
+        task = self.plan.task(task["id"])
+        file = self.root / task["path"]
+        old_history = ("\n## История формулировок\n\n<!-- okr-wording-history -->\n"
+                       "- 2026-01-01 · Владелец · Старая строка → Инициатива\n<!-- /okr-wording-history -->\n")
+        file.write_text(file.read_text() + old_history)
+        task = self.plan.task(task["id"])
+        self.assertEqual(list(review.pending()), [])
+        for kind, original in (("objective", goal), ("key_result", result), ("task", task), ("key_result", legacy)):
+            with self.subTest(kind=kind, title=original["title"]):
+                def change(item, actor):
+                    return rename(self.kr, item["id"], kind=kind, title=item["title"] + "!", actor=actor,
+                                  result_id=result["id"], revision=item["revision"])
+                manual = change(original, "manual")
+                row, = review.pending()
+                path = self.root / row["path"]
+                self.assertIn(" · Владелец · ", path.read_text().splitlines()[row["wordingLine"] - 1])
+                # A later automated change preserves the token for that specific owner decision.
+                change(manual, "ai")
+                after, = review.pending()
+                self.assertEqual(after["token"], row["token"])
+                self.assertTrue(review.acknowledge(row["id"], row["token"])["changed"])
+                self.assertFalse(review.acknowledge(row["id"], row["token"])["changed"])
+                self.assertEqual(list(review.pending()), [])
+        self.assertIn("2026-01-01 · Владелец · Старая строка → Инициатива\n", file.read_text())
 
     def test_assign_legacy_card_preserves_history_manual_text_and_refs(self):
         goal = self.goal()

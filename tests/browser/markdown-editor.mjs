@@ -4,14 +4,14 @@ import {setTimeout as delay} from "node:timers/promises";
 import {connectPage} from "./chromium.mjs";
 
 const [portFile, base, fixture] = process.argv.slice(2);
-const {card, project, issue, template, plan, task, issuePath} = JSON.parse(fixture);
+const {card, project, issue, template, plan, task, predecessor, closed, issuePath} = JSON.parse(fixture);
 const {command, diagnostics, close} = await connectPage(portFile);
 const dialog = 'document.querySelector("dialog.editor-dialog[open]")';
 const textarea = `${dialog}?.querySelector('textarea[name="body"], textarea[name="text"], .markdown-editor textarea')`;
 const quote = JSON.stringify;
 
 async function evaluate(expression) {
-  const {result, exceptionDetails} = await command("Runtime.evaluate", {expression, returnByValue:true});
+  const {result, exceptionDetails} = await command("Runtime.evaluate", {expression, returnByValue:true, awaitPromise:true});
   if (exceptionDetails) throw Error(exceptionDetails.exception?.description || exceptionDetails.text);
   return result.value;
 }
@@ -149,6 +149,55 @@ async function visit(hash) {
 
 try {
   await viewport(1366, 650);
+  await visit("#records");
+  await click("Создать карточку");
+  await until("document.querySelector('input[name=title]')");
+  await evaluate("document.querySelector('input[name=title]').focus()");
+  await command("Input.insertText", {text:"Черновик пробы"});
+  await evaluate("document.querySelector('textarea[name=body]').focus()");
+  await command("Input.insertText", {text:"Кедр и ветивер."});
+  await evaluate("history.back()");
+  await click("Вернуться к правке");
+  assert.equal(await evaluate("document.querySelector('textarea[name=body]').value"), "Кедр и ветивер.");
+  await click("Отменить");
+  await click("Закрыть без сохранения");
+  await until("location.hash === '#records' && document.querySelector('.record-list')");
+  await click("Создать карточку");
+  await until("document.querySelector('input[name=title]')");
+  assert.equal(await evaluate("document.querySelector('input[name=title]').value"), "");
+  await evaluate("document.querySelector('input[name=title]').focus()");
+  await command("Input.insertText", {text:"Сохранённая проба"});
+  await click("Сохранить");
+  await until("document.querySelector('.record-head h1')?.textContent === 'Сохранённая проба'");
+
+  // Keyboard activation enters the inspector on desktop, including an already selected row.
+  await visit("#plan/" + plan + "?task=" + task);
+  const rowButton = `document.querySelector('[data-selection="${task}"]')`;
+  await until(rowButton);
+  await evaluate(rowButton + ".focus()");
+  await key("Enter", "Enter");
+  await until("document.activeElement === document.querySelector('.gantt-inspector h2')");
+  await key("Tab", "Tab");
+  assert.ok(await evaluate("Boolean(document.activeElement.closest('.gantt-inspector'))"));
+  await key("Escape", "Escape");
+  await until(`document.activeElement === ${rowButton} && !document.querySelector('.gantt-inspector')`);
+  await key("Enter", "Enter");
+  await until("document.activeElement === document.querySelector('.gantt-inspector h2')");
+  async function checkSource(selector, marker) {
+    const url = await until(`document.querySelector(${quote(selector)})?.href`);
+    assert.equal(new URL(url).origin, new URL(base).origin);
+    const highlighted = await evaluate(`(async () => {
+      const html = await (await fetch(${quote(url)})).text();
+      return new DOMParser().parseFromString(html, "text/html").querySelector('#cited-line')?.textContent;
+    })()`);
+    assert.ok(highlighted?.includes(marker), "Expected the exact cited row: " + marker);
+    return url;
+  }
+  await checkSource(".gantt-link-source", "predecessor-id: " + predecessor);
+  await visit("#plan/" + closed + "?task=" + task);
+  const snapshot = await checkSource(".cycle-row a[href*='kind=snapshot']", "Сравнить пробы");
+  await visit("#plan/" + closed + "?task=" + predecessor);
+  assert.notEqual(await checkSource(".cycle-row a[href*='kind=snapshot']", "Подготовить блоттеры"), snapshot);
   await visit("#records");
   await visit("#record/" + card);
   await click("Редактировать");

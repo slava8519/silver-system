@@ -39,7 +39,26 @@ export function openEditorDialog({title, context, content, trigger = document.ac
   scroll.append(content);
   dialog.append(head, scroll);
   document.body.append(dialog);
+  const session = guardEditor({content, container:dialog, isDirty, isBusy, onClose() {
+    dialog.close();
+    dialog.remove();
+    if (trigger?.isConnected) trigger.focus({preventScroll:true});
+    onClose?.();
+  }});
+  dialog.addEventListener("cancel", event => {
+    if (event.target !== dialog) return;
+    event.preventDefault();
+    session.requestClose();
+  });
+  dialog.showModal();
+  const focus = typeof initialFocus === "function" ? initialFocus() : initialFocus;
+  (focus || name).focus({preventScroll:true});
+  return session;
+}
 
+// Page editors and modal editors share the same navigation and unload protection.
+export function guardEditor({content, container = content, isDirty, isBusy, onClose}) {
+  if (active) throw Error("Редактор уже открыт.");
   let confirmation = null;
   const tracked = new Map();
   const fieldValue = field => ["checkbox", "radio"].includes(field.type) ? field.checked : field.value;
@@ -60,18 +79,17 @@ export function openEditorDialog({title, context, content, trigger = document.ac
   window.addEventListener("beforeunload", beforeUnload);
 
   function close() {
-    if (!dialog.open) return;
+    if (active !== session) return;
     window.removeEventListener("beforeunload", beforeUnload);
     content.removeEventListener("focusin", onFocus);
+    container.removeEventListener("keydown", saveShortcut);
     confirmation?.close();
-    dialog.close();
-    dialog.remove();
+    confirmation?.remove();
     active = null;
-    if (trigger?.isConnected) trigger.focus({preventScroll:true});
     onClose?.();
   }
   function requestClose(after) {
-    if (isBusy() || confirmation || !dialog.open) return;
+    if (isBusy() || confirmation || active !== session) return;
     if (!dirty()) { close(); after?.(); return; }
     const previousFocus = document.activeElement;
     confirmation = element("dialog", "editor-discard");
@@ -88,26 +106,20 @@ export function openEditorDialog({title, context, content, trigger = document.ac
     const actions = element("div", "work-tools");
     actions.append(keep, action("Закрыть без сохранения", false, () => { close(); after?.(); }));
     confirmation.append(question, actions);
-    dialog.append(confirmation);
+    container.append(confirmation);
     confirmation.addEventListener("cancel", event => { event.preventDefault(); resume(); });
     confirmation.showModal();
     keep.focus();
   }
-  dialog.addEventListener("cancel", event => {
-    if (event.target !== dialog) return;
-    event.preventDefault();
-    requestClose();
-  });
-  dialog.addEventListener("keydown", event => {
+  function saveShortcut(event) {
     if (event.key.toLowerCase() !== "s" || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
     event.preventDefault();
     if (confirmation || isBusy() || event.repeat || event.isComposing) return;
     const submit = content.querySelector('button[type="submit"]');
     if (submit && !submit.disabled) submit.form.requestSubmit(submit);
-  });
-  active = {close, requestClose};
-  dialog.showModal();
-  const focus = typeof initialFocus === "function" ? initialFocus() : initialFocus;
-  (focus || name).focus({preventScroll:true});
-  return active;
+  }
+  container.addEventListener("keydown", saveShortcut);
+  const session = {close, requestClose};
+  active = session;
+  return session;
 }

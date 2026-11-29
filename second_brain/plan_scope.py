@@ -112,7 +112,7 @@ def set_scope(root, plan_id, kind, row_id, reason, revision):
         lines = plan["body"].splitlines(keepends=True)
         protected, end = fenced_lines(lines)
         heading = next((n for n in range(end) if n not in protected and lines[n].rstrip() == _HEADING), None)
-        newline = "\r\n" if header.startswith(b"---\r\n") else "\n"
+        newline = storage.header_newline(header)
         if heading is None:
             addition = newline + _HEADING + newline * 2 + text
         else:

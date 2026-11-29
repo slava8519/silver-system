@@ -3,6 +3,7 @@
 import re
 from datetime import date
 from difflib import SequenceMatcher
+from fractions import Fraction
 from typing import NamedTuple
 
 from .search import visible_body_lines, word_stems
@@ -29,6 +30,12 @@ _REQUEST_INTRO = re.compile(
     r"посмотри(?:те)?|(?:можешь|можете|можно)\s+(?:подсказать|сказать|узнать)|"
     r"кто-нибудь знает|(?:can|could) you (?:please )?tell me)[\s,:]+)+", re.I)
 _DECISION = re.compile(r"^(?:реш(?:ил|ен)|договор|согласов|утвер|выбра|приня|decid|decision|agre|approv|chosen)")
+# Query stems include infinitives. A source needs a recorded outcome or a decisions heading.
+_RECORDED_DECISION = re.compile(
+    r"\b(?:решил[аио]?|реш[её]н[аоы]?|договорил(?:ся|ась|ись)|согласовал[аио]?|согласован[аоы]?|"
+    r"утвердил[аио]?|утвержд[её]н[аоы]?|выбрал[аио]?|выбран[аоы]?|принял[аио]?|принят[аоы]?|"
+    r"decided|agreed|approved|chosen|chose)\b(?!\s+(?:бы|ли)\b)|"
+    r"\b(?:решени[ея]|договор[её]нност[ьи]|decisions?|agreement)\b(?:[ \t]+[\w-]+){0,5}[ \t]*[:—–-]", re.I)
 _GOAL = re.compile(r"^(?:цел(?:ь|и|я)?$|задач|goals?$|objectives?$)")
 _GOAL_LINE = re.compile(r"^\s*(?:[-*#]\s*)*(?:цел[ьи]|цель|goals?|objectives?)\b", re.I)
 # A recorded operating rule may use an affirmative action with a condition
@@ -36,8 +43,11 @@ _GOAL_LINE = re.compile(r"^\s*(?:[-*#]\s*)*(?:цел[ьи]|цель|goals?|objec
 _RULE = re.compile(r"^\s*(?:[-*]\s*)?(?:(?:перед|при|после|до|если|когда)\s+.+?\b"
                    r"(?:проверя|проверить|выполня|переда[её]|сохраня|отправля|подтвержда|сверя|обяз)|"
                    r"(?:before|after|when|if)\s+.+?\b(?:must|shall|always)\b)", re.I)
-_PENDING = re.compile(r"\b(?:предстоит|предложено|предлагается|надо решить|ещ[её] не|пока не|"
-                      r"не (?:принят|согласован|утвержд)|to be decided|undecided|proposed)\b", re.I)
+_PROPOSAL = re.compile(r"\b(?:предлага(?:ю|ем|ет|ют|ется|ются)|предложил[аи]?|suggest(?:ed)?|propos(?:e|ed))\b", re.I)
+_PENDING = re.compile(r"\b(?:предстоит|предложено|"
+                      r"планируется|надо решить|ещ[её] не|пока не|"
+                      r"не (?:принят[аоы]?|согласован[аоы]?|утвержд[её]н[аоы]?)|"
+                      r"to be decided|undecided)\b", re.I)
 _HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.+)")
 _NEW_QUESTION = re.compile(r"\s+(?:и|а|and|but)\s+(?=(?:что|как\w*|где|куда|когда|чем|сколько|кто|what|where|when|how|who)\b)|[?;]+", re.I)
 _QUOTED_NAME = re.compile(r'«[^»]+»|"[^"]+"|„[^“]+“|“[^”]+”')
@@ -89,7 +99,7 @@ _STATE_REQUEST = {frozenset(word_stems(phrase)): field for field, phrases in (
 _PROJECT_COUNTS = set(word_stems("двух двоих трёх четырёх всех two three four all"))
 _NUMBER = {"один": 1, "одну": 1, "одна": 1, "два": 2, "две": 2, "три": 3, "четыре": 4}
 _INTERVAL = re.compile(
-    r"\b(?:(\d+|один|одну|одна|два|две|три|четыре)\s+)?"
+    r"\b(?:(\d+(?:[.,]\d+)?|один|одну|одна|два|две|три|четыре)\s+)?"
     r"(сутки|суток|час(?:а|ов)?|минут(?:у|ы)?|день|дня|дней)\b", re.I
 )
 
@@ -97,7 +107,7 @@ _INTERVAL = re.compile(
 def _intervals(text):
     values = set()
     for number, unit in _INTERVAL.findall(text.casefold()):
-        count = int(number) if number.isdigit() else _NUMBER.get(number, 1)
+        count = Fraction(number.replace(",", ".")) if number[:1].isdigit() else _NUMBER.get(number, 1)
         minutes = 60 if unit.startswith("час") else 1 if unit.startswith("минут") else 1440
         values.add(count * minutes)
     return values
@@ -437,9 +447,12 @@ def _best_line(record, details, interval, decisions, goals, named):
         decision_rank = 0
         if decisions:
             context = " ".join(heading_text for _, heading_text in sections)
-            if line.rstrip().endswith("?") or _PENDING.search(line) or _PENDING.search(context):
+            recorded = _RECORDED_DECISION.search(line)
+            proposal = _PROPOSAL.search(line)
+            if (line.rstrip().endswith("?") or _PENDING.search(line) or _PENDING.search(context)
+                    or _PROPOSAL.search(context) or (proposal and (not recorded or proposal.start() < recorded.start()))):
                 continue
-            if any(_DECISION.match(w) for w in words) or any(_DECISION.match(w) for w in word_stems(context)):
+            if recorded or any(_DECISION.match(w) for w in word_stems(context)):
                 decision_rank = 2
             elif _RULE.match(line):
                 decision_rank = 1

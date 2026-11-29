@@ -238,7 +238,7 @@ class Cycles:
                 meta["includedProjects"] = preview["includedProjects"]
             if preview["okr"]["objectives"]:
                 meta["path"] = path.relative_to(self.planning.root).as_posix()
-            newline = "\r\n" if header.startswith(b"---\r\n") else "\n"
+            newline = storage.header_newline(header)
             lines = ["", "## Итог цикла", "", "План — " + storage.markdown_label(plan["title"]), "",
                      "Момент закрытия (UTC) — " + closed_at, "",
                      *_project_lines(meta), *_okr_lines(meta, rows),

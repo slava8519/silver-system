@@ -36,6 +36,15 @@ function matches(row, terms) {
 
 const hasOKR = plan => plan.objectiveCount > 0 || plan.resultCount > 0;
 
+export function matchingPlans(plans, direction, terms) {
+  return plans.flatMap(plan => {
+    if (direction && !plan.directionIds.includes(direction)) return [];
+    const matchingResults = terms.length ? (plan.results || []).filter(result =>
+      (!direction || result.direction === direction) && matches(result, terms)) : [];
+    return matchingResults.length || matches(plan, terms) ? [{...plan, matchingResults}] : [];
+  });
+}
+
 export function catalogRows(scope, rows) {
   if (scope === "all") return rows;
   if (scope === "okr") return {plans: rows.plans.filter(hasOKR)};
@@ -170,6 +179,15 @@ export async function activityCatalog(ui, view, defaultScope = "all") {
     const span = spanOf(row);
     if (span) body.append(facts("Даты работ · " + span));
     const refs = relations(row.projects,false,row); if (refs) body.append(refs);
+    if (row.matchingResults.length) {
+      const matches = node("ul", "activity-relations");
+      for (const result of row.matchingResults) {
+        const item = node("li");
+        item.append(link(result.title, resultURL(result.id, row.id), "text-link"));
+        matches.append(item);
+      }
+      body.append(matches);
+    }
     const gantt = link("Гант плана",planURL(row.id),scope === "okr" ? "text-link" : "activity-open");
     if (scope === "okr") actions.append(link("Открыть OKR",boardURL(row.id),"activity-open"),gantt);
     else {
@@ -203,7 +221,7 @@ export async function activityCatalog(ui, view, defaultScope = "all") {
     const terms = normalize(search.value.trim()).split(/\s+/).filter(Boolean);
     const areaFilter = row => !dir || row.direction === dir;
     const projectRows = projects.filter(row => areaFilter(row) && matches(row,terms));
-    const planRows = plans.filter(row => (!dir || row.directionIds.includes(dir)) && matches(row,terms));
+    const planRows = matchingPlans(plans, dir, terms);
     const resultRows = legacy.filter(row => areaFilter(row) && matches(row,terms));
     const lists = catalogRows(scope, {projects:projectRows, plans:planRows, unassigned:resultRows});
     const sections = {

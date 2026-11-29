@@ -241,7 +241,7 @@ def _apply_card(root, path, expected_revision, permissions, receipt_rows, notes,
 
     def save(body, marker):
         nonlocal before, record, header
-        newline = b"\r\n" if header.startswith(b"---\r\n") else b"\n"
+        newline = storage.header_newline(header).encode()
         updated = _marked_header(header, record, marker)
         if not updated.endswith((b"\r", b"\n")):
             updated += newline

@@ -171,6 +171,77 @@ class KeyResultsTests(unittest.TestCase):
                 measure(value, text, quote)
         self.assertEqual(measure("1200,5", "22 ноября 2026. Измерено 1 200,50 мВт.")["measurement"]["value"], "1200.5")
 
+    def test_count_of_in_three_directions_records_the_numerator_with_its_source(self):
+        date = "2026-11-22"
+        for title, value, unit, phrase in [
+            ("ИТ-проекты", 6, "прогонов", "6 из 10 успешных прогонов"),
+            ("Личное", 0, "занятий", "0 из 8 запланированных занятий"),
+            ("Парфюмерия", 1200, "образцов", "1\u202f200 из 2 500 новых контрольных образцов"),
+        ]:
+            with self.subTest(title=title):
+                area = storage.read_record(storage.create(self.root, "direction", title))["id"]
+                kr = self.results.create("Количество", objective="Достичь порога", unit=unit, direction=area)
+                source = self.source(f"{date}. Подтверждены {phrase}.", title=title)
+                observed = self.results.measure(kr["id"], value=value, date=date, source={**source,"quote":phrase},
+                                                revision=kr["revision"])
+                self.assertEqual(observed["measurement"]["value"], str(value))
+                self.assertEqual(self.results.show(kr["id"])["history"][0]["source"]["quote"], phrase)
+
+    def test_count_requires_a_whole_unsigned_pair_and_unit_in_the_same_excerpt(self):
+        kr = self.results.create("Прогоны", objective="Проверить сезон", unit="прогонов", direction=self.area)
+        def measure(value, text, quote):
+            source = self.source(text)
+            return self.results.measure(kr["id"], value=value, date="2026-11-22", source={**source,"quote":quote},
+                                        revision=kr["revision"])
+        for value, text, quote in [
+            (6, "6 из 10 успешных прогонов", "6 из 10"),
+            (6, "16 из 20 прогонов", "6 из 20 прогонов"),
+            (10, "6 из 10 прогонов", "10 прогонов"),
+            (10, "6 ИЗ 10 прогонов", "6 ИЗ 10 прогонов"),
+            (6, "−6 из 10 прогонов", "6 из 10 прогонов"),
+            (6, "+6 из 10 прогонов", "6 из 10 прогонов"),
+            (6, "1,6 из 10 прогонов", "6 из 10 прогонов"),
+            (6, "3/6 из 10 прогонов", "6 из 10 прогонов"),
+            (6, "12:06 из 10 прогонов", "06 из 10 прогонов"),
+            (22, "2026-11-22 из 30 прогонов", "22 из 30 прогонов"),
+            (6, "2026-11-21. 6 из 10 прогонов", "6 из 10 прогонов"),
+            (600, "−1 600 из 2 000 прогонов", "600 из 2 000 прогонов"),
+            (200, "6 из 1 200 прогонов", "200 прогонов"),
+            (1200, "6 из 1 200 прогонов", "1 200 прогонов"),
+            (6, "6 из −10 прогонов", "6 из −10 прогонов"),
+            (6, "6 из 10.5 прогонов", "6 из 10.5 прогонов"),
+            (6, "6 из 10 команд провели серию прогонов", "6 из 10 команд провели серию прогонов"),
+            (6, "6 из 10 прогонов/нед.", "6 из 10 прогонов"),
+            (6, "6 из 10 Прогонов", "6 из 10 Прогонов"),
+            (16, "16 из 10 прогонов", "16 из 10 прогонов"),
+        ]:
+            with self.subTest(value=value, text=text, quote=quote), self.assertRaises(ValueError):
+                measure(value, text, quote)
+        self.assertIsNone(self.results.show(kr["id"])["measurement"])
+        text = "Первая группа — 6 из 10 прогонов. Вторая группа провела 10 прогонов."
+        saved = measure(10, text, "Вторая группа провела 10 прогонов")
+        self.assertEqual(saved["measurement"]["value"], "10")
+
+    def test_multiple_dates_require_the_value_and_date_from_one_observation(self):
+        for unit, first, second in (("мин", "3 мин", "9 мин"), ("проб", "3 из 10 проб", "9 из 10 проб")):
+            with self.subTest(unit=unit):
+                kr = self.results.create("Замер", objective="Проверить", direction=self.area, unit=unit)
+                report = self.source(f"2026-11-21 — {first}. 2026-11-22 — {second}.")
+                def measure(value, excerpt):
+                    return self.results.measure(kr["id"], value=value, date="2026-11-22",
+                                                source={**report, "quote": excerpt}, revision=kr["revision"])
+                before = (self.root / kr["path"]).read_bytes()
+                for excerpt in (first, f"2026-11-21 — {first}", f"{first}. 2026-11-22", report["quote"]):
+                    with self.subTest(excerpt=excerpt), self.assertRaises(ValueError):
+                        measure(3, excerpt)
+                self.assertEqual((self.root / kr["path"]).read_bytes(), before)
+                saved = measure(9, f"2026-11-22 — {second}")
+                self.assertEqual(saved["measurement"]["value"], "9")
+                saved = self.results.measure(kr["id"], value=3, date="2026-11-21", source=report,
+                                             revision=saved["revision"])
+                self.assertEqual([(r["date"], r["value"]) for r in saved["history"]],
+                                 [("2026-11-21", "3"), ("2026-11-22", "9")])
+
     def test_concurrent_measurements_and_preserving_owner_text(self):
         result = self.create()
         path = self.root / result["path"]

@@ -4,7 +4,7 @@ import {dateText} from "../second_brain/web/gantt-axis.js";
 import {taskInspector} from "../second_brain/web/gantt-detail.js";
 import {snapshotInspector} from "../second_brain/web/gantt-cycle.js";
 import {evidence} from "../second_brain/web/gantt-okr-source.js";
-import {workspaceLink} from "../second_brain/web/obsidian-workspace.js";
+import {planSourceLink, workspaceLink} from "../second_brain/web/obsidian-workspace.js";
 
 class Element {
   constructor(tag, cls, text) { this.tag = tag; this.className = cls; this.children = text ? [text] : []; }
@@ -28,6 +28,23 @@ const path = "Tasks/Operations/Launch.md";
 const row = {id: "launch", title: "Запуск", path, kind: "task"};
 const plan = {items: [row]};
 const root = "/vaults/Example";
+test("native Gantt source actions resolve the current line before opening Markdown", async () => {
+  const messages = [], lookups = [];
+  globalThis.window = {parent:{postMessage:(message, origin) => messages.push([message, origin])}};
+  try {
+    for (const kind of ["snapshot", "dependency"]) {
+      const options = {...ui, embedded:true, api:async query => {
+        lookups.push(query); return {path:"Plans/Чтение.md", start:42};
+      }};
+      const source = planSourceLink(options, "Строка 39", kind, "owner", "member");
+      await source.click({preventDefault() {}});
+      assert.equal(lookups.at(-1), "plan/row-source?id=owner&kind=" + kind + "&member=member");
+      assert.deepEqual(messages.at(-1), [{type:"second-brain-open-source", path:"Plans/Чтение.md", line:42,
+        ...(kind === "snapshot" ? {snapshot:true} : {})},
+        "app://obsidian.md"]);
+    }
+  } finally { delete globalThis.window; }
+});
 const readiness = {value:"0", date:"2026-11-03", kind:"estimate", reason:"Проверка ещё впереди."};
 function render(extra = {}, options = {}) {
   globalThis.document = {createElement: node};

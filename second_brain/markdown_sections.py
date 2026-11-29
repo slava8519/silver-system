@@ -38,6 +38,19 @@ _ATX = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*)|$)")
 _SETEXT = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
 _NON_PARAGRAPH = re.compile(r"^(?: {4}| {0,3}(?:\t|>|[-+*]\s|\d+[.)]\s|<|\[[^\]]+\]:))")
 _COMMENT = re.compile(r"^ {0,3}<!--")
+_LIST_ITEM = re.compile(r"^\s*(?:[-+*]|\d+[.)])\s")
+_TABLE_TOKEN = re.compile(r"\\.|\[\[[^\]]*\]\]|(?<!`)(?P<ticks>`+)(?!`).+?(?<!`)(?P=ticks)(?!`)|\|")
+
+
+def _table_starts(header, separator):
+    if "|" not in header or "|" not in separator or "-" not in separator:
+        return False
+    columns = separator.strip().strip("|").split("|")
+    if not all(re.fullmatch(r"\s*:?-+:?\s*", cell) for cell in columns):
+        return False
+    content = re.sub(r"^\||(?<!\\)\|$", "", header.strip())
+    width = 1 + sum(token[0] == "|" for token in _TABLE_TOKEN.finditer(content))
+    return width == len(columns)
 
 
 def headings(lines, *, start=0):
@@ -50,15 +63,26 @@ def headings(lines, *, start=0):
     fenced, _ = fenced_lines(plain, comments=True)
     found = {}
     paragraph = None
+    in_table = in_list = False
     for i in range(start, len(plain)):
         line = plain[i]
         if i in fenced:
+            paragraph = None
+            in_table = in_list = False
+            continue
+        in_table = (in_table and "|" in line) or (i + 1 < len(plain) and _table_starts(line, plain[i+1]))
+        in_list = bool(_LIST_ITEM.match(line) or (in_list and (not line or line[0].isspace())))
+        if in_table:
             paragraph = None
             continue
         atx = _ATX.match(line)
         if atx:
             title = re.sub(r"(?:^|[ \t]+)#+[ \t]*$", "", atx[2] or "").strip()
             found[i] = (len(atx[1]), title, i+1)
+            paragraph = None
+            in_list = False
+            continue
+        if in_list:
             paragraph = None
             continue
         underline = _SETEXT.match(line)

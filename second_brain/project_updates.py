@@ -174,8 +174,8 @@ def _current(entries):
     return next(iter(summaries), None)
 
 
-def archived_events(root, path, record):
-    for archived_path, part in archive_reader.parts(root, path, record):
+def archived_events(root, path, record, *, warnings=None):
+    for archived_path, part in archive_reader.parts(root, path, record, warnings=warnings):
         relative = archived_path.relative_to(root).as_posix()
         entries, _ = projection(part)
         for entry in entries:
@@ -192,7 +192,7 @@ def read_record_updates(root, path, record, limit=5, offset=0, *, start=None, en
     events = [entry for entry, _, _ in entries if entry["field"] == "event" and entry["text"]]
     archives = [{"path": rel, "quarter": Path(rel).name[:7]} for rel in archive_reader.pointers(record)]
     if include_archived and archives:
-        events.extend(archived_events(root, path, record))
+        events.extend(archived_events(root, path, record, warnings=warnings))
     if start or end:
         events = [event for event in events if event["date"] and (not start or start <= event["date"])
                   and (not end or event["date"] <= end)]
@@ -278,7 +278,7 @@ def _apply(root, path, record, *, actor, sources, date=None, text=None, summary=
         if self_reference:
             raise ValueError("Для проектной записи нужно независимое основание. Сошлитесь на исходное решение или заметку.")
     body = record["body"]
-    newline = "\r\n" if "\r\n" in body or (not body and path.read_bytes().startswith(b"---\r\n")) else "\n"
+    newline = "\r\n" if "\r\n" in body or (not body and storage.header_newline(path.read_bytes()) == "\r\n") else "\n"
     lines = body.splitlines(keepends=True)
     current = _current(entries)
     events = [entry for entry, _, _ in entries if entry["field"] == "event"]

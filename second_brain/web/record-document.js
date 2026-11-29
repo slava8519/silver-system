@@ -1,9 +1,14 @@
 import {reportDocument} from "./report-document.js";
 import {localNote} from "./note-links.js";
-import {openObsidianSource} from "./obsidian-workspace.js";
+import {openObsidianSource, planSourceLink} from "./obsidian-workspace.js";
 
-export function recordDocument(record, markdown, ui, {omitTitle, nativeLink, reportLinks = false} = {}) {
+export function recordDocument(record, markdown, ui, {omitTitle, nativeLink, reportLinks = false, legacySnapshotLinks} = {}) {
   function fileLink(label, href, wiki = false) {
+    if (reportLinks && !wiki && href.startsWith("obsidian://second-brain-snapshot?")) {
+      const params = new URL(href).searchParams;
+      if (!params.get("plan") || !params.get("task")) return label;
+      return planSourceLink(ui, label, "snapshot", params.get("plan"), params.get("task"));
+    }
     if (!wiki && (/^https?:\/\//i.test(href) ||
         (reportLinks && /^\/(?:#|source\/|report-source\/|evidence\/|original\/)/.test(href)))) {
       const a = ui.link(label, href, "text-link");
@@ -23,6 +28,12 @@ export function recordDocument(record, markdown, ui, {omitTitle, nativeLink, rep
     }
     const target = localNote(record.path, href, {wiki});
     if (!target) return label;
+    if (reportLinks && target.subpath === "#Итог цикла" && target.path.startsWith("Plans/")) {
+      const n = / · строка ([1-9]\d*)$/.exec(label)?.[1];
+      const row = n && legacySnapshotLinks?.[target.path]?.[n];
+      if (row) return planSourceLink(ui, label, "snapshot", row.plan, row.task);
+      if (n) label = "Файл плана · Итог цикла";
+    }
     const shortName = wiki && /^[^/#]+(?:#|$)/.test(href);
     const cardFolder = /^(?:Directions|Notes|Projects|Archive\/ProjectHistory)\//.test(target.path);
     let url;

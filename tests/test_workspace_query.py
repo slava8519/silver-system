@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from second_brain import brief, query, storage
+from second_brain import brief, project_updates, query, storage
 
 
 class WorkspaceQueryTests(unittest.TestCase):
@@ -231,6 +231,46 @@ class WorkspaceQueryTests(unittest.TestCase):
         b = self.create("project", "Winter trail", "We agreed to mark the trail with yellow posts.")
         items = self.reader.ask({"query": "What did we decide for Signal flags and Winter trail?"})["items"]
         self.assertEqual([item["id"] for item in items], [a["id"], b["id"]])
+
+    def test_proposal_before_or_after_a_recorded_decision(self):
+        proposal = "Предлагаю утвердить синий вариант."
+        decision = "Решили принять предложение о зелёном образце."
+        draft = self.create("project", "Полярис", proposal + "\nНужно утвердить синий вариант.")
+        prompt = {"query": "Что решили по проекту «Полярис»?"}
+        self.assertEqual(self.reader.ask(prompt)["items"], [])
+        for lines in ((proposal, decision), (decision, proposal)):
+            path = storage.find_record(self.root, draft["id"])
+            storage.update(self.root, draft["id"], "\n".join(lines), storage.read_record(path)["revision"])
+            item, = self.reader.ask(prompt)["items"]
+            self.assertEqual(item["answer"], decision)
+            self.assertEqual(item["source"]["start"], path.read_text().splitlines().index(decision) + 1)
+
+        for explicit in ("Решение команды — оставить зелёный образец.",
+                         "Договорённость команды — оставить зелёный образец.",
+                         "Решили оставить зелёный образец, который предложил эксперт."):
+            storage.update(self.root, draft["id"], explicit, storage.read_record(path)["revision"])
+            item, = self.reader.ask(prompt)["items"]
+            self.assertEqual(item["answer"], explicit)
+
+    def test_fractional_observation_duration_matches_its_equivalent_in_minutes(self):
+        for decimal in ("1,5", "1.5"):
+            area = self.create("direction", "Испытания " + decimal)
+            self.create("note", "Покрытие", f"Через {decimal} часа покрытие стало матовым.", direction=area["id"])
+            for duration, found in (("90 минут", True), ("1,5 часа", True), ("5 часов", False)):
+                items = self.reader.ask({"query": f"Каким стало покрытие через {duration}?",
+                                         "directionIds": [area["id"]]})["items"]
+                self.assertEqual(bool(items), found, (decimal, duration))
+
+    def test_latest_event_limit_is_applied_across_named_projects(self):
+        for title, day in (("Парус", "2025-06-01"), ("Радар", "2026-11-28")):
+            card = self.create("project", title)
+            project_updates.write_update(self.root, card["id"], field="event", text="Сверка " + title,
+                                         actor="manual", revision=card["revision"], date=day)
+        for projects in ("«Парус» и «Радар»", "«Радар» и «Парус»"):
+            recent = self.reader.ask({"query": "Последние события по проектам " + projects, "limit": 1})
+            event, = recent["items"]
+            self.assertEqual((event["date"], event["answer"]), ("2026-11-28", "Сверка Радар"))
+            self.assertEqual(recent["total"], 2)
 
 
 if __name__ == "__main__":

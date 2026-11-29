@@ -7,7 +7,8 @@ import json
 import re
 
 from . import brief, evidence, planning, storage
-from .okr import KeyResults, _GROUPED_INTEGER, _UNGROUP, _check_date, _check_quote, _measured_date, _number, _text, _valid_revision
+from .okr import (KeyResults, _GROUPED_INTEGER, _UNGROUP, _check_date, _check_quote, _dated_observation,
+                  _measured_date, _number, _text, _valid_revision)
 
 
 _WEIGHT = " <!-- okr-edge-weight: "
@@ -46,8 +47,11 @@ def _check_readiness_fact(value, date, quote, *, count=None, full_line=None):
     rounded = Fraction(units + (2 * remainder >= total), scale)
     if supplied != rounded:
         raise ValueError("Процент готовности расходится с отношением выполнено / всего.")
-    line = quote if full_line is None else full_line
-    dates = _check_date(date, line)
+    if full_line is None:
+        line = quote
+        dates = _check_date(date, line)
+    else:
+        line, quote, dates = _dated_observation(date, full_line, quote)
     for pair in _COUNT_PAIR.finditer(line):
         if any(start < pair.end() and pair.start() < end for start, end in dates):
             continue
@@ -145,7 +149,7 @@ def current_readiness(root, record, *, sources=None):
 
 
 def _updated_body(record, header, *, heading, index=None, line=None, after=None):
-    newline = "\r\n" if header.startswith(b"---\r\n") else "\n"
+    newline = storage.header_newline(header)
     body = record["body"].splitlines(keepends=True)
     if index is not None:
         body[index] = (line + newline) if line is not None else ""

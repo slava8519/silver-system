@@ -3,8 +3,9 @@
 from collections import defaultdict
 from datetime import date, datetime, timezone
 from pathlib import Path
+import posixpath
 import re
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlencode, urlsplit
 import uuid
 from zoneinfo import ZoneInfo
 
@@ -71,6 +72,44 @@ def _issue_catalog(root, plan_id=None):
 
 def published_issues(root, plan_id=None):
     return _issue_catalog(root, plan_id)[0]
+
+
+_LEGACY_ROW_LINK = re.compile(r" · строка ([1-9][0-9]*)\]\(([^()\s]+)#" + quote("Итог цикла") + r"\)")
+
+
+def legacy_snapshot_links(root, issue, body):
+    """Locate earlier reports' heading links by the finding's task in the sealed snapshot."""
+    from .cycles import CYCLE_SEAL, closed_metadata, frozen_rows
+
+    plans, links = {}, {}
+    for line in body.splitlines():
+        if not line.startswith("- "):
+            continue
+        for match in _LEGACY_ROW_LINK.finditer(line):
+            relative = posixpath.normpath(posixpath.join(posixpath.dirname(issue["path"]), unquote(match[2])))
+            if not relative.startswith("Plans/") or not relative.endswith(".md") or "\\" in relative:
+                continue
+            if relative not in plans:
+                plans[relative] = {}
+                try:
+                    path = storage._inside(root, relative)
+                    plan, _ = storage._parse_record(path, path.read_bytes(), kinds=("plan",), optional_scalars=(CYCLE_SEAL,))
+                    meta = closed_metadata(plan)
+                    rows = frozen_rows(plan, meta) if meta else []
+                except (OSError, ValueError):
+                    continue
+                titles = defaultdict(list)
+                for row in rows:
+                    titles[storage.markdown_label(row.get("title") or row["id"])].append(row["id"])
+                for title, ids in titles.items():
+                    if len(ids) == 1:
+                        target = {"plan": plan["id"], "task": ids[0]}
+                        plans[relative]["- «" + title + "» — "] = target
+                        plans[relative]["- " + title + " — "] = target
+            candidates = [target for prefix, target in plans[relative].items() if line.startswith(prefix)]
+            if len(candidates) == 1:
+                links.setdefault(relative, {})[match[1]] = candidates[0]
+    return links
 
 
 def _format(root):
@@ -153,7 +192,8 @@ def _changes(old, facts):
                 changed.append(f"{name} {before or '—'} → {after or '—'}")
         if changed:
             href = "/#plan/" + quote(old["id"], safe="") + "?task=" + quote(row["id"], safe="")
-            evidence = {"kind": "snapshot", "path": old["path"], "line": row["snapshotLine"], "href": href}
+            evidence = {"kind": "snapshot", "path": old["path"], "line": row["snapshotLine"], "href": href,
+                        "planId": old["id"], "taskId": row["id"]}
             changes.append({**fact, "kind": "change",
                             "text": fact["title"] + " — " + ", ".join(changed) + ".",
                             "sources": [evidence, fact["sources"][0]]})
@@ -188,9 +228,18 @@ def _sources(root, folder, sources, origin):
         if origin:
             role = "Гант" if kind == "snapshot" else "Источник"
             links.append(f"[{role} · строка {line}]({origin}{item['href']})")
-        local = storage.markdown_link(name, root / path, folder)
         if kind == "snapshot":
+            if origin:
+                query = urlencode({"kind": "snapshot", "member": item["taskId"]})
+                target = f"{origin}/source/{quote(item['planId'], safe='')}?{query}#cited-line"
+            else:
+                target = "obsidian://second-brain-snapshot?" + urlencode({"vault": root.name, "plan": item["planId"],
+                                                                          "task": item["taskId"]})
+            links.append(f"[Снимок · строка {line}]({target})")
+            local = storage.markdown_link("Файл плана · Итог цикла", root / path, folder)
             local = local[:-1] + "#" + quote("Итог цикла") + ")"
+        else:
+            local = storage.markdown_link(name, root / path, folder)
         links.append(local)
     return " · ".join(links)
 

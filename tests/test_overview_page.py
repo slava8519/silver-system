@@ -105,6 +105,14 @@ class OverviewPageTests(unittest.TestCase):
         with TemporaryDirectory() as profile:
             self.browser_html("record/" + project["id"] + "?line=110", profile, "workspace-back.mjs")
 
+    def test_inbox_and_directory_restore_drafts_filters_and_parent_routes(self):
+        from second_brain.teams import Teams
+        people = Teams(self.root)
+        for number in range(1, 26):
+            people.create_person(f"Тестовый участник {number:02}", request_id=f"directory-back-{number}")
+        with TemporaryDirectory() as profile:
+            self.browser_html("inbox", profile, "inbox-people-back.mjs")
+
     def test_create_rename_and_reopen_inline_okr_initiatives(self):
         from second_brain.okr import KeyResults
         keys = KeyResults(self.root)
@@ -116,6 +124,29 @@ class OverviewPageTests(unittest.TestCase):
             self.browser_html("okr?plan=" + plan["id"], profile, "okr-initiatives.mjs")
         initiative, = keys.show(result["id"])["tasks"]
         self.assertEqual(initiative["title"], "Собрать аптечку")
+
+    def test_okr_board_records_a_sourced_zero_after_baseline(self):
+        from second_brain.okr import KeyResults
+        keys = KeyResults(self.root)
+        direction = storage.read_record(storage.create(self.root, "direction", "Парфюмерия"))["id"]
+        plan = Planning(self.root).create_plan("Зимняя серия")
+        goal = keys.create_objective("Проверить образцы", plan_id=plan["id"], direction=direction)
+        result = keys.create("Подтвердить стойкость", unit="ч", objective_id=goal["id"])
+        note = storage.create(self.root, "note", "Журнал проб", "2026-11-20. Стойкость 3 ч.\n2026-11-23. Стойкость 0 ч.")
+        source = {"path": note.relative_to(self.root).as_posix(), "line": storage.read_record(note)["body_start"]}
+        result = keys.add_criterion(result["id"], title="Стойкость", kind="numeric", primary=True,
+                                    operator=">=", target=4, request_id="duration", revision=result["revision"],
+                                    baseline={"value": 3, "date": "2026-11-20", "source": source})
+        result = keys.add_criterion(result["id"], title="Аромат сохранён", kind="boolean",
+                                    request_id="scent", revision=result["revision"])
+        project = storage.read_record(storage.create(self.root, "project", "Зимние пробы", direction=direction))
+        keys.context_project(result["id"], project["id"], present=True, revision=result["revision"])
+        with TemporaryDirectory() as profile:
+            self.browser_html("okr?plan=" + plan["id"], profile, "okr-checks.mjs")
+        numeric, qualitative = keys.show(result["id"])["criteria"]
+        self.assertEqual((numeric["measurement"]["value"], numeric["met"]), ("0", False))
+        self.assertEqual(numeric["measurement"]["source"]["line"], source["line"] + 1)
+        self.assertIsNone(qualitative["measurement"])
 
     def test_one_planning_tab_for_bookmarks_filtered_catalog_and_chart(self):
         plan = Planning(self.root).create_plan("Зимние пробы")

@@ -116,7 +116,8 @@ def _snapshot_fact(plan, row):
     title = row.get("title") or row["id"]
     ident = quote(row["id"], safe="")
     target = f"/#plan/{quote(plan['id'], safe='')}?task={ident}"
-    citation = {"kind": "snapshot", "path": plan["path"], "line": row["snapshotLine"], "href": target}
+    citation = {"kind": "snapshot", "path": plan["path"], "line": row["snapshotLine"], "href": target,
+                "planId": plan["id"], "taskId": row["id"]}
     dates = {key: row.get(key) for key, _ in _DATE_LABELS}
     details = [f"{label} {dates[key]}" for key, label in _DATE_LABELS if dates[key]]
     if row.get("missing"):

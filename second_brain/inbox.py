@@ -251,7 +251,7 @@ class Inbox:
             return None
         data = path.read_bytes()
         with io.BytesIO(data) as stream:
-            if stream.readline().rstrip(b"\r\n") != b"---":
+            if not storage.frontmatter_start(stream.readline()):
                 raise storage.ConflictError("У существующего разбора изменилась шапка.")
             ids = []
             for raw in stream:
@@ -296,7 +296,7 @@ class Inbox:
                 rows.append(people._marker(_REMAINDER, new_queue))
         if not rows and previous is not None and old_queue == new_queue:
             return
-        newline = "\r\n" if initial.startswith("---\r\n") else "\n"
+        newline = storage.header_newline(previous or b"")
         prefix = initial if initial.endswith(("\n", "\r")) else initial + newline
         content = (prefix + newline + newline.join(rows) + newline).encode("utf-8")
         with storage._staged(path, content) as staged:

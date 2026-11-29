@@ -125,6 +125,7 @@ class WorkspaceQuery:
                     gap = ("в журнале проекта нет датированных событий за указанный период" if any(period)
                            else "в отдельном журнале проекта пока нет записей")
                     gaps.append(f"«{label}» — {gap}.")
+        events.sort(key=lambda item: item[4]["date"] or "", reverse=True)
         items = []
         for record, path, label, kind, entry in (briefs + events)[:limit]:
             source = entry.get("source")

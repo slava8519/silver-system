@@ -70,6 +70,15 @@ class AdminServer {
     }
   }
 
+  async snapshotSource(plan, task) {
+    const current = await this.start();
+    if (!['running', 'external'].includes(current.state)) throw new Error(current.message || 'Админка недоступна.');
+    const query = new URLSearchParams({id:plan, kind:'snapshot', member:task});
+    const result = await request(this.port, '/api/plan/row-source?' + query, {headers:{'X-Brain-Vault':current.binding}});
+    if (result.status !== 200) throw new Error(result.data?.error || 'Не удалось найти строку закрытого плана.');
+    return result.data;
+  }
+
   enqueue(action) {
     const next = this.pending.then(() => {
       if (this.disposed) throw new Error('Плагин отключён.');

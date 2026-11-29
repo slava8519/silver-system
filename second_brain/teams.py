@@ -124,9 +124,9 @@ class Teams:
         if not any((self.root / folder).is_dir() for folder in ("People", *storage.KINDS.values())):
             raise ValueError("Сначала подготовьте хранилище командой init.")
 
-    def _groups(self):
+    def _groups(self, identifiers=None):
         seen = set()
-        for path in self.people.paths():
+        for path in self.people.paths(identifiers):
             data = path.read_bytes()
             try:
                 record, header = storage._parse_record(path, data, kinds=_GROUPS)
@@ -146,7 +146,7 @@ class Teams:
 
     def _group(self, identifier):
         identifier = _string(identifier, "ID группы")
-        matches = [entry for entry in self._groups() if entry[2]["id"] == identifier]
+        matches = [entry for entry in self._groups({identifier}) if entry[2]["id"] == identifier]
         if not matches:
             raise FileNotFoundError(f"Группа не найдена: {identifier}")
         return matches[0]
@@ -220,7 +220,7 @@ class Teams:
         links, _ = _links(record["body"].splitlines(), _ROSTER, ("person",))
         page = brief.page(links.values(), limit, offset)
         wanted = {key for key, _ in page["items"]}
-        people_by_id = {r["id"]: self.people._summary(p, r) for p, _, r in self.people._cards()
+        people_by_id = {r["id"]: self.people._summary(p, r) for p, _, r in self.people._cards(self.people.paths(wanted))
                         if r["id"] in wanted} if wanted else {}
         members = [{**people_by_id.get(key, _missing(key)), "line": record["body_start"] + i}
                    for key, i in page["items"]]
@@ -246,7 +246,7 @@ class Teams:
                 lines = record["body"].splitlines(keepends=True)
                 if lines and lines[0].rstrip("\r\n") == old:
                     lines[0] = "# " + storage.markdown_label(name) + lines[0][len(old):]
-                newline = "\r\n" if header.startswith(b"---\r\n") else "\n"
+                newline = storage.header_newline(header)
                 previous = storage.markdown_label(record["title"])
                 current = storage.markdown_label(name)
                 _log(lines, f"Название группы «{previous}» → «{current}» ({storage.markdown_label(identifier)})", newline)
@@ -282,7 +282,7 @@ class Teams:
             links, bounds = _links(lines, _ROSTER, ("person",))
             if (person_id in links) != present:
                 _check_revision(revision, record["revision"])
-                newline = "\r\n" if header.startswith(b"---\r\n") else "\n"
+                newline = storage.header_newline(header)
                 if present:
                     person = self._person(person_id)
                     link = self._markdown_link(person, path.parent)

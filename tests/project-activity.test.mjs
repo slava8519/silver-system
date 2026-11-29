@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {planningView} from "../second_brain/web/gantt.js";
 import {dateText} from "../second_brain/web/gantt-axis.js";
-import {catalogRows, projectDates} from "../second_brain/web/project-activity.js";
+import {catalogRows, matchingPlans, projectDates} from "../second_brain/web/project-activity.js";
 import {eligibleWork, relationshipFacts} from "../second_brain/web/project-participation.js";
 
 test("project participation, selected work and KR context have distinct descriptions", () => {
@@ -30,6 +30,14 @@ test("OKR filters plans by objectives or key results regardless of their period"
   assert.deepEqual(catalogRows("okr", rows), {plans:[annual, quarter]});
   assert.deepEqual(catalogRows("plans", rows), {plans:[annual, quarter, workPlan]});
   assert.deepEqual(catalogRows("projects", rows), {projects:rows.projects});
+});
+
+test("a result search opens its enclosing plan and preserves the selected direction", () => {
+  const kr = {id:"kr", title:"Учёт работ", direction:"work"};
+  const period = {id:"period", title:"Квартал", directionIds:["work","home"], results:[kr]};
+  assert.deepEqual(matchingPlans([period], "work", ["учет","работ"])[0].matchingResults, [kr]);
+  assert.deepEqual(matchingPlans([period], "home", ["учет"]), []);
+  assert.deepEqual(matchingPlans([period], "", ["квартал"])[0].matchingResults, []);
 });
 
 test("key results outside plans stay accessible without contributing to a filtered plan count", () => {

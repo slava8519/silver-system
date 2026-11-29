@@ -3,7 +3,7 @@ import {archiveStamp} from "./gantt-cycle.js";
 import {dateText} from "./gantt-axis.js";
 import {cardLinks} from "./gantt-detail.js";
 import {assignmentEditor, initiativeButton, linkEditor, rowActions, taskScope, wordingButton} from "./gantt-okr-forms.js";
-import {boardURL, checkSummary, contributionPoints, effectiveWeightLabels, fractionPercent, planName, primaryOf, quantity, reading, readiness, symbols, threshold, weightDescription} from "./gantt-okr-values.js";
+import {boardURL, checkOutcome, checkSummary, contributionPoints, effectiveWeightLabels, fractionPercent, planName, primaryOf, quantity, reading, readiness, symbols, threshold, weightDescription} from "./gantt-okr-values.js";
 import {evidence} from "./gantt-okr-source.js";
 import {criterionEditor, observationEditor, readinessEditor, relationsEditor, thresholdEditor, weightEditor} from "./gantt-okr-tracking.js";
 
@@ -36,6 +36,16 @@ function cell(ui, tr, label, ...children) {
   const td = ui.node("td"); td.dataset.label = label; td.append(...children); tr.append(td); return td;
 }
 
+function criterionVerdict(criterion) {
+  if (criterion.met === true) return "Выполнен";
+  if (criterion.met === false) return "Не выполнен";
+  if (!criterion.measurement) return "Проверка не записана";
+  if (criterion.measurement.source?.unavailable) return "Источник недоступен";
+  if (criterion.baseline && criterion.measurement.date < criterion.baseline.date) return "Замер раньше исходной точки";
+  if (criterion.kind === "numeric" && criterion.target == null) return "Порог не задан";
+  return "Требует сверки";
+}
+
 function criteriaPanel(ui, card, historical, done) {
   const {node} = ui;
   const box = section(ui, "Критерии и измерения");
@@ -52,10 +62,10 @@ function criteriaPanel(ui, card, historical, done) {
       cell(ui,tr,"Условие",c.kind === "boolean" ? "Да" : c.target == null ? "—" : symbols[c.operator] + " " + quantity(c.target,c.unit));
       cell(ui,tr,"Последняя проверка",checkReading(ui,c.measurement,c,card.root));
       cell(ui,tr,"Итог",node("span", c.met === true ? "okr-met" : c.met === false ? "okr-unmet" : "okr-sub",
-        c.met === null || c.met === undefined ? "Не подтверждено" : c.met ? "Выполнен" : "Не выполнен"));
+        criterionVerdict(c)));
     }
     box.append(t);
-  } else if (!card.unit) box.append(node("p","gantt-context","Критерии пока не заданы."));
+  } else if (!card.unit) box.append(node("p","gantt-context",historical ? "В снимке нет критериев." : "Критерии пока не заданы."));
   if (card.unit && !primaryOf(card)) {
     const legacy = node("div","okr-direct-metric");
     legacy.append(node("strong","","Метрика КР · " + card.unit), checkReading(ui,card.measurement,{unit:card.unit},card.root));
@@ -162,7 +172,7 @@ export function initiativesPanel(ui, card, rows, plan, historical, options, plan
     const tasks = options.tasks || [];
     const linkTask = linkEditor(ui,card,tasks,() => done("Инициатива привязана.","initiatives"));
     addControls(ui, box, linkTask, (card.objectiveId || rows.length) && weightEditor(ui,card,rows,done),
-      !inline && readinessEditor(ui,rows,done), !inline && relationsEditor(ui,card,rows,options,done));
+      !inline && readinessEditor(ui,rows,done,card.id,plan?.id), !inline && relationsEditor(ui,card,rows,options,done));
   }
   return box;
 }
@@ -220,10 +230,10 @@ export async function cardPage(ui, view, id, planId, planURL) {
     const last = primaryOf(card)?.measurement || card.measurement;
     if (card.unit || primaryOf(card)) {
       metric("Последний замер", reading(card), last ? dateText(last.date) : "Замер ещё не внесён");
-      metric(primaryOf(card) ? "Порог" : "Ориентир",threshold(card));
+      metric(primaryOf(card) ? "Порог" : "Ориентир",threshold(card),
+        !primaryOf(card) && card.target != null ? "Условие сравнения не задано" : "");
     }
-    if (card.criteria?.length) metric("Проверка критериев",checkSummary(card),
-      card.criteriaMet === null ? "Проверены не все условия" : card.criteriaMet ? "Все условия выполнены" : "Есть невыполненное условие");
+    if (card.criteria?.length) metric("Проверка критериев",checkSummary(card),checkOutcome(card));
     if (card.progress) metric("Готовность инициатив",readiness(card.progress),card.progress?.value != null ?
       (card.progress.hasEstimates ? "С учётом оценок" : "По фактической готовности") : "Для расчёта нужны веса и готовность");
     if (card.objectiveId) {
@@ -257,5 +267,6 @@ export async function cardPage(ui, view, id, planId, planURL) {
     if (!historical && !card.objectiveId) view.append(assignmentEditor(ui,card,options));
     if (focus) (focus === "criteria" ? criteria : initiatives).querySelector("h2").focus();
   }
-  await load();
+  const requestedSection = new URLSearchParams(location.hash.split("?")[1]).get("section");
+  await load("", requestedSection === "criteria" ? requestedSection : undefined);
 }

@@ -1,4 +1,4 @@
-"""Manual wording changes on the original cards and creation of linked initiatives."""
+"""Attributed wording changes on the original cards and creation of linked initiatives."""
 
 from datetime import datetime, timezone
 import uuid
@@ -9,6 +9,19 @@ from .teams import _bounds, _ensure_section
 
 
 _HISTORY = ("<!-- okr-wording-history -->", "<!-- /okr-wording-history -->")
+_MANUAL_MARK = " <!-- okr-wording: manual -->"
+
+
+def manual_wording(record):
+    """Older unmarked entries labelled every writer as the owner; their actor is unknown."""
+    if _MANUAL_MARK not in record["body"]:
+        return []
+    lines = record["body"].splitlines()
+    bounds = _bounds(lines, _HISTORY)
+    if not bounds:
+        return []
+    return [(record["body_start"] + n, lines[n][:-len(_MANUAL_MARK)])
+            for n in range(bounds[0] + 1, bounds[1]) if lines[n].endswith(_MANUAL_MARK)]
 
 
 def _active_result(service, result_id):
@@ -24,7 +37,9 @@ def _receipt(root, path, record):
             "revision": record["revision"], "titleLine": record["field_lines"]["title"]}
 
 
-def rename(service, identifier, *, kind, title, revision, result_id=None):
+def rename(service, identifier, *, kind, title, revision, result_id=None, actor="manual"):
+    if actor not in ("manual", "ai"):
+        raise ValueError("Укажите автора изменения формулировки.")
     title = _text(title, "новую формулировку")
     _valid_revision(revision)
     with storage._write_lock(service.root):
@@ -56,7 +71,9 @@ def rename(service, identifier, *, kind, title, revision, result_id=None):
             lines[first] = "# " + storage.markdown_label(title) + newline
         position = _ensure_section(lines, _bounds(lines, _HISTORY), "## История формулировок", _HISTORY, newline)
         stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        lines.insert(position, f"- {stamp} · Владелец · {storage.markdown_label(old)} → {storage.markdown_label(title)}{newline}")
+        author = "Владелец" if actor == "manual" else "ИИ"
+        mark = _MANUAL_MARK if actor == "manual" else " <!-- okr-wording: ai -->"
+        lines.insert(position, f"- {stamp} · {author} · {storage.markdown_label(old)} → {storage.markdown_label(title)}{mark}{newline}")
         updated = storage._patch_header(header, record, {"title": title}) + "".join(lines).encode()
         saved, _ = storage._parse_record(path, updated, kinds=(kind,))
         storage.replace_bytes(path, original, updated)

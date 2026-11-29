@@ -11,6 +11,15 @@ export function parentView(hash, compact = false) {
     case "edit": return "#record/" + id;
     case "new": return compact ? "#activity" : "#records";
     case "person": return "#people";
+    case "people":
+      if (params.has("team")) return "#people?view=teams";
+      if (params.has("match") || params.has("offset")) {
+        params.delete("match");
+        params.delete("offset");
+        return "#people" + (params.size ? "?" + params : "");
+      }
+      return query ? "#people" : "#overview";
+    case "inbox": return query ? "#inbox" : "#overview";
     case "plan": return "#activity?view=plans";
     case "project-gantt": return "#activity?view=projects";
     case "okr": return id && params.has("plan") ? boardURL(params.get("plan")) : "#activity?view=okr";

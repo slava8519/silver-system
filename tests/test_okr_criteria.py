@@ -2,12 +2,14 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import tempfile
 import unittest
+from codecs import BOM_UTF8
 
 from second_brain import storage
 from second_brain.__main__ import command_line, run
 from second_brain.cycles import Cycles
 from second_brain.okr import KeyResults
 from second_brain.planning import Planning
+from second_brain.vault_check import check_vault
 
 
 class CriteriaTests(unittest.TestCase):
@@ -97,6 +99,26 @@ class CriteriaTests(unittest.TestCase):
         self.assertFalse(newer["criteriaMet"])
         self.assertEqual(len(newer["history"]), 1)
 
+    def test_count_in_secondary_criterion_and_existing_denominator_entries(self):
+        date = "2026-11-22"
+        kr = self.create(unit="прогонов")
+        kr = self.add(kr, "Полные прогоны", "numeric", unit="прогонов", operator=">=", target=10)
+        proof = self.proof("Зафиксированы 6 из 10 прогонов.")
+        kr = self.service.measure(kr["id"], value=6, date=date, source=proof, revision=kr["revision"])
+        kr = self.observe(kr, 0, 6, date, proof)
+        self.assertFalse(kr["criteria"][0]["met"])
+        for quote in (proof["quote"], "10 прогонов"):
+            with self.subTest(quote=quote), self.assertRaises(ValueError):
+                self.observe(kr, 0, 10, date, {**proof, "quote": quote})
+        # Before the count syntax was supported, the adjacent unit allowed
+        # the denominator to be saved in either journal.
+        path = self.root / kr["path"]
+        path.write_text(path.read_text().replace("· 6 прогонов ·", "· 10 прогонов ·")
+                        .replace('"value":"6"', '"value":"10"'))
+        existing = self.service.show(kr["id"])
+        self.assertEqual(existing["history"][0]["value"], "10")
+        self.assertEqual(existing["criteria"][0]["measurement"]["value"], "10")
+
     def test_numeric_source_case_date_baseline_chronology_and_evidence_loss(self):
         kr = self.create()
         cond = self.add(kr, "Мощность", "numeric", unit="мВт", operator=">=", target=8)
@@ -160,6 +182,58 @@ class CriteriaTests(unittest.TestCase):
             self.observe(confirmed, 0, True, "2026-11-23", {**two, "quote": "Повторная поставка — нет."})
         result = self.observe(confirmed, 0, True, "2026-11-23", {**two, "quote": "Приёмка — да."})
         self.assertTrue(result["criteriaMet"])
+
+    def test_multidate_boolean_and_numeric_criteria_require_the_dated_statement(self):
+        kr = self.add(self.create(), "Приёмка", "boolean")
+        kr = self.add(kr, "Образцы", "numeric", unit="проб", operator=">=", target=8)
+        proof = self.proof("21.11.2026 приёмка — нет; 22.11.2026 приёмка — да")
+        with self.assertRaises(ValueError):
+            self.observe(kr, 0, False, "2026-11-22", {**proof, "quote": "нет"})
+        with self.assertRaises(ValueError):
+            self.observe(kr, 0, False, "2026-11-22", proof)
+        kr = self.observe(kr, 0, True, "2026-11-22", proof)
+        proof = self.proof("21.11.2026 — 3 из 10 проб | 22.11.2026 — 9 из 10 проб")
+        with self.assertRaises(ValueError):
+            self.observe(kr, 1, 3, "2026-11-22", {**proof, "quote": "3 из 10 проб"}, baseline=True)
+        saved = self.observe(kr, 1, 9, "2026-11-22", {**proof, "quote": "22.11.2026 — 9 из 10 проб"})
+        self.assertTrue(saved["criteriaMet"])
+
+    def test_full_check_locates_unavailable_metric_baseline_and_boolean_sources(self):
+        kr = self.add(self.create(unit="мин"), "Время", "numeric", unit="мин", operator="<=", target=8)
+        kr = self.add(kr, "Приёмка", "boolean")
+        proof = self.proof("22 ноября 2026: 5 мин")
+        kr = self.service.measure(kr["id"], value=5, date="2026-11-22", source=proof, revision=kr["revision"])
+        kr = self.observe(kr, 0, 5, "2026-11-22", proof, baseline=True)
+        check = self.proof("Приёмка — да.")
+        kr = self.observe(kr, 1, True, "2026-11-22", check)
+        path = self.root / kr["path"]
+        raw = path.read_bytes()
+        expected = {n for n, row in enumerate(raw.decode().splitlines(), 1)
+                    if " <!-- okr-source: " in row or row.startswith(("- База · ", "- Факт · "))}
+        self.assertEqual(len(expected), 3)
+        old = self.root / proof["path"]
+        moved = old.rename(old.with_name("Перенесённый протокол.md"))
+        moved.write_text(moved.read_text().replace(proof["quote"], "Введение\n" + proof["quote"]))
+        self.assertEqual(check_vault(self.root)["status"], "ok")
+        moved.unlink()
+        changed = self.root / check["path"]
+        changed.write_text(changed.read_text().replace("Приёмка — да.", "Приёмка — нет."))
+        result = check_vault(self.root)
+        self.assertEqual(result["status"], "issues")
+        self.assertEqual({(r["path"], r["line"], r["code"]) for r in result["issues"]["items"]},
+                         {(kr["path"], n, "okr.source_unavailable") for n in expected})
+        self.assertEqual(path.read_bytes(), raw)
+
+    def test_bom_and_crlf_survive_writing_a_criterion_and_its_measurement(self):
+        kr = self.create(unit="мин")
+        path = self.root / kr["path"]
+        path.write_bytes(BOM_UTF8 + path.read_bytes().replace(b"\n", b"\r\n"))
+        kr = self.add(self.service.show(kr["id"]), "Время", "numeric", primary=True, operator="<=", target=8)
+        saved = self.observe(kr, 0, 5, "2026-11-22", self.proof("2026-11-22 — 5 мин."))
+        self.assertTrue(saved["criteriaMet"])
+        raw = path.read_bytes()
+        self.assertTrue(raw.startswith(BOM_UTF8))
+        self.assertNotIn(b"\n", raw.replace(b"\r\n", b""))
 
     def test_cli_preservation_history_and_conflicting_writes(self):
         kr = self.create()

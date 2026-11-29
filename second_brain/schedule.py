@@ -77,7 +77,7 @@ def _request(field, value, actor, reason, sources, owner_confirmed):
 
 
 def _with_change(root, path, record, header, change, entries):
-    newline = "\r\n" if header.startswith(b"---\r\n") else "\n"
+    newline = storage.header_newline(header)
     header = storage._patch_header(header, record, {change["field"]: change["after"]})
     body = record["body"].splitlines(keepends=True)
     insert_at = entries[-1]["line"] - record["body_start"] + 1 if entries else len(body)

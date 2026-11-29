@@ -10,6 +10,7 @@ import stat
 import tempfile
 import threading
 import uuid
+from codecs import BOM_UTF8
 from contextlib import contextmanager, suppress
 from datetime import date
 from html import escape
@@ -47,6 +48,10 @@ class ConflictError(ValueError):
 
 class UnmanagedMarkdown(ValueError):
     """An ordinary Markdown file without a managed record."""
+
+
+class UnsupportedSchema(ValueError):
+    """A managed record whose schema cannot be read by this version."""
 
 
 def _inside(root, relative):
@@ -164,9 +169,22 @@ def _record_content(data, body):
     return {"body": body.decode("utf-8"), "revision": hashlib.sha256(data).hexdigest()}
 
 
+def frontmatter_start(first):
+    return first.removeprefix(BOM_UTF8).rstrip(b"\r\n") == b"---"
+
+
+def header_newline(header):
+    return "\r\n" if header.startswith((b"---\r\n", BOM_UTF8 + b"---\r\n")) else "\n"
+
+
+def schema_version_error(value):
+    version = " " + value if isinstance(value, str) and re.fullmatch(r"[0-9]{1,8}", value) else ""
+    return f"Неподдерживаемая версия схемы{version}. Поддерживается schema_version 1."
+
+
 def _parse_record(path, data, *, kinds=KINDS, optional_scalars=()):
     lines = data.splitlines(keepends=True)
-    if not lines or lines[0].rstrip(b"\r\n") != b"---":
+    if not lines or not frontmatter_start(lines[0]):
         raise UnmanagedMarkdown(path)
     end = next((i for i in range(1, len(lines))
                 if lines[i].rstrip(b"\r\n") in (b"---", b"...")), None)
@@ -214,8 +232,10 @@ def _parse_record(path, data, *, kinds=KINDS, optional_scalars=()):
             fields[key] = _scalar(value)
     if fields.get("type") not in kinds or not fields.get("id"):
         raise UnmanagedMarkdown(path)
-    if fields.get("schema_version") != "1" or not fields.get("title"):
-        raise ValueError(f"Неподдерживаемая версия или пустое название записи: {path}")
+    if fields.get("schema_version") != "1":
+        raise UnsupportedSchema(f"{schema_version_error(fields.get('schema_version'))} Файл: {path}")
+    if not fields.get("title"):
+        raise ValueError(f"Пустое название записи: {path}")
     fields["schema_version"] = 1
     fields.setdefault("aliases", [])
     fields.setdefault("direction", None)
@@ -242,7 +262,7 @@ def read_header(path):
 
 def read_header_from(stream):
     first = stream.readline()
-    if first.rstrip(b"\r\n") != b"---":
+    if not frontmatter_start(first):
         return b""
     header = [first]
     for line in stream:
@@ -274,7 +294,7 @@ def iter_records(root: Path, *, direction_ids=None):
         if allowed is not None:
             header = read_header(path)
             field = b"id:" if _header_has(header, b"type:", "direction") else b"direction:"
-            if not any(_header_has(header, field, identifier) for identifier in allowed):
+            if not _header_matches(header, field, allowed):
                 continue
         try:
             record = read_record(path)
@@ -285,31 +305,48 @@ def iter_records(root: Path, *, direction_ids=None):
 
 
 def _header_has(header, field, value):
+    return _header_matches(header, field, (value,))
+
+
+def _header_matches(header, field, values):
     for line in header.splitlines():
         if line.startswith(field):
             try:
-                if _scalar(line[len(field):].decode("utf-8")) == value:
+                if _scalar(line[len(field):].decode("utf-8")) in values:
                     return True
             except ValueError:
                 continue
     return False
 
 
-def direction_headers(root):
-    """Read only direction cards, including ones moved within managed record folders."""
+def record_headers(root, kinds, identifiers=None, *, skip_invalid=False):
+    """Read metadata by type and ID, also after moves between managed folders."""
+    if identifiers is not None and not identifiers:
+        return
     seen = set()
     for path in iter_markdown_paths(root):
         header = read_header(path)
-        if not _header_has(header, b"type:", "direction"):
+        if not _header_matches(header, b"type:", kinds):
+            continue
+        if identifiers is not None and not _header_matches(header, b"id:", identifiers):
             continue
         try:
-            record, _ = _parse_record(path, header, kinds=("direction",))
+            record, _ = _parse_record(path, header, kinds=kinds)
         except UnmanagedMarkdown:
             continue
+        except ValueError:
+            if skip_invalid:
+                continue
+            raise
         if record["id"] in seen:
-            raise ValueError("Один ID направления найден в нескольких карточках.")
+            raise ValueError(f"Один ID найден в нескольких карточках: {record['id']}")
         seen.add(record["id"])
+        record["path"] = path.relative_to(root).as_posix()
         yield record
+
+
+def direction_headers(root):
+    return record_headers(root, ("direction",))
 
 
 def find_record(root: Path, record_id: str) -> Path:
@@ -555,11 +592,11 @@ def _patch_header(header, record, changes):
 def markdown_newline(body, header):
     """Use the note's existing line ending when a text editor normalized its input."""
     first = re.search(r"\r\n|\n|\r", body)
-    return first[0] if first else ("\r\n" if header.startswith(b"---\r\n") else "\n")
+    return first[0] if first else header_newline(header)
 
 
-def edit(root: Path, record_id: str, revision: str, changes: dict, *, preserve_newlines=False) -> Path:
-    """Apply an explicit patch at a known revision, without renaming its file."""
+def edit(root: Path, record_id: str, revision: str, changes: dict, *, preserve_newlines=False, with_content=False):
+    """Return the edited path, optionally with the exact bytes committed by this operation."""
     root = Path(root).resolve()
     if changes.keys() - (EDITABLE | {"body"}):
         raise ValueError("В изменении есть неподдерживаемые поля.")
@@ -587,16 +624,17 @@ def edit(root: Path, record_id: str, revision: str, changes: dict, *, preserve_n
             elif "\r" not in body:
                 body = body.replace("\n", markdown_newline(record["body"], header))
         if not metadata and body == record["body"]:
-            return path
+            return (path, data) if with_content else path
         header = _patch_header(header, record, metadata)
         if body and not header.endswith((b"\r", b"\n")):
             header += b"\n"
-        with _staged(path, header + body.encode("utf-8")) as staged:
+        updated = header + body.encode("utf-8")
+        with _staged(path, updated) as staged:
             staged.chmod(stat.S_IMODE(path.stat().st_mode))
             if path.is_symlink() or path.read_bytes() != data:
                 raise ConflictError(f"Файл изменился. Перечитайте запись: {path}")
             os.replace(staged, path)
-    return path
+    return (path, updated) if with_content else path
 
 
 def update(root: Path, record_id: str, body: str, revision: str) -> Path:

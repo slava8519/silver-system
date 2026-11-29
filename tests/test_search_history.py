@@ -88,6 +88,14 @@ class HistorySearchTests(unittest.TestCase):
                 item, = self.reader.ask({"query": f"Где {word}?", "history": archived})["items"]
                 self.assertIn(word, path.read_text().splitlines()[item["source"]["start"]-1])
 
+    def test_setext_heading_excludes_table_bodies_and_list_continuations(self):
+        from second_brain.markdown_sections import headings
+
+        lines = ["| Поле | Проба |", "| --- | --- |", "| `1|2` | [[Тема|Итог]] |", "---", "",
+                 "- Задание", "  продолжение", "  ---", "", "```", "Пример", "===", "```", "",
+                 "Итог", "проверки", "---", "## Следующий шаг"]
+        self.assertEqual(headings(lines), {14: (2, "Итог проверки", 17), 17: (2, "Следующий шаг", 18)})
+
     def test_quarterly_archive_is_searchable_only_while_owned_and_tracks_edits(self):
         area = storage.read_record(storage.create(self.root, "direction", "Лаборатория"))["id"]
         path = storage.create(self.root, "project", "Пуск", body="## Журнал\n- 2025-12-01 Осмотрен кианит.\n",

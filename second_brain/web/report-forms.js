@@ -3,7 +3,13 @@ import {documentForm} from "./document-form.js";
 import {sourcePicker} from "./gantt-okr-source.js";
 
 const drafts = new Map();
+const unpersisted = new Set();
 const secondary = "button button-secondary";
+
+function protectDrafts(event) {
+  event.preventDefault();
+  event.returnValue = "";
+}
 
 function editor(ui, view, vault, heading, key) {
   const {node, button, labelled, notice, go, api} = ui;
@@ -11,8 +17,11 @@ function editor(ui, view, vault, heading, key) {
   if (heading) form.append(node("h2", "report-form-title", heading));
   const feedback = node("div", "report-feedback");
   view.append(form);
-  const cacheKey = JSON.stringify([vault.root, key]);
-  const draft = drafts.get(cacheKey);
+  const cacheKey = "second-brain:report-form:" + JSON.stringify([vault.root, key]);
+  let draft = drafts.get(cacheKey);
+  if (!draft && key[0] === "issue") {
+    try { draft = JSON.parse(sessionStorage.getItem(cacheKey)); } catch { /* Browser storage is optional. */ }
+  }
   const fields = {};
   function field(name, label, tag = "input", value = "", required = false) {
     const input = node(tag);
@@ -36,7 +45,18 @@ function editor(ui, view, vault, heading, key) {
     if (settings.alternateSubmit) actions.append(settings.alternateSubmit);
     actions.append(status); form.append(feedback, actions);
     function remember() {
-      drafts.set(cacheKey, {fields: Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v.value])), requestId, sentSignature, ...settings.extra?.()});
+      const saved = {fields: Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v.value])), requestId, sentSignature, ...settings.extra?.()};
+      drafts.set(cacheKey, saved);
+      if (endpoint === "issue") {
+        try {
+          sessionStorage.setItem(cacheKey, JSON.stringify(saved));
+          unpersisted.delete(cacheKey);
+          if (!unpersisted.size) window.removeEventListener("beforeunload", protectDrafts);
+        } catch {
+          unpersisted.add(cacheKey);
+          window.addEventListener("beforeunload", protectDrafts);
+        }
+      }
     }
     form.addEventListener("input", remember);
     form.addEventListener("change", remember);
@@ -55,6 +75,11 @@ function editor(ui, view, vault, heading, key) {
         remember();
         const result = await api("reports/" + endpoint, body.id ? body : {...body, requestId});
         drafts.delete(cacheKey);
+        if (endpoint === "issue") {
+          try { sessionStorage.removeItem(cacheKey); } catch { /* Storage may be disabled. */ }
+          unpersisted.delete(cacheKey);
+          if (!unpersisted.size) window.removeEventListener("beforeunload", protectDrafts);
+        }
         if (form.isConnected) go(target(result));
       } catch (error) {
         if (!form.isConnected) return;

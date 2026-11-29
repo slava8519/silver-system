@@ -1,5 +1,6 @@
 import {openEditorDialog} from "./editor-dialog.js";
 import {dateText} from "./gantt-axis.js";
+import {planSourceLink} from "./obsidian-workspace.js";
 
 export function newWorkForm(ui, plan, trigger, finish) {
   const {node, option, labelled, button, notice, api} = ui;
@@ -80,7 +81,9 @@ export function dependencySection(ui, settings) {
       } else li.append(markdownLink(related.title + " ↗", related.path));
       if (related.kind === "milestone") li.append(node("small", "gantt-byline", "Веха"));
       if (related.linkPath && Number.isInteger(related.linkLine)) {
-        const source = markdownLink("Строка " + related.linkLine + " ↗", related.linkPath, null, related.linkLine);
+        const successor = rows === predecessors ? task.id : related.id;
+        const predecessor = rows === predecessors ? related.id : task.id;
+        const source = planSourceLink(ui, "Строка " + related.linkLine + " ↗", "dependency", successor, predecessor);
         source.classList.add("gantt-link-source");
         source.title = related.linkPath + " · строка " + related.linkLine;
         source.setAttribute("aria-label", "Запись зависимости · " + source.title);

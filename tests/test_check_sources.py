@@ -44,6 +44,22 @@ class CheckSourcesTests(unittest.TestCase):
         counts = check_sources(self.root, report, source_id=digest)
         return report, counts
 
+    def test_bom_receipt_preserves_question_identity_and_newline_while_resolving(self):
+        digest, _, receipt = self.process("Вопрос.md", b"Owner question")
+        question, = self.batch.triage()
+        original = receipt.read_bytes()
+        receipt.write_bytes(storage.BOM_UTF8 + original.replace(b"\n", b"\r\n"))
+        self.assertEqual(self.batch.triage(), [question])
+        self.assertEqual(self.run_check(digest)[0].issues, [])
+        self.batch.resolve(question["id"], "Оставить для контекста")
+        self.assertEqual(self.batch.triage()[0]["status"], "ready")
+        self.assertTrue(receipt.read_bytes().startswith(storage.BOM_UTF8))
+        self.assertNotIn(b"\n", receipt.read_bytes().replace(b"\r\n", b""))
+        self.assertEqual(self.run_check(digest)[0].issues, [])
+        receipt.write_bytes(receipt.read_bytes().replace(b"---", b"--?", 1))
+        self.assertEqual(self.batch.triage()[0]["status"], "damaged")
+        self.assertEqual(self.run_check(digest)[0].issues[0][0], "receipt_header")
+
     def test_pending_questions_historical_paths_unmanaged_notes_and_pre_receipt_archives(self):
         self.process("Разбор.txt", b"owner question")
         (self.root / "Inbox" / "Разбор.txt").unlink()

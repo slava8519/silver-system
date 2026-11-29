@@ -1,6 +1,7 @@
 import {openEditorDialog} from "./editor-dialog.js";
 import {dateLabels, dateText, dayOf} from "./gantt-axis.js";
 import {cardLinks} from "./gantt-detail.js";
+import {planSourceLink} from "./obsidian-workspace.js";
 import {readinessText} from "./gantt-detail-text.js";
 import {planScopeLabel} from "./gantt-scope.js";
 import {evidence} from "./gantt-okr-source.js";
@@ -154,7 +155,7 @@ export function snapshotInspector(ui, {plan, row, root, urlFor, deselect}) {
     saved.append(dates);
   }
   if (row.snapshotLine) {
-    const source = markdownLink("Снимок в Obsidian · строка " + row.snapshotLine + " ↗", plan.path, null, row.snapshotLine);
+    const source = planSourceLink(ui, "Снимок · строка " + row.snapshotLine + " ↗", "snapshot", plan.id, row.id);
     source.title = plan.path; saved.append(source);
   }
 

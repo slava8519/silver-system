@@ -16,6 +16,21 @@ class WorkspaceTests(unittest.TestCase):
         storage.initialize(self.root)
         self.space = Workspace(self.root)
 
+    def test_project_edit_receipt_survives_unavailable_history(self):
+        path = storage.create(self.root, "project", "Полевой журнал",
+                              "## Журнал\n- 2020-02-01 — Первое наблюдение.\n")
+        key = storage.read_record(path)["id"]
+        preview = history_archive.rotate(self.root, key, as_of="2026-11-29", min_kept=0)
+        archived = history_archive.rotate(self.root, key, as_of="2026-11-29", min_kept=0, apply=preview["revision"])
+        relative = archived["archives"][0]["path"]
+        (self.root / relative).rename(self.root.parent / "Отложенный архив.md")
+        revision = self.space.get_record(key, current=True)["revision"]
+        saved = self.space.edit_record({"id": key, "revision": revision, "status": "Утверждено"})
+        self.assertEqual(saved["revision"], storage.read_record(path)["revision"])
+        self.assertEqual(saved["status"], "Утверждено")
+        self.assertIn(relative, " ".join(saved["projectUpdates"]["warnings"]))
+        self.assertEqual(saved, self.space.get_record(key))
+
     def test_revision_bookmark_follows_moved_and_retained_lines_across_two_rotations(self):
         p = storage.create(self.root, "project", "Полевые записи",
                            "## История статусов\n### 2020-01-02\nРанняя проба.\n"

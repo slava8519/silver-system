@@ -7,6 +7,8 @@ import threading
 import unittest
 
 from second_brain import reports, storage
+from second_brain.cycles import Cycles
+from second_brain.dependencies import Dependencies
 from second_brain.gantt import Gantt
 from second_brain.planning import Planning
 from second_brain.webserver import server
@@ -42,9 +44,17 @@ class MarkdownEditorBrowserTests(unittest.TestCase):
             plan = planning.create_plan("Зимние пробы")
             task = planning.create_task("Сравнить пробы", direction=areas[2], due="2026-11-30")
             planning.add_task(plan["id"], task["id"])
+            predecessor = planning.create_task("Подготовить блоттеры", direction=areas[2])
+            planning.add_task(plan["id"], predecessor["id"])
+            Dependencies(root).link(task["id"], predecessor["id"])
+            closed = planning.create_plan("Архив проб")
+            for item in (task, predecessor):
+                planning.add_task(closed["id"], item["id"])
+            cycles = Cycles(root)
+            cycles.close(closed["id"], cycles.preview(closed["id"])["revision"])
             data = {"card": record["id"], "project": storage.read_record(project)["id"],
                     "issue": issue["id"], "template": template["id"],
-                    "plan": plan["id"], "task": task["id"],
+                    "plan": plan["id"], "task": task["id"], "predecessor": predecessor["id"], "closed": closed["id"],
                     "issuePath": str(root / issue["path"])}
             profile = Path(directory) / "chrome"
             httpd = server(root, 0, mode="work")

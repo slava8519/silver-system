@@ -152,9 +152,16 @@ def by_id(root, identifier):
     return read_path(root, BASE / owner_folder(project_id) / (stem + ".md"))
 
 
-def parts(root, path, project):
+def parts(root, path, project, *, warnings=None):
     for relative, pointer in pointers(project).items():
-        yield root / relative, _read(root, path, project, relative, pointer)
+        try:
+            archived = _read(root, path, project, relative, pointer)
+        except (OSError, ValueError):
+            if warnings is None:
+                raise
+            warnings.append(f"Часть истории недоступна. Проверьте архив {relative}.")
+            continue
+        yield root / relative, archived
 
 
 def visible_lines(record):

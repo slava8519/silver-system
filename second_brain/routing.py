@@ -18,6 +18,35 @@ _DEFAULT_INSTRUCTIONS = ("Для однозначно названного пр�
                          "Обновляй «Коротко», когда новый факт меняет положение проекта.")
 _UNSET = object()
 _LABELS = {"status": "Статус", "due": "Срок", "next_step": "Следующий шаг"}
+_NEGATED_PREFIX = re.compile(
+    r"(?:\b(?:не|ни|not|never)|n['’]t)(?:\s+(?:совсем|полностью|вполне|был[аио]?|будет|будут|"
+    r"yet|fully|entirely|quite))*[\s*`_«\"“„]*$", re.I)
+_NEGATED_SUFFIX = re.compile(r"[\s*`_»\"”]*(?:пока\s+|ещ[её]\s+)?не\s+"
+                            r"(?:был[аио]?|будет|будут|является|подтвержд[её]н[аоы]?)\b", re.I)
+
+
+def _check_field_excerpt(value, quote, line):
+    """An exact excerpt may still omit a negation immediately before the field value."""
+    term = value.strip()
+    boundary_left = r"(?<!\w)" if re.match(r"\w", term[0]) else ""
+    boundary_right = r"(?!\w)" if re.match(r"\w", term[-1]) else ""
+    expression = re.compile(boundary_left + re.escape(term) + boundary_right)
+    excerpts = re.finditer(re.escape(quote), line)
+    excerpt = next(excerpts, None)
+    previous_end = 0
+    found = False
+    for match in expression.finditer(line):
+        while excerpt and excerpt.end() < match.end():
+            excerpt = next(excerpts, None)
+        if excerpt is None:
+            break
+        if excerpt.start() <= match.start():
+            if _NEGATED_PREFIX.search(line, previous_end, match.start()) or _NEGATED_SUFFIX.match(line, match.end()):
+                raise ValueError("Значение поля пропускает отрицание в строке оригинала.")
+            found = True
+        previous_end = match.end()
+    if not found:
+        raise ValueError("Укажите полные слова поля из строки оригинала.")
 
 
 def _hash(data):
@@ -63,7 +92,7 @@ def _replayed(before, header, prefix, signature, expected_revision, *, event=Fal
 
 
 def _save_marked(path, before, content, header, prefix, signature, summary_status=None):
-    newline = b"\r\n" if header.startswith(b"---\r\n") else b"\n"
+    newline = storage.header_newline(header).encode()
     position = len(header) - len(header.splitlines(keepends=True)[-1])
     marker = prefix + f"{signature} {_hash(content)}".encode()
     if summary_status:
@@ -179,7 +208,7 @@ class Routing:
                 if not changes and content == previous["instructions"]:
                     return self._rule(record)
                 header = storage._patch_header(header, {"field_lines": numbers}, changes)
-            newline = "\r\n" if header.startswith(b"---\r\n") else "\n"
+            newline = storage.header_newline(header)
             after = header.rstrip(b"\r\n") + (newline * 2 + newline.join(content.splitlines()) + newline).encode()
             _replace(path, before, after)
             return self._rule(record)
@@ -279,6 +308,7 @@ class Routing:
         replay = _replayed(before, header, prefix, signature, action.get("expected_revision"))
         if replay:
             return {**result, **replay}
+        _check_field_excerpt(value, quote, evidence["text"])
         rule = self._policy(action)
         if field not in rule["project_fields"]:
             raise ValueError("Правило направления не разрешает запись в это общее поле проекта.")
@@ -289,7 +319,7 @@ class Routing:
         old = storage.editable_scalar(record, header, field)
         storage._validate_project_dates("project", record, {field: value})
         header = storage._patch_header(header, record, {} if old == value else {field: value})
-        newline = b"\r\n" if header.startswith(b"---\r\n") else b"\n"
+        newline = storage.header_newline(header).encode()
         content = header + record["body"].encode()
         if not content.endswith(newline):
             content += newline

@@ -94,7 +94,7 @@ def set_connection(service, identifier, linked_id, *, kind, present, revision):
         _check_revision(record, revision)
         if record.get("objective_id"):
             service._active_plan(service._objective(record["objective_id"])["planId"])
-        newline = "\r\n" if header.startswith(b"---\r\n") else "\n"
+        newline = storage.header_newline(header)
         note = ("Добавлена" if present else "Снята") + (" связь с работой" if task else " связь с проектом")
         if weight is not None:
             # Also clear an orphaned weight if the owner removed the membership

@@ -135,13 +135,16 @@ export function reportsView(ui) {
         rows.append(...added);
         if (append && added.length) (added[0].matches("a") ? added[0] : added[0].querySelector("a")).focus();
         status.replaceChildren();
+        for (const conflict of page.conflicts || []) {
+          status.append(notice("Один ID выпуска найден в нескольких файлах: " + conflict.paths.join(", ")));
+        }
         more.hidden = !page.nextOffset;
         offset = page.nextOffset;
         onTotal?.(page.total);
         if (!page.total) {
           if (name === "issues" && (args.match || args.status)) {
             status.append(titled("Выпуски не найдены", "Измените название или сбросьте фильтры."));
-          } else if (name === "issues") {
+          } else if (name === "issues" && !page.conflictCount) {
             status.append(titled("Пока нет выпусков", args.seriesId ? "Подготовьте первый отчёт за указанный период." : "Выберите шаблон для первого отчёта."));
             if (!args.seriesId) await templateGroups(status);
           } else if (name === "series") status.append(titled("Пока нет серий", "Для повторяющегося отчёта задайте шаблон, периодичность и дату начала. У каждого периода будет свой выпуск."));
@@ -174,8 +177,9 @@ export function reportsView(ui) {
         empty.hidden = panels.some(panel => !panel.section.hidden);
       })));
   }
-  function prose(vault, body, path) {
-    const doc = recordDocument({path, vaultName:vault.name}, body, ui, {nativeLink:cardLinks(ui, vault.root), reportLinks:true});
+  function prose(vault, body, path, legacySnapshotLinks) {
+    const doc = recordDocument({path, vaultName:vault.name}, body, ui, {nativeLink:cardLinks(ui, vault.root),
+      reportLinks:true, legacySnapshotLinks});
     doc.className = "report-prose";
     return doc;
   }
@@ -240,7 +244,7 @@ export function reportsView(ui) {
     if (issue.releaseDate) paper.append(node("p", "report-meta", "Дата выпуска " + period(issue.releaseDate, issue.releaseDate)));
     if (stamp) paper.append(node("p", "report-meta", stamp));
     if (issue.asOf) paper.append(node("p", "report-meta", "Данные на " + period(issue.asOf, issue.asOf)));
-    const documentView = prose(vault, issue.body, issue.path);
+    const documentView = prose(vault, issue.body, issue.path, issue.legacySnapshotLinks);
     const first = documentView.firstElementChild;
     if (first?.tagName === "H2" && first.textContent === issue.title) first.remove();
     const edit = button("Редактировать текст", secondary, () => {
@@ -272,33 +276,39 @@ export function reportsView(ui) {
       aside.append(info);
     }
     const sources = issue.sources || [];
+    const unavailable = sources.flatMap((source, i) => source.available === false ? [i + 1] : []);
     if (sources.length) {
       const group = node("details", "report-sources");
-      group.append(node("summary", "", "Источники · " + sources.length));
-      sources.forEach(source => {
+      group.open = unavailable.length > 0;
+      group.append(node("summary", "", "Источники · " + sources.length +
+        (unavailable.length ? " · недоступно " + unavailable.length : "")));
+      sources.forEach((source, i) => {
         const entry = node("div", "report-source");
         if (source.claim) entry.append(node("strong", "", source.claim));
         if (source.quote) entry.append(node("blockquote", "", source.quote));
         const label = source.path + " · строка " + source.line;
         if (source.available !== false && source.href) entry.append(link(label, source.href, "text-link"));
-        else entry.append(node("small", "", label + " · строка недоступна"));
+        else entry.append(node("small", "", "Источник " + (i + 1) + " · " + label + " · строка недоступна"));
         group.append(entry);
       });
       paper.append(group);
     }
+    if (issue.finalizedUnavailable) aside.append(node("p", "report-meta",
+      "При финализации были недоступны источники № " + issue.finalizedUnavailable + "."));
     if (issue.path) aside.append(cardLinks(ui, vault.root)("Открыть файл в Obsidian ↗", issue.path));
     if (issue.editorialStatus === "draft") {
       const feedback = node("div");
-      const finalize = button("Финализировать выпуск", primary, async () => {
+      const finalize = button(unavailable.length ? "Финализировать с недоступными источниками" : "Финализировать выпуск", primary, async () => {
         if (finalize.disabled) return;
         finalize.disabled = true;
         feedback.replaceChildren();
         try {
-          const result = await api("reports/finalize", {id, revision: issue.revision});
+          const result = await api("reports/finalize", {id, revision: issue.revision, reviewedUnavailable:unavailable});
           issue.revision = result.revision;
           issue.editorialStatus = result.editorialStatus;
           status.textContent = issueStatusNames[result.editorialStatus];
-          const done = node("p", "report-status", "Выпуск финализирован.");
+          const done = node("p", "report-status", unavailable.length ?
+            "Выпуск финализирован с оговоркой. Недоступные источники № " + unavailable.join(", ") + "." : "Выпуск финализирован.");
           done.setAttribute("role", "status");
           done.tabIndex = -1;
           finalize.replaceWith(done);
@@ -309,7 +319,7 @@ export function reportsView(ui) {
             try {
               const current = await get("issue", {id});
               if (!view.isConnected) return;
-              if (current.editorialStatus === "final" || current.editorialStatus === "posted") {
+              if (current.editorialStatus === "final" || current.editorialStatus === "posted" || current.revision === issue.revision) {
                 ui.go(route("issue", {id}));
                 return;
               }

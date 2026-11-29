@@ -52,6 +52,46 @@ class GanttInterfaces(unittest.TestCase):
         self.assertEqual(result.returncode == 0, success, result.stderr)
         return json.loads(result.stdout) if success else result.stderr
 
+    def test_snapshot_and_dependency_links_follow_their_rows_after_manual_edits(self):
+        from second_brain.cycles import Cycles
+        from second_brain.dependencies import Dependencies
+        plan_id = self.plan["id"]
+        a, b = self.planning.view(plan_id)["items"][:2]
+        links = Dependencies(self.root)
+        links.link(b["id"], a["id"])
+        cycles = Cycles(self.root)
+        cycles.close(plan_id, cycles.preview(plan_id)["revision"])
+        for kind, owner, member in (("snapshot", self.plan, a), ("dependency", b, a)):
+            with self.subTest(kind=kind):
+                query = urlencode({"id": owner["id"], "kind": kind, "member": member["id"]})
+                location = "/api/plan/row-source?" + query
+                href = "/source/" + owner["id"] + "?" + query
+                status, old, _ = self.request(location)
+                self.assertEqual(status, 200)
+                path = self.root / old["path"]
+                lines = path.read_text().splitlines(keepends=True)
+                # Move the whole managed section without changing one of its rows.
+                marker = "<!-- brain-cycle:" if kind == "snapshot" else "<!-- brain-predecessors -->"
+                index = next(i for i, text in enumerate(lines) if text.startswith(marker))
+                lines.insert(index, "Проверка владельца.\n")
+                path.write_text("".join(lines))
+                moved = path.rename(path.with_name("Перенесена " + path.name))
+                status, resolved, _ = self.request(location)
+                self.assertEqual((status, resolved), (200, {"path": moved.relative_to(self.root).as_posix(),
+                                                            "start": old["start"] + 1}))
+                status, page, _ = self.request(href)
+                self.assertEqual(status, 200)
+                self.assertIn('id="cited-line"><span class="line-number">' + str(resolved["start"]), page)
+                self.assertIn(member["id"], page)
+                if kind == "dependency":
+                    links.link(b["id"], a["id"], remove=True)
+                    self.assertEqual(self.request(href)[0], 404)
+                else:
+                    lines = moved.read_text().splitlines(keepends=True)
+                    lines.pop(resolved["start"] - 1)
+                    moved.write_text("".join(lines))
+                    self.assertEqual(self.request(href)[0], 409)
+
     def test_three_directions_browser_to_cli_and_back(self):
         status, plan, _ = self.request("/api/plan?id=" + self.plan["id"])
         self.assertEqual(status, 200)

@@ -86,6 +86,57 @@ function tableCells(line) {
   return cells.map(text => text.trim());
 }
 
+const listItem = /^(\s*)([-+*]|\d+[.)])\s+(.*)$/;
+const atx = /^ {0,3}(#{1,6})(?:[ \t]+(.*)|$)/;
+const underline = /^ {0,3}(=+|-+)[ \t]*$/;
+
+function tableHeader(lines, index) {
+  const separator = lines[index + 1];
+  if (!lines[index].text.includes("|") || separator?.kind !== "text" ||
+      !/^\s*\|?\s*:?-+:?\s*\|/.test(separator.text)) return null;
+  const header = tableCells(lines[index].text), cells = tableCells(separator.text);
+  return header.length === cells.length && cells.every(cell => /^:?-+:?$/.test(cell)) ? header : null;
+}
+
+// Resolve underlines against complete paragraphs before rendering or copying them.
+// A table row, list continuation or fenced example cannot become a section title.
+function headings(lines) {
+  const output = [];
+  let paragraphStart = null, inList = false;
+  for (let index = 0; index < lines.length; index++) {
+    const row = lines[index], line = row.text;
+    const header = row.kind === "text" && tableHeader(lines, index);
+    if (header) {
+      output.push({...row, header}, lines[++index]);
+      while (lines[index + 1]?.kind === "text" && lines[index + 1].text.includes("|")) output.push(lines[++index]);
+      paragraphStart = null;
+      inList = false;
+      continue;
+    }
+    const mark = row.kind === "text" && underline.exec(line);
+    if (mark && paragraphStart !== null) {
+      const title = output.slice(paragraphStart).map(item => item.text.trim()).join(" ");
+      output.length = paragraphStart;
+      output.push({kind:"heading", level:mark[1][0] === "=" ? 1 : 2, text:title});
+      paragraphStart = null;
+      inList = false;
+      continue;
+    }
+    const listContinuation = inList && /^\s/.test(line);
+    const heading = row.kind === "text" && atx.exec(line);
+    if (heading) {
+      output.push({kind:"heading", level:heading[1].length,
+        text:(heading[2] || "").replace(/(?:^|[ \t]+)#+[ \t]*$/, "").trim()});
+    } else if (row.kind !== "comment") output.push(row);
+    inList = row.kind === "text" && !heading && (listItem.test(line) || listContinuation || (inList && !line));
+    if (row.kind !== "text" || !line.trim() || mark || heading || inList ||
+        /^(?: {4}| {0,3}(?:\t|>|<|\^[A-Za-z0-9-]+\s*$|\[[^\]]+\]:|(?:\*[ \t]*){3,}$|(?:_[ \t]*){3,}$))/.test(line)) {
+      paragraphStart = null;
+    } else if (paragraphStart === null) paragraphStart = output.length - 1;
+  }
+  return output;
+}
+
 function markdownTable(header, rows, inline) {
   const wrap = document.createElement("div");
   wrap.className = "markdown-table";
@@ -156,9 +207,9 @@ function markdownLines(markdown) {
         line = line.slice(count);
       }
     }
-    if (visible.trim()) lines.push({kind:"text", text:visible});
+    lines.push(visible.trim() ? {kind:"text", text:visible} : {kind:"comment", text:""});
   }
-  return lines;
+  return headings(lines);
 }
 
 export function reportDocument(markdown, linkFor, {wikiLink, omitTitle} = {}) {
@@ -179,24 +230,32 @@ export function reportDocument(markdown, linkFor, {wikiLink, omitTitle} = {}) {
       lists.length = 0;
       continue;
     }
+    if (kind === "heading") {
+      const level = lines[index].level;
+      const element = document.createElement("h" + Math.max(2, level));
+      element.className = "markdown-heading-" + level;
+      inline(element, line);
+      if (level !== 1 || doc.children.length || element.textContent.trim() !== omitTitle) doc.append(element);
+      paragraph = null;
+      lists.length = 0;
+      continue;
+    }
     const block = wikiLink && /^\^([A-Za-z0-9-]+)\s*$/.exec(line);
     if (block && doc.lastElementChild) {
       doc.lastElementChild.id = "md-block-" + block[1];
       continue;
     }
-    if (line.includes("|") && /^\s*\|?\s*:?-+:?\s*\|/.test(lines[index + 1]?.text || "")) {
-      const header = tableCells(line), separators = tableCells(lines[index + 1].text);
-      if (header.length === separators.length && separators.every(cell => /^:?-+:?$/.test(cell))) {
-        const rows = [];
-        index++;
-        while (lines[index + 1]?.kind === "text" && lines[index + 1].text.includes("|")) rows.push(tableCells(lines[++index].text));
-        doc.append(markdownTable(header, rows, inline));
-        lists.length = 0;
-        paragraph = null;
-        continue;
-      }
+    const header = lines[index].header;
+    if (header) {
+      const rows = [];
+      index++;
+      while (lines[index + 1]?.kind === "text" && lines[index + 1].text.includes("|")) rows.push(tableCells(lines[++index].text));
+      doc.append(markdownTable(header, rows, inline));
+      lists.length = 0;
+      paragraph = null;
+      continue;
     }
-    const item = /^(\s*)([-+*]|\d+[.)])\s+(.*)$/.exec(line);
+    const item = listItem.exec(line);
     if (item) {
       const indent = item[1].replace(/\t/g, "    ").length;
       const tag = /\d/.test(item[2]) ? "ol" : "ul";
@@ -232,7 +291,6 @@ export function reportDocument(markdown, linkFor, {wikiLink, omitTitle} = {}) {
     paragraph = paragraph?.tagName === "P" ? paragraph : null;
     if (!line.trim()) { paragraph = null; continue; }
     lists.length = 0;
-    const heading = /^ {0,3}(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/.exec(line);
     if (/^ {0,3}>/.test(line)) {
       const quote = document.createElement("blockquote");
       let quotedParagraph = null;
@@ -251,14 +309,8 @@ export function reportDocument(markdown, linkFor, {wikiLink, omitTitle} = {}) {
       }
       doc.append(quote);
       paragraph = null;
-    } else if (heading || /^(---+|\*\*\*)\s*$/.test(line)) {
-      const element = document.createElement(heading ? "h" + Math.max(2, heading[1].length) : "hr");
-      if (heading) {
-        element.className = "markdown-heading-" + heading[1].length;
-        inline(element, heading[2]);
-      }
-      const sameTitle = heading?.[1] === "#" && !doc.children.length && element.textContent.trim() === omitTitle;
-      if (!sameTitle) doc.append(element);
+    } else if (/^ {0,3}(?:-{3,}|\*\*\*)\s*$/.test(line)) {
+      doc.append(document.createElement("hr"));
       paragraph = null;
     } else {
       if (!paragraph) { paragraph = document.createElement("p"); doc.append(paragraph); }
@@ -277,7 +329,7 @@ export function reportPlainText(markdown) {
     if (kind === "open" || kind === "close") continue;
     if (kind === "code") { lines.push(line); continue; }
     const span = document.createElement("span");
-    appendInline(span, line.replace(/^ {0,3}#{1,6}\s+/, ""), (label, target) =>
+    appendInline(span, line, (label, target) =>
       /^https?:\/\//i.test(target) && label !== target ? label + " (" + target + ")" : label);
     lines.push(span.textContent);
   }

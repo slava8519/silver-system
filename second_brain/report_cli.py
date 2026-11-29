@@ -32,6 +32,8 @@ def add_commands(commands):
     edit.add_argument("--revision", required=True, help="ревизия выпуска из report-show")
     finalize = command("report-finalize", "утвердить прочитанную ревизию черновика")
     finalize.add_argument("--revision", required=True, help="ревизия черновика из report-show")
+    finalize.add_argument("--reviewed-unavailable", type=int, nargs="+", metavar="N",
+                          help="подтвердить выпуск с указанными недоступными источниками (номера с 1)")
     source = command("report-source", "сверить одно основание выпуска со строкой Markdown")
     template = command("report-template-show", "прочитать текущую или указанную версию шаблона")
     series = command("report-series-show", "прочитать правила серии и даты очередного выпуска")
@@ -97,7 +99,7 @@ def run(root, args):
         result = reports.get_issue(root, args.id)
         return _receipt(result) if args.brief else result
     if args.command == "report-finalize":
-        return reports.finalize_issue(root, args.id, revision=args.revision)
+        return reports.finalize_issue(root, args.id, revision=args.revision, reviewed_unavailable=args.reviewed_unavailable)
     if args.command == "report-source":
         return reports.read_issue_source(root, args.id, args.index)
     if args.command == "report-template-show":

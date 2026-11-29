@@ -74,8 +74,12 @@ class Workspace:
         rows = sorted(folders.values(), key=lambda row: row["path"])
         return {"name": self.root.name, "records": records, "folders": rows, "peopleCount": people_count}
 
-    def _detail(self, path, expected_id=None, *, current=False, line=None, revision=None):
-        record = storage.read_record(path, include_raw=True)
+    def _detail(self, path, expected_id=None, *, current=False, line=None, revision=None, data=None):
+        if data is None:
+            record = storage.read_record(path, include_raw=True)
+        else:
+            record, _ = storage._parse_record(path, data)
+            record["raw"] = data.decode("utf-8")
         if expected_id is not None and record["id"] != expected_id:
             raise storage.ConflictError("По этому пути теперь другая запись. Обновите карточку.")
         result = self._summary(path, record)
@@ -91,7 +95,11 @@ class Workspace:
                         return {**owner, "type": "markdown", "resolvedLine": number}
                     result["resolvedLine"] = number
             from . import project_updates
-            updates = project_updates.read_record_updates(self.root, path, record, limit=3, include_archived=not current)
+            try:
+                updates = project_updates.read_record_updates(self.root, path, record, limit=3, include_archived=not current)
+            except (OSError, ValueError) as error:
+                # The card and its revision remain readable even if its history needs repair.
+                updates = {"brief": None, "events": [], "total": 0, "warnings": [str(error)]}
             result["projectUpdates"] = {key: updates[key] for key in ("brief", "events", "total", "warnings", "archives")
                                         if key in updates}
             if current:
@@ -170,4 +178,5 @@ class Workspace:
         changes = {field: data[name] for name, field in FIELDS.items() if name in data}
         if "body" in data:
             changes["body"] = data["body"]
-        return self._detail(storage.edit(self.root, record_id, revision, changes, preserve_newlines=True), record_id)
+        path, content = storage.edit(self.root, record_id, revision, changes, preserve_newlines=True, with_content=True)
+        return self._detail(path, record_id, data=content)

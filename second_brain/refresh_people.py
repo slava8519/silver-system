@@ -46,7 +46,7 @@ def refresh_people(root):
             result["issues"].append({"path": relative, "reason": "Проверьте структуру карточки человека."})
 
     for identifier, (path, raw, history) in pending.items():
-        newline = b"\r\n" if raw.startswith(b"---\r\n") else b"\n"
+        newline = storage.header_newline(raw).encode()
         separator = b"" if raw.endswith((b"\r", b"\n")) else newline
         appendix = "".join(history).encode().replace(b"\n", newline)
         try:

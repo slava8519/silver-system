@@ -31,7 +31,7 @@ def _history(record, path):
 
 
 def _with_entry(header, record, changes, proposal):
-    newline = "\r\n" if header.startswith(b"---\r\n") else "\n"
+    newline = storage.header_newline(header)
     header = storage._patch_header(header, record, {"due": proposal["after"]})
     before, after = proposal["before"] or _EMPTY, proposal["after"] or _EMPTY
     entry = f"- Срок: {before} → {after} <!-- brain-due:{proposal['revision']} -->" + newline

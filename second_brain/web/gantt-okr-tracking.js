@@ -124,7 +124,7 @@ export function weightEditor(ui, result, rows, done) {
   });
 }
 
-export function readinessEditor(ui, rows, done) {
+export function readinessEditor(ui, rows, done, resultId, planId) {
   const available = rows.filter(row => !row.missing && row.revision);
   if (!available.length) return null;
   return editor(ui, "Обновить готовность", "Сохранить готовность", form => {
@@ -136,17 +136,35 @@ export function readinessEditor(ui, rows, done) {
     const confirm = tick(ui, form, "Подтверждаю готовность вручную", "ownerConfirmed");
     const withSource = tick(ui, form, "Приложить источник", "withSource");
     const holder = ui.node("div"); holder.hidden = true; form.append(holder);
+    const counts = ui.node("details", "okr-form-part");
+    counts.append(ui.node("summary", "", "Счётчик из источника"));
+    const completed = field(ui, counts, "Выполнено", "completedCount", "number");
+    const total = field(ui, counts, "Всего", "totalCount", "number");
+    completed.min = "0"; total.min = "1";
+    completed.required = total.required = false;
+    form.append(counts);
+    function countFields() {
+      counts.hidden = !withSource.checked || kind.value !== "fact";
+      completed.disabled = total.disabled = counts.hidden;
+    }
+    kind.addEventListener("change", countFields); countFields();
     let selectedSource;
     withSource.addEventListener("change", () => {
       holder.hidden = !withSource.checked; reason.required = !withSource.checked;
+      countFields();
       if (withSource.checked && !selectedSource) selectedSource = sourcePicker(ui, holder);
       else if (!withSource.checked) { holder.replaceChildren(); selectedSource = null; }
     });
     return async () => {
       const selected = available.find(row => row.id === task.value);
-      const data = {id: selected.id, revision: selected.revision, value: value.value.trim(), date: date.value, kind: kind.value, ownerConfirmed: confirm.checked};
+      const data = {id: selected.id, resultId, expectedPlanId: planId ?? null, revision: selected.revision,
+        value: value.value.trim(), date: date.value, kind: kind.value, ownerConfirmed: confirm.checked};
       if (reason.value.trim()) data.reason = reason.value.trim();
       if (withSource.checked) data.source = selectedSource();
+      if (!counts.hidden && (completed.value || total.value)) {
+        if (!completed.value || !total.value) throw new Error("Для счётчика укажите оба числа.");
+        data.count = [Number(completed.value), Number(total.value)];
+      }
       await ui.api("plan/okr/readiness", data); await done("Готовность обновлена.", "initiatives");
     };
   });

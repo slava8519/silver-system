@@ -16,7 +16,7 @@ from . import storage
 from .people import People, _parse_facts
 
 
-_VERSION = 8
+_VERSION = 9  # Re-index UTF-8 BOM cards previously catalogued as ordinary Markdown.
 _NON_ASCII_BREAK = re.compile(r"[^\w\s\x00-\x7f](?=[^\W_])")
 _SCHEMA = """
 CREATE TABLE metadata(signature TEXT NOT NULL);

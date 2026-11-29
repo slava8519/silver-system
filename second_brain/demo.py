@@ -11,7 +11,7 @@ import shutil
 import tempfile
 import uuid
 
-from . import demo_cleanup, search, storage
+from . import demo_cleanup, questions, search, storage
 from .query import WorkspaceQuery, source_fragment
 from .examples import create_examples
 from .webserver import server, serve
@@ -156,10 +156,23 @@ class DemoVault:
         else:
             record_id = _field(data, "noteId", 80)
             query = _field(data, "query", 1000)
-            live = {r["id"]: r for _, r in storage.iter_records(self.root)}
-            record = live.get(record_id)
-            if not record or record["type"] != "note" or record["direction"] not in self._custom(live):
+            try:
+                path = storage.find_record(self.root, record_id)
+                record = storage.read_record(path)
+                direction_id = record.get("direction")
+                if (record["id"] != record_id or record["type"] != "note" or not direction_id or
+                        direction_id in self.catalog["directions"].values() or
+                        not any(storage.record_headers(self.root, ("direction",), {direction_id}))):
+                    raise ValueError("Выберите свою сохранённую заметку.")
+            except FileNotFoundError:
                 raise ValueError("Выберите свою сохранённую заметку.")
+            matches, _ = questions.passages(query, [record])
+            if not matches:
+                return _unanswered()
+            _, number = next(iter(matches))
+            source = source_fragment(self.root, path, record, number, linked=False)
+            line = record["body"].splitlines()[number - record["body_start"]]
+            return {"answer": line, "supported": True, "source": source}
 
         hits = search.search(self.root, query, limit=1, record_id=record_id)
         if not hits:
@@ -186,12 +199,11 @@ class DemoVault:
         # An alias or title may retrieve a file even when its contents are unrelated.
         body_words = search._normalize(line)
         terms = re.findall(r'"([^"]+)"', search._match_query(query))
-        if example and not daily:
+        if not daily:
             reference = search._normalize(example["evidence"])
             terms = [term for term in terms if term in reference]
         if not daily and not any(term in body_words for term in terms):
-            if example or query.casefold() != record["title"].casefold():
-                return _unanswered(source, "Запись найдена, но фрагмент не подтверждает ответ.")
+            return _unanswered(source, "Запись найдена, но фрагмент не подтверждает ответ.")
         return {"answer": line, "supported": True, "source": source}
 
     def _finish(self, request):

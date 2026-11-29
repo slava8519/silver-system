@@ -13,6 +13,7 @@ from second_brain.inbox import Inbox
 from second_brain.project_gantt import ProjectGantt
 from second_brain.okr_progress import Progress, enrich_board, enrich_card
 from second_brain.refresh_planning import refresh_planning
+from second_brain.vault_check import check_vault
 
 
 class WeightedProgress(unittest.TestCase):
@@ -47,6 +48,43 @@ class WeightedProgress(unittest.TestCase):
         return self.service.set_readiness(task["id"], value=value, date=date, kind=kind, actor="manual",
                                           reason="Сверка владельца в лаборатории",
                                           revision=self.planning.task(task["id"])["revision"])
+
+    def test_missing_readiness_source_reaches_check_and_live_board_without_changing_frozen_plan(self):
+        task = self.task("Проверить выпуск")
+        kr = self.create_result([task])
+        self.weight(kr, 1, task)
+        self.weight(kr, 1)
+        quote = "2026-11-23 готовность 90%."
+        note = storage.create(self.root, "note", "Итог", quote, direction=self.area)
+        source = {"path": note.relative_to(self.root).as_posix(), "line": storage.read_record(note)["body_start"]}
+        saved = self.service.set_readiness(task["id"], value=90, date="2026-11-23", kind="fact", actor="ai",
+                                           revision=task["revision"], source=source)["readiness"]
+        other = self.planning.create_plan("Снимок")
+        self.planning.add_task(other["id"], task["id"])
+        cycles = Cycles(self.root)
+        cycles.close(other["id"], cycles.preview(other["id"])["revision"])
+        frozen = self.results.board(other["id"])
+        history = (self.root / task["path"]).read_bytes()
+        original = note.read_bytes()
+        for missing in ("changed", "removed"):
+            if missing == "changed":
+                note.write_bytes(original.replace(b"90%", b"40%"))
+            else:
+                note.unlink()
+            check = check_vault(self.root)
+            issue, = check["issues"]["items"]
+            self.assertEqual((issue["code"], issue["path"], issue["line"]),
+                             ("readiness.source_unavailable", task["path"], saved["line"]))
+            self.assertIn(source["path"], issue["message"])
+            board = self.results.board(self.plan)
+            self.assertEqual(board["gaps"]["unavailableReadinessTaskIds"], [task["id"]])
+            self.assertEqual(board["progress"]["value"], "90")
+            self.assertEqual(board["objectives"][0]["results"][0]["progress"]["contributions"][task["id"]], "90")
+            self.assertEqual(self.results.board(other["id"]), frozen)
+            self.assertEqual((self.root / task["path"]).read_bytes(), history)
+            note.write_bytes(original)
+            self.assertEqual(check_vault(self.root)["issues"]["total"], 0)
+            self.assertNotIn("unavailableReadinessTaskIds", self.results.board(self.plan)["gaps"])
 
     def test_gantt_reads_shared_evidence_once_and_preserves_unknown_zero_and_frozen_estimates(self):
         project = storage.read_record(storage.create(self.root, "project", "Сборка образца", direction=self.area))
@@ -289,6 +327,22 @@ class WeightedProgress(unittest.TestCase):
         reading = next(t["readiness"] for t in frozen["items"] if t["id"] == first["id"])
         self.assertEqual((reading["value"], reading["source"]["quote"]), ("75", first_line))
         self.assertEqual(frozen["progress"]["value"], "55")
+
+    def test_task_fact_selects_the_dated_percentage_or_count_before_writing(self):
+        for first, second, use_count in (("30%", "90%", False), ("3 из 10", "9 из 10", True)):
+            task = self.task("Проверка " + first)
+            original = self.archived(f"2026-11-21 — {first}. 2026-11-22 — {second}.")
+            for day, fraction, wrong in (("2026-11-21", 3, 9), ("2026-11-22", 9, 3)):
+                args = dict(kind="fact", date=day, actor="ai", revision=self.planning.task(task["id"])["revision"],
+                            source={**original, "line": 1})
+                with self.subTest(day=day, use_count=use_count):
+                    with self.assertRaises(ValueError):
+                        self.service.set_readiness(task["id"], **args, value=wrong * 10,
+                                                   count=[wrong, 10] if use_count else None)
+                    self.assertEqual(self.planning.task(task["id"])["revision"], args["revision"])
+                    row = self.service.set_readiness(task["id"], **args, value=fraction * 10,
+                                                     count=[fraction, 10] if use_count else None)
+                    self.assertEqual(row["readiness"]["value"], str(fraction * 10))
 
     def test_archived_fact_checks_full_line_revision_path_and_unchanged_card(self):
         task = self.task("Проверка")

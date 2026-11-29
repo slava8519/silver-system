@@ -10,6 +10,7 @@ from . import brief, storage
 from .cycles import closed_metadata, frozen_rows
 from .gantt import _empty, _row_fields, _write_history, write_entry
 from .okr import KeyResults
+from .okr_editing import manual_wording
 
 
 _KINDS = {"plan", "objective", "key_result", "group"}
@@ -168,7 +169,7 @@ class GanttGroups:
             if accepted_manual_revision is not None and (accepted_manual_revision != record["revision"] or data["actor"] != "ai"):
                 raise storage.ConflictError("Согласие владельца должно относиться к текущей версии текста.")
             lines = record["body"].splitlines(keepends=True)
-            newline = "\r\n" if header.startswith(b"---\r\n") else "\n"
+            newline = storage.header_newline(header)
             updated = datetime.now(timezone.utc).isoformat(timespec="microseconds")
             change = write_entry(self.root, path, data, lines, newline, updated, accepted_manual_revision)
             if change is not None:
@@ -215,19 +216,32 @@ class GanttGroups:
         key = hashlib.sha256(json.dumps([plan_id, kind, identifier], ensure_ascii=False).encode()).hexdigest()
         return storage._inside(self.root, f"Settings/Reviews/GanttGroups/{key}.txt")
 
-    def _review_state(self, plan_id, kind, identifier, fields):
+    def _review_state(self, plan_id, kind, identifier, record):
+        fields = _fields(record)
         entries = [("brief", fields["brief"]), *(("latest", item) for item in fields["latest"])]
         decisions = []
         for field, item in entries:
             if item["manual"]:
                 refs = sorted((s["id"], s["ref"], s["quote"]) for s in item["sources"])
                 decisions.append([field, item.get("id"), item.get("date"), item["text"], refs, bool(item.get("deleted"))])
+        wording = manual_wording(record)
+        decisions.extend(["wording", text] for _, text in wording)
         receipt = self._receipt(plan_id, kind, identifier)
         previous = receipt.read_text(encoding="ascii").strip() if receipt.exists() else None
         key = [plan_id, kind, identifier, decisions]
         digest = hashlib.sha256(json.dumps(key, ensure_ascii=False).encode()).hexdigest()
         token = _PREFIX + quote(plan_id, safe="") + ":" + kind + ":" + digest
-        return token, previous, len(decisions)
+        return token, previous, len(decisions), wording
+
+    def _pending_row(self, plan_id, kind, identifier, entry):
+        path, _, record, _ = entry
+        token, previous, count, wording = self._review_state(plan_id, kind, identifier, record)
+        if (count or previous is not None) and token != previous:
+            item = _metadata(self.root, kind, identifier, plan_id or None, path, record)
+            brief.clip_fields(item, ("title",))
+            if wording:
+                item["wordingLine"] = wording[-1][0]
+            return {**item, "manualEntries": count, "firstReview": previous is None, "token": token}
 
     def pending(self, plan_id=None):
         with storage._vault_lock(self.root, write=False):
@@ -238,12 +252,16 @@ class GanttGroups:
                 if closed_metadata(plan) is not None:
                     continue
                 for kind, identifier, entry in self._members(plan_entry):
-                    fields = _fields(entry[2])
-                    token, previous, count = self._review_state(plan["id"], kind, identifier, fields)
-                    if (count or previous is not None) and token != previous:
-                        item = _metadata(self.root, kind, identifier, plan["id"], entry[0], entry[2])
-                        brief.clip_fields(item, ("title",))
-                        rows.append({**item, "manualEntries": count, "firstReview": previous is None, "token": token})
+                    row = self._pending_row(plan["id"], kind, identifier, entry)
+                    if row:
+                        rows.append(row)
+            if plan_id is None:
+                for entry in self.okr._entries():
+                    record = entry[2]
+                    if not record.get("objective_id") and manual_wording(record):
+                        row = self._pending_row("", "key_result", record["id"], entry)
+                        if row:
+                            rows.append(row)
             return rows
 
     def acknowledge(self, identifier, token):
@@ -254,11 +272,18 @@ class GanttGroups:
         except (AttributeError, ValueError) as error:
             raise ValueError("Проверьте отпечаток ручных правок строки Ганта.") from error
         with storage._write_lock(self.root):
-            plan = self.planning._find("plan", plan_id)
-            if closed_metadata(plan[2]) is not None:
-                raise storage.ConflictError("План уже закрыт.")
-            _, _, record, _ = self._active_entry(plan, kind, identifier)
-            current, previous, count = self._review_state(plan_id, kind, identifier, _fields(record))
+            if plan_id:
+                plan = self.planning._find("plan", plan_id)
+                if closed_metadata(plan[2]) is not None:
+                    raise storage.ConflictError("План уже закрыт.")
+                _, _, record, _ = self._active_entry(plan, kind, identifier)
+            elif kind == "key_result":
+                _, _, record, _ = self.okr._find(identifier)
+                if record.get("objective_id"):
+                    raise storage.ConflictError("КР уже включён в цель. Перечитайте ручные правки.")
+            else:
+                raise ValueError("Укажите план для сверки этой строки.")
+            current, previous, count, _ = self._review_state(plan_id, kind, identifier, record)
             if current != token or (not count and previous is None):
                 raise storage.ConflictError("После чтения изменилась строка Ганта. Перечитайте ручные правки.")
             if previous != current:

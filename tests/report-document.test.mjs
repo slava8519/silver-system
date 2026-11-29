@@ -140,6 +140,27 @@ test("copying a report omits editor comments and preserves literal Markdown exam
   assert.ok(rendered.includes("    <!-- в коде -->\n~~~\n**сохранить**"));
 });
 
+test("Setext and ATX sections share navigation, title omission and readable text", () => {
+  globalThis.document = {createElement: name => new Element(name)};
+  const source = [
+    "Название", "===", "", "Итог", "**проверки**", "---", "Принято.", "",
+    "| Этап | Итог |", "| --- | --- |", "| Работа | 7 |", "---", "",
+    "- Пункт", "  Продолжение", "  ---", "", "```md", "Образец", "===", "```",
+    "", "### Следующий шаг"
+  ].join("\n");
+  const reader = reportDocument(source, null, {omitTitle:"Название"});
+  const headings = reader.children.filter(child => /^H[1-6]$/.test(child.tagName));
+  assert.deepEqual(headings.map(el => [el.className, el.textContent]), [
+    ["markdown-heading-2", "Итог проверки"], ["markdown-heading-3", "Следующий шаг"]
+  ]);
+  assert.equal(headings[0].elements("strong")[0].textContent, "проверки");
+  const container = {querySelectorAll:() => headings};
+  assert.equal(recordSection(container, "итог-проверки"), headings[0]);
+  assert.equal(recordSection(container, "Следующий шаг"), headings[1]);
+  assert.equal(reader.elements("hr").length, 1);
+  assert.equal(reportPlainText("Итог\nпроверки\n====\nРешение."), "Итог проверки\nРешение.");
+});
+
 test("card reader formats a note and opens headings, named wiki links and original evidence in the workspace", () => {
   globalThis.document = {createElement: name => new Element(name)};
   const record = {id:"kit", path:"Directions/Workshop/Набор.md", title:"Набор", vaultName:"Демо"};

@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
+import re
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -37,6 +38,36 @@ class Reports(unittest.TestCase):
 
     def period(self, series, start, end, **kwargs):
         return self.issue(series_id=series["id"], template_id=series["templateId"], start=start, end=end, **kwargs)
+
+    def test_unrelated_duplicate_issue_leaves_catalog_series_and_unique_issues_available(self):
+        series = self.series()
+        original = self.period(series, "2026-11-02", "2026-11-08")
+        independent = self.issue(request_id="another", title="Самостоятельный выпуск")
+        copy = self.archive / "Вторая копия.md"
+        copy.write_bytes((self.root / original["path"]).read_bytes())
+        listing = reports.list_issues(self.root)
+        self.assertEqual([row["id"] for row in listing["items"]], [independent["id"]])
+        paths = [original["path"], copy.relative_to(self.root).as_posix()]
+        self.assertEqual(listing["conflicts"], [{"id": original["id"], "paths": sorted(paths)}])
+        self.assertEqual(reports.list_series(self.root)["items"][0]["nextStart"], "2026-11-09")
+        self.assertEqual(reports.get_issue(self.root, independent["id"])["id"], independent["id"])
+        with self.assertRaises(storage.ConflictError) as error:
+            reports.get_issue(self.root, original["id"])
+        for path in paths:
+            self.assertIn(path, str(error.exception))
+
+    def test_finalization_rechecks_sources_and_records_only_reviewed_unavailable_sources(self):
+        path = storage.create(self.root, "note", "Замер отчёта", body="Получено 7 из 10.")
+        line = storage.read_record(path)["body_start"]
+        issue = self.issue(draft=True, sources=[{"path":path.relative_to(self.root).as_posix(), "line":line}])
+        path.write_text(path.read_text().replace("7 из 10", "3 из 10"))
+        with self.assertRaises(storage.ConflictError):
+            reports.finalize_issue(self.root, issue["id"], revision=issue["revision"])
+        saved = reports.get_issue(self.root, issue["id"])
+        self.assertEqual((saved["revision"], saved["editorialStatus"], saved["sources"][0]["available"]),
+                         (issue["revision"], "draft", False))
+        reports.finalize_issue(self.root, issue["id"], revision=issue["revision"], reviewed_unavailable=[1])
+        self.assertEqual(reports.get_issue(self.root, issue["id"])["finalizedUnavailable"], "1")
 
     @contextmanager
     def unchanged(self):
@@ -377,6 +408,28 @@ class Reports(unittest.TestCase):
             self.assertEqual(issue["path"], legacy["path"])
             self.assertIn("События с", issue["body"])
             self.assertIsNone(issue["templateVersion"])
+
+    def test_earlier_weekly_links_find_their_sealed_row_without_modifying_the_issue(self):
+        planning = Planning(self.root)
+        plan = planning.create_plan("Снимок недели")
+        tasks = [planning.create_task(title) for title in ("Сверить дом", "Сверить пробу")]
+        for task in tasks:
+            planning.add_task(plan["id"], task["id"])
+        cycles = Cycles(self.root)
+        cycles.close(plan["id"], cycles.preview(plan["id"])["revision"])
+        issued = weekly_review(self.root, plan["id"], save=True)
+        path = self.root / issued["path"]
+        body = path.read_text()
+        old = re.sub(r"\[Снимок · строка (\d+)\]\(obsidian:[^)]+\) · \[Файл плана · Итог цикла\]",
+                     r"[Снимок недели · строка \1]", body)
+        self.assertNotEqual(old, body)
+        path.write_text(old)
+        plan_file = self.root / plan["path"]
+        plan_file.write_text(plan_file.read_text().replace("## Итог цикла", "\n## Итог цикла"))
+        with self.unchanged():
+            found = reports.get_issue(self.root, issued["id"])["legacySnapshotLinks"][plan["path"]]
+            self.assertEqual({link["task"] for link in found.values()}, {task["id"] for task in tasks})
+            self.assertEqual({link["plan"] for link in found.values()}, {plan["id"]})
 
     def test_title_search_pages_both_report_kinds_and_intersects_series(self):
         planning = Planning(self.root)

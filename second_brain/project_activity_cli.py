@@ -47,7 +47,9 @@ def _activity_page(catalog, args):
     result = []
     query = args.match.strip().casefold()
     for row in catalog[collection]:
-        if not _matches(row, query):
+        result_match = args.view == "plans" and query and any(
+            _matches(item, query) and (not args.direction or args.direction == item["direction"]) for item in row["results"])
+        if not _matches(row, query) and not result_match:
             continue
         if args.view == "projects":
             link = next((p for p in row["plans"] if p["id"] == args.plan), None) if args.plan else None
@@ -61,7 +63,7 @@ def _activity_page(catalog, args):
             link = next((p for p in row["projects"] if p["id"] == args.project), None) if args.project else None
             matches = ((not args.direction or args.direction in row["directionIds"])
                        and (not args.plan or row["id"] == args.plan) and (not args.project or link))
-            item = {**_compact(row, ("projects", "directionIds")), "projectCount": len(row["projects"])}
+            item = {**_compact(row, ("projects", "directionIds", "results")), "projectCount": len(row["projects"])}
             if link:
                 item["projectLink"] = _compact(link, ())
         else:

@@ -55,6 +55,35 @@ class BatchTests(unittest.TestCase):
                 "expected_revision": self.project["revision"], "rule_revision": self.rule["revision"],
                 "line": line, "quote": quote, **changes}
 
+    def test_project_status_retains_negation_from_the_full_original(self):
+        path = storage.find_record(self.root, self.project["id"])
+        for number, (source, value, excerpt, applied) in enumerate((
+            ("Релиз не готов.", "готов", "Релиз не готов.", False),
+            ("Проект пока не готов.", "готов", "готов", False),
+            ("Стенд не полностью готов.", "готов", "готов", False),
+            ("К сроку релиз готов не будет.", "готов", "готов", False),
+            ("Статус «готов» ещё не подтверждён.", "готов", "готов", False),
+            ("Проект не готовится.", "готов", "готов", False),
+            ("Маяк не готов, макет готов.", "готов", "готов", False),
+            ("Маяк не готов, макет готов.", "готов", "макет готов", True),
+            ("Релиз не готов к публикации.", "не готов", "не готов", True),
+            ("Новый релиз готов.", "готов", "релиз готов", True),
+        )):
+            with self.subTest(source=source, excerpt=excerpt):
+                item = self.incoming(f"статус-{number}.txt", source + f" Запись {number}.")
+                original = path.read_bytes()
+                self.project = storage.read_record(path)
+                action = self.project_action("status", value, 1, excerpt)
+                result = self.batch.apply(self.plan(item, action))
+                self.assertEqual(bool(result["applied"]), applied)
+                self.assertEqual(bool(result["triage"]), not applied)
+                if applied:
+                    current = storage.read_record(path)
+                    self.assertEqual(current["status"], value)
+                    self.assertIn(result["source"]["id"], current["body"])
+                else:
+                    self.assertEqual(path.read_bytes(), original)
+
     def test_project_event_from_inbox_and_status_share_a_revision(self):
         self.allow_project_events("event", "summary")
         first = "2026-05-18 репетиция завершена."

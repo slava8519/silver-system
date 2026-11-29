@@ -1,4 +1,4 @@
-import {openEditorDialog} from "./editor-dialog.js";
+import {guardEditor, openEditorDialog} from "./editor-dialog.js";
 
 // A card and a report have different write operations, but share a draft, revision
 // check, conflict review and save lifecycle. Values are those of the displayed controls.
@@ -19,7 +19,9 @@ export function documentForm(ui, {form, fields, original, read, valuesOf, save, 
   if (cancel) actions.append(cancel);
   else if (dialog) actions.append(button("Отменить", "button button-secondary", () => session.requestClose()));
   form.append(feedback, actions);
-  const session = dialog && openEditorDialog({...dialog, content:form, isDirty:dirty, isBusy:() => busy});
+  const session = dialog
+    ? openEditorDialog({...dialog, content:form, isDirty:dirty, isBusy:() => busy})
+    : guardEditor({content:form, isBusy:() => busy});
 
   async function compare() {
     const latest = await read();
@@ -63,7 +65,7 @@ export function documentForm(ui, {form, fields, original, read, valuesOf, save, 
     try {
       const result = await save(values(), base, revision);
       if (!form.isConnected) return;
-      session?.close();
+      session.close();
       onSaved(result);
     } catch (error) {
       if (!form.isConnected) return;

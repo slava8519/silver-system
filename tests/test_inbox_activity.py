@@ -33,6 +33,17 @@ class InboxActivityTests(unittest.TestCase):
             activity.record_arrival(self.root, "Inbox/" + name, digest, received_at=stamp)
         return target, digest
 
+    def test_transcript_title_keeps_its_date_with_a_markdown_heading(self):
+        for n, heading in enumerate(("Транскрипция записи «А» 10 ноября 2026 г.",
+                                     "# Транскрипция записи «Б» 12 ноября 2026 г.")):
+            self.write(str(n) + ".md", heading.encode(), stamp=self.stamp)
+        page = activity.inbox_activity(self.root)
+        self.assertEqual(page["items"][0]["kinds"], {"meeting": 2})
+        self.assertEqual(page["latestMeeting"]["meetingDate"], "2026-11-12")
+        latest = self.root / "Inbox/1.md"
+        latest.write_bytes(latest.read_bytes().removeprefix(b"# "))
+        self.assertEqual(activity.inbox_activity(self.root)["latestMeeting"]["meetingDate"], "2026-11-12")
+
     def test_day_kind_examples_and_source_dates_are_independent(self):
         name = "Экспорт.md"
         body = 'Транскрипция записи "Тесты за 3 марта 2026" 29 апреля 2026 г.\nДата новой задачи 1 декабря 2026 года.'

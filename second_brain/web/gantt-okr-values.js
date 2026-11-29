@@ -1,7 +1,12 @@
 import {progressText} from "./gantt-axis.js";
 
 export const boardURL = id => id ? "#okr?" + new URLSearchParams({plan: id}) : "#activity";
-export const resultURL = (id, plan) => "#okr/" + encodeURIComponent(id) + (plan ? "?" + new URLSearchParams({plan}) : "");
+export function resultURL(id, plan, section) {
+  const params = new URLSearchParams();
+  if (plan) params.set("plan", plan);
+  if (section) params.set("section", section);
+  return "#okr/" + encodeURIComponent(id) + (params.size ? "?" + params : "");
+}
 export const planName = row => row.title + (row.status === "closed" ? " · закрыт" : "");
 export const quantity = (value, unit) => String(value).replace(".", ",") + (unit ? " " + unit : "");
 export const primaryOf = row => row.criteria?.find(item => item.primary);
@@ -20,10 +25,18 @@ export function checks(row) {
   return all.length ? all.filter(c => c.met === true).length + " из " + all.length : "";
 }
 export function checkSummary(row) {
-  if (!row.criteria?.length) return "";
-  if (!row.criteria.some(c => c.measurement)) return "Нет проверок";
-  if (row.criteria.every(c => c.met == null)) return "Проверки без подтверждения";
-  return "Выполнено " + checks(row);
+  const criteria = row.criteria || [];
+  if (!criteria.length) return "";
+  const observed = criteria.filter(criterion => criterion.measurement);
+  return "С проверкой · " + observed.length + " из " + criteria.length;
+}
+export function checkOutcome(row) {
+  const observed = (row.criteria || []).filter(criterion => criterion.measurement);
+  const pending = observed.filter(criterion => criterion.met == null).length;
+  const parts = [];
+  if (observed.length > pending) parts.push("Выполнено " + checks(row));
+  if (pending) parts.push("Нужна сверка · " + pending);
+  return parts.join(" · ");
 }
 export function readiness(progress) {
   return progressText(progress?.value);

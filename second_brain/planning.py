@@ -123,12 +123,10 @@ class Planning:
     def _project_directions(self, records):
         projects = {r["project"] for r in records if r.get("project") and not r.get("direction")}
         directions = {}
-        if projects:
-            for _, parent in storage.iter_records(self.root):
-                if parent["id"] in projects:
-                    if parent["type"] != "project" or parent["id"] in directions:
-                        raise ValueError(f"Неоднозначная связь задачи с проектом: {parent['id']}")
-                    directions[parent["id"]] = parent.get("direction")
+        for parent in storage.record_headers(self.root, storage.KINDS, projects):
+            if parent["type"] != "project":
+                raise ValueError(f"Неоднозначная связь задачи с проектом: {parent['id']}")
+            directions[parent["id"]] = parent.get("direction")
         return directions
 
     def _task_summary(self, path, record, directions):
@@ -259,7 +257,7 @@ class Planning:
 
     def _group_titles(self, plan):
         parents = {row[field] for row in plan["items"] for field in ("project", "direction") if row.get(field)}
-        titles = {r["id"]: r["title"] for _, r in storage.iter_records(self.root) if r["id"] in parents} if parents else {}
+        titles = {r["id"]: r["title"] for r in storage.record_headers(self.root, ("project", "direction"), parents)}
         for row in plan["items"]:
             row.update(projectTitle=titles.get(row.get("project")), directionTitle=titles.get(row.get("direction")))
 
@@ -334,7 +332,7 @@ class Planning:
                 return self.view(plan_id)
             if expected_revision is not None and expected_revision != plan["revision"]:
                 raise storage.ConflictError("План изменился. Перечитайте его перед добавлением задачи.")
-            newline = "\r\n" if header.startswith(b"---\r\n") else "\n"
+            newline = storage.header_newline(header)
             lines = plan["body"].splitlines(keepends=True)
             _insert_task(lines, end, task, target, path, newline)
             storage.replace_bytes(path, data, header + "".join(lines).encode())

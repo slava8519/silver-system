@@ -240,6 +240,25 @@ class Gantt:
         path, _, record, _ = self.planning._find("task", task_id)
         return self._detail(path, record, all_entries=all_entries)
 
+    def row_source(self, kind, identifier, member):
+        """Resolve the current Markdown line by stable row or dependency IDs."""
+        if kind == "snapshot":
+            from .cycles import closed_metadata, frozen_rows
+            path, raw, record, _ = self.planning._find("plan", identifier)
+            meta = closed_metadata(record)
+            rows = frozen_rows(record, meta) if meta else []
+            line = next((row["snapshotLine"] for row in rows if row["id"] == member), None)
+        elif kind == "dependency":
+            from .dependencies import predecessor_line
+            path, raw, record, _ = self.planning._find("task", identifier)
+            line = predecessor_line(record, member)
+        else:
+            raise ValueError("Неизвестный источник строки Ганта.")
+        if line is None:
+            raise FileNotFoundError("Строка больше не найдена в записи.")
+        return {"title": record["title"], "path": path.relative_to(self.root).as_posix(),
+                "start": line, "text": raw.decode("utf-8").splitlines()[line - 1]}
+
     def _detail(self, path, record, *, all_entries=False):
         from .okr_progress import current_readiness
         dates = schedule_history(record, path.relative_to(self.root).as_posix())
@@ -264,7 +283,7 @@ class Gantt:
             ):
                 raise storage.ConflictError("Согласие владельца должно относиться к текущей версии исправляемого текста.")
             current = self._detail(path, record)
-            newline = "\r\n" if header.startswith(b"---\r\n") else "\n"
+            newline = storage.header_newline(header)
             lines = record["body"].splitlines(keepends=True)
             updated = datetime.now(timezone.utc).isoformat(timespec="microseconds")
             if field == "start":

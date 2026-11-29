@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {aggregateReadiness, checks, checkSummary, contributionPoints, effectiveWeightLabels, fractionPercent, weightDescription, reading, readiness, threshold} from "../second_brain/web/gantt-okr-values.js";
+import {aggregateReadiness, checks, checkOutcome, checkSummary, contributionPoints, effectiveWeightLabels, fractionPercent, weightDescription, reading, readiness, threshold} from "../second_brain/web/gantt-okr-values.js";
 
 test("independent views of outcome, criterion fulfilment and weighted work completion", () => {
   const kr = {unit:"мин", target:"15", measurement:{value:"0"}, progress:{value:"80"}, criteria:[
@@ -35,12 +35,39 @@ test("legacy target preserves its unknown comparison and a cleared threshold sta
   assert.match(fractionPercent("0"),/^0\s*%$/);
 });
 
-test("baseline alone never counts as a check", () => {
-  const criteria = [{baseline:{value:"17"},measurement:null,met:null}];
-  assert.equal(checkSummary({criteria}),"Нет проверок");
-  criteria.push({measurement:{value:true},met:true});
-  assert.equal(checkSummary({criteria}),"Выполнено 1 из 2");
-  assert.equal(checkSummary({criteria:[{measurement:{value:"17"},met:null}]}),"Проверки без подтверждения");
+test("baseline and initiative completion do not count toward criterion checks", () => {
+  const result = {criteria:[{baseline:{value:"17"},measurement:null,met:null}],progress:{value:"100"}};
+  assert.equal(checkSummary(result),"С проверкой · 0 из 1");
+  assert.equal(checkOutcome(result),"");
+});
+
+test("both a failed check and a zero reading count toward observation coverage", () => {
+  const result = {criteria:[
+    {measurement:{value:false},met:false},
+    {measurement:{value:"0"},met:true},
+    {measurement:null,met:null}
+  ]};
+  assert.equal(checkSummary(result),"С проверкой · 2 из 3");
+  assert.equal(checkOutcome(result),"Выполнено 1 из 3");
+  assert.equal(checkOutcome({criteria:[result.criteria[0]]}),"Выполнено 0 из 1");
+});
+
+test("checks awaiting verification remain distinct from failed and missing checks", () => {
+  const unavailable = {measurement:{value:"17",source:{unavailable:true}},met:null};
+  const beforeBaseline = {baseline:{date:"2026-11-02"},measurement:{date:"2026-11-01",value:"0"},met:null};
+  const confirmed = {measurement:{value:true},met:true};
+  assert.equal(checkOutcome({criteria:[unavailable]}),"Нужна сверка · 1");
+  const result = {criteria:[confirmed,unavailable,beforeBaseline,{measurement:null,met:null}]};
+  assert.equal(checkSummary(result),"С проверкой · 3 из 4");
+  assert.equal(checkOutcome(result),"Выполнено 1 из 4 · Нужна сверка · 2");
+});
+
+test("a legacy metric or frozen row without criterion data has no coverage or verdict", () => {
+  for (const result of [{}, {criteria:[]}, {unit:"шт",measurement:{value:"0"}}]) {
+    assert.equal(checkSummary(result),"");
+    assert.equal(checkOutcome(result),"");
+  }
+  assert.equal(reading({unit:"шт",measurement:{value:"0"}}),"0 шт");
 });
 
 test("quarter and goal readiness show up to two decimal places independently of the Gantt cell", () => {

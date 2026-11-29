@@ -115,7 +115,7 @@ class People:
         self.root = Path(root).resolve()
         self.directory = storage._inside(self.root, "People")
 
-    def paths(self):
+    def paths(self, identifiers=None):
         """Enumerate possible cards without reading any body or following a symlink."""
         if self.directory.is_symlink():
             raise ValueError(f"Символическая ссылка в пути хранилища: {self.directory}")
@@ -125,15 +125,23 @@ class People:
                 path = Path(current) / filename
                 if filename.startswith(".") or path.suffix.lower() != ".md" or path.is_symlink() or not path.is_file():
                     continue
+                if identifiers is not None and not storage._header_matches(storage.read_header(path), b"id:", identifiers):
+                    continue
                 yield path
 
-    def _cards(self, paths=None):
+    def _cards(self, paths=None, *, warnings=None):
         seen = set()
         for path in self.paths() if paths is None else paths:
             data = path.read_bytes()
             try:
                 record, _ = storage._parse_record(path, data, kinds={"person"})
             except storage.UnmanagedMarkdown:
+                continue
+            except storage.UnsupportedSchema as error:
+                if warnings is None:
+                    raise
+                if not warnings:
+                    warnings.append(str(error))
                 continue
             if not all(_single_line(value) for value in [record["id"], record["title"], *record["aliases"]]):
                 raise ValueError("Проверьте ID, название и имена карточки человека.")
@@ -145,7 +153,7 @@ class People:
     def _locate(self, person_id):
         if not _single_line(person_id):
             raise ValueError("Укажите ID человека.")
-        found = [entry for entry in self._cards() if entry[2]["id"] == person_id]
+        found = [entry for entry in self._cards(self.paths({person_id})) if entry[2]["id"] == person_id]
         if not found:
             raise FileNotFoundError("Карточка человека не найдена.")
         return found[0]
@@ -159,16 +167,18 @@ class People:
         return {"id": record["id"], "name": record["title"], "path": path.relative_to(self.root).as_posix()}
 
     def candidates(self, match="", limit=10, *, direction_id=None, offset=0):
-        return self.candidate_page(match, limit, direction_id=direction_id, offset=offset)["items"]
+        # Identity checks before a write require a complete set of candidates.
+        return self.candidate_page(match, limit, direction_id=direction_id, offset=offset, strict=True)["items"]
 
-    def candidate_page(self, match="", limit=10, *, direction_id=None, offset=0):
+    def candidate_page(self, match="", limit=10, *, direction_id=None, offset=0, strict=False):
         if not isinstance(match, str) or type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
             raise ValueError("Проверьте строку поиска, размер и начало страницы людей.")
         if direction_id is not None:
             storage._check_direction(self.root, "note", direction_id)
         term = match.strip().casefold()
         entries = []
-        for path, _, record in self._cards():
+        warnings = []
+        for path, _, record in self._cards(warnings=None if strict else warnings):
             if not any(term in name.casefold() for name in [record["title"], *record["aliases"]]):
                 continue
             if direction_id is not None and not any(f["visibility"] == "shared" and f["direction"] == direction_id
@@ -177,7 +187,7 @@ class People:
             entries.append(self._summary(path, record))
         entries.sort(key=lambda entry: (entry["name"].casefold(), entry["id"]))
         return {"items": entries[offset:offset + limit], "total": len(entries),
-                "truncated": offset + limit < len(entries)}
+                "truncated": offset + limit < len(entries), **({"warning": warnings[0]} if warnings else {})}
 
     def _detail(self, path, record, personal):
         return {**self._summary(path, record), "aliases": record["aliases"], "revision": record["revision"],

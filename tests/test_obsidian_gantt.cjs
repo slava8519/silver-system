@@ -51,7 +51,10 @@ async function fixture(initial = stopped) {
       getLeavesOfType: type => type === 'second-brain-gantt' && leaf ? [leaf] : [],
       getLeaf: () => ({
         async setViewState() { leaf = this; this.view = factory(this); await this.view.onOpen(); },
-        openFile(file, state) { opened.push(state.eState?.line); }
+        openFile(file, state) {
+          opened.push(state.eState?.line);
+          this.view = {getMode: () => 'source', editor: {setCursor() {}, scrollIntoView() {}}};
+        }
       }),
       revealLeaf() {},
       setActiveLeaf() {}
@@ -72,6 +75,8 @@ async function fixture(initial = stopped) {
     constructor() { this.app = app; this.manifest = { dir: packageDir }; }
     async loadData() { return { port: '8766/path' }; }
     registerView(type, fn) { factory = fn; }
+    registerObsidianProtocolHandler(name, fn) { commands[name] = fn; }
+    registerMarkdownPostProcessor(fn) { commands.renderMarkdown = fn; }
     addRibbonIcon(icon, label, callback) { assert.equal(label, 'Второй мозг'); ribbon = callback; }
     addCommand(command) { commands[command.id] = command.callback; }
     addSettingTab() {}
@@ -95,6 +100,14 @@ async function fixture(initial = stopped) {
     view: () => leaf?.view, restore: () => app.workspace.getLeaf().setViewState(),
     send: event => listener(event), state: value => { status = value; } };
 }
+
+test('a weekly snapshot protocol resolves its two stable identifiers in the local vault', async () => {
+  const f = await fixture();
+  const resolved = [];
+  f.server.snapshotSource = async (...ids) => { resolved.push(...ids); return {path:'missing.md', start:27}; };
+  await f.commands['second-brain-snapshot']({plan:'frozen-plan', task:'work-1'});
+  assert.deepEqual(resolved, ['frozen-plan', 'work-1']);
+});
 
 test('restoring a stopped tab stays idle; ribbon starts full workspace, stop releases it and ribbon restarts', async () => {
   const f = await fixture();
@@ -173,6 +186,57 @@ test('only a source message from the bound frame opens a file in the current vau
   assert.deepEqual(f.opened, [5]);
   f.send({ ...event, data: { ...event.data, line: undefined, subpath: '#Ход работ' } });
   assert.deepEqual(f.opened, [5, 11]);
+});
+
+test('snapshot navigation preserves a Live Preview draft and places the cursor on the source row', async () => {
+  const f = await fixture(running);
+  await f.restore();
+  const admin = f.view(), workspace = admin.app.workspace;
+  const file = 'Tasks/one.md', leaves = [];
+  let active;
+  function markdown(source) {
+    let cursor;
+    return {
+      getViewState: () => ({state:{file, mode:'source', source}}),
+      view: {getMode: () => 'source', editor: {
+        setCursor(pos) { cursor = {...pos}; },
+        getCursor() { return cursor; },
+        scrollIntoView({from}) { assert.deepEqual({...from}, cursor); }
+      }},
+      openFile() { assert.fail('An already open editing tab must retain its buffer.'); }
+    };
+  }
+  const live = markdown(false);
+  leaves.push(live);
+  workspace.getLeavesOfType = () => leaves;
+  workspace.getLeaf = () => ({
+    async setViewState(view) {
+      assert.equal(view.type, 'markdown');
+      assert.deepEqual({...view.state}, {file, mode:'source', source:true});
+      Object.assign(this, markdown(true));
+      leaves.push(this);
+    },
+    openFile() { assert.fail('Entering a table in Live Preview reformats the snapshot.'); }
+  });
+  workspace.setActiveLeaf = leaf => { active = leaf; };
+  await admin.openSource({path:file, line:27, snapshot:true});
+  assert.equal(leaves.length, 2);
+  assert.equal(active, leaves[1]);
+  assert.deepEqual(active.view.editor.getCursor(), {line:26, ch:0});
+  assert.equal(live.view.editor.getCursor(), undefined);
+  // A restored background tab has a DeferredView until its file is loaded.
+  const restored = active, editorView = restored.view;
+  restored.isDeferred = true;
+  restored.view = {};
+  restored.loadIfDeferred = async () => { restored.view = editorView; restored.isDeferred = false; };
+  await admin.openSource({path:file, line:28, snapshot:true});
+  assert.equal(leaves.length, 2);
+  assert.deepEqual(active.view.editor.getCursor(), {line:27, ch:0});
+  await admin.openSource({path:file, line:12});
+  assert.equal(active, live);
+  assert.deepEqual(active.view.editor.getCursor(), {line:11, ch:0});
+  await admin.openSource({path:file});
+  assert.deepEqual(active.view.editor.getCursor(), {line:11, ch:0});
 });
 
 test('the bound workspace opens external web links in the system browser', async () => {

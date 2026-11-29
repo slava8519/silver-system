@@ -213,7 +213,7 @@ class Batch:
             if event["op"] == "begin" and event["job"] == _FIRST and inbox._REMAINDER in text:
                 # Publish the batch job and retire the manual selection in the same receipt write.
                 text = inbox.without_remainder(text)
-        newline = "\r\n" if text.startswith("---\r\n") else "\n"
+        newline = storage.header_newline(previous or b"")
         rows = [people._marker(_MARKER, event)]
         if label:
             rows.append(label)

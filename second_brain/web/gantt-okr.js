@@ -2,7 +2,7 @@ import {planScopeButton, planScopeLabel} from "./gantt-scope.js";
 import {archiveStamp} from "./gantt-cycle.js";
 import {dateText} from "./gantt-axis.js";
 import {objectiveEditor, resultEditor, rowActions, taskScope, wordingButton} from "./gantt-okr-forms.js";
-import {aggregateReadiness, boardURL, resultURL, planName, threshold, reading, readiness, checkSummary, effectiveWeightLabels, weightDescription} from "./gantt-okr-values.js";
+import {aggregateReadiness, boardURL, resultURL, planName, primaryOf, quantity, threshold, reading, readiness, checkSummary, checkOutcome, contributionPoints, effectiveWeightLabels, weightDescription} from "./gantt-okr-values.js";
 import {cardPage, initiativesPanel} from "./gantt-okr-detail.js";
 import {activityCatalog} from "./project-activity.js";
 
@@ -52,6 +52,34 @@ async function boardPage(ui, view, planId, planURL) {
     if (data.progress?.value != null) bar.append(node("span","okr-period-progress",
       "Готовность инициатив · " + aggregateReadiness(data.progress) + (data.progress.hasEstimates ? " с оценками" : "")));
     content.append(bar);
+    const taskRows = new Map(data.items.map(row => [row.id, row]));
+    const needsReview = data.gaps.unavailableReadinessTaskIds || [];
+    if (needsReview.length) {
+      const review = node("details", "okr-extra-work okr-readiness-review");
+      review.append(node("summary", "text-link", "Сверить источники готовности · " +
+        counted(needsReview.length, ["работа","работы","работ"])));
+      const list = node("ul", "okr-work-list");
+      for (const id of needsReview) {
+        const task = taskRows.get(id);
+        const item = node("li");
+        item.append(link(task.title, planURL(plan.id,id), "text-link"));
+        const source = task.readiness.source;
+        item.append(node("small", "okr-sub", "Источник недоступен · " + source.path + " · строка " + source.line));
+        const results = all.filter(result => result.taskIds.includes(id));
+        for (const result of results) {
+          const contribution = task.exclusion || result.exclusion ? "Исключено из расчёта" :
+            result.progress?.contributions?.[id] == null ? "Вклад пока не рассчитан" :
+            "Вклад " + contributionPoints(result.progress,id);
+          const edge = node("small", "okr-sub", contribution + " · ");
+          edge.append(link(result.title, resultURL(result.id,plan.id,"initiatives"), "text-link"));
+          item.append(edge);
+        }
+        if (!results.length) item.append(node("small", "okr-sub", "Работа вне расчёта КР"));
+        list.append(item);
+      }
+      review.append(list);
+      content.append(review);
+    }
     if (historical) content.append(node("p", "cycle-stamp", archiveStamp(plan)?.text || "Снимок на момент закрытия" + (plan.closedAt ? " · " + dateText(plan.closedAt.slice(0,10)) : "")));
     function created(saved, text) { return refresh(text, saved.id); }
     function editActions(row, kind) {
@@ -61,12 +89,13 @@ async function boardPage(ui, view, planId, planURL) {
         planScopeButton(ui, {plan, kind, id:row.id, title:row.title, exclusion:row.exclusion,
           refresh:message => refresh(message, row.id)}));
     }
-    const taskRows = new Map(data.items.map(row => [row.id, row]));
     const targetNodes = new Map();
     if (objectives.length) {
+      if (!historical && all.length) content.append(node("p", "gantt-context",
+        "В столбце «Проверка КР» откройте критерии, чтобы записать замер или ответ «да/нет» с датой и источником."));
       const table = node("table", "okr-table");
       const caption = node("caption", "okr-sr", "Цели периода, ключевые результаты, факты, условия и готовность инициатив");
-      const labels = ["Цель", "Ключевой результат", "Факт / проверки", "Порог", "Инициативы"];
+      const labels = ["Цель", "Ключевой результат", "Проверка КР", "Порог", "Инициативы"];
       const header = table.createTHead().insertRow();
       for (const label of labels) { const cell = node("th","",label); cell.scope = "col"; header.append(cell); }
       table.prepend(caption);
@@ -112,10 +141,20 @@ async function boardPage(ui, view, planId, planURL) {
           function cell(index, value) {
             const td = node("td", "", value); td.dataset.label = labels[index]; row.append(td); return td;
           }
-          const check = checkSummary(result);
-          const fact = reading(result);
-          const current = cell(2, fact === "—" && check ? check : fact);
-          if (fact !== "—" && check) current.append(node("small", "okr-sub", check));
+          const current = cell(2, "");
+          const primary = primaryOf(result);
+          const latest = primary?.measurement || result.measurement;
+          const empty = historical ? "В снимке нет данных о проверке"
+            : result.unit ? "Замер ещё не внесён" : "Критерии не заданы";
+          const summary = checkSummary(result) || (latest ? "Подробнее о замере" : empty);
+          const criteriaLink = link(summary, resultURL(result.id, plan.id, "criteria"), "text-link");
+          criteriaLink.setAttribute("aria-label", summary + ". Критерии и измерения · " + result.title);
+          current.append(criteriaLink);
+          const outcome = checkOutcome(result);
+          if (outcome) current.append(node("small", "okr-sub", outcome));
+          if (latest) current.append(node("small", "okr-sub", "Замер · " + reading(result) + " · " + dateText(latest.date)));
+          else if (primary?.baseline) current.append(node("small", "okr-sub",
+            "Исходно · " + quantity(primary.baseline.value, primary.unit) + " · " + dateText(primary.baseline.date)));
           cell(3, threshold(result));
           const work = cell(4, "");
           const count = counted(result.taskIds.length, ["инициатива","инициативы","инициатив"]);

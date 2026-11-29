@@ -149,7 +149,8 @@ def _describe(name, source):
     if source and source.suffix.lower() in EXTENSIONS:
         with source.open("rb") as stream:
             lines = stream.read(4096).decode("utf-8-sig", errors="replace").splitlines()
-    heading = next((line.strip(" #*\t") for line in lines if line.strip()), "")[:300]
+    lines = [line.strip(" #*\t") for line in lines]
+    heading = next((line for line in lines if line), "")[:300]
     kind = _kind(name, heading)
     details = {"title": name.name, "kind": kind}
     if kind == "meeting":

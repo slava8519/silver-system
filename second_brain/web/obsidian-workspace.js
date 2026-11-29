@@ -24,8 +24,26 @@ export function workspaceLink(href, current) {
   return localRoute(url);
 }
 
-export function openObsidianSource(path, line, subpath) {
-  window.parent.postMessage({type: "second-brain-open-source", path, line, ...(subpath ? {subpath} : {})}, obsidianOrigin);
+export function openObsidianSource(path, line, subpath, snapshot = false) {
+  window.parent.postMessage({type: "second-brain-open-source", path, line, ...(subpath ? {subpath} : {}),
+    ...(snapshot ? {snapshot:true} : {})}, obsidianOrigin);
+}
+
+// A snapshot row belongs to its plan. A dependency belongs to its successor.
+// Resolve the pair again when opened, after any intervening Markdown edits.
+export function planSourceLink(ui, label, kind, id, member) {
+  const params = new URLSearchParams({kind, member});
+  const a = ui.link(label, "/source/" + encodeURIComponent(id) + "?" + params + "#cited-line", "text-link");
+  if (ui.embedded && window.parent !== window) {
+    a.addEventListener("click", async event => {
+      event.preventDefault();
+      try {
+        const source = await ui.api("plan/row-source?" + new URLSearchParams({id, kind, member}));
+        openObsidianSource(source.path, source.start, null, kind === "snapshot");
+      } catch (error) { a.after(ui.notice(error.message)); }
+    });
+  } else { a.target = "_blank"; a.rel = "noopener"; }
+  return a;
 }
 
 export function connectObsidianWorkspace(frame) {

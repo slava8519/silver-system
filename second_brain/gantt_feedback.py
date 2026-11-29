@@ -7,6 +7,7 @@ from . import storage
 from .dependencies import dependency_history, predecessor_ids
 from .gantt import _row_fields
 from .okr_progress import _readings
+from .okr_editing import manual_wording
 from .planning import Planning
 from .project_feedback import ProjectFeedback
 from .schedule import schedule_history
@@ -40,19 +41,23 @@ def _snapshot(record, path, *, fields=None):
                        if reading.get("origin") == "gantt" and reading["actor"] == "manual"]
     if manual_readings:
         snapshot.append(["readiness", manual_readings])
+    wording = manual_wording(record)
+    if wording:
+        snapshot.append(["wording", [text for _, text in wording]])
     token = hashlib.sha256(json.dumps(snapshot, ensure_ascii=False,
                                       separators=(",", ":")).encode()).hexdigest()
-    return token, len(manual) + len(manual_readings), bool(history or last_edit), len(predecessors)
+    return token, len(manual) + len(manual_readings) + len(wording), bool(history or last_edit), len(predecessors), wording
 
 
 def pending_task(record, relative, *, fields=None):
-    token, manual_count, has_history, predecessor_count = _snapshot(record, relative, fields=fields)
+    token, manual_count, has_history, predecessor_count, wording = _snapshot(record, relative, fields=fields)
     previous = record.get("gantt_reviewed")
     dates = {key: record.get(key) for key in ("start", "due", "forecast", "completed")}
     kind = record.get("task_kind", "task")
     if (previous or manual_count or has_history or any(dates.values()) or predecessor_count
             or kind == "milestone") and previous != token:
         return {"id": record["id"], "title": record["title"], "path": relative,
+                **({"wordingLine": wording[-1][0]} if wording else {}),
                 **dates, "manualEntries": manual_count, "kind": kind, "predecessorCount": predecessor_count,
                 "firstReview": previous is None, "token": token}
 

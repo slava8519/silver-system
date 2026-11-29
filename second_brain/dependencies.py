@@ -43,6 +43,11 @@ def predecessor_ids(record):
     return list(_section(record)[1])
 
 
+def predecessor_line(record, predecessor):
+    index = _section(record)[1].get(predecessor)
+    return record["body_start"] + index if index is not None else None
+
+
 def dependency_history(record, path):
     entries = []
     for number, line in enumerate(record["body"].splitlines(), record["body_start"]):
@@ -131,7 +136,7 @@ class _Graph:
         def linked(other, successor, predecessor):
             record = self.cards[successor][2]
             return {**self.describe(other), "linkPath": self.describe(successor)["path"],
-                    "linkLine": record["body_start"] + _section(record)[1][predecessor]}
+                    "linkLine": predecessor_line(record, predecessor)}
         return {"id": key,
                 "predecessors": [linked(p, key, p) for p in self.parents[key]],
                 "successors": [linked(c, c, key) for c in self.children[key]]}
@@ -217,7 +222,7 @@ class Dependencies:
                 parent, _, parent_record, _ = graph.card(predecessor_id)
             if (remove and predecessor_id not in edges) or (not remove and predecessor_id in edges):
                 return graph.links(successor_id)
-            newline = "\r\n" if header.startswith(b"---\r\n") else "\n"
+            newline = storage.header_newline(header)
             dependency_history(record, path.relative_to(self.root).as_posix())
             if remove:
                 del lines[edges[predecessor_id]]

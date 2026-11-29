@@ -8,7 +8,7 @@ import posixpath
 import re
 from urllib.parse import unquote, urlsplit
 
-from . import archive_reader, cycles, dependencies, gantt, okr, okr_criteria, okr_links, okr_progress, people
+from . import archive_reader, cycles, dependencies, evidence, gantt, okr, okr_criteria, okr_links, okr_progress, people
 from . import plan_scope, plan_tree, planning, project_membership, project_updates, reports, storage, teams
 from .gantt_group_cards import GROUP_FIELDS, GROUP_FOLDER
 from .markdown_sections import fenced_lines
@@ -82,7 +82,7 @@ def card_headers(root):
 def _kind(data):
     """Admit free-form Markdown and foreign schemas alongside managed cards."""
     lines = BytesIO(data)
-    if lines.readline().rstrip(b"\r\n") != b"---":
+    if not storage.frontmatter_start(lines.readline()):
         return None
     fields = {}
     types = []
@@ -125,7 +125,7 @@ def _header_problem(data):
         if not fields[name].strip():
             return number, f"В YAML-шапке оставлено пустое поле {name}."
         if name == "schema_version" and fields[name] != "1":
-            return number, "Читается только версия схемы 1. Сверьте schema_version карточки."
+            return number, storage.schema_version_error(fields[name])
     else:
         return 1, "В начале карточки отсутствует закрывающая граница YAML-шапки."
     for name in ("type", "id", "title", "schema_version"):
@@ -169,7 +169,23 @@ def _archive_references(root, path, data):
                 yield path, i + 1, target
 
 
-def _body_links(record, path, report, declared_archives):
+def _check_okr_sources(root, path, source_lines, report, *, readiness=False):
+    records = {}
+    subject = "готовности задачи" if readiness else "измерения КР"
+    prefix = "readiness" if readiness else "okr"
+    for number, source in source_lines:
+        location = f'{source["path"]}, строка {source["line"]}'
+        try:
+            evidence.resolve_source(root, source, records=records, allow_originals=readiness)
+        except (FileNotFoundError, ValueError):
+            report.add(f"{prefix}.source_unavailable", path, number,
+                       f"Не удалось подтвердить цитату {subject}. Проверьте {location}.")
+        except OSError:
+            report.unreadable(f"{prefix}.source_unreadable", path, number,
+                              f"Не удалось прочитать основание {subject}: {location}.")
+
+
+def _body_links(root, record, path, report, declared_archives):
     """Yield (stable ID, expected kind, one-based source line)."""
     kind, base = record["type"], record["body_start"]
     lines = record["body"].splitlines()
@@ -203,7 +219,9 @@ def _body_links(record, path, report, declared_archives):
             report.add("record.date", path, record["field_lines"]["due"], "Согласованный срок раньше начала работы.")
         gantt._row_fields(record, all_entries=True)
         schedule_history(record, path)
-        okr_progress._readings(record)
+        readings = okr_progress._readings(record)
+        _check_okr_sources(root, path, ((row["line"], row["source"]) for row in readings if row["source"]),
+                           report, readiness=True)
     elif kind == "report_issue":
         reports.issue_content(record)
     elif kind == "person":
@@ -219,7 +237,7 @@ def _body_links(record, path, report, declared_archives):
         for relative in archive_reader.pointers(record):
             declared_archives.add(relative)
             try:
-                archived = archive_reader.read_path(report.root, relative, owner=(path, record))
+                archived = archive_reader.read_path(root, relative, owner=(path, record))
                 project_updates._layout(archived, strict=True)
             except (ValueError, OSError) as error:
                 report.add("project.archive", path, 0, f"Не удалось проверить архив {relative}: {error}")
@@ -227,9 +245,11 @@ def _body_links(record, path, report, declared_archives):
         if start and due and start > due:
             report.add("record.date", path, record["field_lines"]["due"], "Согласованный срок раньше начала проекта.")
     elif kind == "key_result":
-        okr._ledger(record)
-        okr_criteria._read(record)
+        rows, _ = okr._ledger(record)
+        source_lines = [(base + i, row["source"]) for i, row in rows]
+        okr_criteria._read(record, source_lines=source_lines)
         okr_progress._weights(record)
+        _check_okr_sources(root, path, source_lines, report)
 
 
 _REFS = {"note": {"direction": "direction"}, "project": {"direction": "direction"},
@@ -320,7 +340,7 @@ def check_records(root, report):
                 report.add("record.header", path, record["field_lines"].get(field, 1),
                            f"В карточке цели требуется поле {field}.")
         try:
-            for target, expected, line in _body_links(record, path, report, declared_archives):
+            for target, expected, line in _body_links(root, record, path, report, declared_archives):
                 links.append((path, line, target, expected))
         except (ValueError, KeyError, TypeError, IndexError, AttributeError, RecursionError) as error:
             # The parser can embed private text in its error; publish only a known coordinate.

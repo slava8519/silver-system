@@ -468,7 +468,7 @@ class Handler(BaseHTTPRequestHandler):
             from .okr import KeyResults
             planning = Planning(root)
             with storage._vault_lock(root, write=False):
-                records = {r["id"]: r for _, r in storage.iter_records(root) if r["type"] in ("direction", "project")}
+                records = {r["id"]: r for r in storage.record_headers(root, ("direction", "project"))}
                 tasks = [{key: task[key] for key in ("id", "title", "direction", "project")} for task in planning.tasks()]
                 for task in tasks:
                     for parent in ("direction", "project"):
@@ -495,6 +495,9 @@ class Handler(BaseHTTPRequestHandler):
                     result["weeklyReviewError"] = "Не удалось прочитать выпуски из Reports."
         elif not post and path == "/api/plan/task":
             result = Gantt(root).detail(identifier)
+        elif not post and path == "/api/plan/row-source":
+            source = Gantt(root).row_source(data.get("kind"), identifier, data.get("member"))
+            result = {"path": source["path"], "start": source["start"]}
         elif not post and path in ("/api/plan/row", "/api/plan/row/events", "/api/plan/row/work-events"):
             from .gantt_group_cards import work_events
             from .gantt_groups import GanttGroups
@@ -645,8 +648,8 @@ class Handler(BaseHTTPRequestHandler):
         with storage._vault_lock(root, write=False):
             rows = service.list() if catalog else [service.show(identifier)]
             if rows:
-                directions = {record["id"]: record["title"] for _, record in storage.iter_records(root)
-                              if record["type"] == "direction"}
+                wanted = {row["direction"] for row in rows}
+                directions = {r["id"]: r["title"] for r in storage.record_headers(root, ("direction",), wanted)}
                 for row in rows:
                     row["directionTitle"] = directions.get(row["direction"])
             if catalog:
@@ -737,7 +740,13 @@ class Handler(BaseHTTPRequestHandler):
             number = params.get("line", [""])[0]
             number = int(number) if number.isdecimal() else None
             ref = params.get("ref", [None])[0]
-            if self.mode == "work" and params.get("kind") == ["task"]:
+            kind = params.get("kind", [None])[0]
+            if self.mode == "work" and kind in ("snapshot", "dependency"):
+                from .gantt import Gantt
+                source = Gantt(self.server.vault.root).row_source(kind, record_id, params.get("member", [None])[0])
+                record = source
+                visible = [(source["start"], source["text"])]
+            elif self.mode == "work" and kind == "task":
                 from .planning import Planning
                 from .query import _line_ref
                 root = self.server.vault.root

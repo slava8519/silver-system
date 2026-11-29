@@ -1,4 +1,5 @@
 import unittest
+from codecs import BOM_UTF8
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -90,6 +91,36 @@ class StorageTests(unittest.TestCase):
                 record = storage.read_record(path)
                 self.assertEqual(record["title"], "Весна: пробы")
                 self.assertEqual(record["aliases"], expected)
+
+    def test_bom_cards_keep_identity_source_coordinates_and_bytes_on_edit(self):
+        from second_brain import search, vault_check
+        from second_brain.__main__ import command_line, run
+
+        def cli(*args):
+            return run(command_line().parse_args(["--vault", str(self.root), *args]))
+
+        for kind, text in (("note", "Термометр рубиновый"), ("project", "Образец кедровый")):
+            with self.subTest(kind=kind):
+                path = storage.create(self.root, kind, "Список", text + "\n")
+                original = storage.read_record(path)
+                data = BOM_UTF8 + path.read_bytes().replace(b"\n", b"\r\n")
+                path.write_bytes(data)
+                self.assertEqual(storage.find_record(self.root, original["id"]), path)
+                self.assertEqual(storage.read_header(path) + (text + "\r\n").encode(), data)
+                self.assertEqual(cli("show", original["id"], "--brief")["id"], original["id"])
+                self.assertIn(original["id"], [row["id"] for row in cli("list")])
+                for rebuild in (False, True):
+                    if rebuild:
+                        search.rebuild(self.root)
+                    hit = search.search(self.root, text)[0]
+                    self.assertEqual((hit["id"], hit["start"]), (original["id"], original["body_start"]))
+                    self.assertEqual(search.fragment(self.root, hit["path"], hit["start"], hit["start"]), text)
+                    self.assertEqual(cli("ask", text, "--brief")["items"][0]["source"]["start"], hit["start"])
+                current = storage.read_record(path)
+                cli("update", original["id"], "--revision", current["revision"], "--title", "Перечень")
+                self.assertEqual(path.read_bytes(), data.replace("Список".encode(), "Перечень".encode()))
+        checked = vault_check.check_vault(self.root)
+        self.assertEqual((checked["checked"]["cards"], checked["status"]), (2, "ok"))
 
     def test_intervening_manual_edit_is_preserved(self):
         path = storage.create(self.root, "project", "Ремонт", "До")

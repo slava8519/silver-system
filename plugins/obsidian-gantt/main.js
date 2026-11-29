@@ -24,6 +24,47 @@ function browserRoute(route, origin) {
   }
 }
 
+async function openVaultSource(app, { path, line, subpath, snapshot }) {
+  if (typeof path !== 'string' || path.includes('\\') ||
+      path.split('/').some(part => !part || part.startsWith('.'))) return;
+  const file = app.vault.getAbstractFileByPath(path);
+  if (!(file instanceof TFile) || file.extension.toLowerCase() !== 'md') {
+    new Notice('Исходная запись больше не доступна по этому пути.');
+    return;
+  }
+  let target = Number.isSafeInteger(line) && line >= 1 ? line - 1 : null;
+  if (subpath) {
+    if (typeof subpath !== 'string' || !/^#[^\u0000-\u001f\u007f]+$/.test(subpath)) return;
+    const cache = app.metadataCache.getFileCache(file);
+    const section = cache && resolveSubpath(cache, subpath);
+    if (section) target = section.start.line;
+    else new Notice('Раздел больше не доступен. Открыта карточка.');
+  }
+  const state = target == null ? {} : { eState: { line: target } };
+  const { workspace } = app;
+  // Live Preview reformats Markdown tables when the cursor enters a cell.
+  // Keep closed snapshots byte-for-byte intact and leave an existing editing tab alone.
+  const raw = snapshot === true && target !== null;
+  const existing = workspace.getLeavesOfType('markdown').find(leaf => {
+    const view = leaf.getViewState().state;
+    return view?.file === path && (!raw || (view.mode === 'source' && view.source === true));
+  });
+  const leaf = existing || workspace.getLeaf('tab');
+  if (existing?.isDeferred) await existing.loadIfDeferred();
+  if (raw && !existing) {
+    await leaf.setViewState({type:'markdown', state:{file:path, mode:'source', source:true}});
+  } else if (!existing || (!raw && target !== null && existing.view.getMode?.() !== 'source')) {
+    await leaf.openFile(file, state);
+  }
+  await workspace.revealLeaf(leaf);
+  workspace.setActiveLeaf(leaf, { focus: true });
+  if (target !== null && leaf.view.getMode?.() === 'source') {
+    const cursor = {line:target, ch:0};
+    leaf.view.editor.setCursor(cursor);
+    leaf.view.editor.scrollIntoView({from:cursor, to:cursor});
+  }
+}
+
 class AdminView extends ItemView {
   constructor(leaf, plugin) {
     super(leaf);
@@ -74,30 +115,7 @@ class AdminView extends ItemView {
     await shell.openExternal(target.href);
   }
 
-  async openSource({ path, line, subpath }) {
-    if (typeof path !== 'string' || path.includes('\\') ||
-        path.split('/').some(part => !part || part.startsWith('.'))) return;
-    const file = this.app.vault.getAbstractFileByPath(path);
-    if (!(file instanceof TFile) || file.extension.toLowerCase() !== 'md') {
-      new Notice('Исходная запись больше не доступна по этому пути.');
-      return;
-    }
-    let target = Number.isSafeInteger(line) && line >= 1 ? line - 1 : null;
-    if (subpath) {
-      if (typeof subpath !== 'string' || !/^#[^\u0000-\u001f\u007f]+$/.test(subpath)) return;
-      const cache = this.app.metadataCache.getFileCache(file);
-      const section = cache && resolveSubpath(cache, subpath);
-      if (section) target = section.start.line;
-      else new Notice('Раздел больше не доступен. Открыта карточка.');
-    }
-    const state = target == null ? {} : { eState: { line: target } };
-    const { workspace } = this.app;
-    const existing = workspace.getLeavesOfType('markdown').find(leaf => leaf.getViewState().state?.file === path);
-    const leaf = existing || workspace.getLeaf('tab');
-    await leaf.openFile(file, state);
-    await workspace.revealLeaf(leaf);
-    workspace.setActiveLeaf(leaf, { focus: true });
-  }
+  openSource(data) { return openVaultSource(this.app, data); }
 
   status(text, action) {
     this.contentEl.empty();
@@ -230,6 +248,20 @@ module.exports = class SecondBrainPlugin extends Plugin {
     this.AdminServer = require(path.join(pluginDir, 'server.js')).AdminServer;
     this.server = new this.AdminServer({ ...this.options, root: this.root });
     this.registerView(VIEW, leaf => new AdminView(leaf, this));
+    this.registerObsidianProtocolHandler('second-brain-snapshot', params => this.openSnapshot(params));
+    this.registerMarkdownPostProcessor(element => {
+      // A copied or renamed vault can contain an issue saved under its old name.
+      for (const link of element.querySelectorAll('a[href^="obsidian://second-brain-snapshot?"]')) {
+        const url = new URL(link.href);
+        url.searchParams.set('vault', this.app.vault.getName());
+        link.href = url.href;
+        link.onclick = event => {
+          event.preventDefault();
+          event.stopPropagation();
+          this.openSnapshot(Object.fromEntries(url.searchParams));
+        };
+      }
+    });
     this.addRibbonIcon('brain', 'Второй мозг', () => this.activate());
     this.addCommand({ id: 'open-admin', name: 'Открыть админку', callback: () => this.activate() });
     this.addCommand({ id: 'open', name: 'Открыть Гант', callback: () => this.activate('/#activity?view=plans') });
@@ -250,6 +282,14 @@ module.exports = class SecondBrainPlugin extends Plugin {
     this.options = { ...options };
     this.server = new this.AdminServer({ ...this.options, root: this.root });
     await Promise.all(this.views().map(view => view.connect()));
+  }
+
+  async openSnapshot({plan, task}) {
+    if (typeof plan !== 'string' || !plan || typeof task !== 'string' || !task) return;
+    try {
+      const source = await this.server.snapshotSource(plan, task);
+      await openVaultSource(this.app, {path: source.path, line: source.start, snapshot: true});
+    } catch (error) { new Notice(error.message); }
   }
 
   async activate(route) {

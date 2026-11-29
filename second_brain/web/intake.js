@@ -12,6 +12,8 @@ export function intakeViews(helpers) {
   const {node, link, button, option, section, labelled, notice, api, go, counted, pageHead, recordURL} = helpers;
   const batch = batchViews(helpers);
   const teams = teamViews(helpers);
+  // Keep the composer for the lifetime of this workspace, including pending uploads.
+  const composers = new Map();
   function personRow(person, direction) {
     const row = link("", personURL(person.id) + (direction ? "?" + paramsFor({direction}) : ""), "record-row");
     const copy = node("div", "record-main");
@@ -24,7 +26,7 @@ export function intakeViews(helpers) {
     return teams.directory(view, options, personRow);
   }
 
-  async function inbox(view, {params, vault, directions}) {
+  async function inbox(view, {params, vault, binding, directions}) {
     const path = params.get("path");
     if (path) {
       await intakeForm(view, vault, directions, path);
@@ -70,7 +72,14 @@ export function intakeViews(helpers) {
         if (sequence === request) list.replaceChildren(notice(error.message), button("Обновить список", "intake-action", refresh));
       }
     }
-    view.append(capturePanel(helpers, refresh), bottom);
+    let composer = composers.get(binding);
+    if (!composer) {
+      const boundApi = (path, payload) => api(path, payload, binding);
+      composer = capturePanel({...helpers, api:boundApi}, () => composer.dispatchEvent(new Event("inbox-saved", {bubbles:true})));
+      composers.set(binding, composer);
+    }
+    view.addEventListener("inbox-saved", refresh);
+    view.append(composer, bottom);
     await refresh();
   }
 

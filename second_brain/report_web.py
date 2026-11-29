@@ -54,8 +54,9 @@ def write(root, name, data):
         return reports.create_series(root, title=data["title"], template_id=data["templateId"], cadence=data["cadence"],
                                      start=data["start"], request_id=data.get("requestId"))
     if name == "finalize":
-        _fields(data, ("id", "revision"))
-        return reports.finalize_issue(root, data["id"], revision=data["revision"])
+        _fields(data, ("id", "revision"), ("reviewedUnavailable",))
+        return reports.finalize_issue(root, data["id"], revision=data["revision"],
+                                      reviewed_unavailable=data.get("reviewedUnavailable"))
     if name == "edit":
         _fields(data, ("id", "revision", "body"))
         return reports.edit_issue(root, data["id"], revision=data["revision"], body=data["body"])

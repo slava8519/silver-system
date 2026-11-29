@@ -127,6 +127,19 @@ class DemoTests(unittest.TestCase):
         self.assertTrue(result["supported"])
         self.assertEqual(result["answer"], "Метка лежит в коробке.")
 
+    def test_custom_answer_requires_the_requested_subject_and_interval(self):
+        text = "Через два часа покрытие стало матовым."
+        area = self.demo.add_direction({**self.request, "body": text})
+        key = area["notes"][0]["id"]
+        for question, expected in (("Каким стало покрытие через сутки?", False),
+                                   ("Какой запах у покрытия через два часа?", False),
+                                   ("Каким стало покрытие через два часа?", True)):
+            reply = self.demo.ask({"query": question, "noteId": key})
+            self.assertEqual(reply["supported"], expected, question)
+            if expected:
+                self.assertEqual(reply["answer"], text)
+                self.assertEqual(reply["source"]["lines"][0]["text"], text)
+
     def test_http_local_host_origin_json_and_static_boundaries(self):
         with demo.server(self.root, 0) as httpd:
             worker = threading.Thread(target=httpd.serve_forever, daemon=True)

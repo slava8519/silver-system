@@ -69,7 +69,7 @@ def set_parent(planning, plan_id, task_id, parent_id, revision):
             name = storage.markdown_link(child["title"], planning.root / child["path"], path.parent)
             target = storage.markdown_link(parent["title"], planning.root / parent["path"], path.parent) if parent else "верхний уровень"
             event = storage.comment_json({"child": task_id, "parent": parent_id})
-            newline = "\r\n" if header.startswith(b"---\r\n") else "\n"
+            newline = storage.header_newline(header)
             body = record["body"] + newline * 2
             if _PARENT not in record["body"]:
                 body += "## Вложенность работ" + newline * 2

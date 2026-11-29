@@ -257,7 +257,13 @@ def run(args):
             if not fields:
                 raise ValueError("Укажите, какое поле карточки обновить.")
             record = workspace.edit_record({**fields, "id": args.id, "revision": args.revision})
-        return {key: record[key] for key in ("id", "type", "title", "direction", "path")}
+        receipt = {key: record[key] for key in ("id", "type", "title", "direction", "path")}
+        if args.command == "update":
+            receipt["revision"] = record["revision"]
+        warnings = record.get("projectUpdates", {}).get("warnings")
+        if warnings:
+            receipt["warnings"] = warnings
+        return receipt
     if args.command == "list":
         return list_records(root, args)
     if args.command == "show":

@@ -34,6 +34,10 @@ async function exercise() {
   await find('.okr-expand[aria-expanded="true"]');
   await find(".okr-inline-panel th[scope=row]", wording.value);
   if (document.documentElement.scrollWidth > innerWidth) throw Error("Доска вышла за ширину экрана");
+  location.hash = "#activity?q=" + encodeURIComponent("Собрать вещи");
+  const resultLink = await find(".activity-relations a[href^='#okr/']", "Собрать вещи");
+  resultLink.click();
+  await find(".okr-period-head", "Собрать вещи");
 }
 
 const [portFile, url] = process.argv.slice(2);

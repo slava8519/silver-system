@@ -124,7 +124,7 @@ def _check_receipt(root, receipt, original, report):
     try:
         # Batch markers are delimited by byte newlines. Other Unicode line
         # separators can occur inside their JSON string values.
-        lines = [line.decode("utf-8") for line in raw.splitlines()]
+        lines = [line.decode("utf-8") for line in raw.removeprefix(storage.BOM_UTF8).splitlines()]
     except UnicodeError:
         report.add("receipt_encoding", receipt, 1, "Текст разбора повреждён или сохранён вне UTF-8.")
         return

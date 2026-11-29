@@ -104,12 +104,12 @@ import { showVaultCheck } from "./vault-check.js";
     return "#record/" + encodeURIComponent(id) + (params ? "?" + new URLSearchParams(params) : "");
   }
 
-  async function api(path, payload) {
+  async function api(path, payload, vaultBinding) {
     let response;
     try {
       const file = payload instanceof Blob;
       const headers = {};
-      if (embedded) headers["X-Brain-Vault"] = query.get("binding") || "";
+      if (embedded || vaultBinding) headers["X-Brain-Vault"] = embedded ? query.get("binding") || "" : vaultBinding;
       response = await fetch("/api/" + path, payload === undefined ? {cache: "no-store", headers} : {
         method: "POST", headers: {...headers, "Content-Type": file ? "application/octet-stream" : "application/json"},
         body: file ? payload : JSON.stringify(payload)
@@ -156,7 +156,7 @@ import { showVaultCheck } from "./vault-check.js";
   const planning = planningView({node, link, button, option, labelled, notice, api, go, counted, pageHead, embedded, compact});
   const reports = reportsView({node, link, button, option, labelled, notice, api, go, counted, pageHead, embedded, refreshAfterEdit});
 
-  async function refreshAfterEdit() {
+  async function refreshAfterEdit(saved) {
     const current = location.hash;
     await render();
     if (current !== location.hash) return;
@@ -165,7 +165,7 @@ import { showVaultCheck } from "./vault-check.js";
     const status = node("span", "report-status");
     status.setAttribute("role", "status");
     trigger.after(status);
-    status.textContent = "Изменения сохранены.";
+    status.textContent = ["Изменения сохранены.", ...(saved?.projectUpdates?.warnings || [])].join(" ");
     trigger.focus({preventScroll:true});
   }
 
@@ -321,6 +321,7 @@ import { showVaultCheck } from "./vault-check.js";
       if (!full) {
         panel.append(projectUpdatesPanel(ui, record, () => go(recordURL(id))));
       } else {
+        for (const warning of record.projectUpdates.warnings || []) panel.append(notice(warning));
         const history = node("details", "project-full-history");
         history.append(node("summary", "text-link", "Хронология событий · " + record.projectUpdates.total),
           projectEvents(ui, record, true));
@@ -502,7 +503,7 @@ import { showVaultCheck } from "./vault-check.js";
         sentSignature = signature;
         return api("records/create", {...payload, requestId});
       },
-      onSaved:saved => record ? refreshAfterEdit() : go(compact ? "#project-gantt/" + encodeURIComponent(saved.id) : recordURL(saved.id))
+      onSaved:saved => record ? refreshAfterEdit(saved) : go(compact ? "#project-gantt/" + encodeURIComponent(saved.id) : recordURL(saved.id))
     });
   }
 
@@ -569,11 +570,13 @@ import { showVaultCheck } from "./vault-check.js";
       } else if (["inbox", "people", "person"].includes(page)) {
         const withDirections = page === "person" || (page === "inbox" && params.has("path"))
           || (page === "people" && params.has("direction") && !params.has("team"));
-        const context = await api("workspace/context" + (withDirections ? "?directions=1" : ""));
+        const context = page === "inbox" && !withDirections
+          ? await api("planning-vault")
+          : await api("workspace/context" + (withDirections ? "?directions=1" : ""));
         if (version !== pageVersion) return;
         const view = node("div", "intake-view");
         main.replaceChildren(view);
-        await intake[page](view, {params, id: decodeURIComponent(recordId || ""), vault: context.name,
+        await intake[page](view, {params, id: decodeURIComponent(recordId || ""), vault: context.name, binding: context.binding,
           directions: context.directions || []});
       } else {
         const loaded = await api("workspace");

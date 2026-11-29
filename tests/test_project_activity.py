@@ -119,6 +119,10 @@ class ProjectActivityTests(unittest.TestCase):
         result = ProjectActivity(self.root).catalog()
         period, = result["plans"]
         self.assertEqual((period["taskCount"], period["objectiveCount"], period["resultCount"]), (2, 1, 2))
+        self.assertEqual({r["title"] for r in period["results"]}, {"Первое условие", "Второе условие"})
+        found, = self.cli("activity-list", "--view", "plans", "--match", "второе условие")["items"]
+        self.assertEqual(found["id"], plan)
+        self.assertNotIn("results", found)
         self.assertEqual(set(p["id"] for p in period["projects"]), {context, owned})
         links = {p["id"]: p for p in period["projects"]}
         self.assertEqual((links[owned]["taskCount"], links[owned]["okrTaskCount"]), (1, 1))
@@ -154,6 +158,7 @@ class ProjectActivityTests(unittest.TestCase):
         relation, = plan["projects"]
         self.assertEqual((plan["status"], plan["end"], relation["id"]), ("closed", "2026-10-09", before))
         self.assertEqual((plan["hierarchyRecorded"], plan["resultCount"], relation["okrTaskCount"]), (False, None, None))
+        self.assertEqual(plan["results"], [])
         projects = {p["id"]: p for p in catalog["projects"]}
         self.assertEqual((projects[before]["taskCount"], len(projects[before]["plans"])), (0, 1))
         self.assertEqual((projects[after]["taskCount"], projects[after]["end"], projects[after]["plans"]), (1, "2027-02-07", []))
@@ -161,6 +166,18 @@ class ProjectActivityTests(unittest.TestCase):
         self.assertEqual((legacy["id"], legacy["hierarchyRecorded"], legacy["objectives"], legacy["results"]),
                          (period, False, plan["objectiveCount"], plan["resultCount"]))
         self.assertEqual(snapshot, path.read_bytes())
+
+    def test_search_inside_closed_plan_uses_result_name_at_closure(self):
+        area = self.card("direction", "Личное")
+        plan = self.planning.create_plan("Неделя")["id"]
+        goal = self.results.create_objective("Собраться", plan_id=plan, direction=area)
+        result = self.results.create("Уложить рюкзак", objective_id=goal["id"])
+        service = cycles.Cycles(self.root)
+        service.close(plan, service.preview(plan)["revision"])
+        (self.root / result["path"]).unlink()
+        period, = ProjectActivity(self.root).catalog()["plans"]
+        self.assertEqual(period["results"], [{"id": result["id"], "title": "Уложить рюкзак", "direction": area}])
+        self.assertEqual(self.cli("activity-list", "--view", "plans", "--match", "рюкзак")["total"], 1)
 
 
 if __name__ == "__main__":

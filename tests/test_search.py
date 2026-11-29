@@ -1,7 +1,10 @@
 import shutil
 import tempfile
 import unittest
+from codecs import BOM_UTF8
+from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 from second_brain.search import fragment, rebuild, search
 from second_brain.storage import create, initialize, read_record
@@ -26,6 +29,18 @@ class SearchTest(unittest.TestCase):
             self.assertIn(expected, hit["text"])
             self.assertEqual(fragment(self.root, hit["path"], hit["start"], hit["end"]), hit["text"])
         self.assertEqual(search(self.root, "фотография"), [])
+
+    def test_existing_index_reconsiders_previously_ignored_bom_notes_without_a_file_edit(self):
+        path = self.add("note", "Наблюдение", "Метка стала рубиновой.")
+        identifier = read_record(path)["id"]
+        raw = BOM_UTF8 + path.read_bytes()
+        path.write_bytes(raw)
+        with patch("second_brain.search_index._VERSION", 8), patch("second_brain.storage.frontmatter_start",
+                side_effect=lambda first: first.rstrip(b"\r\n") == b"---"):
+            rebuild(self.root)
+            self.assertEqual(search(self.root, "рубиновой"), [])
+        self.assertEqual(search(self.root, "рубиновой")[0]["id"], identifier)
+        self.assertEqual(path.read_bytes(), raw)
 
     def test_refresh_after_edits_rename_move_and_cache_loss(self):
         note = self.add("note", "Список", "Первая строка\nВторая строка", ["Указатель"])
@@ -110,13 +125,13 @@ class SearchTest(unittest.TestCase):
         rebuild(self.root)
         db_path = self.root / ".second-brain" / "search.sqlite3"
         identity = db_path.stat().st_ino
-        with connect(db_path) as db:
+        with closing(connect(db_path)) as db:
             old_signature = db.execute("SELECT signature FROM metadata").fetchone()[0]
         before = changed.read_bytes()
         changed.write_bytes(before.replace(b"schema_version: 1", b"schema_version: 7"))
         with self.assertRaisesRegex(ValueError, "Неподдерживаемая"):
             search(self.root, "справочник")
-        with connect(db_path) as db:
+        with closing(connect(db_path)) as db:
             self.assertEqual(db.execute("SELECT signature FROM metadata").fetchone()[0], old_signature)
             self.assertEqual(db.execute("SELECT count(*) FROM lines WHERE text='Первая редакция.'").fetchone()[0], 1)
         changed.write_bytes(before.replace("Первая".encode(), "Вторая".encode()))
@@ -201,7 +216,6 @@ class SearchTest(unittest.TestCase):
         self.assertNotIn(text.encode(), (self.root / ".second-brain/search.sqlite3").read_bytes())
 
     def test_ask_recovers_when_only_the_postings_table_is_lost(self):
-        from contextlib import closing
         import sqlite3
         from second_brain.query import WorkspaceQuery
 
