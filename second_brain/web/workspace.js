@@ -294,6 +294,10 @@ import { showVaultCheck } from "./vault-check.js";
     const record = await api("record?" + new URLSearchParams(selector));
     const id = record.id;
     if (version !== pageVersion) return;
+    if (record.type === "person") {
+      history.replaceState(history.state, "", "#person/" + encodeURIComponent(id));
+      return render();
+    }
     const actions = [];
     const edit = button("Редактировать", "button button-secondary", () => openCardEditor());
     edit.dataset.editDocument = "";

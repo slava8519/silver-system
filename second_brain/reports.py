@@ -213,15 +213,21 @@ def save_template(root, *, title, audience, guidance, body, id=None, revision=No
         return get_template(root, identifier, version)
 
 
-def _records(root, folder, kind, fields, *, by_path=False):
+def _records(root, folder, kind, fields, *, by_path=False, warnings=None):
     """List compact headers without opening issue prose or mistaking a free-form note for a report."""
     rows = {}
     for path in storage.iter_markdown_paths(root, folders=(folder,)):
         data = storage.read_header(path)
         if not re.search(rb"(?m)^type:[ \t]*[\"']?" + kind.encode() + rb"[\"']?[ \t]*(?:#.*)?\r?$", data):
             continue
-        rec, _ = storage._parse_record(path, data, kinds=(kind,), optional_scalars=fields)
         relative = path.relative_to(root).as_posix()
+        try:
+            rec, _ = storage._parse_record(path, data, kinds=(kind,), optional_scalars=fields)
+        except storage.UnsupportedSchema as error:
+            if warnings is None:
+                raise
+            warnings.append({"path": relative, "reason": str(error).split(" Файл: ", 1)[0]})
+            continue
         key = relative if by_path else rec["id"]
         if key in rows:
             raise storage.ConflictError(f"Один ID найден в нескольких файлах: {rows[key]['path']}, {relative}.")
@@ -278,9 +284,13 @@ def list_series(root, limit=20, offset=0, due_on=None):
         due_on = _day(due_on).isoformat()
     with storage._vault_lock(root, write=False):
         records = _records(root, SERIES, "report_series", _SERIES_FIELDS)
-        issues = _records(root, "Reports", "report_issue", _ISSUE_FIELDS, by_path=True)
+        warnings = []
+        issues = _records(root, "Reports", "report_issue", _ISSUE_FIELDS, by_path=True, warnings=warnings)
         rows = [_series_view(row, issues) for row in sorted(records.values(), key=lambda r: r["title"].casefold())]
-        return _page((r for r in rows if due_on is None or r["nextEnd"] <= due_on), limit, offset)
+        page = _page((r for r in rows if due_on is None or r["nextEnd"] <= due_on), limit, offset)
+        if warnings:
+            page.update(warningCount=len(warnings), warnings=warnings[:limit])
+        return page
 
 
 def get_series(root, id):
@@ -289,7 +299,12 @@ def get_series(root, id):
         row = _records(root, SERIES, "report_series", _SERIES_FIELDS).get(_id(id))
         if row is None:
             raise FileNotFoundError("Серия не найдена.")
-        return _series_view(row, _records(root, "Reports", "report_issue", _ISSUE_FIELDS, by_path=True))
+        warnings = []
+        issues = _records(root, "Reports", "report_issue", _ISSUE_FIELDS, by_path=True, warnings=warnings)
+        view = _series_view(row, issues)
+        if warnings:
+            view.update(warningCount=len(warnings), warnings=warnings[:1])
+        return view
 
 
 def create_series(root, *, title, template_id, cadence, start, request_id=None):
@@ -350,7 +365,8 @@ def list_issues(root, *, series_id=None, match=None, status=None, limit=20, offs
         raise ValueError("Неизвестный статус выпуска.")
     term = _text(match, "Поиск по названию", 180, line=True, required=False).casefold() if match is not None else ""
     with storage._vault_lock(root, write=False):
-        rows = _records(root, "Reports", "report_issue", _ISSUE_FIELDS, by_path=True)
+        warnings = []
+        rows = _records(root, "Reports", "report_issue", _ISSUE_FIELDS, by_path=True, warnings=warnings)
         legacy, claimed = _issue_catalog(root)
         for row in rows.values():
             claimed[row["id"]].add(row["path"])
@@ -369,6 +385,8 @@ def list_issues(root, *, series_id=None, match=None, status=None, limit=20, offs
         page = _page(items, limit, offset)
         if conflicts:
             page.update(conflictCount=len(conflicts), conflicts=conflicts[:limit])
+        if warnings:
+            page.update(warningCount=len(warnings), warnings=warnings[:limit])
         return page
 
 
@@ -632,6 +650,16 @@ def edit_issue(root, id, *, revision, body):
             _check_final_text(root, record, body)
         newline = storage.markdown_newline(record["body"], header)
         body = _edited_issue_body(record, body, newline)
+        if record["type"] == "report_issue" and _editorial_status(record) == "final" and body != record["body"]:
+            header = storage._patch_header(header, record, {"editorial_status": "draft", "finalized_at": None,
+                                                           "finalized_unavailable": None})
+            if record.get("finalized_at"):
+                previous = {"revision": revision, "finalizedAt": record["finalized_at"]}
+                if record.get("finalized_unavailable"):
+                    previous["finalizedUnavailable"] = record["finalized_unavailable"]
+                lines = header.splitlines(keepends=True)
+                lines.insert(-1, ("# Предыдущее утверждение: " + json.dumps(previous, ensure_ascii=False) + newline).encode())
+                header = b"".join(lines)
         if not header.endswith((b"\n", b"\r")):
             header += newline.encode()
         updated = header + body.encode()

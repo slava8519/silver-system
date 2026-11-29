@@ -269,7 +269,9 @@ export async function issueForm(view, ui, vault, params) {
   if (!view.isConnected) return;
   const ready = node("button", secondary, "Сохранить готовый выпуск");
   ready.type = "submit";
-  e.finish("Сохранить черновик", "issue", submitter => {
+  const scope = node("input");
+  scope.value = e.draft?.scope || "";
+  const remember = e.finish("Сохранить черновик", "issue", submitter => {
     if (loading || !template) throw new Error("Дождитесь загрузки шаблона.");
     if (!series && Boolean(start.input.value) !== Boolean(end.input.value)) throw new Error("Для периода укажите обе даты.");
     if (body.input.value.trim() === template.body.trim()) throw new Error("Заполните текст выпуска по выбранному шаблону.");
@@ -279,7 +281,7 @@ export async function issueForm(view, ui, vault, params) {
       ...(start.input.value ? {start: start.input.value, end: end.input.value} : {})};
   }, result => route("issue", {id: result.id}), {
     alternateSubmit: ready,
-    extra: () => ({version: template?.version, revision, sources: getSources(false)}),
+    extra: () => ({version: template?.version, revision, sources: getSources(false), scope: scope.value}),
     conflict: async feedback => {
       const open = link("Сверить шаблон", route("template", {id: template.id, version: template.version}), "text-link");
       open.target = "_blank"; open.rel = "noopener";
@@ -287,7 +289,9 @@ export async function issueForm(view, ui, vault, params) {
       feedback.append(ui.button("Перечитать форму", secondary, () => ui.go(location.hash)));
     }
   });
-  view.append(prompt(vault, () => ({template, series, title: title.input.value, start: start.input.value, end: end.input.value, asOf: asOf.input.value})));
+  scope.addEventListener("input", remember);
+  view.append(prompt(vault, () => ({template, series, title: title.input.value, start: start.input.value, end: end.input.value, asOf: asOf.input.value,
+    body: body.input.value, sources: getSources(false)}), scope));
 }
 
 export async function seriesForm(view, ui, vault, params) {

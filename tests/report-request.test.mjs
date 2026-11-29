@@ -22,3 +22,18 @@ test("the archive request works without a chosen format or subject", () => {
   assert.doesNotMatch(text, /Название выпуска:|Шаблон «|Тема, направление или участник:|Период:|Данные на /);
   assert.equal(text.split("\n").at(-1), vault.root);
 });
+
+test("the draft request carries the owner's wording and each attached citation with its claim", () => {
+  const template = {title:"Обзор", id:"weekly", version:2, body:"Шаблон"};
+  const draft = {template, body:"Первый абзац.\n\nВторой абзац.", sources:[
+    {path:"Notes/Встреча.md", line:12, quote:"Сверили требования.", claim:"Уточнён состав"},
+    {path:"Projects/Приёмка.md", line:19, quote:"Подписан акт.", claim:"Работа принята"}
+  ]};
+  const text = reportRequestText(vault, draft, "Проверка");
+  assert.ok(text.includes(draft.body));
+  for (const source of draft.sources) {
+    assert.ok(text.includes(source.path + " · строка " + source.line + "\nЦитата: " + source.quote + "\nТезис: " + source.claim));
+  }
+  const empty = reportRequestText(vault, {template, body:template.body});
+  assert.doesNotMatch(empty, /Текст владельца|Выбранные основания/);
+});

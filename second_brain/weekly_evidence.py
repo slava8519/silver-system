@@ -11,6 +11,7 @@ from .evidence import resolve_source, verify_sources
 from .gantt import _changes, _entries, _source_keys
 from .plan_transaction import previous_versions
 from .planning import Planning, TASK_SCALARS, validate_due
+from .query import _line_ref
 from .schedule import owner_basis, schedule_history
 
 
@@ -141,43 +142,52 @@ def _events(row, current, cutoff, start, end, snapshot, root, warnings):
     completion = row.get("completed")
     in_period = completion and start <= completion <= end
     common = {key: snapshot[key] for key in ("taskId", "title", "directionId", "directionTitle")}
+    if not current:
+        if row.get("revision") and not row.get("missing"):
+            warnings.append(f'«{common["title"]}» — карточка событий недоступна.')
+        return
+    record, path = current
+    unchanged = record["revision"] == row["revision"]
+    for event in _as_of_events(record, cutoff, unchanged, start, end, common["title"], warnings):
+        day = event.get("date")
+        if not day or not start <= day <= end:
+            continue
+        if not event["sources"]:
+            warnings.append(f'«{common["title"]}», {day} — у события нет проверяемой ссылки на запись.')
+            continue
+        try:
+            sources = _sources(root, event["sources"])
+        except (ValueError, OSError):
+            warnings.append(f'«{common["title"]}», {day} — исходная строка события требует сверки.')
+            continue
+        yield {**common, "kind": "event", "date": day, "text": event["text"], "sources": sources}
+    if not in_period:
+        return
+    history = [change for change in schedule_history(record, path) if change["field"] == "completed"
+               and _recorded(change["updated"], cutoff, unchanged)]
+    if not history or history[-1]["after"] != completion:
+        warnings.append(f'«{common["title"]}» — основание даты завершения при закрытии требует сверки.')
+        return
+    change = history[-1]
+    confirmed = owner_basis(change)
     completion_sources = list(snapshot["sources"])
-    if current:
-        record, path = current
-        unchanged = record["revision"] == row["revision"]
-        for event in _as_of_events(record, cutoff, unchanged, start, end, common["title"], warnings):
-            day = event.get("date")
-            if not day or not start <= day <= end:
-                continue
-            if not event["sources"]:
-                warnings.append(f'«{common["title"]}», {day} — у события нет проверяемой ссылки на запись.')
-                continue
-            try:
-                sources = _sources(root, event["sources"])
-            except (ValueError, OSError):
-                warnings.append(f'«{common["title"]}», {day} — исходная строка события требует сверки.')
-                continue
-            yield {**common, "kind": "event", "date": day, "text": event["text"], "sources": sources}
-        if in_period:
-            history = [change for change in schedule_history(record, path) if change["field"] == "completed"
-                       and _recorded(change["updated"], cutoff, unchanged)]
-            if history and history[-1]["after"] == completion:
-                change = history[-1]
-                try:
-                    sources = _sources(root, change["sources"])
-                    if not owner_basis(change):
-                        # Older writers required only the date in the quote.
-                        verify_sources(root, sources, completion_date=completion)
-                    completion_sources += sources
-                except (ValueError, OSError):
-                    warnings.append(f'«{common["title"]}» — исходная запись о завершении требует сверки.')
-                    if not owner_basis(change):
-                        return
-    elif row.get("revision") and not row.get("missing"):
-        warnings.append(f'«{common["title"]}» — карточка событий недоступна.')
-    if in_period:
-        yield {**common, "kind": "event", "date": completion,
-               "text": f'Подтверждено завершение работы «{common["title"]}».', "sources": completion_sources}
+    try:
+        sources = _sources(root, change["sources"])
+        if not confirmed:
+            verify_sources(root, sources, completion_date=completion)
+        completion_sources.extend(sources)
+    except (ValueError, OSError):
+        warnings.append(f'«{common["title"]}» — исходная запись о завершении требует сверки.')
+        if not confirmed:
+            return
+    if confirmed:
+        number = change["line"]
+        digest = _line_ref(record["body"].splitlines()[number - record["body_start"]])
+        href = f"/source/{quote(row['id'], safe='')}?kind=task&line={number}&ref={digest}#cited-line"
+        completion_sources.append({"kind": "source", "path": path, "line": number,
+                                   "quote": change["reason"], "href": href})
+    yield {**common, "kind": "event", "date": completion,
+           "text": f'Подтверждено завершение работы «{common["title"]}».', "sources": completion_sources}
 
 
 def build_weekly_evidence(root, plan_id, *, start=None, end=None, timezone_name="UTC"):

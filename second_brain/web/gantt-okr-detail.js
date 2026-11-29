@@ -268,5 +268,5 @@ export async function cardPage(ui, view, id, planId, planURL) {
     if (focus) (focus === "criteria" ? criteria : initiatives).querySelector("h2").focus();
   }
   const requestedSection = new URLSearchParams(location.hash.split("?")[1]).get("section");
-  await load("", requestedSection === "criteria" ? requestedSection : undefined);
+  await load("", ["criteria", "initiatives"].includes(requestedSection) ? requestedSection : undefined);
 }

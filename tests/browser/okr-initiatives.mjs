@@ -36,8 +36,14 @@ async function exercise() {
   if (document.documentElement.scrollWidth > innerWidth) throw Error("Доска вышла за ширину экрана");
   location.hash = "#activity?q=" + encodeURIComponent("Собрать вещи");
   const resultLink = await find(".activity-relations a[href^='#okr/']", "Собрать вещи");
+  const [target, query] = resultLink.hash.split("?");
+  const params = new URLSearchParams(query);
+  params.set("section", "initiatives");
+  resultLink.hash = target + "?" + params;
   resultLink.click();
   await find(".okr-period-head", "Собрать вещи");
+  const initiatives = (await find(".okr-initiative-tools")).closest("section").querySelector("h2");
+  if (document.activeElement !== initiatives) throw Error("Фокус вне раздела инициатив");
 }
 
 const [portFile, url] = process.argv.slice(2);

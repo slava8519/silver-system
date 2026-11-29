@@ -87,7 +87,41 @@ class Reports(unittest.TestCase):
         self.assertEqual((saved["revision"], saved["editorialStatus"], saved["sources"][0]["available"]),
                          (issue["revision"], "draft", False))
         reports.finalize_issue(self.root, issue["id"], revision=issue["revision"], reviewed_unavailable=[1])
-        self.assertEqual(reports.get_issue(self.root, issue["id"])["finalizedUnavailable"], "1")
+        final = reports.get_issue(self.root, issue["id"])
+        self.assertEqual(final["finalizedUnavailable"], "1")
+        no_op = reports.edit_issue(self.root, issue["id"], revision=final["revision"], body=final["body"])
+        self.assertEqual(no_op["revision"], final["revision"])
+        edited = reports.edit_issue(self.root, issue["id"], revision=final["revision"], body="Перепроверено ещё раз.")
+        draft = reports.get_issue(self.root, issue["id"])
+        self.assertEqual(draft["editorialStatus"], "draft")
+        self.assertNotIn("finalizedAt", draft)
+        self.assertNotIn("finalizedUnavailable", draft)
+        previous = next(line for line in (self.root / draft["path"]).read_text().splitlines()
+                        if line.startswith("# Предыдущее утверждение: "))
+        self.assertEqual(json.loads(previous.split(": ", 1)[1]),
+                         {"revision": final["revision"], "finalizedAt": final["finalizedAt"], "finalizedUnavailable": "1"})
+        with self.assertRaises(storage.ConflictError):
+            reports.finalize_issue(self.root, issue["id"], revision=edited["revision"])
+        reports.finalize_issue(self.root, issue["id"], revision=edited["revision"], reviewed_unavailable=[1])
+
+    def test_future_issue_isolated_in_issue_and_series_catalogs(self):
+        broken = self.issue()
+        path = self.root / broken["path"]
+        raw = path.read_bytes()
+        good = self.issue(title="Исправный выпуск", request_id="other-issue")
+        series = reports.create_series(self.root, **self.calendar)
+        path.write_bytes(raw.replace(b'schema_version: 1', b'schema_version: 2', 1))
+        for page in (reports.list_series(self.root), reports.list_issues(self.root),
+                     reports.list_issues(self.root, match="Исправный")):
+            self.assertEqual(page["total"], 1)
+            self.assertEqual(page["warnings"][0]["path"], broken["path"])
+        self.assertEqual(reports.get_issue(self.root, good["id"])["id"], good["id"])
+        self.assertEqual(reports.get_series(self.root, series["id"])["id"], series["id"])
+        with self.assertRaises(storage.UnsupportedSchema):
+            reports.get_issue(self.root, broken["id"])
+        path.write_bytes(raw)
+        self.assertNotIn("warnings", reports.list_series(self.root))
+        self.assertEqual(reports.list_issues(self.root)["total"], 2)
 
     @contextmanager
     def unchanged(self):

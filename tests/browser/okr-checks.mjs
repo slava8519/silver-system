@@ -32,6 +32,9 @@ async function exercise() {
   value.form.elements.date.value = "2026-11-23";
   await selectSource("Журнал проб");
   await selectSource("Стойкость 0 ч");
+  const quote = await find(".okr-proof-picker textarea");
+  if (!quote.value.includes("Стойкость 0 ч.")) throw Error("В поле нет исходной строки");
+  quote.value = "Стойкость 0 ч.";
   value.form.requestSubmit();
   await find(".okr-criteria-table td[data-label='Последняя проверка'] strong", "0 ч");
   (await find("#workspace-back")).click();

@@ -102,15 +102,26 @@ _INTERVAL = re.compile(
     r"\b(?:(\d+(?:[.,]\d+)?|один|одну|одна|два|две|три|четыре)\s+)?"
     r"(сутки|суток|час(?:а|ов)?|минут(?:у|ы)?|день|дня|дней)\b", re.I
 )
+_PLANNED_OBSERVATION = re.compile(
+    r"\?|\b(?:нужно|надо|следует|предстоит|долж\w*|планир\w*|запланир\w*|ожидается|ожидаем|"
+    r"будет|будут|предлага\w*|проверим|измерим|повторим|"
+    r"(?:сутки|час(?:а|ов)?|минут[уы]?|день|дня|дней)\s*[—–:-]?\s*(?:проверить|повторить|измерить|замерить)|"
+    r"не\s+(?:измерял\w*|проверял\w*|наблюдал\w*|проводил\w*)|замер\s+не\s+проводился)\b", re.I)
 
 
-def _intervals(text):
+def elapsed_intervals(text):
     values = set()
     for number, unit in _INTERVAL.findall(text.casefold()):
         count = Fraction(number.replace(",", ".")) if number[:1].isdigit() else _NUMBER.get(number, 1)
         minutes = 60 if unit.startswith("час") else 1 if unit.startswith("минут") else 1440
         values.add(count * minutes)
     return values
+
+
+def observed_interval(requested, line):
+    """Look for the requested elapsed time in a recorded statement, excluding planned checks."""
+    return any(requested <= elapsed_intervals(sentence) and not _PLANNED_OBSERVATION.search(sentence)
+               for sentence in re.findall(r"(?:[^.!?;]|(?<=\d)\.(?=\d))+[.!?;]?", line))
 
 
 class _Mention(NamedTuple):
@@ -400,7 +411,7 @@ def _related(term, words):
                for w in words)
 
 
-def _best_line(record, details, interval, decisions, goals, named):
+def _best_line(record, details, interval, decisions, goals, named, *, observation):
     history = record.get("history_only", False)
     if named and record["type"] == "project" and not (history or interval or decisions or goals):
         field = _STATE_REQUEST.get(frozenset(details - _CURRENT))
@@ -423,7 +434,9 @@ def _best_line(record, details, interval, decisions, goals, named):
                 sections.pop()
             sections.append((level, heading[2]))
             continue
-        if not line.strip() or (interval and not interval <= _intervals(line)):
+        if not line.strip():
+            continue
+        if interval and not (observed_interval(interval, line) if observation else interval <= elapsed_intervals(line)):
             continue
         words = set(word_stems(line))
         if record.get("search_kind"):
@@ -494,7 +507,7 @@ def passages(query, records, *, candidates_for=None, history=False):
         for subject in subjects:
             # The requested interval is verified separately. Its words must not
             # count as evidence for a different subject such as a price.
-            interval = _intervals(subject)
+            interval = elapsed_intervals(subject)
             tokens = list(word_stems(_INTERVAL.sub(" ", subject)))
             if not tokens and not interval:
                 continue
@@ -512,13 +525,14 @@ def passages(query, records, *, candidates_for=None, history=False):
                 details, interval, decisions, goals = previous
             previous = details, interval, decisions, goals
             candidates = []
+            observation = bool(interval) and not _PLANNED_OBSERVATION.search(subject.rstrip(" ?"))
             rows = candidates_for(mentions, details, decisions) if candidates_for is not None else records
             for record in rows:
                 rid = record["id"]
                 mention = mentions.get(rid)
                 if mentions and not mention:
                     continue
-                best = _best_line(record, details, interval, decisions, goals, bool(mention))
+                best = _best_line(record, details, interval, decisions, goals, bool(mention), observation=observation)
                 if best:
                     label = mention.name if mention else next(iter(record["aliases"]), record["title"])
                     candidates.append((best[0], mention.start if mention else 0, rid, label, best[1]))

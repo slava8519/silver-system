@@ -30,6 +30,15 @@ _TENTATIVE_RESULT = re.compile(
     r"дат[ауы]\s+(?:сдачи|завершения|выполнения|окончания)|"
     r"частичн\w*|наполовину|почти|долж\w*|буд(?:ет|ут)|планир\w*|запланир\w*|ожида\w*|прогноз\w*|"
     r"not|never|if|should|will|expected|planned|partially|almost)\b", re.I)
+_COMPLETION_SUBJECT = (r"(?:(?:отметк[ау]|факт|подтверждение)\s+(?:о\s+)?"
+                       r"(?:завершени[ия]|выполнени[ия])|завершение|при[её]мк[ау])")
+_WITHDRAWAL = re.compile(
+    rf"\b(?:{_COMPLETION_SUBJECT}(?:\s+(?:задачи|работы))?\s+"
+    rf"(?:снят[ао]?|отозван[ао]?|отмен[её]н[ао]?)|"
+    rf"(?:снял[аи]?|отозвал[аи]?|отменил[аи]?)\s+{_COMPLETION_SUBJECT}|"
+    r"(?:задача|работа)\s+(?:переоткрыта|возвращена\s+в\s+работу)|"
+    r"(?:переоткрыл[аи]?\s+(?:задачу|работу)|вернул[аи]?\s+(?:задачу|работу)\s+в\s+работу)|"
+    r"(?:task|work)\s+(?:was\s+)?reopened|completion\s+(?:was\s+)?(?:withdrawn|revoked))\b", re.I)
 
 
 def is_original_path(relative):
@@ -180,20 +189,36 @@ def _completion_date_in_quote(date, quote, line):
     return False
 
 
-def verify_sources(root, provided, *, allow_originals=False, completion_date=None):
+def _withdrawal_in_quote(quote, line):
+    for left, right in _completion_statements(line, date_spans(line)):
+        if _TENTATIVE_RESULT.search(line, left, right):
+            continue
+        for decision in _WITHDRAWAL.finditer(line, left, right):
+            if any(fragment.start() <= decision.start() and decision.end() <= fragment.end()
+                   for fragment in re.finditer(re.escape(quote), line)):
+                return True
+    return False
+
+
+def verify_sources(root, provided, *, allow_originals=False, completion_date=None, clear_completion=False):
     if not isinstance(provided, list) or len(provided) > 8:
         raise ValueError("Укажите до восьми ссылок на отдельные строки.")
     sources = []
     confirmed_date = False
+    withdrawn = False
     for item in provided:
         source, line = verify_source_line(root, item, allow_originals=allow_originals)
         if completion_date and _completion_date_in_quote(completion_date, source["quote"], line):
             confirmed_date = True
+        if clear_completion and _withdrawal_in_quote(source["quote"], line):
+            withdrawn = True
         if source not in sources:
             sources.append(source)
     if completion_date and not confirmed_date:
         raise ValueError("Укажите цитату с подтверждённым результатом и однозначной датой завершения "
                          "или явное подтверждение владельца.")
+    if clear_completion and not withdrawn:
+        raise ValueError("Укажите цитату об отмене завершения или явное решение владельца снять отметку.")
     return sources
 
 

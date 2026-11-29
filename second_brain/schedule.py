@@ -131,8 +131,10 @@ class Schedule:
 
     def _preview(self, context, record, header, request):
         before = _current_field(record, header, request["field"])
-        date = request["after"] if request["field"] == "completed" and not owner_basis(request) else None
-        sources = verify_sources(self.root, request["sources"], completion_date=date)
+        check_completion = request["field"] == "completed" and not owner_basis(request)
+        sources = verify_sources(self.root, request["sources"],
+                                 completion_date=request["after"] if check_completion else None,
+                                 clear_completion=check_completion and before is not None and request["after"] is None)
         verified = {**request, "sources": sources}
         revision = _hash(["schedule", record["id"], record["revision"], verified,
                           sorted(p["id"] for p in context["plans"])])

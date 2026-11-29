@@ -123,6 +123,12 @@ class WeightedProgress(unittest.TestCase):
             self.assertEqual(check_vault(self.root)["issues"]["total"], 0)
             self.assertNotIn("unavailableReadinessTaskIds", self.results.board(self.plan)["gaps"])
 
+        note.unlink()
+        cycles.close(self.plan, cycles.preview(self.plan)["revision"])
+        note.write_bytes(original)
+        self.assertEqual(self.results.board(self.plan)["gaps"]["unavailableReadinessTaskIds"], [task["id"]])
+        self.assertNotIn("unavailableReadinessTaskIds", self.results.board(other["id"])["gaps"])
+
     def test_gantt_reads_shared_evidence_once_and_preserves_unknown_zero_and_frozen_estimates(self):
         project = storage.read_record(storage.create(self.root, "project", "Сборка образца", direction=self.area))
         works = [self.planning.create_task(title, project=project["id"]) for title in ("Сбор", "Розлив", "Приёмка")]

@@ -40,10 +40,10 @@ export function recordDocument(record, markdown, ui, {omitTitle, nativeLink, rep
     if (!ui.compact && (cardFolder || shortName)) {
       const query = new URLSearchParams();
       if (target.subpath) query.set("section", target.subpath.slice(1));
-      if (target.path === record.path && record.id && record.type !== "markdown") {
+      if (!shortName && target.path === record.path && record.id && record.type !== "markdown") {
         url = "#record/" + encodeURIComponent(record.id) + (query.size ? "?" + query : "");
       } else {
-        query.set("path", cardFolder ? target.path : target.path.split("/").pop());
+        query.set("path", shortName ? target.path.split("/").pop() : target.path);
         if (shortName) query.set("short", "1");
         url = "#record?" + query;
       }

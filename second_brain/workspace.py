@@ -142,12 +142,22 @@ class Workspace:
             name = name_key(parts[-1])
             matches = [p for p in storage.iter_markdown_paths(self.root)
                        if name_key(p.name) == name and not any(part.startswith(".") for part in p.relative_to(self.root).parts)]
+            from .people import People
+            matches.extend(p for p in People(self.root).paths()
+                           if name_key(p.name) == name and storage._header_has(storage.read_header(p), b"type:", "person"))
             if len(matches) > 1:
                 raise ValueError("Найдено несколько файлов с таким именем. Уточните путь в ссылке.")
             if matches:
                 path = matches[0]
         if path is None or not path.is_file():
             raise FileNotFoundError(relative)
+        if path.relative_to(self.root).parts[0] == "People":
+            # The people screen applies its own visibility rules. Return only its address here.
+            try:
+                person, _ = storage._parse_record(path, storage.read_header(path), kinds={"person"})
+            except storage.UnmanagedMarkdown:
+                raise FileNotFoundError(relative) from None
+            return {"type": "person", "id": person["id"]}
         try:
             return self._detail(path, current=current)
         except storage.UnmanagedMarkdown:

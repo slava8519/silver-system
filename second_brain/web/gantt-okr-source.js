@@ -69,12 +69,20 @@ export function sourcePicker(ui, form) {
     currentFile = row; currentLine = null; lines.section.hidden = !row; lines.reset();
   });
   const lines = selector("Строка источника", "Найти текст в записи", () => currentFile && "plan/okr-source-lines?id=" + encodeURIComponent(currentFile.id),
-    row => row.line + " · " + row.quote.slice(0, 160), row => { currentLine = row; preview.textContent = row?.quote || ""; });
-  const preview = node("blockquote");
-  group.append(preview);
+    row => row.line + " · " + row.quote.slice(0, 160), row => {
+      currentLine = row;
+      quote.value = row?.quote || "";
+      quoteField.hidden = !row;
+    });
+  const quote = node("textarea");
+  quote.rows = 2;
+  const quoteField = labelled("Точная цитата из выбранной строки", quote);
+  group.append(quoteField);
   files.reset();
   return () => {
     if (!currentFile || !currentLine) throw new Error("Выберите запись и точную строку источника.");
-    return {id: currentFile.id, path: currentFile.path, ...currentLine};
+    const excerpt = quote.value.trim();
+    if (!excerpt || !currentLine.quote.includes(excerpt)) throw new Error("Оставьте в цитате точную фразу из выбранной строки.");
+    return {id: currentFile.id, path: currentFile.path, ...currentLine, quote: excerpt};
   };
 }

@@ -57,6 +57,16 @@ try {
     await evaluate('document.querySelector(".capture-form").requestSubmit()');
     await until('document.querySelector(".capture-receipt") && document.querySelector(".capture-form textarea").value === ""');
 
+    const material = await evaluate('document.querySelector(".capture-receipt code").textContent');
+    await page("#inbox?" + new URLSearchParams({path:material}));
+    await until('document.querySelector(".intake-pick")');
+    await evaluate('document.querySelector(".intake-pick").click(); document.querySelector(".intake-entry textarea").value = "время встречи"');
+    await page("#people");
+    await until('document.querySelector(".people-search")');
+    await evaluate(back);
+    await until('document.querySelector(".intake-entry textarea")');
+    assert.equal(await evaluate('document.querySelector(".intake-entry textarea").value'), "время встречи");
+
     await page("#people");
     await until('document.querySelector(' + JSON.stringify(field) + ')');
     for (const [match, count, pageTwo] of [["Тестовый участник 24", 1, false], ["Тестовый участник", 20, true]]) {

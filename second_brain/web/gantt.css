@@ -451,7 +451,7 @@
 .okr-met {color:#344e36; background:#e5efdf;}
 .okr-unmet {color:#6c452a; background:#f2e9dc;}
 .okr-proof, .okr-other-plans {margin-top:5px; font-size:12px;}
-.okr-proof blockquote,.okr-proof-picker blockquote { margin:8px 0; padding-inline-start:10px; border-inline-start:2px solid #a2b499; font-size:14px; }
+.okr-proof blockquote { margin:8px 0; padding-inline-start:10px; border-inline-start:2px solid #a2b499; font-size:14px; }
 .okr-proof > a,.okr-other-plans > a {display:block;}
 .okr-audit { margin-top:12px; font-size:13px; }
 .okr-audit li + li { margin-top:8px; }
@@ -459,7 +459,6 @@
 .okr-direct-metric {display:flex; gap:5px 20px; align-items:baseline; flex-wrap:wrap; font-size:14px;}
 .okr-proof-step,.okr-form-part {display:grid; gap:8px;}
 .okr-proof-step + .okr-proof-step {margin-top:10px;}
-.okr-proof-picker blockquote:empty {display:none;}
 .okr-form [hidden] {display:none !important;}
 .okr-tick {display:flex; gap:7px; align-items:center; font-size:14px;}
 .okr-sr {position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%);}

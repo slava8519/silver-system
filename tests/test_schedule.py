@@ -81,6 +81,26 @@ class ScheduleTests(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 self.schedule.preview(self.identifier, field, None, actor="manual")
 
+    def test_clear_completed_needs_a_withdrawal_in_its_statement(self):
+        self.put("completed", "2020-04-26", actor="ai", reason="Владелец подтвердил", owner_confirmed=True)
+        good = "Факт завершения задачи отозван."
+        note = storage.create(self.root, "note", "Сверка завершения",
+                              "На встрече обсуждали календарь отпусков.\nВозможно, факт завершения задачи отозван?\n" + good)
+        first = storage.read_record(note)["body_start"]
+        before = self.path.read_bytes()
+        ref = {"path": note.relative_to(self.root).as_posix(), "line": first}
+        for source in (ref, {**ref, "line": first+1, "quote": "факт завершения задачи отозван"}):
+            with self.assertRaisesRegex(ValueError, "отмене завершения"):
+                self.schedule.preview(self.identifier, "completed", None, actor="ai", sources=[source])
+        self.assertEqual(self.path.read_bytes(), before)
+        options = {"actor": "ai", "sources": [{**ref, "line": first+2}]}
+        result = self.put("completed", None, **options)
+        self.assertIsNone(result["completed"])
+        self.assertEqual(result["change"]["sources"][0]["quote"], good)
+        repeat = self.schedule.apply(self.identifier, "completed", None, result["revision"], **options)
+        self.assertTrue(repeat["replayed"])
+        self.assertEqual(len(self.schedule.history(self.identifier)), 2)
+
     def test_verified_evidence_is_bound_to_preview_and_survives_file_rename(self):
         quote = "Работа завершена 21 апреля 2020 года."
         note = storage.create(self.root, "note", "Результат сверки", quote)

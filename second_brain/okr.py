@@ -122,16 +122,19 @@ _TARGET = (r"(?:целев\w*|целью|цель|цели|порог(?:а|ом|
            r"план(?:а|у|ом|ов\w*)?|прогноз\w*|ожида\w*|target|threshold|goal|forecast|planned|expected)")
 _ACTUAL = (r"(?:факт(?:ическ\w*)?|измер\w*|замер\w*|получ\w*|зафиксир\w*|составил\w*|"
            r"подтвержд\w*|выполн\w*|достиг\w*|actual|measured|observed)")
-_ROLE = re.compile(rf"\b(?:(?P<target>{_TARGET})|{_ACTUAL})\b", re.I)
+_UNATTAINED = (rf"(?:не\s+(?:(?:был[аио]?|удалось)\s+)?(?:{_ACTUAL}|достичь|дошл\w*|набрал\w*)|"
+               r"(?:not|never)\s+(?:yet\s+)?(?:reach\w*|achiev\w*|measur\w*|observ\w*|record\w*))")
+_ROLE = re.compile(rf"\b(?:(?P<unobserved>{_UNATTAINED}|{_TARGET})|{_ACTUAL})\b", re.I)
 _CLAUSE_BREAK = re.compile(r"[;|!?()]|[.,](?!\d)|\b(?:но|однако|but)\b", re.I)
-_TRAILING_TARGET = re.compile(rf"\s*(?:[—–-]|это|is|was)\s*(?:это\s+)?{_TARGET}\b", re.I)
+_TRAILING_TARGET = re.compile(rf"\s*(?:(?:[—–-]|это|is|was)\s*(?:это\s+)?{_TARGET}|"
+                              rf"(?:(?:[—–-]|is|was)\s*)?{_UNATTAINED})\b", re.I)
 
 
 def _is_reported_quantity(line, start, end):
     """Whether this occurrence measures a result, as opposed to stating a goal."""
     before = _CLAUSE_BREAK.split(line[:start])[-1]
     roles = list(_ROLE.finditer(before))
-    if roles and roles[-1].lastgroup == "target":
+    if (roles and roles[-1].lastgroup == "unobserved") or re.search(r"\b(?:не|not)\s*$", before, re.I):
         return False
     after = line[end:]
     return not _TRAILING_TARGET.match(after)
@@ -183,8 +186,8 @@ def _check_quote(value, unit, date, quote, *, full_line=None, allow_counts=False
         if any(a <= m.start() and m.end() <= b for a, b in excerpts):
             if full_line is None or _is_reported_quantity(line, m.start(), m.end()):
                 return
-    if full_line is not None and any(role.lastgroup == "target" for role in _ROLE.finditer(line)):
-        raise ValueError("Укажите цитату с фактически измеренным значением. Цель или прогноз не подтверждают замер.")
+    if full_line is not None and any(role.lastgroup == "unobserved" for role in _ROLE.finditer(line)):
+        raise ValueError("Укажите цитату с фактически измеренным значением.")
     if full_line is not None and line != full_line:
         raise ValueError(f"Фраза за {date} не подтверждает {value} {unit}. Уточните цитату или значение.")
     if allow_counts:
@@ -399,17 +402,18 @@ class KeyResults:
                 enrich_frozen_contributions(plan["items"], structure)
             else:
                 plan, structure = self._active_board(path, record)
-                needs_review = [row["id"] for row in plan["items"]
-                                if ((row.get("readiness") or {}).get("source") or {}).get("unavailable")]
-                if needs_review:
-                    structure["gaps"]["unavailableReadinessTaskIds"] = needs_review
             add_board_shares(structure)
             items = plan.pop("items")
             empty = {"objectives": [], "gaps": {"unlinkedTaskIds": [], "emptyObjectiveIds": [],
                                                 "missingTaskIds": [t["id"] for t in items if t.get("missing")],
                                                 "emptyResultIds": []}}
+            board = structure if structure is not None else empty
+            needs_review = [row["id"] for row in items
+                            if ((row.get("readiness") or {}).get("source") or {}).get("unavailable")]
+            if needs_review:
+                board["gaps"]["unavailableReadinessTaskIds"] = needs_review
             return {"plan": plan, "historical": historical, "hierarchyRecorded": structure is not None,
-                    "items": items, **(structure if structure is not None else empty)}
+                    "items": items, **board}
 
     def _find(self, identifier):
         matches = [row for row in self._entries() if row[2]["id"] == identifier]

@@ -150,8 +150,10 @@ class ReportInterfaceTests(unittest.TestCase):
         self.cli("report-edit", issue["id"], "--revision", final["revision"], "--body-file", str(edited_text))
         reread = self.request(load)
         self.assertEqual(reread["body"].replace("\r\n", "\n"), edited_text.read_text())
-        for key in ("id", "path", "sources", "templateRevision", "finalizedAt", "editorialStatus"):
+        for key in ("id", "path", "sources", "templateRevision"):
             self.assertEqual(reread[key], final[key])
+        self.assertEqual(reread["editorialStatus"], "draft")
+        self.assertNotIn("finalizedAt", reread)
         self.assertEqual(self.request(reread["sources"][0]["href"].split("#")[0]).count('id="cited-line"'), 1)
         previous = path.read_bytes()
         for invalid in ("", "# Заголовок", "Текст\n<!-- /second-brain:report-evidence -->"):

@@ -60,6 +60,8 @@ async function verifyDraft(route, changed) {
   await navigate(route, inputForm);
   const fields = () => Object.fromEntries(Array.from(document.querySelectorAll(".report-form [name]"), el => [el.name, el.value]));
   for (const [name, value] of Object.entries(changed)) await set(`.report-form [name="${name}"]`, value);
+  const scope = route === "#reports/new" ? ".report-prompt input" : null;
+  if (scope) await set(scope, "Команда поддержки");
   const expected = await read(fields);
   for (const [name, value] of Object.entries(changed)) assert.equal(expected[name], value);
   await click('#workspace-nav [href="#reports"]');
@@ -67,16 +69,19 @@ async function verifyDraft(route, changed) {
   await read(() => history.back());
   await until(s => document.querySelector(s), inputForm);
   assert.deepEqual(await read(fields), expected);
+  if (scope) assert.equal(await read(s => document.querySelector(s).value, scope), "Команда поддержки");
   const generation = await read(() => performance.timeOrigin);
   await command("Page.reload", {ignoreCache:true});
   await until((g, s) => performance.timeOrigin !== g && document.querySelector(s), generation, inputForm);
   assert.deepEqual(await read(fields), expected);
+  if (scope) assert.equal(await read(s => document.querySelector(s).value, scope), "Команда поддержки");
   await read(() => document.querySelector(".report-form").requestSubmit());
   await until(h => location.hash !== h && !document.querySelector(".report-form") && !document.querySelector("main[aria-busy]"), route);
   const saved = locationHashId(await read(() => location.hash));
   assert.ok(saved);
   await navigate(route, inputForm);
   assert.equal((await read(fields)).title, "");
+  if (scope) assert.equal(await read(s => document.querySelector(s).value, scope), "");
   return {changedFields:Object.keys(changed), restoredAfterBack:true, restoredAfterReload:true, saved:true, clearedAfterSave:true};
 }
 

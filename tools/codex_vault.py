@@ -62,29 +62,47 @@ def skills_folder(root):
     return None
 
 
-def installed_state(root):
+def installation_problem(root):
     runtime = root / ".runtime"
     module = runtime / "second_brain"
-    if not (stat.S_ISDIR(mode(runtime)) and stat.S_ISDIR(mode(module))
-            and all(stat.S_ISREG(mode(module / name)) for name in ("__main__.py", "storage.py", "__init__.py"))
-            and skills_folder(root)):
-        return "incomplete"
+    if not stat.S_ISDIR(mode(runtime)) or not stat.S_ISDIR(mode(module)):
+        return "Отсутствует каталог программы .runtime/second_brain."
+    for name in ("__main__.py", "storage.py", "__init__.py"):
+        if not stat.S_ISREG(mode(module / name)):
+            return f"Отсутствует файл программы .runtime/second_brain/{name}."
+    if not skills_folder(root):
+        return "Отсутствуют навыки хранилища."
     baseline_mode = mode(root / BASELINE)
     if not baseline_mode:
-        return "installed"  # A manual installation can predate package manifests.
+        return None  # Manual installations can predate package manifests.
+    invalid = f"Не удалось прочитать манифест {BASELINE}."
     if not stat.S_ISREG(baseline_mode):
-        return "incomplete"
+        return invalid
     try:
         baseline = json.loads((root / BASELINE).read_bytes())
     except ValueError:
-        return "incomplete"
-    if (isinstance(baseline, dict) and baseline.get("schema_version") == 1
-            and isinstance(baseline.get("files"), dict) and ENTRYPOINT in baseline["files"]):
-        return "installed"
-    return "incomplete"
+        return invalid
+    if (not isinstance(baseline, dict) or baseline.get("schema_version") != 1
+            or not isinstance(baseline.get("files"), dict) or ENTRYPOINT not in baseline["files"]):
+        return invalid
+    # Check presence against this installation's own release. Local edits are legitimate.
+    for name in baseline["files"]:
+        if not name.startswith(".runtime/second_brain/"):
+            continue
+        parts = name.split("/")[2:]
+        if any(not part or part.startswith(".") or "\\" in part or ":" in part for part in parts):
+            return invalid
+        parent = module
+        for part in parts[:-1]:
+            parent = parent / part
+            if not stat.S_ISDIR(mode(parent)):
+                return f"Отсутствует каталог программы {parent.relative_to(root)}."
+        if not stat.S_ISREG(mode(parent / parts[-1])):
+            return f"Отсутствует файл программы {name}."
+    return None
 
 
-def vault_state(root):
+def vault_state(root, *, problems=None):
     if not mode(root):
         return "missing"
     if not root.is_dir():
@@ -93,7 +111,10 @@ def vault_state(root):
         return "empty"
 
     if mode(root / ".runtime"):
-        return installed_state(root)
+        problem = installation_problem(root)
+        if problem and problems is not None:
+            problems.append(problem + " Восстановите файлы программы установщиком из ZIP вашей версии.")
+        return "incomplete" if problem else "installed"
 
     if ((root / "second_brain/__main__.py").is_file() and (root / "tools/build_package.py").is_file()
             or (root / "install.py").is_file() and (root / "payload").is_dir()):
@@ -188,7 +209,10 @@ def select_vault(action, folder):
         raise ValueError("Укажите абсолютный путь к папке хранилища.")
     mode(selected)
     root = selected.resolve()
-    state = vault_state(root)
+    problems = []
+    state = vault_state(root, problems=problems)
+    if problems and action in ("connect", "open-admin"):
+        raise ValueError("Найдена папка с неполной установкой. " + problems[0])
     changes = 0
     if action == "open-admin":
         if state != "installed":
@@ -208,6 +232,8 @@ def select_vault(action, folder):
               "runtime": str(root / ".runtime") if state == "installed" else None,
               "skills": str(skills_folder(root)) if state == "installed" else None,
               "home": str(home) if home.is_file() and not home.is_symlink() else None}
+    if problems:
+        result["problem"] = problems[0]
     if action in ("connect", "create"):
         try:
             remember_vault(root)

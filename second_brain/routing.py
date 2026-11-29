@@ -23,18 +23,24 @@ _NEGATED_PREFIX = re.compile(
     r"yet|fully|entirely|quite))*[\s*`_«\"“„]*$", re.I)
 _NEGATED_SUFFIX = re.compile(r"[\s*`_»\"”]*(?:пока\s+|ещ[её]\s+)?не\s+"
                             r"(?:был[аио]?|будет|будут|является|подтвержд[её]н[аоы]?)\b", re.I)
+_SENTENCES = re.compile(r".+?(?:[?!！？;。]|\.(?=\s|$)|$)")
+_QUESTION_START = re.compile(r"^[\s«„\"“—–-]*(?:[\w-]+\s+){1,3}ли\b", re.I)
+_CONFIRMATION = re.compile(r"^\s*(?:подтверждаю|согласовано|решено|confirmed)\b", re.I)
 
 
 def _check_field_excerpt(value, quote, line):
-    """An exact excerpt may still omit a negation immediately before the field value."""
+    """Check complete source occurrences and flag a value that is being asked about."""
     term = value.strip()
     boundary_left = r"(?<!\w)" if re.match(r"\w", term[0]) else ""
     boundary_right = r"(?!\w)" if re.match(r"\w", term[-1]) else ""
     expression = re.compile(boundary_left + re.escape(term) + boundary_right)
     excerpts = re.finditer(re.escape(quote), line)
     excerpt = next(excerpts, None)
+    sentences = _SENTENCES.finditer(line)
+    sentence = next(sentences)
     previous_end = 0
     found = False
+    asked = False
     for match in expression.finditer(line):
         while excerpt and excerpt.end() < match.end():
             excerpt = next(excerpts, None)
@@ -43,10 +49,15 @@ def _check_field_excerpt(value, quote, line):
         if excerpt.start() <= match.start():
             if _NEGATED_PREFIX.search(line, previous_end, match.start()) or _NEGATED_SUFFIX.match(line, match.end()):
                 raise ValueError("Значение поля пропускает отрицание в строке оригинала.")
+            while sentence.end() < match.end():
+                sentence = next(sentences)
+            if sentence[0].endswith(("?", "？")) or _QUESTION_START.match(sentence[0]):
+                asked = True
             found = True
         previous_end = match.end()
     if not found:
         raise ValueError("Укажите полные слова поля из строки оригинала.")
+    return asked
 
 
 def _hash(data):
@@ -278,7 +289,7 @@ class Routing:
         stored = _save_marked(path, before, header + body.encode("utf-8"), header, prefix, signature, state)
         return {**result, "summaryStatus": state, **stored}
 
-    def apply_project_locked(self, action, source):
+    def apply_project_locked(self, action, source, *, clarification=None):
         """Caller holds the vault write lock, including while checking the rule revision."""
         field = action.get("field")
         if field not in storage.STATE_FIELDS or action.get("visibility", "shared") != "shared":
@@ -308,7 +319,15 @@ class Routing:
         replay = _replayed(before, header, prefix, signature, action.get("expected_revision"))
         if replay:
             return {**result, **replay}
-        _check_field_excerpt(value, quote, evidence["text"])
+        asked = _check_field_excerpt(value, quote, evidence["text"])
+        if asked:
+            # Only the stored reply to this question may establish the field.
+            short_reply = re.compile(r"^\s*(?:да|yes)\s*[,—–:-]\s*(?:(?:статус|срок|следующий шаг)"
+                                     r"(?: проекта)?\s*[:—–-]?\s*)?" + re.escape(value) + r"\s*[.!]?\s*$", re.I)
+            confirmed = next((s[0] for s in _SENTENCES.finditer(clarification or "")
+                              if (_CONFIRMATION.match(s[0]) or short_reply.fullmatch(s[0])) and value in s[0]), None)
+            if not confirmed or _check_field_excerpt(value, confirmed, confirmed):
+                raise ValueError("В строке задан вопрос. Уточните у владельца и явно подтвердите значение поля.")
         rule = self._policy(action)
         if field not in rule["project_fields"]:
             raise ValueError("Правило направления не разрешает запись в это общее поле проекта.")
@@ -327,5 +346,7 @@ class Routing:
         link = _link(f"Источник, строка {line}", original, path.parent)
         old_text = f" (прежде — {_label(old)})" if old and old != value else ""
         entry = f"- {_LABELS[field]} — {_label(value)}{old_text}. {link}"
+        if asked:
+            entry += " · " + _link("Подтверждение владельца", Inbox(self.root)._receipt(source_id), path.parent)
         content += newline + entry.encode() + newline
         return {**result, **_save_marked(path, before, content, header, prefix, signature)}

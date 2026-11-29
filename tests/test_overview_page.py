@@ -150,6 +150,7 @@ class OverviewPageTests(unittest.TestCase):
         numeric, qualitative = keys.show(result["id"])["criteria"]
         self.assertEqual((numeric["measurement"]["value"], numeric["met"]), ("0", False))
         self.assertEqual(numeric["measurement"]["source"]["line"], source["line"] + 1)
+        self.assertEqual(numeric["measurement"]["source"]["quote"], "Стойкость 0 ч.")
         self.assertIsNone(qualitative["measurement"])
 
     def test_one_planning_tab_for_bookmarks_filtered_catalog_and_chart(self):

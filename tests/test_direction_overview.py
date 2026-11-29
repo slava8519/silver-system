@@ -14,6 +14,16 @@ from second_brain.schedule import Schedule
 
 
 class DirectionOverviewTests(unittest.TestCase):
+    def test_setext_and_nested_event_headings_keep_the_source_line(self):
+        for heading, events in (("## Коротко", "## События"), ("Коротко\n-------", "События\n-------")):
+            body = (heading + "\nПодписан договор.\n\n" + events + "\n### Ноябрь\n"
+                    "- 2026-11-27 · Подтверждена поставка.\n\n## Другое\n2026-12-01 · Посторонняя запись.")
+            area, path = self.create("direction", "Договоры", body)
+            row = self.row(area)
+            self.assertEqual(row["briefs"][0]["text"], "Подписан договор.")
+            self.assertEqual((row["latest"]["date"], row["latest"]["text"]), ("2026-11-27", "Подтверждена поставка."))
+            self.assertIn("Подтверждена поставка.", path.read_text().splitlines()[row["latest"]["source"]["line"]-1])
+
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

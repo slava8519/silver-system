@@ -185,15 +185,14 @@ class DemoVault:
         number = hit["start"]
         if not first <= number < first + len(body) or hit["text"] != body[number - first]:
             return _unanswered()
-        if daily:
-            # The guided follow-up asks specifically about a day, not the first observation.
-            day = re.compile(r"\b(?:(?:через|спустя)\s+(?:сутки|день|24\s+часа)|"
-                             r"сутки\s+спустя|на\s+следующий\s+день)\b", re.I)
-            day_line = next((i for i, line in enumerate(body, first) if day.search(line)), None)
-            if day_line is None:
+        interval = questions.elapsed_intervals(query)
+        if interval and not questions.observed_interval(interval, body[number - first]):
+            observed = next((i for i, line in enumerate(body, first) if questions.observed_interval(interval, line)), None)
+            if observed is None:
                 source = source_fragment(self.root, path, record, number, linked=self.query.allows(record))
-                return _unanswered(source, "Поиск не нашёл наблюдения через сутки.")
-            number = day_line
+                return _unanswered(source, "Поиск не нашёл наблюдения через сутки." if daily
+                                   else "Поиск не нашёл наблюдения за указанный интервал.")
+            number = observed
         source = source_fragment(self.root, path, record, number, linked=self.query.allows(record))
         line = body[number - first]
         # An alias or title may retrieve a file even when its contents are unrelated.

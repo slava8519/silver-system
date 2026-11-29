@@ -9,6 +9,15 @@ from second_brain.workspace import Workspace
 
 
 class WorkspaceTests(unittest.TestCase):
+    def test_short_wikilink_resolves_people_without_exposing_their_body_or_guessing(self):
+        card = self.root / "People" / "Алекс.md"
+        card.write_text('---\ntype: person\nschema_version: 1\nid: alex\ntitle: Алекс\n---\nЛичная запись.')
+        self.assertEqual(self.space.linked_record("Алекс.md", short=True), {"type": "person", "id": "alex"})
+        note = storage.create(self.root, "note", "Алекс")
+        with self.assertRaisesRegex(ValueError, "Уточните путь"):
+            self.space.linked_record("Алекс.md", short=True)
+        self.assertEqual(self.space.linked_record("Notes/Алекс.md")["id"], storage.read_record(note)["id"])
+
     def setUp(self):
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

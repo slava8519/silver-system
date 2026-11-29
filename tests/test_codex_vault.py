@@ -101,6 +101,20 @@ class CodexVaultTests(unittest.TestCase):
         self.assertEqual(self.run_helper("inspect")["state"], "incomplete")
         self.assertIn("неполной", self.run_helper("connect", success=False)["error"])
 
+    def test_inspect_missing_packaged_module_without_overwriting_owner_edits(self):
+        self.run_helper("create")
+        missing = self.vault / ".runtime/second_brain/planning.py"
+        original = missing.read_bytes()
+        missing.unlink()
+        partial = self.snapshot()
+        inspection = self.run_helper("inspect")
+        self.assertEqual(inspection["state"], "incomplete")
+        self.assertIn(".runtime/second_brain/planning.py", inspection["problem"])
+        self.assertIn("ZIP", self.run_helper("connect", success=False)["error"])
+        self.assertEqual(self.snapshot(), partial)
+        missing.write_bytes(original + b"\n# owner edit\n")
+        self.assertEqual(self.run_helper("inspect")["state"], "installed")
+
     def test_existing_empty_folder_and_unrecognized_source_directory(self):
         self.assertIn("абсолютный", self.run_helper("inspect", "relative", success=False)["error"])
         self.vault.mkdir()

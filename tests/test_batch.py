@@ -68,6 +68,9 @@ class BatchTests(unittest.TestCase):
             ("Маяк не готов, макет готов.", "готов", "макет готов", True),
             ("Релиз не готов к публикации.", "не готов", "не готов", True),
             ("Новый релиз готов.", "готов", "релиз готов", True),
+            ("Статус проекта готов? Когда отпуска?", "готов", "готов", False),
+            ("Верно ли, что статус готов", "готов", "готов", False),
+            ("Статус проекта готов. Когда отпуска?", "готов", "готов", True),
         )):
             with self.subTest(source=source, excerpt=excerpt):
                 item = self.incoming(f"статус-{number}.txt", source + f" Запись {number}.")
@@ -83,6 +86,27 @@ class BatchTests(unittest.TestCase):
                     self.assertIn(result["source"]["id"], current["body"])
                 else:
                     self.assertEqual(path.read_bytes(), original)
+
+    def test_status_question_requires_its_own_recorded_confirmation(self):
+        source = "Правильно ли я понял, что статус проекта готов?"
+        item = self.incoming("Уточнить.txt", source)
+        action = self.project_action("status", "готов", 1, source)
+        action["clarification"] = "Подтверждаю, проект готов."  # Only the owner's saved reply counts.
+        first = self.batch.apply(self.plan(item, action))
+        self.assertEqual(first["applied"], [])
+        question, = first["triage"]
+        self.assertEqual(question["quote"], source)
+        approved = "Подтверждаю, статус проекта готов."
+        self.batch.resolve(question["id"], approved)
+        ready, = self.batch.pending()
+        request = self.plan(ready, self.project_action("status", "готов", 1, "готов"))
+        written = self.batch.apply(request)
+        self.assertEqual(len(written["applied"]), 1)
+        self.assertEqual(self.batch.apply(request)["applied"], written["applied"])
+        current = storage.read_record(storage.find_record(self.root, self.project["id"]))
+        self.assertEqual(current["status"], "готов")
+        self.assertEqual(current["body"].count("Подтверждение владельца"), 1)
+        self.assertIn(approved, (self.root / written["processedPath"]).read_text())
 
     def test_project_event_from_inbox_and_status_share_a_revision(self):
         self.allow_project_events("event", "summary")
@@ -410,16 +434,19 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(self.batch.pending(), [])
 
     def test_invalid_or_duplicate_people_leave_questions(self):
-        old = self.incoming("Доклад.txt", "Ада выбирает песни.")
-        self.batch.apply(self.plan(old, self.person_action("Ада", 1, "Ада выбирает песни")))
-        second = self.incoming("Черновик.txt", "Ада пишет ноты.")
-        out = self.batch.apply(self.plan(second, self.person_action("Ада", 1, "Ада пишет ноты")))
+        old = self.incoming("Доклад.txt", "Алёна выбирает песни.")
+        first = self.person_action("Алёна", 1, "Алёна выбирает песни")
+        first["person"]["aliases"] = ["Лёля"]
+        self.batch.apply(self.plan(old, first))
+        self.assertEqual(People(self.root).candidates("Алена"), People(self.root).candidates("Леля"))
+        second = self.incoming("Черновик.txt", "Алена пишет ноты.")
+        out = self.batch.apply(self.plan(second, self.person_action("Алена", 1, "Алена пишет ноты")))
         self.assertEqual(len(out["triage"]), 1)
         self.assertEqual(len(People(self.root).candidates()), 1)
         candidate, = People(self.root).candidates()
-        self.batch.resolve(out["triage"][0]["id"], "Та же Ада.")
+        self.batch.resolve(out["triage"][0]["id"], "Та же Алёна.")
         ready, = self.batch.pending()
-        action = self.person_action("Ада", 1, "Ада пишет ноты")
+        action = self.person_action("Алена", 1, "Алена пишет ноты")
         action["person"] = {"id": candidate["id"]}
         self.batch.apply(self.plan(ready, action))
         self.assertEqual(len(People(self.root).detail(candidate["id"])["facts"]), 2)

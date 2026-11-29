@@ -6,13 +6,13 @@ import re
 from urllib.parse import quote
 
 from . import gantt, project_updates, storage
+from .markdown_sections import fenced_lines, headings
 from .planning import Planning, validate_due
 from .query import _line_ref
 from .schedule import schedule_history
 
 
 _DATE_PREFIX = re.compile(r"^(\d{4}-\d{2}-\d{2}|\d{2}\.\d{2}\.\d{4})(?:\s*[·:—–]\s*|\.\s+|\s+)(.+)$")
-_HEADING = re.compile(r"^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$")
 _BULLET = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)")
 _MD_LINK = re.compile(r"\[([^\]\n]+)\]\((?:<[^>]*>|[^)]+)\)")
 _WIKI = re.compile(r"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]")
@@ -67,10 +67,12 @@ def _item(text, card, record, line, kind):
 def _manual(record):
     """An explicit event section gives ordinary Markdown its meaning without guessing from titles or dates."""
     lines = record["body"].splitlines()
-    _, code = project_updates._sections(lines)
+    sections = headings(lines)
+    code, _ = fenced_lines(lines)
+    content_start = 0
     section, comment = "intro", False
     for index, raw in enumerate(lines):
-        if index in code:
+        if index in code or index < content_start:
             continue
         if comment:
             if "-->" not in raw:
@@ -80,11 +82,11 @@ def _manual(record):
         if "<!--" in raw:
             comment = "-->" not in raw.partition("<!--")[2]
             raw = raw.partition("<!--")[0]
-        heading = _HEADING.match(raw)
-        if heading:
-            if len(heading[1]) == 2:
-                section = heading[2].casefold()
-            elif len(heading[1]) != 1 or section != "intro":
+        if index in sections:
+            level, title, content_start = sections[index]
+            if level == 2:
+                section = _plain(title).casefold()
+            elif (level == 1 and section != "intro") or (level > 2 and section == "intro"):
                 section = ""
             continue
         text = _plain(raw)

@@ -60,6 +60,21 @@ class DemoTests(unittest.TestCase):
         self.assertTrue(result["supported"])
         self.assertIn("ванили", result["answer"])
 
+    def test_elapsed_observation_skips_instruction_and_cites_measured_line(self):
+        identifier = self.demo.catalog["records"]["Проба № 3"]
+        path = storage.find_record(self.root, identifier)
+        original = storage.read_record(path)
+        planned = original["body"] + "\nЧерез сутки нужно повторить замер."
+        storage.update(self.root, identifier, planned, original["revision"])
+        self.assertFalse(self.demo.ask({"questionId": "3-2"})["supported"])
+        measured = "Через сутки остался лёгкий кедр."
+        storage.update(self.root, identifier, planned + "\n" + measured, storage.read_record(path)["revision"])
+        result = self.demo.ask({"questionId": "3-2"})
+        self.assertTrue(result["supported"])
+        self.assertEqual(result["answer"], measured)
+        self.assertEqual(path.read_text().splitlines()[result["source"]["start"] - 1], measured)
+        self.assertIn("два часа", self.demo.ask({"questionId": "3-1"})["answer"])
+
     def test_custom_direction_survives_retries_and_keeps_files(self):
         original = {p: p.read_bytes() for p in self.root.rglob("*.md")}
         initial = self.demo.add_direction(self.request)

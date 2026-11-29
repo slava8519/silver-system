@@ -171,15 +171,16 @@ class People:
         return self.candidate_page(match, limit, direction_id=direction_id, offset=offset, strict=True)["items"]
 
     def candidate_page(self, match="", limit=10, *, direction_id=None, offset=0, strict=False):
+        from .search import _normalize
         if not isinstance(match, str) or type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
             raise ValueError("Проверьте строку поиска, размер и начало страницы людей.")
         if direction_id is not None:
             storage._check_direction(self.root, "note", direction_id)
-        term = match.strip().casefold()
+        term = _normalize(match.strip())
         entries = []
         warnings = []
         for path, _, record in self._cards(warnings=None if strict else warnings):
-            if not any(term in name.casefold() for name in [record["title"], *record["aliases"]]):
+            if not any(term in _normalize(name) for name in [record["title"], *record["aliases"]]):
                 continue
             if direction_id is not None and not any(f["visibility"] == "shared" and f["direction"] == direction_id
                                                     for f in _parse_facts(record).values()):

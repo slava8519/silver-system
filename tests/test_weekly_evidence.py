@@ -147,6 +147,42 @@ class WeeklyEvidenceTests(unittest.TestCase):
         later = self.review(start='2020-03-05', end='2020-03-08')
         self.assertEqual([fact['kind'] for fact in later['facts']], ['snapshot'])
 
+    def test_owner_confirmation_links_to_the_owner_reason_in_the_task_journal(self):
+        schedule = Schedule(self.root)
+        args = dict(actor="ai", owner_confirmed=True, reason="Владелец подтвердил приёмку")
+        with patch("second_brain.schedule.datetime") as clock:
+            clock.now.return_value = datetime.fromisoformat("2020-03-08T12:00:00+00:00")
+            preview = schedule.preview(self.task["id"], "completed", "2020-03-04", **args)
+            schedule.apply(self.task["id"], "completed", "2020-03-04", preview["revision"], **args)
+        self.close("2020-03-08T18:00:00.100000+00:00")
+        snapshot, event = self.review()["facts"]
+        row, owner = event["sources"]
+        self.assertEqual(row, snapshot["sources"][0])
+        self.assertEqual(owner["quote"], args["reason"])
+        self.assertIn(owner["quote"], (self.root / owner["path"]).read_text().splitlines()[owner["line"] - 1])
+        self.assertIn(f'kind=task&line={owner["line"]}', owner["href"])
+
+    def test_archived_task_does_not_confirm_an_event_from_the_snapshot_alone(self):
+        schedule = Schedule(self.root)
+        self.note.write_text(self.note.read_text().replace('Проверка назначена. 2026-11-20', 'Работа завершена 4 марта.'))
+        args = dict(actor='ai', sources=[{'path': 'Notes/Свидетельство.md', 'line': self.line}])
+        with patch('second_brain.schedule.datetime') as clock:
+            clock.now.return_value = datetime.fromisoformat('2020-03-08T12:00:00+00:00')
+            proposal = schedule.preview(self.task['id'], 'completed', '2020-03-04', **args)
+            schedule.apply(self.task['id'], 'completed', '2020-03-04', proposal['revision'], **args)
+        self.close('2020-03-08T18:00:00.100000+00:00')
+        source = self.note.read_bytes()
+        self.note.write_text(self.note.read_text().replace('Работа завершена', 'Заключение отозвано'))
+        archived = (self.root / self.task['path']).rename(self.root / 'Archive' / 'Работа.md')
+        result = self.review()
+        snapshot, = result['facts']
+        self.assertEqual(snapshot['dates']['completed'], '2020-03-04')
+        self.assertTrue(result['warnings'])
+        archived.rename(self.root / self.task['path'])
+        self.assertEqual([f['kind'] for f in self.review()['facts']], ['snapshot'])
+        self.note.write_bytes(source)
+        self.assertEqual(len(self.review()['facts'][1]['sources']), 2)
+
     def test_legacy_date_only_check_does_not_generate_a_new_confirmation(self):
         schedule = Schedule(self.root)
         self.note.write_text(self.note.read_text().replace('Проверка назначена. 2026-11-20',

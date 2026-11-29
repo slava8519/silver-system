@@ -389,7 +389,7 @@ class Batch:
         result = self.inbox._process_person(incoming, raw, source["id"], choice, [fact])
         return {"person": result["personId"], "path": result["person"]["path"]}
 
-    def _step(self, action, source, incoming, raw, chained, owner_reviewed):
+    def _step(self, action, source, incoming, raw, chained, question):
         kind = action["kind"]
         if kind == "transcript":
             return self._transcribe(source, action["text"])
@@ -401,7 +401,8 @@ class Batch:
             key = (project, initial)
             effective = {**action, "expected_revision": chained.get(key, initial)}
             if kind == "project":
-                saved = self.routing.apply_project_locked(effective, source)
+                saved = self.routing.apply_project_locked(effective, source,
+                                                          clarification=question.get("clarification") if question else None)
                 detail = {"field": action["field"], "value": action["value"]}
             else:
                 saved = self.routing.apply_project_event_locked(effective, source)
@@ -409,7 +410,7 @@ class Batch:
             return {"project": project, "path": saved["path"], **detail, "revision": saved["revision"],
                     "chain_revision": saved["chain_revision"], "initial_revision": initial}
         if kind == "person":
-            return self._person(action, source, incoming, raw, owner_reviewed)
+            return self._person(action, source, incoming, raw, bool(question))
         return {"reason": action["reason"]} if kind == "triage" else {}
 
     @staticmethod
@@ -500,7 +501,7 @@ class Batch:
                 if result is None:
                     base = {"kind": action["kind"], "line": action["line"], "quote": action["quote"]}
                     try:
-                        result = {**base, **self._step(action, source, incoming, raw, chained, name != _FIRST)}
+                        result = {**base, **self._step(action, source, incoming, raw, chained, questions.get(name))}
                     except (ValueError, FileNotFoundError) as error:
                         result = {**base, "kind": "triage", "reason": str(error)}
                     label = ""

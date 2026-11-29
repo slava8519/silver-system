@@ -22,7 +22,7 @@ function route(name, args = {}) {
   return "#reports" + (name === "issues" ? "" : "/" + name) + (query.size ? "?" + query : "");
 }
 
-export function reportRequestText(vault, {template, series, start, end, title, asOf}, scope = "") {
+export function reportRequestText(vault, {template, series, start, end, title, asOf, body, sources = []}, scope = "") {
   const lines = ["Подготовь черновик отчёта по записям этого хранилища."];
   if (title) lines.push("Название выпуска: " + title);
   if (template) lines.push("Шаблон «" + template.title + "», ID " + template.id + ", версия " + template.version + ".");
@@ -30,6 +30,15 @@ export function reportRequestText(vault, {template, series, start, end, title, a
   if (scope.trim()) lines.push("Тема, направление или участник: " + scope.trim());
   if (start || end) lines.push("Период: " + [start, end].filter(Boolean).join(" — ") + ".");
   if (asOf) lines.push("Данные на " + asOf + ".");
+  if (body?.trim() && body.trim() !== template?.body?.trim()) lines.push("", "Текст владельца", body);
+  if (sources.length) {
+    lines.push("", "Выбранные основания");
+    sources.forEach(source => {
+      lines.push(source.path + " · строка " + source.line);
+      if (source.quote) lines.push("Цитата: " + source.quote);
+      if (source.claim) lines.push("Тезис: " + source.claim);
+    });
+  }
   lines.push("Сверь факты и даты с источниками. Сохрани текст и основания в хранилище командой report-save с флагом --draft. Дай ссылку на черновик, чтобы я мог проверить и финализировать его в разделе «Отчёты».", "", "Путь к хранилищу", vault.root);
   return lines.join("\n");
 }
@@ -148,6 +157,9 @@ export function reportsView(ui) {
         for (const conflict of page.conflicts || []) {
           status.append(notice("Один ID выпуска найден в нескольких файлах: " + conflict.paths.join(", ")));
         }
+        for (const warning of page.warnings || []) {
+          status.append(notice(warning.path + " — " + warning.reason));
+        }
         more.hidden = !page.nextOffset;
         offset = page.nextOffset;
         if (append) remember(null);
@@ -155,7 +167,7 @@ export function reportsView(ui) {
         if (!page.total) {
           if (name === "issues" && (args.match || args.status)) {
             status.append(titled("Выпуски не найдены", "Измените название или сбросьте фильтры."));
-          } else if (name === "issues" && !page.conflictCount) {
+          } else if (name === "issues" && !page.conflictCount && !page.warningCount) {
             status.append(titled("Пока нет выпусков", args.seriesId ? "Подготовьте первый отчёт за указанный период." : "Выберите шаблон для первого отчёта."));
             if (!args.seriesId) await templateGroups(status);
           } else if (name === "series") status.append(titled("Пока нет серий", "Для повторяющегося отчёта задайте шаблон, периодичность и дату начала. У каждого периода будет свой выпуск."));
@@ -201,10 +213,9 @@ export function reportsView(ui) {
     doc.className = "report-prose";
     return doc;
   }
-  function prompt(vault, values = () => ({})) {
+  function prompt(vault, values = () => ({}), scope = node("input")) {
     const container = node("aside", "report-prompt");
     container.append(node("h3", "", "Подготовить в Codex"), node("p", "", "Скопируйте запрос в чат. Codex сохранит черновик с источниками. Вы сможете проверить и финализировать его в разделе «Выпуски»."));
-    const scope = node("input");
     container.append(ui.labelled("Тема, направление или участник (по желанию)", scope));
     const make = () => reportRequestText(vault, values(), scope.value);
     container.append(copyControls(ui, [{label: "Скопировать запрос для Codex", text: make, success: "Запрос скопирован."}]));

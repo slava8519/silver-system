@@ -14,6 +14,7 @@ export function intakeViews(helpers) {
   const teams = teamViews(helpers);
   // Keep the composer for the lifetime of this workspace, including pending uploads.
   const composers = new Map();
+  const reviewDrafts = new Map();
   function personRow(person, direction) {
     const row = link("", personURL(person.id) + (direction ? "?" + paramsFor({direction}) : ""), "record-row");
     const copy = node("div", "record-main");
@@ -29,7 +30,8 @@ export function intakeViews(helpers) {
   async function inbox(view, {params, vault, binding, directions}) {
     const path = params.get("path");
     if (path) {
-      await intakeForm(view, vault, directions, path);
+      const identity = await api("planning-vault");
+      if (view.isConnected) await intakeForm(view, identity.name, directions, path, identity.binding);
       return;
     }
     const mode = params.get("view");
@@ -83,8 +85,14 @@ export function intakeViews(helpers) {
     await refresh();
   }
 
-  async function intakeForm(view, vault, directions, path) {
+  async function intakeForm(view, vault, directions, path, binding) {
     view.append(pageHead(vault + " · Входящие", path.split("/").pop(), link("Ко входящим", "#inbox", "button button-secondary")));
+    const draftKey = JSON.stringify([binding, path]);
+    const previous = reviewDrafts.get(draftKey);
+    if (previous) {
+      await previous.resume(view, directions);
+      return;
+    }
     const source = section("Текст материала");
     const original = node("div");
     source.append(node("p", "record-path", path), original, node("p", "muted", "Выберите строку, которая подтверждает роль, факт или наблюдение."));
@@ -122,7 +130,7 @@ export function intakeViews(helpers) {
     async function loadCandidates(offset = 0, match = searchName.value.trim()) {
       const request = ++candidateRequest;
       try {
-        const {items, truncated} = await api("people?" + paramsFor({match, offset}));
+        const {items, truncated} = await api("people?" + paramsFor({match, offset}), undefined, binding);
         if (request !== candidateRequest) return;
         const previous = selector.value;
         selector.replaceChildren(option("", "Выберите человека"), ...items.map(p => option(p.id, p.name + " · " + p.path)), newOption());
@@ -154,17 +162,32 @@ export function intakeViews(helpers) {
     layout.append(source, form);
     view.append(layout);
     const entries = [];
-    let revision = null, start = 1, sourceRequest = 0, reselect = null, saving = false;
+    let revision = null, start = 1, sourceRequest = 0, reselect = null, saving = false, sourceReady = false;
+
+    async function resume(nextView, currentDirections) {
+      directions = currentDirections;
+      for (const entry of entries) {
+        const selected = entry.direction.value;
+        entry.direction.replaceChildren(option("", "Выберите направление"), ...directions.map(d => option(d.id, d.title)));
+        entry.direction.value = selected;
+      }
+      nextView.append(layout);
+      await showSource(start);
+    }
+    function remember() { reviewDrafts.set(draftKey, {resume}); }
+    form.addEventListener("input", remember);
+    form.addEventListener("change", remember);
 
     function updateSubmit() {
       empty.hidden = entries.length > 0;
-      submit.disabled = saving || !entries.length || !directions.length || entries.some(entry => !entry.verified);
+      submit.disabled = saving || !sourceReady || !entries.length || !directions.length || entries.some(entry => !entry.verified);
       const selected = new Set(entries.filter(entry => entry.verified).map(entry => entry.line));
       for (const pick of rows.querySelectorAll("button[data-line]")) {
         pick.classList.toggle("line-in-use", selected.has(Number(pick.dataset.line)));
       }
     }
     function pickLine(line) {
+      remember();
       if (reselect) {
         reselect.line = line.n;
         reselect.quote.textContent = line.text;
@@ -216,8 +239,10 @@ export function intakeViews(helpers) {
 
     async function showSource(next) {
       const request = ++sourceRequest;
+      sourceReady = false;
+      updateSubmit();
       try {
-        const preview = await api("inbox/preview?" + paramsFor({path, start:next, limit:30}));
+        const preview = await api("inbox/preview?" + paramsFor({path, start:next, limit:30}), undefined, binding);
         if (request !== sourceRequest) return;
         if (revision && revision !== preview.revision) {
           for (const entry of entries) {
@@ -253,6 +278,7 @@ export function intakeViews(helpers) {
         pages.append(node("span", "muted", preview.lines.length ? "Строки " + start + "–" + preview.lines[preview.lines.length-1].n + " из " + preview.total : "В материале нет строк."));
         if (start + 30 <= preview.total) pages.append(button("Следующие 30 строк", "intake-action", () => showSource(start + 30)));
         sourceFeedback.replaceChildren();
+        sourceReady = true;
         updateSubmit();
       } catch (error) {
         if (request === sourceRequest) sourceFeedback.replaceChildren(notice(error.message), button("Перечитать начало", "intake-action", () => showSource(1)));
@@ -276,8 +302,9 @@ export function intakeViews(helpers) {
       updateSubmit();
       feedback.replaceChildren();
       try {
-        const result = await api("inbox/process", {path, revision, person, facts, remaining:remaining.value});
-        if (view.isConnected) {
+        const result = await api("inbox/process", {path, revision, person, facts, remaining:remaining.value}, binding);
+        reviewDrafts.delete(draftKey);
+        if (layout.isConnected) {
           lastSave = {id:result.personId, personal:facts.some(f => f.visibility === "personal"),
             remainingQueued:result.remainingQueued, check:result.check, archiveIssue:result.archiveIssue};
           go(personURL(result.personId));
