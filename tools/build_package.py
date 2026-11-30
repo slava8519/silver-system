@@ -58,6 +58,7 @@ RUNTIME_FILES = {
 }
 SKILLS = {
     "brain-ask": "",
+    "brain-chat-intake": "",
     "brain-intake": "references/queue.md",
     "brain-overview": "",
     "brain-person": "references/teams.md",

@@ -17,8 +17,8 @@ ENTRYPOINT = ".runtime/second_brain/__main__.py"
 BASELINE = ".runtime/package-manifest.json"
 PROJECT_FILES = {"pyproject.toml", "package.json", "Cargo.toml", "go.mod", "setup.py", "CMakeLists.txt"}
 DOCUMENTATION = {"agents.md", "claude.md", "readme.md", "changelog.md", "license.md", "roadmap.md"}
-VAULT_SKILLS = ("brain-ask", "brain-intake", "brain-overview", "brain-person", "brain-plan", "brain-record",
-                "brain-report", "brain-start", "brain-update", "brain-vault", "brain-weekly-review")
+VAULT_SKILLS = ("brain-ask", "brain-chat-intake", "brain-intake", "brain-overview", "brain-person", "brain-plan",
+                "brain-record", "brain-report", "brain-start", "brain-update", "brain-vault", "brain-weekly-review")
 
 
 def mode(path):
@@ -245,11 +245,12 @@ def select_vault(action, folder):
 def main():
     parser = argparse.ArgumentParser(description="Выбрать хранилище «Второго мозга» для Codex.")
     parser.add_argument("action", choices=("inspect", "create", "connect", "open-admin"))
-    parser.add_argument("vault", type=Path, nargs="?", help="абсолютный путь к папке хранилища")
+    parser.add_argument("vault", type=Path, nargs="?", help="абсолютный путь к папке хранилища "
+                        "(inspect и open-admin по умолчанию используют выбранное хранилище)")
     args = parser.parse_args()
     try:
         if args.vault is None:
-            if args.action != "open-admin":
+            if args.action not in ("inspect", "open-admin"):
                 raise ValueError("Укажите абсолютный путь к папке хранилища.")
             args.vault = selected_vault()
         result = select_vault(args.action, args.vault)

@@ -44,6 +44,8 @@ class CodexPluginBuildTests(unittest.TestCase):
                              (ROOT / "plugins/second-brain" / onboarding).read_bytes())
             admin = Path("skills/brain-open-admin/SKILL.md")
             self.assertEqual((plugin / admin).read_bytes(), (ROOT / "plugins/second-brain" / admin).read_bytes())
+            capture = Path("skills/brain-chat-intake/SKILL.md")
+            self.assertEqual((plugin / capture).read_bytes(), (ROOT / ".agents" / capture).read_bytes())
             self.assertEqual((plugin / "scripts/codex_vault.py").read_bytes(),
                              (ROOT / "tools/codex_vault.py").read_bytes())
             self.assertEqual((plugin / "scripts/codex_admin.py").read_bytes(),
@@ -54,7 +56,8 @@ class CodexPluginBuildTests(unittest.TestCase):
             self.assertEqual(
                 {p.relative_to(plugin).as_posix() for p in plugin.rglob("*") if p.is_file()},
                 {"plugin.json", ".codex-plugin/plugin.json", "skills/brain-setup/SKILL.md",
-                 "skills/brain-open-admin/SKILL.md", "scripts/codex_vault.py", "scripts/codex_admin.py",
+                 "skills/brain-open-admin/SKILL.md", "skills/brain-chat-intake/SKILL.md",
+                 "scripts/codex_vault.py", "scripts/codex_admin.py",
                  "runtime/second-brain.zip"},
             )
             build_codex_plugin.build_marketplace(ROOT, output)

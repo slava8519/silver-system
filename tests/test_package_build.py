@@ -59,6 +59,7 @@ class PackageBuildTests(unittest.TestCase):
                         self.assertNotIn(".runtime/.agents", path)
                 self.assertIn(".runtime/second_brain/web/note-links.js", files)
                 self.assertIn(".runtime/second_brain/web/record-document.js", files)
+                self.assertIn(".agents/skills/brain-chat-intake/SKILL.md", files)
                 self.assertIn(".agents/skills/brain-update/scripts/compare.py", files)
                 plugin = "plugins/obsidian-gantt/"
                 active = {path for path in files if path.startswith(".obsidian/")}

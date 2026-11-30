@@ -77,6 +77,7 @@ def build_marketplace(root, output):
             (PLUGIN / "plugin.json", plugin / "plugin.json"),
             (PLUGIN / "skills/brain-setup/SKILL.md", plugin / "skills/brain-setup/SKILL.md"),
             (PLUGIN / "skills/brain-open-admin/SKILL.md", plugin / "skills/brain-open-admin/SKILL.md"),
+            (Path(".agents/skills/brain-chat-intake/SKILL.md"), plugin / "skills/brain-chat-intake/SKILL.md"),
             (Path("tools/codex_vault.py"), plugin / "scripts/codex_vault.py"),
             (Path("tools/codex_admin.py"), plugin / "scripts/codex_admin.py"),
         ):

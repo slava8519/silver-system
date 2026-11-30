@@ -34,8 +34,11 @@ class CodexVaultTests(unittest.TestCase):
         self.addCleanup(profile.stop)
 
     def run_helper(self, action, path=None, success=True):
-        result = subprocess.run([sys.executable, "-I", "-B", str(self.helper), action, str(path or self.vault)],
-                                cwd=self.base, capture_output=True, text=True, timeout=30)
+        return self.run_cli(action, str(path or self.vault), success=success)
+
+    def run_cli(self, *args, cwd=None, success=True):
+        result = subprocess.run([sys.executable, "-I", "-B", str(self.helper), *args],
+                                cwd=cwd or self.base, capture_output=True, text=True, timeout=30)
         output = json.loads(result.stdout)
         self.assertEqual(result.returncode == 0, success, (output, result.stderr))
         return output
@@ -66,6 +69,25 @@ class CodexVaultTests(unittest.TestCase):
         self.assertEqual(result["state"], "installed")
         self.assertIn("selectionWarning", result)
         self.assertTrue((self.vault / "Home.md").is_file())
+
+    def test_inspect_from_another_chat_uses_selected_vault_and_respects_explicit_path(self):
+        self.assertIn("Выберите", self.run_cli("inspect", success=False)["error"])
+        self.assertFalse(self.profile.exists())
+        self.run_helper("create")
+        selected = self.base / "Другое хранилище"
+        self.run_helper("create", selected)
+        for cwd, args, expected in (
+            (self.base, (), selected),
+            (self.vault / "Inbox", (), self.vault),
+            (self.vault / "Inbox", (str(selected),), selected),
+            (self.base, (str(self.vault),), self.vault),
+            (self.base, (), selected),
+        ):
+            result = self.run_cli("inspect", *args, cwd=cwd)
+            self.assertEqual(result["state"], "installed")
+            self.assertEqual(result["vault"], str(expected))
+            self.assertEqual(result["runtime"], str(expected / ".runtime"))
+            self.assertEqual(result["filesChanged"], 0)
 
     def test_create_inspect_and_reconnect_without_updates_or_extra_files(self):
         self.assertEqual(self.run_helper("inspect")["state"], "missing")
