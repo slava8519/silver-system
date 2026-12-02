@@ -1,170 +1,147 @@
-# Второй мозг
+# Second Brain
 
-«Второй мозг» хранит записи в одной папке на вашем компьютере. В **Codex** можно задать вопрос и получить ссылку на строку заметки. В **Obsidian** можно редактировать те же Markdown-файлы, а в локальной админке — разобрать входящие, открыть карточки и Гант.
+Second Brain keeps your notes, project decisions, and plans in a local folder of Markdown files called a *vault*. Ask Codex a question and follow the answer back to the exact line you wrote. Open the same file in Obsidian to edit it.
 
-В одном хранилище могут соседствовать рабочие проекты, личные заметки и записи о парфюмерии. Стартовая страница — `Home.md`. Материалы лежат в `Notes/`, `Projects/` и других разделах. Программа находится в `.runtime/`, навыки — в `.agents/skills/`.
+> **Where is the spare thermometer?**
+>
+> The spare thermometer is in the green drawer.
+>
+> The citation takes you to that sentence in `Notes/Household supplies.md`.
 
-[Скопировать запрос установки](#одним-сообщением-в-codex-или-claude-code) · [Установить из ZIP вручную](#установка) · [Работа в Obsidian](#работа-в-obsidian) · [Учебное демо](#попробовать-на-примерах) · [Справочник](docs/guide.md)
+[Install with Codex or Claude Code](#install-with-codex-or-claude-code) · [Install from ZIP](#install-from-zip) · [Save your first note](#save-a-note-and-find-it-again) · [Preview the demo](#try-the-guided-demo) · [Update a vault](#update-an-existing-vault)
 
-## Одним сообщением в Codex или Claude Code
+**Before you start.** You need Python 3.9 or later with SQLite FTS5. You can write notes and ask about them in English. The local browser interface, guided demo, and detailed guides are in Russian.
 
-Откройте в Codex или Claude Code папку для записей. Подойдёт пустая папка или ваше существующее хранилище. Скопируйте запрос в чат.
+<a name="одним-сообщением-в-codex-или-claude-code"></a>
+
+## Install with Codex or Claude Code
+
+Open the folder where you want to keep your notes in Codex or Claude Code. A new folder or an existing Obsidian vault both work. Existing Markdown notes keep their format. Card search works with records in Second Brain format. Paste this request into the chat.
 
 ```text
-Установи «Второй мозг» из https://github.com/slava8519/silver-system в открытую папку для записей.
-Склонируй ветку main во временную папку вне хранилища и запомни SHA коммита.
-Если «Второй мозг» уже установлен, сначала сделай полную резервную копию и следуй
-разделу «Обновление из пакета» в README скачанной версии.
-
-Возьми dist/second-brain.zip из клона и распакуй в отдельную временную папку.
-Из неё выполни python3 install.py "АБСОЛЮТНЫЙ ПУТЬ К ПАПКЕ ДЛЯ ЗАПИСЕЙ",
-подставив путь к открытой папке. Используй Python 3.9+ с SQLite FTS5 (в Windows — py -3).
-
-Перейди в .runtime установленного хранилища и выполни
-python3 -m second_brain --vault .. overview --brief.
-Запусти оттуда админку командой python3 -m second_brain --vault .. work --port 0.
-Покажи адрес из вывода, путь к Home.md и SHA установленного коммита.
+Install Second Brain in the open folder from
+https://github.com/slava8519/silver-system
+Clone main into a temporary folder outside my vault. Record the commit
+SHA. If already installed, follow “Update an existing vault” in that README.
+Use python3 (py -3 on Windows). Extract dist/second-brain.zip into a
+separate temporary folder. From there, run install.py with that Python
+and the full path to my vault.
+Run both commands from the installed vault’s .runtime folder.
+python3 -m second_brain --vault .. overview --brief
+python3 -m second_brain --vault .. work --port 0
+Show me the local URL, the path to Home.md, and the commit SHA.
 ```
 
-## Установка
+## Save a note and find it again
 
-Установочный ZIP содержит программу хранилища, его навыки и плагин Obsidian. Распакуйте его в отдельную папку. Откройте терминал там, где лежит `install.py`, и укажите папку для записей. Нужен Python 3.9 или новее с SQLite FTS5. В Windows вместо `python3` можно использовать `py -3`. [Скачать ZIP хранилища](https://github.com/slava8519/silver-system/raw/refs/heads/main/dist/second-brain.zip) · [Скачать Python](https://www.python.org/downloads/)
+In Codex, open the installed vault and send this message.
 
-```sh
-python3 install.py "../MyVault"
-```
+> Save a note titled “Household supplies” in this vault. It should say “The spare thermometer is in the green drawer.” Show me the file.
 
-Откройте полученную папку `MyVault` в Codex или Obsidian. Стартовая страница — `Home.md`. Программа и руководства находятся в `.runtime/`, все навыки — в одном каталоге `.agents/skills/` в корне хранилища. Для учебного хранилища с примерами укажите другую новую папку и добавьте `--demo`.
+Open a **new chat in the same folder** and ask the follow-up question.
 
-```sh
-python3 install.py "../Учебный пример" --demo
-```
+> Where is the spare thermometer? Give me a link to the line in my notes.
 
-### Сборка из исходников
+Follow the citation to `Notes/Household supplies.md`. You should see the sentence about the green drawer. The browser and Obsidian can both be closed while you do this.
 
-Из корня дерева исходников выполните команду ниже. Готовый пакет появится в `dist/second-brain.zip`. Его можно перенести на другой компьютер и установить без Git и доступа к сети.
+<details>
+<summary>Run the same example in a terminal</summary>
 
-```sh
-python3 tools/build_package.py
-```
-
-### Обновление из пакета
-
-Перед обновлением сохраните полную копию папки хранилища вне этой папки, включая вложения и скрытые каталоги. Выберите знакомую запись или план, по которым сможете проверить результат. Распакуйте ZIP отдельно и опробуйте установку на второй копии хранилища. [Оценка совместимости](#проверить-обновление)
-
-Когда проверка пройдёт, остановите админку рабочего хранилища. Из папки с распакованным ZIP запустите установщик, указав путь к рабочей папке.
-
-```sh
-python3 install.py "../MyVault"
-```
-
-Снова откройте админку этого хранилища. Откройте ту же запись или план, сравните данные с резервной копией и проверьте ссылку на источник.
-
-Для пакетных установок версии файлов сверяются по `.runtime/package-manifest.json`. При конфликте установщик укажет файл для сверки. Если при обновлении старой ручной установки он запросит `--backup-dir`, укажите новый каталог вне хранилища. В нём сохранятся копии заменяемых компонентов программы.
-
-```sh
-python3 install.py "../MyVault" --backup-dir "../MyVault-old-components"
-```
-
-При переходе со старой раскладки установщик сверяет навыки в `.runtime/.agents/skills/` с корневыми и переносит их в `.agents/skills/`. Если один навык вручную изменён в обеих папках по-разному, сначала объедините нужные правки и повторите установку.
-
-### Проверка запуска
-
-Откройте терминал в папке хранилища. Эти команды покажут его состояние и проверят записи. Ниже в руководстве команды также выполняются из `.runtime`.
+Open a terminal in the installed vault folder. Run the example once in a fresh vault. On Windows, use `py -3` for each Python command.
 
 ```sh
 cd .runtime
+python3 -m second_brain --vault .. create note "Household supplies" --body "The spare thermometer is in the green drawer."
+python3 -m second_brain --vault .. ask "Where is the spare thermometer?" --brief --limit 1
+python3 -m second_brain --vault .. read "Notes/Household supplies.md" 8 8
+```
+
+The `ask` result includes the answer and its `source.path`, `source.start`, and `source.end`. In a fresh vault the sentence is on line 8. For other notes or later edits, use the path and line numbers returned by `ask`.
+
+</details>
+
+<a name="установка"></a>
+
+## Install from ZIP
+
+[Download the vault installer ZIP](https://github.com/slava8519/silver-system/raw/refs/heads/main/dist/second-brain.zip). Extract it into its own folder and open a terminal there, next to `install.py`. The commands below create `MyVault` beside the extracted folder and check the installation. On Windows, substitute `py -3` for `python3`.
+
+```sh
+python3 install.py "../MyVault"
+cd "../MyVault/.runtime"
 python3 -m second_brain --vault .. overview --brief
 python3 -m second_brain --vault .. check
 ```
 
-## Первый запуск с Codex
+Look for `Home.md` in `MyVault` and `"status": "ok"` in the check result. Open `MyVault` in Codex for the [first-note example](#save-a-note-and-find-it-again), or use its terminal instructions. Once downloaded, the ZIP can be installed offline.
 
-Откройте `MyVault` в Codex и попросите сохранить первую заметку.
+## Try the guided demo
 
-> $brain-start Запиши в этом хранилище, что запасной термометр лежит в зелёном ящике. Покажи, где это записано.
+The demo shows the answer beside the exact line it came from. Here the travel checklist says the spare key is in the blue case.
 
-В следующем чате, открытом для той же папки, спросите «Где лежит запасной термометр? Дай ссылку на строку». Codex сможет найти ответ, даже если браузер и Obsidian закрыты. [Навык первого запуска](.agents/skills/brain-start/SKILL.md) · [Какие ещё вопросы можно задавать](docs/guide.md#как-ии-выбирает-навык)
+![The demo answers a question about a spare key and highlights line 9 of the travel checklist.](docs/images/guided-demo-source.png)
 
-## Сохранить свою первую запись
-
-Ту же операцию можно выполнить из терминала. Создайте заметку один раз, затем задайте вопрос.
+To explore before adding your own notes, [download the installer ZIP](https://github.com/slava8519/silver-system/raw/refs/heads/main/dist/second-brain.zip) and extract it. From the folder containing `install.py`, run these commands to create a separate example vault. On Windows, use `py -3` for `python3`.
 
 ```sh
-python3 -m second_brain --vault .. create note "Домашняя аптечка" --body "Запасной термометр лежит в зелёном ящике."
-python3 -m second_brain --vault .. ask "Где лежит запасной термометр?" --brief --limit 1
+python3 install.py "../DemoVault" --demo
+cd "../DemoVault/.runtime"
+python3 -m second_brain --vault .. demo --port 0
 ```
 
-В поле `answer` будет текст «Запасной термометр лежит в зелёном ящике.». В `source.path` указан файл `Notes/Домашняя аптечка.md`, а в `source.start` и `source.end` — строки источника. В этом примере обе равны 8. Для проверки выполните команду.
+Open the URL printed in the terminal. Choose **Личное** (Personal), select the question about the spare key, then choose **Открыть источник** (Open source). The same vault includes decisions from two IT projects and notes on a fragrance sample. Press **Ctrl+C** in the terminal to stop the demo. [Remove demo records and keep your own](docs/guide.md#убрать-демоданные-и-оставить-своё)
 
-```sh
-python3 -m second_brain --vault .. read "Notes/Домашняя аптечка.md" 8 8
-```
+## Open your vault in Obsidian or a browser
 
-## Работа в Obsidian
+- **Obsidian Desktop.** Choose **Open folder as vault** and select `MyVault`. Start at `Home.md`. For the local dashboard and Gantt charts, enable **Второй мозг** (Second Brain) in **Settings → Community plugins**, then select its ribbon icon. If you move the vault, set **Папка программы** (Program folder) to its new `.runtime` folder and click **Применить** (Apply). [Obsidian plugin guide](plugins/obsidian-gantt/README.md#подключение)
+- **Browser.** From `MyVault/.runtime`, run `python3 -m second_brain --vault .. work --port 0` and open the URL it prints. Use **Входящие** (Inbox) to capture text, files, or screenshots. **Карточки** (Cards) opens your records. Press **Ctrl+C** in the terminal to stop the server.
 
-1. Выберите **Открыть папку как хранилище** и укажите `MyVault`. Откройте `Home.md` или перейдите прямо к своей заметке в `Notes/`.
-2. В настройках сторонних плагинов включите **Второй мозг**. Установщик уже поместил его файлы в `.obsidian/plugins/obsidian-gantt/`. Кнопка **Второй мозг** открывает админку и Гант. [Подключение и настройки плагина](plugins/obsidian-gantt/README.md#подключение)
-3. Для новой установки путь к программе уже задан. Если вы перенесли хранилище, укажите его новую папку `.runtime` в поле **Папка программы** и нажмите **Применить**. Нажмите **Второй мозг** на левой ленте.
+The installer places the program under `.runtime/` and the vault’s agent skills under `.agents/skills/`.
 
-Для работы в браузере запустите админку из терминала.
+## Everyday workflows
 
-```sh
-python3 -m second_brain --vault .. work
-```
-
-Откройте напечатанный адрес, обычно [127.0.0.1:8766](http://127.0.0.1:8766/). Во **Входящих** можно добавить текст, файл или скриншот. В **Карточках** кнопка **Редактировать** открывает Markdown на всю рабочую область. В сохранённом отчёте эта кнопка называется **Редактировать текст**. Чтобы завести свою тему, выберите **Карточки → Создать карточку → Направление**. Для остановки сервера в терминале нажмите **Ctrl+C**.
-
-## Попробовать на примерах
-
-Если вы установили учебный пример с `--demo`, откройте путеводитель в этом же хранилище.
-
-```sh
-python3 -m second_brain --vault .. demo
-```
-
-Откройте адрес из терминала, обычно [127.0.0.1:8765](http://127.0.0.1:8765/). Выберите **Личное**, вопрос о запасном ключе и **Открыть источник**. В памятке вы увидите строку «Запасной ключ хранится в синем чехле». Там же есть решения двух ИТ-проектов и наблюдение о парфюмерной пробе.
-
-Если у вас уже есть рабочие записи, установите демо в отдельную папку. Для перехода от демо к своим записям нажмите **Убрать демоданные**. Предпросмотр покажет, сколько учебных файлов попадёт в архив и сколько останется из-за ваших правок или ссылок. [Переход к своим записям](docs/guide.md#убрать-демоданные-и-оставить-своё)
-
-## Если запуск не удался
-
-| Что вы видите | Что сделать |
+| What you want to do | Where to start (guides in Russian) |
 | --- | --- |
-| `No module named second_brain` | Откройте терминал в `MyVault/.runtime`. Проверьте, что там есть `second_brain/__main__.py`. |
-| `no such module: fts5` | Используйте сборку Python с SQLite FTS5. Проверить текущую сборку можно командой ниже. |
-| Порт занят | Для запуска из терминала укажите другой порт, например `work --port 8776`, и перейдите по адресу из вывода. В плагине Obsidian порт задаётся в настройках. |
+| Keep the conclusions from an AI conversation in your inbox | [Capture a conversation](docs/guide.md#сохранить-результат-разговора-с-ии) |
+| Trace a meeting decision back to the original | [Process a meeting](docs/guide.md#разобрать-встречу-и-открыть-карточку-человека) |
+| Track the same task across two plans | [Tasks and plans](docs/guide.md#одна-задача-в-двух-планах) · [Gantt editor](docs/gantt.md) |
+| Write a weekly review or produce a report from a template | [Weekly reviews](docs/guide.md#недельный-обзор) · [Report templates](docs/guide.md#отчёты-и-шаблоны) |
+| Check which original files and citations can still be opened | [Vault checks](docs/vault-check.md) |
 
-```sh
-python3 -c "import sqlite3; sqlite3.connect(':memory:').execute('CREATE VIRTUAL TABLE probe USING fts5(body)'); print('FTS5 OK')"
-```
+<a name="обновление-из-пакета"></a>
 
-## Проверить обновление
+## Update an existing vault
 
-Откройте рабочую папку в Codex и задайте вопрос.
+1. Make a full copy of the vault **outside its folder**, including attachments and hidden directories. Keep this backup and pick a familiar note or plan with a source link.
+2. Extract the new ZIP separately. From the extracted folder, run the installer on a **second copy** of the vault, for example `python3 install.py "../MyVault-trial"`. Open the note or plan in that copy, compare its contents, and follow its citation.
+3. Once the trial succeeds, stop the live vault’s local dashboard. Run the installer again with the live vault’s path, for example `python3 install.py "../MyVault"`. Reopen the dashboard and repeat the same check.
 
-> $brain-update Проверь, что изменилось в репозитории второго мозга. Безопасно ли обновиться с моими настройками и правками навыков?
+The installer checks managed files against `.runtime/package-manifest.json` and reports local conflicts by path. For a legacy installation, it may ask for `--backup-dir`. Give it a new directory outside the vault for the program files it replaces. If a skill has conflicting edits in both `.runtime/.agents/skills/` and `.agents/skills/`, merge those edits before retrying.
 
-Codex проверит текущий коммит в GitHub и сравнит с ним установленную программу, навыки и файлы плагина Obsidian. Вы получите ссылку на версию, оценку совместимости и, если понадобится, план обновления. Проверка сохраняет рабочую папку в исходном состоянии. Если хранилище собрано из ZIP и точная версия неизвестна, в ответе будут указаны отличия и что нужно выяснить перед заменой файлов.
+To check compatibility first, open the vault in Codex and ask about your installed version.
 
-Если ваша установка появилась раньше навыка, укажите Codex путь к каталогу `.agents/skills/brain-update/` в отдельно скачанной копии проекта и путь к своему хранилищу. [Инструкция навыка](.agents/skills/brain-update/SKILL.md)
+> $brain-update Check what changed upstream and whether I can update with my local settings and skill edits.
 
-## Что ещё можно делать
+If your installation predates this skill, give Codex the vault path and the `.agents/skills/brain-update/` directory from a fresh copy of the repository. [Update skill](.agents/skills/brain-update/SKILL.md)
 
-- После разговора с ИИ сказать «Сохрани во входящие только выводы по двум парфюмерным пробам». Во входящих появится Markdown-конспект с вашими наблюдениями, предложениями ИИ и тем, что ещё предстоит проверить. [Сохранить результат разговора с ИИ](docs/guide.md#сохранить-результат-разговора-с-ии)
-- Сохранить оригинал встречи, связать решение с проектом и найти его по источнику. [Разбор входящих](docs/guide.md#разобрать-встречу-и-открыть-карточку-человека)
-- Включить одну задачу в несколько планов и вести её сроки в общей карточке. [Задачи и планы](docs/guide.md#одна-задача-в-двух-планах) · [Редактор Ганта](docs/gantt.md)
-- Подготовить обзор закрытой недели или отчёт по своему шаблону. [Недельный обзор](docs/guide.md#недельный-обзор) · [Отчёты и шаблоны](docs/guide.md#отчёты-и-шаблоны)
-- Проверить, сохранились ли оригиналы и куда ведут ссылки из карточек. [Проверка хранилища](docs/vault-check.md)
+## Troubleshooting
 
-Для установки и обновления программы внутри хранилища используется один формат ZIP. Для открытой альфы предстоит проверить установку и восстановление на чистых macOS и Windows. Примеры с `local/…` в справочнике и тесты предназначены для запуска из дерева исходников. [Дорожная карта](ROADMAP.md#порядок-поставок) · [Как запустить тесты](docs/guide.md#проверки-проекта)
+| Symptom | What to do |
+| --- | --- |
+| `No module named second_brain` | Run the command from the installed vault’s `.runtime` folder. It contains `second_brain/__main__.py`. |
+| `no such module: fts5` | Use a Python build with SQLite FTS5 enabled. [Python downloads](https://www.python.org/downloads/) |
+| The dashboard port is busy | Start `work --port 0` to choose an available port. Use the URL it prints. In Obsidian, choose a free port in the plugin settings. |
+
+To build the installer yourself, run `python3 tools/build_package.py` from the repository root. It writes `dist/second-brain.zip`. Clean-machine installation and restore checks on macOS and Windows are still on the roadmap. [Roadmap](ROADMAP.md#порядок-поставок) · [Project tests](docs/guide.md#проверки-проекта)
+
+<a name="плагин-для-codex"></a>
+
+## Codex plugin
 
 <details>
-<summary>Дополнительная интеграция с Codex</summary>
+<summary>Set up the optional plugin to open the dashboard inside Codex Desktop</summary>
 
-## Плагин для Codex
-
-Для ручной установки нужны Codex CLI с командой `codex plugin` и Python 3.9+ с SQLite FTS5. Распакуйте исходники в постоянную папку и выполните команды из её корня. Если у вас уже есть готовый `codex-marketplace`, начните со второй команды и укажите его постоянный путь. В Windows вместо `python3` можно использовать `py -3`. [Скачать исходники со сборщиком плагина](https://github.com/slava8519/silver-system/archive/refs/heads/main.zip)
+Use a Codex CLI that provides `codex plugin`. Download and extract the [project source](https://github.com/slava8519/silver-system/archive/refs/heads/main.zip) to a permanent folder. Run the following from that folder. If you already built the marketplace, start with the second command and use its permanent path.
 
 ```sh
 python3 tools/build_codex_plugin.py
@@ -172,15 +149,6 @@ codex plugin marketplace add ./dist/codex-marketplace
 codex plugin add second-brain@second-brain-local
 ```
 
-После установки откройте настройку плагина или напишите в новом чате Codex «Настрой плагин Второй мозг». Навык можно вызвать явно через `$second-brain:brain-setup`.
-
-- **Выбрать существующее хранилище.** Укажите папку «Второго мозга» или своё хранилище Obsidian. Готовую установку плагин подключит в её текущей версии. При первом подключении папки с заметками установщик добавит локальную программу, навыки и стартовые файлы. Обычные заметки Obsidian сохранят исходный формат. Поиск по карточкам работает с записями в формате «Второго мозга».
-- **Создать новое хранилище.** Укажите новую или пустую папку. Плагин подготовит её и даст ссылку на `Home.md`.
-
-Можно сразу передать свой выбор, например «Создай новое хранилище в папке MyVault рядом с этим проектом».
-
-В настольном Codex зайдите в раздел **Плагины (Plugins)**, выберите **Второй мозг → Открыть админку** и нажмите **Enter**. Плагин подключится к серверу выбранной папки или запустит его и откроет админку справа от чата.
-
-Плагин запоминает папку после настройки. В новом чате, открытом внутри хранилища, кнопка откроет этот проект. В остальных чатах она использует последнюю выбранную папку. Чтобы разово открыть другое хранилище, укажите его путь в запросе.
+In a new Codex chat, ask `$second-brain:brain-setup` to connect your existing vault or create a new vault in a folder you name. Under **Plugins**, choose **Второй мозг → Открыть админку** (Second Brain → Open dashboard) and press **Enter**. In a vault chat the plugin opens that vault. Elsewhere it uses the last one you selected. You can also specify a vault path in your request.
 
 </details>

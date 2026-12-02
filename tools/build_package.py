@@ -22,6 +22,7 @@ PLUGIN_FILES = ("main.js", "manifest.json", "server.js", "styles.css")
 RUNTIME_FILES = {
     "": "README.md ROADMAP.md",
     "docs": "concept.md demo-scenarios.md entities-and-folders.md gantt.md guide.md vault-check.md",
+    "docs/images": "guided-demo-source.png",
     "examples": """
         gantt_vault.py inbox_vault.py meeting.md okr_review_vault.py okr_vault.py
         planning_vault.py project_activity_vault.py report_vault.py scenarios.json working_vault.py
@@ -74,6 +75,8 @@ SKILLS = {
     "brain-weekly-review": "",
 }
 QUICK_START = """# Установка «Второго мозга»
+
+For English instructions, open [Install from ZIP](payload/.runtime/README.md#install-from-zip).
 
 Распакуйте ZIP целиком и откройте терминал в папке с `install.py`.
 Понадобится Python 3.9 или новее с SQLite FTS5. Выберите папку для своего хранилища.
