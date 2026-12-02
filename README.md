@@ -16,21 +16,24 @@ Second Brain keeps your notes, project decisions, and plans in a local folder of
 
 ## Install with Codex or Claude Code
 
-Open the folder where you want to keep your notes in Codex or Claude Code. A new folder or an existing Obsidian vault both work. Existing Markdown notes keep their format. Card search works with records in Second Brain format. Paste this request into the chat.
+Open a folder such as `Notebooks` in Codex or Claude Code. The request below creates `Notebooks/MyVault`. To install in an **existing Obsidian vault**, open its parent folder and replace `MyVault` in the first line with the vault’s folder name. The installer needs write access to that parent folder. Paste the request into the chat.
 
 ```text
-Install Second Brain in the open folder from
+Install Second Brain in the MyVault folder inside the open folder from
 https://github.com/slava8519/silver-system
 Clone main into a temporary folder outside my vault. Record the commit
 SHA. If already installed, follow “Update an existing vault” in that README.
 Use python3 (py -3 on Windows). Extract dist/second-brain.zip into a
 separate temporary folder. From there, run install.py with that Python
-and the full path to my vault.
+and the full path to that vault folder.
 Run both commands from the installed vault’s .runtime folder.
 python3 -m second_brain --vault .. overview --brief
 python3 -m second_brain --vault .. work --port 0
-Show me the local URL, the path to Home.md, and the commit SHA.
+Check that Home.md and .agents/skills/brain-start/SKILL.md exist
+in the vault. Show me the local URL, the path to Home.md, and the SHA.
 ```
+
+Open the **vault folder itself** for everyday use. Existing Markdown notes keep their format. Card search works with records in Second Brain format. If the dashboard closes with the chat session, [start it from Obsidian or a terminal](#open-your-vault-in-obsidian-or-a-browser).
 
 ## Save a note and find it again
 
@@ -129,6 +132,7 @@ If your installation predates this skill, give Codex the vault path and the `.ag
 | Symptom | What to do |
 | --- | --- |
 | `No module named second_brain` | Run the command from the installed vault’s `.runtime` folder. It contains `second_brain/__main__.py`. |
+| The installer reports `Permission denied` or `Operation not permitted` for the vault folder | Open its parent folder in your coding assistant and run the install request with the vault’s folder name. Check that you can create files in the parent folder. |
 | `no such module: fts5` | Use a Python build with SQLite FTS5 enabled. [Python downloads](https://www.python.org/downloads/) |
 | The dashboard port is busy | Start `work --port 0` to choose an available port. Use the URL it prints. In Obsidian, choose a free port in the plugin settings. |
 
