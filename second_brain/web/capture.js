@@ -7,6 +7,8 @@ document.addEventListener("paste", event => {
   const editable = event.target.closest?.("input:not([type=file]),textarea,[contenteditable=true]");
   let files = Array.from(data.files);
   if (!files.length) files = Array.from(data.items).filter(item => item.kind === "file").map(item => item.getAsFile()).filter(Boolean);
+  // Office may also supply a bitmap of the selected text or cells.
+  if (editable && plain) files = files.filter(file => !file.type.startsWith("image/"));
   if (files.length) composer.dispatchEvent(new CustomEvent("inbox-files", {detail: files}));
   if (editable && plain) return; // Keep native insertion, selection replacement and undo.
   if (!files.length && !plain) return;

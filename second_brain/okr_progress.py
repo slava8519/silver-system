@@ -7,6 +7,7 @@ import json
 import re
 
 from . import brief, evidence, planning, storage
+from .markdown_sections import fenced_lines, has_marker, write_section_row
 from .okr import (KeyResults, _GROUPED_INTEGER, _UNGROUP, _check_date, _check_quote, _dated_observation,
                   _is_reported_quantity, _latest_observation, _measured_date, _number, _text, _valid_revision)
 
@@ -66,8 +67,10 @@ def _check_readiness_fact(value, date, quote, *, count=None, full_line=None):
 def _marked(record, marker):
     if marker not in record["body"]:
         return
-    for index, line in enumerate(record["body"].splitlines()):
-        if marker in line:
+    lines = record["body"].splitlines()
+    fenced, _ = fenced_lines(lines, comments=True)
+    for index, line in enumerate(lines):
+        if index not in fenced and has_marker(line, marker):
             visible, encoded = line.rsplit(marker, 1)
             try:
                 if not encoded.endswith(" -->"):
@@ -146,20 +149,6 @@ def _resolve(root, row, *, sources=None):
 def current_readiness(root, record, *, sources=None):
     """Read the latest dated entry from this exact task revision, including a recorded zero."""
     return _resolve(root, _latest_observation(_readings(record)), sources=sources)
-
-
-def _updated_body(record, header, *, heading, index=None, line=None, after=None):
-    newline = storage.header_newline(header)
-    body = record["body"].splitlines(keepends=True)
-    if index is not None:
-        body[index] = (line + newline) if line is not None else ""
-    else:
-        position = len(body) if after is None else after + 1
-        prefix = newline if position and not body[position - 1].endswith(("\r", "\n")) else ""
-        if after is None and heading not in record["body"].splitlines():
-            prefix += newline + heading + newline + newline
-        body.insert(position, prefix + line + newline)
-    return header + "".join(body).encode()
 
 
 def _result(formula, count, value, weight_sum, missing_weights, missing_values, estimates):
@@ -472,8 +461,9 @@ class Progress:
             if weight is not None:
                 marker = storage.comment_json({"kind": key[0], "id": key[1]})
                 line = f"- {storage.markdown_label(label)} · вес {weight}{_WEIGHT}{marker} -->"
-            updated = _updated_body(record, header, heading="## Веса связей", index=current[0] if current else None,
-                                    line=line, after=max((i for i, _ in weights.values()), default=None))
+            body = write_section_row(record["body"], "## Веса связей", _WEIGHT, line, storage.header_newline(header),
+                                     index=current[0] if current else None)
+            updated = header + body.encode()
             storage.replace_bytes(path, data, updated)
             return {**answer, "revision": hashlib.sha256(updated).hexdigest()}
 
@@ -538,8 +528,8 @@ class Progress:
                                                          self.root / source["path"], path.parent))
             line = (f"- {date} · {value}% · {_KIND[kind]} · " + " · ".join(explanation)
                     + _READING + storage.comment_json(decision) + " -->")
-            after = max((row["line"] - record["body_start"] for row in rows), default=None)
-            updated = _updated_body(record, header, heading="## История готовности", line=line, after=after)
+            body = write_section_row(record["body"], "## История готовности", _READING, line, storage.header_newline(header))
+            updated = header + body.encode()
             parsed, _ = storage._parse_record(path, updated, kinds=("task",))
             latest = _latest_observation(_readings(parsed))
             storage.replace_bytes(path, original, updated)

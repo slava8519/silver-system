@@ -117,6 +117,22 @@ class HistoryArchiveTests(unittest.TestCase):
         self.assertIn("- Пункт раздела", content)
         self.assertIn("### Недействующий заголовок", content)
 
+    def test_short_dates_need_a_separator_to_distinguish_them_from_versions(self):
+        self.add("\n## Журнал\n- 1.10.12 версия библиотеки\n- 1.10.12-beta — версия в поставке\n"
+                 "- 1.10.12+build.2 — сборка\n- 1.10.12.3 — сборка\n"
+                 "- **02.10.12** — передали макет\n- 03.10.12 - провели приёмку\n"
+                 "## История статусов\n### 04.10.12\nПодписано.\n")
+        plan = self.rotate(min_kept=0)
+        self.assertEqual(plan["moved"], 3)
+        self.rotate(min_kept=0, apply=plan["revision"])
+        current = self.project.read_text()
+        for version in ("1.10.12 версия", "1.10.12-beta", "1.10.12+build.2", "1.10.12.3"):
+            self.assertIn(version, current)
+        self.assertNotIn("передали макет", current)
+        self.assertNotIn("провели приёмку", current)
+        self.assertNotIn("Подписано.", current)
+        self.assertEqual([part["quarter"] for part in plan["archives"]], ["2012-Q4"])
+
     def test_old_native_blocks_rebase_footer_and_restore_original_citation_bytes(self):
         note = storage.create(self.root, "note", "Основание", "2025-01-17 — работу приняли.")
         quote = note.read_text().splitlines()[-1]

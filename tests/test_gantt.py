@@ -1,12 +1,17 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import hashlib
+import json
 import unittest
+import uuid
 
 from second_brain import storage
 from second_brain.cycles import Cycles
 from second_brain.gantt import Gantt
+from second_brain.gantt_feedback import GanttFeedback
 from second_brain.plan_dates import Deadlines
+from second_brain.plan_readiness import plan_readiness
 from second_brain.planning import Planning
 from second_brain.query import WorkspaceQuery
 
@@ -31,6 +36,104 @@ class GanttTests(unittest.TestCase):
     def edit(self, field="brief", actor="ai", **kwargs):
         return self.gantt.edit({"id": self.task["id"], "revision": self.detail()["revision"], "field": field,
                                 "actor": actor, **kwargs})
+
+    def test_native_events_get_stable_ids_and_legacy_ids_keep_their_history(self):
+        plan = self.plans.create_plan("План")["id"]
+        self.plans.add_task(plan, self.task["id"])
+        self.path.write_text(self.path.read_text() + "\n## Последнее\n\nРешение владельца.\n")
+        native = self.detail()["latest"][0]
+        event = self.edit("latest", "manual", entryId=native["id"], text="Уточнение", sources=[self.source])["latest"][0]
+        self.assertEqual(str(uuid.UUID(event["id"])), event["id"])
+        raw = self.path.read_text()
+        # Older releases stored the positional ID in both the event and its history.
+        raw = raw.replace(event["id"], "markdown-1").replace("## Последнее\n", "## Последнее\n\nНовая запись.\n")
+        self.path.write_text(raw)
+        rows = {e["text"]: e for e in self.detail()["latest"]}
+        self.assertEqual(rows["Уточнение"]["id"], "markdown-1")
+        self.assertEqual(rows["Новая запись."]["id"], "markdown-2")
+        self.assertEqual(plan_readiness(self.root, plan)["total"], 1)
+        corrected = self.edit("latest", "manual", entryId="markdown-1", text="Ещё одно уточнение")
+        self.assertEqual(corrected["history"][0]["entryId"], "markdown-1")
+        self.assertEqual(corrected["latest"][1]["sources"], event["sources"])
+        raw = self.path.read_text()
+        start = raw.index("<!-- brain-gantt: ")
+        end = raw.index("<!-- /brain-gantt -->", start) + len("<!-- /brain-gantt -->")
+        self.path.write_text(raw[:start] + raw[end:])
+        all_events = self.gantt.detail(self.task["id"], all_entries=True)["latest"]
+        self.assertEqual([(e["id"], e.get("deleted", False)) for e in all_events],
+                         [("markdown-2", False), ("markdown-1", True)])
+        self.assertTrue(list(GanttFeedback(self.root).pending()))
+
+    def test_empty_first_brief_is_a_noop_but_clearing_an_existing_one_is_protected(self):
+        before = self.path.read_bytes()
+        untouched = self.edit(actor="manual", text=" \n ")
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertFalse(untouched["brief"]["manual"])
+        self.assertEqual(untouched["historyTotal"], 0)
+        self.assertEqual(list(GanttFeedback(self.root).pending()), [])
+        self.edit(text="Сводка", sources=[self.source])
+        cleared = self.edit(actor="manual", text="")
+        self.assertTrue(cleared["brief"]["manual"])
+        self.assertEqual(cleared["history"][0]["before"], "Сводка")
+        with self.assertRaisesRegex(storage.ConflictError, "защищено"):
+            self.edit(text="Повтор", sources=[self.source])
+
+    def test_only_the_proven_legacy_empty_save_releases_the_brief(self):
+        baseline = self.path.read_text()
+        stamp = "2026-03-01T00:00:00.000000+00:00"
+        marker = {"author": "manual", "sources": [], "updated": stamp,
+                  "digest": hashlib.sha256(b"\0").hexdigest(), "footerDigest": hashlib.sha256(b"").hexdigest()}
+        block = (f"\n## Коротко\n\n<!-- brain-gantt: {json.dumps(marker)} -->\n\n"
+                 "<!-- brain-gantt-references -->\n<!-- /brain-gantt -->\n")
+        initial = {"entryId": None, "before": "", "after": "", "beforeAuthor": None,
+                   "beforeManual": False, "beforeSources": [], "sources": [], "beforeDate": None,
+                   "date": None, "field": "brief", "actor": "manual", "updated": stamp}
+        def history(*changes):
+            return "\n## История Ганта\n\n" + "".join(f"<!-- brain-gantt-change: {json.dumps(c)} -->\n" for c in changes)
+
+        for body in (block, block + history({**initial, "beforeManual": True}),
+                     block + history(initial, initial), history(initial)):
+            self.path.write_text(baseline + body)
+            self.assertTrue(self.detail()["brief"]["manual"])
+            with self.assertRaisesRegex(storage.ConflictError, "защищено"):
+                self.edit(text="Сводка с источником", sources=[self.source])
+            self.assertEqual(self.path.read_text(), baseline + body)
+
+        original = baseline + block + history(initial)
+        self.path.write_text(original)
+        self.assertFalse(self.detail()["brief"]["manual"])
+        self.assertEqual(list(GanttFeedback(self.root).pending()), [])
+        self.assertEqual(self.edit(actor="manual", text="")["history"], [initial])
+        self.assertEqual(self.path.read_text(), original)
+        saved = self.edit(text="Сводка с источником", sources=[self.source])
+        self.assertEqual((saved["brief"]["author"], len(saved["brief"]["sources"])), ("ai", 1))
+        self.assertEqual((saved["historyTotal"], saved["history"][1]), (2, initial))
+
+    def test_unicode_breaks_never_change_attribution(self):
+        content = self.path.read_bytes()
+        breaks = "\v\f\x1c\x1d\x1e\x85\u2028\u2029"
+        for char in breaks:
+            with self.subTest(codepoint=ord(char)), self.assertRaisesRegex(ValueError, "перенос строки"):
+                self.edit("latest", text="Строка" + char + "два", sources=[self.source])
+            self.assertEqual(self.path.read_bytes(), content)
+        event = self.edit("latest", text="Строка\r\nдва", sources=[self.source])["latest"][0]
+        self.assertEqual((event["text"], event["author"], len(event["sources"])), ("Строка\nдва", "ai", 1))
+        serialized = storage.comment_json({"quote": breaks + "<-->"})
+        self.assertEqual(serialized.splitlines(), [serialized])
+        self.assertEqual(json.loads(serialized)["quote"], breaks + "<-->")
+        # A previously accepted vertical tab was stored in the visible Markdown
+        # and the original digest. It must still be attributed to that source.
+        raw = self.path.read_text()
+        start = raw.index("<!-- brain-gantt: ") + len("<!-- brain-gantt: ")
+        end = raw.index(" -->", start)
+        meta = json.loads(raw[start:end])
+        old_text = "Строка\vдва"
+        footer = raw.split("<!-- brain-gantt-references -->\n", 1)[1].split("\n<!-- /brain-gantt -->", 1)[0]
+        meta["digest"] = hashlib.sha256((old_text + "\0" + footer).encode()).hexdigest()
+        raw = raw[:start] + storage.comment_json(meta) + raw[end:]
+        self.path.write_text(raw.replace("\nСтрока\nдва\n", "\n" + old_text + "\n"))
+        legacy = self.detail()["latest"][0]
+        self.assertEqual((legacy["text"], legacy["author"], legacy["sources"]), (old_text, "ai", event["sources"]))
 
     def test_baseline_before_replanned_start_is_independent_of_due_and_forecast(self):
         plan = self.plans.create_plan("План проверки партии")

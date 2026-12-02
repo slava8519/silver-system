@@ -45,6 +45,12 @@ export function openEditorDialog({title, context, content, trigger = document.ac
     if (trigger?.isConnected) trigger.focus({preventScroll:true});
     onClose?.();
   }});
+  dialog.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !event.defaultPrevented) {
+      event.preventDefault();
+      if (!event.repeat) session.requestClose();
+    }
+  });
   dialog.addEventListener("cancel", event => {
     if (event.target !== dialog) return;
     event.preventDefault();
@@ -107,12 +113,19 @@ export function guardEditor({content, container = content, isDirty, isBusy, onCl
     actions.append(keep, action("Закрыть без сохранения", false, () => { close(); after?.(); }));
     confirmation.append(question, actions);
     container.append(confirmation);
+    confirmation.addEventListener("keydown", event => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        if (!event.repeat) resume();
+      }
+    });
     confirmation.addEventListener("cancel", event => { event.preventDefault(); resume(); });
     confirmation.showModal();
     keep.focus();
   }
   function saveShortcut(event) {
-    if (event.key.toLowerCase() !== "s" || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+    const saveKey = /^[a-z]$/i.test(event.key) ? event.key.toLowerCase() === "s" : event.code === "KeyS";
+    if (!saveKey || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
     event.preventDefault();
     if (confirmation || isBusy() || event.repeat || event.isComposing) return;
     const submit = content.querySelector('button[type="submit"]');

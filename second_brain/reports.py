@@ -228,7 +228,7 @@ def _records(root, folder, kind, fields, *, by_path=False, warnings=None, approv
             rec, _ = storage._parse_record(path, data, kinds=(kind,), optional_scalars=fields)
             if approvals and rec.get("finalized_hash"):
                 rec, _ = storage._parse_record(path, path.read_bytes(), kinds=(kind,), optional_scalars=fields)
-        except storage.UnsupportedSchema as error:
+        except ValueError as error:
             if warnings is None:
                 raise
             warnings.append({"path": relative, "reason": str(error).split(" Файл: ", 1)[0]})
@@ -269,11 +269,22 @@ def _period_index(anchor, cadence, start):
     return index
 
 
-def _series_view(row, issues):
+def _require_fields(row, fields):
+    for field in fields:
+        if not row.get(field):
+            raise ValueError(f"Заполните поле {field} в {row['path']}.")
+
+
+def _series_schedule(row):
+    _require_fields(row, _SERIES_FIELDS)
     cadence = row["cadence"]
     if cadence not in (*_CADENCE_DAYS, *_CADENCE_MONTHS):
         raise ValueError(f"Проверьте периодичность серии в {row['path']}.")
-    anchor = _day(row["period_start"])
+    return _day(row["period_start"]), cadence
+
+
+def _series_view(row, issues):
+    anchor, cadence = _series_schedule(row)
     starts = {r.get("period_start") for r in issues.values() if r.get("series_id") == row["id"]}
     index = 0
     while _boundary(anchor, cadence, index).isoformat() in starts:
@@ -288,10 +299,15 @@ def list_series(root, limit=20, offset=0, due_on=None):
     if due_on is not None:
         due_on = _day(due_on).isoformat()
     with storage._vault_lock(root, write=False):
-        records = _records(root, SERIES, "report_series", _SERIES_FIELDS)
         warnings = []
+        records = _records(root, SERIES, "report_series", _SERIES_FIELDS, warnings=warnings)
         issues = _records(root, "Reports", "report_issue", _ISSUE_FIELDS, by_path=True, warnings=warnings)
-        rows = [_series_view(row, issues) for row in sorted(records.values(), key=lambda r: r["title"].casefold())]
+        rows = []
+        for row in sorted(records.values(), key=lambda r: r["title"].casefold()):
+            try:
+                rows.append(_series_view(row, issues))
+            except ValueError as error:
+                warnings.append({"path": row["path"], "reason": str(error)})
         page = _page((r for r in rows if due_on is None or r["nextEnd"] <= due_on), limit, offset)
         if warnings:
             page.update(warningCount=len(warnings), warnings=warnings[:limit])
@@ -366,6 +382,7 @@ def _editorial_status(row):
 
 
 def _issue_summary(row):
+    _require_fields(row, ("template_id", "template_version"))
     status = _editorial_status(row)
     approval = _approval_state(row)
     return {"id": row["id"], "title": row["title"], "kind": "report_issue", "path": row["path"],
@@ -438,8 +455,14 @@ def list_issues(root, *, series_id=None, match=None, status=None, limit=20, offs
         for row in rows.values():
             claimed[row["id"]].add(row["path"])
         conflicts = [{"id": key, "paths": sorted(paths)} for key, paths in sorted(claimed.items()) if len(paths) > 1]
-        items = [_issue_summary(r) for r in rows.values() if len(claimed[r["id"]]) == 1
-                 and (series_id is None or r.get("series_id") == series_id)]
+        items = []
+        for row in rows.values():
+            if len(claimed[row["id"]]) != 1 or (series_id is not None and row.get("series_id") != series_id):
+                continue
+            try:
+                items.append(_issue_summary(row))
+            except ValueError as error:
+                warnings.append({"path": row["path"], "reason": str(error)})
         if status is not None:
             items = [item for item in items if item.get("editorialStatus") == status]
         elif series_id is None:
@@ -723,9 +746,9 @@ def save_issue(root, *, title, body, template_id, template_version, sources=None
             series = _records(root, SERIES, "report_series", _SERIES_FIELDS).get(series_id)
             if series is None:
                 raise FileNotFoundError("Серия не найдена.")
+            anchor, cadence = _series_schedule(series)
             if series["template_id"] != template_id:
                 raise ValueError("Выберите шаблон этой серии.")
-            anchor, cadence = _day(series["period_start"]), series["cadence"]
             index = _period_index(anchor, cadence, first)
             if last != _boundary(anchor, cadence, index + 1) - timedelta(days=1):
                 raise ValueError("Конец периода должен совпадать с календарём серии.")

@@ -16,7 +16,10 @@ from .markdown_sections import fenced_lines, headings
 ARCHIVE_SECTION = "## Архив истории"
 _LEGACY = ("Журнал", "История статусов")
 _NATIVE = "Последнее"
-_DATE = re.compile(r"^[*_]*(\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4}|\d{1,2}\.\d{1,2}\.\d{2})(?!\d)")
+# Short dotted numbers can be software versions. Only an explicit date label
+# (a separate heading or a separator before the entry) is safe to archive.
+_DATE = re.compile(r"^[*_]*(\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4}|"
+                   r"\d{1,2}\.\d{1,2}\.\d{2}(?=[*_]*\s*(?:$|[—–:]|-(?=\s))))(?!\d)")
 _BULLET = re.compile(r"^[-*+]\s+(.*)$")
 _BLOCK_ID = re.compile(r"^\s*\^[\w-]+\s*$")
 _TASK_MARKER = re.compile(r"^( {0,3}[-+*] {1,4})\[[ xX]\](?=[ \t]+\S)", re.M)

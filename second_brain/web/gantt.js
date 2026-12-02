@@ -48,8 +48,8 @@ export function planningView(ui) {
     const rootKey = (projectView ? "project/" : "plan/") + id;
     const closed = !projectView && plan.status === "closed";
     const archive = closed ? archiveStamp(plan) : null;
-    const today = archive?.date ? dayOf(archive.date) : closed ? closedDay(plan.closedAt) : todayDay();
-    const statusDay = closed && !archive?.date && (archive || !plan.closedAt) ? null : today;
+    let today = archive?.date ? dayOf(archive.date) : closed ? closedDay(plan.closedAt) : todayDay();
+    const hasStatusDay = !closed || !!archive?.date || (!archive && !!plan.closedAt);
     const cursorLabel = archive?.label || (closed ? "Закрытие" : "Сегодня");
     let grouping = projectView ? "none" : (plan.objectives?.length || plan.items.some(row => row.parentId)) ? "tree" : "direction";
     if (describeRow(plan, selected)?.kind === "group" && selected !== "group/outside") grouping = selected.split("/")[1];
@@ -57,6 +57,7 @@ export function planningView(ui) {
     let period = fit(), mode = "chart", refreshVersion = 0;
     let scope = new URLSearchParams(location.hash.split("?")[1]).get("okr") || "", scopeRows = plan.items;
     let dragging = false, overviewOpen = false;
+    let savedRefresh = null;
     const folded = initialFolds(plan, scope, selected);
     const stage = node("section", "gantt-stage");
     const [layerButton, layerPanel] = layerPicker(node, layers, cursorLabel, projectView, applyLayers);
@@ -138,7 +139,7 @@ export function planningView(ui) {
     if (projectView) context.append(projectFacts, projectUpdates);
     if (!projectView) {
       context.append(planProjects(ui, planId, {open:query.get("projects") === "1",
-        currentPlan:() => plan, refreshChart:() => refresh()}));
+        currentPlan:() => plan, refreshChart:() => refreshAfterEdit("Состав плана перечитан.")}));
     }
     intro.append(connector, context);
     view.append(intro, stage, detailPlace, feedback);
@@ -203,7 +204,9 @@ export function planningView(ui) {
         return null;
       }) : null;
       if (!view.isConnected || sequence !== refreshVersion || editorDialogOpen()) return;
-      if (!message && detail?.revision === task?.revision && JSON.stringify(detail?.relations) === JSON.stringify(task?.relations) && JSON.stringify(plan) === JSON.stringify(fresh)) return;
+      const currentDay = closed ? today : todayDay();
+      if (!message && today === currentDay && detail?.revision === task?.revision && JSON.stringify(detail?.relations) === JSON.stringify(task?.relations) && JSON.stringify(plan) === JSON.stringify(fresh)) return;
+      today = currentDay;
       plan = fresh;
       if (closed) showCycleLinks();
       if (projectView) showProjectFacts();
@@ -220,12 +223,22 @@ export function planningView(ui) {
         detailPlace.querySelector(".gantt-pane-heading h2")?.focus({preventScroll: true});
       }
     }
-    function refreshAfterEdit(message) {
-      return refresh(message).catch(report);
+    async function refreshAfterEdit(message) {
+      // The write has committed. Keep stale editors out of reach while the
+      // chart reloads, and let row selections follow that reload.
+      intro.inert = detailPlace.inert = true;
+      feedback.textContent = "Перечитываем сохранённые данные…";
+      savedRefresh = refresh(message).catch(report);
+      try { await savedRefresh; }
+      finally {
+        savedRefresh = null;
+        intro.inert = detailPlace.inert = false;
+      }
+      detailPlace.querySelector(".gantt-pane-heading h2")?.focus({preventScroll:true});
     }
     function onFocus() {
       if (!view.isConnected) { dispose(); return; }
-      if (!editorDialogOpen() && !dragging && !document.hidden) refresh().catch(report);
+      if (!savedRefresh && !editorDialogOpen() && !dragging && !document.hidden) refresh().catch(report);
     }
     window.addEventListener("focus", onFocus, {signal: life.signal});
     async function activateRow(event, id, entryKey = null) {
@@ -244,7 +257,8 @@ export function planningView(ui) {
       }
     });
     async function choose(id, proposal, keepFocus = false, entryKey = null) {
-      if (editorDialogOpen()) return;
+      if (savedRefresh) await savedRefresh;
+      if (!view.isConnected || editorDialogOpen()) return;
       if (id === selected && entryKey === selectedEntryKey && (detail || closed) && !proposal) return;
       const previous = selected;
       const sequence = ++refreshVersion;
@@ -457,7 +471,7 @@ export function planningView(ui) {
         controls.append(filter);
       } else scope = "";
       const addWork = button(projectView ? "+ Работа" : "+ Веха", "gantt-tool", () => {
-        if (editorDialogOpen()) return;
+        if (savedRefresh || editorDialogOpen()) return;
         newWorkForm(ui, plan, addWork, item => {
           setSelected(item.id);
           return refreshAfterEdit(projectView ? "Работа добавлена в проект." : "Веха добавлена в план.");
@@ -513,6 +527,7 @@ export function planningView(ui) {
       head.append(th("Работа"), percentHead);
       fitTickLabels = () => {};
       const scaleTicks = ticks(period);
+      const statusDay = hasStatusDay ? today : null;
       const todayOnScale = statusDay === null ? -1 : (today - period.start + .5) / period.size;
       const cursorVisible = todayOnScale >= 0 && todayOnScale < 1;
       if (mode === "chart") {
@@ -847,7 +862,7 @@ export function planningView(ui) {
       function dragDate(event, grip, lane, row, field) {
         if (!event.isPrimary || event.button !== 0) return;
         const initialX = event.clientX, width = lane.getBoundingClientRect().width;
-        if (editorDialogOpen()) return;
+        if (savedRefresh || editorDialogOpen()) return;
         ++refreshVersion; dragging = true;
         grip.setPointerCapture(event.pointerId);
         const tip = node("span", "gantt-drag-tip");
@@ -867,6 +882,7 @@ export function planningView(ui) {
           grip.removeEventListener("pointerup", finish);
           grip.removeEventListener("pointercancel", finish);
           tip.remove();
+          updateCalendarDay();
           if (e.type === "pointerup") choose(row.id, moved && newDate ? {field, value: newDate} : undefined);
         }
         grip.addEventListener("pointermove", move); grip.addEventListener("pointerup", finish); grip.addEventListener("pointercancel", finish);
@@ -1036,6 +1052,30 @@ export function planningView(ui) {
       drawChart();
       drawInspector();
       if (selected) stage.querySelector(".is-selected")?.scrollIntoView({block:"center"});
+      if (!closed) {
+        let timer;
+        const scheduleMidnight = () => {
+          const now = new Date();
+          const midnight = new Date(now);
+          midnight.setHours(24, 0, 0, 0);
+          timer = setTimeout(() => {
+            if (!view.isConnected) return;
+            updateCalendarDay();
+            scheduleMidnight();
+          }, midnight - now);
+        };
+        scheduleMidnight();
+        life.signal.addEventListener("abort", () => clearTimeout(timer), {once:true});
+      }
+    }
+    function updateCalendarDay() {
+      if (closed || dragging) return;
+      const currentDay = todayDay();
+      if (currentDay === today) return;
+      today = currentDay;
+      if (!period.zoom) period = fit();
+      drawChart();
+      if (!selected) drawInspector();
     }
   };
 }

@@ -295,6 +295,7 @@ class Routing:
 
     def apply_project_locked(self, action, source, *, clarification=None):
         """Caller holds the vault write lock, including while checking the rule revision."""
+        from .project_updates import append_field_change
         field = action.get("field")
         if field not in storage.STATE_FIELDS or action.get("visibility", "shared") != "shared":
             raise ValueError("Укажите общедоступное поле проекта.")
@@ -342,15 +343,14 @@ class Routing:
         old = storage.editable_scalar(record, header, field)
         storage._validate_project_dates("project", record, {field: value})
         header = storage._patch_header(header, record, {} if old == value else {field: value})
-        newline = storage.header_newline(header).encode()
-        content = header + record["body"].encode()
-        if not content.endswith(newline):
-            content += newline
+        newline = storage.header_newline(header)
         original = self.root / evidence["path"]
         link = _link(f"Источник, строка {line}", original, path.parent)
         old_text = f" (прежде — {_label(old)})" if old and old != value else ""
         entry = f"- {_LABELS[field]} — {_label(value)}{old_text}. {link}"
         if needs_confirmation:
             entry += " · " + _link("Подтверждение владельца", Inbox(self.root)._receipt(source_id), path.parent)
-        content += newline + entry.encode() + newline
+        if not header.endswith((b"\r", b"\n")):
+            header += newline.encode()
+        content = header + append_field_change(record["body"], entry, newline).encode()
         return {**result, **_save_marked(path, before, content, header, prefix, signature)}

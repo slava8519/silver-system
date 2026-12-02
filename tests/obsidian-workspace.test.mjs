@@ -22,7 +22,7 @@ test("map and Gantt deep links travel intact and ordinary links keep their desti
   const focus = "#map?id=item&group=plans&filter=a%2Fb";
   assert.equal(workspaceLink(focus, origin + "/" + query), focus);
   assert.equal(browserRoute(origin + "/" + query + focus), "/" + focus);
-  for (const href of ["https://example.org/about.html", "//other.test/", "obsidian://open?path=a", "/api/workspace"]) {
+  for (const href of ["https://example.org/about.html", "https://", "http://localhost:PORT/", "//other.test/", "obsidian://open?path=a", "/api/workspace"]) {
     assert.equal(workspaceLink(href, origin + "/" + query), href);
   }
   for (const current of [origin + "/", origin + "/?embed=1&binding=" + binding]) {

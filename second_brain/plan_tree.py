@@ -4,6 +4,7 @@ import json
 import re
 
 from . import brief, storage
+from .markdown_sections import fenced_lines, has_marker, write_section_row
 
 
 _PARENT = " <!-- brain-plan-parent: "
@@ -11,8 +12,12 @@ _PARENT = " <!-- brain-plan-parent: "
 
 def parent_links(body):
     parents = {}
-    for line in body.splitlines():
-        if not line.startswith("- ") or _PARENT not in line:
+    if _PARENT not in body:
+        return parents
+    lines = body.splitlines()
+    fenced, _ = fenced_lines(lines, comments=True)
+    for i, line in enumerate(lines):
+        if i in fenced or not line.startswith("- ") or not has_marker(line, _PARENT):
             continue
         try:
             payload = line.rsplit(_PARENT, 1)[1]
@@ -70,10 +75,8 @@ def set_parent(planning, plan_id, task_id, parent_id, revision):
             target = storage.markdown_link(parent["title"], planning.root / parent["path"], path.parent) if parent else "верхний уровень"
             event = storage.comment_json({"child": task_id, "parent": parent_id})
             newline = storage.header_newline(header)
-            body = record["body"] + newline * 2
-            if _PARENT not in record["body"]:
-                body += "## Вложенность работ" + newline * 2
-            body += f"- {name} → {target}{_PARENT}{event} -->{newline}"
+            line = f"- {name} → {target}{_PARENT}{event} -->"
+            body = write_section_row(record["body"], "## Вложенность работ", _PARENT, line, newline)
             saved = header + body.encode()
             storage.replace_bytes(path, raw, saved)
             revision = storage._parse_record(path, saved, kinds=("plan",))[0]["revision"]

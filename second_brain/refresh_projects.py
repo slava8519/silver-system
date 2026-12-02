@@ -11,7 +11,7 @@ from urllib.parse import unquote, urlsplit
 from . import archive_reader, evidence, project_updates as updates, storage
 from .batch import Batch
 from .routing import Routing
-from .markdown_sections import prose_lines
+from .markdown_sections import fenced_lines, prose_lines, section_fingerprint, section_index
 
 
 _DECISION = re.compile(r"^(?:[-*] )?(?:(\d{4}-\d{2}-\d{2})[. ·:—-]+)?"
@@ -28,32 +28,50 @@ _WIKI = re.compile(r"(?<!!)\[\[([^|#\[\]\n]+)(?:\|([^\[\]\n]+))?\]\]")
 _TENTATIVE = re.compile(r"\b(?:предлож|пример|вариант|образец|образц|шаблон|гипотез|иде[яию]|вопрос|"
                         r"чернов|предполож|обсужд|возможн|кандидат|proposa|example|draft|template)", re.I)
 _LABELS = {"status": "Статус", "next_step": "Следующий шаг", "due": "Срок"}
-_MARK = b"# project-refresh-event "
-_SUMMARY = b"# project-refresh-brief "
-_INLINE_MARK = re.compile(rb"  (# project-refresh-(?:event|brief) [a-f0-9]{64})(?=\s|$)")
+_STATE = "<!-- brain-project-refresh: "
+_LEGACY_MARK = re.compile(rb"(?:^|  )# project-refresh-(event|brief) ([a-f0-9]{64})(?=\s|$)")
 
 
-def _header_marks(header, record):
-    lines = header.splitlines()
-    version = lines[record["field_lines"]["schema_version"] - 1]
-    return set(lines) | set(_INLINE_MARK.findall(version))
+def _state_line(body):
+    rows = [(i, s) for i, s in prose_lines(body.splitlines(), keep_markers=(_STATE,)) if s.startswith(_STATE)]
+    if len(rows) > 1:
+        raise ValueError("В проекте повторяется отметка обновления истории.")
+    return next(iter(rows), (None, None))
 
 
-def _marked_header(header, record, marker):
-    """Keep every line in place, including standalone markers in older cards."""
-    lines = header.splitlines(keepends=True)
-    if marker.startswith(_SUMMARY):
-        for i, row in enumerate(lines):
-            if row.startswith(_SUMMARY):
-                lines[i] = marker + row[len(row.rstrip(b"\r\n")):]
-                return b"".join(lines)
-    i = record["field_lines"]["schema_version"] - 1
-    row = lines[i].rstrip(b"\r\n")
-    newline = lines[i][len(row):]
-    if marker.startswith(_SUMMARY):
-        row = _INLINE_MARK.sub(lambda m: b"" if m[1].startswith(_SUMMARY) else m[0], row)
-    lines[i] = row + b"  " + marker + newline
-    return b"".join(lines)
+def _refresh_state(header, record):
+    _, line = _state_line(record["body"])
+    if line is not None:
+        state = json.loads(line[len(_STATE):-4])
+        if (not line.endswith(" -->") or not isinstance(state, dict) or not isinstance(state.get("events"), list)
+                or not all(isinstance(s, str) and re.fullmatch("[0-9a-f]{64}", s)
+                           for s in state["events"] + ([state["brief"]] if "brief" in state else []))):
+            raise ValueError("Проверьте отметку обновления истории проекта.")
+        return state, False
+    state = {"events": []}
+    for i, row in enumerate(header.splitlines(), 1):
+        if i != record["field_lines"]["schema_version"] and not row.startswith(b"# project-refresh-"):
+            continue
+        for kind, digest in _LEGACY_MARK.findall(row):
+            if kind == b"brief":
+                state["brief"] = digest.decode()
+            else:
+                state["events"].append(digest.decode())
+    return state, bool(state["events"] or "brief" in state)
+
+
+def _with_state(body, state, newline):
+    lines = body.splitlines(keepends=True)
+    index, _ = _state_line(body)
+    mark = _STATE + storage.comment_json(state) + " -->" + newline
+    if index is None:
+        _, index = fenced_lines(lines, comments=True)
+        if index and not lines[index-1].endswith(("\r", "\n")):
+            mark = newline + mark
+        lines.insert(index, mark)
+    else:
+        lines[index] = mark
+    return "".join(lines)
 
 
 def _hash(value):
@@ -112,6 +130,7 @@ def _decisions(record, path, root):
         for row, _, _ in rows:
             managed.update(range(row["line"], row["end"] + 1))
     lines = record["body"].splitlines()
+    sections = section_index(lines, start=0) if record["type"] == "project" else None
     tentative_level = None
     for i, text in prose_lines(lines):
         heading = _HEADING.match(text)
@@ -137,6 +156,9 @@ def _decisions(record, path, root):
             continue  # An event needs a contiguous quotation in the original Markdown.
         source = {"id": record["id"], "path": path.relative_to(root).as_posix(),
                   "line": line, "quote": quote, "ref": _hash(lines[i])}
+        if sections is not None:
+            # Earlier writes in this pass can move this line below a different heading.
+            source["section"] = section_fingerprint(sections, i + 1)
         if archive_plan:
             source["archivePlan"] = archive_plan
         # Keep an independent line in this same file uniquely attributable after a move.
@@ -239,13 +261,13 @@ def _apply_card(root, path, expected_revision, permissions, receipt_rows, notes,
     candidates.extend(_decisions(record, path, root))
     candidates.extend(notes)
 
-    def save(body, marker):
+    state, migrate_state = _refresh_state(header, record)
+
+    def save(body):
         nonlocal before, record, header
-        newline = storage.header_newline(header).encode()
-        updated = _marked_header(header, record, marker)
-        if not updated.endswith((b"\r", b"\n")):
-            updated += newline
-        after = updated + body.encode("utf-8")
+        newline = storage.header_newline(header)
+        updated = header if header.endswith((b"\r", b"\n")) else header + newline.encode()
+        after = updated + _with_state(body, state, newline).encode("utf-8")
         parsed, new_header = storage._parse_record(path, after)
         updates._layout(parsed, strict=True)
         storage.replace_bytes(path, before, after)
@@ -254,10 +276,15 @@ def _apply_card(root, path, expected_revision, permissions, receipt_rows, notes,
             counts.setdefault("example", {"id": record["id"], "path": path.relative_to(root).as_posix()})
         before, record, header = after, parsed, new_header
 
+    if migrate_state:
+        lines = record["body"].splitlines(keepends=True)
+        updates._update_source_labels(root, path, record, lines, {}, storage.header_newline(header))
+        save("".join(lines))
+
     for item in candidates:
         source = item["source"]
-        marker = _MARK + _hash(json.dumps(item.get("stableKey") or _key(source), ensure_ascii=False)).encode()
-        if marker in _header_marks(header, record) or (item.get("inboxMarker") and item["inboxMarker"].encode() in header):
+        marker = _hash(json.dumps(item.get("stableKey") or _key(source), ensure_ascii=False))
+        if marker in state["events"] or (item.get("inboxMarker") and item["inboxMarker"].encode() in header):
             continue
         if item.get("fieldMarker") and item["fieldMarker"].encode() not in header:
             continue
@@ -276,9 +303,14 @@ def _apply_card(root, path, expected_revision, permissions, receipt_rows, notes,
                or (e["manual"] and e["text"] == item["text"] and e["date"] == item["date"]))
                for e in event_rows):
             continue
-        body, _ = updates.inbox_update(root, path, record, source=verified, date=item["date"], text=item["text"])
+        try:
+            body, _ = updates.inbox_update(root, path, record, source=verified, date=item["date"], text=item["text"])
+        except ValueError as error:
+            counts["issues"].append({"path": source["path"], "reason": f"Строка {source['line']}: {error}"})
+            continue
         if body != record["body"]:
-            save(body, marker)
+            state["events"].append(marker)
+            save(body)
             counts["eventsAdded"] += 1
 
     if "summary" not in permissions:
@@ -293,7 +325,7 @@ def _apply_card(root, path, expected_revision, permissions, receipt_rows, notes,
     events = [e for e, _, _ in entries if e["field"] == "event" and e["sources"]]
     newest = max((e["date"] for e in events if e["date"]), default=None)
     latest = [e for e in events if e["date"] == newest] if newest else events
-    curated = current and _SUMMARY + _hash(current["text"]).encode() not in _header_marks(header, record)
+    curated = current and _hash(current["text"]) != state.get("brief")
     if curated and not (current["date"] and newest and newest > current["date"] and len(latest) == 1):
         return
     # A dated new event takes priority over a previously dated brief. Other
@@ -311,7 +343,8 @@ def _apply_card(root, path, expected_revision, permissions, receipt_rows, notes,
             all(r["source"][k] == s[k] for k in ("id", "line", "quote")) for s in sources)), event["text"])
     body, status = updates._apply(root, path, record, actor="ai", sources=sources, date=summary_date, summary=text)
     if status == "updated":
-        save(body, _SUMMARY + _hash(text).encode())
+        state["brief"] = _hash(text)
+        save(body)
         counts["summariesUpdated"] += 1
 
 

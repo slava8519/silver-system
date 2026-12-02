@@ -1,10 +1,15 @@
 import json
+from contextlib import nullcontext, redirect_stderr
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from second_brain import storage
+from second_brain.__main__ import command_line, run
 from second_brain.people import People
+from second_brain.query import WorkspaceQuery
 
 
 class PeopleTests(unittest.TestCase):
@@ -30,6 +35,45 @@ class PeopleTests(unittest.TestCase):
     def apply(self, facts=None):
         with storage._write_lock(self.root):
             return self.people.apply(self.person, self.source, self.facts if facts is None else facts)
+
+    def test_search_keeps_other_cards_and_recovers_person_after_markdown_repair(self):
+        self.apply()
+        line = "Запасной термометр лежит в зелёном ящике."
+        storage.create(self.root, "note", "Мастерская зимой", body=line, direction=self.studio)
+        path = self.root / self.person["path"]
+        original = path.read_text()
+        parser = command_line()
+
+        def find(term):
+            errors = StringIO()
+            with redirect_stderr(errors):
+                hits = run(parser.parse_args(["--vault", str(self.root), "search", term]))
+            return hits, errors.getvalue()
+
+        self.assertEqual(find("куратор")[0][0]["path"], self.person["path"])
+        path.write_text(original.replace("> Куратор витрин", "", 1))
+        for attempt in range(2):  # First sync drops old postings, second reads the warm index.
+            with self.subTest(attempt=attempt):
+                hits, warning = find("термометр")
+                self.assertEqual(hits[0]["text"], line)
+                self.assertIn(self.person["path"], warning)
+                self.assertEqual(find("куратор")[0], [])
+        reader = WorkspaceQuery(self.root)
+        question = {"query": "Где лежит запасной термометр?"}
+        indexed = reader.ask(question)
+        with patch("second_brain.query.search_index.optional", return_value=nullcontext(None)):
+            self.assertEqual(reader.ask(question), indexed)
+            limited = reader.ask({**question, "directionIds": [self.studio]})
+            self.assertNotIn(self.person["path"], str(limited))
+        self.assertEqual(indexed["items"][0]["answer"], line)
+        self.assertIn(self.person["path"], indexed["message"])
+        cli = run(parser.parse_args(["--vault", str(self.root), "ask", question["query"], "--brief"]))
+        self.assertIn(self.person["path"], cli["message"])
+        self.assertEqual(cli["items"][0]["answer"], line)
+        path.write_text(original)
+        hits, warning = find("куратор")
+        self.assertEqual((hits[0]["path"], warning), (self.person["path"], ""))
+        self.assertEqual(find("тихая комната")[0], [])
 
     def test_shared_fields_and_candidates_never_project_a_personal_observation(self):
         self.apply()

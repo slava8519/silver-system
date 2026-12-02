@@ -99,6 +99,25 @@ try {
     results.push({width, inboxDraftRestored:["rules","triage"], savedDraftCleared:true,
       peopleSingleResult:true, peopleSecondPage:5, directParents:["#inbox","#people"]});
   }
+  await page("#inbox");
+  await until('document.querySelector(".capture-form textarea")');
+  const mixedPaste = await evaluate(`(() => {
+    const textarea = document.querySelector(".capture-form textarea");
+    const data = new DataTransfer();
+    data.setData("text/plain", "Ячейка");
+    data.items.add(new File(["image"], "image.png", {type:"image/png"}));
+    const mixed = new ClipboardEvent("paste", {clipboardData:data, bubbles:true, cancelable:true});
+    textarea.dispatchEvent(mixed);
+    return [mixed.defaultPrevented, document.querySelector(".capture-uploads").childElementCount];
+  })()`);
+  assert.deepEqual(mixedPaste, [false, 0]);
+  await evaluate(`(() => {
+    const data = new DataTransfer();
+    data.items.add(new File(["image"], "screenshot.png", {type:"image/png"}));
+    document.querySelector(".capture-form textarea").dispatchEvent(
+      new ClipboardEvent("paste", {clipboardData:data, bubbles:true, cancelable:true}));
+  })()`);
+  await until('document.querySelector(".capture-uploads .capture-receipt")?.textContent.includes("screenshot.png")');
   assert.deepEqual(diagnostics, []);
   process.stdout.write(JSON.stringify(results));
 } finally {

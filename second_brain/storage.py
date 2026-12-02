@@ -20,6 +20,7 @@ from urllib.parse import quote
 
 KINDS = {"direction": "Directions", "note": "Notes", "project": "Projects"}
 STATE_FIELDS = ("status", "due", "next_step")
+_COMMENT_ESCAPES = {ord(c): f"\\u{ord(c):04x}" for c in "<>\u0085\u2028\u2029"}
 PROJECT_EVIDENCE_FIELDS = (*STATE_FIELDS, "owner")
 EDITABLE = {"title", "aliases", "direction", "project_start", *STATE_FIELDS}
 FOLDERS = (
@@ -95,8 +96,8 @@ def replace_bytes(path, before, after):
 
 
 def comment_json(obj):
-    # Source quotes and owner text can themselves contain an HTML comment terminator.
-    return json.dumps(obj, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c").replace(">", "\\u003e")
+    # Keep one Markdown comment line even when a quote contains Unicode breaks or HTML.
+    return json.dumps(obj, ensure_ascii=False, separators=(",", ":")).translate(_COMMENT_ESCAPES)
 
 
 def markdown_label(text):

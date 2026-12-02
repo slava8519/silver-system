@@ -276,7 +276,11 @@ def run(args):
             record["projectStart"] = record.get("project_start")
         return {**record, "path": path.relative_to(root).as_posix()}
     if args.command == "search":
-        return search.search(root, args.query, args.limit, history=args.history)
+        warnings = []
+        hits = search.search(root, args.query, args.limit, history=args.history, warnings=warnings)
+        for warning in warnings:
+            print(warning, file=sys.stderr)
+        return hits
     if args.command == "read":
         return search.fragment(root, args.path, args.start, args.end)
     if args.command == "rebuild":

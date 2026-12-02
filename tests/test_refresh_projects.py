@@ -1,3 +1,5 @@
+import json
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -254,12 +256,148 @@ class RefreshProjectsTests(unittest.TestCase):
         self.assertEqual(self.run_refresh()["changed"], 0)
         self.assertEqual(path.read_bytes(), current)
 
-        # An existing vault can still have the first version's individual YAML comment lines.
-        row = next(line for line in lines if line.startswith("schema_version:"))
-        original_field, *marks = row.split("  # project-refresh-")
-        legacy = current.replace(row.encode(), original_field.encode()).replace(
-            b"\r\n---\r\n", b"\r\n" + b"".join(b"# project-refresh-" + mark.encode() + b"\r\n" for mark in marks)
-            + b"---\r\n", 1)
-        path.write_bytes(legacy)
+    def test_processed_sources_and_summary_survive_properties_rewrites_and_event_edits(self):
+        edited = "Решили сохранить макет."
+        removed = "Решили заказать тираж."
+        for legacy in ("", "standalone", "inline"):
+            with self.subTest(legacy=legacy):
+                key, path = self.card("Макет " + (legacy or "новый"), edited + "\n" + removed, status="Готов")
+                self.assertEqual(self.run_refresh()["eventsAdded"], 2)
+                raw = path.read_text()
+                if legacy:
+                    state_line = next(s for s in raw.splitlines() if s.startswith("<!-- brain-project-refresh: "))
+                    state = json.loads(state_line.partition(": ")[2][:-4])
+                    marks = ["# project-refresh-event " + k for k in state["events"]]
+                    marks.append("# project-refresh-brief " + state["brief"])
+                    raw = raw.replace(state_line + "\n", "").replace("schema_version: 1", "schema_version: 1"
+                        + (("\n" + "\n".join(marks)) if legacy == "standalone" else ("  " + "  ".join(marks))))
+                    path.write_text(raw)
+                    result = self.run_refresh()
+                    self.assertEqual((result["changed"], result["eventsAdded"], result["summariesUpdated"]), (1, 0, 0))
+                rows = path.read_text().splitlines(keepends=True)
+                index = next(i for i, line in enumerate(rows) if line.strip() == "«" + removed + "»")
+                del rows[index - 1:rows.index("<!-- /brain-project-entry -->\n", index) + 1]
+                raw = "".join(rows).replace("«" + edited + "»\n", "Владелец уточнил решение.\n")
+                raw = re.sub(r"^# project-refresh-.*\n|  # project-refresh-(?:event|brief) [a-f0-9]{64}", "", raw, flags=re.M)
+                path.write_text(raw)
+                current = storage.read_record(path)
+                storage.edit(self.root, key, current["revision"], {"status": "Отправлен"})
+                result = self.run_refresh()
+                self.assertEqual((result["eventsAdded"], result["summariesUpdated"], result["issues"]), (0, 1, []))
+                page = project_updates.read_updates(self.root, key)
+                self.assertEqual(page["brief"]["text"], "Статус — Отправлен")
+                self.assertEqual([(e["text"], e["manual"]) for e in page["events"]], [("Владелец уточнил решение.", True)])
+                before = path.read_bytes()
+                self.assertEqual(self.run_refresh()["changed"], 0)
+                self.assertEqual(path.read_bytes(), before)
+
+    def test_later_local_decisions_keep_source_labels_and_refresh_in_one_pass(self):
+        key, path = self.card("Палитра", "Решили заказать обложку.", status="Готов")
+        self.run_refresh()
+        decisions = ["2026-11-19. Решили заказать оттиск.", "2026-11-20. Решили заказать переплёт."]
+        path.write_text(path.read_text() + "\n## Заметки\n" + "\n".join(decisions) + "\n")
+        report = self.run_refresh()
+        self.assertEqual((report["eventsAdded"], report["issues"]), (2, []))
+        lines = path.read_text().splitlines()
+        page = project_updates.read_updates(self.root, key)
+        for event in page["events"]:
+            source, = event["sources"]
+            original = lines.index(source["quote"]) + 1
+            meta = json.loads(lines[event["line"] - 2].partition(": ")[2][:-4])
+            self.assertTrue(source["available"])
+            self.assertEqual((source["line"], meta["sources"][0]["line"]), (original, original))
+            self.assertIn(f"[Источник, строка {original}]", lines[event["line"] + 1])
+        before = path.read_bytes()
         self.assertEqual(self.run_refresh()["changed"], 0)
-        self.assertEqual(path.read_bytes(), legacy)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_migration_corrects_old_source_labels_when_no_new_decision_is_needed(self):
+        key, path = self.card("Переплёт", "## Журнал\nРешили утвердить макет.", status="Готов")
+        self.run_refresh()
+        raw = path.read_text()
+        state_line = next(s for s in raw.splitlines() if s.startswith("<!-- brain-project-refresh: "))
+        state = json.loads(state_line.partition(": ")[2][:-4])
+        marks = ["# project-refresh-event " + k for k in state["events"]] + ["# project-refresh-brief " + state["brief"]]
+        # A previous release wrote its marker in YAML and an edit moved the cited passage.
+        path.write_text(raw.replace(state_line + "\n", "").replace("schema_version: 1", "schema_version: 1  " + "  ".join(marks))
+                        .replace("## Журнал\n", "## Журнал\nПояснение владельца.\n"))
+        result = self.run_refresh()
+        self.assertEqual((result["changed"], result["eventsAdded"], result["summariesUpdated"]), (1, 0, 0))
+        lines = path.read_text().splitlines()
+        row, = project_updates.read_updates(self.root, key)["events"]
+        number = lines.index("Решили утвердить макет.") + 1
+        meta = json.loads(lines[row["line"] - 2].partition(": ")[2][:-4])
+        self.assertEqual(meta["sources"][0]["line"], number)
+        self.assertIn(f"[Источник, строка {number}]", lines[row["line"] + 1])
+
+    def test_self_citation_after_rotation_and_rename_uses_the_retained_line_and_current_archive_plan(self):
+        quote = "Согласование получено."
+        key, path = self.card("Обложка", "## Журнал\n- 2024-01-10 — обсудили макет\n  Подробности встречи.\n"
+            "  Решение зафиксировано.\n\n## Последнее\n<!-- /brain-project-section -->\n\n## Решения\n" + quote)
+        source = {"path": path.relative_to(self.root).as_posix(), "line": path.read_text().splitlines().index(quote) + 1,
+                  "quote": quote}
+        project_updates.write_update(self.root, key, field="event", text="Подготовка завершена.", sources=[source],
+                                     revision=storage.read_record(path)["revision"])
+        options = dict(as_of="2026-11-28", min_kept=0)
+        plan = history_archive.rotate(self.root, key, **options)
+        self.assertEqual(plan["moved"], 1)
+        history_archive.rotate(self.root, key, apply=plan["revision"], **options)
+        path = path.rename(path.with_name("Готовая обложка.md"))
+        page = project_updates.write_update(self.root, key, field="event", text="Проверено владельцем.", actor="manual",
+                                            revision=storage.read_record(path)["revision"])
+        event = next(e for e in page["events"] if e["text"] == "Подготовка завершена.")
+        lines = path.read_text().splitlines()
+        stored, = json.loads(lines[event["line"] - 2].partition(": ")[2][:-4])["sources"]
+        number = lines.index(quote) + 1
+        self.assertEqual((stored["archivePlan"], stored["path"], stored["line"]),
+                         (plan["revision"], path.relative_to(self.root).as_posix(), number))
+        self.assertIn(storage.markdown_link(f"Источник, строка {number}", path, path.parent), lines[event["line"] + 1])
+        current, = event["sources"]
+        self.assertEqual((current["available"], current["line"], current["quote"]), (True, number, quote))
+
+    def test_edit_does_not_relabel_a_revoked_source_with_the_same_words_in_another_section(self):
+        quote = "Согласование получено."
+        key, path = self.card("Обложка", "## Последнее\n<!-- /brain-project-section -->\n\n"
+                              "## Первый этап\n" + quote + "\n## Другой этап\n" + quote)
+        source = {"path": path.relative_to(self.root).as_posix(), "line": path.read_text().splitlines().index(quote) + 1,
+                  "quote": quote}
+        page = project_updates.write_update(self.root, key, field="event", text="Первый этап завершён.", sources=[source],
+                                            revision=storage.read_record(path)["revision"])
+        original, = page["events"]
+        saved = path.read_text().splitlines()[original["line"] - 2]
+        path.write_text(path.read_text().replace("## Первый этап", "## Третий этап"))
+        page = project_updates.write_update(self.root, key, field="event", text="Новая запись.", actor="manual",
+                                            revision=storage.read_record(path)["revision"])
+        updated = next(e for e in page["events"] if e["text"] == original["text"])
+        self.assertFalse(updated["sources"][0]["available"])
+        self.assertEqual(path.read_text().splitlines()[updated["line"] - 2], saved)
+
+    def test_bad_date_in_linked_note_leaves_other_decisions_and_summary_available(self):
+        key, path = self.card("Поставка", status="Готов")
+        note = storage.create(self.root, "note", "Протокол",
+            "2026-02-30. Решили заказать [[Поставка]].\n2026-11-20. Решили согласовать [[Поставка]].")
+        result = self.run_refresh()
+        self.assertEqual((result["eventsAdded"], result["summariesUpdated"]), (1, 1))
+        issue, = result["issues"]
+        self.assertEqual(issue["path"], note.relative_to(self.root).as_posix())
+        self.assertIn(f"Строка {storage.read_record(note)['body_start']}", issue["reason"])
+        self.assertEqual(project_updates.read_updates(self.root, key)["events"][0]["date"], "2026-11-20")
+        self.assertEqual(self.run_refresh()["changed"], 0)
+
+    def test_inbox_field_changes_stay_outside_handwritten_project_sections(self):
+        rule = self.batch.routing.set_rule(self.area, "Веди статус и срок.", ["status", "due"], [])
+        for section in ("Коротко", "Последнее"):
+            with self.subTest(section=section):
+                key, path = self.card(section, "## " + section + "\n\nГотовим зал.")
+                quote = f"{section}. Статус — готов. Срок — 2026-12-11."
+                (self.root / "Inbox" / "Встреча.md").write_text(quote)
+                item, = self.batch.pending()
+                common = dict(kind="project", project=key, direction=self.area, rule_revision=rule["revision"],
+                              expected_revision=storage.read_record(path)["revision"], line=1, quote=quote)
+                result = self.batch.apply({"path": item["path"], "revision": item["revision"],
+                    "actions": [dict(common, field="status", value="готов"), dict(common, field="due", value="2026-12-11")]})
+                self.assertEqual(len(result["applied"]), 2)
+                page = project_updates.read_updates(self.root, key)
+                entries = [page["brief"]] if section == "Коротко" else page["events"]
+                self.assertEqual([(e["text"], e["manual"]) for e in entries], [("Готовим зал.", True)])
+                self.assertIn("Срок — 2026-12-11.", path.read_text())

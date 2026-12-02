@@ -13,17 +13,17 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from . import storage
-from .people import People, _parse_facts
+from .people import People
 
 
-_VERSION = 11  # Rebuild older postings that indexed Obsidian comments as visible prose.
+_VERSION = 12  # Remember unreadable person cards until their Markdown changes.
 _NON_ASCII_BREAK = re.compile(r"[^\w\s\x00-\x7f](?=[^\W_])")
 _SCHEMA = """
 CREATE TABLE metadata(signature TEXT NOT NULL);
 CREATE TABLE documents(
     key INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, stamp TEXT NOT NULL,
     id TEXT, type TEXT, title TEXT, aliases TEXT, alias_terms TEXT, direction TEXT,
-    revision TEXT, brief_names TEXT, project_id TEXT, archive_signature TEXT);
+    revision TEXT, brief_names TEXT, project_id TEXT, archive_signature TEXT, person_warning INTEGER NOT NULL);
 CREATE INDEX documents_id ON documents(id);
 CREATE TABLE lines(
     key INTEGER PRIMARY KEY, document INTEGER NOT NULL, line INTEGER NOT NULL, text TEXT NOT NULL,
@@ -91,11 +91,11 @@ def _signature(db):
     return row[0] if row else None
 
 
-def _lines(path, record):
+def _lines(path, record, facts=()):
     from .search import _normalize, _source_lines
     from .project_updates import projection
     if record["type"] == "person":
-        for fact in _parse_facts(record).values():
+        for fact in facts:
             if fact["visibility"] == "shared":
                 yield (fact["cardLine"], fact["text"], "", False, fact["id"], fact["kind"], fact["direction"], False)
         return
@@ -130,6 +130,8 @@ def _lines(path, record):
 def _index_file(db, root, relative, stamp, archive_owners):
     from .search import _normalize, word_stems
     path = storage._inside(root, relative)
+    skipped = []
+    facts = ()
     if Path(relative).parts[:2] == ("Archive", "ProjectHistory"):
         from .archive_reader import read_path
         project_id = unquote(path.parent.name)
@@ -148,13 +150,13 @@ def _index_file(db, root, relative, stamp, archive_owners):
         except FileNotFoundError:
             record = None  # A staged or unreferenced part is outside search.
     elif Path(relative).parts[0] == "People":
-        record = next((r for _, _, r in People(root)._cards((path,))), None)
+        _, record, facts = next(People(root).fact_cards((path,), skipped=skipped.append), (path, None, ()))
     else:
         try:
             record = storage.read_record(path, include_raw=True)
         except storage.UnmanagedMarkdown:
             record = None
-    row = db.execute("INSERT INTO documents(path,stamp) VALUES (?,?)", (relative, stamp))
+    row = db.execute("INSERT INTO documents(path,stamp,person_warning) VALUES (?,?,?)", (relative, stamp, bool(skipped)))
     if record is not None:
         key = row.lastrowid
         aliases = record["aliases"]
@@ -170,7 +172,7 @@ def _index_file(db, root, relative, stamp, archive_owners):
                     _normalize(" ".join(aliases)), record.get("direction"), record["revision"], names,
                     record.get("project_id"), archive_signature, key))
         db.executemany("""INSERT INTO lines(document,line,text,terms_suffix,brief,fact_id,kind,direction,history)
-                          VALUES (?,?,?,?,?,?,?,?,?)""", ((key, *line) for line in _lines(path, record)))
+                          VALUES (?,?,?,?,?,?,?,?,?)""", ((key, *line) for line in _lines(path, record, facts)))
         db.execute("""INSERT INTO fragments(rowid,title_terms,alias_terms,body_terms)
                       SELECT rowid,title_terms,alias_terms,body_terms FROM fragment_terms
                       WHERE rowid IN (SELECT key FROM lines WHERE document=?)""", (key,))
@@ -338,6 +340,10 @@ def records(root, db, *, kind=None, direction=None, scope=None):
         path = record_path(root, record.pop("path"))
         record["aliases"] = json.loads(record["aliases"])
         yield path, record
+
+
+def skipped_people(db):
+    return [row[0] for row in db.execute("SELECT path FROM documents WHERE person_warning=1 ORDER BY path LIMIT 3")]
 
 
 def shared_facts(db, scope):

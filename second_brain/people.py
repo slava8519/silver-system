@@ -129,22 +129,25 @@ class People:
                     continue
                 yield path
 
-    def _cards(self, paths=None, *, warnings=None):
+    def _cards(self, paths=None, *, warnings=None, skipped=None):
         seen = set()
         for path in self.paths() if paths is None else paths:
             data = path.read_bytes()
             try:
                 record, _ = storage._parse_record(path, data, kinds={"person"})
+                if not all(_single_line(value) for value in [record["id"], record["title"], *record["aliases"]]):
+                    raise ValueError("Проверьте ID, название и имена карточки человека.")
             except storage.UnmanagedMarkdown:
                 continue
-            except storage.UnsupportedSchema as error:
-                if warnings is None:
+            except ValueError as error:
+                if skipped is not None:
+                    skipped(path)
+                    continue
+                if warnings is None or not isinstance(error, storage.UnsupportedSchema):
                     raise
                 if not warnings:
                     warnings.append(str(error))
                 continue
-            if not all(_single_line(value) for value in [record["id"], record["title"], *record["aliases"]]):
-                raise ValueError("Проверьте ID, название и имена карточки человека.")
             if record["id"] in seen:
                 raise ValueError("Один ID человека найден в нескольких карточках.")
             seen.add(record["id"])
@@ -198,10 +201,22 @@ class People:
         path, _, record = self._locate(person_id)
         return self._detail(path, record, personal)
 
-    def shared_facts(self, direction_ids=None):
+    def fact_cards(self, paths=None, *, skipped=None):
+        """Validate all facts before exposing any of a card's shared text."""
+        for path, _, record in self._cards(paths, skipped=skipped):
+            try:
+                facts = _parse_facts(record)
+            except ValueError:
+                if skipped is None:
+                    raise
+                skipped(path)
+                facts = {}
+            yield path, record, facts.values()
+
+    def shared_facts(self, direction_ids=None, *, skipped=None):
         allowed = None if direction_ids is None else set(direction_ids)
-        for path, _, record in self._cards():
-            for fact in _parse_facts(record).values():
+        for path, record, facts in self.fact_cards(skipped=skipped):
+            for fact in facts:
                 if fact["visibility"] == "shared" and (allowed is None or fact["direction"] in allowed):
                     yield {**fact, "personId": record["id"], "personName": record["title"],
                            "aliases": record["aliases"], "path": path.relative_to(self.root).as_posix()}

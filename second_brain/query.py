@@ -9,7 +9,7 @@ from urllib.parse import quote
 
 from . import archive_reader, questions, search_index, storage
 from .markdown_sections import quote_is_visible, same_section, section_fingerprint, section_index
-from .search import visible_body_lines
+from .search import people_warning, visible_body_lines
 
 
 def _line_ref(text):
@@ -368,11 +368,24 @@ class WorkspaceQuery:
                                          allow_state=not questions.asks_for_brief(query), origins=origins)
         if self.include_people and not history:
             from .people import People
-            facts = search_index.shared_facts(db, scope) if db is not None else People(self.root).shared_facts(direction_ids=scope)
+            skipped = []
+
+            def skip_card(path):
+                if scope is None and len(skipped) < 3:
+                    skipped.append(path.relative_to(self.root).as_posix())
+
+            if db is None:
+                facts = People(self.root).shared_facts(direction_ids=scope, skipped=skip_card)
+            else:
+                facts = search_index.shared_facts(db, scope)
+                if scope is None:
+                    skipped = search_index.skipped_people(db)
             for fact in facts:
                 if scope is None or fact["direction"] in scope:
                     record = self._fact_record(fact)
                     scoped[record["id"]] = self.root / fact["path"], record
+            if skipped:
+                origins.warnings.add(people_warning(skipped))
 
         def candidates(mentions, details, decisions):
             lines = None
@@ -438,7 +451,7 @@ class WorkspaceQuery:
             raise ValueError("Ссылка на строку источника неполна.")
         if self.include_people and record_id.startswith("person:"):
             from .people import People
-            for fact in People(self.root).shared_facts(direction_ids=self.direction_ids):
+            for fact in People(self.root).shared_facts(direction_ids=self.direction_ids, skipped=lambda path: None):
                 record = self._fact_record(fact)
                 if record["id"] == record_id:
                     if _line_ref(fact["text"]) != ref:

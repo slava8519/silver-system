@@ -1,5 +1,5 @@
 import {openEditorDialog} from "./editor-dialog.js";
-import {dateLabels, dateText, dayOf} from "./gantt-axis.js";
+import {dateLabels, dateText, dayOf, isoDay} from "./gantt-axis.js";
 import {cardLinks} from "./gantt-detail.js";
 import {planSourceLink} from "./obsidian-workspace.js";
 import {readinessText} from "./gantt-detail-text.js";
@@ -16,6 +16,11 @@ export function closedDay(value) {
   const at = new Date(value);
   return dayOf([String(at.getFullYear()).padStart(4, "0"), String(at.getMonth() + 1).padStart(2, "0"),
     String(at.getDate()).padStart(2, "0")].join("-"));
+}
+
+export function timestampDateText(value) {
+  const day = value ? closedDay(value) : null;
+  return dateText(day === null ? value : isoDay(day));
 }
 
 // A historical import can have a known export day and no recorded day of actual closure.

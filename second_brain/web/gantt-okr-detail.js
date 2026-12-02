@@ -1,5 +1,5 @@
 import {planScopeButton, planScopeLabel} from "./gantt-scope.js";
-import {archiveStamp} from "./gantt-cycle.js";
+import {archiveStamp, timestampDateText} from "./gantt-cycle.js";
 import {dateText} from "./gantt-axis.js";
 import {cardLinks} from "./gantt-detail.js";
 import {assignmentEditor, initiativeButton, linkEditor, rowActions, taskScope, wordingButton} from "./gantt-okr-forms.js";
@@ -84,7 +84,7 @@ function criteriaPanel(ui, card, historical, done) {
     for (const c of criteria) {
       past(c.title,c.history,c,"проверка"); past(c.title,c.baselineHistory,c,"исходная точка");
       for (const change of (c.targetHistory || []).slice().reverse()) {
-        records.push(node("li","", c.title + " · " + dateText(change.changedAt.slice(0,10)) + " · " +
+        records.push(node("li","", c.title + " · " + timestampDateText(change.changedAt) + " · " +
           (symbols[change.fromOperator] ? symbols[change.fromOperator] + " " : "") + (change.fromTarget == null ? "—" : quantity(change.fromTarget,c.unit)) + " → " + symbols[change.operator] + " " + quantity(change.target,c.unit)));
       }
     }
@@ -249,7 +249,7 @@ export async function cardPage(ui, view, id, planId, planURL) {
       header.classList.add("okr-excluded-head");
       view.append(node("p","okr-scope-note",planScopeLabel(card.exclusion)));
     }
-    if (historical) view.append(node("p","cycle-stamp",archiveStamp(plan)?.text || "Снимок на момент закрытия · " + dateText(plan.closedAt.slice(0,10))));
+    if (historical) view.append(node("p","cycle-stamp",archiveStamp(plan)?.text || "Снимок на момент закрытия · " + timestampDateText(plan.closedAt)));
     if (overview.children.length) view.append(overview);
     view.append(criteria,initiatives);
     if (card.contextProjects?.length) {

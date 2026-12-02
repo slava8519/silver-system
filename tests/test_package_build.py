@@ -19,6 +19,29 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class PackageBuildTests(unittest.TestCase):
+    def test_fresh_package_matches_its_source_snapshot_with_and_without_base(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source"
+            for name in [*build_package.inventory(), "tools/install.py"]:
+                path = source / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / name, path)
+            shutil.copytree(ROOT / "plugins/second-brain", source / "plugins/second-brain")
+            output = root / "package.zip"
+            build_package.build_package(source, output)
+            extracted = root / "package"
+            with ZipFile(output) as package:
+                package.extractall(extracted)
+            vault = root / "Vault"
+            subprocess.run([sys.executable, str(extracted / "install.py"), str(vault)], capture_output=True, check=True)
+            compare = vault / ".agents/skills/brain-update/scripts/compare.py"
+            for options in ([], ["--base", str(source)]):
+                result = subprocess.run([sys.executable, str(compare), "--vault", str(vault), "--target", str(source),
+                                         *options], capture_output=True, text=True, check=True)
+                report = json.loads(result.stdout)
+                self.assertEqual((report["installation"], report["differenceCount"], report["items"]), ("recognized", 0, []))
+
     def test_build_from_unversioned_sources_is_reproducible_and_excludes_local_files(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "source"

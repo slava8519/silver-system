@@ -10,7 +10,7 @@ import stat
 import sys
 
 
-RUNTIME_PARTS = ("second_brain", "examples", "docs", "plugins", "README.md", "ROADMAP.md")
+RUNTIME_PARTS = ("second_brain", "examples", "docs", "plugins/obsidian-gantt", "README.md", "ROADMAP.md")
 SKILLS = Path(".agents/skills")
 PLUGIN_DIR = ".obsidian/plugins/obsidian-gantt"
 PLUGIN_FILES = ("main.js", "manifest.json", "server.js", "styles.css")

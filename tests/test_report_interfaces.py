@@ -42,6 +42,30 @@ class ReportInterfaceTests(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_catalogs_keep_good_rows_when_an_owner_clears_a_required_property(self):
+        for kind, args, fields in [
+                ("issue", ["report-save", "--template", "free-report", "--template-version", "1",
+                           "--body", "Наблюдения за неделю.", "--draft"], ("template_version", "template_id")),
+                ("series", ["report-series-create", "--template", "meeting-agenda", "--cadence", "weekly",
+                            "--start", "2026-11-23"], ("cadence", "period_start", "template_id"))]:
+            good = self.cli(args[0], "Мастерская", *args[1:])
+            missing = self.cli(args[0], "Дом", *args[1:])
+            path = self.root / missing["path"]
+            original = path.read_text()
+            command, endpoint = ("report-list", "issues") if kind == "issue" else ("report-series-list", "series")
+            for field in fields:
+                with self.subTest(kind=kind, field=field):
+                    lines = [field + ":" if line.startswith(field + ":") else line for line in original.splitlines()]
+                    path.write_text("\n".join(lines) + "\n")
+                    for page in [self.cli(command), self.request("/api/reports/" + endpoint)]:
+                        self.assertEqual([row["id"] for row in page["items"]], [good["id"]])
+                        self.assertEqual(page["warningCount"], 1)
+                        self.assertEqual(page["warnings"][0]["path"], missing["path"])
+                        self.assertIn(field, page["warnings"][0]["reason"])
+            path.write_text(original)
+            self.assertEqual(self.cli(command)["total"], 2)
+            self.assertNotIn("warnings", self.request("/api/reports/" + endpoint))
+
     def test_reapproving_edited_unsigned_issue_preserves_only_known_previous_approval(self):
         created = self.cli("report-save", "Проверка редакций", "--template", "free-report", "--template-version", "1",
                            "--body", "Выполнено две проверки.", "--draft")

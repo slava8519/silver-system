@@ -1,7 +1,7 @@
 ---
 type: doc
 schema_version: 1
-updated: 2026-11-23
+updated: 2026-12-02
 ---
 
 # Instructions for the Second Brain project
@@ -31,12 +31,12 @@ For product development, read `README.md`, `ROADMAP.md`, and the relevant docume
 
 ## Scope and safety of changes
 
-Work within this project. Do not migrate, rename, edit, or clean up the neighbouring PerfQA vault as a side effect. A future migration needs a separate plan preserving fields, sources, links, and history.
+Work within this project. Do not migrate, rename, edit, or clean up the owner's neighbouring working vault as a side effect. A future migration needs a separate plan preserving fields, sources, links, and history.
 
 This project contains design documents and a local Python command-line prototype. Run its own checks with `python3 -m unittest discover -s tests -v` and record observed results. Do not run parent-vault maintenance commands against this project. Public distribution and a Git repository are separate decisions.
 
 For document edits, verify internal links and consistent terminology. When adding code, introduce relevant tests and document actual checks in the handoff.
 
-The `private/` directory contains internal PerfQA mappings and must not enter a public distribution. Use synthetic examples for a future public starter. Publication, a licence choice, and copying working code are separate decisions; do not publish automatically.
+The `private/` directory contains internal mappings for the owner's working system and must not enter a public distribution. Use synthetic examples for a future public starter. Publication, a licence choice, and copying working code are separate decisions; do not publish automatically.
 
 In the owner's workspace, keep `NEXT-SESSION.md` current when a decision changes. Distinguish agreed requirements, design proposals, implemented features, and verified outcomes.

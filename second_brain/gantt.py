@@ -9,7 +9,7 @@ import uuid
 
 from . import storage
 from .evidence import linked_source, require_event_date, verify_sources
-from .markdown_sections import fenced_lines
+from .markdown_sections import fenced_lines, has_marker
 from .planning import Planning, TASK_SCALARS, validate_due
 from .schedule import _current_field, resolved_history, schedule_history
 
@@ -19,6 +19,7 @@ _OPEN, _END = "<!-- brain-gantt: ", "<!-- /brain-gantt -->"
 _REFS = "<!-- brain-gantt-references -->"
 _CHANGE = "<!-- brain-gantt-change: "
 _MAX_LATEST, _MAX_HISTORY = 12, 5
+_STRUCTURAL_ROW = re.compile(r"( <!-- (?:brain-plan-parent|okr-edge-weight|task-readiness): )\{.*\} -->\s*$")
 
 
 def _payload(line, prefix, number):
@@ -38,7 +39,9 @@ def _digest(text):
 
 
 def _text(lines):
-    return "\n".join(line.rstrip("\r\n") for line in lines).strip()
+    # Older cards can contain a pasted vertical tab. splitlines(keepends=True)
+    # preserves it; only physical Markdown newlines were used for the digest.
+    return "".join(lines).replace("\r\n", "\n").replace("\r", "\n").strip()
 
 
 def _source_keys(sources):
@@ -62,17 +65,39 @@ def _empty():
     return {"text": "", "author": None, "manual": False, "updated": None, "sources": []}
 
 
+def _initial_empty_brief(entry, lines, code):
+    """Recognize only the exact empty first save written by earlier editors."""
+    if entry["author"] != "manual" or entry["text"] or entry["sources"] or not entry["updated"]:
+        return False
+    expected = {"field": "brief", "actor": "manual", "updated": entry["updated"], "entryId": None,
+                "before": "", "after": "", "beforeAuthor": None, "beforeManual": False,
+                "beforeSources": [], "sources": [], "beforeDate": None, "date": None}
+    return [c for c in _changes(lines, code) if c.get("field") == "brief"] == [expected]
+
+
+def _journal_regions(lines):
+    protected, append_at = fenced_lines(lines)
+    # Older writers could append a structural row inside the final journal
+    # section. It still belongs to the plan or KR, even before its next edit.
+    for i, line in enumerate(lines):
+        found = _STRUCTURAL_ROW.search(line) if line.startswith("- ") else None
+        if found and has_marker(line, found[1]):
+            protected.add(i)
+    return protected, append_at
+
+
 def _entries(lines, field, *, code=None, base=1, bounds=None):
     """Read managed text and ordinary owner-written paragraphs under the same heading."""
     if code is None:
-        code, _ = fenced_lines(lines)
+        code, _ = _journal_regions(lines)
     if bounds is None:
         bounds = _window(lines, field, code, base)
     if bounds is None:
         return []
     pos, end = bounds
     entries = []
-    freeform_count = 0
+    native = []
+    saved_ids = set()
     while pos < end:
         if pos in code or not lines[pos].strip():
             pos += 1
@@ -120,6 +145,12 @@ def _entries(lines, field, *, code=None, base=1, bounds=None):
                         entry["text"] = "\n\n".join(filter(None, (text, refs)))
             except (KeyError, TypeError, ValueError) as error:
                 raise storage.ConflictError(f"Проверьте служебные поля Ганта, строка {base + pos}.") from error
+            if field == "brief" and _initial_empty_brief(entry, lines, code):
+                entry = _empty()
+            if field == "latest":
+                if entry["id"] in saved_ids:
+                    raise storage.ConflictError("В разделе «Последнее» повторяется ID записи.")
+                saved_ids.add(entry["id"])
             pos = close + 1
         else:
             while pos < end and (pos in code or not lines[pos].startswith(_OPEN)):
@@ -129,16 +160,26 @@ def _entries(lines, field, *, code=None, base=1, bounds=None):
             text = _text(lines[n] for n in range(begin, pos) if n not in code)
             entry = {**_empty(), "text": text, "author": "manual", "manual": True}
             if field == "latest":
-                freeform_count += 1
-                entry.update(id=f"markdown-{freeform_count}", date=None)
+                entry["date"] = None
+                native.append(entry)
             # Trailing blank lines belong to the document layout.
             while pos > begin and not lines[pos-1].strip():
                 pos -= 1
         entries.append((entry, begin, pos))
     if field == "brief" and len(entries) > 1:
         raise storage.ConflictError("Проверьте отдельные фрагменты в разделе «Коротко».")
-    if field == "latest" and len({e["id"] for e, _, _ in entries}) != len(entries):
-        raise storage.ConflictError("В разделе «Последнее» повторяется ID записи.")
+    if native:
+        # A previous release persisted positional IDs. Keep existing links,
+        # including history for deleted events, when numbering native prose.
+        for change in _changes(lines, code):
+            if change.get("field") == "latest" and isinstance(change.get("entryId"), str):
+                saved_ids.add(change["entryId"])
+        number = 1
+        for entry in native:
+            while f"markdown-{number}" in saved_ids:
+                number += 1
+            entry["id"] = f"markdown-{number}"
+            number += 1
     return entries
 
 
@@ -177,7 +218,7 @@ def _deleted():
 def _row_fields(record, *, all_entries=False, with_lines=False, all_history=False):
     lines = record["body"].splitlines(keepends=True)
     base = record["body_start"]
-    code, _ = fenced_lines(lines)
+    code, _ = _journal_regions(lines)
     changes = _changes(lines, code, base, with_lines=with_lines)
     brief = _entries(lines, "brief", code=code, base=base)
     if brief:
@@ -321,13 +362,15 @@ def write_entry(root, path, data, lines, newline, updated, accepted_manual_revis
     if not isinstance(text, str):
         raise ValueError("Введите текст правки.")
     text = text.replace("\r\n", "\n").strip()
-    if (len(text) > 2400 or ("\0" in text or "\r" in text) or re.search(r"^#{1,2}\s|<!--\s*/?brain-", text, re.M)
+    if text and text.split("\n") != text.splitlines():
+        raise ValueError("Используйте обычный перенос строки в тексте записи.")
+    if (len(text) > 2400 or "\0" in text or re.search(r"^#{1,2}\s|<!--\s*/?brain-", text, re.M)
             or (not text and (field == "latest" or actor == "ai"))):
         raise ValueError("Введите до 2400 символов без служебных меток или заголовков верхнего уровня.")
     text_lines = text.splitlines()
     if fenced_lines(text_lines)[1] != len(text_lines):
         raise ValueError("Закройте блок кода в тексте записи.")
-    code, append_at = fenced_lines(lines)
+    code, append_at = _journal_regions(lines)
     bounds = _window(lines, field, code, 1)
     entries = _entries(lines, field, bounds=bounds, code=code) if bounds else []
     old = None
@@ -358,11 +401,14 @@ def write_entry(root, path, data, lines, newline, updated, accepted_manual_revis
         sources = verify_sources(root, data.get("sources", []), allow_originals=True)
     if actor == "ai" and not sources:
         raise ValueError("Для записи ИИ требуется ссылка на строку источника.")
+    if field == "brief" and not text and not sources and previous["author"] is None:
+        return None
     entry = {"text": text, "author": actor, "manual": actor == "manual", "sources": sources, "updated": updated}
     if accepted:
         entry.update(manual=True, acceptedByOwner=True)
     if field == "latest":
-        entry.update(id=entry_id or str(uuid.uuid4()), date=validate_due(data.get("date", previous.get("date"))))
+        existing_id = entry_id if old is None or lines[old[1]].startswith(_OPEN) else None
+        entry.update(id=existing_id or str(uuid.uuid4()), date=validate_due(data.get("date", previous.get("date"))))
     # Applying the same values at a fresh revision must not duplicate events or history.
     def same_as(candidate):
         return (candidate["text"] == text and candidate["author"] == actor

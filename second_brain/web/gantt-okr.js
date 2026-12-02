@@ -1,5 +1,5 @@
 import {planScopeButton, planScopeLabel} from "./gantt-scope.js";
-import {archiveStamp} from "./gantt-cycle.js";
+import {archiveStamp, timestampDateText} from "./gantt-cycle.js";
 import {dateText} from "./gantt-axis.js";
 import {objectiveEditor, resultEditor, rowActions, taskScope, wordingButton} from "./gantt-okr-forms.js";
 import {aggregateReadiness, boardURL, resultURL, planName, primaryOf, quantity, threshold, reading, readiness, checkSummary, checkOutcome, contributionPoints, effectiveWeightLabels, weightDescription} from "./gantt-okr-values.js";
@@ -80,7 +80,7 @@ async function boardPage(ui, view, planId, planURL) {
       review.append(list);
       content.append(review);
     }
-    if (historical) content.append(node("p", "cycle-stamp", archiveStamp(plan)?.text || "Снимок на момент закрытия" + (plan.closedAt ? " · " + dateText(plan.closedAt.slice(0,10)) : "")));
+    if (historical) content.append(node("p", "cycle-stamp", archiveStamp(plan)?.text || "Снимок на момент закрытия" + (plan.closedAt ? " · " + timestampDateText(plan.closedAt) : "")));
     function created(saved, text) { return refresh(text, saved.id); }
     function editActions(row, kind) {
       const isGoal = kind === "objective";

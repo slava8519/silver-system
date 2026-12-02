@@ -17,7 +17,8 @@ export function workspaceLink(href, current) {
   if (href.startsWith("#")) return href;
   const page = new URL(current);
   if (page.searchParams.get("embed") !== "workspace") return href;
-  const url = new URL(href, page);
+  let url;
+  try { url = new URL(href, page); } catch { return href; }
   if (url.origin !== page.origin || !workspacePath.test(url.pathname)) return href;
   url.searchParams.set("embed", "workspace");
   url.searchParams.set("binding", page.searchParams.get("binding") || "");

@@ -240,13 +240,20 @@ try {
   assert.equal(await evaluate(`${dialog}.querySelectorAll('.markdown-preview input[type="checkbox"]').length`), 2);
   await click("Markdown", dialog);
   assert.equal(await evaluate(`${textarea}.value`), cardText);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await key("Escape", "Escape");
+    await until(`${dialog}?.querySelector("dialog.editor-discard:modal")`);
+    await key("Escape", "Escape");
+    await until(`${dialog}?.matches(":modal") && !${dialog}.querySelector(".editor-discard")`);
+    assert.equal(await evaluate(`${textarea}.value`), cardText);
+  }
   await key("Escape", "Escape");
   await click("Вернуться к правке", dialog);
   assert.equal(await evaluate(`${textarea}.value`), cardText);
   await evaluate("history.back()");
   await click("Вернуться к правке", dialog);
   assert.equal(await evaluate(`${textarea}.value`), cardText);
-  await key("s", "KeyS", 2);
+  await key("ы", "KeyS", 2);
   await until(`!${dialog} && document.querySelector(".record-prose strong")?.textContent === "Диски заменены."`);
   assert.equal(await evaluate('document.querySelector(".record-prose mark").textContent'), "Проверка");
   assert.equal(await evaluate(`document.querySelectorAll('.record-prose input[type="checkbox"]').length`), 2);
@@ -352,6 +359,31 @@ try {
   await click("Коротко", 'document.querySelector(".gantt-inspector-switch")');
   await click("Изменить", 'document.querySelector(".gantt-brief")');
   await checkDialog();
+  await writeText("Предварительный итог.");
+  // Hold the chart reload after a successful save while the owner chooses a different row.
+  await evaluate(`(() => {
+    const original = window.fetch;
+    window.fetch = async (...args) => {
+      if (new URL(args[0], location.href).pathname === "/api/plan") {
+        window.fetch = original;
+        await new Promise(resolve => window.resumePlanRead = resolve);
+      }
+      return original(...args);
+    };
+  })()`);
+  await click("Сохранить", dialog);
+  await until("typeof window.resumePlanRead === 'function'");
+  await click("Изменить", 'document.querySelector(".gantt-brief")');
+  assert.ok(!(await evaluate(`!!${dialog}`)));
+  const taskButton = id => `document.querySelector('tr[data-task="' + ${quote(id)} + '"] .gantt-task')`;
+  await clickElement(taskButton(predecessor));
+  await evaluate("window.resumePlanRead(); delete window.resumePlanRead");
+  await until(`location.hash.includes(${quote(predecessor)})`);
+  await clickElement(taskButton(task));
+  await until(`location.hash.includes(${quote(task)})`);
+  await click("Коротко", 'document.querySelector(".gantt-inspector-switch")');
+  await click("Изменить", 'document.querySelector(".gantt-brief")');
+  assert.equal(await evaluate(`${textarea}.value`), "Предварительный итог.");
   await openFormats();
   const ganttFormats = await availableFormats();
   assert.ok(ganttFormats.includes("h3") && !ganttFormats.includes("h1") && !ganttFormats.includes("h2"));
@@ -429,6 +461,24 @@ try {
   await click("Вернуть в расчёт");
   await click("Вернуть в расчёт", dialog);
   await until(`!${dialog} && !document.querySelector("tr[data-task].gantt-excluded")`);
+  await visit("#records");
+  await evaluate(`(() => {
+    const RealDate = window.Date;
+    window.clockTime = new RealDate(2026, 10, 30, 23, 59, 59, 500).getTime();
+    window.Date = class extends RealDate {
+      constructor(...args) { super(...(args.length ? args : [window.clockTime])); }
+    };
+  })()`);
+  await visit("#plan/" + plan);
+  const marker = 'document.querySelector(".gantt-cursor-stamp")?.dateTime';
+  await until(marker + ' === "2026-11-30"');
+  await evaluate("window.clockTime += 86400000");
+  await until(marker + ' === "2026-12-01"');
+  assert.ok(await evaluate('document.querySelector(".gantt-overview").textContent.includes("Предстоящие сроки не указаны.")'));
+  await evaluate("window.clockTime += 86400000");
+  await click("О плане");
+  await click("Обновить");
+  await until(marker + ' === "2026-12-02"');
 } finally {
   await close();
 }

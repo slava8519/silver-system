@@ -7,6 +7,8 @@ from second_brain.cycles import Cycles
 from second_brain.gantt import Gantt
 from second_brain.gantt_feedback import GanttFeedback
 from second_brain.gantt_groups import GanttGroups
+from second_brain.okr_progress import Progress
+from second_brain.plan_tree import parent_links, set_parent
 
 
 class GanttGroupTests(unittest.TestCase):
@@ -29,6 +31,69 @@ class GanttGroupTests(unittest.TestCase):
         data = {"revision": self.service.detail(self.period, kind, identifier)["revision"],
                 "text": text, "field": field, "actor": actor, **options}
         return self.service.edit(self.period, kind, identifier, data)
+
+    def test_parent_journal_stays_in_its_section_and_recovers_legacy_rows(self):
+        parent = self.plans.create_task("Исследование")["id"]
+        child = self.plans.create_task("Образец")["id"]
+        for task in (parent, child):
+            self.plans.add_task(self.period, task)
+
+        def reparent(value):
+            return set_parent(self.plans, self.period, child, value, self.plans.view(self.period)["revision"])
+
+        reparent(parent)
+        self.edit("plan", self.period, "Запуск", field="latest")
+        summary = self.edit("plan", self.period, "Исследуем")
+        reparent(None)
+        path = self.root / summary["path"]
+        lines = path.read_text().splitlines(keepends=True)
+        positions = [i for i, line in enumerate(lines) if " <!-- brain-plan-parent: " in line]
+        self.assertEqual(len(positions), 2)
+        self.assertLess(positions[-1], lines.index("## Последнее\n"))
+        # Older files kept the last change at EOF inside the brief.
+        displaced = lines.pop(positions[-1])
+        path.write_text("".join(lines) + "\n" + displaced)
+        detail = self.service.detail(self.period, "plan", self.period)
+        self.assertEqual((detail["brief"]["text"], detail["latestTotal"]), ("Исследуем", 1))
+        self.assertTrue(list(GanttFeedback(self.root).pending()))
+        self.assertTrue(Cycles(self.root).preview(self.period)["revision"])
+        self.assertNotIn(child, parent_links(path.read_text()))
+        example = ('\n## Примеры\n\n```md\n' + displaced + '```\n'
+                   '- Синтаксис `имя <!-- brain-plan-parent: пример -->`.\n'
+                   '- Обозначение %% пример <!-- brain-plan-parent: другое --> %% видно в редакторе.\n')
+        path.write_text(path.read_text() + example)
+        reparent(parent)
+        saved = path.read_text()
+        self.assertTrue(saved.endswith(example))
+        saved = saved[:-len(example)]
+        self.assertEqual(parent_links(saved)[child], parent)
+        self.assertEqual(saved.count(" <!-- brain-plan-parent: "), 3)
+        self.assertLess(saved.rindex(" <!-- brain-plan-parent: "), saved.index("## Последнее"))
+
+    def test_readding_last_weight_keeps_brief_and_legacy_weight_readable(self):
+        progress = Progress(self.root)
+        kr = self.kr["id"]
+
+        def weight(value):
+            progress.set_weight(kr, weight=value, revision=self.service.okr.show(kr)["revision"])
+
+        weight("0.5")
+        self.edit("key_result", kr, "Событие", field="latest")
+        summary = self.edit("key_result", kr, "Сводка")
+        weight(None)
+        weight(1)
+        path = self.root / summary["path"]
+        text = path.read_text()
+        self.assertLess(text.index(" <!-- okr-edge-weight: "), text.index("## Последнее"))
+        lines = text.splitlines(keepends=True)
+        index = next(i for i, s in enumerate(lines) if " <!-- okr-edge-weight: " in s)
+        displaced = lines.pop(index)
+        path.write_text("".join(lines) + "\n" + displaced)
+        self.assertEqual(self.service.detail(self.period, "key_result", kr)["brief"]["text"], "Сводка")
+        weight("0.3")
+        text = path.read_text()
+        self.assertEqual(self.service.okr.show(kr)["weight"], "0.3")
+        self.assertLess(text.index(" <!-- okr-edge-weight: "), text.index("## Последнее"))
 
     def test_independent_canonical_cards_journal_and_evidence(self):
         task = self.plans.create_task("Работа")

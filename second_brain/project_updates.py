@@ -175,6 +175,24 @@ def _current(entries):
     return next(iter(summaries), None)
 
 
+def append_field_change(body, entry, newline):
+    """Keep the Inbox field journal outside hand-written project sections and fenced examples."""
+    lines = body.splitlines(keepends=True)
+    _, insert = fenced_lines(lines, comments=True)
+    headings, _, visible = _sections([s.rstrip("\r\n") for s in lines[:insert]])
+    active = False
+    for i, line in visible.items():
+        if line.startswith(("# ", "## ")):
+            active = i in headings.values()
+        elif line == _SECTION_END or line.startswith(_HISTORY):
+            active = False
+    boundary = _SECTION_END + newline if active else ""
+    if insert and not lines[insert-1].endswith(("\r", "\n")):
+        boundary = newline + boundary
+    lines.insert(insert, boundary + newline + entry + newline)
+    return "".join(lines)
+
+
 def archived_events(root, path, record, *, warnings=None):
     for archived_path, part in archive_reader.parts(root, path, record, warnings=warnings):
         relative = archived_path.relative_to(root).as_posix()
@@ -266,6 +284,42 @@ def _same(root, entry, text, actor, date, sources):
         return False
 
 
+def _update_source_labels(root, path, record, lines, moved, newline):
+    """Relocate same-card citations using the original lines retained by this edit."""
+    _, entries, _ = _layout({**record, "body": "".join(lines)}, strict=True)
+    records = {}
+    for entry, begin, end in entries:
+        changed = False
+        for index, source in enumerate(entry["sources"]):
+            if source["id"] != record["id"]:
+                continue
+            try:
+                # Check the section and any rotations against the pre-edit revision.
+                # A line hash alone cannot distinguish the same wording in another section.
+                resolved = evidence.resolve_source(root, source, records=records, bind_section=True)
+            except (OSError, ValueError):
+                continue
+            if resolved["id"] != record["id"]:
+                continue
+            updated = {**source, "path": resolved["path"], "line": moved.get(resolved["line"], resolved["line"])}
+            if resolved.get("archivePlan"):
+                updated["archivePlan"] = resolved["archivePlan"]
+            else:
+                updated.pop("archivePlan", None)
+            if "section" in source and "section" in resolved:
+                updated["section"] = resolved["section"]
+            if source != updated:
+                entry["sources"][index] = updated
+                changed = True
+        if changed:
+            meta = json.loads(lines[begin].rstrip("\r\n")[len(_ENTRY):-4])
+            footer = " · ".join(filter(None, [entry["date"], *(storage.markdown_link(
+                f"Источник, строка {s['line']}", root / s["path"], path.parent) for s in entry["sources"])]))
+            meta.update(sources=entry["sources"], footer=footer, digest=_digest(entry["text"] + "\0" + footer))
+            lines[begin] = _ENTRY + storage.comment_json(meta) + " -->" + newline
+            lines[end-2] = footer + newline
+
+
 def _apply(root, path, record, *, actor, sources, date=None, text=None, summary=None,
            inbox=False, accepted=False):
     if actor not in ("ai", "manual") or (text is None and summary is None):
@@ -322,6 +376,12 @@ def _apply(root, path, record, *, actor, sources, date=None, text=None, summary=
         return body, status
 
     # Edit existing sections from bottom to top so the parsed line offsets stay valid.
+    origins = list(range(record["body_start"], record["body_start"] + len(lines)))
+
+    def replace(start, end, rows):
+        lines[start:end] = rows
+        origins[start:end] = [None] * len(rows)
+
     missing = []
     for field in sorted(changes, key=lambda f: sections.get(f, -1), reverse=True):
         value = changes[field]
@@ -337,16 +397,16 @@ def _apply(root, path, record, *, actor, sources, date=None, text=None, summary=
         block.append(_END)
         block = [line + newline for line in block]
         if field not in sections:
-            missing.extend([newline + _HEADINGS[field] + newline, newline, *block, _SECTION_END + newline])
+            missing.extend([newline, _HEADINGS[field] + newline, newline, *block, _SECTION_END + newline])
         elif field == "brief" and current:
             spans = [(a, b) for e, a, b in entries if e["field"] == field]
             for a, b in reversed(spans[1:]):
-                del lines[a:b]
+                replace(a, b, [])
             a, b = spans[0]
-            lines[a:b] = block
+            replace(a, b, block)
         else:
             pos = sections[field] + 1
-            lines[pos:pos] = [newline, *block]
+            replace(pos, pos, [newline, *block])
     if "brief" in changes:
         previous = None if not current else {k: current[k] for k in ("text", "author", "sources", "date")}
         change = {"before": previous, "after": summary, "actor": actor, "updated": stamp}
@@ -359,8 +419,11 @@ def _apply(root, path, record, *, actor, sources, date=None, text=None, summary=
     if missing:
         _, append_at = fenced_lines(lines, comments=True)
         if append_at and not lines[append_at-1].endswith(("\n", "\r")):
-            missing.insert(0, newline)
-        lines[append_at:append_at] = missing
+            lines[append_at-1] += newline
+        replace(append_at, append_at, missing)
+    first = record["body_start"]
+    moved = {old: first + i for i, old in enumerate(origins) if old is not None and old != first + i}
+    _update_source_labels(root, path, record, lines, moved, newline)
     return "".join(lines), status
 
 

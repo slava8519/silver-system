@@ -99,7 +99,12 @@ def _results(db, expression, limit, record_id, name, history):
     return [dict(row) for row in rows]
 
 
-def search(root: Path, query: str, limit: int = 5, *, record_id: Optional[str] = None, history=False) -> list[dict]:
+def people_warning(paths):
+    return "Проверьте разметку пропущенных карточек людей (" + ", ".join(paths) + ")."
+
+
+def search(root: Path, query: str, limit: int = 5, *, record_id: Optional[str] = None, history=False,
+           warnings=None) -> list[dict]:
     """Return the best matching source line per file. The consumer interprets it."""
     if not 1 <= limit <= 20:
         raise ValueError("Количество результатов должно быть от 1 до 20.")
@@ -110,13 +115,21 @@ def search(root: Path, query: str, limit: int = 5, *, record_id: Optional[str] =
         return []
     root = Path(root).resolve()
     name = "\x1f" + " ".join(word_stems(query)) + "\x1f"
+    def read_results(db):
+        hits = _results(db, expression, limit, record_id, name, history)
+        if warnings is not None:
+            skipped = search_index.skipped_people(db)
+            if skipped:
+                warnings.append(people_warning(skipped))
+        return hits
+
     try:
         with search_index.current(root) as (db, _):
-            return _results(db, expression, limit, record_id, name, history)
+            return read_results(db)
     except sqlite3.DatabaseError:
         rebuild(root)  # Metadata can survive damage to the full-text table.
     with search_index.current(root) as (db, _):
-        return _results(db, expression, limit, record_id, name, history)
+        return read_results(db)
 
 
 def fragment(root: Path, path: str, start: int, end: int) -> str:
@@ -138,7 +151,7 @@ def fragment(root: Path, path: str, start: int, end: int) -> str:
             return link
         from .people import People
         if start == end and start > 0:
-            for fact in People(root).shared_facts():
+            for fact in People(root).shared_facts(skipped=lambda path: None):
                 if relative.as_posix() == fact["path"] and start == fact["cardLine"]:
                     return fact["text"]
         raise ValueError("Укажите одну подтверждённую общую строку карточки человека.")
