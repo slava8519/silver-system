@@ -1,0 +1,348 @@
+from contextlib import contextmanager
+from email.parser import Parser
+import http.client
+import json
+import os
+from pathlib import Path
+import shutil
+import site
+import subprocess
+import sys
+import sysconfig
+import tempfile
+import unittest
+from unittest.mock import patch
+from zipfile import ZipFile
+
+from second_brain import guide_web
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _find_uv():
+    found = shutil.which("uv")
+    if found:
+        return found
+    for candidate in ("/opt/homebrew/bin/uv", "/usr/local/bin/uv"):
+        if Path(candidate).is_file():
+            return candidate
+    return None
+
+
+def _stage_source_copy(dest):
+    shutil.copy2(ROOT / "pyproject.toml", dest / "pyproject.toml")
+    shutil.copy2(ROOT / "README.md", dest / "README.md")
+    shutil.copytree(
+        ROOT / "second_brain",
+        dest / "second_brain",
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+    )
+    shutil.copytree(ROOT / "docs", dest / "docs")
+
+
+def _clean_env(extra=None):
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV")
+    }
+    if extra:
+        env.update(extra)
+    return env
+
+
+@contextmanager
+def _temp_dir():
+    with tempfile.TemporaryDirectory() as raw:
+        yield Path(raw).resolve()
+
+
+class PackagingTests(unittest.TestCase):
+    def _build_wheel(self, source_dir, dist_dir):
+        uv = _find_uv()
+        if uv:
+            subprocess.run(
+                [uv, "build", "--offline", "--wheel", str(source_dir), "--out-dir", str(dist_dir)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            return next(dist_dir.glob("*.whl"))
+        check = subprocess.run(
+            [sys.executable, "-c", "import setuptools, wheel; assert int(setuptools.__version__.split('.')[0]) >= 61"],
+            capture_output=True,
+            text=True,
+        )
+        if check.returncode == 0:
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "pip",
+                    "wheel",
+                    "--no-build-isolation",
+                    "--no-deps",
+                    "--wheel-dir",
+                    str(dist_dir),
+                    str(source_dir),
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            return next(dist_dir.glob("*.whl"))
+        self.skipTest("Neither uv nor setuptools>=61+wheel is available to build a PEP 621 wheel offline.")
+
+    def test_pyproject_metadata_and_docs_dir_resolution(self):
+        pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn('build-backend = "setuptools.build_meta"', pyproject)
+        self.assertIn('name = "second-brain"', pyproject)
+        self.assertIn('requires-python = ">=3.9"', pyproject)
+        self.assertIn("dependencies = []", pyproject)
+        self.assertIn('second-brain = "second_brain.__main__:main"', pyproject)
+        self.assertEqual(guide_web.DOCS, (ROOT / "docs").resolve())
+        self.assertTrue((ROOT / "docs" / "macos-setup.md").is_file())
+
+        with _temp_dir() as tmp:
+            fake_pkg = tmp / "venv" / "lib" / "python3.9" / "site-packages" / "second_brain" / "guide_web.py"
+            fake_pkg.parent.mkdir(parents=True)
+            fake_pkg.write_text("", encoding="utf-8")
+            # A foreign site-packages/docs directory without guide.md must be ignored.
+            (fake_pkg.parents[1] / "docs").mkdir()
+            prefix = tmp / "venv"
+            installed_docs = prefix / "share" / "second-brain" / "docs"
+            installed_docs.mkdir(parents=True)
+            (installed_docs / "guide.md").write_text("# Руководство\n", encoding="utf-8")
+
+            with (
+                patch.object(guide_web, "__file__", str(fake_pkg)),
+                patch.object(sys, "prefix", str(prefix)),
+                patch.object(sys, "base_prefix", str(tmp / "base")),
+                patch.object(sysconfig, "get_path", return_value=str(prefix)),
+                patch.object(site, "getuserbase", return_value=str(tmp / "userbase")),
+            ):
+                self.assertEqual(guide_web._docs_dir(), installed_docs)
+
+    def test_wheel_contents_and_isolated_venv_install_without_runtime_copy(self):
+        with _temp_dir() as tmp:
+            src = tmp / "src"
+            src.mkdir()
+            _stage_source_copy(src)
+            dist = tmp / "dist"
+            dist.mkdir()
+            wheel = self._build_wheel(src, dist)
+
+            with ZipFile(wheel) as archive:
+                names = set(archive.namelist())
+                metadata_name = next(n for n in names if n.endswith(".dist-info/METADATA"))
+                entry_points_name = next(n for n in names if n.endswith(".dist-info/entry_points.txt"))
+                top_level_name = next(n for n in names if n.endswith(".dist-info/top_level.txt"))
+                metadata = Parser().parsestr(archive.read(metadata_name).decode("utf-8"))
+                self.assertEqual(metadata["Name"], "second-brain")
+                self.assertEqual(metadata["Requires-Python"], ">=3.9")
+                self.assertEqual(metadata.get_all("Requires-Dist"), None)
+                self.assertIn(
+                    "second-brain = second_brain.__main__:main",
+                    archive.read(entry_points_name).decode("utf-8"),
+                )
+                self.assertEqual(archive.read(top_level_name).decode("utf-8").strip().splitlines(), ["second_brain"])
+
+                self.assertIn("second_brain/__main__.py", names)
+                self.assertIn("second_brain/web-messages.en.json", names)
+                self.assertIn("second_brain/web/workspace.html", names)
+                self.assertIn("second_brain/web/en/workspace.html", names)
+                self.assertIn("second_brain/web/workspace.js", names)
+                self.assertIn("second_brain/web/gantt.js", names)
+                self.assertIn("second_brain/web/app.css", names)
+                self.assertTrue(any(n.endswith(".data/data/share/second-brain/docs/guide.md") for n in names))
+                self.assertTrue(any(n.endswith(".data/data/share/second-brain/docs/guide.en.md") for n in names))
+                self.assertTrue(any(n.endswith(".data/data/share/second-brain/docs/macos-setup.md") for n in names))
+                for forbidden in ("private/", "tests/", "examples/", "plugins/", "tools/"):
+                    self.assertFalse(any(n.startswith(forbidden) for n in names), forbidden)
+
+            venv = tmp / "venv"
+            subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True, capture_output=True)
+            venv_python = venv / "bin" / "python"
+            subprocess.run(
+                [str(venv_python), "-m", "pip", "install", "--no-index", "--no-deps", str(wheel)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
+            outside = tmp / "outside"
+            outside.mkdir()
+            vault = tmp / "Vault"
+            cli = venv / "bin" / "second-brain"
+            env = _clean_env()
+
+            init = subprocess.run(
+                [str(cli), "--vault", str(vault), "init", "--lang", "en"],
+                cwd=outside,
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(json.loads(init.stdout)["vault"], str(vault))
+            self.assertTrue((vault / "Home.md").is_file())
+            self.assertFalse((vault / ".runtime").exists())
+
+            overview = subprocess.run(
+                [str(cli), "--vault", str(vault), "overview", "--brief"],
+                cwd=outside,
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertIn("counts", json.loads(overview.stdout))
+
+            probe = f"""
+import http.client, json, threading
+from pathlib import Path
+from second_brain import guide_web, webserver
+
+expected_docs = (Path({str(venv)!r}) / "share" / "second-brain" / "docs").resolve()
+assert guide_web.DOCS.resolve() == expected_docs, (guide_web.DOCS, expected_docs)
+assert Path(webserver.__file__).resolve().is_relative_to(Path({str(venv)!r}).resolve())
+html = guide_web.handbook("guide", "en", "/guide?page=guide&lang=en")
+assert "User guide" in html
+
+with webserver.server(Path({str(vault)!r}), port=0, mode="work") as httpd:
+    worker = threading.Thread(target=httpd.serve_forever, daemon=True)
+    worker.start()
+    conn = http.client.HTTPConnection("127.0.0.1", httpd.server_port, timeout=5)
+    try:
+        for path, code, needle in (
+            ("/", 200, "workspace.js"),
+            ("/app.css", 200, "body"),
+            ("/en/workspace.html", 200, "Second Brain"),
+            ("/guide?page=guide&lang=en", 200, "User guide"),
+            ("/guide?page=guide&lang=ru", 200, "Справочник"),
+            ("/missing", 404, "Page not found."),
+        ):
+            conn.request("GET", path)
+            res = conn.getresponse()
+            body = res.read().decode("utf-8")
+            assert res.status == code, (path, res.status, body)
+            assert needle in body, (path, needle)
+    finally:
+        conn.close()
+        httpd.shutdown()
+        worker.join()
+print("ISOLATED_OK")
+"""
+            res = subprocess.run(
+                [str(venv_python), "-c", probe],
+                cwd=outside,
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res.stdout.strip(), "ISOLATED_OK")
+
+    def test_uv_tool_and_editable_installs_work_offline(self):
+        uv = _find_uv()
+        if not uv:
+            self.skipTest("uv is not installed")
+        with _temp_dir() as tmp:
+            src = tmp / "src"
+            src.mkdir()
+            _stage_source_copy(src)
+
+            tool_dir = tmp / "uv-tools"
+            tool_bin = tmp / "uv-bin"
+            cache_dir = Path.home() / ".cache" / "uv"
+            env = _clean_env(
+                {
+                    "UV_TOOL_DIR": str(tool_dir),
+                    "UV_TOOL_BIN_DIR": str(tool_bin),
+                    **({"UV_CACHE_DIR": str(cache_dir)} if cache_dir.is_dir() else {}),
+                }
+            )
+            subprocess.run(
+                [uv, "tool", "install", "--offline", str(src)],
+                cwd=tmp,
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            outside = tmp / "outside"
+            outside.mkdir()
+            vault = tmp / "ToolVault"
+            cli = tool_bin / "second-brain"
+            subprocess.run(
+                [str(cli), "--vault", str(vault), "init", "--lang", "ru"],
+                cwd=outside,
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            brief = subprocess.run(
+                [str(cli), "--vault", str(vault), "overview", "--brief"],
+                cwd=outside,
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertIn("counts", json.loads(brief.stdout))
+            self.assertFalse((vault / ".runtime").exists())
+
+            tool_python = tool_dir / "second-brain" / "bin" / "python"
+            guide_out = subprocess.run(
+                [
+                    str(tool_python),
+                    "-c",
+                    "from second_brain import guide_web; print(guide_web.DOCS); "
+                    "assert 'User guide' in guide_web.handbook('guide', 'en', '/guide?page=guide&lang=en')",
+                ],
+                cwd=outside,
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertIn(str((tool_dir / "second-brain" / "share" / "second-brain" / "docs").resolve()), guide_out.stdout)
+
+            # Verify editable install against the temp source copy.
+            ed_venv = tmp / "editable-venv"
+            subprocess.run([uv, "venv", str(ed_venv)], env=env, check=True, capture_output=True, text=True)
+            subprocess.run(
+                [uv, "pip", "install", "--offline", "--python", str(ed_venv / "bin" / "python"), "-e", str(src)],
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            ed_brief = subprocess.run(
+                [str(ed_venv / "bin" / "second-brain"), "--vault", str(vault), "overview", "--brief"],
+                cwd=outside,
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertIn("counts", json.loads(ed_brief.stdout))
+            ed_docs = subprocess.run(
+                [
+                    str(ed_venv / "bin" / "python"),
+                    "-c",
+                    "from second_brain import guide_web; print(guide_web.DOCS.resolve())",
+                ],
+                cwd=outside,
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(ed_docs.stdout.strip(), str((src / "docs").resolve()))
+
+
+if __name__ == "__main__":
+    unittest.main()

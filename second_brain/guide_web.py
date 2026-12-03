@@ -4,11 +4,37 @@ from html import escape
 from pathlib import Path
 import posixpath
 import re
+import site
+import sys
+import sysconfig
 from urllib.parse import quote, unquote, urlencode, urlsplit
 
 from .web_language import switch_link
 
-DOCS = Path(__file__).resolve().parents[1] / "docs"
+
+def _docs_dir():
+    """Locate shipped Markdown guides in checkouts, editable installs, and installed packages."""
+    here = Path(__file__).resolve()
+    candidates = [
+        here.parents[1] / "docs",
+        here.parent / "docs",
+        here.parents[1] / "share" / "second-brain" / "docs",
+        Path(sys.prefix) / "share" / "second-brain" / "docs",
+    ]
+    data_dir = sysconfig.get_path("data")
+    if data_dir:
+        candidates.append(Path(data_dir) / "share" / "second-brain" / "docs")
+    candidates.append(Path(sys.base_prefix) / "share" / "second-brain" / "docs")
+    user_base = site.getuserbase()
+    if user_base:
+        candidates.append(Path(user_base) / "share" / "second-brain" / "docs")
+    for candidate in candidates:
+        if (candidate / "guide.md").is_file() or (candidate / "guide.en.md").is_file():
+            return candidate
+    return candidates[0]
+
+
+DOCS = _docs_dir()
 PAGES = {"guide", "gantt", "vault-check", "demo-scenarios", "concept", "entities-and-folders"}
 REPOSITORY = "https://github.com/slava8519/silver-system/blob/main/"
 INLINE = re.compile(r"`([^`]+)`|\[([^\]\n]+)\]\(([^\s()]+)\)|\*\*([^*]+)\*\*|\*([^*]+)\*")

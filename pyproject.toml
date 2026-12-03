@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "second-brain"
+version = "0.1.0"
+description = "Local Markdown-based second brain with SQLite FTS5 search, planning, Gantt, and web dashboard."
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+second-brain = "second_brain.__main__:main"
+
+[tool.setuptools]
+include-package-data = false
+
+[tool.setuptools.packages.find]
+include = ["second_brain", "second_brain.*"]
+exclude = ["second_brain.web*"]
+
+[tool.setuptools.package-data]
+second_brain = ["web-messages.en.json", "web/**"]
+
+[tool.setuptools.data-files]
+"share/second-brain/docs" = ["docs/*.md"]
+"share/second-brain/docs/images" = ["docs/images/*"]
