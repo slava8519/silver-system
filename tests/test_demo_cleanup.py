@@ -105,12 +105,12 @@ class DemoCleanupTests(unittest.TestCase):
         self.assertEqual(cleanup.preview(self.root)["keepCount"], 0)
         self.write(".runtime/MyNotes/Закладка.md", "[Проба](../../Notes/Проба%20№%203.md)")
         plan = cleanup.preview(self.root)
-        self.assertEqual((plan["removeCount"], plan["keepCount"]), (6, 2))
+        self.assertEqual((plan["removeCount"], plan["keepCount"]), (10, 2))
         cleanup.apply(self.root, plan["revision"])
         self.assertTrue((self.root / "Notes/Проба № 3.md").exists())
 
     def test_edited_home_and_publication_roots(self):
-        create_examples(self.root)
+        create_examples(self.root, bilingual=False)
         home = self.root / "Home.md"
         home.write_text(home.read_text() + "Мои дополнительные разделы.")
         plan = cleanup.preview(self.root)

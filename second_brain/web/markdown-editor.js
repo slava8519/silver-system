@@ -1,35 +1,36 @@
+import {uiText} from "./workspace-language.js";
 import {formatMarkdown} from "./markdown-format.js";
 import {reportDocument} from "./report-document.js";
 
 let sequence = 0;
 
 const groups = [
-  ["Начертание", true, [
-    ["bold", "Полужирный", "**текст**"],
-    ["italic", "Курсив", "*текст*"],
-    ["strike", "Зачёркнутый", "~~текст~~"],
-    ["highlight", "Выделить маркером", "==текст=="],
-    ["code", "Код в строке", "`код`"],
+  [uiText("Начертание"), true, [
+    ["bold", uiText("Полужирный"), uiText("**текст**")],
+    ["italic", uiText("Курсив"), uiText("*текст*")],
+    ["strike", uiText("Зачёркнутый"), uiText("~~текст~~")],
+    ["highlight", uiText("Выделить маркером"), uiText("==текст==")],
+    ["code", uiText("Код в строке"), uiText("`код`")],
   ]],
-  ["Структура", false, [
-    ["h1", "Заголовок 1", "# Текст"],
-    ["h2", "Заголовок 2", "## Текст"],
-    ["h3", "Заголовок 3", "### Текст"],
-    ["bullet", "Маркированный список", "- Пункт"],
-    ["ordered", "Нумерованный список", "1. Пункт"],
-    ["task", "Список задач", "- [ ] Дело"],
-    ["quote", "Цитата", "> Текст"],
+  [uiText("Структура"), false, [
+    ["h1", uiText("Заголовок 1"), uiText("# Текст")],
+    ["h2", uiText("Заголовок 2"), uiText("## Текст")],
+    ["h3", uiText("Заголовок 3"), uiText("### Текст")],
+    ["bullet", uiText("Маркированный список"), uiText("- Пункт")],
+    ["ordered", uiText("Нумерованный список"), uiText("1. Пункт")],
+    ["task", uiText("Список задач"), uiText("- [ ] Дело")],
+    ["quote", uiText("Цитата"), uiText("> Текст")],
   ]],
-  ["Вставка", false, [
-    ["link", "Вставить ссылку", "[текст](адрес)"],
-    ["wiki", "Ссылка на заметку", "[[Заметка]]"],
-    ["fence", "Блок кода", "```"],
-    ["table", "Таблица", "| А | Б |"],
-    ["divider", "Разделитель", "---"],
+  [uiText("Вставка"), false, [
+    ["link", uiText("Вставить ссылку"), uiText("[текст](адрес)")],
+    ["wiki", uiText("Ссылка на заметку"), uiText("[[Заметка]]")],
+    ["fence", uiText("Блок кода"), "```"],
+    ["table", uiText("Таблица"), uiText("| А | Б |")],
+    ["divider", uiText("Разделитель"), "---"],
   ]],
 ];
 
-const quickSymbols = {bold:"B", italic:"I", highlight:"А", link:"", task:""};
+const quickSymbols = {bold:"B", italic:"I", highlight:uiText("А"), link:"", task:""};
 const shortcuts = {bold:"B", italic:"I", link:"K"};
 
 // Keep the original textarea, its selection, undo stack and form bindings in both modes.
@@ -44,23 +45,23 @@ export function markdownEditor(ui, field, {label, render = reportDocument, inlin
   const bar = node("div", "markdown-bar");
   const modes = node("div", "markdown-modes");
   modes.setAttribute("role", "group");
-  modes.setAttribute("aria-label", "Режим редактирования");
+  modes.setAttribute("aria-label", uiText("Режим редактирования"));
   const source = button("Markdown", "markdown-mode", () => { show(false); field.focus(); });
-  const preview = button("Предпросмотр", "markdown-mode", () => { show(true); output.focus(); });
+  const preview = button(uiText("Предпросмотр"), "markdown-mode", () => { show(true); output.focus(); });
   modes.append(source, preview);
   const output = node("div", "markdown-preview");
   output.tabIndex = 0;
   output.setAttribute("role", "region");
-  output.setAttribute("aria-label", "Предпросмотр текста");
+  output.setAttribute("aria-label", uiText("Предпросмотр текста"));
 
   const formatting = node("div", "markdown-format");
   formatting.setAttribute("role", "group");
-  formatting.setAttribute("aria-label", "Форматирование Markdown");
-  const toggle = button("Форматирование", "markdown-format-toggle", () => setPalette(palette.hidden));
+  formatting.setAttribute("aria-label", uiText("Форматирование Markdown"));
+  const toggle = button(uiText("Форматирование"), "markdown-format-toggle", () => setPalette(palette.hidden));
   const palette = node("div", "markdown-palette");
   palette.id = field.id + "-formats";
   palette.setAttribute("role", "group");
-  palette.setAttribute("aria-label", "Команды и синтаксис Markdown");
+  palette.setAttribute("aria-label", uiText("Команды и синтаксис Markdown"));
   toggle.setAttribute("aria-controls", palette.id);
   const feedback = node("div", "markdown-feedback");
   feedback.setAttribute("role", "status");
@@ -76,7 +77,7 @@ export function markdownEditor(ui, field, {label, render = reportDocument, inlin
     if (!edit) return;
     const {from, to, replacement, selectionStart, selectionEnd} = edit;
     if (field.maxLength >= 0 && field.value.length - (to - from) + replacement.length > field.maxLength) {
-      feedback.textContent = "Для этого формата не хватает места. Лимит поля — " + field.maxLength + " символов.";
+      feedback.textContent = uiText("Для этого формата не хватает места. Лимит поля — ") + field.maxLength + uiText(" символов.");
       return;
     }
     field.setSelectionRange(from, to);
@@ -143,7 +144,7 @@ export function markdownEditor(ui, field, {label, render = reportDocument, inlin
     toggle.focus();
   });
   function drawPreview() {
-    if (!output.hidden) output.replaceChildren(field.value.trim() ? render(field.value) : node("p", "muted", "Текст пока пуст."));
+    if (!output.hidden) output.replaceChildren(field.value.trim() ? render(field.value) : node("p", "muted", uiText("Текст пока пуст.")));
   }
   function show(read) {
     if (read) setPalette(false);

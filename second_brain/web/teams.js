@@ -1,3 +1,4 @@
+import {uiText} from "./workspace-language.js";
 const teamURL = id => "#people?" + new URLSearchParams({team:id});
 const personURL = id => "#person/" + encodeURIComponent(id);
 const teamsURL = "#people?view=teams";
@@ -11,7 +12,7 @@ export function teamViews(ui) {
   function identity(row, kind) {
     const identity = node("div", "team-identity");
     if (row.missing) {
-      identity.append(node("strong", "", "Карточка недоступна"), node("small", "record-path", row.id));
+      identity.append(node("strong", "", uiText("Карточка недоступна")), node("small", "record-path", row.id));
     } else {
       const dest = kind === "team" ? teamURL(row.id) : personURL(row.id);
       identity.append(link(row.name, dest, "text-link"), node("small", "record-path", row.path));
@@ -33,7 +34,7 @@ export function teamViews(ui) {
       } catch (error) {
         feedback.replaceChildren(notice(error.message));
         if (error.status === 409) {
-          feedback.append(button("Перечитать страницу", "intake-action", reload));
+          feedback.append(button(uiText("Перечитать страницу"), "intake-action", reload));
         }
       } finally {
         control.disabled = false;
@@ -60,9 +61,9 @@ export function teamViews(ui) {
 
   function createForm(kind) {
     const team = kind === "team";
-    const name = team ? "Создать команду" : "Создать карточку человека";
+    const name = team ? uiText("Создать команду") : uiText("Создать карточку человека");
     let key, lastName;
-    return namedForm(name, team ? "Название команды" : "Имя человека", "Создать", "", async value => {
+    return namedForm(name, team ? uiText("Название команды") : uiText("Имя человека"), uiText("Создать"), "", async value => {
       if (value !== lastName) { key = crypto.randomUUID(); lastName = value; }
       const card = await api((team ? "teams" : "people") + "/create", {name:value, requestId:key});
       return team ? teamURL(card.id) : personURL(card.id);
@@ -86,7 +87,7 @@ export function teamViews(ui) {
       const input = node("input");
       input.type = "search";
       input.value = match;
-      const find = node("button", "button button-secondary", "Найти");
+      const find = node("button", "button button-secondary", uiText("Найти"));
       form.append(labelled(searchLabel, input), find);
       form.addEventListener("submit", event => {
         event.preventDefault(); match = input.value.trim(); selectPage(0);
@@ -102,11 +103,11 @@ export function teamViews(ui) {
         const items = page[itemsKey];
         list.replaceChildren(...items.map(item => row(item, page)));
         if (page.warning) list.append(notice(page.warning));
-        if (!items.length) list.append(node("p", "muted", match ? "Совпадений не найдено." : empty));
+        if (!items.length) list.append(node("p", "muted", match ? uiText("Совпадений не найдено.") : empty));
         if (offset || offset + items.length < page.total) {
           const nav = node("div", "work-tools intake-pager");
-          if (offset) nav.append(button("Назад", "intake-action", () => selectPage(Math.max(0,offset-pageSize))));
-          if (offset + items.length < page.total) nav.append(button("Дальше", "intake-action", () => selectPage(offset+items.length)));
+          if (offset) nav.append(button(uiText("Назад"), "intake-action", () => selectPage(Math.max(0,offset-pageSize))));
+          if (offset + items.length < page.total) nav.append(button(uiText("Дальше"), "intake-action", () => selectPage(offset+items.length)));
           list.append(nav);
         }
       } catch (error) { if (run === sequence) list.replaceChildren(notice(error.message)); }
@@ -124,14 +125,14 @@ export function teamViews(ui) {
     details.addEventListener("toggle", () => {
       if (!details.open || host.childNodes.length) return;
       pages(host, {
-        searchLabel: team ? "Найти команду" : "Найти человека",
+        searchLabel: team ? uiText("Найти команду") : uiText("Найти человека"),
         load: args => api(endpoint(team ? "teams" : "people", args)),
         row: item => {
           const group = node("div", "team-item"), feedback = node("div", "editor-feedback");
-          group.append(identity(item, searchFor), action("Выбрать", "intake-action", feedback, () => choose(item)), feedback);
+          group.append(identity(item, searchFor), action(uiText("Выбрать"), "intake-action", feedback, () => choose(item)), feedback);
           return group;
         },
-        empty: team ? "Сначала создайте команду в разделе «Люди»." : "Сначала создайте карточку человека в разделе «Люди»."
+        empty: team ? uiText("Сначала создайте команду в разделе «Люди».") : uiText("Сначала создайте карточку человека в разделе «Люди».")
       });
     });
     return details;
@@ -147,24 +148,24 @@ export function teamViews(ui) {
   }
 
   function contextPanel(context) {
-    const box = section("Я и моя команда", "work-panel team-context");
+    const box = section(uiText("Я и моя команда"), "work-panel team-context");
     if (context.error) {
-      box.append(notice(context.error), button("Перечитать профиль", "intake-action", reload));
+      box.append(notice(context.error), button(uiText("Перечитать профиль"), "intake-action", reload));
       return box;
     }
     const fields = node("div", "team-context-fields");
-    for (const [field,title] of [["owner","Я"],["team","Моя команда"]]) {
+    for (const [field,title] of [["owner",uiText("Я")],["team",uiText("Моя команда")]]) {
       const group = node("div");
       const value = context[field], isTeam = field === "team";
       const kind = isTeam ? "team" : "person";
-      group.append(node("h3", "", title), value ? identity(value, kind) : node("p", "muted", isTeam ? "Команда не выбрана." : "Карточка не выбрана."));
+      group.append(node("h3", "", title), value ? identity(value, kind) : node("p", "muted", isTeam ? uiText("Команда не выбрана.") : uiText("Карточка не выбрана.")));
       if (isTeam && value && !value.missing) {
-        group.append(node("small", "muted", counted(context.total, ["участник","участника","участников"])));
+        group.append(node("small", "muted", counted(context.total, [uiText("участник"),uiText("участника"),uiText("участников")])));
       }
       const choices = node("div", "team-choices"), feedback = node("div", "editor-feedback");
-      const caption = isTeam ? (value ? "Сменить команду" : "Выбрать команду") : (value ? "Сменить карточку" : "Выбрать себя");
+      const caption = isTeam ? (value ? uiText("Сменить команду") : uiText("Выбрать команду")) : (value ? uiText("Сменить карточку") : uiText("Выбрать себя"));
       choices.append(picker(kind, caption, item => setContext(context, field, item.id)));
-      if (value) choices.append(action("Снять выбор", "intake-action", feedback, () => setContext(context, field, null)));
+      if (value) choices.append(action(uiText("Снять выбор"), "intake-action", feedback, () => setContext(context, field, null)));
       group.append(choices, feedback);
       fields.append(group);
     }
@@ -174,8 +175,8 @@ export function teamViews(ui) {
 
   function directoryNav(active) {
     const nav = node("nav", "team-nav");
-    nav.setAttribute("aria-label", "Справочник");
-    for (const [title,href] of [["Люди","#people"],["Команды",teamsURL]]) {
+    nav.setAttribute("aria-label", uiText("Справочник"));
+    for (const [title,href] of [[uiText("Люди"),"#people"],[uiText("Команды"),teamsURL]]) {
       const a = link(title, href, "text-link");
       if (title === active) a.setAttribute("aria-current","page");
       nav.append(a);
@@ -189,25 +190,25 @@ export function teamViews(ui) {
     const teams = params.get("view") === "teams";
     const direction = params.get("direction");
     const area = directions.find(d => d.id === direction);
-    view.append(pageHead(vault, area ? "Люди · " + area.title : "Люди"));
+    view.append(pageHead(vault, area ? uiText("Люди · ") + area.title : uiText("Люди")));
     const context = await readContext();
     if (!view.isConnected) return;
     view.append(contextPanel(context));
     const box = node("section", "work-panel");
-    box.append(directoryNav(teams ? "Команды" : "Люди"), createForm(teams ? "team" : "person"));
-    if (area) box.append(link("Все люди", "#people", "text-link"));
+    box.append(directoryNav(teams ? uiText("Команды") : uiText("Люди")), createForm(teams ? "team" : "person"));
+    if (area) box.append(link(uiText("Все люди"), "#people", "text-link"));
     view.append(box);
     await pages(box, {
       directoryParams:params,
-      searchLabel:teams ? "Название команды" : "Имя или другое название",
+      searchLabel:teams ? uiText("Название команды") : uiText("Имя или другое название"),
       load:args => api(endpoint(teams ? "teams" : "people", {...args, ...(!teams && direction ? {direction} : {})})),
       row: item => {
         if (!teams) return personRow(item,direction);
         const row = node("div", "team-item");
-        row.append(identity(item,"team"), node("span", "record-side", counted(item.total,["участник","участника","участников"])));
+        row.append(identity(item,"team"), node("span", "record-side", counted(item.total,[uiText("участник"),uiText("участника"),uiText("участников")])));
         return row;
       },
-      empty:teams ? "Команд пока нет." : "Карточек людей пока нет."
+      empty:teams ? uiText("Команд пока нет.") : uiText("Карточек людей пока нет.")
     });
   }
 
@@ -220,25 +221,25 @@ export function teamViews(ui) {
     const [team,context] = await Promise.all([load({limit:pageSize,offset:0}), readContext()]);
     if (!view.isConnected) return;
     const mine = context.team?.id === id;
-    view.append(pageHead(vault + " · Команды", team.name, link("Все команды", teamsURL, "button button-secondary")));
+    view.append(pageHead(vault + uiText(" · Команды"), team.name, link(uiText("Все команды"), teamsURL, "button button-secondary")));
     const settings = node("section", "work-panel team-settings");
     settings.append(node("p","record-path",team.path));
     const info = node("div","work-tools"), feedback = node("div","editor-feedback");
-    if (mine) info.append(node("strong", "", "Моя команда"));
+    if (mine) info.append(node("strong", "", uiText("Моя команда")));
     if (context.error) info.append(notice(context.error));
-    else info.append(action(mine ? "Снять выбор моей команды" : "Указать как мою команду", "intake-action", feedback,
+    else info.append(action(mine ? uiText("Снять выбор моей команды") : uiText("Указать как мою команду"), "intake-action", feedback,
       () => setContext(context,"team",mine ? null : id)));
-    settings.append(info,feedback,namedForm("Переименовать команду","Название команды","Сохранить название",team.name,
+    settings.append(info,feedback,namedForm(uiText("Переименовать команду"),uiText("Название команды"),uiText("Сохранить название"),team.name,
       name => api("teams/rename",{id,name,revision:team.revision})));
     view.append(settings);
-    const members = section("Участники");
-    members.append(picker("person","Добавить участника",item => changeMember(id,item.id,true,team.revision)));
+    const members = section(uiText("Участники"));
+    members.append(picker("person",uiText("Добавить участника"),item => changeMember(id,item.id,true,team.revision)));
     view.append(members);
     await pages(members,{
-      load, first:team, itemsKey:"members", empty:"В команде пока нет участников.",
+      load, first:team, itemsKey:"members", empty:uiText("В команде пока нет участников."),
       row:(item,page) => {
         const row = node("div", "team-item"), feedback = node("div","editor-feedback");
-        row.append(identity(item,"person"), action("Убрать из команды", "intake-action", feedback,
+        row.append(identity(item,"person"), action(uiText("Убрать из команды"), "intake-action", feedback,
           () => changeMember(id,item.id,false,page.revision)),feedback);
         return row;
       }
@@ -249,21 +250,21 @@ export function teamViews(ui) {
     const context = await readContext();
     if (!view.isConnected) return;
     const mine = context.owner?.id === person.id;
-    const box = section("Команды человека");
+    const box = section(uiText("Команды человека"));
     const tools = node("div","team-choices"), feedback = node("div","editor-feedback");
-    if (mine) tools.append(node("strong", "", "Моя карточка"));
+    if (mine) tools.append(node("strong", "", uiText("Моя карточка")));
     if (context.error) tools.append(notice(context.error));
-    else tools.append(action(mine ? "Снять отметку «Я»" : "Это я", "intake-action", feedback,
+    else tools.append(action(mine ? uiText("Снять отметку «Я»") : uiText("Это я"), "intake-action", feedback,
       () => setContext(context,"owner",mine ? null : person.id)));
-    tools.append(picker("team","Добавить в команду",team => changeMember(team.id,person.id,true,team.revision)));
+    tools.append(picker("team",uiText("Добавить в команду"),team => changeMember(team.id,person.id,true,team.revision)));
     box.append(tools,feedback);
     view.querySelector(".work-head").after(box);
     await pages(box,{
       load:({limit,offset}) => api(endpoint("person/teams",{id:person.id,limit,offset})),
-      empty:"Человек пока не входит в команды.",
+      empty:uiText("Человек пока не входит в команды."),
       row:team => {
         const row = node("div","team-item"), feedback = node("div","editor-feedback");
-        row.append(identity(team,"team"),action("Убрать из команды","intake-action",feedback,
+        row.append(identity(team,"team"),action(uiText("Убрать из команды"),"intake-action",feedback,
           () => changeMember(team.id,person.id,false,team.revision)),feedback);
         return row;
       }

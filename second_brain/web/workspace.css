@@ -269,7 +269,7 @@ summary.folder-row:is(:hover,:focus-visible) { background: #edf2e6; }
 @media (max-width: 1260px) {
   .masthead .local-status { display: none; }
 }
-@media (max-width: 1080px) {
+@media (max-width: 1200px) {
   .workspace-sections { display: block; position: relative; }
   .section-picker {
     display: inline-flex; align-items: center; gap: 8px; min-height: 34px;
@@ -293,6 +293,8 @@ summary.folder-row:is(:hover,:focus-visible) { background: #edf2e6; }
   .masthead .brand-name { display: none; }
   .masthead .masthead-inner { gap: 8px; padding-inline: 10px; }
   .masthead-inner:has(.workspace-back:not([hidden])) .wordmark { display: none; }
-  .section-picker { max-width: 40vw; }
+  .workspace-sections { min-width: 0; }
+  .section-picker { max-width: min(40vw, 100%); }
+  .masthead .masthead-utilities { gap: 7px; }
   .section-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }

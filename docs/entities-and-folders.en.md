@@ -1,0 +1,76 @@
+---
+type: doc
+schema_version: 1
+updated: 2026-12-03
+status: proposed
+---
+
+# Entities and proposed folders
+
+[Русский](entities-and-folders.md) · English
+
+This proposal from 21 November 2026 describes the structure of a new user vault. In the product design workspace, `docs/` and `private/` hold design materials.
+
+| Entity | Location in a new vault | What it records |
+|---|---|---|
+| Unprocessed item | `Inbox/` | Material waiting for review. |
+| Processed Inbox item | `Archive/Inbox/` | The file under its familiar name after processing. Citations point to the verified original in `Sources/Originals/`. |
+| Area | `Directions/` | An ongoing area of activity, its scope, interests, agreements, and relationships. |
+| Knowledge, idea, or decision | `Notes/` | A piece of information worth keeping on its own, whether or not it relates to a task or project. |
+| Person | `People/` | One person’s roles across contexts, interactions, and observations. |
+| Group of people | `People/Groups/` | A team, family, or other group with its own ID and links to each member’s canonical person card. |
+| Owner profile | `Settings/Owner.md` | The person card and team the owner explicitly chose for questions about “me” or “my team.” |
+| Project | `Projects/` | A finite outcome, its status, and optional agreed start (`project_start`) and due (`due`) dates. The card body holds the summary and project events, with links to their sources. A project can span several plans. |
+| Task or milestone | `Tasks/` | A stable ID, title, agreed due date, forecast, confirmed completion, date history, and predecessors. A separate dated readiness history distinguishes observed facts from estimates. |
+| Plan or cycle | `Plans/` | The projects explicitly included in the plan, the selected work items and their hierarchy, the history of decisions to include projects and select their work, the closure date, and the recorded outcome. |
+| OKR objective | `Plans/OKR/Objectives/` | A qualitative outcome for a chosen period. Its card contains stable links to the plan and area. |
+| OKR key result | `Plans/OKR/` | The objective, numeric criteria with baselines and thresholds, qualitative conditions, and dated checks against sources. The card also records the key result’s weight within its objective, linked work items and their weights, and links to projects with supporting material. An older key result may still hold the objective as text until someone selects a plan. |
+| Snapshot or review | `Reports/` | A sourced account of a period, with the date through which it is current. |
+| Report template | `Settings/Templates/Reports/` | The intended reader, editorial rules, and Markdown structure. Each version is a separate file in the template folder. A report issue links to the version it uses. |
+| Report series | `Settings/Formats/ReportSeries/` | The series name, template ID, frequency, and start of the first period. Saved issues determine which period comes next. |
+| Source and processing record | `Sources/` | The original and the facts extracted from it, with their provenance. |
+| Arrival date | `Sources/Arrivals/` | The first recorded date the material arrived, its Inbox path, and its SHA-256 digest. The arrival date for older material may be unknown. |
+| Archive | `Archive/` | Material set aside for safekeeping. A closed plan’s snapshot stays in its original file in `Plans/`. |
+| Formats and rules | `Settings/` | Personal settings, templates, and enabled features. |
+
+The vault root contains `Home.md` and `Start-Here.md`. The names are readable, and the code uses stable keys and paths from settings. You can put the vault in any folder you choose.
+
+## People have their own cards
+
+One person can work on several projects, participate in different areas, be a customer, or be someone you know socially. Keep one card for that person. “Team,” “Customers,” and “Family” can be groups, filters, or views over the same directory.
+
+A basic card has a stable ID, a name, aliases, and relationships. Add contact details, roles, agreements, dated observations, and availability as needed. To credit someone with a contribution, record evidence of what they did. A name and job title alone cannot establish that. Each observation identifies a date, a source, and the work it concerns.
+
+In **People**, the owner selects their own card and team. To answer “Who on my team should I ask?”, Codex checks the group membership and the recorded facts about its members. It cites the line in the group card for membership and a line in the original source for the person’s role. [Me and my team](guide.en.md#me-and-my-team)
+
+The location depends on what you want to record.
+
+- `People/` holds accumulated facts and interactions.
+- `Directions/` links the person to an area and records their role there.
+- `Projects/` records participation in specific work and the detailed status of the outcome.
+- `Plans/` records participation and, when provided, the availability calendar.
+- `Reports/` holds a review for a chosen period, including a performance review (PerfRew).
+- `Settings/Formats/` holds rules for one-on-ones, team observations, contacts, or reviews.
+
+Performance reviews and evaluations are optional. A card for a personal acquaintance needs no performance metrics, recurring assessment, or corporate fields. Personal facts have their own access and search scope. Shared project search does not automatically include them.
+
+## An ongoing area and a finite cycle
+
+An area can continue indefinitely. For example, preparations for peak season recur every year. Each cycle has its own period, work items, and readiness criteria. The area persists from one cycle to the next.
+
+A plan can represent a cycle by grouping existing work. Add a project when it has a distinct outcome and status of its own. A single plan is enough when a project or report would simply repeat its contents.
+
+To move to the next cycle, follow these steps.
+
+1. Preview the previous cycle, check its work items and dates, then confirm closure.
+2. Create a new plan for the selected work from one or more areas.
+3. Carry over only unfinished work you have checked is still relevant. Preserve its history and IDs.
+4. Assess the new cycle’s readiness using evidence for this cycle. Last year’s results describe last year’s work.
+
+## Views and history
+
+In the first scenario for stage 3, plans link to existing tasks. A task’s card supplies its agreed due date from `due`. Changing it through Codex saves the new date and adds one history entry to the same card. The owner chooses the names of plans and can group tasks from several areas in one plan. [Try one task in two plans across three example areas](guide.en.md#one-task-in-two-plans)
+
+The browser and Obsidian Gantt charts read the selected plan’s work items and their shared task cards. A task can record a planned start (`start`), agreed due date (`due`), forecast (`forecast`), confirmed completion date (`completed`), and the sections **Summary** and **Latest**. Its Markdown holds edits, links to evidence, and a marker identifying the revision Codex has reviewed. Different plans can group the same tasks in different ways. An OKR key result links to those work items by ID, and a report captures a snapshot for a period. [Gantt screens and how edits reach Codex](gantt.en.md) · [Objectives and key results](guide.en.md#objectives-and-key-results)
+
+A card’s update date tells you when it changed. Establishing which events it covers requires evidence. Preserve the provenance of each fact in the metadata and links.

@@ -1,3 +1,4 @@
+import {demoText} from "./demo-language.js";
 import { mountCleanup } from "./demo-cleanup.js";
 
 (() => {
@@ -11,6 +12,36 @@ import { mountCleanup } from "./demo-cleanup.js";
   let justSaved;
   let draft = { title: "", noteTitle: "", body: "" };
   let pendingCreate;
+  let resumedQuestion;
+
+  function restoreLanguageSwitch() {
+    try {
+      const key = "second-brain.demo.switch." + guide.vaultId;
+      const saved = JSON.parse(sessionStorage.getItem(key));
+      sessionStorage.removeItem(key);
+      if (!saved) return;
+      for (const name of Object.keys(draft)) {
+        if (typeof saved.draft?.[name] === "string") draft[name] = saved.draft[name];
+      }
+      pendingCreate = saved.pendingCreate;
+      if (saved.hash === location.hash) resumedQuestion = saved.question;
+    } catch { /* Session storage is optional. */ }
+  }
+
+  document.querySelector("[data-language-switch]")?.addEventListener("click", event => {
+    if (!guide) return;
+    const selected = detail.querySelector(".question-button[aria-pressed=true]");
+    const question = selected && {id: selected.dataset.question,
+      open: detail.querySelector(".source-button")?.getAttribute("aria-expanded") === "true"};
+    try {
+      sessionStorage.setItem("second-brain.demo.switch." + guide.vaultId,
+        JSON.stringify({hash: location.hash, question, draft, pendingCreate}));
+    } catch {
+      if (Object.values(draft).some(Boolean) && !window.confirm(demoText(
+        "Черновик не удастся перенести. Переключить язык и потерять введённый текст?",
+        "This browser cannot keep your draft. Switch languages and discard the text?"))) event.preventDefault();
+    }
+  });
 
   function el(tag, className, content) {
     const element = document.createElement(tag);
@@ -33,21 +64,22 @@ import { mountCleanup } from "./demo-cleanup.js";
 
   async function api(path, payload) {
     let response;
+    const headers = {"X-Brain-Language": document.documentElement.lang};
     try {
       response = await fetch("/api/" + path, payload === undefined
-        ? { cache: "no-store" }
-        : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+        ? { cache: "no-store", headers }
+        : { method: "POST", headers: {...headers, "Content-Type": "application/json"}, body: JSON.stringify(payload) });
     } catch {
-      throw new Error("Не удалось связаться с локальным хранилищем. Проверьте, что деморежим запущен.");
+      throw new Error(demoText("Не удалось связаться с локальным хранилищем. Проверьте, что деморежим запущен.", "Could not reach the local vault. Check that the demo server is running."));
     }
     let data;
     try {
       data = await response.json();
     } catch {
-      throw new Error("Хранилище вернуло неожиданный ответ. Попробуйте ещё раз.");
+      throw new Error(demoText("Хранилище вернуло неожиданный ответ. Попробуйте ещё раз.", "The vault returned an unexpected response. Try again."));
     }
     if (!response.ok) {
-      const error = new Error(data.error || "Не удалось выполнить запрос.");
+      const error = new Error(data.error || demoText("Не удалось выполнить запрос.", "The request failed."));
       error.status = response.status;
       throw error;
     }
@@ -69,13 +101,13 @@ import { mountCleanup } from "./demo-cleanup.js";
     const total = guide.scenarios.length;
     const startLabel = document.querySelector(".hero-start")?.firstChild;
     if (startLabel?.nodeType === Node.TEXT_NODE) {
-      let action = "Начать знакомство";
-      if (count === total && total) action = "Добавить своё направление";
-      else if (seen.size) action = "Продолжить знакомство";
+      let action = demoText("Начать знакомство", "Start the guide");
+      if (count === total && total) action = demoText("Добавить своё направление", "Add your own area");
+      else if (seen.size) action = demoText("Продолжить знакомство", "Continue the guide");
       startLabel.textContent = action + " ";
     }
     document.querySelectorAll("[data-progress]").forEach(node => {
-      node.textContent = count + " из " + total + " пройдено";
+      node.textContent = count + demoText(" из ", " of ") + total + demoText(" пройдено", " completed");
     });
     document.querySelectorAll("[data-progress-bar]").forEach(node => {
       node.style.width = (total ? count / total * 100 : 0) + "%";
@@ -114,10 +146,10 @@ import { mountCleanup } from "./demo-cleanup.js";
 
   function showSource(source) {
     const section = el("section", "source-view");
-    section.setAttribute("aria-label", "Фрагмент исходного Markdown-файла");
+    section.setAttribute("aria-label", demoText("Фрагмент исходного Markdown-файла", "Excerpt from the Markdown source"));
     section.tabIndex = -1;
     const range = source.start === source.end
-      ? "строка " + source.start : "строки " + source.start + "–" + source.end;
+      ? demoText("строка ", "line ") + source.start : demoText("строки ", "lines ") + source.start + "–" + source.end;
     section.append(el("h3", "source-path", source.path), el("p", "source-range", range));
     const lines = el("div", "source-lines");
     for (const item of source.lines) {
@@ -144,11 +176,12 @@ import { mountCleanup } from "./demo-cleanup.js";
       const query = input.value.trim();
       if (query) go(questionHash(query));
       else {
-        input.setCustomValidity("Введите вопрос или слова из записи.");
+        input.setCustomValidity(demoText("Введите вопрос или слова из записи.", "Enter a question or some words from the record."));
         input.reportValidity();
       }
     });
     const suggestion = form.querySelector(".suggested-query");
+    if (guide?.suggestedQuery) suggestion.textContent = guide.suggestedQuery;
     suggestion.addEventListener("click", () => {
       input.value = suggestion.textContent;
       input.setCustomValidity("");
@@ -169,25 +202,26 @@ import { mountCleanup } from "./demo-cleanup.js";
     let source = item.source;
 
     function label() {
-      anchor.textContent = source.path + " · строка " + source.start;
+      anchor.textContent = source.path + demoText(" · строка ", " · line ") + source.start;
       anchor.href = source.href;
     }
 
     async function open() {
       fragment.setAttribute("aria-busy", "true");
       fragment.hidden = false;
-      fragment.textContent = "Открываем запись…";
+      fragment.textContent = demoText("Открываем запись…", "Opening the record…");
       anchor.setAttribute("aria-expanded", "true");
       try {
         const fresh = await api("citation", {
-          id: source.id || item.id, line: source.start, ref: source.ref, archivePlan: source.archivePlan
+          id: source.id || item.id, line: source.start, ref: source.ref,
+          archivePlan: source.archivePlan, section: source.section
         });
         if (!wrapper.isConnected) return;
         source = fresh;
         label();
         fragment.replaceChildren(showSource(source));
       } catch (error) {
-        const retry = button("Повторить вопрос", "button button-secondary");
+        const retry = button(demoText("Повторить вопрос", "Ask again"), "button button-secondary");
         retry.addEventListener("click", () => go(questionHash(query)));
         fragment.replaceChildren(errorMessage(error), retry);
       } finally {
@@ -209,7 +243,7 @@ import { mountCleanup } from "./demo-cleanup.js";
   }
 
   async function queryResults(results, query) {
-    const status = el("p", "query-status", "Ищем в трёх направлениях…");
+    const status = el("p", "query-status", demoText("Ищем в трёх направлениях…", "Searching all three areas…"));
     status.setAttribute("role", "status");
     results.append(status);
     try {
@@ -217,12 +251,12 @@ import { mountCleanup } from "./demo-cleanup.js";
       if (!results.isConnected) return;
       if (response.items.length && !response.message) {
         status.className = "sr-only";
-        status.textContent = "Записей в ответе — " + response.items.length + ".";
+        status.textContent = demoText("Записей в ответе — ", "Records in this answer: ") + response.items.length + ".";
       } else {
-        status.textContent = response.message || "В записях нет ответа на этот вопрос.";
+        status.textContent = response.message || demoText("В записях нет ответа на этот вопрос.", "No record answers this question.");
       }
       if (response.items.length) {
-        results.prepend(el("h2", "panel-heading", "Ответ по записям"));
+        results.prepend(el("h2", "panel-heading", demoText("Ответ по записям", "Answer from your records")));
         const list = el("div", "answer-records");
         response.items.forEach((item, index) => {
           const card = el("article", "query-record");
@@ -235,7 +269,7 @@ import { mountCleanup } from "./demo-cleanup.js";
       }
     } catch (error) {
       if (!results.isConnected) return;
-      const retry = button("Повторить поиск", "button button-secondary");
+      const retry = button(demoText("Повторить поиск", "Search again"), "button button-secondary");
       retry.addEventListener("click", () => go(questionHash(query)));
       results.replaceChildren(errorMessage(error), retry);
     }
@@ -243,14 +277,14 @@ import { mountCleanup } from "./demo-cleanup.js";
 
   function askPage(params) {
     const query = (params.get("q") || "").trim();
-    detail.append(header("#home", "Все примеры", "Спросить по записям",
-      "Задайте вопрос по одному или нескольким из трёх направлений."));
+    detail.append(header("#home", demoText("Все примеры", "All examples"), demoText("Спросить по записям", "Ask your records"),
+      demoText("Задайте вопрос по одному или нескольким из трёх направлений.", "Ask about one or more of the three areas.")));
     const box = el("div", "panel query-form-panel");
     box.append(freeQuestionForm(query));
     detail.append(box);
     if (query) {
       const results = el("section", "query-results");
-      results.setAttribute("aria-label", "Ответ на вопрос");
+      results.setAttribute("aria-label", demoText("Ответ на вопрос", "Answer to the question"));
       detail.append(results);
       queryResults(results, query);
     }
@@ -259,7 +293,7 @@ import { mountCleanup } from "./demo-cleanup.js";
   // Re-read the answer and its source together when the reader opens the file.
   function answerPanel(placeholder) {
     const panel = el("section", "panel answer-panel");
-    const heading = el("h2", "panel-heading", "Ответ");
+    const heading = el("h2", "panel-heading", demoText("Ответ", "Answer"));
     const content = el("div", "answer-content");
     const status = el("span", "sr-only");
     status.setAttribute("role", "status");
@@ -277,7 +311,7 @@ import { mountCleanup } from "./demo-cleanup.js";
     async function ask(payload, onSource, opened = false) {
       const version = ++revision;
       panel.setAttribute("aria-busy", "true");
-      const loading = opened ? "Открываем файл…" : "Ищем в записях…";
+      const loading = opened ? demoText("Открываем файл…", "Opening the file…") : demoText("Ищем в записях…", "Searching your records…");
       if (!opened) content.replaceChildren(el("p", "answer-placeholder", loading));
       status.textContent = loading;
       try {
@@ -288,7 +322,7 @@ import { mountCleanup } from "./demo-cleanup.js";
         status.textContent = result.answer;
         if (!result.source) return;
 
-        const disclosure = button(opened ? "Скрыть источник" : "Открыть источник", "source-button");
+        const disclosure = button(opened ? demoText("Скрыть источник", "Hide source") : demoText("Открыть источник", "Open source"), "source-button");
         disclosure.setAttribute("aria-expanded", String(opened));
         const sourceId = "active-source";
         const source = showSource(result.source);
@@ -301,7 +335,7 @@ import { mountCleanup } from "./demo-cleanup.js";
             ask(payload, onSource, true);
           } else {
             source.hidden = true;
-            disclosure.textContent = "Открыть источник";
+            disclosure.textContent = demoText("Открыть источник", "Open source");
             disclosure.setAttribute("aria-expanded", "false");
           }
         });
@@ -317,7 +351,7 @@ import { mountCleanup } from "./demo-cleanup.js";
         if (version !== revision || !panel.isConnected) return;
         panel.removeAttribute("aria-busy");
         status.textContent = "";
-        const retry = button(opened ? "Открыть ещё раз" : "Повторить поиск", "button button-secondary");
+        const retry = button(opened ? demoText("Открыть ещё раз", "Open again") : demoText("Повторить поиск", "Search again"), "button button-secondary");
         retry.addEventListener("click", () => ask(payload, onSource, opened));
         content.replaceChildren(errorMessage(error), retry);
       }
@@ -328,17 +362,19 @@ import { mountCleanup } from "./demo-cleanup.js";
 
   function scenarioPage(scenario) {
     const index = guide.scenarios.indexOf(scenario);
-    const chapter = header("#home", "Все примеры", scenario.title, scenario.description,
-      "Пример " + (index + 1) + " из " + guide.scenarios.length);
+    const chapter = header("#home", demoText("Все примеры", "All examples"), scenario.title, scenario.description,
+      demoText("Пример ", "Example ") + (index + 1) + demoText(" из ", " of ") + guide.scenarios.length);
     chapter.classList.add("chapter-header", "chapter-" + scenario.id);
     detail.append(chapter);
     const row = el("div", "detail-layout");
     const controls = el("section", "panel questions-panel");
-    controls.append(el("h2", "panel-heading", "Выберите вопрос"));
+    controls.append(el("h2", "panel-heading", demoText("Выберите вопрос", "Choose a question")));
+    if (scenario.questions.some(q => q.sourceLanguage === "ru"))
+      controls.append(el("p", "direction-note", "This vault contains the original Russian examples. Answers cite the Russian records."));
     const questions = el("div", "questions");
-    const answers = answerPanel("Задайте вопрос и откройте строку, на которую опирается ответ.");
+    const answers = answerPanel(demoText("Задайте вопрос и откройте строку, на которую опирается ответ.", "Choose a question to see the answer and its source line."));
     const actions = el("nav", "detail-actions");
-    actions.setAttribute("aria-label", "Продолжить знакомство");
+    actions.setAttribute("aria-label", demoText("Продолжить знакомство", "Continue the guide"));
     const buttons = new Map();
     let selected;
 
@@ -349,7 +385,7 @@ import { mountCleanup } from "./demo-cleanup.js";
         const checked = seen.has(q.id);
         b.classList.toggle("was-read", checked);
         b.querySelector(".question-mark").textContent = checked ? "✓" : "↗";
-        const description = [checked && "Источник просмотрен.", q.goal && q.recordTitle, q.goal, q.text];
+        const description = [checked && demoText("Источник просмотрен.", "Source viewed."), q.goal && q.recordTitle, q.goal, q.text];
         b.setAttribute("aria-label", description.filter(Boolean).join(" "));
       }
     }
@@ -358,7 +394,7 @@ import { mountCleanup } from "./demo-cleanup.js";
       actions.replaceChildren();
       const nextQuestion = scenario.questions.find(q => !seen.has(q.id));
       if (nextQuestion && nextQuestion.id !== selected && selected && seen.has(selected)) {
-        const next = button("Следующий вопрос →", "button button-primary");
+        const next = button(demoText("Следующий вопрос →", "Next question →"), "button button-primary");
         next.addEventListener("click", () => {
           const target = buttons.get(nextQuestion.id);
           target.focus();
@@ -369,12 +405,24 @@ import { mountCleanup } from "./demo-cleanup.js";
       const later = [...guide.scenarios.slice(index + 1), ...guide.scenarios.slice(0, index)];
       const nextExample = later.find(s => !complete(s));
       const primary = complete(scenario) ? "button button-primary" : "button button-secondary";
-      if (nextExample) actions.append(link("Следующий пример →", "#example/" + nextExample.id, primary));
-      else actions.append(link("Добавить своё направление →", "#new", primary));
+      if (nextExample) actions.append(link(demoText("Следующий пример →", "Next example →"), "#example/" + nextExample.id, primary));
+      else actions.append(link(demoText("Добавить своё направление →", "Add your own area →"), "#new", primary));
+    }
+
+    function chooseQuestion(id, open = false) {
+      selected = id;
+      syncQuestions();
+      nextAction();
+      answers.ask({ questionId: id }, () => {
+        markSeen(id);
+        syncQuestions();
+        nextAction();
+      }, open);
     }
 
     for (const question of scenario.questions) {
       const b = button("", "question-button");
+      b.dataset.question = question.id;
       const mark = el("span", "question-mark");
       mark.setAttribute("aria-hidden", "true");
       const copy = el("span", "question-copy");
@@ -383,44 +431,40 @@ import { mountCleanup } from "./demo-cleanup.js";
       }
       copy.append(el("span", "question-label", question.text));
       b.append(copy, mark);
-      b.addEventListener("click", () => {
-        selected = question.id;
-        syncQuestions();
-        nextAction();
-        answers.ask({ questionId: question.id }, () => {
-          markSeen(question.id);
-          syncQuestions();
-          nextAction();
-        });
-      });
+      b.addEventListener("click", () => chooseQuestion(question.id));
       questions.append(b);
       buttons.set(question.id, b);
     }
-    controls.append(questions, link("Задать свой вопрос по трём направлениям →", "#ask", "ask-other"));
+    controls.append(questions, link(demoText("Задать свой вопрос по трём направлениям →", "Ask your own question across all three areas →"), "#ask", "ask-other"));
     row.append(controls, answers.panel);
     detail.append(row, actions);
-    syncQuestions();
-    nextAction();
+    if (resumedQuestion && buttons.has(resumedQuestion.id)) {
+      chooseQuestion(resumedQuestion.id, resumedQuestion.open);
+      resumedQuestion = null;
+    } else {
+      syncQuestions();
+      nextAction();
+    }
   }
 
   function minePage() {
-    detail.append(header("#home", "Все примеры", "Мои направления",
-      "Здесь собраны ваши направления и связанные с ними записи."));
+    detail.append(header("#home", demoText("Все примеры", "All examples"), demoText("Мои направления", "My areas"),
+      demoText("Здесь собраны ваши направления и связанные с ними записи.", "Browse your areas and their records.")));
     if (guide.custom.length) {
       const list = el("div", "direction-list");
       for (const direction of guide.custom) {
         const a = link("", "#direction/" + encodeURIComponent(direction.id), "panel direction-link");
         a.append(el("h2", "panel-heading", direction.title));
         if (direction.notes.length) a.append(el("p", "direction-note", direction.notes.map(n => n.title).join(" · ")));
-        a.append(el("span", "back-link", "Открыть направление →"));
+        a.append(el("span", "back-link", demoText("Открыть направление →", "Open area →")));
         list.append(a);
       }
       detail.append(list);
     }
     const cta = el("div", guide.custom.length ? "detail-actions" : "panel empty-state");
-    if (!guide.custom.length) cta.append(el("h2", "panel-heading", "Какую тему хотите запомнить?"),
-      el("p", "detail-intro", "Добавьте свою тему и сохраните в ней первый факт."));
-    cta.append(link("Добавить направление", "#new", "button button-primary"));
+    if (!guide.custom.length) cta.append(el("h2", "panel-heading", demoText("Какую тему хотите запомнить?", "What would you like to keep track of?")),
+      el("p", "detail-intro", demoText("Добавьте свою тему и сохраните в ней первый факт.", "Add a topic and save your first note about it.")));
+    cta.append(link(demoText("Добавить направление", "Add an area"), "#new", "button button-primary"));
     detail.append(cta);
   }
 
@@ -443,14 +487,14 @@ import { mountCleanup } from "./demo-cleanup.js";
   }
 
   function newPage() {
-    detail.append(header("#mine", "Мои направления", "Своё направление",
-      "Выберите тему и запишите одну подробность, к которой захотите вернуться."));
+    detail.append(header("#mine", demoText("Мои направления", "My areas"), demoText("Своё направление", "Your own area"),
+      demoText("Выберите тему и запишите одну подробность, к которой захотите вернуться.", "Choose a topic and write down a detail you want to find again.")));
     const form = el("form", "panel direction-form");
-    const title = field(form, "title", "Название направления", "Например, «Сад»", false);
-    const note = field(form, "noteTitle", "Название первой заметки", "Например, «Рассада на окне»", false);
-    const body = field(form, "body", "Что хотите запомнить?", "Запишите наблюдение своими словами", true);
+    const title = field(form, "title", demoText("Название направления", "Area name"), demoText("Например, «Сад»", "For example, Garden"), false);
+    const note = field(form, "noteTitle", demoText("Название первой заметки", "First note title"), demoText("Например, «Рассада на окне»", "For example, Seedlings on the windowsill"), false);
+    const body = field(form, "body", demoText("Что хотите запомнить?", "What would you like to remember?"), demoText("Запишите наблюдение своими словами", "Write an observation in your own words"), true);
     const errors = el("div", "form-feedback");
-    const submit = el("button", "button button-primary", "Сохранить направление");
+    const submit = el("button", "button button-primary", demoText("Сохранить направление", "Save area"));
     submit.type = "submit";
     form.append(errors, submit);
     form.addEventListener("submit", async event => {
@@ -458,7 +502,7 @@ import { mountCleanup } from "./demo-cleanup.js";
       if (submit.disabled) return;
       for (const input of [title, note, body]) {
         if (!input.value.trim()) {
-          input.setCustomValidity("Заполните это поле.");
+          input.setCustomValidity(demoText("Заполните это поле.", "Fill in this field."));
           input.reportValidity();
           return;
         }
@@ -470,7 +514,7 @@ import { mountCleanup } from "./demo-cleanup.js";
       const requestId = pendingCreate.id;
       errors.replaceChildren();
       submit.disabled = true;
-      submit.textContent = "Сохраняем…";
+      submit.textContent = demoText("Сохраняем…", "Saving…");
       form.setAttribute("aria-busy", "true");
       try {
         const created = await api("directions", { ...values, requestId });
@@ -489,7 +533,7 @@ import { mountCleanup } from "./demo-cleanup.js";
       } finally {
         form.removeAttribute("aria-busy");
         submit.disabled = false;
-        submit.textContent = "Сохранить направление";
+        submit.textContent = demoText("Сохранить направление", "Save area");
       }
     });
     detail.append(form);
@@ -497,17 +541,17 @@ import { mountCleanup } from "./demo-cleanup.js";
 
   function directionPage(direction) {
     const intro = justSaved === direction.id
-      ? "Направление и первая заметка сохранены. Теперь найдите свой факт."
-      : "Найдите факт в заметке и проверьте строку источника.";
+      ? demoText("Направление и первая заметка сохранены. Теперь найдите свой факт.", "Your area and first note are saved. Try finding the detail you recorded.")
+      : demoText("Найдите факт в заметке и проверьте строку источника.", "Find a fact in the note and check its source line.");
     justSaved = undefined;
-    detail.append(header("#mine", "Мои направления", direction.title, intro));
+    detail.append(header("#mine", demoText("Мои направления", "My areas"), direction.title, intro));
     if (!direction.notes.length) {
-      detail.append(el("p", "panel empty-state", "В направлении пока нет заметок."));
+      detail.append(el("p", "panel empty-state", demoText("В направлении пока нет заметок.", "This area has no notes yet.")));
       return;
     }
     const row = el("div", "detail-layout");
     const form = el("form", "panel custom-search");
-    form.append(el("h2", "panel-heading", "Поиск по заметке"));
+    form.append(el("h2", "panel-heading", demoText("Поиск по заметке", "Search a note")));
     const note = el("select");
     for (const item of direction.notes) {
       const option = el("option", "", item.title);
@@ -518,32 +562,32 @@ import { mountCleanup } from "./demo-cleanup.js";
     if (direction.notes.length === 1) {
       noteField.append(el("p", "direction-note", direction.notes[0].title));
     } else {
-      const noteLabel = el("label", "", "Заметка");
+      const noteLabel = el("label", "", demoText("Заметка", "Note"));
       note.id = "note-choice";
       noteLabel.htmlFor = note.id;
       noteField.append(noteLabel, note);
     }
     const queryField = el("div", "form-field");
-    const label = el("label", "", "Ваш вопрос");
+    const label = el("label", "", demoText("Ваш вопрос", "Your question"));
     const query = el("input");
     query.type = "search";
     query.required = true;
     query.maxLength = 1000;
     query.id = "custom-query";
     label.htmlFor = query.id;
-    query.placeholder = "Что вы хотите вспомнить?";
+    query.placeholder = demoText("Что вы хотите вспомнить?", "What would you like to find?");
     queryField.append(label, query);
-    const search = el("button", "button button-primary", "Найти ответ");
+    const search = el("button", "button button-primary", demoText("Найти ответ", "Find the answer"));
     search.type = "submit";
     form.append(noteField, queryField, search);
-    const answers = answerPanel("Здесь появится найденный в заметке фрагмент.");
+    const answers = answerPanel(demoText("Здесь появится найденный в заметке фрагмент.", "The matching passage from the note will appear here."));
     note.addEventListener("change", () => answers.reset());
     query.addEventListener("input", () => query.setCustomValidity(""));
     form.addEventListener("submit", event => {
       event.preventDefault();
       const text = query.value.trim();
       if (!text) {
-        query.setCustomValidity("Введите вопрос или слова из заметки.");
+        query.setCustomValidity(demoText("Введите вопрос или слова из заметки.", "Enter a question or some words from the note."));
         query.reportValidity();
         return;
       }
@@ -583,7 +627,7 @@ import { mountCleanup } from "./demo-cleanup.js";
       if (route === "new") newPage();
       if (route === "direction") directionPage(custom);
       const heading = detail.querySelector("h1");
-      document.title = heading.textContent + " · Второй мозг";
+      document.title = heading.textContent + demoText(" · Второй мозг", " · Second Brain");
       heading.focus({ preventScroll: true });
     }
     window.scrollTo(0, 0);
@@ -593,7 +637,9 @@ import { mountCleanup } from "./demo-cleanup.js";
     if (guideError) guideError.hidden = true;
     try {
       guide = await api("guide");
+      document.getElementById("home-question").replaceChildren(freeQuestionForm());
       progressKey = "second-brain.demo.progress.v1." + (guide.vaultId || location.host);
+      restoreLanguageSwitch();
       try {
         const saved = JSON.parse(localStorage.getItem(progressKey));
         if (Array.isArray(saved)) seen = new Set(saved);
@@ -602,7 +648,7 @@ import { mountCleanup } from "./demo-cleanup.js";
       renderRoute();
     } catch (error) {
       if (guideError) {
-        const retry = button("Повторить", "button button-secondary");
+        const retry = button(demoText("Повторить", "Try again"), "button button-secondary");
         retry.addEventListener("click", loadGuide);
         guideError.replaceChildren(errorMessage(error), retry);
         guideError.hidden = false;
@@ -614,7 +660,6 @@ import { mountCleanup } from "./demo-cleanup.js";
     event.preventDefault();
     document.getElementById("content").focus();
   });
-  document.getElementById("home-question").append(freeQuestionForm());
   mountCleanup(document.getElementById("guide-cleanup"), api, el, {guide:true});
   window.addEventListener("hashchange", renderRoute);
   loadGuide();

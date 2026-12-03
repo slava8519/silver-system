@@ -1,8 +1,9 @@
+import {uiText} from "./workspace-language.js";
 import {guardEditor, openEditorDialog} from "./editor-dialog.js";
 
 // A card and a report have different write operations, but share a draft, revision
 // check, conflict review and save lifecycle. Values are those of the displayed controls.
-export function documentForm(ui, {form, fields, original, read, valuesOf, save, onSaved, dialog, cancel, saveLabel = "Сохранить"}) {
+export function documentForm(ui, {form, fields, original, read, valuesOf, save, onSaved, dialog, cancel, saveLabel = uiText("Сохранить")}) {
   const {node, button, notice} = ui;
   const entries = Object.entries(fields);
   const values = () => Object.fromEntries(entries.map(([key, field]) => [key, field.value]));
@@ -17,7 +18,7 @@ export function documentForm(ui, {form, fields, original, read, valuesOf, save, 
   const actions = node("div", "work-tools editor-actions");
   actions.append(submit);
   if (cancel) actions.append(cancel);
-  else if (dialog) actions.append(button("Отменить", "button button-secondary", () => session.requestClose()));
+  else if (dialog) actions.append(button(uiText("Отменить"), "button button-secondary", () => session.requestClose()));
   form.append(feedback, actions);
   const session = dialog
     ? openEditorDialog({...dialog, content:form, isDirty:dirty, isBusy:() => busy})
@@ -29,15 +30,15 @@ export function documentForm(ui, {form, fields, original, read, valuesOf, save, 
     const current = valuesOf(latest);
     const differences = node("details", "editor-differences");
     differences.open = true;
-    differences.append(node("summary", "", "Текущая версия файла"));
+    differences.append(node("summary", "", uiText("Текущая версия файла")));
     for (const [key, field] of entries) {
       if (current[key] === mergeBase[key]) continue;
       const label = field.labels?.[0]?.textContent || field.name;
-      differences.append(node("strong", "", label), node("pre", "record-body", current[key] || "Поле пусто"));
+      differences.append(node("strong", "", label), node("pre", "record-body", current[key] || uiText("Поле пусто")));
     }
-    if (differences.childElementCount === 1) differences.append(node("p", "muted", "Изменились другие данные файла."));
+    if (differences.childElementCount === 1) differences.append(node("p", "muted", uiText("Изменились другие данные файла.")));
     reviewing = true;
-    feedback.append(differences, button("Сверил с файлом — продолжить правку", "button button-secondary", () => {
+    feedback.append(differences, button(uiText("Сверил с файлом — продолжить правку"), "button button-secondary", () => {
       for (const [key, field] of entries) {
         if (field.value === mergeBase[key] && field.value !== current[key]) {
           field.value = current[key];
@@ -48,7 +49,7 @@ export function documentForm(ui, {form, fields, original, read, valuesOf, save, 
       revision = latest.revision;
       reviewing = false;
       submit.disabled = false;
-      feedback.replaceChildren(node("p", "muted", "Проверьте текст и сохраните правку."));
+      feedback.replaceChildren(node("p", "muted", uiText("Проверьте текст и сохраните правку.")));
     }));
   }
 
@@ -60,7 +61,7 @@ export function documentForm(ui, {form, fields, original, read, valuesOf, save, 
     // Freeze both the fields and the formatting toolbar while this draft is being saved.
     form.inert = true;
     form.setAttribute("aria-busy", "true");
-    submit.textContent = "Сохранение…";
+    submit.textContent = uiText("Сохранение…");
     feedback.replaceChildren();
     try {
       const result = await save(values(), base, revision);

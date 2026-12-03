@@ -1,9 +1,10 @@
+import {uiText} from "./workspace-language.js";
 const projectFields = {
-  status: "Статус", due: "Срок", next_step: "Следующий шаг",
-  event: "События проекта", summary: "Коротко по событиям проекта"
+  status: uiText("Статус"), due: uiText("Срок"), next_step: uiText("Следующий шаг"),
+  event: uiText("События проекта"), summary: uiText("Коротко по событиям проекта")
 };
-const personScopes = {shared: "Для общего поиска", personal: "Личные сведения"};
-const titles = {triage: "Вопросы владельцу", rules: "Правила направлений"};
+const personScopes = {shared: uiText("Для общего поиска"), personal: uiText("Личные сведения")};
+const titles = {triage: uiText("Вопросы владельцу"), rules: uiText("Правила направлений")};
 const pageSize = 10;
 const queueURL = (mode, offset = 0) => "#inbox?view=" + mode + (offset ? "&offset=" + offset : "");
 
@@ -11,16 +12,16 @@ export function batchViews({node, link, button, section, labelled, notice, api, 
   function describeRule(rule) {
     const summary = node("div", "batch-rule-text");
     if (rule.error) {
-      summary.append(notice(rule.error), node("p", "muted", "Исправьте файл правила в Obsidian и обновите страницу."), node("code", "record-path", rule.path));
+      summary.append(notice(rule.error), node("p", "muted", uiText("Исправьте файл правила в Obsidian и обновите страницу.")), node("code", "record-path", rule.path));
       return summary;
     }
     if (!rule.revision) {
-      summary.append(node("p", "muted", "Действуют настройки по умолчанию."));
+      summary.append(node("p", "muted", uiText("Действуют настройки по умолчанию.")));
     }
     const values = node("dl", "batch-policy");
     for (const [label, keys, names, empty] of [
-      ["Проект", rule.project_fields, projectFields, "Обновления отключены"],
-      ["Карточки людей", rule.person_visibilities, personScopes, "Запись отключена"]
+      [uiText("Проект"), rule.project_fields, projectFields, uiText("Обновления отключены")],
+      [uiText("Карточки людей"), rule.person_visibilities, personScopes, uiText("Запись отключена")]
     ]) {
       const row = node("div");
       row.append(node("dt", "", label), node("dd", "", keys.map(key => names[key] || key).join(", ") || empty));
@@ -53,14 +54,14 @@ export function batchViews({node, link, button, section, labelled, notice, api, 
     card.append(heading, describeRule(rule));
     if (rule.error) return card;
     const details = node("details", "batch-editor");
-    const toggle = node("summary", "text-link", rule.revision ? "Изменить правило" : "Настроить правило");
+    const toggle = node("summary", "text-link", rule.revision ? uiText("Изменить правило") : uiText("Настроить правило"));
     const form = node("form", "fact-correction");
     const instructions = node("textarea");
     instructions.name = "instructions";
     instructions.rows = 3;
     instructions.required = true;
     instructions.value = rule.instructions;
-    const fields = group("Что можно записать в проект", "project_fields", projectFields, rule.project_fields);
+    const fields = group(uiText("Что можно записать в проект"), "project_fields", projectFields, rule.project_fields);
     const eventCheck = fields.querySelector('input[value="event"]');
     const summaryCheck = fields.querySelector('input[value="summary"]');
     summaryCheck.addEventListener("change", () => {
@@ -69,16 +70,16 @@ export function batchViews({node, link, button, section, labelled, notice, api, 
     eventCheck.addEventListener("change", () => {
       if (!eventCheck.checked) summaryCheck.checked = false;
     });
-    const scopes = group("Что можно сохранить о людях", "person_visibilities", personScopes, rule.person_visibilities);
-    const save = node("button", "button button-primary", "Сохранить правило");
+    const scopes = group(uiText("Что можно сохранить о людях"), "person_visibilities", personScopes, rule.person_visibilities);
+    const save = node("button", "button button-primary", uiText("Сохранить правило"));
     save.type = "submit";
     const feedback = node("div", "editor-feedback");
     feedback.setAttribute("aria-live", "polite");
-    form.append(labelled("Как распознать и разобрать материал", instructions), fields, scopes, feedback, save);
+    form.append(labelled(uiText("Как распознать и разобрать материал"), instructions), fields, scopes, feedback, save);
     details.append(toggle, form);
     card.append(details);
     if (saved) {
-      const message = node("p", "intake-success", "Правило сохранено.");
+      const message = node("p", "intake-success", uiText("Правило сохранено."));
       message.setAttribute("role", "status");
       card.append(message);
     }
@@ -102,13 +103,13 @@ export function batchViews({node, link, button, section, labelled, notice, api, 
           const result = await api("inbox/rules?offset=" + pageOffset + "&limit=" + pageSize);
           const latest = result.items.find(row => row.direction === rule.direction);
           if (!latest) {
-            feedback.append(node("p", "muted", "Направление больше не находится на этой странице. Откройте список правил заново."));
+            feedback.append(node("p", "muted", uiText("Направление больше не находится на этой странице. Откройте список правил заново.")));
             return;
           }
-          feedback.append(node("strong", "", "Текущие правила в файле"), describeRule(latest),
-            button("Сверил с файлом — продолжить", "button button-secondary", () => {
+          feedback.append(node("strong", "", uiText("Текущие правила в файле")), describeRule(latest),
+            button(uiText("Сверил с файлом — продолжить"), "button button-secondary", () => {
               revision = latest.revision;
-              feedback.replaceChildren(node("p", "muted", "Проверьте текст и разрешения перед сохранением."));
+              feedback.replaceChildren(node("p", "muted", uiText("Проверьте текст и разрешения перед сохранением.")));
               save.disabled = false;
               instructions.focus();
             }));
@@ -124,27 +125,27 @@ export function batchViews({node, link, button, section, labelled, notice, api, 
     location.append(node("span", "record-path", item.path));
     if (item.line > 0) {
       const orig = "/original/" + encodeURIComponent(item.revision) + "?start=" + encodeURIComponent(item.line);
-      location.append(link("Оригинал · строка " + item.line, orig, "text-link"));
+      location.append(link(uiText("Оригинал · строка ") + item.line, orig, "text-link"));
     } else if (item.source_path && !/\.(?:md|txt)$/i.test(item.source_path)) {
-      location.append(link("Скачать исходный файл", "/attachment/" + encodeURIComponent(item.revision), "text-link"));
+      location.append(link(uiText("Скачать исходный файл"), "/attachment/" + encodeURIComponent(item.revision), "text-link"));
     } else if (item.source_path) {
       location.append(node("span", "record-path", item.source_path));
     }
     card.append(location, node("h2", "work-heading", item.reason));
     if (item.quote) card.append(node("blockquote", "intake-quote", item.quote));
     if (item.status === "damaged") {
-      card.append(node("p", "muted", "Проверьте квитанцию разбора в Obsidian и обновите страницу."), node("code", "record-path", item.receipt_path));
+      card.append(node("p", "muted", uiText("Проверьте квитанцию разбора в Obsidian и обновите страницу.")), node("code", "record-path", item.receipt_path));
       return card;
     }
     const answer = node("div", "batch-reply");
     card.append(answer);
 
     function show(saved, focus = false) {
-      const state = node("p", "intake-success", saved.applying ? "Разбор начат" : "Уточнение для следующего разбора");
+      const state = node("p", "intake-success", saved.applying ? uiText("Разбор начат") : uiText("Уточнение для следующего разбора"));
       state.setAttribute("role", "status");
       answer.replaceChildren(state, node("p", "", saved.clarification));
       if (!saved.applying) {
-        const edit = button("Исправить уточнение", "button button-secondary", () => editAnswer(saved));
+        const edit = button(uiText("Исправить уточнение"), "button button-secondary", () => editAnswer(saved));
         answer.append(edit);
         if (focus) edit.focus({preventScroll:true});
       }
@@ -155,18 +156,18 @@ export function batchViews({node, link, button, section, labelled, notice, api, 
       input.name = "clarification";
       input.value = saved?.clarification || "";
       input.required = true;
-      const save = node("button", "button button-secondary", saved ? "Сохранить исправление" : "Передать уточнение");
+      const save = node("button", "button button-secondary", saved ? uiText("Сохранить исправление") : uiText("Передать уточнение"));
       save.type = "submit";
       const feedback = node("div", "editor-feedback");
       feedback.setAttribute("aria-live", "polite");
-      form.append(labelled("Ваше уточнение", input), feedback, save);
-      const cancel = saved && button("Отменить", "button button-secondary", () => show(saved, true));
+      form.append(labelled(uiText("Ваше уточнение"), input), feedback, save);
+      const cancel = saved && button(uiText("Отменить"), "button button-secondary", () => show(saved, true));
       if (cancel) form.append(cancel);
       form.addEventListener("submit", async event => {
         event.preventDefault();
         if (save.disabled) return;
         const clarification = input.value.trim();
-        if (!clarification) { feedback.replaceChildren(notice("Введите уточнение.")); input.focus(); return; }
+        if (!clarification) { feedback.replaceChildren(notice(uiText("Введите уточнение."))); input.focus(); return; }
         save.disabled = true;
         if (cancel) cancel.disabled = true;
         feedback.replaceChildren();
@@ -190,25 +191,25 @@ export function batchViews({node, link, button, section, labelled, notice, api, 
   async function page(view, vault, mode, params) {
     const raw = Number(params.get("offset"));
     const offset = Number.isSafeInteger(raw) && raw >= 0 ? raw : 0;
-    view.append(pageHead(vault + " · Входящие", titles[mode], link("Ко входящим", "#inbox", "button button-secondary")));
+    view.append(pageHead(vault + uiText(" · Входящие"), titles[mode], link(uiText("Ко входящим"), "#inbox", "button button-secondary")));
     const {items, total, truncated} = await api("inbox/" + mode + "?offset=" + offset + "&limit=" + pageSize);
     if (mode === "triage" && items.length) {
-      view.append(node("p", "batch-lede", "Откройте исходную строку и добавьте недостающие сведения. Codex учтёт ваш ответ в следующий раз, когда вы попросите разобрать всё новое."));
+      view.append(node("p", "batch-lede", uiText("Откройте исходную строку и добавьте недостающие сведения. Codex учтёт ваш ответ в следующий раз, когда вы попросите разобрать всё новое.")));
     }
     for (const item of items) view.append(mode === "triage" ? triageCard(item) : ruleCard(item, offset));
     if (!items.length) {
-      const empty = section(offset ? "Страница пуста" : mode === "triage" ? "Открытых вопросов нет" : "Пока нет направлений");
-      if (offset) empty.append(link("К началу списка", queueURL(mode), "text-link"));
-      else if (mode === "triage") empty.append(node("p", "muted", "Здесь появятся фрагменты входящих, для которых Codex запросит уточнение."));
-      else empty.append(link("Создать направление", "#new/direction", "text-link"));
+      const empty = section(offset ? uiText("Страница пуста") : mode === "triage" ? uiText("Открытых вопросов нет") : uiText("Пока нет направлений"));
+      if (offset) empty.append(link(uiText("К началу списка"), queueURL(mode), "text-link"));
+      else if (mode === "triage") empty.append(node("p", "muted", uiText("Здесь появятся фрагменты входящих, для которых Codex запросит уточнение.")));
+      else empty.append(link(uiText("Создать направление"), "#new/direction", "text-link"));
       view.append(empty);
     }
     if (items.length && (offset || truncated)) {
       const nav = node("nav", "work-tools batch-pager");
-      nav.setAttribute("aria-label", "Страницы списка");
-      if (offset) nav.append(link("Предыдущая страница", queueURL(mode, Math.max(0, offset - pageSize)), "text-link"));
-      nav.append(node("span", "muted", (offset + 1) + "–" + (offset + items.length) + " из " + total));
-      if (truncated) nav.append(link("Следующая страница", queueURL(mode, offset + items.length), "text-link"));
+      nav.setAttribute("aria-label", uiText("Страницы списка"));
+      if (offset) nav.append(link(uiText("Предыдущая страница"), queueURL(mode, Math.max(0, offset - pageSize)), "text-link"));
+      nav.append(node("span", "muted", (offset + 1) + "–" + (offset + items.length) + uiText(" из ") + total));
+      if (truncated) nav.append(link(uiText("Следующая страница"), queueURL(mode, offset + items.length), "text-link"));
       view.append(nav);
     }
   }

@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8f8f3">
+  <title>Second Brain · Guided demo</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to content</a>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <a class="wordmark" href="#home" aria-label="Second Brain home">
+        <span class="brand-symbol" aria-hidden="true"><i></i><b></b></span>
+        Second Brain
+      </a>
+      <nav aria-label="Main navigation">
+        <a data-nav="home" aria-current="page" href="#home">Guided demo</a>
+        <a data-nav="mine" href="#mine">My areas</a>
+      </nav>
+      <div class="masthead-utilities">
+        <span class="local-status"><i aria-hidden="true"></i>Local vault</span>
+        <a class="about-link" href="/about.html"><span class="about-icon" aria-hidden="true">i</span>About</a>
+      </div>
+    </div>
+  </header>
+  <main id="content" tabindex="-1">
+    <section id="home" aria-labelledby="home-title">
+      <div class="hero">
+        <img class="hero-art" src="/images/desk.jpg" alt="" fetchpriority="high">
+        <div class="hero-copy">
+          <p class="hero-label"><span class="mini-book" aria-hidden="true"></span>Guided demo</p>
+          <h1 id="home-title">Second Brain<br><em>in practice</em></h1>
+          <p class="hero-intro">Find an answer in your records, open its source, and add an area of your own.</p>
+          <div class="hero-actions">
+            <a class="button button-primary hero-start" href="#start">Start the guide <span aria-hidden="true">→</span></a>
+            <div id="guide-cleanup" hidden></div>
+          </div>
+        </div>
+      </div>
+      <div id="guide-error" hidden></div>
+      <section class="panel ask-home" aria-labelledby="ask-home-title">
+        <div>
+          <h2 id="ask-home-title" class="panel-heading">Ask your records</h2>
+          <p>Search IT projects, personal notes, and fragrance trials with one question.</p>
+        </div>
+        <div id="home-question"></div>
+      </section>
+      <section class="library" aria-labelledby="library-title">
+        <div class="section-heading">
+          <div>
+            <h2 id="library-title">Three areas</h2>
+            <p>Start with any topic. All three examples share this vault.</p>
+          </div>
+          <div class="progress">
+            <span data-progress aria-live="polite">0 of 3 completed</span>
+            <span class="progress-track" aria-hidden="true"><span data-progress-bar></span></span>
+          </div>
+        </div>
+        <div class="cards">
+          <a class="direction-card work" href="#example/1">
+            <div class="card-image"><img src="/images/work.jpg" alt=""><span class="done" data-completed="1" hidden>✓ Completed</span></div>
+            <div class="card-copy"><h3>IT projects</h3>
+              <p>Find the decisions for Beacon and Orbit, then check each project's source.</p>
+              <span class="card-link">Open example <span aria-hidden="true">↗</span></span>
+            </div>
+          </a>
+          <a class="direction-card personal" href="#example/2">
+            <div class="card-image"><img src="/images/personal.jpg" alt=""><span class="done" data-completed="2" hidden>✓ Completed</span></div>
+            <div class="card-copy"><h3>Personal life</h3>
+              <p>Find the spare key using a line in the travel checklist.</p>
+              <span class="card-link">Open example <span aria-hidden="true">↗</span></span>
+            </div>
+          </a>
+          <a class="direction-card perfume" href="#example/3">
+            <div class="card-image"><img src="/images/perfume.jpg" alt=""><span class="done" data-completed="3" hidden>✓ Completed</span></div>
+            <div class="card-copy"><h3>Perfumery</h3>
+              <p>Find the two-hour observation in the Cedar trial notes.</p>
+              <span class="card-link">Open example <span aria-hidden="true">↗</span></span>
+            </div>
+          </a>
+        </div>
+      </section>
+      <aside class="add-strip">
+        <div class="add-emblem" aria-hidden="true">＋</div>
+        <div><h2>Your own area</h2><p>Save your first note about a topic that matters to you.</p></div>
+        <a class="button button-secondary" href="#new">Add an area <span aria-hidden="true">→</span></a>
+      </aside>
+    </section>
+    <section id="detail" hidden></section>
+  </main>
+  <template id="question-form">
+    <form class="free-question" aria-label="Question across all three areas">
+      <label>Your question
+        <input name="query" type="search" maxlength="1000" required placeholder="What would you like to find?">
+      </label>
+      <button class="button button-primary" type="submit">Find the answer</button>
+      <p class="query-example">For example, <button class="suggested-query" type="button">What did we decide for Beacon and Orbit?</button></p>
+    </form>
+  </template>
+  <noscript><p>Enable JavaScript in your browser to use the guided demo.</p></noscript>
+</body>
+</html>

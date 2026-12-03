@@ -1,10 +1,11 @@
+import {uiText} from "./workspace-language.js";
 import {evidenceLink} from "./gantt-detail.js";
 
 export function evidence(ui, root, source) {
   const {node} = ui;
   const box = node("details", "okr-proof");
-  const label = source.path + " · строка " + source.line;
-  box.append(node("summary", "text-link", source.unavailable ? "Сохранённая цитата · строка недоступна" : "Источник · строка " + source.line));
+  const label = source.path + uiText(" · строка ") + source.line;
+  box.append(node("summary", "text-link", source.unavailable ? uiText("Сохранённая цитата · строка недоступна") : uiText("Источник · строка ") + source.line));
   box.append(node("blockquote", "", source.quote));
   if (source.unavailable) box.append(node("small", "record-path", label));
   const a = evidenceLink(ui, root, source, label);
@@ -16,7 +17,7 @@ export function evidence(ui, root, source) {
 export function sourcePicker(ui, form, draft) {
   const {node, labelled, option, button, api, notice} = ui;
   const group = node("fieldset", "okr-picker okr-proof-picker");
-  group.append(node("legend", "", "Источник"));
+  group.append(node("legend", "", uiText("Источник")));
   form.append(group);
   let currentFile = draft?.files?.selected, currentLine = draft?.lines?.selected;
   function selector(title, searchLabel, getPath, labelOf, matches, onChange) {
@@ -43,7 +44,7 @@ export function sourcePicker(ui, form, draft) {
       errors.replaceChildren();
       if (!selected) onChange(null);
       else {
-        const stored = option("stored", "Сохранённый выбор · " + labelOf(selected));
+        const stored = option("stored", uiText("Сохранённый выбор · ") + labelOf(selected));
         stored.disabled = true; select.append(stored);
       }
       select.value = selected ? "stored" : "";
@@ -58,14 +59,14 @@ export function sourcePicker(ui, form, draft) {
         if (index >= 0) select.value = String(index);
         select.disabled = false;
         if (page.total > limit) {
-          const prev = button("Назад", "text-link", () => pageBy(-limit));
-          const next = button("Дальше", "text-link", () => pageBy(limit));
+          const prev = button(uiText("Назад"), "text-link", () => pageBy(-limit));
+          const next = button(uiText("Дальше"), "text-link", () => pageBy(limit));
           prev.disabled = offset === 0;
           next.disabled = !page.truncated;
-          pages.append(prev,node("small", "", (offset + 1) + "–" + (offset + rows.length) + " из " + page.total),next);
-        } else if (!rows.length) pages.append(node("small", "", "Совпадений нет."));
+          pages.append(prev,node("small", "", (offset + 1) + "–" + (offset + rows.length) + uiText(" из ") + page.total),next);
+        } else if (!rows.length) pages.append(node("small", "", uiText("Совпадений нет.")));
       } catch (error) {
-        if (token === request) errors.replaceChildren(notice(error.message),button("Повторить поиск", "text-link", () => load(selected)));
+        if (token === request) errors.replaceChildren(notice(error.message),button(uiText("Повторить поиск"), "text-link", () => load(selected)));
       }
     }
     function reset(state) {
@@ -80,11 +81,11 @@ export function sourcePicker(ui, form, draft) {
     select.addEventListener("change", () => onChange(select.value === "" ? null : rows[Number(select.value)]));
     return {section, reset, draft:selected => ({query:query.value, offset, selected})};
   }
-  const files = selector("Запись-источник", "Найти заметку или проект", () => "plan/okr-sources", row => row.title + " · " + row.path,
+  const files = selector(uiText("Запись-источник"), uiText("Найти заметку или проект"), () => "plan/okr-sources", row => row.title + " · " + row.path,
     (row, saved) => row.id === saved.id && row.path === saved.path, row => {
     currentFile = row; currentLine = null; lines.section.hidden = !row; lines.reset();
   });
-  const lines = selector("Строка источника", "Найти текст в записи", () => currentFile && "plan/okr-source-lines?id=" + encodeURIComponent(currentFile.id),
+  const lines = selector(uiText("Строка источника"), uiText("Найти текст в записи"), () => currentFile && "plan/okr-source-lines?id=" + encodeURIComponent(currentFile.id),
     row => row.line + " · " + row.quote.slice(0, 160), (row, saved) => row.line === saved.line && row.ref === saved.ref, row => {
       currentLine = row;
       quote.value = row?.quote || "";
@@ -92,7 +93,7 @@ export function sourcePicker(ui, form, draft) {
     });
   const quote = node("textarea");
   quote.rows = 2;
-  const quoteField = labelled("Точная цитата из выбранной строки", quote);
+  const quoteField = labelled(uiText("Точная цитата из выбранной строки"), quote);
   group.append(quoteField);
   files.reset(draft?.files);
   if (currentFile) {
@@ -101,9 +102,9 @@ export function sourcePicker(ui, form, draft) {
     quoteField.hidden = !currentLine;
   }
   const selectedSource = () => {
-    if (!currentFile || !currentLine) throw new Error("Выберите запись и точную строку источника.");
+    if (!currentFile || !currentLine) throw new Error(uiText("Выберите запись и точную строку источника."));
     const excerpt = quote.value.trim();
-    if (!excerpt || !currentLine.quote.includes(excerpt)) throw new Error("Оставьте в цитате точную фразу из выбранной строки.");
+    if (!excerpt || !currentLine.quote.includes(excerpt)) throw new Error(uiText("Оставьте в цитате точную фразу из выбранной строки."));
     return {id: currentFile.id, path: currentFile.path, ...currentLine, quote: excerpt};
   };
   selectedSource.draft = () => ({files:files.draft(currentFile), lines:lines.draft(currentLine), quote:quote.value});

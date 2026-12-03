@@ -1,3 +1,4 @@
+import {uiLocale, uiText} from "./workspace-language.js";
 import {documentForm} from "./document-form.js";
 import {markdownEditor} from "./markdown-editor.js";
 import {cardLinks} from "./gantt-detail.js";
@@ -6,18 +7,18 @@ import {recordDocument} from "./record-document.js";
 import {issueForm, seriesForm, sourceList, templateForm} from "./report-forms.js";
 import {templateChanges} from "./report-template-changes.js";
 
-const cadenceNames = {daily: "Ежедневно", weekly: "Еженедельно", biweekly: "Раз в две недели", monthly: "Ежемесячно", quarterly: "Ежеквартально", yearly: "Ежегодно"};
-const sections = {issues: "Выпуски", series: "Серии", templates: "Шаблоны"};
-export const issueStatusNames = {draft: "Черновик", final: "Готовый выпуск", posted: "Опубликован"};
-const templateOrigins = {custom: "Пользовательские", builtin: "Коробочные"};
+const cadenceNames = {daily: uiText("Ежедневно"), weekly: uiText("Еженедельно"), biweekly: uiText("Раз в две недели"), monthly: uiText("Ежемесячно"), quarterly: uiText("Ежеквартально"), yearly: uiText("Ежегодно")};
+const sections = {issues: uiText("Выпуски"), series: uiText("Серии"), templates: uiText("Шаблоны")};
+export const issueStatusNames = {draft: uiText("Черновик"), final: uiText("Готовый выпуск"), posted: uiText("Опубликован")};
+const templateOrigins = {custom: uiText("Пользовательские"), builtin: uiText("Коробочные")};
 function publicationLabel(issue) {
-  if (issue.publicationState === "changed") return "Опубликован · локальная правка";
-  if (issue.publicationState === "unknown") return "Опубликован · редакция не сверена";
+  if (issue.publicationState === "changed") return uiText("Опубликован · локальная правка");
+  if (issue.publicationState === "unknown") return uiText("Опубликован · редакция не сверена");
   return issueStatusNames[issue.editorialStatus];
 }
 
-const issueFilters = {draft: "Черновики", final: "Готовые", posted: "Опубликованные"};
-const dates = new Intl.DateTimeFormat("ru", {day: "numeric", month: "short", year: "numeric", timeZone: "UTC"});
+const issueFilters = {draft: uiText("Черновики"), final: uiText("Готовые"), posted: uiText("Опубликованные")};
+const dates = new Intl.DateTimeFormat(uiLocale, {day: "numeric", month: "short", year: "numeric", timeZone: "UTC"});
 function period(start, end) {
   if (!start) return "";
   const a = new Date(start + "T00:00:00Z"), b = new Date((end || start) + "T00:00:00Z");
@@ -29,23 +30,23 @@ function route(name, args = {}) {
 }
 
 export function reportRequestText(vault, {template, series, start, end, title, asOf, body, sources = []}, scope = "") {
-  const lines = ["Подготовь черновик отчёта по записям этого хранилища."];
-  if (title) lines.push("Название выпуска: " + title);
-  if (template) lines.push("Шаблон «" + template.title + "», ID " + template.id + ", версия " + template.version + ".");
-  if (series) lines.push("Серия «" + series.title + "», ID " + series.id + ".");
-  if (scope.trim()) lines.push("Тема, направление или участник: " + scope.trim());
-  if (start || end) lines.push("Период: " + [start, end].filter(Boolean).join(" — ") + ".");
-  if (asOf) lines.push("Данные на " + asOf + ".");
-  if (body?.trim() && body.trim() !== template?.body?.trim()) lines.push("", "Текст владельца", body);
+  const lines = [uiText("Подготовь черновик отчёта по записям этого хранилища.")];
+  if (title) lines.push(uiText("Название выпуска: ") + title);
+  if (template) lines.push(uiText("Шаблон «") + template.title + uiText("», ID ") + template.id + uiText(", версия ") + template.version + ".");
+  if (series) lines.push(uiText("Серия «") + series.title + uiText("», ID ") + series.id + ".");
+  if (scope.trim()) lines.push(uiText("Тема, направление или участник: ") + scope.trim());
+  if (start || end) lines.push(uiText("Период: ") + [start, end].filter(Boolean).join(" — ") + ".");
+  if (asOf) lines.push(uiText("Данные на ") + asOf + ".");
+  if (body?.trim() && body.trim() !== template?.body?.trim()) lines.push("", uiText("Текст владельца"), body);
   if (sources.length) {
-    lines.push("", "Выбранные основания");
+    lines.push("", uiText("Выбранные основания"));
     sources.forEach(source => {
-      lines.push(source.path + " · строка " + source.line);
-      if (source.quote) lines.push("Цитата: " + source.quote);
-      if (source.claim) lines.push("Тезис: " + source.claim);
+      lines.push(source.path + uiText(" · строка ") + source.line);
+      if (source.quote) lines.push(uiText("Цитата: ") + source.quote);
+      if (source.claim) lines.push(uiText("Тезис: ") + source.claim);
     });
   }
-  lines.push("Сверь факты и даты с источниками. Сохрани текст и основания в хранилище командой report-save с флагом --draft. Дай ссылку на черновик, чтобы я мог проверить и финализировать его в разделе «Отчёты».", "", "Путь к хранилищу", vault.root);
+  lines.push(uiText("Сверь факты и даты с источниками. Сохрани текст и основания в хранилище командой report-save с флагом --draft. Дай ссылку на черновик, чтобы я мог проверить и финализировать его в разделе «Отчёты»."), "", uiText("Путь к хранилищу"), vault.root);
   return lines.join("\n");
 }
 
@@ -64,17 +65,17 @@ export function reportsView(ui) {
     return items;
   }
   const actions = {
-    issues: () => link("Создать отчёт", route("new"), primary),
-    series: () => link("Создать серию", route("new-series"), primary),
-    templates: () => link("Создать шаблон", route("edit-template"), primary)
+    issues: () => link(uiText("Создать отчёт"), route("new"), primary),
+    series: () => link(uiText("Создать серию"), route("new-series"), primary),
+    templates: () => link(uiText("Создать шаблон"), route("edit-template"), primary)
   };
   function bar(view, active, vault, action, reader = false) {
     if (reader) view.append(node("p", "work-vault report-reader-vault", vault.name));
-    else view.append(pageHead(vault.name, "Отчёты", ...(action ? [action] : [])));
+    else view.append(pageHead(vault.name, uiText("Отчёты"), ...(action ? [action] : [])));
     const nav = node("nav", "report-nav");
-    nav.setAttribute("aria-label", "Разделы отчётов");
+    nav.setAttribute("aria-label", uiText("Разделы отчётов"));
     for (const [key, title] of Object.entries(sections)) {
-      const a = link(reader && key === "issues" ? "Все выпуски" : title, route(key));
+      const a = link(reader && key === "issues" ? uiText("Все выпуски") : title, route(key));
       if (key === active) a.setAttribute("aria-current","page");
       nav.append(a);
     }
@@ -104,20 +105,20 @@ export function reportsView(ui) {
     const a = link(item.title, route("template", {id: item.id}), "report-item-name");
     const heading = node("h3");
     heading.append(a);
-    const version = (item.origin === "builtin" && item.version > 1 ? "Своя редакция · версия " : "Версия ") + item.version;
+    const version = (item.origin === "builtin" && item.version > 1 ? uiText("Своя редакция · версия ") : uiText("Версия ")) + item.version;
     card.append(node("span", "report-version", version), heading);
     if (item.audience) card.append(node("p", "", item.audience));
-    const compose = link("Подготовить отчёт →", route("new", {template: item.id}), "text-link");
-    compose.setAttribute("aria-label", "Подготовить отчёт по шаблону «" + item.title + "»");
+    const compose = link(uiText("Подготовить отчёт →"), route("new", {template: item.id}), "text-link");
+    compose.setAttribute("aria-label", uiText("Подготовить отчёт по шаблону «") + item.title + uiText("»"));
     card.append(compose);
     return card;
   }
   function issueRow(item) {
     const row = link("", route("issue", {id: item.id}), "report-row");
-    let kind = item.seriesTitle || (item.seriesId ? "Выпуск серии" : "Разовый отчёт");
-    if (item.kind === "weekly_review") kind = "Недельный обзор плана";
+    let kind = item.seriesTitle || (item.seriesId ? uiText("Выпуск серии") : uiText("Разовый отчёт"));
+    if (item.kind === "weekly_review") kind = uiText("Недельный обзор плана");
     const details = node("div");
-    const status = item.approvalState === "legacy" ? "Готовый выпуск · редакция не сверена" : publicationLabel(item);
+    const status = item.approvalState === "legacy" ? uiText("Готовый выпуск · редакция не сверена") : publicationLabel(item);
     details.append(node("h3", "", item.title), node("small", "", [status, kind].filter(Boolean).join(" · ")));
     row.append(details, node("span", "report-period", period(item.start, item.end)), node("span", "report-arrow", "→"));
     row.lastElementChild.setAttribute("aria-hidden", "true");
@@ -127,7 +128,7 @@ export function reportsView(ui) {
     const row = link("", route("series-detail", {id: item.id}), "report-row");
     const title = node("div");
     title.append(node("h3", "", item.title), node("small", "", cadenceNames[item.cadence]));
-    row.append(title, node("span", "report-period", "Следующий период · " + period(item.nextStart, item.nextEnd)), node("span", "report-arrow", "→"));
+    row.append(title, node("span", "report-period", uiText("Следующий период · ") + period(item.nextStart, item.nextEnd)), node("span", "report-arrow", "→"));
     row.lastElementChild.setAttribute("aria-hidden", "true");
     return row;
   }
@@ -135,8 +136,8 @@ export function reportsView(ui) {
     const renderRow = {issues: issueRow, series: seriesRow, templates: templateCard}[name];
     const rows = node("div", name === "templates" ? "report-template-grid" : "report-list");
     const status = node("div");
-    const more = button("Показать ещё", secondary, () => load(true));
-    if (name === "templates") more.setAttribute("aria-label", "Показать ещё шаблоны · " + templateOrigins[args.origin]);
+    const more = button(uiText("Показать ещё"), secondary, () => load(true));
+    if (name === "templates") more.setAttribute("aria-label", uiText("Показать ещё шаблоны · ") + templateOrigins[args.origin]);
     more.hidden = true;
     box.append(rows, status, more);
     const stateKey = JSON.stringify([location.hash, name, args]);
@@ -161,7 +162,7 @@ export function reportsView(ui) {
         if (append && added.length) (added[0].matches("a") ? added[0] : added[0].querySelector("a")).focus();
         status.replaceChildren();
         for (const conflict of page.conflicts || []) {
-          status.append(notice("Один ID выпуска найден в нескольких файлах: " + conflict.paths.join(", ")));
+          status.append(notice(uiText("Один ID выпуска найден в нескольких файлах: ") + conflict.paths.join(", ")));
         }
         for (const warning of page.warnings || []) {
           status.append(notice(warning.path + " — " + warning.reason));
@@ -172,15 +173,15 @@ export function reportsView(ui) {
         onTotal?.(page.total);
         if (!page.total) {
           if (name === "issues" && (args.match || args.status)) {
-            status.append(titled("Выпуски не найдены", "Измените название или сбросьте фильтры."));
+            status.append(titled(uiText("Выпуски не найдены"), uiText("Измените название или сбросьте фильтры.")));
           } else if (name === "issues" && !page.conflictCount && !page.warningCount) {
-            status.append(titled("Пока нет выпусков", args.seriesId ? "Подготовьте первый отчёт за указанный период." : "Выберите шаблон для первого отчёта."));
+            status.append(titled(uiText("Пока нет выпусков"), args.seriesId ? uiText("Подготовьте первый отчёт за указанный период.") : uiText("Выберите шаблон для первого отчёта.")));
             if (!args.seriesId) await templateGroups(status);
-          } else if (name === "series") status.append(titled("Пока нет серий", "Для повторяющегося отчёта задайте шаблон, периодичность и дату начала. У каждого периода будет свой выпуск."));
-          else if (!args.match) status.append(node("p", "report-meta", "Здесь появятся созданные вами шаблоны."));
+          } else if (name === "series") status.append(titled(uiText("Пока нет серий"), uiText("Для повторяющегося отчёта задайте шаблон, периодичность и дату начала. У каждого периода будет свой выпуск.")));
+          else if (!args.match) status.append(node("p", "report-meta", uiText("Здесь появятся созданные вами шаблоны.")));
         }
       } catch (error) {
-        status.replaceChildren(notice(error.message), button("Повторить загрузку", secondary, () => load(append)));
+        status.replaceChildren(notice(error.message), button(uiText("Повторить загрузку"), secondary, () => load(append)));
         return false;
       } finally { more.disabled = false; }
       return true;
@@ -203,7 +204,7 @@ export function reportsView(ui) {
       box.append(section);
       return {key, section, count};
     });
-    const empty = titled("Шаблоны не найдены", "Измените поисковый запрос или сбросьте фильтры.");
+    const empty = titled(uiText("Шаблоны не найдены"), uiText("Измените поисковый запрос или сбросьте фильтры."));
     empty.hidden = true;
     if (match) box.append(empty);
     await Promise.all(panels.map(({key, section, count}) =>
@@ -221,10 +222,10 @@ export function reportsView(ui) {
   }
   function prompt(vault, values = () => ({}), scope = node("input")) {
     const container = node("aside", "report-prompt");
-    container.append(node("h3", "", "Подготовить в Codex"), node("p", "", "Скопируйте запрос в чат. Codex сохранит черновик с источниками. Вы сможете проверить и финализировать его в разделе «Выпуски»."));
-    container.append(ui.labelled("Тема, направление или участник (по желанию)", scope));
+    container.append(node("h3", "", uiText("Подготовить в Codex")), node("p", "", uiText("Скопируйте запрос в чат. Codex сохранит черновик с источниками. Вы сможете проверить и финализировать его в разделе «Выпуски».")));
+    container.append(ui.labelled(uiText("Тема, направление или участник (по желанию)"), scope));
     const make = () => reportRequestText(vault, values(), scope.value);
-    container.append(copyControls(ui, [{label: "Скопировать запрос для Codex", text: make, success: "Запрос скопирован."}]));
+    container.append(copyControls(ui, [{label: uiText("Скопировать запрос для Codex"), text: make, success: uiText("Запрос скопирован.")}]));
     return container;
   }
   async function catalog(view, screen, vault, params) {
@@ -243,17 +244,17 @@ export function reportsView(ui) {
     search.setAttribute("role", "search");
     const input = node("input");
     input.type = "search"; input.name = "match"; input.value = match; input.maxLength = 180;
-    search.append(ui.labelled(screen === "issues" ? "Поиск по названию выпуска" : "Поиск по названию или адресату", input));
+    search.append(ui.labelled(screen === "issues" ? uiText("Поиск по названию выпуска") : uiText("Поиск по названию или адресату"), input));
     const filter = node("select");
     filter.name = filterName;
-    filter.append(ui.option("", isTemplate ? "Все шаблоны" : "Все выпуски"));
+    filter.append(ui.option("", isTemplate ? uiText("Все шаблоны") : uiText("Все выпуски")));
     for (const [key, label] of Object.entries(choices)) filter.append(ui.option(key, label));
     filter.value = selected;
-    search.append(ui.labelled(isTemplate ? "Происхождение" : "Статус", filter, "work-field report-catalog-filter"));
+    search.append(ui.labelled(isTemplate ? uiText("Происхождение") : uiText("Статус"), filter, "work-field report-catalog-filter"));
     filter.addEventListener("change", () => search.requestSubmit());
-    const submit = node("button", secondary, "Найти"); submit.type = "submit";
+    const submit = node("button", secondary, uiText("Найти")); submit.type = "submit";
     search.append(submit);
-    if (match || selected) search.append(link("Сбросить", route(screen), "text-link"));
+    if (match || selected) search.append(link(uiText("Сбросить"), route(screen), "text-link"));
     search.addEventListener("submit", event => {
       event.preventDefault();
       ui.go(route(screen, {match: input.value.trim(), [filterName]: filter.value}));
@@ -276,9 +277,9 @@ export function reportsView(ui) {
     paper.append(heading);
     const status = node("p", "report-version", publicationLabel(issue));
     if (issue.editorialStatus) paper.append(status);
-    if (issue.releaseDate) paper.append(node("p", "report-meta", "Дата выпуска " + period(issue.releaseDate, issue.releaseDate)));
+    if (issue.releaseDate) paper.append(node("p", "report-meta", uiText("Дата выпуска ") + period(issue.releaseDate, issue.releaseDate)));
     if (stamp) paper.append(node("p", "report-meta", stamp));
-    if (issue.asOf) paper.append(node("p", "report-meta", "Данные на " + period(issue.asOf, issue.asOf)));
+    if (issue.asOf) paper.append(node("p", "report-meta", uiText("Данные на ") + period(issue.asOf, issue.asOf)));
     const documentView = prose(vault, issue.body, issue.path, issue.legacySnapshotLinks);
     const first = documentView.firstElementChild;
     if (first?.tagName === "H2" && first.textContent === issue.title) first.remove();
@@ -289,7 +290,7 @@ export function reportsView(ui) {
       body.name = "body";
       body.value = issue.body;
       body.required = true;
-      form.append(markdownEditor(ui, body, {label:"Текст выпуска", render:text => prose(vault, text, issue.path)}));
+      form.append(markdownEditor(ui, body, {label:uiText("Текст выпуска"), render:text => prose(vault, text, issue.path)}));
       const fields = {body};
       let getSources;
       function sourceValues(current) {
@@ -297,7 +298,7 @@ export function reportsView(ui) {
       }
       if (canEditSources) {
         const holder = node("div"), model = node("input");
-        model.type = "hidden"; model.name = "Источники выпуска";
+        model.type = "hidden"; model.name = uiText("Источники выпуска");
         model.value = sourceValues(issue);
         fields.sources = model;
         form.append(holder, model);
@@ -321,20 +322,20 @@ export function reportsView(ui) {
               ? {sources:selected.map(item => item.keep ? {keep:item.keep} : item)} : {})});
         },
         onSaved:ui.refreshAfterEdit,
-        dialog:{title:"Редактировать отчёт", context:issue.title, trigger,
+        dialog:{title:uiText("Редактировать отчёт"), context:issue.title, trigger,
           initialFocus:focusSources ? form.querySelector(".report-source-head button") : body}
       });
     }
-    const edit = button("Редактировать текст", secondary, () => openEdit(edit));
+    const edit = button(uiText("Редактировать текст"), secondary, () => openEdit(edit));
     edit.dataset.editDocument = "";
     const localCopy = issue.publicationState === "changed" || issue.publicationState === "unknown";
     paper.append(copyControls(ui, [
-      {label: localCopy ? "Скопировать локальный текст" : "Скопировать текст", primary: true, text: () => reportPlainText(issue.body), success: "Текст выпуска скопирован."},
-      {label: localCopy ? "Локальный Markdown" : "Markdown", ariaLabel: localCopy ? "Скопировать локальный Markdown" : "Скопировать Markdown", text: () => issue.body, success: "Markdown скопирован."}
+      {label: localCopy ? uiText("Скопировать локальный текст") : uiText("Скопировать текст"), primary: true, text: () => reportPlainText(issue.body), success: uiText("Текст выпуска скопирован.")},
+      {label: localCopy ? uiText("Локальный Markdown") : "Markdown", ariaLabel: localCopy ? uiText("Скопировать локальный Markdown") : uiText("Скопировать Markdown"), text: () => issue.body, success: uiText("Markdown скопирован.")}
     ], [edit]), documentView);
     if (issue.publishedPath) {
       const original = node("details", "report-sources");
-      original.append(node("summary", "", "Открыть опубликованный текст"));
+      original.append(node("summary", "", uiText("Открыть опубликованный текст")));
       paper.append(original);
       original.addEventListener("toggle", () => {
         if (original.open && original.childElementCount === 1) {
@@ -342,15 +343,15 @@ export function reportsView(ui) {
         }
       });
     }
-    aside.append(node("h3", "", "Сведения о выпуске"));
+    aside.append(node("h3", "", uiText("Сведения о выпуске")));
     if (issue.publicationState === "unknown") {
-      aside.append(node("p", "report-meta", "Публикация записана. Совпадение локального текста с опубликованной редакцией проверить не удалось."));
+      aside.append(node("p", "report-meta", uiText("Публикация записана. Совпадение локального текста с опубликованной редакцией проверить не удалось.")));
     }
     if (issue.templateId || issue.seriesId) {
       const info = node("div", "report-side-note");
-      if (issue.seriesId) info.append(link(issue.seriesTitle || "Открыть серию", route("series-detail", {id: issue.seriesId}), "text-link"));
-      if (issue.templateId) info.append(link("Шаблон · версия " + issue.templateVersion, route("template", {id: issue.templateId, version: issue.templateVersion}), "text-link"));
-      if (issue.templateChanged) info.append(node("small", "muted", "Файл этой версии шаблона изменился после сохранения выпуска."));
+      if (issue.seriesId) info.append(link(issue.seriesTitle || uiText("Открыть серию"), route("series-detail", {id: issue.seriesId}), "text-link"));
+      if (issue.templateId) info.append(link(uiText("Шаблон · версия ") + issue.templateVersion, route("template", {id: issue.templateId, version: issue.templateVersion}), "text-link"));
+      if (issue.templateChanged) info.append(node("small", "muted", uiText("Файл этой версии шаблона изменился после сохранения выпуска.")));
       aside.append(info);
     }
     const sources = issue.sources || [];
@@ -358,36 +359,36 @@ export function reportsView(ui) {
     if (sources.length) {
       const group = node("details", "report-sources");
       group.open = unavailable.length > 0;
-      group.append(node("summary", "", "Источники · " + sources.length +
-        (unavailable.length ? " · недоступно " + unavailable.length : "")));
+      group.append(node("summary", "", uiText("Источники · ") + sources.length +
+        (unavailable.length ? uiText(" · недоступно ") + unavailable.length : "")));
       sources.forEach((source, i) => {
         const entry = node("div", "report-source");
         if (source.claim) entry.append(node("strong", "", source.claim));
         if (source.quote) entry.append(node("blockquote", "", source.quote));
-        const label = source.path + " · строка " + source.line;
+        const label = source.path + uiText(" · строка ") + source.line;
         if (source.available !== false && source.href) entry.append(link(label, source.href, "text-link"));
         else {
-          entry.append(node("small", "", "Источник " + (i + 1) + " · " + label + " · строка недоступна"));
-          if (source.href) entry.append(link("Сохранённая цитата", source.href, "text-link"));
+          entry.append(node("small", "", uiText("Источник ") + (i + 1) + " · " + label + uiText(" · строка недоступна")));
+          if (source.href) entry.append(link(uiText("Сохранённая цитата"), source.href, "text-link"));
         }
         group.append(entry);
       });
       paper.append(group);
     }
     if (canEditSources) {
-      const editSources = button("Изменить источники", secondary, () => openEdit(editSources, true));
+      const editSources = button(uiText("Изменить источники"), secondary, () => openEdit(editSources, true));
       aside.append(editSources);
     }
     const approvalNotice = node("p", "report-meta");
-    if (issue.approvalState === "legacy") approvalNotice.textContent = "Утверждение записано в прежней версии. Для проверки текущего текста утвердите эту редакцию.";
-    if (issue.approvalState === "changed") approvalNotice.textContent = "После утверждения выпуск изменён в Markdown. Сверьте эту редакцию перед финализацией.";
+    if (issue.approvalState === "legacy") approvalNotice.textContent = uiText("Утверждение записано в прежней версии. Для проверки текущего текста утвердите эту редакцию.");
+    if (issue.approvalState === "changed") approvalNotice.textContent = uiText("После утверждения выпуск изменён в Markdown. Сверьте эту редакцию перед финализацией.");
     if (approvalNotice.textContent) aside.append(approvalNotice);
     if (issue.finalizedUnavailable) aside.append(node("p", "report-meta",
-      "При финализации были недоступны источники № " + issue.finalizedUnavailable + "."));
-    if (issue.path) aside.append(cardLinks(ui, vault.root)("Открыть файл в Obsidian ↗", issue.path));
+      uiText("При финализации были недоступны источники № ") + issue.finalizedUnavailable + "."));
+    if (issue.path) aside.append(cardLinks(ui, vault.root)(uiText("Открыть файл в Obsidian ↗"), issue.path));
     if (issue.editorialStatus === "draft" || issue.approvalState === "legacy") {
       const feedback = node("div");
-      const finalize = button(unavailable.length ? "Финализировать с недоступными источниками" : "Финализировать выпуск", primary, async () => {
+      const finalize = button(unavailable.length ? uiText("Финализировать с недоступными источниками") : uiText("Финализировать выпуск"), primary, async () => {
         if (finalize.disabled) return;
         finalize.disabled = true;
         feedback.replaceChildren();
@@ -398,7 +399,7 @@ export function reportsView(ui) {
           status.textContent = issueStatusNames[result.editorialStatus];
           approvalNotice.remove();
           const done = node("p", "report-status", unavailable.length ?
-            "Выпуск финализирован с оговоркой. Недоступные источники № " + unavailable.join(", ") + "." : "Выпуск финализирован.");
+            uiText("Выпуск финализирован с оговоркой. Недоступные источники № ") + unavailable.join(", ") + "." : uiText("Выпуск финализирован."));
           done.setAttribute("role", "status");
           done.tabIndex = -1;
           finalize.replaceWith(done);
@@ -415,7 +416,7 @@ export function reportsView(ui) {
               }
             } catch { /* The owner can retry the read using the action below. */ }
             feedback.append(notice(error.message));
-            feedback.append(button("Перечитать выпуск", secondary, () => ui.go(route("issue", {id}))));
+            feedback.append(button(uiText("Перечитать выпуск"), secondary, () => ui.go(route("issue", {id}))));
           } else {
             feedback.append(notice(error.message));
             finalize.disabled = false;
@@ -429,33 +430,33 @@ export function reportsView(ui) {
 
   async function readTemplate(view, id, version, vault) {
     const item = await get("template", {id, ...(version ? {version} : {})});
-    bar(view, "templates", vault, link("Создать отчёт по шаблону", route("new", {template: id, version: item.version}), primary));
-    crumb(view, "templates", "Все шаблоны");
+    bar(view, "templates", vault, link(uiText("Создать отчёт по шаблону"), route("new", {template: id, version: item.version}), primary));
+    crumb(view, "templates", uiText("Все шаблоны"));
     const layout = node("div", "report-reading");
     const paper = node("article", "report-paper");
-    paper.append(node("span", "report-version", "Версия " + item.version), node("h2", "report-paper-title", item.title));
-    if (item.audience) paper.append(node("h3", "report-caption", "Для кого"), node("p", "report-value", item.audience));
+    paper.append(node("span", "report-version", uiText("Версия ") + item.version), node("h2", "report-paper-title", item.title));
+    if (item.audience) paper.append(node("h3", "report-caption", uiText("Для кого")), node("p", "report-value", item.audience));
     if (item.guidance?.length > 1400) {
       const guidance = node("details", "report-instructions report-long-guidance");
-      guidance.append(node("summary", "", "Правила выпуска"), node("p", "report-value", item.guidance));
+      guidance.append(node("summary", "", uiText("Правила выпуска")), node("p", "report-value", item.guidance));
       paper.append(guidance);
-    } else if (item.guidance) paper.append(node("h3", "report-caption", "Правила выпуска"), node("p", "report-value", item.guidance));
-    paper.append(node("h3", "report-caption", "Структура текста"), prose(vault, item.body, item.path));
+    } else if (item.guidance) paper.append(node("h3", "report-caption", uiText("Правила выпуска")), node("p", "report-value", item.guidance));
+    paper.append(node("h3", "report-caption", uiText("Структура текста")), prose(vault, item.body, item.path));
     const aside = node("aside", "report-side");
     const versions = [...item.history].sort((a,b) => b.version - a.version);
     const current = versions[0]?.version || item.version;
-    aside.append(node("h3", "", "Версии шаблона"));
+    aside.append(node("h3", "", uiText("Версии шаблона")));
     const history = node("ul", "report-history");
     for (const rev of versions) {
       const row = node("li");
-      const a = link("Версия " + rev.version + (rev.version === current ? " · текущая" : ""), route("template", {id, version: rev.version}), "text-link");
+      const a = link(uiText("Версия ") + rev.version + (rev.version === current ? uiText(" · текущая") : ""), route("template", {id, version: rev.version}), "text-link");
       if (rev.version === item.version) a.setAttribute("aria-current", "true");
       row.append(a); history.append(row);
     }
     aside.append(history);
     const changes = templateChanges(ui, get, item);
     if (changes) paper.append(changes);
-    const edit = button(current === item.version ? "Редактировать шаблон" : "Взять за основу новой версии", secondary, async () => {
+    const edit = button(current === item.version ? uiText("Редактировать шаблон") : uiText("Взять за основу новой версии"), secondary, async () => {
       edit.disabled = true;
       try { await templateForm(view, formUI, vault, new URLSearchParams({id, version:item.version}), edit); }
       catch (error) { if (edit.isConnected) edit.after(notice(error.message)); }
@@ -469,29 +470,29 @@ export function reportsView(ui) {
   async function readSeries(view, id, vault) {
     const series = await get("series", {id});
     const template = await get("template", {id: series.templateId});
-    bar(view, "series", vault, link("Подготовить выпуск", route("new", {series: id}), primary));
-    crumb(view, "series", "Все серии");
+    bar(view, "series", vault, link(uiText("Подготовить выпуск"), route("new", {series: id}), primary));
+    crumb(view, "series", uiText("Все серии"));
     const box = node("section", "report-series");
     box.append(node("h2", "report-paper-title", series.title));
     const meta = node("p", "report-meta", cadenceNames[series.cadence] + " · ");
     meta.append(link(template.title, route("template", {id: template.id}), "text-link")); box.append(meta);
-    box.append(node("p", "report-next", "Следующий период · " + period(series.nextStart, series.nextEnd)));
+    box.append(node("p", "report-next", uiText("Следующий период · ") + period(series.nextStart, series.nextEnd)));
     if (series.nextStart && series.nextStart > new Intl.DateTimeFormat("sv-SE").format(new Date())) {
-      box.append(node("small", "muted", "Период ещё не начался."));
+      box.append(node("small", "muted", uiText("Период ещё не начался.")));
     }
-    box.append(node("h3", "report-subhead", "Выпуски серии"));
+    box.append(node("h3", "report-subhead", uiText("Выпуски серии")));
     view.append(box);
     await list(box, "issues", {seriesId: id});
     const request = prompt(vault, () => ({template, series, start: series.nextStart, end: series.nextEnd}));
     view.append(request);
     const schedule = node("details", "report-schedule");
-    schedule.append(node("summary", "", "Настроить расписание в Codex"), node("p", "", "Скопируйте запрос в чат Codex, чтобы выбрать время подготовки выпусков."));
+    schedule.append(node("summary", "", uiText("Настроить расписание в Codex")), node("p", "", uiText("Скопируйте запрос в чат Codex, чтобы выбрать время подготовки выпусков.")));
     schedule.append(copyControls(ui, [{
-      label: "Скопировать запрос для расписания",
-      text: () => ["Настрой периодическую подготовку отчётов в Codex. Серия «" + series.title + "», ID " + id + ".",
-        "Периодичность: " + cadenceNames[series.cadence] + ". Начало первого периода: " + series.start + ".",
-        "Уточни удобное время и часовой пояс. При каждом запуске проверяй, какой период завершился и ждёт выпуска. Сверяй факты с источниками и используй актуальную версию шаблона. Сохраняй готовый выпуск в этом хранилище.", "", "Путь к хранилищу", vault.root].join("\n"),
-      success: "Запрос для настройки расписания скопирован."
+      label: uiText("Скопировать запрос для расписания"),
+      text: () => [uiText("Настрой периодическую подготовку отчётов в Codex. Серия «") + series.title + uiText("», ID ") + id + ".",
+        uiText("Периодичность: ") + cadenceNames[series.cadence] + uiText(". Начало первого периода: ") + series.start + ".",
+        uiText("Уточни удобное время и часовой пояс. При каждом запуске проверяй, какой период завершился и ждёт выпуска. Сверяй факты с источниками и используй актуальную версию шаблона. Сохраняй готовый выпуск в этом хранилище."), "", uiText("Путь к хранилищу"), vault.root].join("\n"),
+      success: uiText("Запрос для настройки расписания скопирован.")
     }]));
     view.append(schedule);
   }

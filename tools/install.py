@@ -172,7 +172,7 @@ def raise_error(error):
     raise error
 
 
-def initialize_template(staging, payload, demo):
+def initialize_template(staging, payload, demo, language):
     # Run only manifest-verified runtime bytes, separate from the owner's installed code.
     runtime = staging / "program"
     for name, value in payload.items():
@@ -183,7 +183,9 @@ def initialize_template(staging, payload, demo):
     template = staging / "vault"
     launcher = "import runpy,sys;sys.path.insert(0,sys.argv.pop(1));runpy.run_module('second_brain',run_name='__main__')"
     subprocess.run([sys.executable, "-I", "-B", "-c", launcher, str(runtime), "--vault", str(template),
-                    "examples" if demo else "init"], cwd=staging, check=True, stdout=subprocess.DEVNULL)
+                    "examples" if demo else "init", "--lang", language], cwd=staging, check=True, stdout=subprocess.DEVNULL)
+    with (template / "Start-Here.md").open("a", encoding="utf-8") as starter:
+        starter.write("\n[English user guide](.runtime/docs/guide.en.md) · [Русский справочник](.runtime/docs/guide.md)\n")
     return template
 
 
@@ -277,12 +279,19 @@ class Plan:
                 self.directories.add(name)
             else:
                 self.default(name, path.read_bytes())
-    def configure(self, python, first_install):
-        self.instruction("AGENTS.md", (
+    def configure(self, python, first_install, language):
+        instructions = (
             "# Второй мозг\n\nРабочее хранилище — папка с этим файлом. Выбирай навыки из "
             "`.agents/skills/` и читай соответствующий `SKILL.md`. Для команд используй Python "
             f"`{python}` из рабочего каталога `.runtime` с аргументами `-m second_brain --vault ..`. "
-            "Пути записей отсчитывай от корня хранилища.\n").encode("utf-8"),
+            "Пути записей отсчитывай от корня хранилища.\n")
+        if language == "en":
+            instructions = (
+                "# Second Brain\n\nThis folder is the working vault. Choose a skill in `.agents/skills/` "
+                "and read its `SKILL.md`. Run commands from `.runtime` with Python "
+                f"`{python}` and the arguments `-m second_brain --vault ..`. "
+                "Resolve record paths from the vault root.\n")
+        self.instruction("AGENTS.md", instructions.encode("utf-8"),
             lambda text: b".agents/skills" in text and (b".runtime" in text or b"./brain" in text), first_install)
         self.instruction("CLAUDE.md", b"@AGENTS.md\n", lambda text: any(
             line.strip() in (b"@AGENTS.md", b"@./AGENTS.md") for line in text.splitlines()), first_install)
@@ -413,7 +422,9 @@ def install_lock(root):
         os.close(fd)
 
 
-def install(package, destination, demo=False, backup_dir=None, should_install=None):
+def install(package, destination, demo=False, backup_dir=None, should_install=None, *, language="ru"):
+    if language not in ("ru", "en"):
+        raise InstallError("Choose English (en) or Russian (ru).")
     root = root_path(destination)
     package = root_path(package)
     payload_root = package / "payload"
@@ -448,9 +459,9 @@ def install(package, destination, demo=False, backup_dir=None, should_install=No
             raise InstallError("Установка требует сверки:\n" + "\n".join(plan.conflicts))
         first_install = previous is None and not inside(root, ".runtime/second_brain/__main__.py").is_file()
         if first_install:
-            plan.seed(initialize_template(stage, files, seed_demo))
+            plan.seed(initialize_template(stage, files, seed_demo, language))
         if previous is None:
-            plan.configure(sys.executable, first_install)
+            plan.configure(sys.executable, first_install, language)
         plan.file(BASE, previous_raw, json_bytes(data))
         if backup and (plan.backup or inside(backup, "backup-manifest.json").exists()):
             write_backup(backup, plan, data)
@@ -472,15 +483,18 @@ def install(package, destination, demo=False, backup_dir=None, should_install=No
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Установка и обновление Второго мозга")
-    parser.add_argument("vault", type=Path)
-    parser.add_argument("--demo", action="store_true", help="создать примеры в новом хранилище")
-    parser.add_argument("--backup-dir", type=Path, help="сохранить заменяемые файлы прежней установки вне хранилища")
+    parser = argparse.ArgumentParser(description="Install or update Second Brain / Установить или обновить Второй мозг")
+    parser.add_argument("vault", type=Path, help="vault folder / путь к хранилищу")
+    parser.add_argument("--demo", action="store_true", help="seed a new demo vault / создать учебное хранилище")
+    parser.add_argument("--lang", choices=("ru", "en"), default="ru",
+                        help="language for a new vault / язык нового хранилища (ru, en)")
+    parser.add_argument("--backup-dir", type=Path, help="back up replaced program files outside the vault / "
+                        "сохранить заменяемые файлы прежней установки вне хранилища")
     args = parser.parse_args()
     try:
         if sys.version_info < (3, 9):
             raise InstallError("Нужен Python 3.9 или новее.")
-        result = install(Path(__file__).resolve().parent, args.vault, args.demo, args.backup_dir)
+        result = install(Path(__file__).resolve().parent, args.vault, args.demo, args.backup_dir, language=args.lang)
     except (ValueError, OSError, sqlite3.Error, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Ошибка установки: {error}\n")
     print(json.dumps(result, ensure_ascii=False))

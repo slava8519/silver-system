@@ -13,7 +13,7 @@ import uuid
 
 from . import brief, evidence, report_sources, storage
 from .markdown_sections import fenced_lines
-from .report_defaults import BUILTIN_TEMPLATES
+from .report_defaults import BUILTIN_TEMPLATES, BUILTIN_TEMPLATES_EN
 from .weekly_report import _issue_catalog, legacy_snapshot_links
 
 TEMPLATES = "Settings/Templates/Reports"
@@ -23,6 +23,8 @@ _CADENCE_MONTHS = {"monthly": 1, "quarterly": 3, "yearly": 12}
 _FOOTER = "<!-- second-brain:report-evidence -->"
 _END = "<!-- /second-brain:report-evidence -->"
 _SOURCE = "<!-- report-source "
+_TEMPLATE_LINK = {"ru": "Шаблон выпуска — ", "en": "Report template — "}
+_EVIDENCE_HEADING = {"ru": "## Основания выпуска", "en": "## Supporting evidence"}
 _TEMPLATE_FIELDS = ("version", "audience", "guidance", "parent_revision")
 _ISSUE_FIELDS = ("template_id", "template_version", "template_revision", "series_id", "period_start",
                  "period_end", "created_at", "as_of", "release_date",
@@ -91,13 +93,27 @@ def _template_origin(identifier):
     return "builtin" if identifier in BUILTIN_TEMPLATES else "custom"
 
 
-def _template_record(root, identifier, version):
+def _builtin_bytes(root, identifier, language, revision):
+    language = language or storage.vault_language(root)
+    formats, alternate = ((BUILTIN_TEMPLATES_EN, BUILTIN_TEMPLATES) if language == "en"
+                          else (BUILTIN_TEMPLATES, BUILTIN_TEMPLATES_EN))
+    data = _template_bytes(identifier, 1, formats[identifier])
+    # A caller may read in the browser, then save via the CLI in the vault's other language.
+    # Honor the bytes the caller actually reviewed. Stored editions always take precedence.
+    if revision is not None and sha256(data).hexdigest() != revision:
+        other = _template_bytes(identifier, 1, alternate[identifier])
+        if sha256(other).hexdigest() == revision:
+            return other
+    return data
+
+
+def _template_record(root, identifier, version, language=None, revision=None):
     path = _template_path(root, identifier, version)
     if path.is_file():
         data = path.read_bytes()
         relative = path.relative_to(root).as_posix()
     elif identifier in BUILTIN_TEMPLATES and version == 1:
-        data = _template_bytes(identifier, 1, BUILTIN_TEMPLATES[identifier])
+        data = _builtin_bytes(root, identifier, language, revision)
         relative = None
     else:
         raise FileNotFoundError("Версия шаблона не найдена.")
@@ -123,20 +139,19 @@ def _versions(root, identifier):
     return sorted(versions, reverse=True)
 
 
-def _freeze_builtin(root, identifier):
-    if identifier in BUILTIN_TEMPLATES:
-        path = _template_path(root, identifier, 1)
-        if not path.is_file():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            storage.replace_bytes(path, None, _template_bytes(identifier, 1, BUILTIN_TEMPLATES[identifier]))
+def _freeze_builtin(root, template):
+    if template["path"] is None:
+        path = _template_path(root, template["id"], 1)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        storage.replace_bytes(path, None, _template_bytes(template["id"], 1, template))
 
 
-def get_template(root, id, version=None):
+def get_template(root, id, version=None, *, language=None):
     root = Path(root).resolve()
     with storage._vault_lock(root, write=False):
         versions = _versions(root, id)
         chosen = versions[0] if version is None else _version(version)
-        detail = _template_record(root, id, chosen)[0]
+        detail = _template_record(root, id, chosen, language)[0]
         history = []
         for n in versions:
             if n == chosen:
@@ -147,13 +162,14 @@ def get_template(root, id, version=None):
                     record, _ = storage._parse_record(path, storage.read_header(path), kinds=("report_template",))
                     title = record["title"]
                 else:
-                    title = BUILTIN_TEMPLATES[id]["title"]
+                    title = _template_record(root, id, n, language)[0]["title"]
             history.append({"version": n, "title": title})
         return {**detail, "history": history}
 
 
-def list_templates(root, limit=20, offset=0, *, origin=None, match=None):
+def list_templates(root, limit=20, offset=0, *, origin=None, match=None, language=None):
     root = Path(root).resolve()
+    language = language or storage.vault_language(root)
     if origin not in (None, "builtin", "custom"):
         raise ValueError("Выберите происхождение шаблона: builtin или custom.")
     term = _text(match, "Поиск шаблона", 180, line=True, required=False).casefold() if match is not None else ""
@@ -170,14 +186,14 @@ def list_templates(root, limit=20, offset=0, *, origin=None, match=None):
             if origin is not None and _template_origin(identifier) != origin:
                 continue
             version = _versions(root, identifier)[0]
-            template = _template_record(root, identifier, version)[0]
+            template = _template_record(root, identifier, version, language)[0]
             if term and not any(term in template[k].casefold() for k in ("title", "audience")):
                 continue
             rows.append({k: template[k] for k in ("id", "origin", "title", "audience", "version", "revision", "path")})
         return _page(rows, limit, offset)
 
 
-def save_template(root, *, title, audience, guidance, body, id=None, revision=None, request_id=None):
+def save_template(root, *, title, audience, guidance, body, id=None, revision=None, request_id=None, language=None):
     root = Path(root).resolve()
     values = {"title": _text(title, "Название", 180, line=True),
               "audience": _text(audience, "Для кого", 600, line=True, required=False),
@@ -197,15 +213,17 @@ def save_template(root, *, title, audience, guidance, body, id=None, revision=No
                 return get_template(root, identifier, 1)
         else:
             previous = _versions(root, identifier)[0]
-            current, stored = _template_record(root, identifier, previous)
+            current, stored = _template_record(root, identifier, previous, language, revision)
             identical = all(current[k] == v for k, v in values.items())
             if revision != current["revision"]:
                 if revision and revision == stored.get("parent_revision") and identical:
-                    return get_template(root, identifier, previous)
+                    return get_template(root, identifier, previous, language=language)
                 raise storage.ConflictError("Шаблон изменился. Перечитайте последнюю версию перед сохранением.")
             if identical:
+                if current["path"] is None:
+                    return {**current, "history": [{"version": 1, "title": current["title"]}]}
                 return get_template(root, identifier, previous)
-            _freeze_builtin(root, identifier)
+            _freeze_builtin(root, current)
             version = previous + 1
             path = _template_path(root, identifier, version)
             if _template_record(root, identifier, previous)[0]["revision"] != revision:
@@ -328,7 +346,7 @@ def get_series(root, id):
         return view
 
 
-def create_series(root, *, title, template_id, cadence, start, request_id=None):
+def create_series(root, *, title, template_id, cadence, start, request_id=None, language=None):
     root = Path(root).resolve()
     title = _text(title, "Название", 180, line=True)
     if not isinstance(cadence, str) or cadence not in (*_CADENCE_DAYS, *_CADENCE_MONTHS):
@@ -342,8 +360,8 @@ def create_series(root, *, title, template_id, cadence, start, request_id=None):
             if records[identifier].get("creation_hash") != key:
                 raise storage.ConflictError("Запрос создания серии уже использован с другими данными.")
             return get_series(root, identifier)
-        _template_record(root, template_id, _versions(root, template_id)[0])
-        _freeze_builtin(root, template_id)
+        template = _template_record(root, template_id, _versions(root, template_id)[0], language)[0]
+        _freeze_builtin(root, template)
         storage._inside(root, SERIES).mkdir(parents=True, exist_ok=True)
         fields = {"type": "report_series", "schema_version": 1, "id": identifier, "title": title,
                   "template_id": template_id, "cadence": cadence, "period_start": start, "creation_hash": key}
@@ -503,7 +521,7 @@ def _issue_parts(record):
     # The writer always follows it with its own template link and source appendix.
     appendix = next((i for i in range(len(lines) - 3, unclosed, -1)
                      if lines[i].rstrip("\r\n") == _FOOTER and not lines[i+1].strip()
-                     and lines[i+2].startswith("Шаблон выпуска — [")), len(lines))
+                     and any(lines[i+2].startswith(prefix + "[") for prefix in _TEMPLATE_LINK.values())), len(lines))
     start = end = None
     saved = []
     for index, raw in enumerate(lines):
@@ -590,23 +608,25 @@ def read_issue_source(root, id, index):
         return report_sources.resolve(root, saved[index], _source_href(id, index), context=True)
 
 
-def _source_rows(root, sources):
+def _source_rows(root, sources, language):
     folder = storage._inside(root, "Reports")
-    lines = ["## Основания выпуска", ""] if sources else []
+    lines = [_EVIDENCE_HEADING[language], ""] if sources else []
+    line_label = "line" if language == "en" else "строка"
+    quotes = ("“", "”") if language == "en" else ("«", "»")
     for item in sources:
-        label = f"{item['path']} · строка {item['line']}"
+        label = f"{item['path']} · {line_label} {item['line']}"
         link = storage.markdown_link(label, root / item["path"], folder)
         claim = storage.markdown_label(item["claim"]) + " — " if item.get("claim") else ""
-        lines += [f"- {claim}«{storage.markdown_label(item['quote'])}» · {link}",
+        lines += [f"- {claim}{quotes[0]}{storage.markdown_label(item['quote'])}{quotes[1]} · {link}",
                   _SOURCE + storage.comment_json(item) + " -->"]
     return lines
 
 
-def _render_issue(root, body, template, sources):
+def _render_issue(root, body, template, sources, language):
     folder = storage._inside(root, "Reports")
     link = storage.markdown_link(template["title"] + f" · v{template['version']}", root / template["path"], folder)
-    return "\n".join([body, "", _FOOTER, "", "Шаблон выпуска — " + link, "",
-                      *_source_rows(root, sources), "", _END, ""])
+    return "\n".join([body, "", _FOOTER, "", _TEMPLATE_LINK[language] + link, "",
+                      *_source_rows(root, sources, language), "", _END, ""])
 
 
 def _edited_sources(root, record, requested, newline):
@@ -629,16 +649,17 @@ def _edited_sources(root, record, requested, newline):
         return record["body"]
     if not appendix:
         template, _ = _template_record(root, record["template_id"], _version(record["template_version"]))
-        rendered = _render_issue(root, "", template, sources).lstrip("\n").replace("\n", newline)
+        rendered = _render_issue(root, "", template, sources, storage.vault_language(root)).lstrip("\n").replace("\n", newline)
         return before.rstrip("\r\n") + newline * 2 + rendered
     lines = appendix.splitlines(keepends=True)
     # Replace just the managed source list. Separate notes around the list and the
     # exact link to the chosen template edition stay where the owner put them.
-    expected = _source_rows(root, saved)
-    start = next((i for i, raw in enumerate(lines) if raw.rstrip("\r\n") == "## Основания выпуска"), len(lines) - 1)
+    language = "en" if any(line.startswith(_TEMPLATE_LINK["en"] + "[") for line in lines) else "ru"
+    expected = _source_rows(root, saved, language)
+    start = next((i for i, raw in enumerate(lines) if raw.rstrip("\r\n") == _EVIDENCE_HEADING[language]), len(lines) - 1)
     if [line.rstrip("\r\n") for line in lines[start:start+len(expected)]] != expected:
         raise storage.ConflictError("Раздел оснований изменён вручную. Сверьте его Markdown перед заменой источников.")
-    lines[start:start+len(expected)] = [line + newline for line in _source_rows(root, sources)]
+    lines[start:start+len(expected)] = [line + newline for line in _source_rows(root, sources, language)]
     return before + "".join(lines) + after
 
 
@@ -691,7 +712,7 @@ def issue_request(root, request_id):
 
 def save_issue(root, *, title, body, template_id, template_version, sources=None, series_id=None,
                start=None, end=None, request_id=None, template_revision=None, as_of=None, draft=False,
-               draft_attempt=None, retry_revision=None):
+               draft_attempt=None, retry_revision=None, language=None):
     root = Path(root).resolve()
     if type(draft) is not bool:
         raise ValueError("Для поля draft укажите true или false.")
@@ -752,12 +773,12 @@ def save_issue(root, *, title, body, template_id, template_version, sources=None
             index = _period_index(anchor, cadence, first)
             if last != _boundary(anchor, cadence, index + 1) - timedelta(days=1):
                 raise ValueError("Конец периода должен совпадать с календарём серии.")
-        selected = _template_record(root, template_id, version)[0]
+        selected = _template_record(root, template_id, version, language, template_revision)[0]
         if template_revision is not None and template_revision != selected["revision"]:
             raise storage.ConflictError("Файл выбранной версии шаблона изменился. Проверьте текст перед сохранением.")
         _require_filled_template(body, selected)
         evidence = report_sources.verify(root, sources)
-        _freeze_builtin(root, template_id)
+        _freeze_builtin(root, selected)
         template = _template_record(root, template_id, version)[0]
         if template["revision"] != selected["revision"]:
             raise storage.ConflictError("Версия шаблона на диске изменилась во время подготовки выпуска.")
@@ -769,7 +790,7 @@ def save_issue(root, *, title, body, template_id, template_version, sources=None
                   **({"as_of": as_of} if as_of is not None else {}),
                   **({"series_id": series_id} if series_id else {}),
                   **({"period_start": start, "period_end": end} if start is not None else {})}
-        rendered = _render_issue(root, body, template, evidence)
+        rendered = _render_issue(root, body, template, evidence, language or storage.vault_language(root))
         if not draft:
             fields["finalized_hash"] = _approval_hash(fields, rendered)
         if previous is not None:
@@ -839,7 +860,10 @@ def _approval_history(header, record):
         previous["finalizedUnavailable"] = record["finalized_unavailable"]
     newline = storage.header_newline(header)
     lines = header.splitlines(keepends=True)
-    lines.insert(-1, ("# Предыдущее утверждение: " + json.dumps(previous, ensure_ascii=False) + newline).encode())
+    _, appendix, _, _ = _issue_parts(record)
+    label = "# Previous approval: " if any(line.startswith(_TEMPLATE_LINK["en"] + "[")
+                                          for line in appendix.splitlines()) else "# Предыдущее утверждение: "
+    lines.insert(-1, (label + json.dumps(previous, ensure_ascii=False) + newline).encode())
     return b"".join(lines)
 
 

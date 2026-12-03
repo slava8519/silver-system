@@ -38,17 +38,19 @@ def _field(data, name, limit):
     return value.strip()
 
 
-def _unanswered(source=None, message="В записях не найден ответ на этот вопрос."):
-    return {"answer": message, "supported": False, "source": source}
+def _unanswered(language, source=None, message=None):
+    explanation = message or ("No record answers this question." if language == "en"
+                              else "В записях не найден ответ на этот вопрос.")
+    return {"answer": explanation, "supported": False, "source": source}
 
 
 class DemoVault:
-    def __init__(self, root):
+    def __init__(self, root, language="ru"):
         root = Path(root).expanduser()
         if root.is_symlink():
             raise ValueError("Для деморежима выберите обычную папку.")
         if not root.exists():
-            create_examples(root)
+            create_examples(root, language=language)
         self.root = root.resolve()
         self.scenarios = _json(SCENARIOS)
         self.directory = storage._inside(self.root, "Settings/Demo")
@@ -58,12 +60,23 @@ class DemoVault:
             if catalog.is_file() and not catalog.is_symlink():
                 self.catalog = _json(catalog)
             else:
-                # Bind pre-existing examples once, then follow their IDs across renames.
+                # The seed identifies the original records even if a different
+                # note now has the same title. Older demos may predate seed IDs.
+                manifest = demo_cleanup._control(self.root, "seed") or {}
+                seed_ids = manifest.get("ids", {})
                 sources = {}
                 for scenario in self.scenarios:
                     areas = {r["id"] for r in live.values() if r["type"] == "direction"
                              and r["title"] == scenario["direction"]}
                     for example in scenario["records"]:
+                        if seed_ids:
+                            folder = storage.KINDS[example["type"]]
+                            for version in (example, example["en"]):
+                                title = version["title"]
+                                record_id = seed_ids.get(f"{folder}/{title}.md")
+                                if record_id:
+                                    sources[title] = record_id
+                            continue
                         matches = [r["id"] for r in live.values() if r["direction"] in areas
                                    and r["type"] == example["type"] and r["title"] == example["title"]]
                         if len(matches) == 1:
@@ -75,15 +88,23 @@ class DemoVault:
             if "directions" not in self.catalog:
                 # Older demo catalogs only stored source IDs. Recover their directions
                 # from those links and keep them stable when users rename their files.
+                manifest = demo_cleanup._control(self.root, "seed") or {}
+                seed_ids = manifest.get("ids", {})
                 directions = {}
                 for scenario in self.scenarios:
                     label = scenario["direction"]
+                    original = next((seed_ids[f"Directions/{title}.md"]
+                                     for title in (label, scenario["en"]["direction"])
+                                     if f"Directions/{title}.md" in seed_ids), None)
+                    if original:
+                        directions[label] = original
+                        continue
                     named = {r["id"] for r in live.values() if r["type"] == "direction"
                              and r["title"] == label}
                     linked = {live[record_id]["direction"] for example in scenario["records"]
                               for record_id in [self.catalog["records"].get(example["title"])]
                               if record_id in live and live[record_id]["direction"] in live}
-                    candidates = (named & linked) or named or linked
+                    candidates = (named & linked) or linked or named
                     if len(candidates) == 1:
                         directions[label] = candidates.pop()
                 self.catalog["directions"] = directions
@@ -107,22 +128,41 @@ class DemoVault:
                     number += 1
                     yield f"{scenario_id}-{number}", example, key
 
-    def guide(self):
+    def _lesson_source(self, example, language):
+        english = example["en"]
+        if language == "en" and english["title"] in self.catalog["records"]:
+            return english
+        # A first-generation demo has the original Russian records. Keep their live
+        # citations, even if its owner has renamed the files or edited their text.
+        return example
+
+    def guide(self, language="ru"):
         live = {record["id"]: record for _, record in storage.iter_records(self.root)}
         scenarios = []
         for n, scenario in enumerate(self.scenarios, 1):
             questions = []
             for question_id, example, key in self._questions(n, scenario):
-                record = live.get(self.catalog["records"].get(example["title"]), {})
-                question = {"id": question_id, "text": example[key],
-                            "recordTitle": record.get("title", example["title"])}
+                source = self._lesson_source(example, language)
+                record = live.get(self.catalog["records"].get(source["title"]), {})
+                label = example["en"] if language == "en" else example
+                question = {"id": question_id, "text": label[key],
+                            "recordTitle": record.get("title", source["title"])}
+                if label is not source:
+                    question["sourceLanguage"] = "ru"
                 if record.get("type") == "project":
                     question["goal"] = next((line for line in record["body"].splitlines()
-                                             if line.startswith("Цель")), "")
+                                             if line.startswith(("Цель", "Goal:"))), "")
                 questions.append(question)
-            scenarios.append({"id": n, "title": scenario["direction"],
-                              "description": scenario["description"], "questions": questions})
-        return {"vaultId": self.catalog["vaultId"], "scenarios": scenarios,
+            area = scenario["en"] if language == "en" else scenario
+            scenarios.append({"id": n, "title": area["direction"],
+                              "description": area["description"], "questions": questions})
+        if language == "en":
+            projects = [self._lesson_source(record, language)["aliases"][0]
+                        for record in self.scenarios[0]["records"]]
+            suggestion = f"What did we decide for {' and '.join(projects)}?"
+        else:
+            suggestion = "Что мы решили по Маяку и Орбите?"
+        return {"vaultId": self.catalog["vaultId"], "scenarios": scenarios, "suggestedQuery": suggestion,
                 "custom": list(self._custom(live).values())}
 
     def _custom(self, live):
@@ -137,7 +177,7 @@ class DemoVault:
     def open_citation(self, data):
         return self.query.open_citation(data)
 
-    def ask(self, data):
+    def ask(self, data, language="ru"):
         if "query" in data and "noteId" not in data and "questionId" not in data:
             return self.query.ask(data)
         daily = False
@@ -147,12 +187,13 @@ class DemoVault:
             for n, scenario in enumerate(self.scenarios, 1):
                 for question_id, candidate, key in self._questions(n, scenario):
                     if question_id == choice:
-                        example, query, daily = candidate, candidate[key], key == "unanswered"
+                        example = self._lesson_source(candidate, language)
+                        query, daily = example[key], key == "unanswered"
             if example is None:
                 raise ValueError("Выберите один из вопросов деморежима.")
             record_id = self.catalog["records"].get(example["title"])
             if not record_id:
-                return _unanswered()
+                return _unanswered(language)
         else:
             record_id = _field(data, "noteId", 80)
             query = _field(data, "query", 1000)
@@ -168,7 +209,7 @@ class DemoVault:
                 raise ValueError("Выберите свою сохранённую заметку.")
             matches, _ = questions.passages(query, [record])
             if not matches:
-                return _unanswered()
+                return _unanswered(language)
             _, number = next(iter(matches))
             visible = dict(search.visible_body_lines(record, history=False))
             source = source_fragment(self.root, path, record, number, linked=False, visible=visible)
@@ -177,18 +218,18 @@ class DemoVault:
 
         hits = search.search(self.root, query, limit=1, record_id=record_id)
         if not hits:
-            return _unanswered()
+            return _unanswered(language)
         hit = hits[0]
         path = storage.find_record(self.root, record_id)
         record = storage.read_record(path)
         number = hit["start"]
         visible = dict(search.visible_body_lines(record, history=False))
         if visible.get(number) != hit["text"]:
-            return _unanswered()
+            return _unanswered(language)
         if questions.is_question_line(visible[number]):
             matches, _ = questions.passages(query, [{**record, "candidate_lines": list(visible.items())}])
             if not matches:
-                return _unanswered(source_fragment(self.root, path, record, number, visible=visible,
+                return _unanswered(language, source_fragment(self.root, path, record, number, visible=visible,
                                                    linked=self.query.allows(record)))
             _, number = next(iter(matches))
         interval = questions.elapsed_intervals(query)
@@ -197,8 +238,11 @@ class DemoVault:
                              and questions.observed_interval(interval, line)), None)
             if observed is None:
                 source = source_fragment(self.root, path, record, number, visible=visible, linked=self.query.allows(record))
-                return _unanswered(source, "Поиск не нашёл наблюдения через сутки." if daily
-                                   else "Поиск не нашёл наблюдения за указанный интервал.")
+                if language == "en":
+                    message = "No observation was recorded after one day." if daily else "No observation was recorded for that interval."
+                else:
+                    message = "Поиск не нашёл наблюдения через сутки." if daily else "Поиск не нашёл наблюдения за указанный интервал."
+                return _unanswered(language, source, message)
             number = observed
         source = source_fragment(self.root, path, record, number, visible=visible, linked=self.query.allows(record))
         line = visible[number]
@@ -209,7 +253,8 @@ class DemoVault:
             reference = search._normalize(example["evidence"])
             terms = [term for term in terms if term in reference]
         if not daily and not any(term in body_words for term in terms):
-            return _unanswered(source, "Запись найдена, но фрагмент не подтверждает ответ.")
+            return _unanswered(language, source, "This passage does not support an answer to the question." if language == "en"
+                               else "Запись найдена, но фрагмент не подтверждает ответ.")
         return {"answer": line, "supported": True, "source": source}
 
     def _finish(self, request):

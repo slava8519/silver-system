@@ -1,3 +1,4 @@
+import {uiText} from "./workspace-language.js";
 import {timelineDates} from "./gantt-axis.js";
 
 const storageKey = "second-brain.gantt.layers.v1";
@@ -17,19 +18,19 @@ export function saveLayers(layers) {
 }
 
 export function layerPicker(node, layers, cursorLabel, projectView, change) {
-  const trigger = node("button", "gantt-tool gantt-layer-trigger", "Вид");
+  const trigger = node("button", "gantt-tool gantt-layer-trigger", uiText("Вид"));
   trigger.type = "button";
-  trigger.setAttribute("aria-label", "Вид диаграммы");
+  trigger.setAttribute("aria-label", uiText("Вид диаграммы"));
   const panel = node("div", "gantt-layer-picker");
   panel.popover = "auto";
   panel.setAttribute("role", "group");
-  panel.setAttribute("aria-label", "Вид диаграммы");
+  panel.setAttribute("aria-label", uiText("Вид диаграммы"));
   trigger.popoverTargetElement = panel;
   const groups = [
-    ["Шкала", [["range", "Полосы готовности"], ["now", cursorLabel]]],
-    ["Даты работ и вех", Object.entries(timelineDates)],
-    ["Дополнительно", [...(projectView ? [["project", "Границы проекта"]] : []),
-      ["relations", "Связи выбранной работы"], ["notes", "Подписи и знаки статуса"], ["legend", "Легенда"]]]
+    [uiText("Шкала"), [["range", uiText("Полосы готовности")], ["now", cursorLabel]]],
+    [uiText("Даты работ и вех"), Object.entries(timelineDates)],
+    [uiText("Дополнительно"), [...(projectView ? [["project", uiText("Границы проекта")]] : []),
+      ["relations", uiText("Связи выбранной работы")], ["notes", uiText("Подписи и знаки статуса")], ["legend", uiText("Легенда")]]]
   ];
   for (const [title, options] of groups) {
     const group = node("fieldset");

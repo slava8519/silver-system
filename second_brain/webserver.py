@@ -12,7 +12,7 @@ import socket
 import sqlite3
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import brief, demo_cleanup, report_web, storage, work_control
+from . import brief, demo_cleanup, report_web, storage, web_language, work_control
 from .batch import Batch
 from .capture import Capture, CaptureTooLarge, MAX_FILE_BYTES, MAX_TEXT_BYTES
 from .inbox import Inbox
@@ -29,27 +29,43 @@ class VaultHTTPServer(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
+    language = "ru"
+    save_language = False
+
+    def _text(self, russian, english):
+        return english if self.language == "en" else russian
+
     def _source_document(self, title, content, back, label):
         bridge = '<script type="module" src="/obsidian-workspace.js"></script>' if self.workspace_embed else ""
+        brand = self._text("Второй мозг", "Second Brain")
+        switch = web_language.switch_link(self.path, self.language)
         return f"""<!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{escape(title)} · Второй мозг</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/app.css">{bridge}</head>
-<body><main><p><a class="back-link" href="{escape(back, quote=True)}">← {escape(label)}</a></p>
+<html lang="{self.language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{escape(title)} · {brand}</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/app.css">{bridge}
+<script type="module" src="/language-switch.js"></script></head>
+<body><main><p><a class="back-link" href="{escape(back, quote=True)}">← {escape(label)}</a> · {switch}</p>
 <article class="panel"><h1 class="panel-heading">{escape(title)}</h1>{content}</article></main></body></html>""".encode()
 
     def log_message(self, format, *args):
         pass
 
     def _send(self, status, data, content_type="application/json; charset=utf-8", *, download=None):
+        if self.language == "en" and isinstance(data, dict):
+            data = web_language.english_response(getattr(self, "api_path", ""), data)
         if getattr(self, "embedded_page", False) and isinstance(data, dict) and "error" in data:
             # Stale document links still offer navigation inside the Obsidian tab.
-            data = self._source_document("Не удалось открыть страницу", f"<p>{escape(data['error'])}</p>",
-                                         "/#overview", "Обзор хранилища")
+            data = self._source_document(self._text("Не удалось открыть страницу", "Could not open this page"),
+                                         f"<p>{escape(data['error'])}</p>", "/#overview",
+                                         self._text("Обзор хранилища", "Vault overview"))
             content_type = "text/html; charset=utf-8"
         if not isinstance(data, bytes):
             data = json.dumps(data, ensure_ascii=False).encode()
         self.send_response(status)
         self.send_header("Content-Type", content_type)
+        self.send_header("Content-Language", self.language)
+        if self.save_language:
+            name = web_language.cookie_name(self.server.vault_binding)
+            self.send_header("Set-Cookie", f"{name}={self.language}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax")
         if download is not None:
             self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(download, safe=""))
         self.send_header("Content-Length", str(len(data)))
@@ -85,7 +101,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         url = urlsplit(self.path)
         path = url.path
+        self.api_path = path
         params = {key: values[0] for key, values in parse_qs(url.query).items()}
+        document = path in ("/", "/about.html", "/guide") or path.startswith(("/source/", "/evidence/", "/original/", "/report-source/"))
+        self.language = web_language.request_language(self.headers, params, self.server.vault_binding, self.server.language)
+        self.save_language = not post and document and params.get("lang") in web_language.LANGUAGES
         # Each request uses one interface. A separate CLI process can also finish the guide.
         guide = self.server.guide
         if guide is not None and demo_cleanup.is_cleaned(self.server.vault.root):
@@ -93,7 +113,6 @@ class Handler(BaseHTTPRequestHandler):
         self.mode = "demo" if guide is not None else "work"
         self.reader = guide if guide is not None else self.server.reader
         frame_mode = params.get("embed")
-        document = path in ("/", "/about.html") or path.startswith(("/source/", "/evidence/", "/original/", "/report-source/"))
         self.workspace_embed = not post and frame_mode == "workspace" and (document or path.startswith("/attachment/"))
         compact = not post and self.mode == "work" and path == "/" and frame_mode == "1"
         self.embedded_page = False
@@ -155,7 +174,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.mode == "work" and self._planning_request(path, data, post=True):
                 return
             if self.mode == "work" and path.startswith("/api/reports/"):
-                self._send(200, report_web.write(self.server.vault.root, path.removeprefix("/api/reports/"), data))
+                self._send(200, report_web.write(self.server.vault.root, path.removeprefix("/api/reports/"), data,
+                                                 language=self.language))
                 return
             if capture_text:
                 if data.keys() - {"text", "title"}:
@@ -163,7 +183,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(201, Capture(self.server.vault.root).save_text(data.get("text"), data.get("title")))
                 return
             if path == "/api/ask":
-                self._send(200, self.reader.ask(data))
+                self._send(200, guide.ask(data, language=self.language) if guide else self.reader.ask(data))
                 return
             if path == "/api/citation":
                 _, source = self.reader.open_citation(data)
@@ -247,14 +267,17 @@ class Handler(BaseHTTPRequestHandler):
         elif self.mode == "work" and self._planning_request(path, params, post=False):
             return
         elif self.mode == "work" and path.startswith("/api/reports/"):
-            self._send(200, report_web.read(self.server.vault.root, path.removeprefix("/api/reports/"), params))
+            self._send(200, report_web.read(self.server.vault.root, path.removeprefix("/api/reports/"), params,
+                                            language=self.language))
             return
         elif self.mode == "work" and path.startswith("/report-source/"):
             from .reports import read_issue_source
             identifier = unquote(path.removeprefix("/report-source/"))
             source = read_issue_source(self.server.vault.root, identifier, int(params.get("index", -1)))
             back = "/#reports/issue?id=" + quote(identifier, safe="")
-            document = self._source_document("Источник отчёта", report_web.source_html(source), back, "Выпуск отчёта")
+            document = self._source_document(self._text("Источник отчёта", "Report source"),
+                                             report_web.source_html(source, self.language), back,
+                                             self._text("Выпуск отчёта", "Report issue"))
             self._send(200, document, "text/html; charset=utf-8")
             return
         elif self.mode == "work" and path == "/api/project-history/archive":
@@ -288,19 +311,36 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, {**record, "vaultName": self.server.vault.root.name})
             return
         elif self.mode == "demo" and path == "/api/guide":
-            self._send(200, guide.guide())
+            self._send(200, guide.guide(self.language))
             return
         elif path.startswith("/source/"):
             self._show_document(unquote(path[len("/source/"):]), parse_qs(url.query))
             return
+        elif path == "/guide":
+            from .guide_web import handbook
+            html = handbook(params.get("page", "guide"), self.language, self.path)
+            self._send(200, html.encode(), "text/html; charset=utf-8")
+            return
         elif not path.startswith("/api/"):
             entry = "workspace.html" if self.mode == "work" else "index.html"
             relative = Path(unquote(path.lstrip("/")) or entry)
+            if relative.parts[:1] == ("en",):
+                self.language = "en"
+                relative = Path(*relative.parts[1:])
             if relative.parts and all(not p.startswith(".") for p in relative.parts):
                 file = (WEB / relative).resolve()
+                if self.language == "en" and relative.name in ("about.html", "index.html", "workspace.html") and len(relative.parts) == 1:
+                    file = (WEB / "en" / relative).resolve()
                 if (WEB in file.parents and file.is_file() and file.suffix.lower() in
                         {".html", ".css", ".js", ".jpg", ".jpeg", ".webp", ".png", ".svg", ".ico", ".woff2"}):
-                    self._send(200, file.read_bytes(), mimetypes.guess_type(file.name)[0] or "application/octet-stream")
+                    if file.suffix == ".html":
+                        html = file.read_text(encoding="utf-8")
+                        if self.language == "en":
+                            html = html.replace('type="module" src="/', 'type="module" src="/en/')
+                        html = web_language.page_controls(html, self.path, self.language)
+                        self._send(200, html.encode(), "text/html; charset=utf-8")
+                    else:
+                        self._send(200, file.read_bytes(), mimetypes.guess_type(file.name)[0] or "application/octet-stream")
                     return
         self._send(404, {"error": "Страница не найдена."})
 
@@ -716,9 +756,10 @@ class Handler(BaseHTTPRequestHandler):
             source = Inbox(self.server.vault.root).fact_evidence(person_id, fact_id, personal)
             back = "/#person/" + quote(person_id, safe="") + ("?personal=1" if personal else "")
             content = (f'<p class="source-path">{escape(source["path"])}</p>'
-                       f'<p>Строка {source["start"]} · подтверждённая цитата</p>'
+                       f'<p>{self._text("Строка", "Line")} {source["start"]} · {self._text("подтверждённая цитата", "verified quotation")}</p>'
                        f'<div class="source-line highlight"><code>{escape(source["text"])}</code></div>')
-            self._send(200, self._source_document("Источник факта", content, back, "Карточка человека"),
+            self._send(200, self._source_document(self._text("Источник факта", "Source of this fact"), content, back,
+                                                  self._text("Карточка человека", "Person card")),
                        "text/html; charset=utf-8")
         elif path.startswith("/attachment/"):
             archived, raw = Inbox(self.server.vault.root).attachment(path[len("/attachment/"):])
@@ -730,22 +771,24 @@ class Handler(BaseHTTPRequestHandler):
             rows = "".join(f'<div class="source-line"><span class="line-number">{line["n"]}</span>'
                            f'<code class="line-text">{escape(line["text"])}</code></div>' for line in original["lines"])
             pages = []
-            for number, label in ((max(1, start - 30), "Предыдущие строки"), (start + 30, "Следующие строки")):
+            for number, label in ((max(1, start - 30), self._text("Предыдущие строки", "Previous lines")),
+                                  (start + 30, self._text("Следующие строки", "Next lines"))):
                 if number != start and number <= original["total"]:
                     pages.append(f'<a href="?start={number}">{label}</a>')
             origin = ""
             if "attachmentId" in original:
-                origin = f'<p><a href="/attachment/{original["attachmentId"]}" download>Скачать исходное вложение</a></p>'
+                origin = f'<p><a href="/attachment/{original["attachmentId"]}" download>{self._text("Скачать исходное вложение", "Download original attachment")}</a></p>'
             content = f'<p class="source-path">{escape(original["path"])}</p>{origin}{rows}<p>{" · ".join(pages)}</p>'
-            self._send(200, self._source_document("Сохранённый оригинал", content, "/#inbox", "Входящие"),
+            self._send(200, self._source_document(self._text("Сохранённый оригинал", "Archived original"), content, "/#inbox",
+                                                  self._text("Входящие", "Inbox")),
                        "text/html; charset=utf-8")
         else:
             return False
         return True
 
     def _show_document(self, record_id, params):
-        back, label = (("/#overview", "Обзор хранилища") if self.mode == "work"
-                       else ("/#ask", "Вопросы по направлениям"))
+        back, label = (("/#overview", self._text("Обзор хранилища", "Vault overview")) if self.mode == "work"
+                       else ("/#ask", self._text("Вопросы по направлениям", "Ask about your areas")))
         try:
             number = params.get("line", [""])[0]
             number = int(number) if number.isdecimal() else None
@@ -782,7 +825,10 @@ class Handler(BaseHTTPRequestHandler):
                     visible = ((n, cited.get(n, text)) for n, text in visible_body_lines(record))
         except (ValueError, OSError) as error:
             message = str(error) if isinstance(error, ValueError) else "Исходный файл больше не доступен."
-            document = self._source_document("Не удалось открыть источник", f"<p>{escape(message)}</p>", back, label)
+            if self.language == "en":
+                message = web_language.english_message(message)
+            document = self._source_document(self._text("Не удалось открыть источник", "Could not open the source"),
+                                             f"<p>{escape(message)}</p>", back, label)
             self._send(409 if isinstance(error, storage.ConflictError) else 404, document, "text/html; charset=utf-8")
             return
         rows = []
@@ -790,14 +836,16 @@ class Handler(BaseHTTPRequestHandler):
             attrs = 'class="source-line highlight" id="cited-line"' if n == source["start"] else 'class="source-line"'
             rows.append(f'<div {attrs}><span class="line-number">{n}</span><code class="line-text">{escape(line)}</code></div>')
         context = (f'<p class="source-path">{escape(source["path"])}</p>'
-                   f'<p class="source-range">Строка {source["start"]}</p><div class="source-lines">')
+                   f'<p class="source-range">{self._text("Строка", "Line")} {source["start"]}</p><div class="source-lines">')
         content = context + "".join(rows) + "</div>"
         if source.get("section") and not params.get("section"):
-            content = "<p>В прежней ссылке исходный раздел не записан. Сверьте совпавшую строку с заголовком.</p>" + content
+            content = self._text("<p>В прежней ссылке исходный раздел не записан. Сверьте совпавшую строку с заголовком.</p>",
+                                 "<p>This older link has no section. Check the matching line against its heading.</p>") + content
         if "evidenceHref" in source:
             if source["evidence"].get("available") is False:
-                content += '<p>Оригинал требует сверки. Сохранённая цитата — ' + escape(source["evidence"]["quote"]) + '</p>'
-            content += f'<p><a href="{escape(source["evidenceHref"], quote=True)}">Сверить с оригиналом</a></p>'
+                content += self._text('<p>Оригинал требует сверки. Сохранённая цитата — ',
+                                      '<p>Check the original against this saved quotation: ') + escape(source["evidence"]["quote"]) + '</p>'
+            content += f'<p><a href="{escape(source["evidenceHref"], quote=True)}">{self._text("Сверить с оригиналом", "Check the original")}</a></p>'
         document = self._source_document(record["title"], content, back, label)
         self._send(200, document, "text/html; charset=utf-8")
 
@@ -827,7 +875,9 @@ class WorkHandler(Handler):
     timeout = 10
 
 
-def server(root, port=8765, *, mode="demo"):
+def server(root, port=8765, *, mode="demo", language=None):
+    if language is not None and language not in web_language.LANGUAGES:
+        raise ValueError("Choose English (en) or Russian (ru).")
     if not 0 <= port <= 65535:
         raise ValueError("Порт должен быть от 0 до 65535.")
     from .people import People
@@ -840,7 +890,7 @@ def server(root, port=8765, *, mode="demo"):
         if root.is_symlink():
             raise ValueError("Для деморежима выберите обычную папку.")
         if not demo_cleanup.is_cleaned(root):
-            guide = DemoVault(root)
+            guide = DemoVault(root, language=language or "ru")
     elif mode != "work":
         raise ValueError("Неизвестный режим оболочки.")
     vault = Workspace(root)
@@ -852,16 +902,18 @@ def server(root, port=8765, *, mode="demo"):
     httpd.vault, httpd.reader, httpd.guide = vault, reader, guide
     httpd.people = people
     httpd.vault_binding = hashlib.sha256(str(vault.root).encode()).hexdigest()
+    httpd.language = language or storage.vault_language(vault.root)
     httpd.work_mode = mode == "work"
     httpd.work_control = None
     return httpd
 
 
-def serve(root, port, *, mode="demo"):
-    with server(root, port, mode=mode) as httpd, (work_control.enable(httpd) if mode == "work" else nullcontext()):
+def serve(root, port, *, mode="demo", language=None):
+    with server(root, port, mode=mode, language=language) as httpd, (work_control.enable(httpd) if mode == "work" else nullcontext()):
         if mode == "work":
             work_control.watch_parent(httpd)
-        print(f"http://127.0.0.1:{httpd.server_port}/", flush=True)
+        selection = f"?lang={language}" if language else ""
+        print(f"http://127.0.0.1:{httpd.server_port}/{selection}", flush=True)
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:

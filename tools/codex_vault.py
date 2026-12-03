@@ -142,7 +142,7 @@ def needs_install(action, state):
     raise ValueError("Папка не распознана как хранилище. Укажите каталог Obsidian или папку с заметками Markdown.")
 
 
-def install_bundle(root, action, package):
+def install_bundle(root, action, package, language="ru"):
     # install.py and the manifest come exclusively from the plugin's own bundled ZIP.
     with TemporaryDirectory(prefix="codex-second-brain-") as temporary:
         staging = Path(temporary)
@@ -164,7 +164,7 @@ def install_bundle(root, action, package):
                 return needs_install(action, "empty" if empty else "occupied")
             return needs_install(action, vault_state(destination))
 
-        return api["install"](staging, root, should_install=should_install)["filesChanged"]
+        return api["install"](staging, root, should_install=should_install, language=language)["filesChanged"]
 
 
 def selection_file():
@@ -203,7 +203,7 @@ def selected_vault():
     return Path(vault)
 
 
-def select_vault(action, folder):
+def select_vault(action, folder, *, language="ru"):
     selected = Path(folder)
     if not selected.is_absolute():
         raise ValueError("Укажите абсолютный путь к папке хранилища.")
@@ -223,7 +223,7 @@ def select_vault(action, folder):
         package = Path(__file__).resolve().parents[1] / "runtime/second-brain.zip"
         if not package.is_file():
             raise ValueError(f"В плагине отсутствует установочный пакет: {package}")
-        changes = install_bundle(root, action, package)
+        changes = install_bundle(root, action, package, language)
         state = vault_state(root)
         if state != "installed":
             raise ValueError(f"Не удалось подтвердить установку в {root}. Состояние: {state}")
@@ -247,13 +247,14 @@ def main():
     parser.add_argument("action", choices=("inspect", "create", "connect", "open-admin"))
     parser.add_argument("vault", type=Path, nargs="?", help="абсолютный путь к папке хранилища "
                         "(inspect и open-admin по умолчанию используют выбранное хранилище)")
+    parser.add_argument("--lang", choices=("ru", "en"), default="ru", help="language for a new installation")
     args = parser.parse_args()
     try:
         if args.vault is None:
             if args.action not in ("inspect", "open-admin"):
                 raise ValueError("Укажите абсолютный путь к папке хранилища.")
             args.vault = selected_vault()
-        result = select_vault(args.action, args.vault)
+        result = select_vault(args.action, args.vault, language=args.lang)
     except (ValueError, OSError, KeyError, BadZipFile, sqlite3.Error, subprocess.CalledProcessError) as error:
         print(json.dumps({"action": args.action, "vault": str(args.vault) if args.vault else None,
                           "error": str(error)}, ensure_ascii=False))

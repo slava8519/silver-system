@@ -17,7 +17,7 @@ _FILLER = set(word_stems(
     "заметка запись проект проекты проектов направлении проектах проектам поводу вместе оба обоих "
     "какова каков каковы каким команда команды будем будет было спустя "
     "кто кого кому кем когда куда откуда почему "
-    "we did do does have has our the and are was were who when why how projects project please tell me about both"
+    "we did do does have has our the and are was were who when why how from in projects project please tell me about both"
 ))
 _LOCATION_QUESTION = re.compile(r"\b(?:где|where)\b", re.I)
 _LOCATION_VERBS = set(word_stems("лежит лежат находится находятся хранится хранятся расположен расположена "
@@ -98,23 +98,25 @@ _STATE_REQUEST = {frozenset(word_stems(phrase)): field for field, phrases in (
     ("owner", ("владелец", "кто ведёт", "кто отвечает", "owner", "who owns")),
 ) for phrase in phrases}
 _PROJECT_COUNTS = set(word_stems("двух двоих трёх четырёх всех two three four all"))
-_NUMBER = {"один": 1, "одну": 1, "одна": 1, "два": 2, "две": 2, "три": 3, "четыре": 4}
+_NUMBER = {"один": 1, "одну": 1, "одна": 1, "два": 2, "две": 2, "три": 3, "четыре": 4,
+           "one": 1, "two": 2, "three": 3, "four": 4}
 _INTERVAL = re.compile(
-    r"\b(?:(\d+(?:[.,]\d+)?|один|одну|одна|два|две|три|четыре)\s+)?"
-    r"(сутки|суток|час(?:а|ов)?|минут(?:у|ы)?|день|дня|дней)\b", re.I
+    r"\b(?:(\d+(?:[.,]\d+)?|один|одну|одна|два|две|три|четыре|one|two|three|four)\s+)?"
+    r"(сутки|суток|час(?:а|ов)?|минут(?:у|ы)?|день|дня|дней|days?|hours?|minutes?)\b", re.I
 )
 _PLANNED_OBSERVATION = re.compile(
     r"\?|\b(?:нужно|надо|следует|предстоит|долж\w*|планир\w*|запланир\w*|ожидается|ожидаем|"
     r"будет|будут|предлага\w*|проверим|измерим|повторим|"
     r"(?:сутки|час(?:а|ов)?|минут[уы]?|день|дня|дней)\s*[—–:-]?\s*(?:проверить|повторить|измерить|замерить)|"
-    r"не\s+(?:измерял\w*|проверял\w*|наблюдал\w*|проводил\w*)|замер\s+не\s+проводился)\b", re.I)
+    r"не\s+(?:измерял\w*|проверял\w*|наблюдал\w*|проводил\w*)|замер\s+не\s+проводился|"
+    r"will|should|must|need to|plan to|planned|check again|not (?:yet )?(?:measured|observed|checked))\b", re.I)
 
 
 def elapsed_intervals(text):
     values = set()
     for number, unit in _INTERVAL.findall(text.casefold()):
         count = Fraction(number.replace(",", ".")) if number[:1].isdigit() else _NUMBER.get(number, 1)
-        minutes = 60 if unit.startswith("час") else 1 if unit.startswith("минут") else 1440
+        minutes = 60 if unit.startswith(("час", "hour")) else 1 if unit.startswith(("минут", "minute")) else 1440
         values.add(count * minutes)
     return values
 

@@ -31,7 +31,7 @@ class Element {
   createSpan(attrs) { return this.createEl('span', attrs); }
 }
 
-async function fixture(initial = stopped) {
+async function fixture(initial = stopped, language = 'ru') {
   let factory, listener, ribbon, leaf;
   const opened = [], external = [], notices = [], commands = {};
   let status = initial;
@@ -75,15 +75,16 @@ async function fixture(initial = stopped) {
   class Plugin {
     constructor() { this.app = app; this.manifest = { dir: packageDir }; }
     async loadData() { return { port: '8766/path' }; }
+    async saveData(options) { this.saved = { ...options }; }
     registerView(type, fn) { factory = fn; }
     registerObsidianProtocolHandler(name, fn) { commands[name] = fn; }
     registerMarkdownPostProcessor(fn) { commands.renderMarkdown = fn; }
-    addRibbonIcon(icon, label, callback) { assert.equal(label, 'Второй мозг'); ribbon = callback; }
+    addRibbonIcon(icon, label, callback) { assert.equal(label, language === 'en' ? 'Second Brain' : 'Второй мозг'); ribbon = callback; }
     addCommand(command) { commands[command.id] = command.callback; }
     addSettingTab() {}
   }
   const modules = {
-    obsidian: { ItemView, Plugin, PluginSettingTab: class {}, TFile, Notice: class {
+    obsidian: { getLanguage: () => language, ItemView, Plugin, PluginSettingTab: class {}, TFile, Notice: class {
       constructor(message) { notices.push(message); }
     },
       resolveSubpath: (_cache, subpath) => subpath === '#Ход работ' ? {start: {line: 11}} : null },
@@ -382,4 +383,17 @@ test('stop while a new tab is being restored supersedes the ribbon activation', 
   await opening;
   assert.equal(f.server.starts, 0);
   assert.equal(f.view().frame, null);
+});
+
+test('English desktop labels and an embedded language choice survive navigation', async () => {
+  const f = await fixture(running, 'en');
+  await f.restore();
+  const view = f.view();
+  assert.equal(view.getDisplayText(), 'Second Brain');
+  assert.equal(view.browserAction.attrs['aria-label'], 'Open in browser');
+  f.send({source:view.frame.contentWindow, origin,
+    data:{type:'second-brain-location',route:'/guide?lang=ru#отчёты-и-шаблоны'}});
+  assert.equal(f.plugin.saved.language, 'ru');
+  await view.connect(true, '/#records');
+  assert.equal(new URL(view.frame.src).searchParams.get('lang'), 'ru');
 });

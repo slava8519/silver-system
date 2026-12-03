@@ -1,3 +1,4 @@
+import {uiLocale, uiText} from "./workspace-language.js";
 import {openEditorDialog} from "./editor-dialog.js";
 import {markdownEditor} from "./markdown-editor.js";
 import {openObsidianSource} from "./obsidian-workspace.js";
@@ -11,9 +12,9 @@ import {planScopeLabel} from "./gantt-scope.js";
 
 function authorText(entry) {
   if (!entry) return "";
-  if (entry.acceptedByOwner) return "ИИ · принято владельцем";
-  if (entry.author === "ai") return "ИИ";
-  if (entry.manual || entry.author === "manual") return "Вручную";
+  if (entry.acceptedByOwner) return uiText("ИИ · принято владельцем");
+  if (entry.author === "ai") return uiText("ИИ");
+  if (entry.manual || entry.author === "manual") return uiText("Вручную");
   return "";
 }
 
@@ -41,9 +42,9 @@ export function evidenceLink(ui, root, source, label) {
     const match = /^Sources\/Originals\/([a-f0-9]{64})\.(?:md|txt)$/.exec(source.path);
     if (!match || source.id !== match[1] || !Number.isSafeInteger(source.line) || source.line < 1) return null;
     href = `/original/${source.id}?start=${source.line}`;
-    label = "Открыть оригинал";
+    label = uiText("Открыть оригинал");
   } else if (ui.embedded) {
-    return cardLinks(ui, root)(label || "Открыть строку в Obsidian ↗", source.path, source);
+    return cardLinks(ui, root)(label || uiText("Открыть строку в Obsidian ↗"), source.path, source);
   } else {
     if (!source.href) return null;
     let url;
@@ -51,7 +52,7 @@ export function evidenceLink(ui, root, source, label) {
     if (url.origin !== location.origin || !url.pathname.startsWith("/source/")) return null;
     href = url.href;
   }
-  const a = ui.link(label || "Проверить источник ↗", href, "text-link");
+  const a = ui.link(label || uiText("Проверить источник ↗"), href, "text-link");
   // The Obsidian iframe can navigate to the verified original but cannot open a popup.
   if (!ui.embedded) { a.target = "_blank"; a.rel = "noopener"; }
   return a;
@@ -69,13 +70,13 @@ export function rowInspector(ui, settings) {
     edit: payload => api("plan/task/edit", payload)
   };
   const panel = node("section", "gantt-inspector");
-  panel.setAttribute("aria-label", group?.label || (milestone ? "Выбранная веха" : "Выбранная задача"));
+  panel.setAttribute("aria-label", group?.label || (milestone ? uiText("Выбранная веха") : uiText("Выбранная задача")));
   const identity = node("div", "gantt-pane gantt-identity");
   const heading = node("div", "gantt-pane-heading");
   const title = node("h2", "", task.title);
   title.tabIndex = -1;
   const close = button("×", "gantt-close", deselect);
-  close.setAttribute("aria-label", "Снять выделение");
+  close.setAttribute("aria-label", uiText("Снять выделение"));
   heading.append(title, close);
   const sectionHeader = node("div", "gantt-inspector-head");
   sectionHeader.append(heading);
@@ -83,18 +84,18 @@ export function rowInspector(ui, settings) {
   const facts = node("div", "gantt-identity-body");
   identity.append(facts);
   const scope = [row?.directionTitle, row?.projectTitle].filter(Boolean).join(" / ");
-  if (milestone || scope) facts.append(node("p", "gantt-context", [milestone ? "Веха" : "", scope].filter(Boolean).join(" · ")));
+  if (milestone || scope) facts.append(node("p", "gantt-context", [milestone ? uiText("Веха") : "", scope].filter(Boolean).join(" · ")));
   const markdownLink = cardLinks(ui, root);
   const prose = (text, style, journalEntry) => inspectorText(ui, style, text, task.textPath || task.path, markdownLink, journalEntry);
   const cardActions = node("div", "work-tools");
-  if (task.path && task.stored !== false) cardActions.append(markdownLink(readOnly ? "Открыть снимок в Obsidian ↗" : "Открыть карточку в Obsidian ↗", task.path));
-  if (!ui.compact && !readOnly && group?.kind !== "group") cardActions.append(link("Показать связи", "#map?" + new URLSearchParams({id:task.id}), "text-link"));
+  if (task.path && task.stored !== false) cardActions.append(markdownLink(readOnly ? uiText("Открыть снимок в Obsidian ↗") : uiText("Открыть карточку в Obsidian ↗"), task.path));
+  if (!ui.compact && !readOnly && group?.kind !== "group") cardActions.append(link(uiText("Показать связи"), "#map?" + new URLSearchParams({id:task.id}), "text-link"));
 
   function byline(entry) {
     const parts = [authorText(entry)];
     if (entry.updated) {
       const stamp = new Date(entry.updated);
-      if (!Number.isNaN(stamp.valueOf())) parts.push(stamp.toLocaleDateString("ru-RU", {day: "numeric", month: "short", year: "numeric"}));
+      if (!Number.isNaN(stamp.valueOf())) parts.push(stamp.toLocaleDateString(uiLocale, {day: "numeric", month: "short", year: "numeric"}));
     }
     return parts.filter(Boolean).join(" · ");
   }
@@ -103,12 +104,12 @@ export function rowInspector(ui, settings) {
     const sources = node("div", "gantt-evidence");
     for (const source of entry.sources || []) {
       const details = node("details");
-      const name = source.path.startsWith("Sources/Originals/") ? "Оригинал" : source.path.split("/").pop().replace(/\.md$/i, "");
-      const summary = node("summary", "", name + " · строка " + source.line);
+      const name = source.path.startsWith("Sources/Originals/") ? uiText("Оригинал") : source.path.split("/").pop().replace(/\.md$/i, "");
+      const summary = node("summary", "", name + uiText(" · строка ") + source.line);
       summary.title = source.path;
       details.append(summary);
       if (source.quote) details.append(node("blockquote", "", source.quote));
-      if (source.unavailable) details.append(node("p", "gantt-byline", "Исходная строка недоступна."));
+      if (source.unavailable) details.append(node("p", "gantt-byline", uiText("Исходная строка недоступна.")));
       const a = evidenceLink(ui, root, source);
       if (a) details.append(a);
       sources.append(details);
@@ -118,26 +119,26 @@ export function rowInspector(ui, settings) {
 
   let editDate, editReadiness;
   if (group) {
-    facts.append(node("p", "gantt-context", readOnly ? group.label + " · снимок плана" : group.label));
+    facts.append(node("p", "gantt-context", readOnly ? group.label + uiText(" · снимок плана") : group.label));
     const measures = node("dl", "gantt-facts");
     if (group.progress?.value != null) {
       const value = (group.progress.hasEstimates ? "≈" : "") + progressText(group.progress.value);
-      measures.append(node("dt", "", "Готовность работ"), node("dd", "", value));
+      measures.append(node("dt", "", uiText("Готовность работ")), node("dd", "", value));
     }
-    measures.append(node("dt", "", "Работ в составе"), node("dd", "", String(group.rows.length)));
+    measures.append(node("dt", "", uiText("Работ в составе")), node("dd", "", String(group.rows.length)));
     const span = recordedSpan(group.rows);
-    if (span) measures.append(node("dt", "", "Даты работ"), node("dd", "", dateText(span.start) + " — " + dateText(span.end)));
-    if (group.kind === "key_result") cardActions.append(link("Критерии и замеры", resultURL(group.id, settings.plan.id), "text-link"));
+    if (span) measures.append(node("dt", "", uiText("Даты работ")), node("dd", "", dateText(span.start) + " — " + dateText(span.end)));
+    if (group.kind === "key_result") cardActions.append(link(uiText("Критерии и замеры"), resultURL(group.id, settings.plan.id), "text-link"));
     facts.append(measures, cardActions);
     if (group.rows.length) {
       const members = node("details", "gantt-members");
-      members.append(node("summary", "", "Работы в составе"));
+      members.append(node("summary", "", uiText("Работы в составе")));
       members.addEventListener("toggle", () => {
         if (!members.open || members.querySelector("ul")) return;
         const list = node("ul");
         for (const item of group.rows) {
           const line = node("li");
-          if (item.missing && !readOnly) line.append(node("span", "gantt-context", item.title || "Карточка недоступна"));
+          if (item.missing && !readOnly) line.append(node("span", "gantt-context", item.title || uiText("Карточка недоступна")));
           else line.append(button(item.title || item.id, "gantt-action", () => settings.selectMember(item.id)));
           list.append(line);
         }
@@ -158,43 +159,43 @@ export function rowInspector(ui, settings) {
     const state = task.readiness;
     const readiness = node("dd", "", readinessText(state));
     if (!readOnly) {
-      editReadiness = button(state?.value != null ? "Изменить" : "Указать", "gantt-action gantt-readiness-edit",
+      editReadiness = button(state?.value != null ? uiText("Изменить") : uiText("Указать"), "gantt-action gantt-readiness-edit",
         () => readinessForm(editReadiness));
-      editReadiness.setAttribute("aria-label", "Изменить готовность");
+      editReadiness.setAttribute("aria-label", uiText("Изменить готовность"));
       readiness.append(editReadiness);
     }
     if (state?.reason || state?.source) {
       const basis = node("details", "gantt-schedule-history");
-      basis.append(node("summary", "", "Основание готовности"));
+      basis.append(node("summary", "", uiText("Основание готовности")));
       if (state.reason) basis.append(prose(state.reason, "gantt-event-text"));
       if (state.source) basis.append(evidence({sources: [state.source]}));
       readiness.append(basis);
     }
-    dates.append(node("dt", "", "Готовность"), readiness);
+    dates.append(node("dt", "", uiText("Готовность")), readiness);
     const detailLabels = task.baseline
-      ? {start: dateLabels.start, baseline: "Базовая дата плана", ...dateLabels}
+      ? {start: dateLabels.start, baseline: uiText("Базовая дата плана"), ...dateLabels}
       : dateLabels;
     for (const [field, label] of Object.entries(detailLabels)) {
       if (field === "start" && milestone) continue;
-      const value = node("dd", task[field] ? "" : "gantt-missing-date", task[field] ? dateText(task[field]) : "Нет даты");
+      const value = node("dd", task[field] ? "" : "gantt-missing-date", task[field] ? dateText(task[field]) : uiText("Нет даты"));
       const day = dayOf(task[field]), due = dayOf(task.due);
       if (day !== null && due !== null && (field === "forecast" || field === "completed")) {
         const delta = day - due;
-        const difference = !delta ? "Совпадает со сроком" : (delta > 0 ? "Позже на " : "Раньше на ") + Math.abs(delta) + " дн.";
+        const difference = !delta ? uiText("Совпадает со сроком") : (delta > 0 ? uiText("Позже на ") : uiText("Раньше на ")) + Math.abs(delta) + uiText(" дн.");
         value.append(node("small", "gantt-difference", difference));
       }
       const baseline = dayOf(task.baseline);
       if (field === "forecast" && day !== null && baseline !== null) {
         const days = day - baseline;
         const offset = days > 0 ? "+" + days : String(days);
-        value.append(node("small", "gantt-difference", "От базовой даты · " + offset + " дн."));
+        value.append(node("small", "gantt-difference", uiText("От базовой даты · ") + offset + uiText(" дн.")));
       }
       dates.append(node("dt", "", label), value);
     }
-    editDate = button("Изменить даты", "gantt-action", () => dateForm());
+    editDate = button(uiText("Изменить даты"), "gantt-action", () => dateForm());
     const dateActions = node("div", "gantt-date-actions");
-    const scenario = button("Что если…", "gantt-action", () => {
-      const form = openForm("Что изменится при переносе прогноза?");
+    const scenario = button(uiText("Что если…"), "gantt-action", () => {
+      const form = openForm(uiText("Что изменится при переносе прогноза?"));
       scenarioForm(ui, {task, form, actions, trigger: scenario, markdownLink, refresh});
     });
     dateActions.append(editDate);
@@ -203,16 +204,16 @@ export function rowInspector(ui, settings) {
     if (settings.plan.scope === "project") {
       const plans = node("details", "gantt-members");
       const links = node("div", "gantt-plan-links");
-      plans.append(node("summary", "", "Участие работы в планах"), links);
+      plans.append(node("summary", "", uiText("Участие работы в планах")), links);
       let loaded = false;
       plans.addEventListener("toggle", async () => {
         if (!plans.open || loaded) return;
         loaded = true;
-        links.textContent = "Загружаем планы…";
+        links.textContent = uiText("Загружаем планы…");
         try {
           const data = await api("plan/task-location?id=" + encodeURIComponent(task.id));
           links.replaceChildren(node("p", "gantt-context", data.plans.length ?
-            "Откройте период, чтобы изменить участие работы в расчёте ОКР." : "Работа пока не входит в активные планы."));
+            uiText("Откройте период, чтобы изменить участие работы в расчёте ОКР.") : uiText("Работа пока не входит в активные планы.")));
           for (const period of data.plans) links.append(link(period.title, settings.urlFor(period.id, task.id), "text-link"));
         } catch (error) { loaded = false; links.replaceChildren(notice(error.message)); }
       });
@@ -221,13 +222,13 @@ export function rowInspector(ui, settings) {
     const recorded = ["baseline", "due", "forecast", "completed"].filter(field => task[field] && task[field + "Line"]);
     if (recorded.length || task.scheduleHistory?.length) {
       const basis = node("details", "gantt-schedule-history");
-      basis.append(node("summary", "", "Основания дат"));
+      basis.append(node("summary", "", uiText("Основания дат")));
       for (const field of recorded) {
-        basis.append(node("p", "", detailLabels[field] + " · " + task.path + " · строка " + task[field + "Line"]));
+        basis.append(node("p", "", detailLabels[field] + " · " + task.path + uiText(" · строка ") + task[field + "Line"]));
       }
       if (task.scheduleHistory?.length) {
         const shown = task.scheduleHistory.length;
-        const title = shown < task.scheduleHistoryTotal ? "Последние изменения · " + shown + " из " + task.scheduleHistoryTotal : "История изменений";
+        const title = shown < task.scheduleHistoryTotal ? uiText("Последние изменения · ") + shown + uiText(" из ") + task.scheduleHistoryTotal : uiText("История изменений");
         basis.append(node("strong", "", title));
       }
       for (const change of task.scheduleHistory || []) {
@@ -245,20 +246,20 @@ export function rowInspector(ui, settings) {
   const brief = node("div", "gantt-pane gantt-brief");
   const briefHead = node("div", "gantt-pane-heading");
   const briefTitle = node("div", "gantt-section-title");
-  briefTitle.append(node("h3", "", "Коротко"));
+  briefTitle.append(node("h3", "", uiText("Коротко")));
   const attribution = task.brief?.text && byline(task.brief);
   if (attribution) briefTitle.append(node("span", "gantt-byline", attribution));
   briefHead.append(briefTitle);
-  if (!readOnly) briefHead.append(button("Изменить", "gantt-action", event => textForm("brief", task.brief, event.currentTarget)));
+  if (!readOnly) briefHead.append(button(uiText("Изменить"), "gantt-action", event => textForm("brief", task.brief, event.currentTarget)));
   brief.append(briefHead);
   if (task.brief?.text) {
     brief.append(prose(task.brief.text, "gantt-summary-text"), evidence(task.brief));
-  } else brief.append(node("p", "gantt-empty", readOnly ? "В снимке нет сводки этой строки." : "Краткая сводка пока не записана."));
+  } else brief.append(node("p", "gantt-empty", readOnly ? uiText("В снимке нет сводки этой строки.") : uiText("Краткая сводка пока не записана.")));
 
   const latest = node("div", "gantt-pane gantt-history");
   const latestHead = node("div", "gantt-pane-heading");
-  latestHead.append(node("h3", "", "История"));
-  if (!readOnly) latestHead.append(button("Добавить", "gantt-action", event => textForm("latest", null, event.currentTarget)));
+  latestHead.append(node("h3", "", uiText("История")));
+  if (!readOnly) latestHead.append(button(uiText("Добавить"), "gantt-action", event => textForm("latest", null, event.currentTarget)));
   latest.append(latestHead);
   const events = node("div", "gantt-events");
   latest.append(events);
@@ -272,7 +273,7 @@ export function rowInspector(ui, settings) {
     meta.append(date);
     const author = authorText(item);
     if (author) meta.append(node("span", "gantt-byline", author));
-    if (!readOnly) meta.append(button("Исправить", "gantt-action", event => textForm("latest", item, event.currentTarget)));
+    if (!readOnly) meta.append(button(uiText("Исправить"), "gantt-action", event => textForm("latest", item, event.currentTarget)));
     article.append(meta, prose(item.text.slice(operation?.[0].length || 0), "gantt-event-text", !!operation), evidence(item));
     return article;
   }
@@ -280,12 +281,12 @@ export function rowInspector(ui, settings) {
   let shown = task.latest.length;
   if (shown < task.latestTotal) {
     const output = node("div", "gantt-page-feedback");
-    const more = button("Предыдущие события", "gantt-action", async () => {
+    const more = button(uiText("Предыдущие события"), "gantt-action", async () => {
       more.disabled = true; output.replaceChildren();
       try {
         const page = await journal.events(shown);
         if (!more.isConnected) return;
-        if (page.revision !== task.revision) throw Error("История изменилась. Нажмите «Обновить», чтобы перечитать строку.");
+        if (page.revision !== task.revision) throw Error(uiText("История изменилась. Нажмите «Обновить», чтобы перечитать строку."));
         const cards = page.items.map(eventCard);
         events.append(...cards);
         shown += cards.length;
@@ -299,7 +300,7 @@ export function rowInspector(ui, settings) {
     });
     latest.append(more, output);
   }
-  if (!task.latest.length) latest.append(node("p", "gantt-empty", group ? (readOnly ? "В снимке нет событий этой строки." : "Событий по этой строке пока нет.") : "Здесь появятся события по задаче."));
+  if (!task.latest.length) latest.append(node("p", "gantt-empty", group ? (readOnly ? uiText("В снимке нет событий этой строки.") : uiText("Событий по этой строке пока нет.")) : uiText("Здесь появятся события по задаче.")));
   if (group?.rows.length && !readOnly && journal.workEvents) {
     latest.append(workEvents(ui, {load:journal.workEvents, open:task.latestTotal === 0,
       selectMember:settings.selectMember, evidence, markdownLink, authorText}));
@@ -308,8 +309,8 @@ export function rowInspector(ui, settings) {
 
   const sections = node("div", "gantt-inspector-switch");
   sections.setAttribute("role", "group");
-  sections.setAttribute("aria-label", "Раздел выбранной работы");
-  const mobilePanes = [["work", group?.label || "Работа", facts], ["brief", "Коротко", brief], ["history", "История", latest]];
+  sections.setAttribute("aria-label", uiText("Раздел выбранной работы"));
+  const mobilePanes = [["work", group?.label || uiText("Работа"), facts], ["brief", uiText("Коротко"), brief], ["history", uiText("История"), latest]];
   function selectPane(name) {
     panel.setAttribute("data-pane", name);
     for (const control of sections.children) control.setAttribute("aria-pressed", String(control.value === name));
@@ -338,7 +339,7 @@ export function rowInspector(ui, settings) {
   }
   function readinessForm(trigger = editReadiness) {
     selectPane("work");
-    const form = openForm("Изменить готовность");
+    const form = openForm(uiText("Изменить готовность"));
     form.classList.add("gantt-decision-form");
     const value = node("input");
     value.type = "number"; value.name = "value"; value.min = "0"; value.max = "100";
@@ -347,14 +348,14 @@ export function rowInspector(ui, settings) {
     const date = node("input");
     date.type = "date"; date.name = "date"; date.required = true; date.value = isoDay(todayDay());
     const kind = node("select"); kind.name = "kind";
-    kind.append(ui.option("estimate", "Оценка"), ui.option("fact", "Подтверждённый факт"));
+    kind.append(ui.option("estimate", uiText("Оценка")), ui.option("fact", uiText("Подтверждённый факт")));
     kind.value = task.readiness?.kind || "estimate";
     const reason = node("input");
     reason.type = "text"; reason.name = "reason";
     const fields = node("div", "gantt-decision-fields");
-    fields.append(labelled("Готовность, %", value), labelled("Тип значения", kind), labelled("На дату", date));
-    form.append(fields, labelled("Комментарий (необязательно)", reason));
-    const {submit, feedback} = actions(form, "Сохранить готовность", trigger, value);
+    fields.append(labelled(uiText("Готовность, %"), value), labelled(uiText("Тип значения"), kind), labelled(uiText("На дату"), date));
+    form.append(fields, labelled(uiText("Комментарий (необязательно)"), reason));
+    const {submit, feedback} = actions(form, uiText("Сохранить готовность"), trigger, value);
     value.select();
     form.addEventListener("submit", async event => {
       event.preventDefault();
@@ -362,9 +363,9 @@ export function rowInspector(ui, settings) {
       form.inert = submit.disabled = true;
       try {
         const saved = await api("plan/okr/readiness", {id:task.id, revision:task.revision, value:value.value,
-          date:date.value, kind:kind.value, reason:reason.value.trim() || "Ручная правка в Ганте."});
-        await refresh(saved.readiness.date > date.value ? "Готовность за " + dateText(date.value) +
-          " внесена в историю. Текущее значение — " + readinessText(saved.readiness) + "." : "Готовность сохранена.");
+          date:date.value, kind:kind.value, reason:reason.value.trim() || uiText("Ручная правка в Ганте.")});
+        await refresh(saved.readiness.date > date.value ? uiText("Готовность за ") + dateText(date.value) +
+          uiText(" внесена в историю. Текущее значение — ") + readinessText(saved.readiness) + "." : uiText("Готовность сохранена."));
         settings.restoreReadinessFocus?.(trigger);
       } catch (error) {
         await displayError(error, feedback);
@@ -375,7 +376,7 @@ export function rowInspector(ui, settings) {
     const commands = node("div", "work-tools");
     const submit = node("button", "button button-primary", label);
     submit.type = "submit";
-    commands.append(submit, button("Отменить", "button button-secondary", () => dialog.requestClose()));
+    commands.append(submit, button(uiText("Отменить"), "button button-secondary", () => dialog.requestClose()));
     const feedback = node("div", "gantt-form-feedback");
     feedback.setAttribute("aria-live", "polite");
     form.append(commands, feedback);
@@ -384,25 +385,25 @@ export function rowInspector(ui, settings) {
     return {submit, feedback};
   }
   function textForm(field, entry, trigger) {
-    const form = openForm(field === "brief" ? "Редактировать сводку" : entry ? "Исправить событие" : "Новое событие");
+    const form = openForm(field === "brief" ? uiText("Редактировать сводку") : entry ? uiText("Исправить событие") : uiText("Новое событие"));
     const text = node("textarea");
     text.name = "text"; text.value = entry?.text || "";
     text.required = field === "latest";
-    form.append(markdownEditor(ui, text, {label: field === "brief" ? "Коротко" : "Текст события", minHeading:3,
+    form.append(markdownEditor(ui, text, {label: field === "brief" ? uiText("Коротко") : uiText("Текст события"), minHeading:3,
       render: value => prose(value, field === "brief" ? "gantt-summary-text" : "gantt-event-text")}));
     const date = node("input");
     if (field === "latest") {
       date.type = "date"; date.name = "date"; date.value = entry?.date || "";
-      form.append(labelled("Дата события, если известна", date));
+      form.append(labelled(uiText("Дата события, если известна"), date));
     }
     const references = node("details", "gantt-edit-sources");
     const paths = node("textarea");
     paths.name = "sources"; paths.rows = 2;
     paths.value = (entry?.sources || []).map(s => s.path + ":" + s.line).join("\n");
     const initialPaths = paths.value;
-    references.append(node("summary", "", "Источники"), labelled("Путь.md:строка, один источник на строку", paths));
+    references.append(node("summary", "", uiText("Источники")), labelled(uiText("Путь.md:строка, один источник на строку"), paths));
     form.append(references);
-    const {submit, feedback} = actions(form, "Сохранить", trigger);
+    const {submit, feedback} = actions(form, uiText("Сохранить"), trigger);
     form.addEventListener("submit", async event => {
       event.preventDefault();
       if (submit.disabled) return;
@@ -416,11 +417,11 @@ export function rowInspector(ui, settings) {
         }
         if (paths.value !== initialPaths) payload.sources = paths.value.split("\n").filter(v => v.trim()).map(v => {
           const parts = v.trim().match(/^(.+):(\d+)$/);
-          if (!parts || +parts[2] < 1) throw Error("Укажите путь и номер строки для каждого источника.");
+          if (!parts || +parts[2] < 1) throw Error(uiText("Укажите путь и номер строки для каждого источника."));
           return {path: parts[1], line: Number(parts[2])};
         });
         await journal.edit(payload);
-        await refresh("Изменения сохранены.");
+        await refresh(uiText("Изменения сохранены."));
       } catch (error) {
         await displayError(error, feedback);
       } finally { form.inert = submit.disabled = false; }
@@ -433,28 +434,28 @@ export function rowInspector(ui, settings) {
     if (!current || !feedback.isConnected) return;
     const info = node("details", "gantt-conflict");
     info.open = true;
-    info.append(node("summary", "", "Текущая карточка"));
+    info.append(node("summary", "", uiText("Текущая карточка")));
     if (!group) {
-      info.append(node("p", "", "Готовность · " + readinessText(current.readiness)));
+      info.append(node("p", "", uiText("Готовность · ") + readinessText(current.readiness)));
       info.append(node("p", "", Object.entries(dateLabels).map(([field, label]) => label + " · " + dateText(current[field])).join(" / ")));
     }
-    info.append(prose(current.brief?.text || "Сводка пока не записана.", "gantt-summary-text"));
+    info.append(prose(current.brief?.text || uiText("Сводка пока не записана."), "gantt-summary-text"));
     for (const entry of current.latest) info.append(prose(dateText(entry.date) + " · " + entry.text, "gantt-event-text"));
-    feedback.append(info, button("Отбросить правку и перечитать карточку", "button button-secondary", () => refresh("Карточка перечитана.")));
+    feedback.append(info, button(uiText("Отбросить правку и перечитать карточку"), "button button-secondary", () => refresh(uiText("Карточка перечитана."))));
   }
 
   function dateForm(dragged) {
     if (dragged) selectPane("work");
-    const form = openForm(milestone ? "Даты вехи" : "Даты задачи");
+    const form = openForm(milestone ? uiText("Даты вехи") : uiText("Даты задачи"));
     const field = node("select");
     for (const key of milestone ? ["due", "forecast", "completed"] : ["due", "forecast", "completed", "start"]) field.append(ui.option(key, dateLabels[key]));
     if (dragged) field.value = dragged.field;
     const date = node("input"); date.type = "date"; date.name = "value";
     const reason = node("input"); reason.type = "text"; reason.maxLength = 600; reason.name = "reason";
-    const reasonBox = labelled("Основание", reason);
+    const reasonBox = labelled(uiText("Основание"), reason);
     const preview = node("div", "gantt-date-preview");
-    form.append(labelled("Поле карточки", field), labelled("Дата", date), reasonBox, preview);
-    const labels = {start: "Сохранить начало", due: "Проверить перенос", forecast: "Проверить прогноз", completed: "Проверить факт"};
+    form.append(labelled(uiText("Поле карточки"), field), labelled(uiText("Дата"), date), reasonBox, preview);
+    const labels = {start: uiText("Сохранить начало"), due: uiText("Проверить перенос"), forecast: uiText("Проверить прогноз"), completed: uiText("Проверить факт")};
     let proposal = null;
     function invalidate() {
       proposal = null;
@@ -470,7 +471,7 @@ export function rowInspector(ui, settings) {
       reason.value = "";
       reason.required = field.value === "completed";
       reasonBox.hidden = !["forecast", "completed"].includes(field.value);
-      reasonBox.querySelector("span").textContent = reason.required ? "Основание изменения факта завершения" : "Основание прогноза (необязательно)";
+      reasonBox.querySelector("span").textContent = reason.required ? uiText("Основание изменения факта завершения") : uiText("Основание прогноза (необязательно)");
     }
     fill();
     if (dragged) date.value = dragged.value;
@@ -485,7 +486,7 @@ export function rowInspector(ui, settings) {
       try {
         if (field.value === "start") {
           await api("plan/task/edit", {id: task.id, revision: task.revision, field: "start", value: date.value || null});
-          await refresh("Дата начала сохранена.");
+          await refresh(uiText("Дата начала сохранена."));
           return;
         }
         const agreed = field.value === "due";
@@ -494,16 +495,16 @@ export function rowInspector(ui, settings) {
           {id: task.id, field: field.value, value: date.value || null, reason: reason.value.trim()};
         if (proposal) {
           await api(route + "apply", {...payload, revision: proposal.revision});
-          await refresh(dateLabels[field.value] + " · изменение сохранено.");
+          await refresh(dateLabels[field.value] + uiText(" · изменение сохранено."));
           return;
         }
         const result = await api(route + "preview", payload);
-        if (!result.changed) { feedback.textContent = "Это значение уже записано."; return; }
+        if (!result.changed) { feedback.textContent = uiText("Это значение уже записано."); return; }
         proposal = result;
         preview.replaceChildren(node("strong", "", dateLabels[field.value] + " · " + dateText(result.before) + " → " + dateText(result.after)));
-        if (!agreed) preview.append(node("p", "", "Согласованный срок · " + dateText(result.due)));
-        if (result.plans.length) preview.append(node("p", "", "Изменение увидят планы «" + result.plans.map(p => p.title).join("», «") + "»."));
-        const confirm = {due: "Подтвердить перенос", forecast: "Сохранить прогноз", completed: "Подтвердить факт"};
+        if (!agreed) preview.append(node("p", "", uiText("Согласованный срок · ") + dateText(result.due)));
+        if (result.plans.length) preview.append(node("p", "", uiText("Изменение увидят планы «") + result.plans.map(p => p.title).join(uiText("», «")) + uiText("».")));
+        const confirm = {due: uiText("Подтвердить перенос"), forecast: uiText("Сохранить прогноз"), completed: uiText("Подтвердить факт")};
         submit.textContent = confirm[field.value];
       } catch (error) {
         invalidate();

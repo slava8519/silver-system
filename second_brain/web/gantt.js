@@ -1,3 +1,4 @@
+import {uiText} from "./workspace-language.js";
 import {editorDialogOpen, openEditorDialog} from "./editor-dialog.js";
 import {calendarYear, dateText, dayOf, fitWindow, intervalEnd, isoDay, monthBands, progressText, progressValue, scheduleMarks, scheduleState, shortDay, tickAlignments, ticks, timelineDates, todayDay, visibleFill, windowTitle} from "./gantt-axis.js";
 import {cardLinks, rowInspector} from "./gantt-detail.js";
@@ -50,7 +51,7 @@ export function planningView(ui) {
     const archive = closed ? archiveStamp(plan) : null;
     let today = archive?.date ? dayOf(archive.date) : closed ? closedDay(plan.closedAt) : todayDay();
     const hasStatusDay = !closed || !!archive?.date || (!archive && !!plan.closedAt);
-    const cursorLabel = archive?.label || (closed ? "Закрытие" : "Сегодня");
+    const cursorLabel = archive?.label || (closed ? uiText("Закрытие") : uiText("Сегодня"));
     let grouping = projectView ? "none" : (plan.objectives?.length || plan.items.some(row => row.parentId)) ? "tree" : "direction";
     if (describeRow(plan, selected)?.kind === "group" && selected !== "group/outside") grouping = selected.split("/")[1];
     const fit = () => fitWindow(plan.items, today, plan.project);
@@ -68,15 +69,15 @@ export function planningView(ui) {
     life.signal.addEventListener("abort", () => sizing.disconnect(), {once: true});
     const detailPlace = node("div", "gantt-detail-place");
     detailPlace.setAttribute("role", "region");
-    detailPlace.setAttribute("aria-label", "Подробности Ганта");
+    detailPlace.setAttribute("aria-label", uiText("Подробности Ганта"));
     detailPlace.tabIndex = 0;
     const feedback = node("p", "gantt-status");
     feedback.setAttribute("role", "status");
     const actions = node("div", "work-tools gantt-plan-actions");
     if (!projectView) {
       const chooser = node("select");
-      chooser.setAttribute("aria-label", "Выбрать план");
-      for (const p of catalog.items) chooser.append(option(p.id, p.status === "closed" ? p.title + " · закрыт" : p.title));
+      chooser.setAttribute("aria-label", uiText("Выбрать план"));
+      for (const p of catalog.items) chooser.append(option(p.id, p.status === "closed" ? p.title + uiText(" · закрыт") : p.title));
       chooser.value = planId;
       chooser.addEventListener("change", () => {
         if (!editorDialogOpen()) go(urlFor(chooser.value));
@@ -84,8 +85,8 @@ export function planningView(ui) {
       });
       actions.append(chooser);
     }
-    const refreshButton = button("Обновить", "button button-secondary", () => {
-      if (!editorDialogOpen()) refresh("Данные обновлены.").catch(report);
+    const refreshButton = button(uiText("Обновить"), "button button-secondary", () => {
+      if (!editorDialogOpen()) refresh(uiText("Данные обновлены.")).catch(report);
     });
     actions.append(refreshButton);
     const intro = node("header", "gantt-intro");
@@ -97,7 +98,7 @@ export function planningView(ui) {
     const context = node("div", "gantt-plan-context");
     context.id = "gantt-plan-context";
     context.hidden = query.get("projects") !== "1" || projectView;
-    const disclosure = button(projectView ? "О проекте" : "О плане", "gantt-tool gantt-context-toggle", () => {
+    const disclosure = button(projectView ? uiText("О проекте") : uiText("О плане"), "gantt-tool gantt-context-toggle", () => {
       context.hidden = !context.hidden;
       disclosure.setAttribute("aria-expanded", String(!context.hidden));
     });
@@ -108,7 +109,7 @@ export function planningView(ui) {
     const projectUpdates = node("details", "gantt-project-updates");
     function showProjectFacts() {
       projectFacts.replaceChildren();
-      for (const [key, label] of [["status", "Статус"], ["projectStart", "Начало проекта"], ["due", "Срок проекта"]]) {
+      for (const [key, label] of [["status", uiText("Статус")], ["projectStart", uiText("Начало проекта")], ["due", uiText("Срок проекта")]]) {
         const value = plan.project[key];
         if (!value) continue;
         const rendered = key !== "status" && dayOf(value) !== null ? dateText(value) : value;
@@ -123,23 +124,23 @@ export function planningView(ui) {
       projectUpdates.replaceChildren();
       if (updates?.brief?.text || updates?.total || updates?.warnings?.length) {
         const project = {...plan.project, vaultName:vault, projectUpdates:{...updates, events:updates.events.slice(0,1)}};
-        projectUpdates.append(node("summary", "text-link", "Коротко о проекте"), projectUpdatesPanel(ui, project));
+        projectUpdates.append(node("summary", "text-link", uiText("Коротко о проекте")), projectUpdatesPanel(ui, project));
       }
       projectUpdates.hidden = !projectUpdates.childElementCount;
     }
     const navigation = node("div", "work-tools gantt-navigation");
     if (projectView) {
       showProjectFacts();
-      const card = ui.compact ? cardLinks(ui, root)("Карточка проекта ↗", plan.path)
-        : link("Карточка проекта", "#record/" + encodeURIComponent(id), "text-link");
-      navigation.append(link("← Проекты и Гант", "#activity", "back-link"), card);
-    } else navigation.append(link("← Все планы", "#activity?view=plans", "back-link"), okrLink(ui, planId));
-    if (!ui.compact) navigation.append(link("Показать связи", "#map?" + new URLSearchParams({id}), "text-link"));
+      const card = ui.compact ? cardLinks(ui, root)(uiText("Карточка проекта ↗"), plan.path)
+        : link(uiText("Карточка проекта"), "#record/" + encodeURIComponent(id), "text-link");
+      navigation.append(link(uiText("← Проекты и Гант"), "#activity", "back-link"), card);
+    } else navigation.append(link(uiText("← Все планы"), "#activity?view=plans", "back-link"), okrLink(ui, planId));
+    if (!ui.compact) navigation.append(link(uiText("Показать связи"), "#map?" + new URLSearchParams({id}), "text-link"));
     context.append(node("span", "gantt-vault-name", vault), actions, navigation);
     if (projectView) context.append(projectFacts, projectUpdates);
     if (!projectView) {
       context.append(planProjects(ui, planId, {open:query.get("projects") === "1",
-        currentPlan:() => plan, refreshChart:() => refreshAfterEdit("Состав плана перечитан.")}));
+        currentPlan:() => plan, refreshChart:() => refreshAfterEdit(uiText("Состав плана перечитан."))}));
     }
     intro.append(connector, context);
     view.append(intro, stage, detailPlace, feedback);
@@ -147,9 +148,9 @@ export function planningView(ui) {
     const cycleDate = closed ? node("time", "cycle-stamp") : null;
     function showCycleLinks() {
       const openNote = cardLinks(ui, root);
-      cycleDate.textContent = archive?.text || "Цикл закрыт · " + closedStamp(plan.closedAt);
+      cycleDate.textContent = archive?.text || uiText("Цикл закрыт · ") + closedStamp(plan.closedAt);
       cycleDate.dateTime = archive?.date || plan.closedAt;
-      cycleStatus.replaceChildren(openNote("Снимок в Obsidian ↗", plan.path));
+      cycleStatus.replaceChildren(openNote(uiText("Снимок в Obsidian ↗"), plan.path));
       for (const issue of plan.weeklyReviews || []) {
         cycleStatus.append(openNote(issue.title + " ↗", issue.path));
       }
@@ -160,7 +161,7 @@ export function planningView(ui) {
       showCycleLinks();
       context.append(cycleStatus);
     } else if (!projectView) {
-      const close = button("Закрыть цикл…", "button button-secondary", () => {
+      const close = button(uiText("Закрыть цикл…"), "button button-secondary", () => {
         cyclePreview(ui, plan, root, close, () => go(chartURL(selected)));
       });
       actions.append(close);
@@ -227,7 +228,7 @@ export function planningView(ui) {
       // The write has committed. Keep stale editors out of reach while the
       // chart reloads, and let row selections follow that reload.
       intro.inert = detailPlace.inert = true;
-      feedback.textContent = "Перечитываем сохранённые данные…";
+      feedback.textContent = uiText("Перечитываем сохранённые данные…");
       savedRefresh = refresh(message).catch(report);
       try { await savedRefresh; }
       finally {
@@ -305,7 +306,7 @@ export function planningView(ui) {
         const task = tr.querySelector(".gantt-task");
         task.setAttribute("aria-pressed", String(active));
         task.querySelector(".gantt-related")?.remove();
-        const relation = predecessors.has(tr.dataset.task) ? "Предшественник" : successors.has(tr.dataset.task) ? "Следом" : "";
+        const relation = predecessors.has(tr.dataset.task) ? uiText("Предшественник") : successors.has(tr.dataset.task) ? uiText("Следом") : "";
         if (relation && (mode === "list" || layers.has("relations"))) task.append(node("small", "gantt-related", relation));
       }
       drawLinks();
@@ -400,17 +401,17 @@ export function planningView(ui) {
       const pickerFocus = layerPanel.contains(document.activeElement) || document.activeElement === layerButton ? document.activeElement : null;
       const controls = node("div", "gantt-toolbar");
       const views = node("div", "gantt-mode-switch");
-      views.setAttribute("role", "group"); views.setAttribute("aria-label", projectView ? "Представление проекта" : "Представление плана");
-      for (const [value, title] of [["chart", "Гант"], ["list", "Таблица"]]) {
+      views.setAttribute("role", "group"); views.setAttribute("aria-label", projectView ? uiText("Представление проекта") : uiText("Представление плана"));
+      for (const [value, title] of [["chart", uiText("Гант")], ["list", uiText("Таблица")]]) {
         const b = button(title, "", () => updateChart(() => { mode = value; }, value));
         b.dataset.control = value; b.setAttribute("aria-pressed", String(mode === value));
         views.append(b);
       }
       controls.append(views);
       const group = node("select");
-      if (plan.tree?.length) group.append(option("tree", "Дерево плана"));
-      for (const [value, title] of [["direction", "По направлениям"], ["project", "По проектам"], ["none", "Без группировки"]]) group.append(option(value, title));
-      group.setAttribute("aria-label", "Группировка задач");
+      if (plan.tree?.length) group.append(option("tree", uiText("Дерево плана")));
+      for (const [value, title] of [["direction", uiText("По направлениям")], ["project", uiText("По проектам")], ["none", uiText("Без группировки")]]) group.append(option(value, title));
+      group.setAttribute("aria-label", uiText("Группировка задач"));
       group.dataset.control = "group"; group.value = grouping;
       group.addEventListener("change", () => {
         if (editorDialogOpen()) { group.value = grouping; return; }
@@ -425,7 +426,7 @@ export function planningView(ui) {
         const treeKeys = plan.tree.filter(entry => entry.kind === "result" || entry.kind === "outside").map(entry => entry.key);
         if (treeKeys.length) {
           const collapsed = treeKeys.every(key => folded.has(key));
-          const toggle = button(collapsed ? "Раскрыть работы" : "Свернуть до КР", "gantt-tool", () =>
+          const toggle = button(collapsed ? uiText("Раскрыть работы") : uiText("Свернуть до КР"), "gantt-tool", () =>
             updateChart(() => {
               if (collapsed) folded.clear();
               else for (const key of treeKeys) folded.add(key);
@@ -437,26 +438,26 @@ export function planningView(ui) {
       scopeRows = plan.items;
       if (plan.objectives?.length) {
         const filter = node("select", "gantt-okr-filter");
-        filter.setAttribute("aria-label", "Работы по цели или ключевому результату");
+        filter.setAttribute("aria-label", uiText("Работы по цели или ключевому результату"));
         filter.dataset.control = "scope";
-        filter.append(option("", "Все цели и работы"));
+        filter.append(option("", uiText("Все цели и работы")));
         const linked = new Set();
         let included;
         for (const goal of plan.objectives) {
           const group = node("optgroup");
           group.label = goal.title;
           const scopeName = (kind, title) => [kindPrefix(kind, title), title].filter(Boolean).join(" · ");
-          group.append(option(goal.id, scopeName("Цель", goal.title)));
+          group.append(option(goal.id, scopeName(uiText("Цель"), goal.title)));
           const goalTasks = new Set();
           for (const kr of goal.results) {
-            group.append(option(kr.id, scopeName("КР", kr.title)));
+            group.append(option(kr.id, scopeName(uiText("КР"), kr.title)));
             for (const id of kr.taskIds) { linked.add(id); goalTasks.add(id); }
             if (scope === kr.id) included = new Set(kr.taskIds);
           }
           if (scope === goal.id) included = goalTasks;
           filter.append(group);
         }
-        filter.append(option("unlinked", "Работы без связи с КР"));
+        filter.append(option("unlinked", uiText("Работы без связи с КР")));
         filter.value = scope;
         if (filter.selectedIndex < 0) { scope = ""; filter.value = scope; }
         if (scope === "unlinked") scopeRows = plan.items.filter(row => !linked.has(row.id));
@@ -470,21 +471,21 @@ export function planningView(ui) {
         });
         controls.append(filter);
       } else scope = "";
-      const addWork = button(projectView ? "+ Работа" : "+ Веха", "gantt-tool", () => {
+      const addWork = button(projectView ? uiText("+ Работа") : uiText("+ Веха"), "gantt-tool", () => {
         if (savedRefresh || editorDialogOpen()) return;
         newWorkForm(ui, plan, addWork, item => {
           setSelected(item.id);
-          return refreshAfterEdit(projectView ? "Работа добавлена в проект." : "Веха добавлена в план.");
+          return refreshAfterEdit(projectView ? uiText("Работа добавлена в проект.") : uiText("Веха добавлена в план."));
         });
       });
       addWork.classList.add("gantt-add-milestone");
-      addWork.setAttribute("aria-label", projectView ? "Добавить работу в проект" : "Добавить веху");
+      addWork.setAttribute("aria-label", projectView ? uiText("Добавить работу в проект") : uiText("Добавить веху"));
       if (!closed) controls.append(addWork);
       if (mode === "chart") {
         const calendarTools = node("div", "gantt-toolbar-end");
         const zoom = node("select");
-        for (const [value, title] of [["fit", projectView ? "Весь проект" : "Весь план"], ["14", "Две недели"], ["42", "Шесть недель"], ["91", "Квартал"], ["year", "Год"]]) zoom.append(option(value, title));
-        zoom.dataset.control = "window"; zoom.setAttribute("aria-label", "Окно шкалы");
+        for (const [value, title] of [["fit", projectView ? uiText("Весь проект") : uiText("Весь план")], ["14", uiText("Две недели")], ["42", uiText("Шесть недель")], ["91", uiText("Квартал")], ["year", uiText("Год")]]) zoom.append(option(value, title));
+        zoom.dataset.control = "window"; zoom.setAttribute("aria-label", uiText("Окно шкалы"));
         zoom.value = period.zoom || "fit";
         zoom.addEventListener("change", () => updateChart(() => {
           if (zoom.value === "fit") period = fit();
@@ -505,26 +506,26 @@ export function planningView(ui) {
           period = {start: period.start + direction * size, size, zoom: String(size)};
         };
         calendarTools.append(zoom,
-          travel("‹", "Предыдущее окно", "prev", () => shift(-1)),
-          travel(cursorLabel, archive ? "Показать дату архивной записи" : closed ? "Показать дату закрытия" : "Показать сегодня", "today", () => {
+          travel("‹", uiText("Предыдущее окно"), "prev", () => shift(-1)),
+          travel(cursorLabel, archive ? uiText("Показать дату архивной записи") : closed ? uiText("Показать дату закрытия") : uiText("Показать сегодня"), "today", () => {
             if (period.zoom === "year") { period = calendarYear(today); return; }
             const size = period.zoom ? period.size : 14;
             period = {start: today - Math.floor(size / 2), size, zoom: String(size)};
-          }), travel("›", "Следующее окно", "next", () => shift(1)));
+          }), travel("›", uiText("Следующее окно"), "next", () => shift(1)));
         controls.append(calendarTools, layerButton, layerPanel);
         controls.addEventListener("scroll", arrangePicker);
       }
       const board = node("div", period.zoom ? "gantt-board" : "gantt-board gantt-fit");
       board.tabIndex = 0;
-      board.setAttribute("role", "region"); board.setAttribute("aria-label", projectView ? "Работы проекта" : "Задачи плана");
+      board.setAttribute("role", "region"); board.setAttribute("aria-label", projectView ? uiText("Работы проекта") : uiText("Задачи плана"));
       const table = node("table", mode === "chart" ? "gantt-grid" : "gantt-list-grid");
-      const caption = node("caption", "okr-sr", "Готовность работ и календарные даты. Оценочные значения отмечены знаком приблизительного равенства.");
+      const caption = node("caption", "okr-sr", uiText("Готовность работ и календарные даты. Оценочные значения отмечены знаком приблизительного равенства."));
       table.append(caption);
       const head = table.createTHead().insertRow();
       const th = title => { const cell = node("th", "", title); cell.scope = "col"; return cell; };
-      const percentHead = th("Готовность");
+      const percentHead = th(uiText("Готовность"));
       percentHead.className = "gantt-percent";
-      head.append(th("Работа"), percentHead);
+      head.append(th(uiText("Работа")), percentHead);
       fitTickLabels = () => {};
       const scaleTicks = ticks(period);
       const statusDay = hasStatusDay ? today : null;
@@ -575,7 +576,7 @@ export function planningView(ui) {
                 bounds.append(band);
               }
             }
-            for (const [value, label] of [[first, "Начало проекта"], [last, "Срок проекта"]]) {
+            for (const [value, label] of [[first, uiText("Начало проекта")], [last, uiText("Срок проекта")]]) {
               if (value === null || value < period.start || value >= period.start + period.size) continue;
               const mark = node("i", "gantt-project-boundary");
               mark.style.left = (value - period.start + .5) / period.size * 100 + "%";
@@ -632,7 +633,7 @@ export function planningView(ui) {
         });
         toggle.dataset.group = key;
         toggle.setAttribute("aria-expanded", String(open));
-        toggle.setAttribute("aria-label", (open ? "Свернуть " : "Раскрыть ") + label);
+        toggle.setAttribute("aria-label", (open ? uiText("Свернуть ") : uiText("Раскрыть ")) + label);
         toggle.append(node("span", "gantt-disclosure", open ? "▾" : "▸"));
         return toggle;
       }
@@ -641,15 +642,15 @@ export function planningView(ui) {
         cell.className = "gantt-percent";
         const known = progressValue(value) !== null;
         const text = known ? (estimated ? "≈" : "") + progressText(value) : "—";
-        const descriptor = known ? (estimated ? "Оценка готовности" : "Готовность") + " " + progressText(value) : "Готовность не записана";
+        const descriptor = known ? (estimated ? uiText("Оценка готовности") : uiText("Готовность")) + " " + progressText(value) : uiText("Готовность не записана");
         cell.title = descriptor + (context ? " · " + context : "");
         if (row && !closed && !row.missing) {
-          const edit = button(known ? text : "Указать", "gantt-percent-edit", event =>
+          const edit = button(known ? text : uiText("Указать"), "gantt-percent-edit", event =>
             choose(row.id, {field:"readiness", trigger:event.currentTarget}, false, entryKey));
           edit.dataset.readinessTask = row.id;
           if (entryKey) edit.dataset.entryKey = entryKey;
-          edit.title = cell.title + " · изменить";
-          edit.setAttribute("aria-label", "Изменить готовность · " + row.title + " · " + descriptor);
+          edit.title = cell.title + uiText(" · изменить");
+          edit.setAttribute("aria-label", uiText("Изменить готовность · ") + row.title + " · " + descriptor);
           cell.append(edit);
         } else {
           cell.textContent = text;
@@ -673,7 +674,7 @@ export function planningView(ui) {
       }
       function groupRow(key, label, depth, caption, meta = "", span = null, expandable = true, value, estimated, selection = key, exclusion) {
         const tr = body.insertRow();
-        tr.className = caption === "КР" ? "gantt-group gantt-result" : "gantt-group gantt-section";
+        tr.className = caption === uiText("КР") ? "gantt-group gantt-result" : "gantt-group gantt-section";
         if (selection === rootKey) tr.classList.add("gantt-root");
         const fold = node("div", "gantt-fold gantt-group-controls");
         fold.style.setProperty("--depth", selection === rootKey ? 0 : Math.min(depth + 1, 6));
@@ -701,21 +702,21 @@ export function planningView(ui) {
           const lane = track(true);
           if (span) {
             const start = Math.max(period.start, dayOf(span.start)), end = Math.min(period.start + period.size, dayOf(span.end) + 1);
-            lane.title = "Диапазон известных дат работ · " + dateText(span.start) + " — " + dateText(span.end);
+            lane.title = uiText("Диапазон известных дат работ · ") + dateText(span.start) + " — " + dateText(span.end);
             if (end > start) {
               lane.append(progressBand("gantt-tree-span", (start - period.start) / period.size,
                 (end - period.start) / period.size, span.start, span.end, value));
             }
           }
           if (!span && caption) {
-            const note = node("span", "gantt-mark gantt-undated", "Без дат");
+            const note = node("span", "gantt-mark gantt-undated", uiText("Без дат"));
             note.dataset.layer = "notes";
             lane.append(note);
           }
           rest.append(lane);
         } else if (span) {
           rest.textContent = dateText(span.start) + " — " + dateText(span.end);
-          rest.title = "Диапазон известных дат работ";
+          rest.title = uiText("Диапазон известных дат работ");
         }
       }
       groupRow(rootKey, plan.title, 0, "", "", recordedSpan(plan.items), !!plan.items.length || !!plan.tree?.length,
@@ -727,7 +728,7 @@ export function planningView(ui) {
         scopeRows = [...new Map(all.filter(e => e.row && !e.contextOnly).map(e => [e.id, e.row])).values()];
         for (const entry of folded.has(rootKey) ? [] : entries) {
           if (entry.row) taskRow(entry.row, entry);
-          else groupRow(entry.key, entry.title, entry.level, {objective:"Цель", result:"КР"}[entry.kind],
+          else groupRow(entry.key, entry.kind === "outside" ? uiText("Другие работы плана") : entry.title, entry.level, {objective:uiText("Цель"), result:uiText("КР")}[entry.kind],
                         "", spans.get(entry.key), entry.expandable, entry.readiness, entry.hasEstimates,
                         entry.kind === "outside" ? "group/outside" : entry.key, entry.exclusion);
         }
@@ -741,7 +742,7 @@ export function planningView(ui) {
         for (const [key, rows] of folded.has(rootKey) ? [] : groups) {
           if (grouping !== "none") {
             const groupId = grouping + "/" + key;
-            const label = rows[0][grouping + "Title"] || (grouping === "project" ? "Без проекта" : "Без направления");
+            const label = rows[0][grouping + "Title"] || (grouping === "project" ? uiText("Без проекта") : uiText("Без направления"));
             groupRow(groupId, label, 0, "", String(rows.length), recordedSpan(rows), true, null, false, "group/" + groupId);
             if (folded.has(groupId)) continue;
           }
@@ -756,7 +757,7 @@ export function planningView(ui) {
         const title = tr.insertCell(); title.className = "gantt-row-name";
         title.style.setProperty("--depth", Math.min((entry?.level ?? (grouping === "none" ? 0 : 1)) + 1, 6));
         if (row.missing && !closed) {
-          title.append(node("span", "gantt-missing", "Карточка недоступна"));
+          title.append(node("span", "gantt-missing", uiText("Карточка недоступна")));
           percentage(tr, null);
           const cell = tr.insertCell();
           if (mode === "chart") {
@@ -769,8 +770,8 @@ export function planningView(ui) {
           if (entry.expandable) title.append(toggleButton(entry.key, row.title, "gantt-tree-toggle"));
           if (entry.reference) {
             const ref = button("↗ " + (row.title || row.id), "gantt-tree-reference", event => activateRow(event, row.id, occurrence));
-            const context = entry.contextOnly ? "Родительская работа" : "Общая работа";
-            ref.title = context + " · открыть карточку";
+            const context = entry.contextOnly ? uiText("Родительская работа") : uiText("Общая работа");
+            ref.title = context + uiText(" · открыть карточку");
             title.append(ref);
             if (exclusion) title.append(node("span", "gantt-scope-label", planScopeLabel(exclusion)));
             percentage(tr, row.readiness?.value, row.readiness?.kind === "estimate", "", row, occurrence);
@@ -793,11 +794,11 @@ export function planningView(ui) {
         if (exclusion) task.append(node("span", "gantt-scope-label", planScopeLabel(exclusion)));
         task.dataset.selection = row.id;
         const dependent = entry?.resultId && entry.linkedToResult === false;
-        if (dependent) task.title = "Подработа в этой ветви. Её готовность не входит в расчёт КР.";
-        if (row.missing) task.append(node("small", "gantt-missing", "Карточка была недоступна"));
+        if (dependent) task.title = uiText("Подработа в этой ветви. Её готовность не входит в расчёт КР.");
+        if (row.missing) task.append(node("small", "gantt-missing", uiText("Карточка была недоступна")));
         if (row.kind === "milestone") {
           tr.classList.add("gantt-milestone");
-          task.prepend(node("span", "gantt-milestone-label", "Веха"));
+          task.prepend(node("span", "gantt-milestone-label", uiText("Веха")));
         }
         title.append(task);
         const measured = row.readiness?.value;
@@ -810,9 +811,9 @@ export function planningView(ui) {
           const lane = track(false);
           const schedule = Object.entries(timelineDates).filter(([field]) => row[field])
             .map(([field, label]) => label + " " + dateText(row[field])).join(" · ");
-          task.setAttribute("aria-label", (row.kind === "milestone" ? "Веха. " : "") + (row.title || row.id) + ". " + progress.title + ". " + (schedule || "Без дат"));
-          lane.title = [progress.title, schedule || "Без дат"].join(" · ");
-          const signs = {earlier: "← Раньше", later: "Позже →", outside: "За пределами окна", undated: "Без дат", invalid: "Проверить даты"};
+          task.setAttribute("aria-label", (row.kind === "milestone" ? uiText("Веха. ") : "") + (row.title || row.id) + ". " + progress.title + ". " + (schedule || uiText("Без дат")));
+          lane.title = [progress.title, schedule || uiText("Без дат")].join(" · ");
+          const signs = {earlier: uiText("← Раньше"), later: uiText("Позже →"), outside: uiText("За пределами окна"), undated: uiText("Без дат"), invalid: uiText("Проверить даты")};
           const marks = scheduleMarks(row, period);
           const range = marks.find(mark => mark.kind === "range");
           if (range && !range.before) marks.push({kind: "start", at: range.at + .5 / period.size});
@@ -830,7 +831,7 @@ export function planningView(ui) {
             if (!closed && (mark.kind === "due" || mark.kind === "forecast")) {
               const grip = node("span", "gantt-grip grip-" + mark.kind);
               grip.dataset.layer = mark.kind;
-              grip.title = symbol.title + " · перетащить";
+              grip.title = symbol.title + uiText(" · перетащить");
               grip.style.left = symbol.style.left;
               grip.addEventListener("pointerdown", event => dragDate(event, grip, lane, row, mark.kind));
               lane.append(grip);
@@ -849,7 +850,7 @@ export function planningView(ui) {
           const line = node("span", "gantt-project-deadline");
           line.dataset.layer = "project";
           line.style.left = (deadline - period.start + .5) / period.size * 100 + "%";
-          line.title = "Срок проекта · " + dateText(plan.project.due);
+          line.title = uiText("Срок проекта · ") + dateText(plan.project.due);
           lane.append(line);
         }
         if (cursorVisible) {
@@ -892,22 +893,22 @@ export function planningView(ui) {
         sheet.append(table); board.append(sheet);
         sizing.disconnect(); sizing.observe(sheet);
       } else { sizing.disconnect(); board.append(table); }
-      if (!scopeRows.length) board.append(node("p", "gantt-empty", scope ? "В выбранной группе пока нет работ." : projectView ? "В проекте пока нет работ." : "В этом плане пока нет задач."));
+      if (!scopeRows.length) board.append(node("p", "gantt-empty", scope ? uiText("В выбранной группе пока нет работ.") : projectView ? uiText("В проекте пока нет работ.") : uiText("В этом плане пока нет задач.")));
       const legend = node("div", "gantt-legend");
       legend.dataset.layer = "legend";
       if (mode === "chart") {
         const markers = [];
-        if (body.querySelector('[data-layer="range"]')) markers.push(["range", "Интервал и готовность"]);
-        if (body.querySelector(".is-unknown")) markers.push(["unknown", "Готовность не указана", "range"]);
-        if (body.querySelector(":is(.has-completion,.has-finished) .gantt-range")) markers.push(["finished", "Завершено", "range"]);
-        if (body.querySelector(":is(.has-closed,.has-cancelled) .gantt-range")) markers.push(["terminal", "Закрыто или отменено", "range"]);
-        if (body.querySelector(".has-overdue .gantt-range")) markers.push(["overdue", "Дата прошла, завершение не записано", "range"]);
-        if (body.querySelector(".has-delay .gantt-range")) markers.push(["delay", "Прогноз позже срока или базы", "range"]);
+        if (body.querySelector('[data-layer="range"]')) markers.push(["range", uiText("Интервал и готовность")]);
+        if (body.querySelector(".is-unknown")) markers.push(["unknown", uiText("Готовность не указана"), "range"]);
+        if (body.querySelector(":is(.has-completion,.has-finished) .gantt-range")) markers.push(["finished", uiText("Завершено"), "range"]);
+        if (body.querySelector(":is(.has-closed,.has-cancelled) .gantt-range")) markers.push(["terminal", uiText("Закрыто или отменено"), "range"]);
+        if (body.querySelector(".has-overdue .gantt-range")) markers.push(["overdue", uiText("Дата прошла, завершение не записано"), "range"]);
+        if (body.querySelector(".has-delay .gantt-range")) markers.push(["delay", uiText("Прогноз позже срока или базы"), "range"]);
         for (const [key, label] of Object.entries(timelineDates)) {
           if (body.querySelector(".gantt-mark.gantt-" + key)) markers.push([key, label]);
         }
         if (cursorVisible) markers.push(["now", cursorLabel + " · " + shortDay(today)]);
-        if (body.querySelector(".gantt-project-deadline")) markers.push(["project-deadline", "Срок проекта · " + dateText(plan.project.due), "project"]);
+        if (body.querySelector(".gantt-project-deadline")) markers.push(["project-deadline", uiText("Срок проекта · ") + dateText(plan.project.due), "project"]);
         for (const [key, label, layer = key] of markers) {
           const entry = node("span", "gantt-legend-item");
           entry.dataset.layer = layer;
@@ -915,7 +916,7 @@ export function planningView(ui) {
         }
       }
       const overall = progressValue(plan.progress?.value);
-      total.textContent = overall === null ? "" : "Готовность плана · " + (plan.progress.hasEstimates ? "≈" : "") + progressText(overall);
+      total.textContent = overall === null ? "" : uiText("Готовность плана · ") + (plan.progress.hasEstimates ? "≈" : "") + progressText(overall);
       stage.replaceChildren(controls, board, legend);
       arrangePicker();
       controls.scrollLeft = toolbarLeft;
@@ -936,11 +937,11 @@ export function planningView(ui) {
         const project = node("section", "gantt-project-inspector");
         const header = node("div", "gantt-pane-heading");
         const close = button("×", "gantt-close", () => choose(null));
-        close.setAttribute("aria-label", "Снять выделение");
+        close.setAttribute("aria-label", uiText("Снять выделение"));
         const title = node("h2", "", detail.title); title.tabIndex = -1;
         header.append(title, close);
         project.append(header, projectUpdatesPanel(ui, {...detail, vaultName:vault},
-          () => refreshAfterEdit("Сводка проекта сохранена.")));
+          () => refreshAfterEdit(uiText("Сводка проекта сохранена."))));
         detailPlace.replaceChildren(project);
       } else if (group && detail) {
         inspector = rowInspector(ui, {task:{...detail, readOnly:closed || detail.readOnly}, group, plan, root,
@@ -987,21 +988,21 @@ export function planningView(ui) {
         if (!projectView && plan.items.length > 1) {
           const row = plan.items.find(item => item.id === selected);
           const parent = plan.items.find(item => item.id === row.parentId);
-          const parents = button(parent ? "Подработа · " + parent.title : "Вложенность работы", "gantt-action gantt-parent-editor", () => {
+          const parents = button(parent ? uiText("Подработа · ") + parent.title : uiText("Вложенность работы"), "gantt-action gantt-parent-editor", () => {
             const form = node("form", "gantt-form");
             const select = node("select");
-            select.append(option("", "Верхний уровень"));
+            select.append(option("", uiText("Верхний уровень")));
             for (const other of plan.items) {
               if (other.id !== row.id && !other.missing) select.append(option(other.id, other.title + (other.projectTitle ? " · " + other.projectTitle : "")));
             }
             select.value = row.parentId || "";
-            const save = node("button", "button button-primary", "Сохранить");
+            const save = node("button", "button button-primary", uiText("Сохранить"));
             save.type = "submit";
             const status = node("div"); status.setAttribute("role", "status");
             const commands = node("div", "work-tools");
-            commands.append(save, button("Отменить", "button button-secondary", () => dialog.requestClose()));
-            form.append(ui.labelled("Родительская работа в этом плане", select), commands, status);
-            const dialog = openEditorDialog({title:"Вложенность работы", context:row.title, trigger:parents,
+            commands.append(save, button(uiText("Отменить"), "button button-secondary", () => dialog.requestClose()));
+            form.append(ui.labelled(uiText("Родительская работа в этом плане"), select), commands, status);
+            const dialog = openEditorDialog({title:uiText("Вложенность работы"), context:row.title, trigger:parents,
               content:form, initialFocus:select, isBusy:() => save.disabled});
             form.addEventListener("submit", async event => {
               event.preventDefault();
@@ -1010,7 +1011,7 @@ export function planningView(ui) {
               try {
                 await api("plan/parent", {id: planId, taskId: row.id, parentId: select.value || null, revision: plan.revision});
                 dialog.close();
-                await refreshAfterEdit("Вложенность сохранена.");
+                await refreshAfterEdit(uiText("Вложенность сохранена."));
               } catch (error) { status.replaceChildren(notice(error.message)); }
               finally { select.disabled = save.disabled = false; }
             });
@@ -1022,21 +1023,21 @@ export function planningView(ui) {
         const overview = node("section", "gantt-overview");
         const rows = scopeRows.filter(r => !r.missing);
         const milestones = rows.filter(r => r.kind === "milestone").length;
-        const totals = [counted(rows.length - milestones, ["задача", "задачи", "задач"])];
-        if (milestones) totals.push(counted(milestones, ["веха", "вехи", "вех"]));
-        const title = scope ? "Работы по фильтру" : closed ? "Итог цикла" : projectView ? "Работы проекта" : "Обзор плана";
+        const totals = [counted(rows.length - milestones, [uiText("задача"), uiText("задачи"), uiText("задач")])];
+        if (milestones) totals.push(counted(milestones, [uiText("веха"), uiText("вехи"), uiText("вех")]));
+        const title = scope ? uiText("Работы по фильтру") : closed ? uiText("Итог цикла") : projectView ? uiText("Работы проекта") : uiText("Обзор плана");
         const summary = node("summary", "", title);
         summary.append(node("span", "gantt-overview-count", totals.join(" · ")));
         const nearest = rows.filter(r => !r.completed && r.due && dayOf(r.due) >= today).sort((a, b) => a.due.localeCompare(b.due))[0];
         const next = node("div");
-        next.append(node("h3", "", archive ? "Ближайший срок на дату архивной записи" : closed ? "Ближайший срок на дату закрытия" : "Ближайший согласованный срок"));
+        next.append(node("h3", "", archive ? uiText("Ближайший срок на дату архивной записи") : closed ? uiText("Ближайший срок на дату закрытия") : uiText("Ближайший согласованный срок")));
         if (nearest) next.append(button(nearest.title, "gantt-action", () => choose(nearest.id)), node("small", "", dateText(nearest.due)));
-        else next.append(node("p", "gantt-empty", "Предстоящие сроки не указаны."));
+        else next.append(node("p", "gantt-empty", uiText("Предстоящие сроки не указаны.")));
         const undated = rows.filter(r => Object.keys(timelineDates).every(field => !r[field]));
-        const open = node("div"); open.append(node("h3", "", "Без дат"));
+        const open = node("div"); open.append(node("h3", "", uiText("Без дат")));
         if (undated.length) {
           for (const row of undated) open.append(button(row.title, "gantt-action", () => choose(row.id)));
-        } else open.append(node("p", "gantt-empty", "Таких задач нет."));
+        } else open.append(node("p", "gantt-empty", uiText("Таких задач нет.")));
         overview.append(next, open);
         fold.append(summary, overview);
         fold.open = overviewOpen;

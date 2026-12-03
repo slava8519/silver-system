@@ -28,6 +28,18 @@ const path = "Tasks/Operations/Launch.md";
 const row = {id: "launch", title: "Запуск", path, kind: "task"};
 const plan = {items: [row]};
 const root = "/vaults/Example";
+test("English structured brief fields stay readable in the original language of the record", () => {
+  const text = "Outcome: launch agreed. • Done: checked Протокол • Next: notify team "
+    + "• Blocker: wait for Личное • Risk: delay • Due date: Friday • Decision: proceed";
+  const panel = render({brief:{text}, latest:[], latestTotal:0});
+  const fields = [...panel.all()].filter(item => item.tag === "dt");
+  assert.deepEqual(fields.filter(item => /^(?:Outcome|Done|Next|Blocker|Risk|Due date|Decision)$/.test(item.textContent))
+    .map(item => item.textContent), ["Outcome","Done","Next","Blocker","Risk","Due date","Decision"]);
+  assert.ok(fields.some(item => item.textContent === "Risk" && item.className === "gantt-reading-risk"));
+  assert.ok(fields.some(item => item.textContent === "Decision" && item.className === "gantt-reading-decision"));
+  assert.match(panel.textContent, /checked Протокол/);
+});
+
 test("native Gantt source actions resolve the current line before opening Markdown", async () => {
   const messages = [], lookups = [];
   globalThis.window = {parent:{postMessage:(message, origin) => messages.push([message, origin])}};

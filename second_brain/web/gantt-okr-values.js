@@ -1,3 +1,4 @@
+import {english, uiLocale, uiText} from "./workspace-language.js";
 import {progressText} from "./gantt-axis.js";
 
 export const boardURL = id => id ? "#okr?" + new URLSearchParams({plan: id}) : "#activity";
@@ -7,8 +8,8 @@ export function resultURL(id, plan, section) {
   if (section) params.set("section", section);
   return "#okr/" + encodeURIComponent(id) + (params.size ? "?" + params : "");
 }
-export const planName = row => row.title + (row.status === "closed" ? " · закрыт" : "");
-export const quantity = (value, unit) => String(value).replace(".", ",") + (unit ? " " + unit : "");
+export const planName = row => row.title + (row.status === "closed" ? uiText(" · закрыт") : "");
+export const quantity = (value, unit) => String(value).replace(".", english ? "." : ",") + (unit ? " " + unit : "");
 export const primaryOf = row => row.criteria?.find(item => item.primary);
 export const symbols = {"<=": "≤", ">=": "≥", "=": "="};
 export function threshold(row) {
@@ -22,29 +23,29 @@ export function reading(row) {
 }
 export function checks(row) {
   const all = row.criteria || [];
-  return all.length ? all.filter(c => c.met === true).length + " из " + all.length : "";
+  return all.length ? all.filter(c => c.met === true).length + uiText(" из ") + all.length : "";
 }
 export function checkSummary(row) {
   const criteria = row.criteria || [];
   if (!criteria.length) return "";
   const observed = criteria.filter(criterion => criterion.measurement);
-  return "С проверкой · " + observed.length + " из " + criteria.length;
+  return uiText("С проверкой · ") + observed.length + uiText(" из ") + criteria.length;
 }
 export function checkOutcome(row) {
   const observed = (row.criteria || []).filter(criterion => criterion.measurement);
   const pending = observed.filter(criterion => criterion.met == null).length;
   const parts = [];
-  if (observed.length > pending) parts.push("Выполнено " + checks(row));
-  if (pending) parts.push("Нужна сверка · " + pending);
+  if (observed.length > pending) parts.push(uiText("Выполнено ") + checks(row));
+  if (pending) parts.push(uiText("Нужна сверка · ") + pending);
   return parts.join(" · ");
 }
 export function readiness(progress) {
   return progressText(progress?.value);
 }
 export {readiness as aggregateReadiness};
-const shareFormat = new Intl.NumberFormat("ru-RU", {style:"percent", maximumFractionDigits:2});
-const preciseShare = new Intl.NumberFormat("ru-RU", {style:"percent", maximumSignificantDigits:18});
-const weightFormat = new Intl.NumberFormat("ru-RU", {style:"percent", maximumFractionDigits:4});
+const shareFormat = new Intl.NumberFormat(uiLocale, {style:"percent", maximumFractionDigits:2});
+const preciseShare = new Intl.NumberFormat(uiLocale, {style:"percent", maximumSignificantDigits:18});
+const weightFormat = new Intl.NumberFormat(uiLocale, {style:"percent", maximumFractionDigits:4});
 
 export function fractionPercent(weight) {
   if (weight == null) return "—";
@@ -79,13 +80,13 @@ export function weightDescription(labels, progress, id, base) {
   const text = labels.get(id) ?? "—";
   const effective = progress?.effectiveWeights?.[id];
   const baseNote = base != null && (effective == null || fractionPercent(effective) !== fractionPercent(base))
-    ? "Исходный вес · " + fractionPercent(base) : "";
+    ? uiText("Исходный вес · ") + fractionPercent(base) : "";
   const precisionNote = Number(effective) > 0 && text === shareFormat.format(0)
-    ? "До округления · " + preciseShare.format(effective) : "";
+    ? uiText("До округления · ") + preciseShare.format(effective) : "";
   return {text, baseNote, precisionNote};
 }
 
 export function contributionPoints(progress, id) {
   const value = progress?.contributions?.[id];
-  return value == null ? "—" : quantity(value, "п. п.");
+  return value == null ? "—" : quantity(value, uiText("п. п."));
 }

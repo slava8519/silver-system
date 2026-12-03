@@ -21,11 +21,15 @@ from . import storage
 _CONTROL = ".second-brain-demo"
 _ARCHIVE = "Archive/DemoCleanup"
 _FOLDERS = {folder.split("/")[0] for folder in storage.FOLDERS} - {"Archive"}
-_NEUTRAL_HOME = storage.START_PAGES["Home.md"].encode()
 _TEXT = {".md", ".txt", ".org", ".yaml", ".yml", ".json", ".canvas", ".csv", ".html", ".base"}
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _WIKI = re.compile(r"\[\[([^\]|#]+)(?:[#|][^\]]*)?\]\]")
 _LINK = re.compile(r"\]\(<?([^\n)>]+)>?\)")
+
+
+def _neutral_home(demo_home):
+    en = demo_home.startswith(b"# Three areas in one vault\n")
+    return (storage.ENGLISH_START_PAGES if en else storage.START_PAGES)["Home.md"].encode()
 
 
 def _hash(data):
@@ -81,7 +85,7 @@ def _eligible(name):
     return (all(part and not part.startswith(".") for part in parts)
             and (name == "Home.md" or len(parts) >= 2 and parts[0] in _FOLDERS
                  or len(parts) > 2 and parts[:2] == ["Archive", "Inbox"])
-            and parts[:2] != ["Settings", "Demo"])
+            and parts[:2] != ["Settings", "Demo"] and name != storage.LANGUAGE_FILE)
 
 
 def _entries(entries):
@@ -152,7 +156,8 @@ def record_seed(root):
         if not _eligible(name):
             continue
         raw = _read(_file(root, name))
-        if raw is None or name == "Home.md" and raw == _NEUTRAL_HOME:
+        if raw is None or name == "Home.md" and any(raw == pages["Home.md"].encode()
+                for pages in (storage.START_PAGES, storage.ENGLISH_START_PAGES)):
             continue
         manifest[name] = _hash(raw)
         identifier = _identifier(raw) if path.suffix.lower() == ".md" else None
@@ -240,9 +245,10 @@ def _plan(root, seed=None, withdrawn=None):
         revision, files = withdrawn
         for name in files:
             active = inventory.pop(name, None)
-            if active is not None and (name != "Home.md" or active.is_symlink() or _read(active) != _NEUTRAL_HOME):
+            held = _held(root, revision, name)
+            if active is not None and (name != "Home.md" or active.is_symlink() or _read(active) != _neutral_home(held.read_bytes())):
                 raise storage.ConflictError("На месте учебного файла появилась новая запись.")
-            inventory[name] = _held(root, revision, name)
+            inventory[name] = held
     for name, path in inventory.items():
         if path.is_symlink():
             destination = os.readlink(path)
@@ -388,12 +394,13 @@ def _restore(root, journal):
         if not held.is_file():
             continue
         active = _file(root, name)
-        if name == "Home.md" and _read(active) == _NEUTRAL_HOME:
-            storage.replace_bytes(active, _NEUTRAL_HOME, held.read_bytes())
+        original = held.read_bytes()
+        if name == "Home.md" and _read(active) == _neutral_home(original):
+            storage.replace_bytes(active, _neutral_home(original), original)
         elif not active.exists():
             active.parent.mkdir(parents=True, exist_ok=True)
             os.link(held, active)
-        elif active.read_bytes() != held.read_bytes():
+        elif active.read_bytes() != original:
             # A newly created personal file wins. The withdrawn original stays in
             # its archive, and a racing editor's exact version stays in holding.
             continue
@@ -413,7 +420,7 @@ def _withdraw(root, revision, name, digest):
     if held.is_symlink() or _hash(held.read_bytes()) != digest:
         raise storage.ConflictError("Учебный файл изменился во время очистки.")
     if name == "Home.md":
-        _publish(active, _NEUTRAL_HOME)
+        _publish(active, _neutral_home(raw))
 
 
 def _backup(root, revision, files):

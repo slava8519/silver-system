@@ -1,3 +1,4 @@
+import {uiText} from "./workspace-language.js";
 import {openEditorDialog} from "./editor-dialog.js";
 
 // Each editor is built on demand so a board with many results keeps its reading view light.
@@ -13,7 +14,7 @@ export function editor(ui, caption, submitText, build) {
     const status = node("div");
     const submit = node("button", "button button-primary", submitText);
     submit.type = "submit";
-    const cancel = button("Отмена", "button button-secondary", () => {
+    const cancel = button(uiText("Отмена"), "button button-secondary", () => {
       box.open = false;
       form.remove();
       summary.focus();
@@ -32,7 +33,7 @@ export function editor(ui, caption, submitText, build) {
       } catch (error) {
         status.replaceChildren(notice(error.message));
         if (error.status === 409) {
-          status.append(button("Перечитать данные", "button button-secondary", () => ui.go(location.hash)));
+          status.append(button(uiText("Перечитать данные"), "button button-secondary", () => ui.go(location.hash)));
         }
       } finally {
         submit.disabled = cancel.disabled = false;
@@ -52,23 +53,23 @@ export function field(ui, form, title, name, type = "text") {
 }
 
 export function planEditor(ui, done) {
-  return editor(ui, "Создать план периода", "Создать план", form => {
-    const title = field(ui, form, "Название плана или периода", "title");
+  return editor(ui, uiText("Создать план периода"), uiText("Создать план"), form => {
+    const title = field(ui, form, uiText("Название плана или периода"), "title");
     const requestId = crypto.randomUUID();
     return async () => done(await ui.api("plan/create", {title: title.value.trim(), requestId}));
   });
 }
 
 export function objectiveEditor(ui, planId, directions, done) {
-  return editor(ui, "Добавить цель", "Создать цель", form => {
-    const title = field(ui, form, "Формулировка цели", "title");
+  return editor(ui, uiText("Добавить цель"), uiText("Создать цель"), form => {
+    const title = field(ui, form, uiText("Формулировка цели"), "title");
     const direction = ui.node("select");
     direction.name = "direction";
     direction.required = true;
-    direction.append(ui.option("", "Выберите направление"));
+    direction.append(ui.option("", uiText("Выберите направление")));
     for (const row of directions) direction.append(ui.option(row.id, row.title));
     if (directions.length === 1) direction.value = directions[0].id;
-    form.append(ui.labelled("Направление цели", direction));
+    form.append(ui.labelled(uiText("Направление цели"), direction));
     const requestId = crypto.randomUUID();
     return async () => done(await ui.api("plan/objective/create", {
       planId, title: title.value.trim(), direction: direction.value, requestId
@@ -81,11 +82,11 @@ export const taskScope = row => row.projectTitle || row.directionTitle || row.pr
 function taskPicker(ui, form, rows, multiple) {
   const {node, labelled, button, counted} = ui;
   const group = node("fieldset", "okr-picker");
-  group.append(node("legend", "", multiple ? "Связанные задачи" : "Задача"));
+  group.append(node("legend", "", multiple ? uiText("Связанные задачи") : uiText("Задача")));
   const search = node("input");
   search.type = "search";
   search.addEventListener("keydown", event => { if (event.key === "Enter") event.preventDefault(); });
-  group.append(labelled("Поиск по названию, проекту или направлению", search));
+  group.append(labelled(uiText("Поиск по названию, проекту или направлению"), search));
   const list = node("div", "okr-choices");
   const pages = node("div", "okr-pager");
   const picked = node("p", "gantt-context");
@@ -96,7 +97,7 @@ function taskPicker(ui, form, rows, multiple) {
   let offset = 0;
   const size = 15;
   function tally() {
-    picked.textContent = selected.size ? "Выбрано: " + counted(selected.size, ["задача","задачи","задач"]) : "";
+    picked.textContent = selected.size ? uiText("Выбрано: ") + counted(selected.size, [uiText("задача"),uiText("задачи"),uiText("задач")]) : "";
   }
   function draw() {
     const q = search.value.trim().toLocaleLowerCase("ru");
@@ -121,14 +122,14 @@ function taskPicker(ui, form, rows, multiple) {
       label.append(box, copy);
       list.append(label);
     }
-    if (!found.length) list.append(node("p", "gantt-context", rows.length ? "Совпадений нет." : "Доступных задач пока нет."));
+    if (!found.length) list.append(node("p", "gantt-context", rows.length ? uiText("Совпадений нет.") : uiText("Доступных задач пока нет.")));
     pages.replaceChildren();
     if (found.length > size) {
-      const prev = button("Назад", "text-link", () => { offset -= size; draw(); });
-      const next = button("Дальше", "text-link", () => { offset += size; draw(); });
+      const prev = button(uiText("Назад"), "text-link", () => { offset -= size; draw(); });
+      const next = button(uiText("Дальше"), "text-link", () => { offset += size; draw(); });
       prev.disabled = offset === 0;
       next.disabled = offset + size >= found.length;
-      pages.append(prev, node("span", "gantt-context", (offset + 1) + "–" + Math.min(offset + size, found.length) + " из " + found.length), next);
+      pages.append(prev, node("span", "gantt-context", (offset + 1) + "–" + Math.min(offset + size, found.length) + uiText(" из ") + found.length), next);
     }
   }
   search.addEventListener("input", () => { offset = 0; draw(); });
@@ -137,19 +138,19 @@ function taskPicker(ui, form, rows, multiple) {
 }
 
 export function resultEditor(ui, objectives, tasks, done) {
-  return editor(ui, "Добавить ключевой результат", "Создать результат", form => {
+  return editor(ui, uiText("Добавить ключевой результат"), uiText("Создать результат"), form => {
     const objective = ui.node("select");
     objective.name = "objectiveId";
     objective.required = true;
-    objective.append(ui.option("", "Выберите цель"));
+    objective.append(ui.option("", uiText("Выберите цель")));
     for (const row of objectives) objective.append(ui.option(row.id, row.title));
     if (objectives.length === 1) objective.value = objectives[0].id;
-    form.append(ui.labelled("Цель", objective));
-    const title = field(ui, form, "Название ключевого результата", "title");
+    form.append(ui.labelled(uiText("Цель"), objective));
+    const title = field(ui, form, uiText("Название ключевого результата"), "title");
     const metrics = ui.node("div", "okr-metric-fields");
-    const unit = field(ui, metrics, "Единица измерения (для числового КР)", "unit");
+    const unit = field(ui, metrics, uiText("Единица измерения (для числового КР)"), "unit");
     unit.required = false;
-    const target = field(ui, metrics, "Ориентир (необязательно)", "target");
+    const target = field(ui, metrics, uiText("Ориентир (необязательно)"), "target");
     target.inputMode = "decimal";
     target.required = false;
     form.append(metrics);
@@ -163,11 +164,11 @@ export function resultEditor(ui, objectives, tasks, done) {
 }
 
 export function linkEditor(ui, result, tasks, done) {
-  return editor(ui, "Привязать задачу", "Привязать", form => {
+  return editor(ui, uiText("Привязать задачу"), uiText("Привязать"), form => {
     const selected = taskPicker(ui, form, tasks.filter(row => !result.taskIds.includes(row.id)), false);
     return async () => {
       const [taskId] = selected;
-      if (!taskId) throw new Error("Выберите задачу для этого результата.");
+      if (!taskId) throw new Error(uiText("Выберите задачу для этого результата."));
       await done(await ui.api("plan/okr/link", {id: result.id, taskId, revision: result.revision}));
     };
   });
@@ -177,17 +178,17 @@ export function assignmentEditor(ui, card, options) {
   const objectives = options.objectives.filter(row => row.direction === card.direction);
   const plans = new Map(options.plans.map(row => [row.id, row.title]));
   if (!objectives.length) {
-    const empty = ui.node("p", "gantt-context", "Чтобы включить результат в план, создайте цель в том же направлении. ");
-    empty.append(ui.link("Проекты и Гант", "#activity", "text-link"));
+    const empty = ui.node("p", "gantt-context", uiText("Чтобы включить результат в план, создайте цель в том же направлении. "));
+    empty.append(ui.link(uiText("Проекты и Гант"), "#activity", "text-link"));
     return empty;
   }
-  return editor(ui, "Включить в цель плана", "Включить в цель", form => {
+  return editor(ui, uiText("Включить в цель плана"), uiText("Включить в цель"), form => {
     const select = ui.node("select");
     select.name = "objectiveId";
     select.required = true;
-    select.append(ui.option("", "Выберите цель"));
+    select.append(ui.option("", uiText("Выберите цель")));
     for (const row of objectives) select.append(ui.option(row.id, (plans.get(row.planId) || row.planId) + " · " + row.title));
-    form.append(ui.labelled("План и цель", select));
+    form.append(ui.labelled(uiText("План и цель"), select));
     return async () => {
       const objective = objectives.find(row => row.id === select.value);
       await ui.api("plan/okr/assign", {id: card.id, objectiveId: objective.id, revision: card.revision});
@@ -205,7 +206,7 @@ function actionDialog(ui, caption, context, trigger, submitLabel, build, done) {
   const errors = ui.node("div"); errors.setAttribute("role", "alert");
   const dialog = openEditorDialog({title:caption, context, trigger, content:form,
     initialFocus:focus, isBusy:() => submit.disabled});
-  actions.append(submit, ui.button("Отмена", "button button-secondary", () => dialog.requestClose()));
+  actions.append(submit, ui.button(uiText("Отмена"), "button button-secondary", () => dialog.requestClose()));
   form.append(errors, actions);
   form.addEventListener("submit", async event => {
     event.preventDefault();
@@ -218,11 +219,11 @@ function actionDialog(ui, caption, context, trigger, submitLabel, build, done) {
       try {
         await done(saved);
       } catch (error) {
-        if (trigger.isConnected) trigger.after(ui.notice("Сохранено. Не удалось обновить страницу. " + error.message));
+        if (trigger.isConnected) trigger.after(ui.notice(uiText("Сохранено. Не удалось обновить страницу. ") + error.message));
       }
     } catch (error) {
       errors.replaceChildren(ui.notice(error.message));
-      if (error.status === 409) errors.append(ui.button("Перечитать карточку", "text-link", () => {
+      if (error.status === 409) errors.append(ui.button(uiText("Перечитать карточку"), "text-link", () => {
         dialog.requestClose(() => ui.go(location.hash));
       }));
     } finally { submit.disabled = false; }
@@ -230,15 +231,15 @@ function actionDialog(ui, caption, context, trigger, submitLabel, build, done) {
 }
 
 const wordingLabels = {
-  objective: ["Изменить цель", "Формулировка цели"],
-  key_result: ["Изменить КР", "Формулировка ключевого результата"],
-  task: ["Изменить инициативу", "Формулировка инициативы"]
+  objective: [uiText("Изменить цель"), uiText("Формулировка цели")],
+  key_result: [uiText("Изменить КР"), uiText("Формулировка ключевого результата")],
+  task: [uiText("Изменить инициативу"), uiText("Формулировка инициативы")]
 };
 
 export function wordingButton(ui, row, kind, done, resultId) {
   const [caption, label] = wordingLabels[kind];
   const button = ui.button(caption, "okr-row-action", () => {
-    actionDialog(ui, caption, row.title, button, "Сохранить", form => {
+    actionDialog(ui, caption, row.title, button, uiText("Сохранить"), form => {
       const title = ui.node("textarea");
       title.name = "title"; title.rows = 3; title.required = true; title.value = row.title;
       form.append(ui.labelled(label, title));
@@ -251,14 +252,14 @@ export function wordingButton(ui, row, kind, done, resultId) {
 }
 
 export function initiativeButton(ui, card, projects, done) {
-  const caption = "Добавить инициативу";
+  const caption = uiText("Добавить инициативу");
   const button = ui.button(caption, "button button-secondary okr-add-initiative", () => {
-    actionDialog(ui, caption, card.title, button, "Создать инициативу", form => {
-      const title = field(ui, form, "Название инициативы", "title");
+    actionDialog(ui, caption, card.title, button, uiText("Создать инициативу"), form => {
+      const title = field(ui, form, uiText("Название инициативы"), "title");
       const project = ui.node("select"); project.name = "projectId";
-      project.append(ui.option("", "Без проекта · в направлении КР"));
+      project.append(ui.option("", uiText("Без проекта · в направлении КР")));
       for (const entry of projects) project.append(ui.option(entry.id, entry.title));
-      if (projects.length) form.append(ui.labelled("Проект", project));
+      if (projects.length) form.append(ui.labelled(uiText("Проект"), project));
       const requestId = crypto.randomUUID();
       return {focus:title, save:() => ui.api("plan/okr/initiative", {id:card.id, revision:card.revision,
         title:title.value.trim(), requestId, ...(project.value ? {projectId:project.value} : {})})};
@@ -269,7 +270,7 @@ export function initiativeButton(ui, card, projects, done) {
 
 export function rowActions(ui, label, ...actions) {
   const box = ui.node("details", "okr-row-actions");
-  const summary = ui.node("summary", "", "Действия");
+  const summary = ui.node("summary", "", uiText("Действия"));
   summary.setAttribute("aria-label", label);
   const menu = ui.node("div", "okr-row-menu");
   menu.append(...actions.filter(Boolean)); box.append(summary, menu);

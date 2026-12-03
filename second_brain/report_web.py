@@ -15,7 +15,7 @@ def _page(data):
     return {"limit": limit, "offset": offset}
 
 
-def read(root, name, data):
+def read(root, name, data, *, language=None):
     from . import reports
 
     if name == "issue-request":
@@ -30,11 +30,11 @@ def read(root, name, data):
         return reports.get_issue(root, data["id"])
     if name == "templates":
         _fields(data, optional=("limit", "offset", "origin", "match"))
-        return reports.list_templates(root, origin=data.get("origin"), match=data.get("match"), **_page(data))
+        return reports.list_templates(root, origin=data.get("origin"), match=data.get("match"), language=language, **_page(data))
     if name == "template":
         _fields(data, ("id",), ("version",))
         version = int(data["version"]) if "version" in data else None
-        return reports.get_template(root, data["id"], version=version)
+        return reports.get_template(root, data["id"], version=version, language=language)
     if name == "series" and "id" in data:
         _fields(data, ("id",))
         return reports.get_series(root, data["id"])
@@ -44,18 +44,18 @@ def read(root, name, data):
     raise FileNotFoundError()
 
 
-def write(root, name, data):
+def write(root, name, data, *, language=None):
     from . import reports
 
     if name == "template":
         _fields(data, ("title", "audience", "guidance", "body"), ("id", "revision", "requestId"))
         return reports.save_template(root, title=data["title"], audience=data["audience"], guidance=data["guidance"],
                                      body=data["body"], id=data.get("id"), revision=data.get("revision"),
-                                     request_id=data.get("requestId"))
+                                     request_id=data.get("requestId"), language=language)
     if name == "series":
         _fields(data, ("title", "templateId", "cadence", "start"), ("requestId",))
         return reports.create_series(root, title=data["title"], template_id=data["templateId"], cadence=data["cadence"],
-                                     start=data["start"], request_id=data.get("requestId"))
+                                     start=data["start"], request_id=data.get("requestId"), language=language)
     if name == "finalize":
         _fields(data, ("id", "revision"), ("reviewedUnavailable",))
         return reports.finalize_issue(root, data["id"], revision=data["revision"],
@@ -72,18 +72,20 @@ def write(root, name, data):
                                   series_id=data.get("seriesId"), start=data.get("start"), end=data.get("end"),
                                   as_of=data.get("asOf"), draft=data.get("draft", False),
                                   request_id=data.get("requestId"), draft_attempt=data.get("draftAttempt"),
-                                  retry_revision=data.get("retryRevision"))
+                                  retry_revision=data.get("retryRevision"), language=language)
     raise FileNotFoundError()
 
 
-def source_html(source):
+def source_html(source, language="ru"):
     content = f'<p class="source-path">{escape(source["path"])}</p>'
     if source.get("sectionTitle"):
         content += f'<p>{escape(source["sectionTitle"])}</p>'
     if source.get("claim"):
         content += f'<p>{escape(source["claim"])}</p>'
     if not source["available"]:
-        return (content + '<p>Не удалось подтвердить строку в текущем файле. В выпуске сохранена цитата.</p>'
+        message = ("The current file no longer confirms this line. The report retains the original quotation."
+                   if language == "en" else "Не удалось подтвердить строку в текущем файле. В выпуске сохранена цитата.")
+        return (content + f"<p>{message}</p>"
                 + f'<blockquote>{escape(source["quote"])}</blockquote>')
     rows = []
     for row in source["lines"]:
@@ -91,5 +93,6 @@ def source_html(source):
                       else 'class="source-line"')
         rows.append(f'<div {attributes}><span class="line-number">{row["n"]}</span>'
                     f'<code class="line-text">{escape(row["text"])}</code></div>')
-    return (content + f'<p class="source-range">Строка {source["line"]}</p><div class="source-lines">'
+    label = "Line" if language == "en" else "Строка"
+    return (content + f'<p class="source-range">{label} {source["line"]}</p><div class="source-lines">'
             + "".join(rows) + "</div>")

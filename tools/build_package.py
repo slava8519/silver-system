@@ -21,7 +21,8 @@ PLUGIN_FILES = ("main.js", "manifest.json", "server.js", "styles.css")
 # Add new public files here; drafts in the same directories stay out of releases.
 RUNTIME_FILES = {
     "": "README.md ROADMAP.md",
-    "docs": "concept.md demo-scenarios.md entities-and-folders.md gantt.md guide.md vault-check.md",
+    "docs": """concept.md concept.en.md demo-scenarios.md demo-scenarios.en.md entities-and-folders.md entities-and-folders.en.md
+        gantt.md gantt.en.md guide.md guide.en.md vault-check.md vault-check.en.md""",
     "docs/images": "guided-demo-source.png",
     "examples": """
         gantt_vault.py inbox_vault.py meeting.md okr_review_vault.py okr_vault.py
@@ -39,7 +40,7 @@ RUNTIME_FILES = {
         refresh.py refresh_people.py refresh_planning.py refresh_projects.py relation_map.py
         relation_map_cli.py report_cli.py report_defaults.py report_sources.py report_web.py
         reports.py routing.py schedule.py search.py search_index.py search_sections.py storage.py teams.py teams_cli.py vault_check.py
-        webserver.py weekly_evidence.py weekly_report.py work_control.py workspace.py
+        guide_web.py web_language.py web-messages.en.json webserver.py weekly_evidence.py weekly_report.py work_control.py workspace.py
     """,
     "second_brain/web": """
         about-map.css about.css about.html activity-help.css activity-help.js app.css app.js
@@ -52,9 +53,11 @@ RUNTIME_FILES = {
         overview-folders.js overview.css project-activity.js project-participation.js project-updates.js record-document.js
         relation-map-help.js relation-map.css relation-map.js report-document.js report-forms.js
         report-template-changes.js reports.css reports.js teams.js vault-check.js workspace.css
-        workspace.html workspace.js workspace-navigation.js
+        workspace.html workspace.js workspace-navigation.js workspace-language.js workspace-messages-en.js
+        demo-language.js guide.css language-switch.js
     """,
     "second_brain/web/images": "desk.jpg perfume.jpg personal.jpg work.jpg",
+    "second_brain/web/en": "index.html workspace.html about.html",
     PLUGIN: "README.md " + " ".join(PLUGIN_FILES),
 }
 SKILLS = {
@@ -77,6 +80,7 @@ SKILLS = {
 QUICK_START = """# Установка «Второго мозга»
 
 For English instructions, open [Install from ZIP](payload/.runtime/README.md#install-from-zip).
+Use `python3 install.py "../MyVault" --lang en` for English starter pages and dashboard.
 
 Распакуйте ZIP целиком и откройте терминал в папке с `install.py`.
 Понадобится Python 3.9 или новее с SQLite FTS5. Выберите папку для своего хранилища.
@@ -84,6 +88,8 @@ For English instructions, open [Install from ZIP](payload/.runtime/README.md#ins
 На macOS и Linux выполните `python3 install.py "/путь/к/MyVault"`.
 На Windows выполните `py -3 install.py "C:\\путь\\к\\MyVault"`.
 Для учебного хранилища добавьте к команде `--demo`.
+Для английских стартовых страниц добавьте `--lang en`, для русских — `--lang ru`.
+В шапке админки, демо и справочника можно переключиться между English и Русский.
 
 Перед обновлением сделайте полную копию папки хранилища, включая скрытые каталоги.
 Храните её отдельно и проверьте установку на второй копии. Перед установкой в рабочую

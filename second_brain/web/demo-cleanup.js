@@ -1,3 +1,4 @@
+import {demoText} from "./demo-language.js";
 import {workspaceLink} from "./obsidian-workspace.js";
 
 const endpoint = "demo-cleanup";
@@ -17,13 +18,13 @@ export function cleanupNotice(node) {
   history.replaceState(state, "", location.href);
   const notice = node("div", "cleanup-receipt");
   notice.setAttribute("role", "status");
-  notice.append(node("strong", "", "Открыто рабочее хранилище."));
+  notice.append(node("strong", "", demoText("Открыто рабочее хранилище.", "Your workspace is open.")));
   if (Number.isSafeInteger(receipt.removeCount) && Number.isSafeInteger(receipt.keepCount)) {
-    notice.append(node("p", "", "Учебных файлов в архиве — " + receipt.removeCount
-      + ". Осталось в хранилище — " + receipt.keepCount + "."));
+    notice.append(node("p", "", demoText("Учебных файлов в архиве — ", "Demo files archived: ") + receipt.removeCount
+      + demoText(". Осталось в хранилище — ", ". Demo files kept: ") + receipt.keepCount + "."));
   }
   if (receipt.archive && receipt.removeCount !== 0) {
-    const path = node("p", "", "ZIP-архив в хранилище — ");
+    const path = node("p", "", demoText("ZIP-архив в хранилище — ", "ZIP archive in the vault: "));
     path.append(node("code", "", receipt.archive));
     notice.append(path);
   }
@@ -47,14 +48,14 @@ export async function mountCleanup(host, api, node, {guide=false}={}) {
     el.addEventListener("click", action);
     return el;
   }
-  const trigger = button("Убрать демоданные", "button-secondary", open);
+  const trigger = button(demoText("Убрать демоданные", "Remove demo data"), "button-secondary", open);
   trigger.setAttribute("aria-haspopup", "dialog");
   host.append(trigger);
   host.hidden = false;
 
   function open() {
     const dialog = node("dialog", "cleanup-dialog");
-    const title = node("h2", "", "Убрать демоданные?");
+    const title = node("h2", "", demoText("Убрать демоданные?", "Remove demo data?"));
     title.id = "cleanup-title";
     dialog.setAttribute("aria-labelledby", title.id);
     const details = node("div", "cleanup-details");
@@ -62,9 +63,9 @@ export async function mountCleanup(host, api, node, {guide=false}={}) {
     const status = node("p", "cleanup-status");
     status.setAttribute("role", "status");
     const tools = node("div", "cleanup-actions");
-    const cancel = button("Отмена", "button-secondary", () => dialog.close());
-    const retry = button("Обновить предпросмотр", "button-secondary", preview);
-    const apply = button("Перенести в архив и продолжить", "button-primary", submit);
+    const cancel = button(demoText("Отмена", "Cancel"), "button-secondary", () => dialog.close());
+    const retry = button(demoText("Обновить предпросмотр", "Refresh preview"), "button-secondary", preview);
+    const apply = button(demoText("Перенести в архив и продолжить", "Archive and continue"), "button-primary", submit);
     cancel.autofocus = true;
     tools.append(cancel, retry, apply);
     dialog.append(title, details, status, tools);
@@ -85,7 +86,7 @@ export async function mountCleanup(host, api, node, {guide=false}={}) {
       status.classList.add("field-error");
       details.replaceChildren();
       status.textContent = error.status === 409
-        ? error.message + " Обновите предпросмотр перед подтверждением."
+        ? error.message + demoText(" Обновите предпросмотр перед подтверждением.", " Refresh the preview before confirming.")
         : error.message;
     }
     async function preview() {
@@ -93,31 +94,31 @@ export async function mountCleanup(host, api, node, {guide=false}={}) {
       details.replaceChildren();
       retry.hidden = apply.hidden = true;
       status.classList.remove("field-error");
-      status.textContent = "Проверяем учебные файлы…";
+      status.textContent = demoText("Проверяем учебные файлы…", "Checking demo files…");
       try {
         const state = await api(endpoint);
         if (!dialog.open || !dialog.isConnected) return;
         if (state.cleaned) { openWorkspace(state); return; }
         if (!state.available) {
           unavailable = true;
-          cancel.textContent = "Закрыть";
-          status.textContent = "В этом хранилище нет учебных файлов для архива.";
+          cancel.textContent = demoText("Закрыть", "Close");
+          status.textContent = demoText("В этом хранилище нет учебных файлов для архива.", "This vault has no demo files to archive.");
           return;
         }
         if (typeof state.revision !== "string" || !state.revision ||
             ![state.removeCount, state.keepCount].every(n => Number.isSafeInteger(n) && n >= 0)) {
-          throw new Error("Не удалось прочитать результат проверки учебных файлов.");
+          throw new Error(demoText("Не удалось прочитать результат проверки учебных файлов.", "Could not read the demo file check result."));
         }
         const counts = node("dl", "cleanup-counts");
-        for (const [label, value] of [["Учебных файлов в ZIP-архив",state.removeCount],["Учебных файлов останется",state.keepCount]]) {
+        for (const [label, value] of [[demoText("Учебных файлов в ZIP-архив", "Demo files to archive"),state.removeCount],[demoText("Учебных файлов останется", "Demo files to keep"),state.keepCount]]) {
           const row = node("div");
           row.append(node("dt", "", label), node("dd", "", value));
           counts.append(row);
         }
-        details.append(node("p", "", "После подтверждения откроется рабочее хранилище. Ваши записи сохранятся вместе с учебными файлами, которые вы изменили или связали со своими материалами."), counts);
+        details.append(node("p", "", demoText("После подтверждения откроется рабочее хранилище. Ваши записи сохранятся вместе с учебными файлами, которые вы изменили или связали со своими материалами.", "After confirmation, the workspace opens. Your records stay in the vault, along with demo files you edited or linked to your own material.")), counts);
         revision = state.revision;
         status.textContent = "";
-        apply.textContent = state.removeCount ? "Перенести в архив и продолжить" : "Перейти к работе";
+        apply.textContent = state.removeCount ? demoText("Перенести в архив и продолжить", "Archive and continue") : demoText("Перейти к работе", "Open workspace");
         apply.hidden = false;
       } catch (error) {
         if (dialog.open && dialog.isConnected) failure(error);
@@ -127,10 +128,10 @@ export async function mountCleanup(host, api, node, {guide=false}={}) {
       if (saving || !revision) return;
       saving = true;
       cancel.disabled = apply.disabled = true;
-      status.textContent = "Готовим рабочее хранилище…";
+      status.textContent = demoText("Готовим рабочее хранилище…", "Preparing the workspace…");
       try {
         const result = await api(endpoint, {revision});
-        if (!result.cleaned) throw new Error("Проверьте состояние хранилища в новом предпросмотре.");
+        if (!result.cleaned) throw new Error(demoText("Проверьте состояние хранилища в новом предпросмотре.", "Refresh the preview to check the vault again."));
         openWorkspace(result);
       } catch (error) {
         saving = false;

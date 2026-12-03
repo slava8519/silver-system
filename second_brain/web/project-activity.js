@@ -1,3 +1,4 @@
+import {uiLocale, uiText} from "./workspace-language.js";
 import {archiveStamp, timestampDateText} from "./gantt-cycle.js";
 import {dateText, dayOf} from "./gantt-axis.js";
 import {cardLinks} from "./gantt-detail.js";
@@ -5,8 +6,8 @@ import {planEditor} from "./gantt-okr-forms.js";
 import {boardURL, resultURL} from "./gantt-okr-values.js";
 import {relationshipFacts} from "./project-participation.js";
 
-const scopes = {all:"Все", projects:"Проекты", plans:"Планы"};
-const order = new Intl.Collator("ru", {numeric:true, sensitivity:"base"});
+const scopes = {all:uiText("Все"), projects:uiText("Проекты"), plans:uiText("Планы")};
+const order = new Intl.Collator(uiLocale, {numeric:true, sensitivity:"base"});
 const planURL = id => "#plan/" + encodeURIComponent(id);
 const projectURL = id => "#project-gantt/" + encodeURIComponent(id);
 export const catalogSearchText = value => (value || "").normalize("NFKC").toLocaleLowerCase("ru").replace(/ё/g, "е");
@@ -21,11 +22,11 @@ function spanOf(row) {
 export function projectDates(row) {
   const dates = [];
   const due = dayOf(row.due) === null ? row.due : dateText(row.due);
-  if (row.projectStart && due) dates.push("Период проекта · " + dateText(row.projectStart) + " — " + due);
-  else if (row.projectStart) dates.push("Начало проекта · " + dateText(row.projectStart));
-  else if (due) dates.push("Срок проекта · " + due);
+  if (row.projectStart && due) dates.push(uiText("Период проекта · ") + dateText(row.projectStart) + " — " + due);
+  else if (row.projectStart) dates.push(uiText("Начало проекта · ") + dateText(row.projectStart));
+  else if (due) dates.push(uiText("Срок проекта · ") + due);
   const span = spanOf(row);
-  if (span) dates.push("Даты работ · " + span);
+  if (span) dates.push(uiText("Даты работ · ") + span);
   return dates;
 }
 
@@ -65,17 +66,17 @@ export async function activityCatalog(ui, view, defaultScope = "all") {
   let scope = ["okr", "unassigned"].includes(requestedView) || Object.hasOwn(scopes, requestedView) ? requestedView : defaultScope;
   let page = Math.max(1,Number.parseInt(params.get("page"),10) || 1);
   const selectedDirection = params.get("direction");
-  const createProject = link("Создать проект", "#new/project", "button button-primary");
+  const createProject = link(uiText("Создать проект"), "#new/project", "button button-primary");
   const createPlan = planEditor(ui,saved=>ui.go(scope === "okr" ? boardURL(saved.id) : planURL(saved.id)));
-  const help = link("О разделе", "#activity-help", "text-link activity-help-link");
+  const help = link(uiText("О разделе"), "#activity-help", "text-link activity-help-link");
   const helpIcon = node("span", "about-icon", "i");
   helpIcon.setAttribute("aria-hidden", "true");
   help.prepend(helpIcon);
-  const heading = ui.pageHead(data.name, "Проекты и Гант", help,createProject,createPlan);
+  const heading = ui.pageHead(data.name, uiText("Проекты и Гант"), help,createProject,createPlan);
   heading.classList.add("activity-heading");
   const toolbar = node("div","activity-toolbar");
   const tabs = node("div","activity-scopes");
-  tabs.setAttribute("role","group"); tabs.setAttribute("aria-label","Вид записей");
+  tabs.setAttribute("role","group"); tabs.setAttribute("aria-label",uiText("Вид записей"));
   const buttons = new Map();
   for (const [key,title] of Object.entries(scopes)) {
     const b = button(title,"activity-tab",()=>choose(key)); buttons.set(key,b); tabs.append(b);
@@ -84,16 +85,16 @@ export async function activityCatalog(ui, view, defaultScope = "all") {
   withOKR.type = "checkbox";
   withOKR.addEventListener("change", () => choose(withOKR.checked ? "okr" : "plans", withOKR));
   const filter = node("label", "activity-okr-filter");
-  filter.append(withOKR, node("span", "", "С OKR"));
+  filter.append(withOKR, node("span", "", uiText("С OKR")));
   const typeFilters = node("div", "activity-type-filters");
   typeFilters.append(tabs, filter);
   const search = node("input");
-  search.type = "search"; search.placeholder = "Проект, план или результат"; search.value = params.get("q") || "";
-  const direction = node("select"); direction.append(option("", "Все направления"));
+  search.type = "search"; search.placeholder = uiText("Проект, план или результат"); search.value = params.get("q") || "";
+  const direction = node("select"); direction.append(option("", uiText("Все направления")));
   for (const row of [...data.directions].sort(byTitle)) direction.append(option(row.id,row.title));
   if (directions.has(selectedDirection)) direction.value = selectedDirection;
-  toolbar.append(typeFilters,labelled("Поиск по названию",search));
-  if (directions.size) toolbar.append(labelled("Направление",direction));
+  toolbar.append(typeFilters,labelled(uiText("Поиск по названию"),search));
+  if (directions.size) toolbar.append(labelled(uiText("Направление"),direction));
   const results = node("div","activity-results");
   const announce = node("p","okr-sr"); announce.setAttribute("role","status");
   view.replaceChildren(heading,toolbar,announce,results);
@@ -117,10 +118,10 @@ export async function activityCatalog(ui, view, defaultScope = "all") {
   function update() { page = 1; draw(); }
   search.addEventListener("input",update); direction.addEventListener("change",update);
 
-  const workCount = n => counted(n,["работа","работы","работ"]);
+  const workCount = n => counted(n,[uiText("работа"),uiText("работы"),uiText("работ")]);
   function cardLink(item) {
-    if (ui.compact) return cardLinks(ui,data.root)("Карточка",item.path);
-    return link("Карточка","#record/" + encodeURIComponent(item.id),"text-link");
+    if (ui.compact) return cardLinks(ui,data.root)(uiText("Карточка"),item.path);
+    return link(uiText("Карточка"),"#record/" + encodeURIComponent(item.id),"text-link");
   }
   function facts(...parts) {
     const line = node("p","activity-facts");
@@ -128,10 +129,10 @@ export async function activityCatalog(ui, view, defaultScope = "all") {
     return line;
   }
   function relations(entries, fromProject, plan) {
-    const manage = plan && plan.status !== "closed" ? link("Выбрать проекты плана", planURL(plan.id) + "?projects=1", "text-link") : null;
+    const manage = plan && plan.status !== "closed" ? link(uiText("Выбрать проекты плана"), planURL(plan.id) + "?projects=1", "text-link") : null;
     if (!entries.length) return manage;
     const box = node("details","activity-relations");
-    box.append(node("summary","text-link",(fromProject ? "Связанные планы" : "Связанные проекты") + " · " + entries.length));
+    box.append(node("summary","text-link",(fromProject ? uiText("Связанные планы") : uiText("Связанные проекты")) + " · " + entries.length));
     box.addEventListener("toggle", () => {
       if (!box.open || box.querySelector("ul")) return;
       const list = node("ul");
@@ -163,21 +164,21 @@ export async function activityCatalog(ui, view, defaultScope = "all") {
   function projectItem(row) {
     const {item,body,actions} = itemNode(row.title,projectURL(row.id));
     if (row.directionTitle || row.status) body.append(facts(row.directionTitle,row.status));
-    body.append(facts(workCount(row.taskCount),row.completedCount ? "завершено " + row.completedCount : "",
-      row.okrTaskCount ? "в КР: " + row.okrTaskCount : ""));
+    body.append(facts(workCount(row.taskCount),row.completedCount ? uiText("завершено ") + row.completedCount : "",
+      row.okrTaskCount ? uiText("в КР: ") + row.okrTaskCount : ""));
     for (const date of projectDates(row)) body.append(facts(date));
     const refs = relations(row.plans,true); if (refs) body.append(refs);
-    actions.append(link("Гант проекта",projectURL(row.id),"activity-open"),cardLink(row));
+    actions.append(link(uiText("Гант проекта"),projectURL(row.id),"activity-open"),cardLink(row));
     return item;
   }
   function planItem(row) {
     const okr = hasOKR(row);
     const {item,body,actions} = itemNode(row.title,scope === "okr" ? boardURL(row.id) : planURL(row.id));
-    if (row.status === "closed") body.append(facts(archiveStamp(row)?.text || "Закрыт" + (row.closedAt ? " · " + timestampDateText(row.closedAt) : "")));
-    body.append(facts(workCount(row.taskCount),row.completedCount ? "завершено " + row.completedCount : "",
-      okr ? counted(row.objectiveCount,["цель","цели","целей"]) + " · " + row.resultCount + " КР" : ""));
+    if (row.status === "closed") body.append(facts(archiveStamp(row)?.text || uiText("Закрыт") + (row.closedAt ? " · " + timestampDateText(row.closedAt) : "")));
+    body.append(facts(workCount(row.taskCount),row.completedCount ? uiText("завершено ") + row.completedCount : "",
+      okr ? counted(row.objectiveCount,[uiText("цель"),uiText("цели"),uiText("целей")]) + " · " + row.resultCount + uiText(" КР") : ""));
     const span = spanOf(row);
-    if (span) body.append(facts("Даты работ · " + span));
+    if (span) body.append(facts(uiText("Даты работ · ") + span));
     const refs = relations(row.projects,false,row); if (refs) body.append(refs);
     if (row.matchingResults.length) {
       const matches = node("ul", "activity-relations");
@@ -188,19 +189,19 @@ export async function activityCatalog(ui, view, defaultScope = "all") {
       }
       body.append(matches);
     }
-    const gantt = link("Гант плана",planURL(row.id),scope === "okr" ? "text-link" : "activity-open");
-    if (scope === "okr") actions.append(link("Открыть OKR",boardURL(row.id),"activity-open"),gantt);
+    const gantt = link(uiText("Гант плана"),planURL(row.id),scope === "okr" ? "text-link" : "activity-open");
+    if (scope === "okr") actions.append(link(uiText("Открыть OKR"),boardURL(row.id),"activity-open"),gantt);
     else {
       actions.append(gantt);
-      if (okr || row.status !== "closed") actions.append(link(okr ? "Открыть OKR" : "Добавить цели",boardURL(row.id),"text-link"));
+      if (okr || row.status !== "closed") actions.append(link(okr ? uiText("Открыть OKR") : uiText("Добавить цели"),boardURL(row.id),"text-link"));
     }
     return item;
   }
   function oldItem(row) {
     const {item,body,actions} = itemNode(row.title,resultURL(row.id));
     body.append(facts(row.directionTitle,row.objective));
-    if (row.missingObjective) body.append(facts("Карточка цели недоступна"));
-    actions.append(link("Открыть КР",resultURL(row.id),"activity-open"));
+    if (row.missingObjective) body.append(facts(uiText("Карточка цели недоступна")));
+    actions.append(link(uiText("Открыть КР"),resultURL(row.id),"activity-open"));
     return item;
   }
 
@@ -225,9 +226,9 @@ export async function activityCatalog(ui, view, defaultScope = "all") {
     const resultRows = legacy.filter(row => areaFilter(row) && matches(row,terms));
     const lists = catalogRows(scope, {projects:projectRows, plans:planRows, unassigned:resultRows});
     const sections = {
-      projects: {title:"Проекты", render:projectItem, more:"Все проекты"},
-      plans: {title:scope === "okr" ? "Планы с OKR" : "Планы и периоды", render:planItem, more:"Все планы"},
-      unassigned: {title:"Результаты вне планов", render:oldItem, more:"Все результаты вне планов"}
+      projects: {title:uiText("Проекты"), render:projectItem, more:uiText("Все проекты")},
+      plans: {title:scope === "okr" ? uiText("Планы с OKR") : uiText("Планы и периоды"), render:planItem, more:uiText("Все планы")},
+      unassigned: {title:uiText("Результаты вне планов"), render:oldItem, more:uiText("Все результаты вне планов")}
     };
 
     const activeType = scope === "okr" ? "plans" : scope === "unassigned" ? "all" : scope;
@@ -240,7 +241,7 @@ export async function activityCatalog(ui, view, defaultScope = "all") {
     const pages = Math.max(1,Math.ceil(total / size));
     page = Math.min(page,pages);
     persist();
-    announce.textContent = "Записей в каталоге: " + total;
+    announce.textContent = uiText("Записей в каталоге: ") + total;
     results.replaceChildren();
     const grid = node("div","activity-grid");
     grid.dataset.scope = scope;
@@ -263,27 +264,27 @@ export async function activityCatalog(ui, view, defaultScope = "all") {
     if (grid.children.length) results.append(grid);
     else {
       const empty = node("p","activity-empty");
-      if (terms.length || dir) empty.append("По заданным условиям ничего не найдено. ",
-        button("Сбросить поиск и направление","text-link",()=>{search.value=""; direction.value=""; update(); search.focus();}));
+      if (terms.length || dir) empty.append(uiText("По заданным условиям ничего не найдено. "),
+        button(uiText("Сбросить поиск и направление"),"text-link",()=>{search.value=""; direction.value=""; update(); search.focus();}));
       else if (scope === "okr") {
-        empty.append("Планов с OKR пока нет.");
-        if (plans.some(row => row.status !== "closed")) empty.append(" ",button("Выбрать план для OKR","text-link",()=>choose("plans")));
-      } else if (scope === "unassigned") empty.append("Ключевых результатов вне планов нет.");
-      else empty.append(scope === "projects" ? "В хранилище пока нет проектов." : scope === "plans" ? "Планов пока нет." : "В хранилище пока нет проектов и планов.");
+        empty.append(uiText("Планов с OKR пока нет."));
+        if (plans.some(row => row.status !== "closed")) empty.append(" ",button(uiText("Выбрать план для OKR"),"text-link",()=>choose("plans")));
+      } else if (scope === "unassigned") empty.append(uiText("Ключевых результатов вне планов нет."));
+      else empty.append(scope === "projects" ? uiText("В хранилище пока нет проектов.") : scope === "plans" ? uiText("Планов пока нет.") : uiText("В хранилище пока нет проектов и планов."));
       results.append(empty);
     }
     if (scope !== "all" && pages > 1) {
-      const nav = node("nav","activity-pages"); nav.setAttribute("aria-label","Страницы каталога");
+      const nav = node("nav","activity-pages"); nav.setAttribute("aria-label",uiText("Страницы каталога"));
       function change(delta) {page += delta; draw(); results.querySelector("h2")?.focus();}
-      const prev = button("Назад","button button-secondary",()=>change(-1));
-      const next = button("Дальше","button button-secondary",()=>change(1)); prev.disabled = page === 1; next.disabled = page === pages;
-      nav.append(prev,node("span","","Страница " + page + " из " + pages),next); results.append(nav);
+      const prev = button(uiText("Назад"),"button button-secondary",()=>change(-1));
+      const next = button(uiText("Дальше"),"button button-secondary",()=>change(1)); prev.disabled = page === 1; next.disabled = page === pages;
+      nav.append(prev,node("span","",uiText("Страница ") + page + uiText(" из ") + pages),next); results.append(nav);
     }
     if (scope === "okr" && resultRows.length) {
       const query = new URLSearchParams({view:"unassigned"});
       if (dir) query.set("direction",dir);
       if (search.value.trim()) query.set("q",search.value.trim());
-      results.append(link("Все результаты вне планов (" + resultRows.length + ")",route + "?" + query,"text-link"));
+      results.append(link(uiText("Все результаты вне планов (") + resultRows.length + ")",route + "?" + query,"text-link"));
     }
   }
   draw();

@@ -1,3 +1,4 @@
+import {uiText} from "./workspace-language.js";
 let active = null;
 
 export function editorDialogOpen() {
@@ -26,7 +27,7 @@ function action(text, primary, run) {
 
 export function openEditorDialog({title, context, content, trigger = document.activeElement,
   initialFocus, isDirty, isBusy = () => false, onClose}) {
-  if (active) throw Error("Редактор уже открыт.");
+  if (active) throw Error(uiText("Редактор уже открыт."));
   const dialog = element("dialog", "editor-dialog");
   dialog.setAttribute("aria-labelledby", "editor-dialog-title");
   const head = element("header", "editor-dialog-head");
@@ -64,7 +65,7 @@ export function openEditorDialog({title, context, content, trigger = document.ac
 
 // Page editors and modal editors share the same navigation and unload protection.
 export function guardEditor({content, container = content, isDirty, isBusy, onClose}) {
-  if (active) throw Error("Редактор уже открыт.");
+  if (active) throw Error(uiText("Редактор уже открыт."));
   let confirmation = null;
   const tracked = new Map();
   const fieldValue = field => ["checkbox", "radio"].includes(field.type) ? field.checked : field.value;
@@ -100,7 +101,7 @@ export function guardEditor({content, container = content, isDirty, isBusy, onCl
     const previousFocus = document.activeElement;
     confirmation = element("dialog", "editor-discard");
     confirmation.setAttribute("aria-labelledby", "editor-discard-title");
-    const question = element("h3", "", "Закрыть без сохранения?");
+    const question = element("h3", "", uiText("Закрыть без сохранения?"));
     question.id = "editor-discard-title";
     const resume = () => {
       confirmation.close();
@@ -108,9 +109,9 @@ export function guardEditor({content, container = content, isDirty, isBusy, onCl
       confirmation = null;
       if (previousFocus?.isConnected) previousFocus.focus({preventScroll:true});
     };
-    const keep = action("Вернуться к правке", true, resume);
+    const keep = action(uiText("Вернуться к правке"), true, resume);
     const actions = element("div", "work-tools");
-    actions.append(keep, action("Закрыть без сохранения", false, () => { close(); after?.(); }));
+    actions.append(keep, action(uiText("Закрыть без сохранения"), false, () => { close(); after?.(); }));
     confirmation.append(question, actions);
     container.append(confirmation);
     confirmation.addEventListener("keydown", event => {

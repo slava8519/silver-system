@@ -1,12 +1,17 @@
-const { ItemView, Notice, Plugin, PluginSettingTab, Setting, TFile, resolveSubpath } = require('obsidian');
+const { getLanguage, ItemView, Notice, Plugin, PluginSettingTab, Setting, TFile, resolveSubpath } = require('obsidian');
 const { shell } = require('electron');
 const path = require('path');
 const { createHash } = require('crypto');
 
+function ui(russian, english) {
+  const locale = getLanguage?.() || globalThis.document?.documentElement?.lang || 'ru';
+  return locale.toLowerCase().split('-')[0] === 'en' ? english : russian;
+}
+
 const VIEW = 'second-brain-gantt'; // Preserve existing workspace layouts and hotkeys.
 const DEFAULT_PORT = 8766;
 const OVERVIEW = '/#overview';
-const OPEN_BROWSER = 'Открыть в браузере';
+const OPEN_BROWSER = ui('Открыть в браузере', "Open in browser");
 
 function validPort(value) {
   return /^\d{1,5}$/.test(String(value)) && Number(value) >= 1 && Number(value) <= 65535;
@@ -16,7 +21,7 @@ function browserRoute(route, origin) {
   if (typeof route !== 'string' || !route.startsWith('/') || route.startsWith('//')) return null;
   try {
     const url = new URL(route, origin);
-    if (url.origin !== origin || !/^\/(?:about\.html|(?:source|report-source)\/[^/]+|evidence\/[^/]+\/[^/]+|original\/[a-f0-9]{64})?$/.test(url.pathname)) return null;
+    if (url.origin !== origin || !/^\/(?:about\.html|guide|(?:source|report-source)\/[^/]+|evidence\/[^/]+\/[^/]+|original\/[a-f0-9]{64})?$/.test(url.pathname)) return null;
     url.searchParams.delete('embed');
     url.searchParams.delete('binding');
     return url.pathname + url.search + url.hash;
@@ -37,7 +42,7 @@ async function openVaultSource(app, { path, line, subpath, snapshot }, original 
     }
   }
   if (!(file instanceof TFile) || !(file.extension.toLowerCase() === 'md' || (original && file.extension.toLowerCase() === 'txt'))) {
-    new Notice('Исходная запись больше не доступна по этому пути.');
+    new Notice(ui('Исходная запись больше не доступна по этому пути.', "The source record is no longer available at this path."));
     return;
   }
   let target = Number.isSafeInteger(line) && line >= 1 ? line - 1 : null;
@@ -46,7 +51,7 @@ async function openVaultSource(app, { path, line, subpath, snapshot }, original 
     const cache = app.metadataCache.getFileCache(file);
     const section = cache && resolveSubpath(cache, subpath);
     if (section) target = section.start.line;
-    else new Notice('Раздел больше не доступен. Открыта карточка.');
+    else new Notice(ui('Раздел больше не доступен. Открыта карточка.', "This section is no longer available. Opened the card instead."));
   }
   const state = target == null ? {} : { eState: { line: target } };
   const { workspace } = app;
@@ -76,7 +81,7 @@ async function openVaultSource(app, { path, line, subpath, snapshot }, original 
 function bindPersonSources(app, element, sourcePath) {
   if (!sourcePath?.startsWith('People/')) return;
   for (const link of element.querySelectorAll('a[href]')) {
-    const label = /^Источник, строка ([1-9]\d*)$/.exec(link.textContent.trim());
+    const label = /^(?:Источник, строка |Source, line )([1-9]\d*)$/.exec(link.textContent.trim());
     if (!label) continue;
     const href = link.getAttribute('data-href') || link.getAttribute('href');
     if (!href) continue;
@@ -90,12 +95,12 @@ function bindPersonSources(app, element, sourcePath) {
       try {
         const bytes = Buffer.from(await app.vault.readBinary(file));
         if (createHash('sha256').update(bytes).digest('hex') !== original[1]) {
-          new Notice('Содержимое оригинала изменилось. Сверьте сохранённую цитату.');
+          new Notice(ui('Содержимое оригинала изменилось. Сверьте сохранённую цитату.', "The original has changed. Check the saved quotation."));
           return;
         }
         await openVaultSource(app, {path:file.path, line:Number(label[1])}, true);
       } catch {
-        new Notice('Не удалось открыть источник факта.');
+        new Notice(ui('Не удалось открыть источник факта.', "Could not open the source of this fact."));
       }
     };
   }
@@ -111,7 +116,7 @@ class AdminView extends ItemView {
   }
 
   getViewType() { return VIEW; }
-  getDisplayText() { return 'Второй мозг'; }
+  getDisplayText() { return ui('Второй мозг', "Second Brain"); }
   getIcon() { return 'brain'; }
 
   async onOpen() {
@@ -125,11 +130,15 @@ class AdminView extends ItemView {
       if (!this.frame || event.source !== this.frame.contentWindow || event.origin !== this.origin) return;
       if (event.data?.type === 'second-brain-location') {
         const route = browserRoute(event.data.route, this.origin);
-        if (route) this.route = route;
+        if (route) {
+          this.route = route;
+          const language = new URL(route, this.origin).searchParams.get('lang');
+          if (language === 'ru' || language === 'en') this.plugin.rememberLanguage(language);
+        }
       } else if (event.data?.type === 'second-brain-open-source') {
-        this.openSource(event.data).catch(() => new Notice('Не удалось открыть запись.'));
+        this.openSource(event.data).catch(() => new Notice(ui('Не удалось открыть запись.', "Could not open the record.")));
       } else if (event.data?.type === 'second-brain-open-web-link') {
-        this.openWebLink(event.data.href).catch(() => new Notice('Не удалось открыть ссылку.'));
+        this.openWebLink(event.data.href).catch(() => new Notice(ui('Не удалось открыть ссылку.', "Could not open the link.")));
       }
     });
     // Restoring an Obsidian layout should leave a stopped server idle.
@@ -140,7 +149,7 @@ class AdminView extends ItemView {
     super.onPaneMenu(menu, source);
     if (!this.frame) return;
     menu.addItem(item => item.setTitle(OPEN_BROWSER).setIcon('external-link').onClick(() => this.openBrowser()));
-    menu.addItem(item => item.setTitle('Остановить админку').setIcon('square').onClick(() => this.plugin.stop()));
+    menu.addItem(item => item.setTitle(ui('Остановить админку', "Stop dashboard")).setIcon('square').onClick(() => this.plugin.stop()));
   }
 
   async openWebLink(href) {
@@ -166,16 +175,16 @@ class AdminView extends ItemView {
   show(result, route) {
     if (result.state !== 'running' && result.state !== 'external') {
       const stopped = result.state === 'stopped';
-      this.status(result.message || (stopped ? 'Админка выключена.' : 'Проверьте порт в настройках плагина.'),
-        stopped ? 'Запустить админку' : 'Проверить подключение');
+      this.status(result.message || (stopped ? ui('Админка выключена.', "The dashboard is stopped.") : ui('Проверьте порт в настройках плагина.', "Check the port in the plugin settings.")),
+        stopped ? ui('Запустить админку', "Start dashboard") : ui('Проверить подключение', "Check connection"));
       return;
     }
     if (!result.workspaceEmbed) {
       const stop = result.state === 'running'
-        ? 'Выберите команду «Остановить админку» в палитре Obsidian.'
-        : 'Остановите её в терминале, где запустили.';
-      this.status('На этом порту работает прежняя версия админки. ' + stop +
-        ' Укажите обновлённую папку программы в настройках плагина и запустите админку.', 'Запустить админку');
+        ? ui('Выберите команду «Остановить админку» в палитре Obsidian.', "Choose Stop dashboard in the Obsidian command palette.")
+        : ui('Остановите её в терминале, где запустили.', "Stop it in the terminal where you started it.");
+      this.status(ui('На этом порту работает прежняя версия админки. ', "An older dashboard is running on this port. ") + stop +
+        ui(' Укажите обновлённую папку программы в настройках плагина и запустите админку.', " Set the new program folder in the plugin settings and start the dashboard."), ui('Запустить админку', "Start dashboard"));
       return;
     }
     const origin = new URL(result.origin).origin;
@@ -187,6 +196,10 @@ class AdminView extends ItemView {
     this.binding = result.binding;
     this.route = route || this.route;
     const url = new URL(this.route, this.origin);
+    if (this.plugin.options.language && !url.searchParams.has('lang')) {
+      url.searchParams.set('lang', this.plugin.options.language);
+      this.route = browserRoute(url.pathname + url.search + url.hash, this.origin);
+    }
     url.searchParams.set('embed', 'workspace');
     url.searchParams.set('binding', this.binding);
     if (reuse) {
@@ -198,7 +211,7 @@ class AdminView extends ItemView {
     this.frame = this.contentEl.createEl('iframe', {
       cls: 'second-brain-gantt-frame',
       attr: {
-        title: 'Второй мозг', sandbox: 'allow-scripts allow-same-origin allow-forms allow-modals allow-downloads',
+        title: ui('Второй мозг', "Second Brain"), sandbox: 'allow-scripts allow-same-origin allow-forms allow-modals allow-downloads',
         referrerpolicy: 'no-referrer', src: url.href
       }
     });
@@ -207,13 +220,13 @@ class AdminView extends ItemView {
   async connect(start = false, route) {
     const request = ++this.generation;
     if (route && !this.frame) this.route = route;
-    if (!this.frame) this.status(start ? 'Запускаем админку…' : 'Проверяем подключение…');
+    if (!this.frame) this.status(start ? ui('Запускаем админку…', "Starting dashboard…") : ui('Проверяем подключение…', "Checking connection…"));
     try {
       const server = this.plugin.server;
       const result = start ? await server.start() : await server.status();
       if (request === this.generation) this.show(result, route);
     } catch (error) {
-      if (request === this.generation) this.status(error.message, 'Повторить');
+      if (request === this.generation) this.status(error.message, ui('Повторить', "Retry"));
     }
   }
 
@@ -253,16 +266,16 @@ class AdminSettings extends PluginSettingTab {
       .setName(name).setDesc(description)
       .addText(input => input.setPlaceholder(placeholder).setValue(String(options[key]))
         .onChange(value => { options[key] = value.trim(); }));
-    field('programDir', 'Папка программы', 'Для запуска укажите полный путь к папке, в которой лежит каталог second_brain.', '/…/second-brain');
-    field('python', 'Python', 'Для своего интерпретатора укажите путь к исполняемому файлу Python 3.9 или новее.', 'Автоматически');
-    field('port', 'Порт админки', 'Для одновременно открытых хранилищ выберите разные порты.', '8766');
-    new Setting(this.containerEl).addButton(button => button.setButtonText('Применить').onClick(async () => {
-      if (!validPort(options.port)) return new Notice('Введите номер порта от 1 до 65535.');
-      if (options.programDir && !path.isAbsolute(options.programDir)) return new Notice('Укажите полный путь к папке программы.');
+    field('programDir', ui('Папка программы', "Program folder"), ui('Для запуска укажите полный путь к папке, в которой лежит каталог second_brain.', "Enter the full path to the folder containing the second_brain directory."), '/…/second-brain');
+    field('python', 'Python', ui('Для своего интерпретатора укажите путь к исполняемому файлу Python 3.9 или новее.', "To choose an interpreter, enter the path to a Python 3.9 or later executable."), ui('Автоматически', "Automatic"));
+    field('port', ui('Порт админки', "Dashboard port"), ui('Для одновременно открытых хранилищ выберите разные порты.', "Use a different port for each vault that runs at the same time."), '8766');
+    new Setting(this.containerEl).addButton(button => button.setButtonText(ui('Применить', "Apply")).onClick(async () => {
+      if (!validPort(options.port)) return new Notice(ui('Введите номер порта от 1 до 65535.', "Enter a port number between 1 and 65535."));
+      if (options.programDir && !path.isAbsolute(options.programDir)) return new Notice(ui('Укажите полный путь к папке программы.', "Enter the full path to the program folder."));
       options.port = Number(options.port);
       try {
         await this.plugin.configure(options);
-        new Notice('Настройки админки сохранены.');
+        new Notice(ui('Настройки админки сохранены.', "Dashboard settings saved."));
       } catch (error) {
         new Notice(error.message);
       }
@@ -278,11 +291,12 @@ module.exports = class SecondBrainPlugin extends Plugin {
       programDir: saved?.programDir || '',
       python: saved?.python || ''
     };
+    if (saved?.language === 'en' || saved?.language === 'ru') this.options.language = saved.language;
     this.intent = 0;
     this.root = this.app.vault.adapter.getBasePath();
     const pluginDir = path.resolve(this.root, this.manifest.dir);
     this.AdminServer = require(path.join(pluginDir, 'server.js')).AdminServer;
-    this.server = new this.AdminServer({ ...this.options, root: this.root });
+    this.server = new this.AdminServer({ ...this.options, root: this.root, ui });
     this.registerView(VIEW, leaf => new AdminView(leaf, this));
     this.registerObsidianProtocolHandler('second-brain-snapshot', params => this.openSnapshot(params));
     this.registerMarkdownPostProcessor((element, context) => {
@@ -299,15 +313,21 @@ module.exports = class SecondBrainPlugin extends Plugin {
         };
       }
     });
-    this.addRibbonIcon('brain', 'Второй мозг', () => this.activate());
-    this.addCommand({ id: 'open-admin', name: 'Открыть админку', callback: () => this.activate() });
-    this.addCommand({ id: 'open', name: 'Открыть Гант', callback: () => this.activate('/#activity?view=plans') });
-    this.addCommand({ id: 'stop-admin', name: 'Остановить админку', callback: () => this.stop() });
+    this.addRibbonIcon('brain', ui('Второй мозг', "Second Brain"), () => this.activate());
+    this.addCommand({ id: 'open-admin', name: ui('Открыть админку', "Open dashboard"), callback: () => this.activate() });
+    this.addCommand({ id: 'open', name: ui('Открыть Гант', "Open Gantt chart"), callback: () => this.activate('/#activity?view=plans') });
+    this.addCommand({ id: 'stop-admin', name: ui('Остановить админку', "Stop dashboard"), callback: () => this.stop() });
     this.addSettingTab(new AdminSettings(this.app, this));
   }
 
   views() {
     return this.app.workspace.getLeavesOfType(VIEW).map(leaf => leaf.view).filter(view => view instanceof AdminView);
+  }
+
+  rememberLanguage(language) {
+    if (this.options.language === language) return;
+    this.options.language = language;
+    this.saveData(this.options).catch(error => new Notice(error.message));
   }
 
   async configure(options) {
@@ -317,7 +337,7 @@ module.exports = class SecondBrainPlugin extends Plugin {
     await this.saveData(options);
     this.server.dispose();
     this.options = { ...options };
-    this.server = new this.AdminServer({ ...this.options, root: this.root });
+    this.server = new this.AdminServer({ ...this.options, root: this.root, ui });
     await Promise.all(this.views().map(view => view.connect()));
   }
 
@@ -350,13 +370,13 @@ module.exports = class SecondBrainPlugin extends Plugin {
     const intent = ++this.intent;
     for (const view of this.views()) {
       view.generation++;
-      view.status('Останавливаем админку…');
+      view.status(ui('Останавливаем админку…', "Stopping dashboard…"));
     }
     try {
       const result = await this.server.stop();
       if (intent !== this.intent) return;
       for (const view of this.views()) view.show(result);
-      new Notice(result.message || (result.state === 'stopped' ? 'Админка выключена.' : 'Проверьте подключение к админке.'));
+      new Notice(result.message || (result.state === 'stopped' ? ui('Админка выключена.', "The dashboard is stopped.") : ui('Проверьте подключение к админке.', "Check the dashboard connection.")));
     } catch (error) {
       if (intent !== this.intent) return;
       await Promise.all(this.views().map(view => view.connect()));

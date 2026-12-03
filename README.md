@@ -10,7 +10,7 @@ Second Brain keeps your notes, project decisions, and plans in a local folder of
 
 [Install with Codex or Claude Code](#install-with-codex-or-claude-code) · [Install from ZIP](#install-from-zip) · [Save your first note](#save-a-note-and-find-it-again) · [Preview the demo](#try-the-guided-demo) · [Update a vault](#update-an-existing-vault)
 
-**Before you start.** You need Python 3.9 or later with SQLite FTS5. You can write notes and ask about them in English. The local browser interface, guided demo, and detailed guides are in Russian.
+**Before you start.** You need Python 3.9 or later with SQLite FTS5. The dashboard, guided demo and user guide are available in English and Russian. Choose **English** or **Русский** in the header to switch. Your notes and source quotations stay in their original language. [English user guide](docs/guide.en.md) · [Русский справочник](docs/guide.md)
 
 <a name="одним-сообщением-в-codex-или-claude-code"></a>
 
@@ -24,8 +24,8 @@ https://github.com/slava8519/silver-system
 Clone main into a temporary folder outside my vault. Record the commit
 SHA. If already installed, follow “Update an existing vault” in that README.
 Use python3 (py -3 on Windows). Extract dist/second-brain.zip into a
-separate temporary folder. From there, run install.py with that Python
-and the full path to that vault folder.
+separate temporary folder. From there, run install.py with that Python,
+--lang en and the full path to that vault folder.
 Run both commands from the installed vault’s .runtime folder.
 python3 -m second_brain --vault .. overview --brief
 python3 -m second_brain --vault .. work --port 0
@@ -67,10 +67,10 @@ The `ask` result includes the answer and its `source.path`, `source.start`, and 
 
 ## Install from ZIP
 
-[Download the vault installer ZIP](https://github.com/slava8519/silver-system/raw/refs/heads/main/dist/second-brain.zip). Extract it into its own folder and open a terminal there, next to `install.py`. The commands below create `MyVault` beside the extracted folder and check the installation. On Windows, substitute `py -3` for `python3`.
+[Download the vault installer ZIP](https://github.com/slava8519/silver-system/raw/refs/heads/main/dist/second-brain.zip). Extract it into its own folder and open a terminal there, next to `install.py`. The commands below create `MyVault` with English starter pages beside the extracted folder and check the installation. Use `--lang ru` for Russian. On Windows, substitute `py -3` for `python3`.
 
 ```sh
-python3 install.py "../MyVault"
+python3 install.py "../MyVault" --lang en
 cd "../MyVault/.runtime"
 python3 -m second_brain --vault .. overview --brief
 python3 -m second_brain --vault .. check
@@ -80,36 +80,36 @@ Look for `Home.md` in `MyVault` and `"status": "ok"` in the check result. Open `
 
 ## Try the guided demo
 
-The demo shows the answer beside the exact line it came from. Here the travel checklist says the spare key is in the blue case.
+The demo shows the answer beside the exact line it came from. Here the travel checklist says the spare key is in the blue pouch.
 
 ![The demo answers a question about a spare key and highlights line 9 of the travel checklist.](docs/images/guided-demo-source.png)
 
 To explore before adding your own notes, [download the installer ZIP](https://github.com/slava8519/silver-system/raw/refs/heads/main/dist/second-brain.zip) and extract it. From the folder containing `install.py`, run these commands to create a separate example vault. On Windows, use `py -3` for `python3`.
 
 ```sh
-python3 install.py "../DemoVault" --demo
+python3 install.py "../DemoVault" --demo --lang en
 cd "../DemoVault/.runtime"
 python3 -m second_brain --vault .. demo --port 0
 ```
 
-Open the URL printed in the terminal. Choose **Личное** (Personal), select the question about the spare key, then choose **Открыть источник** (Open source). The same vault includes decisions from two IT projects and notes on a fragrance sample. Press **Ctrl+C** in the terminal to stop the demo. [Remove demo records and keep your own](docs/guide.md#убрать-демоданные-и-оставить-своё)
+Open the URL printed in the terminal. Choose **Personal life**, select the question about the spare key, then choose **Open source**. You can switch to Russian in the header and open the corresponding Russian sample. The same vault includes decisions from two IT projects and notes on a fragrance sample. Press **Ctrl+C** in the terminal to stop the demo. [Remove demo records and keep your own](docs/guide.en.md#remove-demo-data-and-keep-your-own-records)
 
 ## Open your vault in Obsidian or a browser
 
-- **Obsidian Desktop.** Choose **Open folder as vault** and select `MyVault`. Start at `Home.md`. For the local dashboard and Gantt charts, enable **Второй мозг** (Second Brain) in **Settings → Community plugins**, then select its ribbon icon. If you move the vault, set **Папка программы** (Program folder) to its new `.runtime` folder and click **Применить** (Apply). [Obsidian plugin guide](plugins/obsidian-gantt/README.md#подключение)
-- **Browser.** From `MyVault/.runtime`, run `python3 -m second_brain --vault .. work --port 0` and open the URL it prints. Use **Входящие** (Inbox) to capture text, files, or screenshots. **Карточки** (Cards) opens your records. Press **Ctrl+C** in the terminal to stop the server.
+- **Obsidian Desktop.** Choose **Open folder as vault** and select `MyVault`. Start at `Home.md`. For the local dashboard and Gantt charts, enable the bundled **Второй мозг** (Second Brain) plugin in **Settings → Community plugins**, then select its ribbon icon. If you move the vault, set **Program folder** to its new `.runtime` folder and click **Apply**. [Obsidian plugin guide](plugins/obsidian-gantt/README.md#подключение)
+- **Browser.** From `MyVault/.runtime`, run `python3 -m second_brain --vault .. work --port 0` and open the URL it prints. Use **Inbox** to capture text, files, or screenshots. **Cards** opens your records. Choose **About → User guide** to read the handbook offline. Press **Ctrl+C** in the terminal to stop the server.
 
 The installer places the program under `.runtime/` and the vault’s agent skills under `.agents/skills/`.
 
 ## Everyday workflows
 
-| What you want to do | Where to start (guides in Russian) |
+| What you want to do | Where to start |
 | --- | --- |
-| Keep the conclusions from an AI conversation in your inbox | [Capture a conversation](docs/guide.md#сохранить-результат-разговора-с-ии) |
-| Trace a meeting decision back to the original | [Process a meeting](docs/guide.md#разобрать-встречу-и-открыть-карточку-человека) |
-| Track the same task across two plans | [Tasks and plans](docs/guide.md#одна-задача-в-двух-планах) · [Gantt editor](docs/gantt.md) |
-| Write a weekly review or produce a report from a template | [Weekly reviews](docs/guide.md#недельный-обзор) · [Report templates](docs/guide.md#отчёты-и-шаблоны) |
-| Check which original files and citations can still be opened | [Vault checks](docs/vault-check.md) |
+| Keep the conclusions from an AI conversation in your inbox | [Capture a conversation](docs/guide.en.md#save-the-outcome-of-an-ai-conversation) |
+| Trace a meeting decision back to the original | [Process a meeting](docs/guide.en.md#process-a-meeting-and-open-a-persons-card) |
+| Track the same task across two plans | [Tasks and plans](docs/guide.en.md#one-task-in-two-plans) · [Gantt editor](docs/gantt.en.md) |
+| Write a weekly review or produce a report from a template | [Weekly reviews](docs/guide.en.md#weekly-review) · [Report templates](docs/guide.en.md#reports-and-templates) |
+| Check which original files and citations can still be opened | [Vault checks](docs/vault-check.en.md) |
 
 <a name="обновление-из-пакета"></a>
 
@@ -136,7 +136,7 @@ If your installation predates this skill, give Codex the vault path and the `.ag
 | `no such module: fts5` | Use a Python build with SQLite FTS5 enabled. [Python downloads](https://www.python.org/downloads/) |
 | The dashboard port is busy | Start `work --port 0` to choose an available port. Use the URL it prints. In Obsidian, choose a free port in the plugin settings. |
 
-To build the installer yourself, run `python3 tools/build_package.py` from the repository root. It writes `dist/second-brain.zip`. Clean-machine installation and restore checks on macOS and Windows are still on the roadmap. [Roadmap](ROADMAP.md#порядок-поставок) · [Project tests](docs/guide.md#проверки-проекта)
+To build the installer yourself, run `python3 tools/build_package.py` from the repository root. It writes `dist/second-brain.zip`. Clean-machine installation and restore checks on macOS and Windows are still on the roadmap. [Roadmap](ROADMAP.md#порядок-поставок) · [Project tests](docs/guide.en.md#project-tests)
 
 <a name="плагин-для-codex"></a>
 

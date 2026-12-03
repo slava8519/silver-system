@@ -73,7 +73,9 @@ def _template(family):
                   "teams": inbox_vault.generate}
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary) / "reference"
-        options = {"with_teams": True} if family == "teams" else {}
+        options = {"bilingual": False} if family == "examples" else {}
+        if family == "teams":
+            options["with_teams"] = True
         if family == "okr":
             options["legacy"] = True
         generators[family](root, **options)

@@ -6,20 +6,46 @@
       {
         "type": "project",
         "title": "Переезд базы заказов",
-        "aliases": ["Маяк"],
+        "aliases": [
+          "Маяк"
+        ],
         "body": "Цель — перевести базу заказов на новый кластер.\n\nПеред переключением команда проверяет восстановление базы из резервной копии.",
         "question": "Что проверяет команда Маяка перед переключением?",
-        "evidence": "Перед переключением команда проверяет восстановление базы из резервной копии."
+        "evidence": "Перед переключением команда проверяет восстановление базы из резервной копии.",
+        "en": {
+          "title": "Order database migration",
+          "aliases": [
+            "Beacon"
+          ],
+          "body": "Goal: move the order database to a new cluster.\n\nBefore the cutover, the team must test restoring the database from a backup.",
+          "question": "What must the Beacon team test before the cutover?",
+          "evidence": "Before the cutover, the team must test restoring the database from a backup."
+        }
       },
       {
         "type": "project",
         "title": "Запуск кабинета поддержки",
-        "aliases": ["Орбита"],
+        "aliases": [
+          "Орбита"
+        ],
         "body": "Цель — открыть клиентам кабинет обращения в поддержку.\n\nДля первого запуска согласован вход по одноразовой ссылке.",
         "question": "Какой вход согласован для первого запуска Орбиты?",
-        "evidence": "Для первого запуска согласован вход по одноразовой ссылке."
+        "evidence": "Для первого запуска согласован вход по одноразовой ссылке.",
+        "en": {
+          "title": "Support portal launch",
+          "aliases": [
+            "Orbit"
+          ],
+          "body": "Goal: let customers contact support through a new portal.\n\nThe team agreed to use a one-time sign-in link for the first release.",
+          "question": "What did the Orbit team agree to use for sign-in at the first release?",
+          "evidence": "The team agreed to use a one-time sign-in link for the first release."
+        }
       }
-    ]
+    ],
+    "en": {
+      "direction": "IT project management",
+      "description": "I manage several projects. Each has its own goal, decisions, and sources."
+    }
   },
   {
     "direction": "Личное",
@@ -28,12 +54,27 @@
       {
         "type": "note",
         "title": "Памятка для поездок",
-        "aliases": ["Дорожный набор"],
+        "aliases": [
+          "Дорожный набор"
+        ],
         "body": "Запасной ключ хранится в синем чехле.",
         "question": "Где хранится запасной ключ из дорожного набора?",
-        "evidence": "Запасной ключ хранится в синем чехле."
+        "evidence": "Запасной ключ хранится в синем чехле.",
+        "en": {
+          "title": "Travel checklist",
+          "aliases": [
+            "Travel kit"
+          ],
+          "body": "The spare key is in the blue pouch.",
+          "question": "Where is the spare key from the travel kit?",
+          "evidence": "The spare key is in the blue pouch."
+        }
       }
-    ]
+    ],
+    "en": {
+      "direction": "Personal life",
+      "description": "I want to find household arrangements and checklists when I need them."
+    }
   },
   {
     "direction": "Парфюмерия",
@@ -42,12 +83,28 @@
       {
         "type": "note",
         "title": "Проба № 3",
-        "aliases": ["Кедр"],
+        "aliases": [
+          "Кедр"
+        ],
         "body": "Через два часа осталась древесная нота.",
         "question": "Что осталось у Кедра через два часа?",
         "evidence": "Через два часа осталась древесная нота.",
-        "unanswered": "Что осталось у Кедра через сутки?"
+        "unanswered": "Что осталось у Кедра через сутки?",
+        "en": {
+          "title": "Cedar trial",
+          "aliases": [
+            "Cedar"
+          ],
+          "body": "After two hours, a woody note remained.",
+          "question": "What remained in the Cedar trial after two hours?",
+          "evidence": "After two hours, a woody note remained.",
+          "unanswered": "What remained in the Cedar trial after one day?"
+        }
       }
-    ]
+    ],
+    "en": {
+      "direction": "Perfumery",
+      "description": "I record my impressions of fragrance trials so I can compare them later."
+    }
   }
 ]

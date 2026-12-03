@@ -255,3 +255,18 @@ a.back-link:hover { text-decoration: underline; }
 .cleanup-actions { margin-top: 16px; }
 .cleanup-receipt { margin: 0 0 16px; padding: 12px 16px; color: var(--forest); background: #eaf0e2; border-radius: 8px; overflow-wrap: anywhere; }
 .cleanup-receipt p { margin: 4px 0 0; font-size: 14px; }
+
+.language-switch {
+  color: var(--ink, #243128);
+  font: 600 .875rem/1.35 system-ui, sans-serif;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+  white-space: nowrap;
+}
+.language-switch:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.language-short { display: none; }
+@media (max-width: 470px) {
+  .language-full { display: none; }
+  .language-short { display: inline; }
+}
+@media print { .language-switch { display: none; } }

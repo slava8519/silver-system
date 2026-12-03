@@ -1,3 +1,4 @@
+import {uiText} from "./workspace-language.js";
 // A paste on the open Inbox can start at the page, a field, or the file picker.
 document.addEventListener("paste", event => {
   const composer = document.querySelector(".inbox-capture");
@@ -24,26 +25,26 @@ document.addEventListener("paste", event => {
 
 export function capturePanel({node, button, section, labelled, notice, api}, onSaved) {
   const grid = node("div", "inbox-capture");
-  const textPanel = section("Записать текст");
+  const textPanel = section(uiText("Записать текст"));
   const form = node("form", "capture-form");
   const title = node("input");
   title.name = "title";
-  title.placeholder = "Например, встреча с командой";
+  title.placeholder = uiText("Например, встреча с командой");
   const text = node("textarea");
   text.name = "text";
   text.rows = 4;
   text.required = true;
-  text.placeholder = "Вставьте заметку или фрагмент переписки…";
+  text.placeholder = uiText("Вставьте заметку или фрагмент переписки…");
   const feedback = node("div", "capture-feedback");
   feedback.setAttribute("aria-live", "polite");
-  const save = node("button", "button button-primary", "Сохранить текст");
+  const save = node("button", "button button-primary", uiText("Сохранить текст"));
   save.type = "submit";
-  form.append(labelled("Название (необязательно)", title), labelled("Текст", text), save, feedback);
+  form.append(labelled(uiText("Название (необязательно)"), title), labelled(uiText("Текст"), text), save, feedback);
   textPanel.append(form);
 
   function receipt(saved) {
     const line = node("p", "capture-receipt");
-    line.append(saved.alreadyProcessed ? "Уже разобрано · " : "Сохранено · ", node("code", "", saved.path));
+    line.append(saved.alreadyProcessed ? uiText("Уже разобрано · ") : uiText("Сохранено · "), node("code", "", saved.path));
     return line;
   }
 
@@ -52,12 +53,12 @@ export function capturePanel({node, button, section, labelled, notice, api}, onS
     if (save.disabled) return;
     feedback.replaceChildren();
     if (!text.value.trim() || new Blob([text.value]).size > 1024 * 1024) {
-      feedback.append(notice(text.value.trim() ? "Текст больше 1 МиБ. Выберите его как файл." : "Введите текст для сохранения."));
+      feedback.append(notice(text.value.trim() ? uiText("Текст больше 1 МиБ. Выберите его как файл.") : uiText("Введите текст для сохранения.")));
       text.focus();
       return;
     }
     save.disabled = text.readOnly = title.readOnly = true;
-    save.textContent = "Сохраняем…";
+    save.textContent = uiText("Сохраняем…");
     try {
       const saved = await api("inbox/text", {text: text.value, ...(title.value.trim() ? {title: title.value.trim()} : {})});
       form.reset();
@@ -67,11 +68,11 @@ export function capturePanel({node, button, section, labelled, notice, api}, onS
       feedback.append(notice(error.message));
     } finally {
       save.disabled = text.readOnly = title.readOnly = false;
-      save.textContent = "Сохранить текст";
+      save.textContent = uiText("Сохранить текст");
     }
   });
 
-  const filesPanel = section("Файлы и скриншоты", "work-panel capture-files");
+  const filesPanel = section(uiText("Файлы и скриншоты"), "work-panel capture-files");
   const picker = node("input");
   picker.type = "file";
   picker.multiple = true;
@@ -79,16 +80,16 @@ export function capturePanel({node, button, section, labelled, notice, api}, onS
   const zone = button("", "capture-drop", () => picker.click());
   const icon = node("span", "capture-icon", "↑");
   icon.setAttribute("aria-hidden", "true");
-  zone.append(icon, node("strong", "", "Выбрать файлы"), node("span", "capture-drop-hint", "или перетащите их сюда"));
-  const hint = node("p", "capture-help", "Скриншот из буфера можно вставить прямо на этой вкладке. До 32 МиБ на файл.");
+  zone.append(icon, node("strong", "", uiText("Выбрать файлы")), node("span", "capture-drop-hint", uiText("или перетащите их сюда")));
+  const hint = node("p", "capture-help", uiText("Скриншот из буфера можно вставить прямо на этой вкладке. До 32 МиБ на файл."));
   const uploads = node("ul", "capture-uploads");
   uploads.setAttribute("aria-live", "polite");
   filesPanel.append(zone, picker, hint, uploads);
 
   async function upload(file, row) {
-    row.replaceChildren(node("span", "capture-help", "Сохраняем " + file.name + "…"));
+    row.replaceChildren(node("span", "capture-help", uiText("Сохраняем ") + file.name + "…"));
     if (file.size > 32 * 1024 * 1024) {
-      row.replaceChildren(notice(file.name + " — файл больше 32 МиБ."));
+      row.replaceChildren(notice(file.name + uiText(" — файл больше 32 МиБ.")));
       return;
     }
     try {
@@ -96,7 +97,7 @@ export function capturePanel({node, button, section, labelled, notice, api}, onS
       row.replaceChildren(receipt(result));
     } catch (error) {
       row.replaceChildren(notice(file.name + " — " + error.message),
-        button("Повторить загрузку", "intake-action", async () => {
+        button(uiText("Повторить загрузку"), "intake-action", async () => {
           if (await upload(file, row) && grid.isConnected) await onSaved();
         }));
       return;

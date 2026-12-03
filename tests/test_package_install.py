@@ -87,6 +87,24 @@ class PackageInstallTests(unittest.TestCase):
                                           "overview", "--brief"], cwd=self.vault / ".runtime", text=True)
         self.assertEqual(json.loads(result)["counts"]["direction"], 0)
 
+    def test_first_install_language_for_empty_and_demo_vaults_survives_updates(self):
+        for language, other, start, home, demo_home in (
+            ("ru", "en", "# С чего начать", "# Мой второй мозг", "# Три направления в одном хранилище"),
+            ("en", "ru", "# Getting started", "# My Second Brain", "# Three areas in one vault"),
+        ):
+            for demo in (False, True):
+                with self.subTest(language=language, demo=demo):
+                    self.vault = self.base / (language + ("-demo" if demo else "-work"))
+                    options = ["--demo"] if demo else []
+                    self.command("--lang", language, *options)
+                    self.assertEqual((self.vault / "Home.md").read_text(encoding="utf-8").splitlines()[0],
+                                     demo_home if demo else home)
+                    self.assertEqual((self.vault / "Start-Here.md").read_text(encoding="utf-8").splitlines()[0], start)
+                    self.assertEqual((self.vault / "Settings/interface-language.txt").read_text().strip(), language)
+                    before = self.all_bytes()
+                    self.assertEqual(self.command("--lang", other, *options)["filesChanged"], 0)
+                    self.assertEqual(self.all_bytes(), before)
+
     def test_demo_is_idempotent_and_never_inserted_into_working_vault(self):
         self.assertTrue(self.command("--demo")["demoCreated"])
         self.assertEqual(len(list((self.vault / "Directions").glob("*.md"))), 3)

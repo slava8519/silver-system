@@ -22,7 +22,9 @@
 .about-masthead {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
   min-height: 68px; border-bottom: 1px solid var(--about-rule);
+  position: sticky; top: 0; z-index: 2; background: var(--paper, #f8f8f3);
 }
+.about-page :is(.about-article > section, .system-map)[id] { scroll-margin-top: 5rem; }
 .about-brand {
   display: inline-flex; align-items: center; gap: 10px; color: var(--about-ink);
   font: 600 23px/1.1 var(--about-serif); letter-spacing: -.045em; text-decoration: none;
@@ -143,6 +145,7 @@
   .about-article :is(th,td) { padding: 8px; }
 }
 @media screen and (max-width: 560px) {
+  .about-masthead { flex-wrap: wrap; gap: 4px 12px; }
   .about-paths > div, .about-paths dl > div { grid-template-columns: minmax(0,1fr); gap: 2px; }
 }
 @media screen and (max-width: 480px) {

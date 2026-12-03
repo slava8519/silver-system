@@ -31,14 +31,17 @@ class VaultWorkflow(unittest.TestCase):
     def assert_sources(self):
         for scenario in SCENARIOS:
             for record in scenario["records"]:
-                with self.subTest(record=record["title"]):
-                    hits = json.loads(self.cli("search", record["question"]))
-                    self.assertTrue(hits)
-                    hit = hits[0]
-                    self.assertEqual(hit["title"], record["title"])
-                    self.assertIn(record["evidence"], hit["text"])
-                    source = self.cli("read", hit["path"], str(hit["start"]), str(hit["end"]))
-                    self.assertIn(record["evidence"], source)
+                for version in (record, record["en"]):
+                    with self.subTest(title=version["title"]):
+                        hits = json.loads(self.cli("search", version["question"]))
+                        self.assertTrue(hits)
+                        hit = hits[0]
+                        self.assertEqual(hit["title"], version["title"])
+                        self.assertEqual(version["evidence"], hit["text"])
+                        source = self.cli("read", hit["path"], str(hit["start"]), str(hit["end"]))
+                        self.assertIn(version["evidence"], source)
+                        lines = (self.vault / hit["path"]).read_text(encoding="utf-8").splitlines()
+                        self.assertEqual(lines[hit["start"] - 1], version["evidence"])
 
     def test_three_directions_share_one_portable_vault(self):
         self.cli("examples")
@@ -48,7 +51,8 @@ class VaultWorkflow(unittest.TestCase):
             direction, = (row for row in rows if row["type"] == "direction"
                           and row["title"] == scenario["direction"])
             members = json.loads(self.cli("list", "--direction", direction["id"]))
-            expected = {(rec["type"], rec["title"]) for rec in scenario["records"]}
+            expected = {(rec["type"], version["title"])
+                        for rec in scenario["records"] for version in (rec, rec["en"])}
             self.assertEqual({(item["type"], item["title"]) for item in members}, expected)
         shutil.rmtree(self.vault / ".second-brain")
         self.vault = self.vault.rename(self.vault.with_name("Moved vault"))

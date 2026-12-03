@@ -1,3 +1,4 @@
+import {uiText} from "./workspace-language.js";
 import {dateText} from "./gantt-axis.js";
 import {inspectorText} from "./gantt-detail-text.js";
 
@@ -5,12 +6,12 @@ export function workEvents(ui, settings) {
   const {node, button, notice} = ui;
   const {load, selectMember, evidence, markdownLink, authorText} = settings;
   const section = node("details", "gantt-work-events");
-  section.append(node("summary", "", "События вложенных работ"));
+  section.append(node("summary", "", uiText("События вложенных работ")));
   const events = node("div");
   const status = node("div", "gantt-byline");
   status.setAttribute("role", "status");
   let offset = 0, loading = false, loaded = false;
-  const more = button("Показать ещё", "gantt-action", next);
+  const more = button(uiText("Показать ещё"), "gantt-action", next);
   more.hidden = true;
   section.append(events, status, more);
   section.addEventListener("toggle", () => {
@@ -22,7 +23,7 @@ export function workEvents(ui, settings) {
     if (loading) return;
     loading = true;
     more.disabled = true;
-    status.textContent = "Загрузка событий…";
+    status.textContent = uiText("Загрузка событий…");
     try {
       const page = await load(offset);
       if (!section.isConnected) return;
@@ -39,13 +40,13 @@ export function workEvents(ui, settings) {
       }
       offset += page.items.length;
       loaded = true;
-      status.textContent = page.total ? "" : "У вложенных работ пока нет событий.";
+      status.textContent = page.total ? "" : uiText("У вложенных работ пока нет событий.");
       more.hidden = !page.truncated;
-      more.textContent = "Показать ещё";
+      more.textContent = uiText("Показать ещё");
     } catch (error) {
       if (!section.isConnected) return;
       status.replaceChildren(notice(error.message));
-      more.textContent = "Повторить загрузку";
+      more.textContent = uiText("Повторить загрузку");
       more.hidden = false;
     } finally {
       loading = false;

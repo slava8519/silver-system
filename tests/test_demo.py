@@ -101,6 +101,7 @@ class DemoTests(unittest.TestCase):
 
     def test_custom_direction_survives_retries_and_keeps_files(self):
         original = {p: p.read_bytes() for p in self.root.rglob("*.md")}
+        original_count = len(list(storage.iter_records(self.root)))
         initial = self.demo.add_direction(self.request)
         reopened = demo.DemoVault(self.root)
         self.assertEqual(reopened.guide()["custom"], [initial])
@@ -115,10 +116,11 @@ class DemoTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 reopened.add_direction({**self.request, **duplicate})
         self.assertEqual(original, {p: p.read_bytes() for p in original})
-        self.assertEqual(len(list(storage.iter_records(self.root))), 9)
+        self.assertEqual(len(list(storage.iter_records(self.root))), original_count + 2)
 
     def test_interrupted_write_can_finish_after_restart(self):
         real_link = demo.os.link
+        original_count = len(list(storage.iter_records(self.root)))
 
         def interrupt(src, dst):
             if "staged" in Path(src).parts and Path(dst).parent == self.demo.root / "Notes":
@@ -130,7 +132,7 @@ class DemoTests(unittest.TestCase):
         restarted = demo.DemoVault(self.root)
         direction, = restarted.guide()["custom"]
         self.assertEqual(restarted.add_direction(self.request), direction)
-        self.assertEqual(len(list(storage.iter_records(self.root))), 9)
+        self.assertEqual(len(list(storage.iter_records(self.root))), original_count + 2)
 
     def test_legacy_catalog_and_live_directions_from_files(self):
         created = self.demo.add_direction(self.request)

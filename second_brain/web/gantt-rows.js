@@ -1,3 +1,4 @@
+import {uiText} from "./workspace-language.js";
 import {dayOf, timelineDates} from "./gantt-axis.js";
 
 export function selectionParams(key, scope, group = false) {
@@ -25,7 +26,7 @@ export function describeRow(plan, key) {
   if (!key?.includes("/")) return null;
   if (key === (plan.scope === "project" ? "project/" : "plan/") + plan.id) {
     const project = plan.scope === "project";
-    return {kind:project ? "project" : "plan", id:plan.id, label:project ? "Проект" : "План", title:plan.title,
+    return {kind:project ? "project" : "plan", id:plan.id, label:project ? uiText("Проект") : uiText("План"), title:plan.title,
       rows:plan.items, progress:plan.progress};
   }
   const tree = plan.tree || [];
@@ -38,14 +39,14 @@ export function describeRow(plan, key) {
       if (child.kind === "task" && !child.contextOnly) members.add(child.id);
     }
     const goal = entry.kind === "objective";
-    return {kind:goal ? "objective" : "key_result", id:entry.id, label:goal ? "Цель" : "КР",
+    return {kind:goal ? "objective" : "key_result", id:entry.id, label:goal ? uiText("Цель") : uiText("КР"),
       title:entry.title, exclusion:entry.exclusion, progress:{value:entry.readiness, hasEstimates:entry.hasEstimates},
       rows:plan.items.filter(row => members.has(row.id))};
   }
   if (key === "group/outside") {
     if (!tree.some(node => node.key === "outside")) return null;
     const ids = new Set(tree.filter(node => node.kind === "task" && !node.resultId && !node.contextOnly).map(node => node.id));
-    return {kind:"group", id:"outside", label:"Группа плана", title:"Другие работы плана",
+    return {kind:"group", id:"outside", label:uiText("Группа плана"), title:uiText("Другие работы плана"),
       exclusion:plan.exclusions?.find(item => item.kind === "group" && item.id === "outside"),
       rows:plan.items.filter(row => ids.has(row.id))};
   }
@@ -54,7 +55,7 @@ export function describeRow(plan, key) {
   const [, field, id] = match;
   const rows = plan.items.filter(row => (row[field] || "") === id);
   if (!rows.length) return null;
-  return {kind:"group", id:field + "/" + id, label:"Группа плана",
+  return {kind:"group", id:field + "/" + id, label:uiText("Группа плана"),
     exclusion:plan.exclusions?.find(item => item.kind === "group" && item.id === field + "/" + id),
-    title:rows[0][field + "Title"] || (field === "project" ? "Без проекта" : "Без направления"), rows};
+    title:rows[0][field + "Title"] || (field === "project" ? uiText("Без проекта") : uiText("Без направления")), rows};
 }

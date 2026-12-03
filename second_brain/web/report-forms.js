@@ -1,3 +1,4 @@
+import {uiText} from "./workspace-language.js";
 import {markdownEditor} from "./markdown-editor.js";
 import {documentForm} from "./document-form.js";
 import {sourcePicker} from "./gantt-okr-source.js";
@@ -61,7 +62,7 @@ function editor(ui, view, vault, heading, key) {
     const actions = node("div", "work-tools");
     const status = node("p", "report-status");
     status.setAttribute("role", "status");
-    if (draft) status.textContent = "Черновик восстановлен в этой вкладке.";
+    if (draft) status.textContent = uiText("Черновик восстановлен в этой вкладке.");
     actions.append(submit);
     if (settings.alternateSubmit) actions.append(settings.alternateSubmit);
     actions.append(status); form.append(feedback, actions);
@@ -78,14 +79,14 @@ function editor(ui, view, vault, heading, key) {
         feedback.replaceChildren();
         const body = payload(event.submitter);
         status.textContent = event.submitter && event.submitter === settings.alternateSubmit
-          ? "Сохраняем готовый выпуск…" : settings.pendingLabel || "Сохраняем…";
+          ? uiText("Сохраняем готовый выпуск…") : settings.pendingLabel || uiText("Сохраняем…");
         const signature = JSON.stringify(body);
         const changed = sentSignature && sentSignature !== signature;
         if ((changed || attempts.length > 1) && endpoint === "issue" && !JSON.parse(sentSignature).seriesId) {
           knownIssue = await receipt();
           if (!form.isConnected) return;
           if (knownIssue.found && (body.seriesId || !knownIssue.canRevise || !attempts.includes(knownIssue.attempt))) {
-            throw new Error("Этот выпуск уже сохранён. Откройте его, чтобы сверить и внести правку.");
+            throw new Error(uiText("Этот выпуск уже сохранён. Откройте его, чтобы сверить и внести правку."));
           }
           if (knownIssue.found) retryRevision = knownIssue.revision;
           if (changed && knownIssue.found) attempts = [knownIssue.attempt];
@@ -113,11 +114,11 @@ function editor(ui, view, vault, heading, key) {
           if (!form.isConnected) return;
         }
         if (knownIssue?.found) {
-          const open = ui.link("Открыть сохранённый выпуск", ui.route("issue", {id:knownIssue.id}), "text-link");
+          const open = ui.link(uiText("Открыть сохранённый выпуск"), ui.route("issue", {id:knownIssue.id}), "text-link");
           open.target = "_blank"; open.rel = "noopener";
           feedback.append(open);
         } else if (sentOneOff && !error.status && knownIssue) {
-          feedback.append(notice("Выпуск пока не найден. Можно повторить сохранение."));
+          feedback.append(notice(uiText("Выпуск пока не найден. Можно повторить сохранение.")));
         } else if (error.status === 409 && settings.conflict) {
           try { await settings.conflict(feedback); } catch (readError) { feedback.append(notice(readError.message)); }
         }
@@ -139,13 +140,13 @@ export async function templateForm(view, ui, vault, params, trigger) {
   const current = id ? await get("template", {id}) : null;
   const selected = version && Number(version) !== current?.version ? await get("template", {id, version}) : current;
   if (!view.isConnected) return;
-  const e = editor(ui, view, vault, current ? "" : "Новый шаблон", ["template", id, version]);
-  if (current) e.form.append(node("p", "report-meta", "Основа — версия " + selected.version + ". Текущая версия — " + current.version + "."));
-  const title = e.field("title", "Название шаблона", "input", selected?.title, true);
-  const audience = e.field("audience", "Для кого предназначен отчёт", "input", selected?.audience);
-  const guidance = e.field("guidance", "Правила отбора и подачи", "textarea", selected?.guidance);
+  const e = editor(ui, view, vault, current ? "" : uiText("Новый шаблон"), ["template", id, version]);
+  if (current) e.form.append(node("p", "report-meta", uiText("Основа — версия ") + selected.version + uiText(". Текущая версия — ") + current.version + "."));
+  const title = e.field("title", uiText("Название шаблона"), "input", selected?.title, true);
+  const audience = e.field("audience", uiText("Для кого предназначен отчёт"), "input", selected?.audience);
+  const guidance = e.field("guidance", uiText("Правила отбора и подачи"), "textarea", selected?.guidance);
   guidance.input.rows = guidance.input.value.length > 900 ? 12 : 5;
-  const body = e.field("body", "Структура текста в Markdown", "textarea", selected?.body, true);
+  const body = e.field("body", uiText("Структура текста в Markdown"), "textarea", selected?.body, true);
   body.input.rows = 10;
   e.form.append(title.label, audience.label, guidance.label, body.label);
   const target = saved => route("template", {id:saved.id, version:saved.version});
@@ -154,11 +155,11 @@ export async function templateForm(view, ui, vault, params, trigger) {
     documentForm(ui, {form:e.form, fields, original:current, read:() => get("template", {id}),
       valuesOf:item => Object.fromEntries(Object.keys(fields).map(key => [key, String(item[key] ?? "").replace(/\r\n?/g, "\n")])),
       save:(values, baseline, revision) => ui.api("reports/template", {...values, id, revision}),
-      onSaved:saved => ui.go(target(saved)), saveLabel:"Сохранить новую версию",
-      dialog:{title:"Новая версия шаблона", context:selected.title, trigger, initialFocus:body.input}
+      onSaved:saved => ui.go(target(saved)), saveLabel:uiText("Сохранить новую версию"),
+      dialog:{title:uiText("Новая версия шаблона"), context:selected.title, trigger, initialFocus:body.input}
     });
   } else {
-    e.finish("Создать шаблон", "template", () => Object.fromEntries(
+    e.finish(uiText("Создать шаблон"), "template", () => Object.fromEntries(
       Object.entries(fields).map(([key, field]) => [key, field.value])), target);
   }
 }
@@ -169,8 +170,8 @@ export function sourceList(ui, form, initial, changed, pending) {
   const section = node("section", "report-source-editor");
   const header = node("div", "report-source-head"), rows = node("ul"), holder = node("div");
   let readPending;
-  const add = button("Добавить источник", secondary, () => { open(false); changed(); });
-  header.append(node("h3", "report-subhead", "Источники"), add);
+  const add = button(uiText("Добавить источник"), secondary, () => { open(false); changed(); });
+  header.append(node("h3", "report-subhead", uiText("Источники")), add);
   section.append(header, rows, holder); form.append(section);
   function draw() {
     rows.replaceChildren();
@@ -178,10 +179,10 @@ export function sourceList(ui, form, initial, changed, pending) {
       const item = node("li");
       const copy = node("div");
       if (source.claim) copy.append(node("strong", "", source.claim));
-      copy.append(node("p", "", source.path + " · строка " + source.line));
+      copy.append(node("p", "", source.path + uiText(" · строка ") + source.line));
       if (source.quote) copy.append(node("blockquote", "", source.quote));
-      const remove = button("Убрать", "intake-action", () => { sources.splice(index, 1); draw(); changed(); add.focus(); });
-      remove.setAttribute("aria-label", "Убрать источник " + source.path + ", строка " + source.line);
+      const remove = button(uiText("Убрать"), "intake-action", () => { sources.splice(index, 1); draw(); changed(); add.focus(); });
+      remove.setAttribute("aria-label", uiText("Убрать источник ") + source.path + uiText(", строка ") + source.line);
       item.append(copy, remove); rows.append(item);
     }
     rows.hidden = !sources.length;
@@ -200,25 +201,25 @@ export function sourceList(ui, form, initial, changed, pending) {
       line.type = "number"; line.min = 1;
       path.value = saved?.path || ""; line.value = saved?.line || ""; quote.value = saved?.quote || "";
       readPending = () => ({manual, path:path.value, line:line.value, quote:quote.value, claim:claim.value});
-      fields.append(labelled("Путь к файлу от корня хранилища", path), labelled("Номер строки", line), labelled("Точная цитата (по желанию)", quote));
+      fields.append(labelled(uiText("Путь к файлу от корня хранилища"), path), labelled(uiText("Номер строки"), line), labelled(uiText("Точная цитата (по желанию)"), quote));
       selected = () => {
-        if (!path.value.trim() || !(Number(line.value) >= 1)) throw new Error("Укажите путь к файлу и номер строки.");
+        if (!path.value.trim() || !(Number(line.value) >= 1)) throw new Error(uiText("Укажите путь к файлу и номер строки."));
         return {path: path.value.trim(), line: Number(line.value), ...(quote.value ? {quote: quote.value} : {})};
       };
     } else {
       selected = sourcePicker(ui, fields, saved?.picker);
       readPending = () => ({manual, picker:selected.draft(), claim:claim.value});
     }
-    fields.append(labelled("Какой тезис подтверждает источник (по желанию)", claim));
+    fields.append(labelled(uiText("Какой тезис подтверждает источник (по желанию)"), claim));
     const tools = node("div", "work-tools");
-    tools.append(button("Приложить источник", secondary, () => {
+    tools.append(button(uiText("Приложить источник"), secondary, () => {
       try {
         const src = selected();
         if (claim.value.trim()) src.claim = claim.value.trim();
         sources.push(src); draw(); close();
       } catch (error) { feedback.replaceChildren(notice(error.message)); }
-    }), button("Отмена", "intake-action", close));
-    holder.append(button(manual ? "Выбрать строку в заметке или проекте" : "Указать путь и строку вручную", "intake-action", () => {
+    }), button(uiText("Отмена"), "intake-action", close));
+    holder.append(button(manual ? uiText("Выбрать строку в заметке или проекте") : uiText("Указать путь и строку вручную"), "intake-action", () => {
       open(!manual, {claim:claim.value}); changed();
     }), feedback, tools);
     if (focus) fields.querySelector("input")?.focus();
@@ -226,7 +227,7 @@ export function sourceList(ui, form, initial, changed, pending) {
   draw();
   if (pending) open(pending.manual, pending, false);
   const getSources = (validate = true) => {
-    if (validate && holder.childElementCount) throw new Error("Приложите выбранный источник или закройте его форму.");
+    if (validate && holder.childElementCount) throw new Error(uiText("Приложите выбранный источник или закройте его форму."));
     return sources;
   };
   getSources.pending = () => readPending?.();
@@ -237,28 +238,28 @@ export async function issueForm(view, ui, vault, params) {
   const {node, labelled, option, get, all, route, period, prompt, link} = ui;
   const [templates, seriesList] = await Promise.all([all("templates"), all("series")]);
   if (!view.isConnected) return;
-  const e = editor(ui, view, vault, "Новый отчёт", ["issue", params.toString()]);
-  const seriesField = e.field("seriesId", "Серия", "select");
-  seriesField.input.append(option("", "Разовый отчёт"));
+  const e = editor(ui, view, vault, uiText("Новый отчёт"), ["issue", params.toString()]);
+  const seriesField = e.field("seriesId", uiText("Серия"), "select");
+  seriesField.input.append(option("", uiText("Разовый отчёт")));
   seriesList.forEach(item => seriesField.input.append(option(item.id, item.title)));
   seriesField.input.value = e.draft?.fields.seriesId ?? params.get("series") ?? "";
-  const templateField = e.field("templateId", "Шаблон", "select", "", true);
+  const templateField = e.field("templateId", uiText("Шаблон"), "select", "", true);
   ui.fillTemplateOptions(templateField.input, templates);
   templateField.input.value = e.draft?.fields.templateId || params.get("template") || templates[0]?.id || "";
   const head = node("div", "report-fields-row"); head.append(seriesField.label, templateField.label);
-  const title = e.field("title", "Название выпуска", "input", "", true);
-  const body = e.field("body", "Текст выпуска в Markdown", "textarea", "", true);
+  const title = e.field("title", uiText("Название выпуска"), "input", "", true);
+  const body = e.field("body", uiText("Текст выпуска в Markdown"), "textarea", "", true);
   body.input.rows = 12;
   const dates = node("details", "report-period-form");
-  const dateSummary = node("summary", "", "Период отчёта (по желанию)");
+  const dateSummary = node("summary", "", uiText("Период отчёта (по желанию)"));
   const dateRow = node("div", "report-fields-row");
-  const start = e.field("start", "С", "input"), end = e.field("end", "По", "input");
-  const asOf = e.field("asOf", "Данные на (по желанию)", "input");
+  const start = e.field("start", uiText("С"), "input"), end = e.field("end", uiText("По"), "input");
+  const asOf = e.field("asOf", uiText("Данные на (по желанию)"), "input");
   asOf.input.type = "date";
   start.input.type = "date"; end.input.type = "date";
   dateRow.append(start.label, end.label, asOf.label); dates.append(dateSummary, dateRow);
   const instructions = node("details", "report-instructions");
-  const ruleHeading = node("summary", "", "Правила шаблона");
+  const ruleHeading = node("summary", "", uiText("Правила шаблона"));
   const rules = node("div"); instructions.append(ruleHeading, rules);
   const periodNote = node("p", "report-status");
   dates.append(periodNote);
@@ -287,7 +288,7 @@ export async function issueForm(view, ui, vault, params) {
     loading = true;
     template = null;
     rules.replaceChildren();
-    ruleHeading.textContent = "Загрузка правил шаблона…";
+    ruleHeading.textContent = uiText("Загрузка правил шаблона…");
     series = seriesList.find(row => row.id === seriesField.input.value) || null;
     templateField.input.disabled = Boolean(series);
     if (series) {
@@ -314,12 +315,12 @@ export async function issueForm(view, ui, vault, params) {
       body.input.dispatchEvent(new Event("input"));
     }
     dates.open = Boolean(series || start.input.value || end.input.value || asOf.input.value);
-    dateSummary.textContent = series ? "Период серии · " + period(start.input.value, end.input.value) : "Период отчёта и дата проверки данных";
+    dateSummary.textContent = series ? uiText("Период серии · ") + period(start.input.value, end.input.value) : uiText("Период отчёта и дата проверки данных");
     periodNote.replaceChildren();
     if (series && (start.input.value !== series.nextStart || end.input.value !== series.nextEnd)) {
-      const browse = link("Посмотреть выпуски серии", route("series-detail", {id: series.id}), "text-link");
+      const browse = link(uiText("Посмотреть выпуски серии"), route("series-detail", {id: series.id}), "text-link");
       browse.target = "_blank"; browse.rel = "noopener";
-      periodNote.append("У серии уже другой очередной период. В черновике сохранены прежние даты. ", browse);
+      periodNote.append(uiText("У серии уже другой очередной период. В черновике сохранены прежние даты. "), browse);
     }
     start.input.readOnly = end.input.readOnly = Boolean(series);
     try {
@@ -333,21 +334,21 @@ export async function issueForm(view, ui, vault, params) {
       rules.replaceChildren(node("p", "report-value", next.audience), node("p", "report-value", next.guidance));
       if (selection.revision !== next.revision) {
         instructions.open = true;
-        rules.append(ui.notice("Файл шаблона изменился после начала работы. Сверьте текущие правила с текстом черновика."),
-          ui.button("Использовать проверенные правила", secondary, () => {
+        rules.append(ui.notice(uiText("Файл шаблона изменился после начала работы. Сверьте текущие правила с текстом черновика.")),
+          ui.button(uiText("Использовать проверенные правила"), secondary, () => {
             selection = {...selection, revision:next.revision};
             rules.replaceChildren(node("p", "report-value", next.audience), node("p", "report-value", next.guidance));
             e.form.dispatchEvent(new Event("change"));
           }));
       }
-      const open = link("Открыть шаблон в новой вкладке", route("template", {id: next.id, version: next.version}), "text-link");
+      const open = link(uiText("Открыть шаблон в новой вкладке"), route("template", {id: next.id, version: next.version}), "text-link");
       open.target = "_blank"; open.rel = "noopener"; rules.append(open);
-      ruleHeading.textContent = "Правила шаблона · версия " + next.version;
+      ruleHeading.textContent = uiText("Правила шаблона · версия ") + next.version;
       if (!first) e.form.dispatchEvent(new Event("change"));
     } catch (error) {
       if (seq === token) {
-        ruleHeading.textContent = "Правила шаблона";
-        rules.replaceChildren(ui.notice(error.message), ui.button("Загрузить снова", secondary, () => select(first, true)));
+        ruleHeading.textContent = uiText("Правила шаблона");
+        rules.replaceChildren(ui.notice(error.message), ui.button(uiText("Загрузить снова"), secondary, () => select(first, true)));
         instructions.open = true;
       }
     } finally { if (seq === token) loading = false; }
@@ -359,25 +360,25 @@ export async function issueForm(view, ui, vault, params) {
   const remember = e.watchDraft(() => ({selection, sources: getSources(false), pendingSource:getSources.pending(), scope: scope.value, oneOff}));
   await select(true);
   if (!view.isConnected) return;
-  const ready = node("button", secondary, "Сохранить готовый выпуск");
+  const ready = node("button", secondary, uiText("Сохранить готовый выпуск"));
   ready.type = "submit";
-  e.finish("Сохранить черновик", "issue", submitter => {
-    if (loading || !template) throw new Error("Дождитесь загрузки шаблона.");
-    if (!series && Boolean(start.input.value) !== Boolean(end.input.value)) throw new Error("Для периода укажите обе даты.");
-    if (body.input.value.trim() === template.body.trim()) throw new Error("Заполните текст выпуска по выбранному шаблону.");
+  e.finish(uiText("Сохранить черновик"), "issue", submitter => {
+    if (loading || !template) throw new Error(uiText("Дождитесь загрузки шаблона."));
+    if (!series && Boolean(start.input.value) !== Boolean(end.input.value)) throw new Error(uiText("Для периода укажите обе даты."));
+    if (body.input.value.trim() === template.body.trim()) throw new Error(uiText("Заполните текст выпуска по выбранному шаблону."));
     return {title: title.input.value, body: body.input.value, templateId: template.id, templateVersion: template.version, templateRevision: selection.revision, sources: getSources(),
       ...(submitter === ready ? {} : {draft: true}),
       ...(series ? {seriesId: series.id} : {}), ...(asOf.input.value ? {asOf: asOf.input.value} : {}),
       ...(start.input.value ? {start: start.input.value, end: end.input.value} : {})};
   }, result => route("issue", {id: result.id}), {
     alternateSubmit: ready,
-    pendingLabel: "Сохраняем черновик…",
+    pendingLabel: uiText("Сохраняем черновик…"),
     remember,
     conflict: async feedback => {
-      const open = link("Сверить шаблон", route("template", {id: template.id, version: template.version}), "text-link");
+      const open = link(uiText("Сверить шаблон"), route("template", {id: template.id, version: template.version}), "text-link");
       open.target = "_blank"; open.rel = "noopener";
-      feedback.append(open, node("p", "report-meta", "Черновик сохранён в этой вкладке. Обновите форму, чтобы сверить изменения."));
-      feedback.append(ui.button("Перечитать форму", secondary, () => ui.go(location.hash)));
+      feedback.append(open, node("p", "report-meta", uiText("Черновик сохранён в этой вкладке. Обновите форму, чтобы сверить изменения.")));
+      feedback.append(ui.button(uiText("Перечитать форму"), secondary, () => ui.go(location.hash)));
     }
   });
   scope.addEventListener("input", remember);
@@ -389,18 +390,18 @@ export async function seriesForm(view, ui, vault, params) {
   const {option, all, route, node, cadenceNames} = ui;
   const templates = await all("templates");
   if (!view.isConnected) return;
-  const e = editor(ui, view, vault, "Новая серия", ["series", params.toString()]);
-  const title = e.field("title", "Название серии", "input", "", true);
-  const template = e.field("templateId", "Шаблон выпусков", "select", "", true);
+  const e = editor(ui, view, vault, uiText("Новая серия"), ["series", params.toString()]);
+  const title = e.field("title", uiText("Название серии"), "input", "", true);
+  const template = e.field("templateId", uiText("Шаблон выпусков"), "select", "", true);
   ui.fillTemplateOptions(template.input, templates);
   template.input.value = e.draft?.fields.templateId || params.get("template") || templates[0]?.id || "";
-  const cadence = e.field("cadence", "Периодичность", "select", "", true);
+  const cadence = e.field("cadence", uiText("Периодичность"), "select", "", true);
   Object.entries(cadenceNames).forEach(([key, name]) => cadence.input.append(option(key, name)));
   cadence.input.value = e.draft?.fields.cadence || "weekly";
-  const start = e.field("start", "Начало первого периода", "input", "", true);
+  const start = e.field("start", uiText("Начало первого периода"), "input", "", true);
   start.input.type = "date";
   const row = node("div", "report-fields-row"); row.append(cadence.label, start.label);
-  e.form.append(title.label, template.label, row, node("p", "report-meta", "После сохранения серии можно подготовить первый выпуск или скопировать запрос для настройки расписания в Codex."));
-  e.finish("Создать серию", "series", () => ({title: title.input.value, templateId: template.input.value, cadence: cadence.input.value, start: start.input.value}),
+  e.form.append(title.label, template.label, row, node("p", "report-meta", uiText("После сохранения серии можно подготовить первый выпуск или скопировать запрос для настройки расписания в Codex.")));
+  e.finish(uiText("Создать серию"), "series", () => ({title: title.input.value, templateId: template.input.value, cadence: cadence.input.value, start: start.input.value}),
     saved => route("series-detail", {id: saved.id}));
 }

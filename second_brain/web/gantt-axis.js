@@ -1,19 +1,20 @@
+import {uiLocale, uiText} from "./workspace-language.js";
 // Date-only fields are calendar days. A DST transition must occupy the same width as any other day.
 const dayMs = 86400000;
-const print = (parts) => new Intl.DateTimeFormat("ru-RU", {...parts, timeZone: "UTC"});
+const print = (parts) => new Intl.DateTimeFormat(uiLocale, {...parts, timeZone: "UTC"});
 const fullDate = print({day: "numeric", month: "short", year: "numeric"});
 const dayMonth = print({day: "numeric", month: "short"});
 const monthYear = print({month: "long", year: "numeric"});
 const monthName = print({month: "short"});
 const numericDate = print({day: "2-digit", month: "2-digit"});
-const percentNumber = new Intl.NumberFormat("ru-RU", {maximumFractionDigits:2});
+const percentNumber = new Intl.NumberFormat(uiLocale, {maximumFractionDigits:2});
 
 export const dateLabels = Object.freeze({
-  start: "Начало", due: "Согласованный срок", forecast: "Прогноз", completed: "Факт завершения"
+  start: uiText("Начало"), due: uiText("Согласованный срок"), forecast: uiText("Прогноз"), completed: uiText("Факт завершения")
 });
 
 export const timelineDates = Object.freeze({
-  start: dateLabels.start, baseline: "Базовая дата плана", due: dateLabels.due,
+  start: dateLabels.start, baseline: uiText("Базовая дата плана"), due: dateLabels.due,
   forecast: dateLabels.forecast, completed: dateLabels.completed
 });
 
@@ -29,8 +30,8 @@ export function progressText(value) {
   const number = progressValue(value);
   if (number === null) return "—";
   const text = percentNumber.format(number);
-  if (text === "0" && number > 0) return "<0,01%";
-  if (text === "100" && number < 100) return ">99,99%";
+  if (text === "0" && number > 0) return "<" + percentNumber.format(0.01) + "%";
+  if (text === "100" && number < 100) return ">" + percentNumber.format(99.99) + "%";
   return text + "%";
 }
 
@@ -47,16 +48,16 @@ export function scheduleState(row, asOf) {
   const raw = typeof row.status === "string" ? row.status.trim() : "";
   const status = raw.toLowerCase().replaceAll("ё", "е").replace(/^[^\p{L}\p{N}]+/u, "").trim();
   const terminal = terminalStatuses.get(status);
-  if (terminal) return {kind:terminal, text:"Статус в карточке · " + raw};
+  if (terminal) return {kind:terminal, text:uiText("Статус в карточке · ") + raw};
   const forecast = dayOf(row.forecast), due = dayOf(row.due), baseline = dayOf(row.baseline);
   if (Number.isFinite(asOf)) {
     const dates = [];
-    if (due !== null && due < asOf) dates.push("срок");
-    if (forecast !== null && forecast < asOf) dates.push("прогноз");
-    if (dates.length) return {kind:"overdue", text:(dates.length === 2 ? "Прошли " : "Прошёл ") + dates.join(" и ") + " · дата завершения не записана"};
+    if (due !== null && due < asOf) dates.push(uiText("срок"));
+    if (forecast !== null && forecast < asOf) dates.push(uiText("прогноз"));
+    if (dates.length) return {kind:"overdue", text:(dates.length === 2 ? uiText("Прошли ") : uiText("Прошёл ")) + dates.join(uiText(" и ")) + uiText(" · дата завершения не записана")};
   }
   if (forecast !== null && (due ?? baseline) !== null && forecast > (due ?? baseline)) {
-    return {kind:"delay", text:"Прогноз позже " + (due !== null ? "согласованного срока" : "базовой даты")};
+    return {kind:"delay", text:uiText("Прогноз позже ") + (due !== null ? uiText("согласованного срока") : uiText("базовой даты"))};
   }
   return {kind:"", text:""};
 }
@@ -91,7 +92,7 @@ export function todayDay() {
 
 export function dateText(value) {
   const day = dayOf(value);
-  if (day === null) return value ? "Проверить дату" : "Без даты";
+  if (day === null) return value ? uiText("Проверить дату") : uiText("Без даты");
   return fullDate.format(day * dayMs);
 }
 

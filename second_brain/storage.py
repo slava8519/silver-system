@@ -41,6 +41,30 @@ START_PAGES = {
         "в файле. Следующее направление можно добавить тем же способом.\n"
     ),
 }
+ENGLISH_START_PAGES = {
+    "Home.md": (
+        "# My Second Brain\n\n[First steps](Start-Here.md)\n\n"
+        "[Areas](Directions/) · [Notes](Notes/) · [Projects](Projects/)\n"
+    ),
+    "Start-Here.md": (
+        "# Getting started\n\nChoose an ongoing area of your life or work and ask your "
+        "assistant to create it. Save one observation in your own words. You can add "
+        "an alias you might use to find it again.\n\nOpen a new chat in this vault. Ask "
+        "about your observation and follow the citation to the line in your Markdown file.\n"
+    ),
+}
+LANGUAGE_FILE = "Settings/interface-language.txt"
+
+
+def vault_language(root):
+    """Unconfigured vaults keep their original Russian first-run experience."""
+    try:
+        path = _inside(Path(root), LANGUAGE_FILE)
+        if path.is_file() and path.stat().st_size <= 8 and path.read_bytes().strip() == b"en":
+            return "en"
+    except (OSError, ValueError):
+        pass
+    return "ru"
 
 
 class ConflictError(ValueError):
@@ -114,12 +138,18 @@ def id_marker(entity, identifier):
     return f"<!-- {entity}-id: {quote(identifier, safe='')} -->"
 
 
-def initialize(root: Path):
+def initialize(root: Path, language=None):
+    if language not in (None, "en", "ru"):
+        raise ValueError("Choose English (en) or Russian (ru).")
     root = Path(root).resolve()
     root.mkdir(parents=True, exist_ok=True)
     for folder in FOLDERS:
         _inside(root, folder).mkdir(parents=True, exist_ok=True)
-    for filename, content in START_PAGES.items():
+    locale = language or vault_language(root)
+    pages = dict(ENGLISH_START_PAGES if locale == "en" else START_PAGES)
+    if language is not None:
+        pages[LANGUAGE_FILE] = language + "\n"
+    for filename, content in pages.items():
         path = _inside(root, filename)
         if path.exists():
             if not path.is_file():

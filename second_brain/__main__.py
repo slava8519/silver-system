@@ -15,14 +15,18 @@ def command_line():
     parser = argparse.ArgumentParser(description="Локальное хранилище Markdown")
     parser.add_argument("--vault", required=True, type=Path, help="путь к хранилищу")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("init", help="подготовить пустое хранилище или дополнить существующее")
-    commands.add_parser("examples", help="создать отдельное хранилище с тремя примерами")
+    init = commands.add_parser("init", help="подготовить пустое хранилище или дополнить существующее")
+    examples = commands.add_parser("examples", help="создать отдельное хранилище с тремя примерами")
+    for command in (init, examples):
+        command.add_argument("--lang", choices=("ru", "en"), help="language for new starter pages / язык новых стартовых страниц")
     demo = commands.add_parser("demo", help="открыть локальный деморежим в браузере")
     demo.add_argument("--port", type=int, default=8765, help="локальный порт (по умолчанию 8765)")
     cleanup = commands.add_parser("demo-cleanup", help="показать, какие учебные файлы можно убрать")
     cleanup.add_argument("--apply", metavar="РЕВИЗИЯ", help="архивировать учебные файлы по подтверждённому предпросмотру")
     work = commands.add_parser("work", help="открыть рабочее хранилище в локальной оболочке")
     work.add_argument("--port", type=int, default=8766)
+    for command in (demo, work):
+        command.add_argument("--lang", choices=("ru", "en"), help="initial interface language / язык интерфейса")
     ask = commands.add_parser("ask", help="найти ответ в нескольких записях и показать строки источников")
     ask.add_argument("query")
     ask.add_argument("--direction", action="append", metavar="ID", help="ограничить поиск направлением (повторяемый параметр)")
@@ -154,9 +158,9 @@ def run(args):
     root = args.vault.expanduser().absolute()
     if args.command in ("demo", "work"):
         from .webserver import serve
-        return serve(root, args.port, mode=args.command)
+        return serve(root, args.port, mode=args.command, language=args.lang)
     if args.command == "examples":
-        create_examples(root)
+        create_examples(root, language=args.lang or "ru")
         return {"vault": str(root)}
     if args.command == "demo-cleanup":
         from . import demo_cleanup
@@ -167,7 +171,7 @@ def run(args):
         return demo_cleanup.apply(root, args.apply)
     root = root.resolve()
     if args.command == "init":
-        storage.initialize(root)
+        storage.initialize(root, language=args.lang)
         return {"vault": str(root)}
     if not root.is_dir():
         raise FileNotFoundError(f"Хранилище не найдено: {root}")

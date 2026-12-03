@@ -1,7 +1,7 @@
 import {dayOf} from "./gantt-axis.js";
 
 export function kindPrefix(kind, title) {
-  const head = kind === "КР" ? /^(?:кр|ключевой результат)(?=$|[\s.·:—–№\d-])/iu : /^цель(?=$|[\s.·:—–№\d-])/iu;
+  const head = ["КР", "KR"].includes(kind) ? /^(?:кр|ключевой результат|kr|key result)(?=$|[\s.·:—–№\d-])/iu : /^(?:цель|objective)(?=$|[\s.·:—–№\d-])/iu;
   return kind && !head.test(title.trim()) ? kind : "";
 }
 

@@ -100,7 +100,7 @@ class CleanupInterfaceTests(unittest.TestCase):
             shutil.copy2(source / name, runtime / name)
         shutil.copytree(source / ".agents", self.root / ".agents")
         preview = self.request(port, "/api/demo-cleanup")
-        self.assertEqual((preview["removeCount"], preview["keepCount"]), (8, 0))
+        self.assertEqual((preview["removeCount"], preview["keepCount"]), (12, 0))
 
         # A completed transition from the old installer must keep the working
         # interface. Its empty ZIP and personal files survive the new cleanup.
@@ -119,7 +119,7 @@ class CleanupInterfaceTests(unittest.TestCase):
         my_note = self.root / "Notes/Личная ссылка.md"
         my_note.write_text("[[Проба № 3]]", encoding="utf-8")
         fresh = self.request(port, "/api/demo-cleanup")
-        self.assertEqual((fresh["removeCount"], fresh["keepCount"]), (6, 2))
+        self.assertEqual((fresh["removeCount"], fresh["keepCount"]), (10, 2))
         self.assertEqual(self.cli(), fresh)
         withdraw = demo_cleanup._withdraw
         withdrawn = []
@@ -139,7 +139,7 @@ class CleanupInterfaceTests(unittest.TestCase):
         self.assertEqual(self.cli("--apply", fresh["revision"])["revision"], fresh["revision"])
         self.assertTrue(applied["cleaned"])
         with ZipFile(self.root / applied["archive"]) as archive:
-            self.assertEqual(len(archive.namelist()), 6)
+            self.assertEqual(len(archive.namelist()), fresh["removeCount"])
         self.assertTrue((self.root / old_zip).is_file())
         self.assertTrue((runtime / "README.md").is_file())
         self.assertEqual(my_note.read_text(encoding="utf-8"), "[[Проба № 3]]")

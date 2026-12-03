@@ -19,7 +19,7 @@ def generate(destination):
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as temporary:
         root = Path(temporary) / "vault"
-        create_examples(root)
+        create_examples(root, bilingual=False)
         records = {record["title"]: record for _, record in storage.iter_records(root)}
         personal = records["Личное"]["id"]
         perfume = records["Парфюмерия"]["id"]

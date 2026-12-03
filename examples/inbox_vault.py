@@ -77,7 +77,7 @@ def generate(destination, *, with_teams=False):
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as temporary:
         root = Path(temporary) / "vault"
-        create_examples(root)
+        create_examples(root, bilingual=False)
         directions = {record["title"]: record["id"] for _, record in storage.iter_records(root)
                       if record["type"] == "direction"}
         for title, (instructions, fields, scopes) in RULES.items():

@@ -1,3 +1,4 @@
+import {uiText} from "./workspace-language.js";
 // Return one replacement so the textarea can apply a command in a single undo step.
 function edit(from, to, replacement, selectedFrom = 0, selectedTo = replacement.length) {
   return {from, to, replacement, selectionStart:from + selectedFrom, selectionEnd:from + selectedTo};
@@ -27,7 +28,7 @@ function toggleEmphasis(id, text, start, end) {
     start += selected.length - selected.trimStart().length;
     end -= selected.length - selected.trimEnd().length;
   } else if (selected) return null;
-  const value = text.slice(start, end) || "текст";
+  const value = text.slice(start, end) || uiText("текст");
   const markers = emphasis[id];
   for (const marker of markers) {
     if (start < end && markerAround(text, start, end, marker)) {
@@ -56,16 +57,16 @@ function inlineEdit(id, text, start, end) {
   if (id === "link") {
     const url = "https://";
     if (encloses(text, start, end, "](", ")")) return null;
-    const label = (selected || "текст ссылки").replace(/[\\[\]]/g, "\\$&");
+    const label = (selected || uiText("текст ссылки")).replace(/[\\[\]]/g, "\\$&");
     const prefix = "[" + label + "](";
     return edit(start, end, prefix + url + ")", prefix.length, prefix.length + url.length);
   }
   if (id === "wiki") {
     if (selected && encloses(text, start, end, "[[", "]]")) return edit(start - 2, end + 2, selected);
-    const name = selected || "Название заметки";
+    const name = selected || uiText("Название заметки");
     return edit(start, end, "[[" + name + "]]", 2, 2 + name.length);
   }
-  const code = selected || "код";
+  const code = selected || uiText("код");
   const delimiter = backticks(code, 1);
   const needsPadding = /^`|`$/.test(code) || (code.startsWith(" ") && code.endsWith(" ") && code.trim());
   const pad = needsPadding ? " " : "";
@@ -106,8 +107,8 @@ function formatInline(id, text, start, end) {
 }
 
 const lineStyles = {
-  h1:["# ", "Заголовок"], h2:["## ", "Заголовок"], h3:["### ", "Заголовок"],
-  bullet:["- ", "Пункт"], ordered:["1. ", "Пункт"], task:["- [ ] ", "Задача"], quote:["> ", "Цитата"]
+  h1:["# ", uiText("Заголовок")], h2:["## ", uiText("Заголовок")], h3:["### ", uiText("Заголовок")],
+  bullet:["- ", uiText("Пункт")], ordered:["1. ", uiText("Пункт")], task:["- [ ] ", uiText("Задача")], quote:["> ", uiText("Цитата")]
 };
 
 function readPrefix(id, line) {
@@ -180,11 +181,11 @@ function blockEdit(id, text, start, end) {
     return edit(start, end, block, caret, caret);
   }
   if (id === "table") {
-    const column = "Столбец 1";
-    const table = "| " + column + " | Столбец 2 |\n| --- | --- |\n| Значение | Значение |";
+    const column = uiText("Столбец 1");
+    const table = "| " + column + uiText(" | Столбец 2 |\n| --- | --- |\n| Значение | Значение |");
     return edit(start, end, before + table + after, before.length + 2, before.length + 2 + column.length);
   }
-  const code = selected || "код";
+  const code = selected || uiText("код");
   const delimiter = backticks(code, 3);
   const open = before + delimiter + "\n";
   const close = (code.endsWith("\n") ? "" : "\n") + delimiter + after;

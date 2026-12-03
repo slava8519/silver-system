@@ -1,16 +1,17 @@
+import {uiLocale, uiText} from "./workspace-language.js";
 const kinds = {
-  meeting: ["Созвоны", "Созвон"], report: ["Отчёты", "Отчёт"], thread: ["Треды", "Тред"],
-  recipe: ["Рецепты", "Рецепт"], image: ["Изображения", "Изображение"],
-  attachment: ["Вложения", "Вложение"], other: ["Другие материалы", "Материал"]
+  meeting: [uiText("Созвоны"), uiText("Созвон")], report: [uiText("Отчёты"), uiText("Отчёт")], thread: [uiText("Треды"), uiText("Тред")],
+  recipe: [uiText("Рецепты"), uiText("Рецепт")], image: [uiText("Изображения"), uiText("Изображение")],
+  attachment: [uiText("Вложения"), uiText("Вложение")], other: [uiText("Другие материалы"), uiText("Материал")]
 };
-const dateFormat = new Intl.DateTimeFormat("ru-RU", {day: "numeric", month: "long", year: "numeric", timeZone: "UTC"});
+const dateFormat = new Intl.DateTimeFormat(uiLocale, {day: "numeric", month: "long", year: "numeric", timeZone: "UTC"});
 const displayDate = value => dateFormat.format(new Date(value + "T00:00:00Z"));
 
 export async function mountInboxActivity(panel, {node, link, button, option, notice, api}) {
   const head = node("div", "arrival-head");
   const filter = node("select", "arrival-filter");
-  filter.setAttribute("aria-label", "Вид входящих");
-  filter.append(option("", "Все материалы"), ...Object.entries(kinds).map(([id, [label]]) => option(id, label)));
+  filter.setAttribute("aria-label", uiText("Вид входящих"));
+  filter.append(option("", uiText("Все материалы")), ...Object.entries(kinds).map(([id, [label]]) => option(id, label)));
   head.append(panel.firstElementChild, filter);
   const latest = node("p", "arrival-latest");
   const list = node("div", "arrival-days");
@@ -18,7 +19,7 @@ export async function mountInboxActivity(panel, {node, link, button, option, not
   feedback.setAttribute("role", "status");
   let offset = 0;
   let generation = 0;
-  const more = button("Предыдущие дни", "arrival-more", () => load());
+  const more = button(uiText("Предыдущие дни"), "arrival-more", () => load());
   more.hidden = true;
   panel.append(head, latest, list, feedback, more);
 
@@ -32,14 +33,14 @@ export async function mountInboxActivity(panel, {node, link, button, option, not
   function dayRow(day, kind) {
     const row = node("details", "arrival-day");
     const summary = node("summary");
-    const title = node("strong", "", day.day ? displayDate(day.day) : "Дата поступления неизвестна");
+    const title = node("strong", "", day.day ? displayDate(day.day) : uiText("Дата поступления неизвестна"));
     const counts = Object.entries(day.kinds).map(([id, n]) => kinds[id][0] + " · " + n);
     summary.append(title, node("span", "arrival-kinds", counts.join("   /   ")));
     summary.append(node("span", "arrival-example", day.example));
     const items = node("ul", "arrival-items");
     const errorBox = node("div");
     let shown = 0;
-    const next = button("Ещё материалы", "arrival-more", () => loadItems());
+    const next = button(uiText("Ещё материалы"), "arrival-more", () => loadItems());
     next.hidden = true;
     row.append(summary, items, errorBox, next);
     let loading = false;
@@ -60,11 +61,11 @@ export async function mountInboxActivity(panel, {node, link, button, option, not
           items.append(entry);
         }
         shown += page.items.length;
-        next.textContent = "Ещё материалы";
+        next.textContent = uiText("Ещё материалы");
         next.hidden = !page.truncated;
       } catch (error) {
         errorBox.replaceChildren(notice(error.message));
-        next.textContent = "Повторить";
+        next.textContent = uiText("Повторить");
         next.hidden = false;
       } finally {
         next.disabled = false;
@@ -87,18 +88,18 @@ export async function mountInboxActivity(panel, {node, link, button, option, not
       feedback.replaceChildren();
       if (!offset && page.latestMeeting) {
         const item = page.latestMeeting;
-        latest.append("Последняя встреча с известной датой · ", node("strong", "", displayDate(item.meetingDate)), " · ", source(item));
+        latest.append(uiText("Последняя встреча с известной датой · "), node("strong", "", displayDate(item.meetingDate)), " · ", source(item));
       }
       list.append(...page.items.map(day => dayRow(day, kind)));
       offset += page.items.length;
-      if (!page.total) feedback.append(node("p", "muted", kind ? "Входящих этого вида пока нет." : "Материалов пока нет."),
-        link("Открыть входящие", "#inbox", "text-link"));
-      more.textContent = "Предыдущие дни";
+      if (!page.total) feedback.append(node("p", "muted", kind ? uiText("Входящих этого вида пока нет.") : uiText("Материалов пока нет.")),
+        link(uiText("Открыть входящие"), "#inbox", "text-link"));
+      more.textContent = uiText("Предыдущие дни");
       more.hidden = !page.truncated;
     } catch (error) {
       if (current !== generation) return;
       feedback.replaceChildren(notice(error.message));
-      more.textContent = "Повторить загрузку";
+      more.textContent = uiText("Повторить загрузку");
       more.hidden = false;
     } finally {
       if (current === generation) {

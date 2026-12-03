@@ -199,3 +199,191 @@ BUILTIN_TEMPLATES = {
         ),
     },
 }
+
+
+BUILTIN_TEMPLATES_EN = {
+    "weekly-direction": {
+        "title": "Weekly area review",
+        "audience": "The area owner and anyone who needs to know what changed this week.",
+        "guidance": (
+            "Name the area and the dates covered. Lead with the most significant change. Check dated records "
+            "from the area and its work items, including work outside projects. For each outcome, explain "
+            "what changed and cite the evidence. In a quiet week, say which records you checked. An undated "
+            "status can provide context. Use the date of the event when known. A card's edit date alone "
+            "does not establish when the event occurred. Close with an open question or an agreed next step "
+            "if there is one. Omit empty sections."
+        ),
+        "body": (
+            "During [dates], [main change] in [area].\n\n"
+            "## What changed\n\n- [Outcome or decision. Why does it matter to this area?]\n\n"
+            "## What comes next\n\n- [Which question is open, or which next step has been agreed?]"
+        ),
+    },
+    "one-on-one": {
+        "title": "One-on-one preparation (1:1)",
+        "audience": "Two people meeting to discuss shared work, expectations or support.",
+        "guidance": (
+            "Name the person and invite them to start with what matters to them. If you have met before, "
+            "revisit one important agreement and ask what has changed since then. For a first meeting, "
+            "begin with each person's expectations. Use shared records or a specific episode from your work "
+            "together. Ask open questions that give the other person room to offer their assessment and "
+            "ask for help. Keep the owner's private observations out of both the shared text and its sources. "
+            "End by asking what you would like to agree together."
+        ),
+        "body": (
+            "Meeting with [name] to discuss [topic].\n\n"
+            "## Where to start\n\n- What is most important for us to discuss today?\n\n"
+            "## Topics\n\n- [A shared agreement, expectation for a first meeting or specific episode.] "
+            "[What would you like to clarify?]\n\n"
+            "## Support and next steps\n\n- [What help could we offer?]\n"
+            "- What should we agree before our next meeting?"
+        ),
+    },
+    "topic-agenda": {
+        "title": "Topic discussion agenda",
+        "audience": "People meeting to understand a specific question or make a decision about it.",
+        "guidance": (
+            "Turn the topic into a question and describe the outcome you want from the call. Select facts, "
+            "materials and options that help participants answer that question. Include options and constraints "
+            "when the sources support them. Order the questions so each answer helps with the next. If a "
+            "decision depends on missing information, put that condition on the agenda. Identify any material "
+            "participants should read beforehand. Leave the choice, owner and deadline open until agreed."
+        ),
+        "body": (
+            "## [What question are we discussing?]\n\nBy the end of the call, we want to [outcome].\n\n"
+            "## What we know\n\n- [A fact or constraint that affects the decision.]\n\n"
+            "## Questions to discuss\n\n1. [What should we clarify first?]\n"
+            "2. [Which choice or next step do we need to agree on?]"
+        ),
+    },
+    "team-digest": {
+        "title": "Team digest",
+        "audience": "Colleagues and managers who need to know what the team achieved and what comes next.",
+        "guidance": (
+            "Open with one sentence naming the period and the main outcome. Give each topic a short heading. "
+            "Say what changed for the reader, and quantify the effect when evidence supports it. For a comparison, "
+            "give the units, conditions and measurement period. If a check covered only part of the period, "
+            "state the actual observation window. Begin each separate agreed next step with [ToDo] and put it "
+            "under the related topic. Leave internal details in the sources. Check the headings in the previous "
+            "issue and keep the names the owner has established."
+        ),
+        "body": (
+            "During [period], [main outcome for the reader].\n\n"
+            "## [Topic]\n\n- [What changed and which evidence shows it?]\n"
+            "  - [ToDo] [One agreed next step, if any.]"
+        ),
+    },
+    "meeting-agenda": {
+        "title": "Meeting agenda",
+        "audience": "Meeting participants who need to make a decision or agree on the next step.",
+        "guidance": (
+            "State what participants need to agree. Gather changes since the last meeting that took place. "
+            "Under Meeting highlights, keep the facts that affect the discussion. Under Decisions to make, "
+            "name each topic, give brief context and ask a specific question. Use one point per bullet, with "
+            "supporting details beneath it. For a blocker, describe its observed effect and its confirmed cause "
+            "if known. Label proposals. Give an owner or deadline only when agreed. Remove resolved topics."
+        ),
+        "body": (
+            "The meeting should settle [what we need to agree].\n\n"
+            "## Meeting highlights\n\n- **[Topic]**\n  - [What has changed since the previous meeting?]\n\n"
+            "## Decisions to make\n\n- **[Topic]**\n  - [A condition that affects the choice.]\n"
+            "  - [What question should we decide at the meeting?]"
+        ),
+    },
+    "free-report": {
+        "title": "Brief report",
+        "audience": "A reader who needs an answer to a specific question.",
+        "guidance": (
+            "Start with the answer to the reader's question. Give the observation, decision or measurement "
+            "that supports it. Include the date, units and relevant conditions. If evidence is limited, state "
+            "how far the conclusion applies. Close with the next step if one has been agreed."
+        ),
+        "body": "[Answer to the reader's question.]\n\n[Supporting evidence and relevant conditions.]",
+    },
+    "meeting-summary": {
+        "title": "Meeting summary",
+        "audience": "Meeting participants and the people who will act on their agreements.",
+        "guidance": (
+            "Lead with the main outcome and check it against the meeting record. Distinguish decisions from "
+            "proposals and points of disagreement. For each agreed action, describe the expected result. "
+            "Give an owner and due date only when agreed. For a deferred decision, identify what remains "
+            "to be established. Omit empty sections."
+        ),
+        "body": (
+            "[Meeting topic and date.] [What did the participants conclude?]\n\n"
+            "## Decisions\n\n- [Decision and relevant conditions.]\n\n"
+            "## Next steps\n\n- [Agreed action. Include the owner and due date when specified.]\n\n"
+            "## Open questions\n\n- [A point on which agreement is still needed.]"
+        ),
+    },
+    "decision-brief": {
+        "title": "Decision brief",
+        "audience": "The person or group choosing between alternatives.",
+        "guidance": (
+            "State the question and the criteria that matter to the choice. Compare the available options "
+            "under the same conditions. Give a benefit and a significant limitation for each. Explain which "
+            "criterion informed the recommendation. If evidence is incomplete, say what could change the "
+            "recommendation. Add the Decision section once agreement has been reached. Record what was "
+            "chosen and the reason for the choice."
+        ),
+        "body": (
+            "## [What do we need to choose?]\n\n[Why the question arose and which criteria matter.]\n\n"
+            "## Options\n\n- **[First option].** [Benefit, limitation and evidence.]\n"
+            "- **[Another option].** [Comparison using the same criteria.]\n\n"
+            "## Recommendation\n\n[Which option do you recommend, why, and under what conditions?]\n\n"
+            "## Decision\n\n[Agreed choice and its basis. Omit this section until a choice is made.]"
+        ),
+    },
+    "test-results": {
+        "title": "Test results",
+        "audience": "Readers who need to know what a check found and where the result applies.",
+        "guidance": (
+            "Answer the original question first. Identify what was tested, the method and the conditions that "
+            "affect the conclusion. If a success criterion was set in advance, compare it with the observation. "
+            "For numbers, preserve the units, duration and sample size when known. Distinguish observations "
+            "from explanations. For a single sample or incomplete run, specify which case the result covers. "
+            "Suggest a further check if it can resolve an uncertainty."
+        ),
+        "body": (
+            "[What did we want to find out and what answer did the check provide?]\n\n"
+            "## Method\n\n[What was tested, how, under which conditions and against which known criterion?]\n\n"
+            "## Observations\n\n[Measurement or observation. What can we compare it with?]\n\n"
+            "## Conclusion\n\n[What the evidence supports, where it applies and any next check.]"
+        ),
+    },
+    "project-status": {
+        "title": "Project status",
+        "audience": "Project participants and people who can make a needed decision or help resolve a blocker.",
+        "guidance": (
+            "Name the project, the as-of date and the next expected outcome. For the first issue, describe "
+            "the starting position. For later issues, check changes against the previous issue of the same "
+            "series. Show what has been completed and which event confirms it. Distinguish the agreed due "
+            "date, current forecast and confirmed completion date. For a blocker, say which outcome it affects. "
+            "Include Help needed when the reader can take a specific action. If no progress percentage was "
+            "recorded, describe the outcome in words."
+        ),
+        "body": (
+            "[Project.] As of [date], [current position and next expected outcome].\n\n"
+            "## Progress\n\n- [Confirmed outcome or material change.]\n\n"
+            "## Next step\n\n- [What happens next? Which dates are known and what do they mean?]\n\n"
+            "## Help needed\n\n- [Blocker, its impact and any specific request.]"
+        ),
+    },
+    "retrospective": {
+        "title": "Work retrospective",
+        "audience": "People who completed the work and want to apply what they learned to their next attempt.",
+        "guidance": (
+            "Name the completed work and the original expectation. Compare it with what happened. Identify what "
+            "helped and what made the work harder. Use a specific episode to support each explanation. If a cause "
+            "remains a hypothesis, say so. Identify one practice worth repeating and a concrete change for the "
+            "next attempt. State whether the change has been agreed or is still a proposal."
+        ),
+        "body": (
+            "[What work did we complete and what did we learn?]\n\n"
+            "## Expected and actual outcomes\n\n[Expectation, observed outcome and any significant difference.]\n\n"
+            "## What affected the outcome\n\n[A specific episode. What does it help explain?]\n\n"
+            "## What to carry forward\n\n- [What should we repeat?]\n"
+            "- [Which change has been proposed or agreed, and how can we test its value?]"
+        ),
+    },
+}

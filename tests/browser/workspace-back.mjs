@@ -50,6 +50,19 @@ try {
   assert.equal(await evaluate("location.hash"), filtered);
   assert.equal(await evaluate("document.querySelector('input[type=search]').value"), "Маяк");
   assert.equal(await evaluate("document.querySelectorAll('.record-row').length"), 1);
+  await evaluate("document.querySelector('[data-language-switch]').click()");
+  await ready("html[lang=en] .record-row");
+  assert.equal(await evaluate("location.hash"), filtered);
+  assert.equal(await evaluate("document.querySelector('input[type=search]').value"), "Маяк");
+  await evaluate("document.querySelector('.record-row').click()");
+  await ready(".record-head");
+  await evaluate("document.querySelector('a[href^=\u0022#project-gantt/\u0022]').click()");
+  await ready(".gantt-heading");
+  assert.equal(await evaluate("document.querySelector('.gantt-context-toggle').textContent"), "About the project");
+  for (const width of [390, 1440]) {
+    await command("Emulation.setDeviceMetricsOverride", {width, height:750, deviceScaleFactor:1, mobile:false});
+    assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth"), "English Gantt fits at " + width);
+  }
   assert.deepEqual(diagnostics, []);
 } finally {
   await close();

@@ -1,0 +1,411 @@
+---
+type: doc
+schema_version: 1
+updated: 2026-12-03
+status: prototype
+---
+
+# User guide
+
+[Русский](guide.md) · English
+
+This guide covers cards, incoming material, plans and reports. Run the commands from the program folder. Links to the local dashboard use the port of the corresponding example vault. Start its server before following a link. The separate workshop, Gantt, reporting and intake examples use Russian sample records, so titles, search phrases and filenames below use the text you will find in the vault. [Installation and first steps](../README.md)
+
+## How the assistant chooses a skill
+
+Describe what you want to do and name the vault. The dashboard calls the Python operations over local HTTP. The assistant selects a task-specific skill and calls the same operations through the CLI. For a question about decisions on two projects, for example, `ask --brief` returns a passage and a source location for each match. Open the full card when you need more context.
+
+| Ask in your own words | Skill or guide |
+|---|---|
+| “This is my first visit. Help me save a note and find it by asking a question.” | [Getting started](../.agents/skills/brain-start/SKILL.md) |
+| “What did we decide for Маяк and Орбита? Where was it recorded?” | [Questions and sources](../.agents/skills/brain-ask/SKILL.md) |
+| “Create an area,” or “Move a project and correct its due date.” | [Working with cards](../.agents/skills/brain-record/SKILL.md) |
+| “Where does Маяк stand and what has changed?” | [Project summary and events](#project-summary-and-events) |
+| “Refresh all summaries and histories.” | [Refresh the vault in one pass](../.agents/skills/brain-vault/SKILL.md#обнови-все-сводки-и-истории) |
+| “Is there a new release? Can I update my installation safely?” | [Compare versions and plan an update](../.agents/skills/brain-update/SKILL.md) |
+| “Check my vault.” | [Verify records and sources](../.agents/skills/brain-vault/SKILL.md#проверить-хранилище) |
+| “Show me the state of my areas and their latest events.” | [Area summaries and evidence](../.agents/skills/brain-overview/SKILL.md) |
+| “Which projects belong to this area and what are their statuses?” | [Overview, links and status](../.agents/skills/brain-overview/SKILL.md) |
+| “Include this task in two plans,” or “Reschedule it and show the new date in both plans.” | [Tasks and plans](../.agents/skills/brain-plan/SKILL.md) |
+| “What recovery time did we measure for Маяк? Where is the measurement and which tasks contribute to the objective?” | [Objectives, key results and measurements](../.agents/skills/brain-plan/references/okr.md) |
+| “Preview this week’s results before closing,” or “What was the forecast when we closed the cycle?” | [Cycle snapshot and current task](../.agents/skills/brain-plan/references/cycles.md) |
+| “Write a weekly review from the closed plan and cite the evidence for each finding.” | [Weekly reviews](../.agents/skills/brain-weekly-review/SKILL.md) |
+| “Prepare a meeting agenda,” “Compile the next digest,” or “Change the template for future issues.” | [One-off reports, series and templates](../.agents/skills/brain-report/SKILL.md) |
+| “Update the task summary from this meeting,” or “Review my manual Gantt edits.” | [Task summaries and feedback from the Gantt chart](../.agents/skills/brain-plan/references/gantt.md) |
+| “Open the dashboard,” “Prepare an empty vault,” or “Start the demo.” | [Vault setup and maintenance](../.agents/skills/brain-vault/SKILL.md) |
+| “Process this meeting and save the confirmed roles.” | [Process an incoming item](../.agents/skills/brain-intake/SKILL.md) |
+| “Save the conclusions of this conversation to Inbox,” or “Make a note from this chat export.” | [Capture an AI conversation](../.agents/skills/brain-chat-intake/SKILL.md) |
+| “Put this text or file in Inbox.” | [Collect material](../.agents/skills/brain-intake/SKILL.md) |
+| “Process the new items,” “Which questions still need my answer?” or “Set the intake rules for an area.” | [Inbox queue and area rules](../.agents/skills/brain-intake/references/queue.md) |
+| “What is Дарья responsible for? Open the source and clarify the wording.” | [People, evidence and history](../.agents/skills/brain-person/SKILL.md) |
+| “Who on my team is responsible for testing Маяк?” or “Add someone to the team.” | [Owner card, teams and membership](../.agents/skills/brain-person/references/teams.md) |
+
+Skills are Markdown files with names and descriptions. Connect `.agents/skills/` in a client that supports Agent Skills. For another assistant with file and terminal access, provide the path to the relevant `SKILL.md`. If the chat is open in a separate Obsidian vault, also provide the program directory for the CLI and the vault’s absolute path after `--vault`. All areas use the same skills. [Agent Skills specification](https://agentskills.io/specification)
+
+## Open a working vault
+
+From the installed vault’s `.runtime` folder run `python3 -m second_brain --vault .. work --port 0` (on Windows, `py -3 -m second_brain --vault .. work --port 0`). Open the URL printed in the terminal. [Install from the repository](../README.md#install-with-codex-or-claude-code)
+
+In Obsidian Desktop, select **Second Brain** on the ribbon to launch the current vault’s dashboard in a tab. **Open in browser** opens the same section in your default browser. To stop the server, use the tab’s **… → Stop dashboard** action. [Plugin connection and settings](../plugins/obsidian-gantt/README.md)
+
+You need Python 3.9+ with SQLite FTS5. For the workshop example, run `python3 examples/working_vault.py local/WorkshopVault` if the directory does not yet exist. Its Obsidian home page is `local/WorkshopVault/Home.md`. Start the dashboard from the source checkout.
+
+```sh
+python3 -m second_brain --vault local/WorkshopVault work
+```
+
+**← Back** restores your previous screen, including the selected Gantt row, card filters or the current page in a people or team search. When you visit area rules or clarification questions from Inbox and return, the capture form keeps the title and text you typed. From a direct link, Back opens the parent section. A card’s Markdown source scrolls independently and highlights the cited line.
+
+**ⓘ About** in the dashboard and demo opens the technical guide. Its map traces an incoming item to the records used by Codex, the Gantt chart, weekly reviews and OKRs. Select a node to open the corresponding explanation. The guide ends with a walkthrough using an example team. [Open the information flow map](http://127.0.0.1:8766/about.html?lang=en#system-map)
+
+On the home page, **Recent inbox items** shows arrival dates, item counts by kind and an example filename. Expand a day to see the titles, or select **Calls** to find recent transcripts. Meeting dates come from the transcript. The dashboard and CLI record the date an item arrives. On macOS, files copied in by hand can use Finder’s date added. Items without a reliable date appear separately.
+
+Expand **Area status** to see a summary, the latest event and its source. An area’s own summary takes precedence. If it has none, the overview shows up to two excerpts from linked records. Select the area to open the card or its source to jump to the cited Markdown line. **Chat prompts** copies a request and the current vault path for Codex or Claude Code. Try asking about progress based on meetings, report series due for another issue, or the compatibility of a software update. [Open the dashboard overview](http://127.0.0.1:8766/#overview)
+
+**Vault folders** starts at the top level. Select a folder with an arrow to see its subfolders. The counts include cards and all files in the subtree, including originals and attachments. Hidden items and symbolic links are skipped.
+
+In the relationship map, select **Городская типография** and one of its two projects. **Open card** opens the record. Меридиан has a status, due date and next step. Палитра starts with just a status. In **Cards** you can create your own area and project, rename a card, or move a project to another area while retaining its ID. [Open the relationship map](http://127.0.0.1:8766/#map)
+
+In **Cards**, the active type and area filters supply defaults when you create a record. In card, relationship-map and project searches, Russian е and ё match equally. Open an area, project or note to read headings, lists and tables. Follow a link in its text to another card or section. **Source** shows numbered file lines. **Edit** opens a workspace-sized editor with the title, area and other fields under **Card properties**. Switch between **Markdown** and **Preview**. Save with **Save**, `Ctrl+S` or `⌘S`. **Cancel** sits next to Save. After an edit, Cancel or `Esc` lets you resume or discard it. When creating a card, navigating to another section, going Back or cancelling also lets you return to your draft. In a narrow window, the current section’s name in the header opens the navigation menu.
+
+If a note links to a missing document, the message identifies its name or path. Go **← Back** to correct the link in the referring note. When several files share a name, use a vault-relative path such as `[[Notes/Sampling/Дегустация]]`.
+
+Open **Formatting**, select several lines and apply **Task list**. Each line gets a checkbox visible in Preview. The palette stays open as you select other text and apply more commands. Collapse it with Formatting or `Esc`. The palette shows the Markdown syntax for each action. Try a highlight (`==important==`), a note link (`[[Note]]`), a quotation, a table or a fenced code block. `Ctrl+B`, `Ctrl+I` and `Ctrl+K` apply bold, italics and links (`⌘B`, `⌘I` and `⌘K` on Mac). Undo with `Ctrl+Z` or `⌘Z`.
+
+Ask Codex, “What decisions did we make for Меридиан and Палитра?” Each decision has its own source. `ask` returns passages, IDs, file paths and line numbers even when the server is stopped. Add `--direction DIRECTION_ID` to search within one area.
+
+```sh
+python3 -m second_brain --vault local/WorkshopVault ask "Что решили по Меридиану и Палитре?"
+python3 -m second_brain --vault local/WorkshopVault overview
+```
+
+To generate the same practice data in a new directory, run `python3 examples/working_vault.py local/WorkshopCopy` and substitute that path above. [Workshop data generator](../examples/working_vault.py)
+
+For an existing vault, pass its path after `--vault`. Area, project and note cards live in `Directions`, `Projects` and `Notes`. People have their own cards in `People`. Prepare an empty vault with `init`. Demo data is created separately.
+
+## Relationship map
+
+Start from an area or search for a card by title or alias. In the planning example, the alias Маяк opens the project Переезд базы заказов. Each group shows the count of direct links. Small groups open immediately. Expand a large group to see five records or search within it. The dashboard overview shows the folder tree.
+
+Select **Проверить восстановление базы** to see which plans include this task. Each link has an **Evidence** entry with its Markdown path and line. Select a neighboring card to explore its links. Browser Back restores your previous search and page. **Show relationships** opens the map from a card or Gantt view. **About this section** shows three examples and explains links in closed plans. [Example data](../examples/planning_vault.py) · [Relationship-map commands for Codex](../.agents/skills/brain-overview/SKILL.md)
+
+## One task in two plans
+
+An area can hold notes and everyday tasks. Create a project when the work has a finite outcome, and attach its tasks to it. Choose the names and scope of your plans. A project task can belong both to a launch plan and to this week’s plan. You can add OKRs or reporting formats when needed. Both the Gantt chart and plan table show dates from the existing tasks.
+
+To follow the example with its original dates, create a separate vault from the program directory.
+
+```sh
+python3 examples/planning_vault.py local/PlanningPractice
+```
+
+Ask Codex, **“In local/PlanningPractice, move the due date of the Маяк project task Проверить восстановление базы to 27 November 2026 and show it in both plans.”** Ask **“Show what will change”** for a preview. The preview reads the existing date and lists the affected plans. Applying it writes the new due date and its history together in the task card.
+
+`Tasks/` contains one Markdown card per task. `Plans/` contains ordered references by ID. In Obsidian, open the same task from either plan. In Codex, `plan-show ID` shows current dates for active plans or the dates captured at closure. `task-list`, `plan-list` and `task-history` help you locate records and verify the change. The example vault also includes trip preparation and cedar fragrance trials. [Planning skill](../.agents/skills/brain-plan/SKILL.md) · [Generator for the three examples](../examples/planning_vault.py)
+
+## Open the Gantt chart
+
+For the first run, prepare a sample with `python3 examples/gantt_vault.py local/GanttLab`. Then run `python3 -m second_brain --vault local/GanttLab work --port 8768`.
+
+In the dashboard open **Projects and Gantt**, choose **Plans**, find a plan by name and open its Gantt chart. In Obsidian Desktop, run **Open Gantt**. Both interfaces open the same task card. Select a row to compare the agreed due date, current forecast and confirmed completion, inspect sources or edit a summary. **Edit dates** lets you change a forecast independently of the due date. Ask Codex to **review the manual Gantt edits in local/GanttLab**.
+
+Select **Проверить восстановление базы** and choose **What if…**. Enter a proposed finish date. The calculation shows the test, its dependent milestone **Готовность к переключению**, and the time remaining before each agreed date. Ask Codex, **“In GanttLab, what changes if we finish the database recovery test on 2 December 2026?”** The forecasts reach the task cards after confirmation. [Milestones and dependencies](gantt.en.md#milestones-and-dependencies)
+
+In the plan list open **План недели** and choose **About the plan → Close cycle…**. After confirmation, ask Codex to create **План следующей недели** and include the existing task **Проверить восстановление базы**. If the new plan’s forecast changes, the closed Gantt chart keeps the date recorded at closure. [Closing a cycle](gantt.en.md#close-a-cycle)
+
+[Example plans in three areas](http://127.0.0.1:8768/#activity?view=plans) · [Try the Маяк example](gantt.en.md#practice-walkthrough) · [Obsidian plugin](../plugins/obsidian-gantt/README.md)
+
+## Reports and templates
+
+In **Reports → Templates**, custom templates appear first, followed by 11 built-in formats. Filter by origin and search by part of the name or intended audience. For example, search for `meeting` to find English meeting templates. A built-in template starts in the selected language. After its first use in a series or issue, the saved edition keeps its original wording when you switch languages. Each group has its own pagination.
+
+A new template appears under **Custom**. Editing a built-in template keeps it in its original group with a custom-revision label and a version number. Built-in formats are available in an empty vault and after removing demo records.
+
+| Template | Example request for Codex |
+|---|---|
+| Weekly area review | “Review 16–22 November for Парфюмерия. What changed and what question remains open?” |
+| One-on-one preparation (1:1) | “Prepare me for a 1:1 with Дарья. Which commitments should we revisit and what should I ask?” |
+| Topic discussion agenda | “Build an agenda for a call about the meeting point for the trip. What do we know and what do we need to decide together?” |
+| Meeting summary | “Summarize the trip discussion. Where did we agree to meet and who is handling the booking?” |
+| Decision brief | “Compare the two routes using our notes. Which suits the group better, and what could change the choice?” |
+| Test results | “What did the database recovery test show? Specify the conditions and compare the measurement with the target.” |
+| Project status | “Prepare the next status report for Маяк. What changed since the previous issue and where do we need help?” |
+| Work retrospective | “Review the completed cedar trials. What should we repeat and what would we change next time?” |
+
+The library also includes a team digest, a meeting agenda and a brief report.
+
+Going **Back** restores the open part of the template list and your selection. Choose a template and enter the text for this issue. **Copy prompt for Codex** includes the topic, text and evidence you attached, with the path, line, quotation and claim.
+
+After you return or reload, the draft-restored message means the form recovered your entries in this tab. If you were selecting evidence, finish and choose **Attach source**, or cancel the selection. **Save draft** adds the issue to **Reports → Issues**. For an issue you have already checked, choose **Save final issue**. [Reports skill](../.agents/skills/brain-report/SKILL.md)
+
+For editorial review filter by **Status → Drafts**. Open an issue and compare its claims against the source links. **Edit text** opens the editor. Check tables and lists in Preview and save. If someone changed the file in Obsidian or another tab, compare the current version alongside your edits. **Finalize issue** marks this same card as final. Editing its text creates a draft revision that needs another source review and finalization. You can copy the text for a chat or as Markdown with its citations. The owner handles external publication separately.
+
+In a saved draft you can add or replace evidence and reorder citations. The issue keeps its ID, period and position in the series. Switching from a series back to a one-off report restores its selected template version and dates. If the file for that version changed, expand **Template rules**, check the text against them and choose **Use reviewed rules**.
+
+If the connection drops while saving a one-off draft, return to the same form. If it cannot find the issue, retry there. If the draft was saved, you can send corrected text to the same issue. When asked to compare, choose **Open saved issue**, review it and edit the card. Older drafts and edits from another tab can require this check.
+
+Finalization reopens the sources. If an earlier line can no longer be verified, the issue stays in draft. Review the marked excerpts. To record the caveat, choose **Finalize with unavailable sources**. The card retains their numbers. Reloading the same tab also restores fields in new-issue, template and series forms. A final issue must contain completed text for the selected template version.
+
+To compare the current issue with its publication, choose **Open published text**. After a local edit the catalog and card show that the publication has a local revision. **Copy local text** copies the open revision. If no separate original exists, the version is marked unverified. For a saved original, the Markdown field `published_source` can reference its file under `Sources/Originals/`.
+
+A citation to a project’s status, due date, next step or owner opens that exact field. When the value changes, the report retains the original quotation and marks its evidence unavailable. Older issues may need review when the field and the history line cannot be distinguished. If a card moves among `Notes/`, `Projects/` or `Directions/`, the report resolves its ID and checks the line. Duplicate candidate IDs leave the reference for review.
+
+For an Inbox original, cite `Sources/Originals/<SHA-256>.txt` or `.md` and a line number. Saving an issue or reading the evidence verifies the whole original’s checksum. If it differs, the saved issue retains the initial quotation and marks its source unavailable.
+
+In **Templates**, specify the reader, rules for choosing material and document structure. Saving an edit creates a new version. Each issue records the version used. For a series, choose a template, cadence and start date. Its page shows the next period and earlier issues. To automate preparation, copy the scheduling prompt to Codex and choose the time and time zone. [Series, schedules and template versions](../.agents/skills/brain-report/references/formats.md)
+
+The report example includes a database recovery digest, a pre-trip agenda and a cedar trial report. In the 16–22 November digest the measurement took place on 19 November. The next step was agreed on 23 November. **Data as of** records how current the evidence is independently of the reporting period. Expand the sources to compare the measurement with its target. The issue links to version one of the template. Open version two to see the revised rule for numeric comparisons.
+
+```sh
+python3 examples/report_vault.py local/ReportsLab
+python3 -m second_brain --vault local/ReportsLab work --port 8775
+```
+
+[Open the example reports](http://127.0.0.1:8775/#reports) · [Fact-check and edit an issue](../.agents/skills/brain-report/references/review.md)
+
+## Weekly review
+
+Ask Codex, **“In GanttLab, write a review for 16–22 November from the closed План недели. Save it with links to the Gantt chart and the records.”** The issue appears in Obsidian under `Reports/`. You can also open it from **About the plan** in the closed Gantt chart.
+
+Each statement in **Events of the week** links to a dated entry or confirmed completion. **At closure** shows what was known about each task when the plan closed. A Gantt link selects the relevant row. A Source link opens its evidence, and Markdown links open the records in Obsidian. Set the title and grouping of future issues in `Settings/Formats/Weekly.md`. [Weekly review skill and commands](../.agents/skills/brain-weekly-review/SKILL.md)
+
+**Snapshot · line N** opens the exact task row in a closed plan. Select the link in the dashboard while reading the issue. In Obsidian the desktop plugin handles links without a Gantt server URL. **Plan file · Cycle outcome** goes to the start of that section.
+
+## Project activity
+
+**Projects and Gantt** lists projects and plans. Choose **Project Gantt** to see a project’s tasks and milestones, including work outside any plan. A **Plan Gantt** shows one period’s work and can span several projects. You may attach objectives and key results (KRs) to a plan. Expand **Related plans** on a project to see which periods use its work and how many tasks participate in KRs.
+
+In **Plan projects** you can include a project before it has tasks, then select existing work for the Gantt chart. Removing explicit project membership keeps selected tasks and KR links. Ask Codex to **review manual plan edits**. The catalog’s **About this section** opens a relationship diagram and an example of a year-long project in a quarterly plan. [Planning skill](../.agents/skills/brain-plan/references/gantt.md#проект-и-его-планы)
+
+A project may have its own start and due date before any tasks exist. **Entire project** fits the known dates. **Year** shows calendar months. Add a task or milestone directly to the project. Ask the assistant to show the whole project and then the subset in quarterly KRs. [Commands for Codex](../.agents/skills/brain-plan/references/gantt.md#проект-и-его-планы)
+
+Create an independent example with `python3 examples/project_activity_vault.py local/ProjectPractice`. Run `python3 -m second_brain --vault local/ProjectPractice work --port 8773` and open **Обновление мастерской — 2026**. The year-long project contains four work items, two linked to a quarterly KR. [Open the catalog](http://127.0.0.1:8773/#activity)
+
+### Project summary and events
+
+Open a project card to see current fields, a summary and the three latest events. **Full text and history** opens the complete Markdown, timeline and editor. The project Gantt chart shows the same summary and latest event above its tasks. Select the source beneath an entry to read the quote and open its original or note line. Use **Edit** on the card to save your own summary.
+
+After renaming the only heading in a note while keeping its level and section text, a new link to a unique line still resolves the quote. An older link may lack the information to verify it. Use **Open card for review** to locate the quote in the intended section. To relink a summary, give Codex the current path, line and exact quotation, and ask it to retain the remaining sources. The previous reference stays in the summary history.
+
+When projects have similar names, quote each exact title or alias separately. For example, `Последние события по проектам «Поставка А» и «Поставка Б»` retrieves the latest events from both cards. If they share an alias, give the full title of the intended project.
+
+Use ordinary search for current state. Add `--history` to `search` or `ask` to retrieve earlier wording. For example, `search "первая поставка" --history` searches marked history sections and quarterly project archives. Dates in an ordinary note do not by themselves put it in historical search.
+
+### Quarterly project archive
+
+In the full card choose **Archive history**. The preview lists quarters and entry counts. After confirmation, entries over 60 days old from the journal, status history and latest events move to `Archive/ProjectHistory/`. The five newest dated entries in each section stay on the card. Undated entries and entries whose links cannot be preserved also stay. Open the quarter from the card or search with history enabled. A vault check verifies the quarterly files against the hashes stored in the project.
+
+Codex can preview with `project-history-archive ID`. To apply, pass `--apply REVISION` using the revision from that preview. [Archive details and link verification](../.agents/skills/brain-record/SKILL.md#квартальный-архив-проекта)
+
+
+An area without custom rules enables **Project events** and **Project event summary** by default. Ask the assistant to **process all new items**. For an unambiguous project mentioned in a meeting or conversation, the assistant can record the confirmed change with a quotation and update the summary when the evidence changes the current position. An event with an unknown date stays undated. New events can coexist with the owner’s manual summary. In **Inbox → Area rules**, enable only events or turn both options off. A saved area rule takes precedence. [Intake rules](../.agents/skills/brain-intake/references/queue.md)
+
+Ask **“Where does Маяк stand and what has changed?”** The answer includes the current summary and recent events with source locations. Page through the full history with `project-updates ID`. Ordinary search returns the current summary. `search --history` includes events and previous statuses. [Card commands](../.agents/skills/brain-record/SKILL.md)
+
+Ask **“Refresh all summaries and histories”** to review the vault in one pass. For the example run `python3 -m second_brain --vault local/ProjectUpdatesLab refresh-all`. Projects and notes retain their identity by type and ID after moving among `Directions/`, `Notes/` and `Projects/`. The command uses confirmed sources for project and task summaries and events, records manual corrections to shared facts about people, and refreshes search. The response counts updated cards and new events and lists warnings by path. Use **process all new items** for incoming Inbox material.
+
+To inspect the synthetic data, create a fresh example vault. Open the project **Переезд базы заказов** (Маяк) under **Projects and Gantt**. Three Inbox messages have already been processed. Each event links to its original.
+
+```sh
+python3 examples/gantt_vault.py local/ProjectUpdatesLab --project-updates
+python3 -m second_brain --vault local/ProjectUpdatesLab work --port 8774
+```
+
+## Objectives and key results
+
+In **Projects and Gantt**, filter by **With OKRs** and select a plan name to open its board. The period view shows objectives, their KRs, known checks, thresholds and initiative progress. Select the initiative count on a KR to see its work, weights, progress and contributions. **Add initiative** creates work directly under that KR. **Link task** adds existing work. Set its share with **Edit weight**. Record progress in Gantt for initiatives with positive weights. A KR with missing weights for included initiatives has no aggregate yet. Select the KR name for criteria, sources and history. The **Actions** menu lets you edit objective, KR or initiative wording. The card retains earlier wording in its history. **Full plan Gantt** opens the tree where you can expand an initiative and its milestones.
+
+**KR check** shows the latest measurement of the primary metric. For a KR with criteria, it also counts how many conditions have a recorded result and how many were met. Numeric criteria compare the most recent dated measurement against the threshold. Qualitative criteria use a yes/no answer. The baseline records the starting point. Even 100% initiative progress still requires a separate check of the outcome.
+
+In an open plan, follow the **KR check** link. Under **Criteria and measurements**, choose **Record measurement or check**, select the condition and enter the observation date and value. Select the supporting line of a note or project. In **Exact quotation from selected line**, retain the relevant phrase if the line describes several checks. The saved result appears on the board. Choose **Record as baseline** for the starting value of a numeric criterion. [Criteria and recording commands](../.agents/skills/brain-plan/references/okr-progress.md#достигнут-ли-результат)
+
+KR progress is a weighted aggregate of initiative progress. Objective progress uses the weights of its KRs. The period total is the mean across participating objectives. **Weight in plan**, **Weight in objective** and **Weight in KR** show the share used at each level. If it differs from the original weight, both are displayed. **Edit weight** sets the base share for a KR or initiative.
+
+**Exclude from calculation** retains the row’s progress and the reason for deferral. When the remaining weights are known and add up to a positive value, the remaining rows share 100% in proportion to their original weights. **Include in calculation** restores the row and recalculates those shares. Closed periods display their snapshots. [Defer a row in Gantt](gantt.en.md#defer-a-row-to-the-next-quarter) · [Progress rules and commands](../.agents/skills/brain-plan/references/okr-progress.md)
+
+For a separate practice vault run `python3 examples/okr_review_vault.py local/OKRPracticeReview`, then `python3 -m second_brain --vault local/OKRPracticeReview work --port 8772`. Example KR 1.2 begins at 11%, targets ≤5%, and has five initiatives at 50.5% weighted progress. A separate sample meeting record supports entering a new measurement and confirming warehouse participation. [Open the example board](http://127.0.0.1:8772/#okr)
+
+To start a quarter, select an existing plan or choose **Create period plan**. Choose **Add objective**, select the area and describe the desired outcome. Attach quantitative or qualitative KRs to the objective. Enter a dated, sourced observation to record its actual value.
+
+Link a KR to existing tasks. A task shared by two KRs has one calendar bar. Its other branch opens the same card. Filter the Gantt chart by objective, KR or work without a direct KR link. Closing the period captures criteria and checks, weights, known progress and the task tree with its dates.
+
+If `local/OKRLab` does not exist, run `python3 examples/okr_vault.py local/OKRLab`. Open its `Home.md` in Obsidian. For the browser walkthrough, start the dashboard from the program folder.
+
+```sh
+python3 -m second_brain --vault local/OKRLab work --port 8770
+```
+
+In a new example vault open **OKR на IV квартал** and the KR **Время восстановления базы**. The Маяк meeting record for 22 November reports 18 minutes against a 15-minute target. The full Gantt chart shows work from two projects, a personal task and a task without a KR link. Earlier example vaults list unassigned KRs under **Results outside plans**. Open a KR to assign it to an objective. [Open the results](http://127.0.0.1:8770/#okr)
+
+Ask Codex, **“In local/OKRLab, what database recovery time did Маяк achieve? Show the measurement, target and source line.”** For an untouched copy run `python3 examples/okr_vault.py local/OKRPractice`. [Read and write commands](../.agents/skills/brain-plan/references/okr.md) · [Example generator](../examples/okr_vault.py)
+
+## Add material to Inbox
+
+Open **Inbox**, paste your text, optionally enter a title, then choose **Save text**. Use **Choose files** or drag documents and images into the form. Paste a screenshot with `⌘V` or `Ctrl+V`. The receipt gives its exact vault path. [Open Inbox](http://127.0.0.1:8766/#inbox)
+
+Text is saved as Markdown. Files retain their original format. A different file with the same name receives a numbered filename. If previously processed content is uploaded again, the receipt identifies its saved original. The dashboard accepts up to 1 MiB per pasted text and 32 MiB per file. Items wait for **process all new items** in Codex. You can also ask Codex to capture the material using `inbox-text` (stdin, optional `--title`) or `inbox-file "path to file"`.
+
+After processing, the file moves to `Archive/Inbox/` with its original name and subfolder structure. A generated attachment transcript is named `Transcript <SHA>.md` directly under that archive folder to preserve its link. Different content with the same name receives distinct archive paths. Open questions and unprocessed lines keep the file in Inbox. Re-uploading completed material through the dashboard or Codex returns the original’s path, even if it was renamed. Matching uses the SHA-256 of the content.
+
+`inbox-archive` previews matches for files processed before an update or copied directly into Inbox. `inbox-archive --apply` moves them after checking originals and receipts. The intake skill includes this reconciliation when you ask to process all new items.
+
+## Save the outcome of an AI conversation
+
+At the end of a conversation with a connected vault, ask **“Save this to Inbox.”** For part of a long discussion specify a topic or message, such as **“Save only the comparison of samples A and B and my decision to assess them again.”** In the vault project invoke `$brain-chat-intake` explicitly, or use `$second-brain:brain-chat-intake` from another Codex chat with the configured plugin. [Skill instructions](../.agents/skills/brain-chat-intake/SKILL.md) · [Set up the plugin](../README.md#codex-plugin)
+
+Inbox receives one Markdown note identifying who observed, proposed or decided what. Your statement that sample B retained a dry woody note after an hour is an observation. An AI suggestion to compare samples tomorrow remains a suggestion. If you then say you will compare them on blotters tomorrow, your statement supports a next step. The response links to the file. Later ask **“Process all new items”** to distribute confirmed material to cards.
+
+From another app, paste the excerpt with speaker labels or attach a readable chat export to a vault-connected chat. Ask **“Save the outcome of this discussion to Inbox.”** In an app without vault access, ask for a Markdown note identifying your question, the outcome, your decisions, the AI’s suggestions, open questions and short quotations attributed to each speaker. Copy it into the dashboard’s Inbox text field and choose **Save text**.
+
+## Process a meeting and open a person’s card
+
+In WorkshopVault, Дарья Миронова handles print proofs in **Городская типография** and records the sound route in **Полевые записи**. Open her card and compare the two roles with lines 5 and 6 of the same meeting. [People](http://127.0.0.1:8766/#people) · [Sample meeting record](../examples/meeting.md)
+
+If you open the people directory and return in the same tab, the review form retains your selected lines, person and wording. If the material changed, verify those excerpts against the new version before saving.
+
+The first meeting has been processed. For practice open `Сверка перед выездом.md`, select Дарья’s existing card and the area **Полевые записи**. Save the exact phrase from line 5 about the recording location as a shared fact. Correct the wording in the person card and inspect its history. Its source still opens the original quotation. [Inbox](http://127.0.0.1:8766/#inbox)
+
+Codex can read the same data. Run these commands from the program directory.
+
+```sh
+python3 -m second_brain --vault local/WorkshopVault inbox
+python3 -m second_brain --vault local/WorkshopVault inbox-read "Inbox/Сверка перед выездом.md" --start 5 --limit 1
+python3 -m second_brain --vault local/WorkshopVault people --match "Дарья Миронова"
+```
+
+To confirm, use `inbox-process` with the revision you read, the person ID and selected lines. `person ID --history` shows earlier wording, `evidence ID FACT_ID` reads the original quotation and `person-correct` saves a correction against the revision. [Processing example](../.agents/skills/brain-intake/SKILL.md) · [Person-card commands](../.agents/skills/brain-person/SKILL.md)
+
+Processing a text meeting stores an exact copy under `Sources/Originals` and links to confirmed lines and cards under `Sources/Processed`. When review completes, the original filename moves to `Archive/Inbox/`. The next pass also archives previously completed items. The SHA-256 of the content prevents a rename from creating duplicate work. The manual form defaults to **Leave remaining lines for Codex**. Saving even a few words from a line as a personal fact marks that entire line as processed. Other substantive lines, including decisions in Markdown headings, remain queued. Choose **Finish processing this item** if you have reviewed everything. The CLI options are `inbox-process --remaining queue` and `--remaining finish`. Omitting the flag finishes the item. Saving a fact again keeps a previously completed review complete.
+
+Work views show shared facts. Open personal observations explicitly on the person card or with `person ID --personal`. A shared link shows only the permitted quotation, even when the same line contains a personal detail. During review the vault owner can open the full original separately. These are reading modes inside one local vault whose owner can access the files in Obsidian.
+
+## Me and my team
+
+Open **People → Teams**, create a group and add members from the directory. Create a person card in **People** if necessary. A person may belong to several groups. Each person card links to their groups and each team card links to its members.
+
+Under **Me and my team**, choose your person card and the group you mean by “my team.” Change or clear each choice independently. Membership history lives on the group card. The owner and default team selections are recorded in `Settings/Owner.md`. [Open People](http://127.0.0.1:8770/#people)
+
+Ask Codex, **“Who on my team should I contact about the Маяк cutover test, and why?”** Codex reads membership from the selected vault and verifies responsibility against a role or agreement. Its answer can cite both the membership line and the meeting quotation. To try it with fictional people run `python3 examples/inbox_vault.py local/PeoplePractice --teams` and name that vault in your question. [People and group commands](../.agents/skills/brain-person/references/teams.md)
+
+## Process all new items
+
+Ask Codex to **process all new items**. Name the vault if the workspace contains several, for example `local/InboxLab`. The queue includes `Inbox/` and its subfolders. The assistant reads UTF-8 Markdown and TXT line by line. With image-reading support, it can create a transcript of a readable screenshot and process the transcript under the same rules. The transcript links to the original attachment. Unreadable or ambiguous content becomes a question for the owner.
+
+The default rule supports events and summaries in a new area. In **Inbox → Area rules**, choose which project fields to update and how to classify personal and shared facts. Custom rules are Markdown in `Settings/Intake/`. Ambiguous passages remain in **Questions for the owner**. [Inbox](http://127.0.0.1:8766/#inbox)
+
+Each confirmed change links to its card and a line in the unchanged original. A clarification question also identifies a specific line. Answer in the dashboard or ask Codex to supply the clarification. While review is pending, **Correct clarification** lets you amend it. The receipt retains both responses. Ask to process new items again. Confirmed parts of the document are retained. The content identifies the same material after a rename.
+
+To practise, generate a fresh vault with three configured areas. Four incoming files cover two IT projects, a personal agreement, a fragrance series and a due date with no project named. The generator needs an unused directory. [Example generator](../examples/inbox_vault.py)
+
+```sh
+python3 examples/inbox_vault.py local/InboxPractice
+python3 -m second_brain --vault local/InboxPractice work --port 8768
+```
+
+Ask Codex to process `local/InboxPractice`. Inspect the [overview](http://127.0.0.1:8768/#overview), [people cards](http://127.0.0.1:8768/#people) and [owner questions](http://127.0.0.1:8768/#inbox?view=triage). In this example you can explain that the due date belongs to Маяк and see the project date change after the next pass.
+
+## Check the vault
+
+Ask Codex to **check the vault**, naming its folder. In the dashboard open **Overview → Check vault**. Each issue includes a reason and path. Text issues also include a line number. Subsequent pages show findings from the same scan, along with its completion time. After a manual correction, choose **Check again**.
+
+```sh
+python3 -m second_brain --vault local/InboxPractice check --snapshot new --limit 5
+```
+
+For the next page, substitute the returned ID in `check --snapshot ID --limit 5 --offset 5`. For a one-time check of the current files, run `check`.
+
+After each saved Inbox review, the system checks the processing record and archived original, including an attachment. After processing a non-empty queue, Codex also runs a full vault check. It looks for duplicate IDs, broken record links, invalid area rules, changed quotations and altered originals. The check reads vault data. It reports its scope and issue count separately from write receipts and owner questions. [Interpret the result](../.agents/skills/brain-vault/SKILL.md#проверить-хранилище) · [Check options and scope](vault-check.en.md)
+
+## Explore the guided demo
+
+The [local guide](http://127.0.0.1:8765/) opens after starting the demo. From the source checkout, use the following command for a new English demo vault. Restart it with the same path.
+
+```sh
+python3 -m second_brain --vault local/DemoVaultEN demo --lang en
+```
+
+The first run creates a dedicated vault with three examples. Choose **Start the guide** or select any example card. Pick a question, read the answer and open the source. The guide reopens the file and highlights the cited line. An area is complete once you have opened the sources for all its questions. In **Personal life**, ask **“Where is the spare key from the travel kit?”** The answer reads **“The spare key is in the blue pouch.”** In a fresh English vault it cites `Notes/Travel checklist.md`, line 9.
+
+Use [Ask your records](http://127.0.0.1:8765/#ask) from the home page or from any example. Try “What did we decide for Beacon and Orbit?” The search covers the example projects and notes across all three areas. Each project returns its own Markdown passage and line link. Open the excerpt beneath the answer, copy the link, or open it in a separate tab to read the entire record. The same field searches the personal checklist and fragrance observations.
+
+Choose **Add your own area**, enter a topic name, note title and fact, then ask a question about the note. Records are saved under `local/DemoVaultEN/Directions` and `local/DemoVaultEN/Notes`. They reappear under your areas after restart. Viewing progress is kept in this browser. The guide uses local files and search and can run without an AI account.
+
+### Remove demo data and keep your own records
+
+Choose **Remove demo data** from the guide’s home page or your example vault’s working **Overview**. Preview how many files will be archived and how many will stay. You can cancel. After confirmation the same URL opens that vault’s working dashboard.
+
+Your records, edited examples and sample files your records depend on remain in place. Removed examples are collected in a single ZIP under `Archive/DemoCleanup/`, preserving their relative paths. The overview gives the counts kept and archived. When every sample stays, the dashboard opens without creating a ZIP. If an earlier release created an empty archive because of references under the program folder, reopen **Remove demo data** after updating and check the new preview. Running `demo` on the same path after conversion opens the working dashboard. For a different existing vault, use `python3 -m second_brain --vault "/path/to/vault" work`.
+
+Ask Codex, “Show which demo records can be removed from my practice vault.” [Vault commands](../.agents/skills/brain-vault/SKILL.md)
+
+## Try the command line
+
+Run these from the source checkout. The commands use Python 3.9+ with SQLite FTS5 and the Python standard library.
+
+```sh
+python3 -m second_brain --vault "local/My Examples" examples --lang en
+python3 -m second_brain --vault "local/My Examples" search "What must the Beacon team test before the cutover?"
+```
+
+Open `Home.md` in the new vault to visit the three areas. `search` includes a path and line numbers. To inspect an exact match, pass the path and range from your result to `read`, for example:
+
+```sh
+python3 -m second_brain --vault "local/My Examples" read "Projects/Order database migration.md" 11 11
+```
+
+In a fresh chat with an assistant that can run local commands, give the source directory and vault path. For example:
+
+> In this project, use `python3 -m second_brain --vault "local/My Examples"`. What did the Orbit team agree to use for sign-in at the first release? Use `search`, verify the passage with `read`, then give the file and lines. Tell me if the source does not establish the answer.
+
+Then ask where the spare key is, or how Cedar smelled after 24 hours. For the fragrance question check whether the recorded observation covers that interval. Use a new path for another clean set of examples. `examples` creates a new vault.
+
+## Add your own topic
+
+The same operations work in an example vault or your own empty folder. From the project root:
+
+```sh
+python3 -m second_brain --vault "local/My Vault" init
+python3 -m second_brain --vault "local/My Vault" create direction "Astronomy"
+```
+
+Replace `DIRECTION_ID` below with the `id` returned when the area was created.
+
+```sh
+python3 -m second_brain --vault "local/My Vault" create note "First observation" --direction DIRECTION_ID --body "I took the lunar filter."
+python3 -m second_brain --vault "local/My Vault" search "Which filter did I take?"
+```
+
+Use the `project` type to create a project. Add `--alias` for another name you use. `list --direction DIRECTION_ID` lists the area’s records. A standalone note can omit the area. An assistant can perform the same steps when asked to create an astronomy area and record your first observation.
+
+You can edit Markdown by hand. For a CLI edit, first read `show ID`, then run `update ID --revision REVISION --body "New full text"`. This checks the revision and preserves front matter fields. Search includes cards with IDs in `Directions`, `Notes` and `Projects`, and confirmed shared facts from people cards. `--history` adds quarterly archives referenced by projects. The index lives in `.second-brain/` within the vault. Rebuild it with `rebuild`.
+
+## Documents
+
+- [Implementation roadmap](../ROADMAP.md) (Russian). Deliverables and acceptance criteria.
+- [Automated tests](../tests/). Reproducible CLI, vault and interface scenarios.
+- [Instructions for agents working on this project](../AGENTS.md).
+- [Product concept and design](concept.en.md).
+- [Guided demo walkthrough](demo-scenarios.en.md). Start with a familiar example and add a topic of your own.
+- [Entities and folder design](entities-and-folders.en.md).
+- [Example data](../examples/). Vault generators with fictional records.
+
+## Source and release status
+
+The repository contains the prototype source, skills, tests and example vault generators. [slava8519/silver-system on GitHub](https://github.com/slava8519/silver-system)
+
+One ZIP handles installation and updates. Vault skills are installed in the root `.agents/skills/`. The open-alpha roadmap includes installation on clean macOS and Windows systems and restoration from backup. A license has yet to be selected. [Install from the package](../README.md#install-from-zip) · [Acceptance criteria (Russian)](../ROADMAP.md#порядок-поставок)
+
+## User vault folders
+
+`Inbox`, `Directions`, `Notes`, `People`, `Projects`, `Tasks`, `Plans`, `Reports`, `Sources`, `Archive`, `Settings`.
+
+`init` creates the directory structure and start pages. The prototype supports searching areas, projects and notes, processing Inbox, people cards, tasks, Gantt charts and reviews of closed cycles.
+
+## Project tests
+
+Run both suites from the repository root.
+
+```sh
+python3 -m unittest discover -s tests -v
+node --test "tests/*.test.mjs" "tests/*.cjs"
+```

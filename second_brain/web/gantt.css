@@ -4,7 +4,7 @@
 .gantt-embed .planning-main { padding: 15px clamp(12px,2.2vw,34px) 25px; }
 .gantt-screen {
   height: 100vh; height: 100dvh; overflow: hidden;
-  display: grid; grid-template-rows: auto minmax(0,1fr);
+  display: grid; grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr);
 }
 .gantt-screen .masthead .masthead-inner { max-width: none; padding-inline: clamp(12px,1.6vw,28px); }
 .gantt-screen .masthead { grid-row: 1; }

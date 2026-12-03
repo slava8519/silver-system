@@ -32,6 +32,20 @@ class GanttGroupTests(unittest.TestCase):
                 "text": text, "field": field, "actor": actor, **options}
         return self.service.edit(self.period, kind, identifier, data)
 
+    def test_english_group_brief_preserves_wording_and_order_across_aliases(self):
+        kind, identifier = "objective", self.goal["id"]
+        text = ("Outcome: launch confirmed. • Done: checked протокол • Next: rerun on Friday "
+                "• Blocker: dependency • Risk: delay • Due date: Friday • Decision: proceed")
+        saved = self.edit(kind, identifier, text, actor="ai", sources=[self.source])
+        self.assertEqual(self.service.detail(self.period, kind, identifier)["brief"]["text"], text)
+        self.assertIn(text, (self.root / saved["path"]).read_text())
+        for invalid in ("Ready. • Next: review • Done: confirmed", "Ready. • Done: checked • Outcome: checked",
+                        "Outcome: ready. • Outcome: ready", "Ready. • Blocker: dependency • Blockers: availability",
+                        "Ready. • Next: check • Дальше: review"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.edit(kind, identifier, invalid, actor="ai", sources=[self.source])
+        self.assertEqual(self.service.detail(self.period, kind, identifier)["revision"], saved["revision"])
+
     def test_parent_journal_stays_in_its_section_and_recovers_legacy_rows(self):
         parent = self.plans.create_task("Исследование")["id"]
         child = self.plans.create_task("Образец")["id"]

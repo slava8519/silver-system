@@ -1,3 +1,4 @@
+import {uiText} from "./workspace-language.js";
 import {reportDocument} from "./report-document.js";
 import {localNote} from "./note-links.js";
 import {openObsidianSource, planSourceLink} from "./obsidian-workspace.js";
@@ -24,15 +25,15 @@ export function recordDocument(record, markdown, ui, {omitTitle, nativeLink, rep
     const toRoot = "../".repeat(record.path.split("/").length - 1);
     if (line && !wiki && Number.isSafeInteger(Number(line)) && Number(line) > 0 && href.startsWith(toRoot)) {
       const archive = /^Sources\/Originals\/([a-f0-9]{64})\.(?:md|txt)$/.exec(href.slice(toRoot.length));
-      if (archive) return ui.link("Оригинал · строка " + line, "/original/" + archive[1] + "?start=" + line, "text-link");
+      if (archive) return ui.link(uiText("Оригинал · строка ") + line, "/original/" + archive[1] + "?start=" + line, "text-link");
     }
     const target = localNote(record.path, href, {wiki});
     if (!target) return label;
-    if (reportLinks && target.subpath === "#Итог цикла" && target.path.startsWith("Plans/")) {
+    if (reportLinks && ["#Итог цикла", "#Cycle summary"].includes(target.subpath) && target.path.startsWith("Plans/")) {
       const n = / · строка ([1-9]\d*)$/.exec(label)?.[1];
       const row = n && legacySnapshotLinks?.[target.path]?.[n];
       if (row) return planSourceLink(ui, label, "snapshot", row.plan, row.task);
-      if (n) label = "Файл плана · Итог цикла";
+      if (n) label = uiText("Файл плана · Итог цикла");
     }
     const shortName = wiki && /^[^/#]+(?:#|$)/.test(href);
     if (shortName && target.attachment) target.path = target.path.split("/").pop();

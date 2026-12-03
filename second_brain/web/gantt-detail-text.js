@@ -1,3 +1,4 @@
+import {uiText} from "./workspace-language.js";
 import {dateText, progressText} from "./gantt-axis.js";
 import {recordDocument} from "./record-document.js";
 
@@ -37,8 +38,8 @@ function readingBlocks(ui, paragraph, journalEntry) {
     if (label !== null) {
       if (!fields) { fields = ui.node("dl", "gantt-reading-fields"); blocks.push(fields); }
       const term = ui.node("dt", "", label);
-      if (/^(мешает|риски?)$/i.test(label)) term.className = "gantt-reading-risk";
-      if (/^решени[ея]$/i.test(label)) term.className = "gantt-reading-decision";
+      if (/^(мешает|риски?|blockers?|risks?)$/i.test(label)) term.className = "gantt-reading-risk";
+      if (/^(?:решени[ея]|decisions?)$/i.test(label)) term.className = "gantt-reading-decision";
       fields.append(term, fieldValue(ui, content));
     } else if (content.length) {
       const p = ui.node("p");
@@ -48,7 +49,7 @@ function readingBlocks(ui, paragraph, journalEntry) {
     }
     content = [];
   }
-  const markers = /(?:^[ \t]*|\s+[•·]\s+)(Сделано|Дальше|Мешает|Риски?|Решени[ея]|Сроки?|Следующий шаг):[ \t]+|\s+·\s+/gi;
+  const markers = /(?:^[ \t]*|\s+[•·]\s+)(Сделано|Дальше|Мешает|Риски?|Решени[ея]|Сроки?|Следующий шаг|Outcome|Done|Next|Blockers?|Risks?|Decisions?|Due dates?|Next step):[ \t]+|\s+·\s+/gi;
   let split = false, atStart = true;
   for (const child of [...paragraph.childNodes]) {
     if (child.nodeType !== 3) { content.push(child); atStart = false; continue; }
@@ -81,9 +82,9 @@ export function inspectorText(ui, className, value, cardPath, markdownLink, jour
 }
 
 export function readinessText(state) {
-  if (state?.value == null) return "Не указана";
-  const basis = {estimate: "Оценка", fact: "Факт"}[state.kind];
-  const author = state.actor === "manual" ? "Вручную" : state.actor === "ai"
-    ? (state.ownerConfirmed ? "ИИ · принято владельцем" : "ИИ") : "";
+  if (state?.value == null) return uiText("Не указана");
+  const basis = {estimate: uiText("Оценка"), fact: uiText("Факт")}[state.kind];
+  const author = state.actor === "manual" ? uiText("Вручную") : state.actor === "ai"
+    ? (state.ownerConfirmed ? uiText("ИИ · принято владельцем") : uiText("ИИ")) : "";
   return [progressText(state.value), basis, state.date && dateText(state.date), author].filter(Boolean).join(" · ");
 }

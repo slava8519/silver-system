@@ -1,6 +1,7 @@
+import {uiText} from "./workspace-language.js";
 const fields = [
-  ["title", "Название шаблона"], ["audience", "Для кого предназначен отчёт"],
-  ["guidance", "Правила отбора и подачи"], ["body", "Структура текста"]
+  ["title", uiText("Название шаблона")], ["audience", uiText("Для кого предназначен отчёт")],
+  ["guidance", uiText("Правила отбора и подачи")], ["body", uiText("Структура текста")]
 ];
 
 // Keep separated edits readable, omitting matching Markdown lines from the comparison.
@@ -39,7 +40,7 @@ export function templateChanges(ui, get, item) {
   const {node, notice} = ui;
   const details = node("details", "report-preview report-changes");
   const result = node("div");
-  details.append(node("summary", "", "Изменения в версии " + item.version), result);
+  details.append(node("summary", "", uiText("Изменения в версии ") + item.version), result);
   let loaded = false, pending = false;
   details.addEventListener("toggle", async () => {
     if (!details.open || loaded || pending) return;
@@ -53,13 +54,13 @@ export function templateChanges(ui, get, item) {
         if (!changes.length) continue;
         result.append(node("h4", "", title));
         for (const change of changes) {
-          for (const [lines, label] of [[change.before, "Было · версия " + previous], [change.after, "Стало · версия " + item.version]]) {
+          for (const [lines, label] of [[change.before, uiText("Было · версия ") + previous], [change.after, uiText("Стало · версия ") + item.version]]) {
             if (!lines.length) continue;
-            result.append(node("small", "", label), node("p", "report-value", lines.join("\n") || "(пустая строка)"));
+            result.append(node("small", "", label), node("p", "report-value", lines.join("\n") || uiText("(пустая строка)")));
           }
         }
       }
-      if (!result.children.length) result.append(node("p", "", "Текст совпадает с предыдущей версией."));
+      if (!result.children.length) result.append(node("p", "", uiText("Текст совпадает с предыдущей версией.")));
       loaded = true;
     } catch (error) { result.replaceChildren(notice(error.message)); }
     finally {

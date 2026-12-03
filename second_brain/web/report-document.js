@@ -1,3 +1,4 @@
+import {uiText} from "./workspace-language.js";
 // Vault Markdown is rendered with text nodes and a fixed set of elements.
 // A code span ends at a backtick run exactly as long as its opening run.
 const codeSpan = /(?<!`)(?<ticks>`+)(?!`)(?<code>.+?)(?<!`)\k<ticks>(?!`)/;
@@ -356,12 +357,12 @@ export function copyControls(ui, options, additionalActions = []) {
         field.readOnly = true;
         field.rows = 4;
         field.value = value;
-        manual.append(labelled("Текст для ручного копирования", field));
+        manual.append(labelled(uiText("Текст для ручного копирования"), field));
         field.focus();
         field.select();
         let copied = false;
         try { copied = document.execCommand("copy"); } catch { /* The selection stays available. */ }
-        if (!copied) { feedback.textContent = "Скопируйте выделенный текст."; return; }
+        if (!copied) { feedback.textContent = uiText("Скопируйте выделенный текст."); return; }
         manual.replaceChildren();
         control.focus();
       }

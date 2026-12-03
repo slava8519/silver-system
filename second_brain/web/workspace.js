@@ -1,3 +1,4 @@
+import {english, uiText} from "./workspace-language.js";
 import { openObsidianSource, workspaceLink } from "./obsidian-workspace.js";
 import { workspaceBack } from "./workspace-navigation.js";
 import { cleanupNotice, mountCleanup } from "./demo-cleanup.js";
@@ -47,9 +48,9 @@ import { showVaultCheck } from "./vault-check.js";
   document.body.classList.toggle("gantt-embed", compact);
   document.body.classList.toggle("workspace-embed", fullWorkspace);
   const updateBack = workspaceBack(document.getElementById("workspace-back"), compact);
-  const typeNames = { direction: "Направление", project: "Проект", note: "Заметка" };
-  const sections = { overview: "Обзор хранилища", records: "Карточки" };
-  const fields = { status: "Статус", projectStart: "Согласованное начало", due: "Срок", nextStep: "Следующий шаг" };
+  const typeNames = { direction: uiText("Направление"), project: uiText("Проект"), note: uiText("Заметка") };
+  const sections = { overview: uiText("Обзор хранилища"), records: uiText("Карточки") };
+  const fields = { status: uiText("Статус"), projectStart: uiText("Согласованное начало"), due: uiText("Срок"), nextStep: uiText("Следующий шаг") };
   let data, byId, directions, pageVersion = 0;
 
   function node(tag, className = "", text) {
@@ -109,18 +110,18 @@ import { showVaultCheck } from "./vault-check.js";
     let response;
     try {
       const file = payload instanceof Blob;
-      const headers = {};
+      const headers = {"X-Brain-Language": document.documentElement.lang || "ru"};
       if (embedded || vaultBinding) headers["X-Brain-Vault"] = embedded ? query.get("binding") || "" : vaultBinding;
       response = await fetch("/api/" + path, payload === undefined ? {cache: "no-store", headers} : {
         method: "POST", headers: {...headers, "Content-Type": file ? "application/octet-stream" : "application/json"},
         body: file ? payload : JSON.stringify(payload)
       });
     } catch {
-      throw new Error("Не удалось связаться с локальным сервером.");
+      throw new Error(uiText("Не удалось связаться с локальным сервером."));
     }
     const result = await response.json();
     if (!response.ok) {
-      const error = new Error(result.error || "Не удалось выполнить запрос.");
+      const error = new Error(result.error || uiText("Не удалось выполнить запрос."));
       error.status = response.status;
       throw error;
     }
@@ -128,14 +129,15 @@ import { showVaultCheck } from "./vault-check.js";
   }
 
   function counted(number, forms) {
+    if (english) return number + " " + forms[number === 1 ? 0 : 2];
     const n = number % 100;
     const form = n >= 11 && n <= 19 ? 2 : n % 10 === 1 ? 0 : n % 10 >= 2 && n % 10 <= 4 ? 1 : 2;
     return number + " " + forms[form];
   }
 
   function scopeName(record) {
-    if (!record.direction) return "Без направления";
-    return byId.get(record.direction)?.title || "Направление не найдено";
+    if (!record.direction) return uiText("Без направления");
+    return byId.get(record.direction)?.title || uiText("Направление не найдено");
   }
 
   function pageHead(caption, title, ...actions) {
@@ -152,7 +154,7 @@ import { showVaultCheck } from "./vault-check.js";
     return "#new/" + kind + (direction ? "?" + new URLSearchParams({direction}) : "");
   }
   function newLink(kind, direction) {
-    return link("Создать карточку", newRecordURL(kind, direction), "button button-primary");
+    return link(uiText("Создать карточку"), newRecordURL(kind, direction), "button button-primary");
   }
 
   const intake = intakeViews({node, link, button, option, section, labelled, notice, api, go, counted, pageHead, recordURL});
@@ -168,34 +170,34 @@ import { showVaultCheck } from "./vault-check.js";
     const status = node("span", "report-status");
     status.setAttribute("role", "status");
     trigger.after(status);
-    status.textContent = ["Изменения сохранены.", ...(saved?.projectUpdates?.warnings || [])].join(" ");
+    status.textContent = [uiText("Изменения сохранены."), ...(saved?.projectUpdates?.warnings || [])].join(" ");
     trigger.focus({preventScroll:true});
   }
 
   function fieldValue(record, key) {
     const value = record[key];
-    if (!value) return node("span", "unknown-value", key === "projectStart" ? "Не указано" : key === "nextStep" ? "Не задан" : "Не указан");
+    if (!value) return node("span", "unknown-value", key === "projectStart" ? uiText("Не указано") : key === "nextStep" ? uiText("Не задан") : uiText("Не указан"));
     if (!record.fieldSources?.[key]) return node("span", "", value);
     const a = link(value, recordURL(record.id, {field: key}), "field-source");
-    a.title = record.fieldSources[key].path + " · строка " + record.fieldSources[key].line;
+    a.title = record.fieldSources[key].path + uiText(" · строка ") + record.fieldSources[key].line;
     return a;
   }
 
   function showCatalogWarnings() {
     for (const warning of data.warnings || []) main.append(notice(warning));
     if (data.warningTotal > (data.warnings?.length || 0))
-      main.append(link("Все замечания к карточкам", "#check"));
+      main.append(link(uiText("Все замечания к карточкам"), "#check"));
   }
 
   async function overview() {
-    main.append(pageHead(data.name, sections.overview, link("Проверить хранилище", "#check", "button button-secondary"),
-      button("Обновить обзор", "button button-secondary", render), newLink()));
+    main.append(pageHead(data.name, sections.overview, link(uiText("Проверить хранилище"), "#check", "button button-secondary"),
+      button(uiText("Обновить обзор"), "button button-secondary", render), newLink()));
     showCatalogWarnings();
     const receipt = cleanupNotice(node);
     if (receipt) main.append(receipt);
     const stats = node("nav", "work-stats");
-    stats.setAttribute("aria-label", "Состав хранилища");
-    for (const [type, caption] of [["direction","Направления"],["project","Проекты"],["note","Заметки"],["person","Люди"]]) {
+    stats.setAttribute("aria-label", uiText("Состав хранилища"));
+    for (const [type, caption] of [["direction",uiText("Направления")],["project",uiText("Проекты")],["note",uiText("Заметки")],["person",uiText("Люди")]]) {
       const href = type === "person" ? "#people" : "#records?type=" + type;
       const count = type === "person" ? data.peopleCount : data.records.filter(r => r.type === type).length;
       const metric = link("", href, "work-stat");
@@ -205,9 +207,9 @@ import { showVaultCheck } from "./vault-check.js";
 
     const layout = node("div", "overview-layout");
     const primary = node("div", "overview-primary");
-    const arrivals = section("Последние входящие", "work-panel inbox-activity");
+    const arrivals = section(uiText("Последние входящие"), "work-panel inbox-activity");
     const states = node("details", "work-panel overview-states");
-    const stateSummary = node("summary", "work-heading", "Состояние направлений");
+    const stateSummary = node("summary", "work-heading", uiText("Состояние направлений"));
     stateSummary.append(node("span", "overview-total", directions.length));
     states.append(stateSummary);
     states.addEventListener("toggle", () => {
@@ -245,14 +247,14 @@ import { showVaultCheck } from "./vault-check.js";
     const filters = node("div", "filter-row");
     const keyword = node("input");
     keyword.type = "search";
-    keyword.placeholder = "Название или другое имя";
+    keyword.placeholder = uiText("Название или другое имя");
     keyword.value = params.get("q") || "";
     const type = node("select"), area = node("select");
-    type.append(option("", "Все типы"), ...Object.entries(typeNames).map(([k,v]) => option(k,v)));
+    type.append(option("", uiText("Все типы")), ...Object.entries(typeNames).map(([k,v]) => option(k,v)));
     type.value = params.get("type") || "";
-    area.append(option("", "Все направления"), option("none", "Без направления"), ...directions.map(d => option(d.id,d.title)));
+    area.append(option("", uiText("Все направления")), option("none", uiText("Без направления")), ...directions.map(d => option(d.id,d.title)));
     area.value = params.get("direction") || "";
-    filters.append(labelled("Найти карточку", keyword), labelled("Тип", type), labelled("Направление", area));
+    filters.append(labelled(uiText("Найти карточку"), keyword), labelled(uiText("Тип"), type), labelled(uiText("Направление"), area));
     const list = node("div", "record-list");
     function filter() {
       create.href = newRecordURL(type.value || "note", type.value === "direction" || area.value === "none" ? "" : area.value);
@@ -261,7 +263,7 @@ import { showVaultCheck } from "./vault-check.js";
         (!area.value || (area.value === "none" ? !r.direction && r.type !== "direction" : r.direction === area.value || r.id === area.value)) &&
         [r.title, ...(r.aliases || [])].some(t => catalogSearchText(t).includes(term)));
       list.replaceChildren(...matches.map(recordRow));
-      if (!matches.length) list.append(node("p", "muted", data.records.length ? "По этому фильтру карточек не найдено." : "В хранилище пока нет карточек."));
+      if (!matches.length) list.append(node("p", "muted", data.records.length ? uiText("По этому фильтру карточек не найдено.") : uiText("В хранилище пока нет карточек.")));
     }
     function applyFilters() {
       const query = new URLSearchParams();
@@ -308,7 +310,7 @@ import { showVaultCheck } from "./vault-check.js";
       return render();
     }
     const actions = [];
-    const edit = button("Редактировать", "button button-secondary", () => openCardEditor());
+    const edit = button(uiText("Редактировать"), "button button-secondary", () => openCardEditor());
     edit.dataset.editDocument = "";
     async function openCardEditor() {
       if (edit.disabled || editorDialogOpen()) return;
@@ -317,9 +319,9 @@ import { showVaultCheck } from "./vault-check.js";
       catch (error) { if (edit.isConnected) edit.after(notice(error.message)); }
       finally { edit.disabled = false; }
     }
-    if (record.type !== "markdown") actions.push(link("Показать связи", "#map?" + new URLSearchParams({id}), "text-link"), edit);
-    if (record.type === "markdown" && record.project_id) actions.push(link("К проекту", recordURL(record.project_id), "text-link"));
-    if (record.type === "project") actions.unshift(link("Гант проекта", "#project-gantt/" + encodeURIComponent(id), "button button-primary"));
+    if (record.type !== "markdown") actions.push(link(uiText("Показать связи"), "#map?" + new URLSearchParams({id}), "text-link"), edit);
+    if (record.type === "markdown" && record.project_id) actions.push(link(uiText("К проекту"), recordURL(record.project_id), "text-link"));
+    if (record.type === "project") actions.unshift(link(uiText("Гант проекта"), "#project-gantt/" + encodeURIComponent(id), "button button-primary"));
     const header = pageHead((typeNames[record.type] || "Markdown") + " · " + record.vaultName, record.title, ...actions);
     header.classList.add("record-head");
     main.replaceChildren(header);
@@ -328,20 +330,20 @@ import { showVaultCheck } from "./vault-check.js";
     panel.append(meta);
     const areaLine = node("p", "muted");
     if (record.type !== "direction" && record.type !== "markdown") {
-      areaLine.textContent = record.direction ? "Направление · " : "Без направления";
+      areaLine.textContent = record.direction ? uiText("Направление · ") : uiText("Без направления");
       meta.append(areaLine);
     }
-    if (record.aliases?.length) meta.append(node("p","muted","Другие названия · " + record.aliases.join(", ")));
+    if (record.aliases?.length) meta.append(node("p","muted",uiText("Другие названия · ") + record.aliases.join(", ")));
     if (record.type === "project") {
-      meta.append(full ? link("К сводке проекта", recordURL(id), "text-link") :
-        link("Полный текст и история", recordURL(id, {view:"full"}), "text-link"));
+      meta.append(full ? link(uiText("К сводке проекта"), recordURL(id), "text-link") :
+        link(uiText("Полный текст и история"), recordURL(id, {view:"full"}), "text-link"));
       const ui = {node, button, link, notice, api, labelled, counted, embedded};
       if (!full) {
         panel.append(projectUpdatesPanel(ui, record, () => go(recordURL(id))));
       } else {
         for (const warning of record.projectUpdates.warnings || []) panel.append(notice(warning));
         const history = node("details", "project-full-history");
-        history.append(node("summary", "text-link", "Хронология событий · " + record.projectUpdates.total),
+        history.append(node("summary", "text-link", uiText("Хронология событий · ") + record.projectUpdates.total),
           projectEvents(ui, record, true));
         panel.append(history, projectArchiveControl(ui, record, render));
       }
@@ -349,7 +351,7 @@ import { showVaultCheck } from "./vault-check.js";
     }
     main.append(panel);
     if (record.type === "project" && !full) {
-      if (fullWorkspace) meta.append(button("Открыть в Obsidian ↗", "intake-action", () => openObsidianSource(record.path)));
+      if (fullWorkspace) meta.append(button(uiText("Открыть в Obsidian ↗"), "intake-action", () => openObsidianSource(record.path)));
     } else {
       showRecordText(record, params, panel, meta);
     }
@@ -357,23 +359,23 @@ import { showVaultCheck } from "./vault-check.js";
     if (!record.direction && record.type !== "direction") return;
     const mapURL = "#map?" + new URLSearchParams({id});
     if (record.type !== "direction") {
-      const area = link("Открыть направление", recordURL(record.direction), "text-link");
+      const area = link(uiText("Открыть направление"), recordURL(record.direction), "text-link");
       areaLine.append(area);
       const context = await api("workspace/context?directions=1").catch(() => null);
       if (version !== pageVersion || !context) return;
       const direction = context.directions.find(item => item.id === record.direction);
       if (direction) area.textContent = direction.title;
-      else area.replaceWith("Направление не найдено");
+      else area.replaceWith(uiText("Направление не найдено"));
       return;
     }
-    const related = section("Связанные карточки");
+    const related = section(uiText("Связанные карточки"));
     const shortcuts = node("div", "work-tools");
-    shortcuts.append(newLink("project", id), link("Люди направления", "#people?" + new URLSearchParams({direction:id}), "text-link"));
+    shortcuts.append(newLink("project", id), link(uiText("Люди направления"), "#people?" + new URLSearchParams({direction:id}), "text-link"));
     related.append(shortcuts);
     main.append(related);
     const context = await api("map?" + new URLSearchParams({action:"focus", id})).catch(() => null);
     if (version !== pageVersion) return;
-    if (!context) { related.prepend(link("Открыть карту связей", mapURL, "text-link")); return; }
+    if (!context) { related.prepend(link(uiText("Открыть карту связей"), mapURL, "text-link")); return; }
     const links = node("div", "record-list");
     for (const group of context.groups) {
       for (const child of group.items) {
@@ -383,8 +385,8 @@ import { showVaultCheck } from "./vault-check.js";
       }
     }
     const count = context.groups.reduce((sum, group) => sum + group.total, 0);
-    if (count > links.childElementCount) links.append(link("Все связи · " + count, mapURL, "record-row text-link"));
-    if (!count) links.append(node("p", "muted", "Связанных карточек пока нет."));
+    if (count > links.childElementCount) links.append(link(uiText("Все связи · ") + count, mapURL, "record-row text-link"));
+    if (!count) links.append(node("p", "muted", uiText("Связанных карточек пока нет.")));
     shortcuts.before(links);
   }
 
@@ -395,20 +397,20 @@ import { showVaultCheck } from "./vault-check.js";
     const selectedLine = record.fieldSources?.[selectedField]?.line ||
       (!outdated && Number.isSafeInteger(requestedLine) && requestedLine > 0 && requestedLine <= record.raw.split(/\r?\n/).length
         ? requestedLine : null);
-    if (outdated) panel.append(notice("Карточка изменилась после открытия обзора. Сверьте новую версию."),
-      link("Вернуться к обзору", "#overview", "text-link"));
-    if (fullWorkspace) meta.append(button("Открыть в Obsidian ↗", "intake-action",
+    if (outdated) panel.append(notice(uiText("Карточка изменилась после открытия обзора. Сверьте новую версию.")),
+      link(uiText("Вернуться к обзору"), "#overview", "text-link"));
+    if (fullWorkspace) meta.append(button(uiText("Открыть в Obsidian ↗"), "intake-action",
       () => openObsidianSource(record.path, selectedLine)));
-    if (selectedField && !selectedLine) panel.append(node("p","muted","Поле сейчас не задано."));
+    if (selectedField && !selectedLine) panel.append(node("p","muted",uiText("Поле сейчас не задано.")));
     const sourceBox = node("details","record-source");
     sourceBox.open = Boolean(selectedLine) || params.get("source") === "1";
-    const sourceSummary = node("summary", "text-link", "Исходник" + (selectedLine ? " · строка " + selectedLine : ""));
+    const sourceSummary = node("summary", "text-link", uiText("Исходник") + (selectedLine ? uiText(" · строка ") + selectedLine : ""));
     sourceSummary.title = record.path;
     sourceBox.append(sourceSummary, node("p", "record-path", record.path));
     const lines = node("div", "source-lines");
     lines.tabIndex = 0;
     lines.setAttribute("role", "region");
-    lines.setAttribute("aria-label", "Строки файла " + record.path);
+    lines.setAttribute("aria-label", uiText("Строки файла ") + record.path);
     function showSource() {
       if (!sourceBox.open || lines.childElementCount) return;
       record.raw.split(/\r?\n/).forEach((line,index) => {
@@ -429,14 +431,14 @@ import { showVaultCheck } from "./vault-check.js";
       sourceBox.addEventListener("toggle", () => { body.hidden = sourceBox.open; });
       panel.append(body);
     }
-    if (!record.body && !record.aliases?.length && record.type !== "project") panel.append(node("p","muted","Текст карточки пока пуст."));
+    if (!record.body && !record.aliases?.length && record.type !== "project") panel.append(node("p","muted",uiText("Текст карточки пока пуст.")));
     if (selectedLine) {
       const highlight = lines.querySelector(".highlight");
       if (highlight) lines.scrollTop = highlight.offsetTop - (lines.clientHeight - highlight.offsetHeight) / 2;
     } else if (params.get("section")) {
       const heading = recordSection(main, params.get("section"));
       if (heading) heading.scrollIntoView({block:"start"});
-      else meta.append(node("p", "muted", "Раздел «" + params.get("section") + "» не найден."));
+      else meta.append(node("p", "muted", uiText("Раздел «") + params.get("section") + uiText("» не найден.")));
     }
   }
 
@@ -448,11 +450,11 @@ import { showVaultCheck } from "./vault-check.js";
     const properties = node("div", "editor-property-fields");
     if (record) {
       const details = node("details", "editor-properties");
-      details.append(node("summary", "", "Свойства карточки"), properties);
+      details.append(node("summary", "", uiText("Свойства карточки")), properties);
       form.append(details);
       properties.addEventListener("invalid", () => { details.open = true; }, true);
     } else {
-      main.replaceChildren(pageHead(context.name, compact ? "Создать проект" : "Новая карточка"), form);
+      main.replaceChildren(pageHead(context.name, compact ? uiText("Создать проект") : uiText("Новая карточка")), form);
       form.append(properties);
     }
     const type = node("select");
@@ -460,7 +462,7 @@ import { showVaultCheck } from "./vault-check.js";
     type.value = record?.type || kind || "note";
     if (!type.value) type.value = "note";
     type.disabled = Boolean(id) || compact;
-    properties.append(labelled("Тип карточки", type));
+    properties.append(labelled(uiText("Тип карточки"), type));
     const controls = {};
     function input(key, caption, tag = "input", parent = properties) {
       const field = node(tag);
@@ -469,13 +471,13 @@ import { showVaultCheck } from "./vault-check.js";
       parent.append(labelled(caption, field));
       return field;
     }
-    const title = input("title", "Название");
+    const title = input("title", uiText("Название"));
     title.required = true;
-    const area = input("direction", "Направление", "select");
-    area.append(option("", "Без направления"), ...context.directions.map(r => option(r.id,r.title)));
+    const area = input("direction", uiText("Направление"), "select");
+    area.append(option("", uiText("Без направления")), ...context.directions.map(r => option(r.id,r.title)));
     const initialDir = record ? record.direction : params.get("direction");
-    if (initialDir && !context.directions.some(r => r.id === initialDir)) area.append(option(initialDir, "Направление не найдено · " + initialDir));
-    const aliases = input("aliases", "Другие названия (по одному в строке)", "textarea");
+    if (initialDir && !context.directions.some(r => r.id === initialDir)) area.append(option(initialDir, uiText("Направление не найдено · ") + initialDir));
+    const aliases = input("aliases", uiText("Другие названия (по одному в строке)"), "textarea");
     aliases.rows = 2;
     const meta = node("div", "editor-metadata");
     for (const [key,caption] of Object.entries(fields)) {
@@ -492,7 +494,7 @@ import { showVaultCheck } from "./vault-check.js";
     const body = node("textarea");
     body.name = "body";
     controls.body = body;
-    form.append(markdownEditor({node, button}, body, {label:"Текст карточки", render:text =>
+    form.append(markdownEditor({node, button}, body, {label:uiText("Текст карточки"), render:text =>
       recordDocument(record || {}, text, {link, embedded})}));
     function valuesOf(item) {
       return Object.fromEntries(Object.keys(controls).map(key => {
@@ -505,8 +507,8 @@ import { showVaultCheck } from "./vault-check.js";
     let requestId = crypto.randomUUID(), sentSignature;
     documentForm({node, button, notice}, {form, fields:controls, original:record, valuesOf,
       read:record && read,
-      dialog:record && {title:"Редактировать карточку", context:record.title, initialFocus:body, trigger},
-      cancel:!record && link("Отменить", compact ? "#activity" : "#records", "button button-secondary"),
+      dialog:record && {title:uiText("Редактировать карточку"), context:record.title, initialFocus:body, trigger},
+      cancel:!record && link(uiText("Отменить"), compact ? "#activity" : "#records", "button button-secondary"),
       save(values, baseline, revision) {
         const payload = {title:values.title.trim(), body:values.body, aliases:values.aliases.split("\n").map(v => v.trim()).filter(Boolean),
           direction:type.value === "direction" ? null : values.direction || null};
@@ -607,11 +609,11 @@ import { showVaultCheck } from "./vault-check.js";
         else await overview();
       }
       if (version !== pageVersion) return;
-      document.title = (main.querySelector("h1")?.textContent || "Хранилище") + " · Второй мозг";
+      document.title = (main.querySelector("h1")?.textContent || uiText("Хранилище")) + uiText(" · Второй мозг");
     } catch (error) {
       if (version === pageVersion) {
-        main.replaceChildren(notice(error.message),button("Повторить", "button button-secondary", render));
-        if (!compact && page !== "check") main.append(link("Проверить хранилище", "#check", "button button-secondary"));
+        main.replaceChildren(notice(error.message),button(uiText("Повторить"), "button button-secondary", render));
+        if (!compact && page !== "check") main.append(link(uiText("Проверить хранилище"), "#check", "button button-secondary"));
       }
     } finally {
       if (version === pageVersion) main.removeAttribute("aria-busy");

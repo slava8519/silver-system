@@ -1,5 +1,5 @@
 const obsidianOrigin = "app://obsidian.md";
-const workspacePath = /^\/(?:$|about\.html$|(?:source|report-source|evidence|original|attachment)\/)/;
+const workspacePath = /^\/(?:$|about\.html$|guide$|(?:source|report-source|evidence|original|attachment)\/)/;
 
 function localRoute(url) {
   return url.pathname + url.search + url.hash;
@@ -20,6 +20,8 @@ export function workspaceLink(href, current) {
   let url;
   try { url = new URL(href, page); } catch { return href; }
   if (url.origin !== page.origin || !workspacePath.test(url.pathname)) return href;
+  const language = page.searchParams.get("lang");
+  if ((language === "en" || language === "ru") && !url.searchParams.has("lang")) url.searchParams.set("lang", language);
   url.searchParams.set("embed", "workspace");
   url.searchParams.set("binding", page.searchParams.get("binding") || "");
   return localRoute(url);

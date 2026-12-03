@@ -1,0 +1,128 @@
+"""Language selection for local browser pages and their requests."""
+
+from html import escape
+from http.cookies import CookieError, SimpleCookie
+from functools import lru_cache
+import json
+from pathlib import Path
+import re
+from urllib.parse import parse_qsl, urlencode, urlsplit
+
+LANGUAGES = ("ru", "en")
+_SLOT = re.compile(r"(\{\d+\})")
+
+
+@lru_cache(maxsize=1)
+def _diagnostics():
+    entries = json.loads(Path(__file__).with_name("web-messages.en.json").read_text(encoding="utf-8"))
+    patterns = []
+    for template, translation in entries.items():
+        parts = _SLOT.split(template)
+        if len(parts) > 1:
+            pattern = "".join("(.*?)" if _SLOT.fullmatch(p) else re.escape(p) for p in parts)
+            patterns.append((parts[0], re.compile(pattern, re.DOTALL), translation))
+    # Prefer the most specific prefix over a generic "field: value" message.
+    patterns.sort(key=lambda entry: (len(entry[0]), len(entry[1].pattern)), reverse=True)
+    return entries, patterns
+
+
+def english_message(message):
+    """Translate a program diagnostic while preserving interpolated record data."""
+    if not message or not re.search("[А-Яа-яЁё]", message):
+        return message
+    entries, patterns = _diagnostics()
+    if message in entries:
+        return entries[message]
+    if len(message) < 4000:
+        for prefix, pattern, translation in patterns:
+            if message.startswith(prefix):
+                matched = pattern.fullmatch(message)
+                if matched:
+                    return _SLOT.sub(lambda m: matched[int(m[0][1:-1]) + 1], translation)
+    return message
+
+
+def _warning(item):
+    if isinstance(item, str):
+        return english_message(item)
+    if isinstance(item, dict) and isinstance(item.get("message"), str):
+        return {**item, "message": english_message(item["message"])}
+    return item
+
+
+def english_response(path, data):
+    """Translate transport-owned fields only. An answer or saved reason is source data."""
+    if "error" in data:
+        return {**data, "error": english_message(data["error"])}
+    result = dict(data)
+    if path == "/api/ask" and data.get("message"):
+        result["message"] = english_message(data["message"])
+    if "warnings" in data and isinstance(data["warnings"], list):
+        result["warnings"] = [_warning(w) for w in data["warnings"]]
+    if path == "/api/people" and data.get("warning"):
+        result["warning"] = _warning(data["warning"])
+    if path == "/api/check" and isinstance(data.get("issues"), dict):
+        result["issues"] = {**data["issues"], "items": [_warning(w) for w in data["issues"]["items"]]}
+    if path == "/api/record" and "warnings" in (data.get("projectUpdates") or {}):
+        updates = data["projectUpdates"]
+        result["projectUpdates"] = {**updates, "warnings": [_warning(w) for w in updates["warnings"]]}
+    if path == "/api/plan/scenario/preview" and "rows" in data:
+        result["rows"] = [{**row, "reason": english_message(row["reason"])} for row in data["rows"]]
+    return result
+
+
+def request_language(headers, params, binding, default):
+    explicit = params.get("lang")
+    if explicit in LANGUAGES:
+        return explicit
+    header = headers.get("X-Brain-Language")
+    if header in LANGUAGES:
+        return header
+    # A link or fetch from a language-specific tab keeps that tab's language.
+    # A fresh visit uses the saved choice for this vault, across local ports.
+    referer = headers.get("Referer", "")
+    try:
+        page = urlsplit(referer)
+        if page.scheme == "http" and page.netloc == headers.get("Host"):
+            previous = dict(parse_qsl(page.query)).get("lang")
+            if previous in LANGUAGES:
+                return previous
+    except ValueError:
+        pass
+    cookie = SimpleCookie()
+    try:
+        cookie.load(headers.get("Cookie", ""))
+        saved = cookie.get(cookie_name(binding))
+        if saved and saved.value in LANGUAGES:
+            return saved.value
+    except CookieError:
+        pass
+    return default
+
+
+def cookie_name(binding):
+    return "second_brain_lang_" + binding[:16]
+
+
+def switch_link(request_path, language):
+    parts = urlsplit(request_path)
+    other, label = ("en", "English") if language == "ru" else ("ru", "Русский")
+    # Keep embed, vault binding, citation coordinates and handbook page.
+    query = [(key, value) for key, value in parse_qsl(parts.query, keep_blank_values=True) if key != "lang"]
+    href = "?" + urlencode([*query, ("lang", other)])
+    return (f'<a class="language-switch" href="{escape(href, quote=True)}" '
+            f'lang="{other}" hreflang="{other}" aria-label="{label}" data-language-switch>'
+            f'<span class="language-full">{label}</span><span class="language-short" aria-hidden="true">{other.upper()}</span></a>')
+
+
+def page_controls(page, request_path, language):
+    switch = switch_link(request_path, language)
+    masthead = '<div class="masthead-utilities">'
+    if masthead in page:
+        page = page.replace(masthead, masthead + switch, 1)
+    else:
+        about = '<a class="about-home"'
+        if about in page:
+            guide = "User guide" if language == "en" else "Справочник"
+            page = page.replace(about, switch + f'<a class="about-home" href="/guide?lang={language}">{guide}</a>' + about, 1)
+    return page.replace("</head>", '<script type="module" src="/language-switch.js"></script></head>', 1)
