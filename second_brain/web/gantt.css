@@ -50,6 +50,38 @@
 .gantt-mode-switch button[aria-pressed=true] { background: #334e39; color: #fffefa; }
 .gantt-toolbar-end { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: auto; }
 .gantt-toolbar-end select { margin-right: 4px; }
+.gantt-share-tools { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-left: auto; }
+.gantt-toolbar-end ~ .gantt-share-tools { margin-left: 0; }
+.gantt-share-manual { flex: 0 0 auto; padding: 4px clamp(10px,1.6vw,28px) 6px; border-top: 1px solid #d5dcd6; background: #f7f8f6; }
+.gantt-share-input {
+  width: min(100%, 42rem); border: 1px solid #ced5c7; border-radius: 6px; background: #fffefa;
+  color: var(--work-ink); padding: 4px 8px; font: 400 12px/1.35 ui-monospace, Menlo, monospace;
+}
+body.gantt-present .planning-main { padding: 0; max-width: none; }
+body.gantt-present .gantt-intro { padding: 6px clamp(10px,1.6vw,28px); }
+body.gantt-present .gantt-heading { flex-wrap: wrap; gap: 6px 12px; }
+body.gantt-present .gantt-heading .gantt-plan-chooser {
+  border: 1px solid #ced5c7; border-radius: 6px; background: #fffefa; color: var(--work-ink);
+  padding: 3px 8px; min-height: 29px; font: 500 13px/1.35 var(--sans); max-width: min(80vw,300px); flex: 0 1 auto;
+}
+body.gantt-present .gantt-present-toggle {
+  background: #334e39; border-color: #334e39; color: #fffefa; font-weight: 600;
+}
+body.gantt-present .gantt-present-toggle:hover { background: #243b2a; border-color: #243b2a; }
+body.gantt-present .gantt-context-toggle,
+body.gantt-present .gantt-plan-context,
+body.gantt-present .gantt-add-milestone,
+body.gantt-present .gantt-grip,
+body.gantt-present .gantt-readiness-edit,
+body.gantt-present .gantt-date-actions,
+body.gantt-present .gantt-scope-action,
+body.gantt-present .gantt-parent-editor,
+body.gantt-present .gantt-project-inspector .project-updates-heading button,
+body.gantt-present .gantt-brief > .gantt-pane-heading > .gantt-action,
+body.gantt-present .gantt-history > .gantt-pane-heading > .gantt-action,
+body.gantt-present .gantt-events > .gantt-event > .gantt-event-head > .gantt-action,
+body.gantt-present .gantt-dependencies > .gantt-pane-heading > .gantt-action,
+body.gantt-present .gantt-dependencies > .gantt-action { display: none; }
 .gantt-okr-filter { min-width: 0; width: clamp(9rem,14vw,15rem); max-width: 100%; }
 .gantt-tree-unlinked { margin-inline-start: 6px; font-size: 11px; color: #61705f; }
 .gantt-tree-kind { color: #53674e; font-size: 11px; flex-shrink: 0; }
@@ -298,7 +330,7 @@
   .gantt-fit .gantt-grid tr > :first-child { width: 42%; }
   .gantt-fit .gantt-ticks span { font-size: 10px; }
   .gantt-fit .gantt-axis-title { font-size: 10px; }
-  .gantt-toolbar-end { margin-left: 0; }
+  .gantt-toolbar-end, .gantt-share-tools { margin-left: 0; }
   .gantt-grid tr > :first-child { width: 155px; }
   .gantt-list-grid td, .gantt-board table thead th { padding-inline: 6px; }
   .gantt-task { padding-left: 12px; font-size: 13px; }
@@ -313,8 +345,8 @@
 /* Keep the chart controls reachable in narrow leaves and short windows. */
 @media (max-width: 1024px), (max-height: 590px) {
   .gantt-toolbar { overflow-x: auto; flex-wrap: nowrap; padding: 3px 9px; }
-  .gantt-toolbar > *, .gantt-toolbar-end > * { flex: none; }
-  .gantt-toolbar-end { flex-wrap: nowrap; }
+  .gantt-toolbar > *, .gantt-toolbar-end > *, .gantt-share-tools > * { flex: none; }
+  .gantt-toolbar-end, .gantt-share-tools { flex-wrap: nowrap; }
   .gantt-toolbar .gantt-okr-filter { max-width: 12rem; }
 }
 @media (max-height: 590px) {

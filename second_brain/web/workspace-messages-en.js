@@ -1393,5 +1393,11 @@ export const enMessages = {
   "»": "”",
   "», ID ": "”, ID ",
   "», «": "”, “",
-  "».": "”."
+  "».": "”.",
+  "Режим показа": "Presentation mode",
+  "Выйти из режима показа": "Exit presentation mode",
+  "Скопировать ссылку": "Copy link",
+  "Ссылка скопирована.": "Link copied.",
+  "Ссылка для ручного копирования": "Link for manual copying",
+  "Скопируйте выделенную ссылку.": "Copy the selected link."
 };

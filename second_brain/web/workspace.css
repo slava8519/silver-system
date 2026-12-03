@@ -298,3 +298,5 @@ summary.folder-row:is(:hover,:focus-visible) { background: #edf2e6; }
   .masthead .masthead-utilities { gap: 7px; }
   .section-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
+body.gantt-present .masthead,
+body.gantt-present.gantt-embed .masthead:has(.workspace-back:not([hidden])) { display: none; }
