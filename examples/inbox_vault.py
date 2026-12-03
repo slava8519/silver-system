@@ -6,8 +6,8 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from second_brain import demo_cleanup, storage
-from second_brain.examples import create_examples
+from examples.planning_vault import create_examples
+from second_brain import storage
 from second_brain.inbox import Inbox
 from second_brain.routing import Routing
 
@@ -77,7 +77,7 @@ def generate(destination, *, with_teams=False):
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as temporary:
         root = Path(temporary) / "vault"
-        create_examples(root, bilingual=False)
+        create_examples(root)
         directions = {record["title"]: record["id"] for _, record in storage.iter_records(root)
                       if record["type"] == "direction"}
         for title, (instructions, fields, scopes) in RULES.items():
@@ -96,7 +96,6 @@ def generate(destination, *, with_teams=False):
             (root / "Inbox" / name).write_text(content, encoding="utf-8")
         if with_teams:
             _add_teams(root, directions)
-        demo_cleanup.record_seed(root)
         if destination.exists() or destination.is_symlink():
             raise FileExistsError(f"Каталог учебного хранилища уже занят: {destination}")
         root.rename(destination)

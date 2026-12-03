@@ -56,14 +56,9 @@ class WorkingInterfaceTests(unittest.TestCase):
                 stale = conn.getresponse()
                 self.assertEqual(stale.status, 409)
                 stale.read()
-                conn.request("GET", "/api/guide")
-                guide = conn.getresponse()
-                self.assertEqual(guide.status, 404)
-                guide.read()
             finally:
                 httpd.shutdown()
                 worker.join()
-        self.assertFalse((root / "Settings" / "Demo").exists())
 
 
 if __name__ == "__main__":

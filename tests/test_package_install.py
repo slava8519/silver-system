@@ -31,7 +31,6 @@ class PackageInstallTests(unittest.TestCase):
         shutil.copyfile(REPO / "tools/install.py", self.package / "install.py")
         for source in (REPO / "second_brain").glob("*.py"):
             self.put(".runtime/second_brain/" + source.name, source.read_bytes())
-        self.put(".runtime/examples/scenarios.json", (REPO / "examples/scenarios.json").read_bytes())
         for name in install.PLUGIN_FILES:
             self.put(install.PLUGIN + name, (REPO / "plugins/obsidian-gantt" / name).read_bytes())
         self.put(SKILL, b"official skill\n")
@@ -87,34 +86,24 @@ class PackageInstallTests(unittest.TestCase):
                                           "overview", "--brief"], cwd=self.vault / ".runtime", text=True)
         self.assertEqual(json.loads(result)["counts"]["direction"], 0)
 
-    def test_first_install_language_for_empty_and_demo_vaults_survives_updates(self):
-        for language, other, start, home, demo_home in (
-            ("ru", "en", "# С чего начать", "# Мой второй мозг", "# Три направления в одном хранилище"),
-            ("en", "ru", "# Getting started", "# My Second Brain", "# Three areas in one vault"),
+    def test_first_install_language_for_empty_vaults_survives_updates(self):
+        for language, other, start, home in (
+            ("ru", "en", "# С чего начать", "# Мой второй мозг"),
+            ("en", "ru", "# Getting started", "# My Second Brain"),
         ):
-            for demo in (False, True):
-                with self.subTest(language=language, demo=demo):
-                    self.vault = self.base / (language + ("-demo" if demo else "-work"))
-                    options = ["--demo"] if demo else []
-                    self.command("--lang", language, *options)
-                    self.assertEqual((self.vault / "Home.md").read_text(encoding="utf-8").splitlines()[0],
-                                     demo_home if demo else home)
-                    self.assertEqual((self.vault / "Start-Here.md").read_text(encoding="utf-8").splitlines()[0], start)
-                    self.assertEqual((self.vault / "Settings/interface-language.txt").read_text().strip(), language)
-                    before = self.all_bytes()
-                    self.assertEqual(self.command("--lang", other, *options)["filesChanged"], 0)
-                    self.assertEqual(self.all_bytes(), before)
+            with self.subTest(language=language):
+                self.vault = self.base / (language + "-work")
+                self.command("--lang", language)
+                self.assertEqual((self.vault / "Home.md").read_text(encoding="utf-8").splitlines()[0], home)
+                self.assertEqual((self.vault / "Start-Here.md").read_text(encoding="utf-8").splitlines()[0], start)
+                self.assertEqual((self.vault / "Settings/interface-language.txt").read_text().strip(), language)
+                before = self.all_bytes()
+                self.assertEqual(self.command("--lang", other)["filesChanged"], 0)
+                self.assertEqual(self.all_bytes(), before)
 
-    def test_demo_is_idempotent_and_never_inserted_into_working_vault(self):
-        self.assertTrue(self.command("--demo")["demoCreated"])
-        self.assertEqual(len(list((self.vault / "Directions").glob("*.md"))), 3)
-        self.assertFalse(self.command("--demo")["demoCreated"])
-        self.assertEqual(self.command("--demo")["filesChanged"], 0)
-        self.vault = self.base / "Working"
-        self.command()
-        before = self.all_bytes()
-        self.assertIn("демо", self.command("--demo", success=False))
-        self.assertEqual(self.all_bytes(), before)
+    def test_demo_flag_is_no_longer_supported(self):
+        self.command("--demo", success=False)
+        self.assertFalse(self.vault.exists())
 
     def test_update_preserves_user_files_removed_pages_settings_and_unknown_files(self):
         self.command()

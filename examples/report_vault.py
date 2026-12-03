@@ -6,7 +6,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from second_brain import demo_cleanup, reports, storage
+from second_brain import reports, storage
 
 
 def populate(root):
@@ -82,7 +82,6 @@ def generate(destination):
         with (root / "Home.md").open("a", encoding="utf-8") as page:
             page.write("\n## Учебная редакция\n\nВсе данные в этом хранилище вымышлены. "
                        "В админке откройте «Отчёты», выберите выпуск и сверьте текст с основанием.\n")
-        demo_cleanup.record_seed(root)
         if destination.exists() or destination.is_symlink():
             raise FileExistsError(destination)
         root.rename(destination)

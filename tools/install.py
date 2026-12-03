@@ -172,18 +172,18 @@ def raise_error(error):
     raise error
 
 
-def initialize_template(staging, payload, demo, language):
+def initialize_template(staging, payload, language):
     # Run only manifest-verified runtime bytes, separate from the owner's installed code.
     runtime = staging / "program"
     for name, value in payload.items():
-        if name.startswith((".runtime/second_brain/", ".runtime/examples/")):
+        if name.startswith(".runtime/second_brain/"):
             path = runtime / name[len(".runtime/"):]
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(value)
     template = staging / "vault"
     launcher = "import runpy,sys;sys.path.insert(0,sys.argv.pop(1));runpy.run_module('second_brain',run_name='__main__')"
     subprocess.run([sys.executable, "-I", "-B", "-c", launcher, str(runtime), "--vault", str(template),
-                    "examples" if demo else "init", "--lang", language], cwd=staging, check=True, stdout=subprocess.DEVNULL)
+                    "init", "--lang", language], cwd=staging, check=True, stdout=subprocess.DEVNULL)
     with (template / "Start-Here.md").open("a", encoding="utf-8") as starter:
         starter.write("\n[English user guide](.runtime/docs/guide.en.md) · [Русский справочник](.runtime/docs/guide.md)\n")
     return template
@@ -422,7 +422,7 @@ def install_lock(root):
         os.close(fd)
 
 
-def install(package, destination, demo=False, backup_dir=None, should_install=None, *, language="ru"):
+def install(package, destination, backup_dir=None, should_install=None, *, language="ru"):
     if language not in ("ru", "en"):
         raise InstallError("Choose English (en) or Russian (ru).")
     root = root_path(destination)
@@ -444,22 +444,19 @@ def install(package, destination, demo=False, backup_dir=None, should_install=No
         empty = not root.exists() or not any(root.iterdir())
         # A caller connecting a vault can reuse an installation another process just finished.
         if should_install is not None and not should_install(root, empty):
-            return {"vault": str(root), "filesChanged": 0, "demoCreated": False, "backup": None}
+            return {"vault": str(root), "filesChanged": 0, "backup": None}
         stage = Path(temporary)
         previous_raw = content(inside(root, BASE))
         previous = manifest(previous_raw) if previous_raw is not None else None
         legacy, legacy_directories = migration_files(root)
         portable_paths(files.keys() | (previous or {}).get("files", {}).keys() | legacy.keys())
-        seed_demo = demo and empty
-        if demo and not seed_demo and not inside(root, ".second-brain-demo/seed.json").is_file():
-            raise InstallError("Для демо выберите новый или пустой каталог. Рабочие записи уже существуют.")
         plan = Plan(root)
         plan.program(data, files, previous, legacy, bool(backup))
         if plan.conflicts:
             raise InstallError("Установка требует сверки:\n" + "\n".join(plan.conflicts))
         first_install = previous is None and not inside(root, ".runtime/second_brain/__main__.py").is_file()
         if first_install:
-            plan.seed(initialize_template(stage, files, seed_demo, language))
+            plan.seed(initialize_template(stage, files, language))
         if previous is None:
             plan.configure(sys.executable, first_install, language)
         plan.file(BASE, previous_raw, json_bytes(data))
@@ -478,14 +475,13 @@ def install(package, destination, demo=False, backup_dir=None, should_install=No
             path = inside(root, parent.relative_to(root).as_posix())
             if path.is_dir() and not any(path.iterdir()):
                 path.rmdir()
-        return {"vault": str(root), "filesChanged": len(plan.changes), "demoCreated": seed_demo,
+        return {"vault": str(root), "filesChanged": len(plan.changes),
                 "backup": str(backup) if backup and plan.backup else None}
 
 
 def main():
     parser = argparse.ArgumentParser(description="Install or update Second Brain / Установить или обновить Второй мозг")
     parser.add_argument("vault", type=Path, help="vault folder / путь к хранилищу")
-    parser.add_argument("--demo", action="store_true", help="seed a new demo vault / создать учебное хранилище")
     parser.add_argument("--lang", choices=("ru", "en"), default="ru",
                         help="language for a new vault / язык нового хранилища (ru, en)")
     parser.add_argument("--backup-dir", type=Path, help="back up replaced program files outside the vault / "
@@ -494,7 +490,7 @@ def main():
     try:
         if sys.version_info < (3, 9):
             raise InstallError("Нужен Python 3.9 или новее.")
-        result = install(Path(__file__).resolve().parent, args.vault, args.demo, args.backup_dir, language=args.lang)
+        result = install(Path(__file__).resolve().parent, args.vault, args.backup_dir, language=args.lang)
     except (ValueError, OSError, sqlite3.Error, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Ошибка установки: {error}\n")
     print(json.dumps(result, ensure_ascii=False))

@@ -1,10 +1,9 @@
-from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
 from examples.gantt_vault import generate
-from second_brain import demo_cleanup, storage
+from second_brain import storage
 from second_brain.batch import Batch
 from second_brain.project_gantt import ProjectGantt
 from second_brain.project_updates import read_updates
@@ -23,7 +22,6 @@ class ProjectUpdatesExampleTests(unittest.TestCase):
             self.assertEqual([event["date"] for event in updates["events"]],
                              ["2026-11-26", "2026-11-24", "2026-11-20"])
             self.assertEqual(updates["brief"]["sources"], updates["events"][0]["sources"])
-            manifest, _ = demo_cleanup._seed(root)
             batch = Batch(root)
             rule = next(row for row in batch.routing.rules() if row["direction"] == project["direction"])
             self.assertIsNone(rule["revision"])
@@ -37,7 +35,6 @@ class ProjectUpdatesExampleTests(unittest.TestCase):
                 self.assertIn(event["date"], source["quote"])
                 receipt = "Sources/Processed/" + source["id"] + ".md"
                 self.assertTrue((root / receipt).is_file())
-                self.assertEqual(manifest[receipt], sha256((root / receipt).read_bytes()).hexdigest())
             with self.assertRaises(FileExistsError):
                 generate(path, with_project_updates=True)
 

@@ -53,8 +53,8 @@ class InterfaceLanguageTests(unittest.TestCase):
                 self.assertIn("How", get(port, "/about.html", browser)[2])
                 status, _, text = get(port, "/guide", browser)
                 self.assertEqual(status, 200)
-                self.assertIn('id="explore-the-guided-demo"', text)
-                self.assertIn('id="пройти-деморежим"', text)
+                self.assertIn('id="open-a-working-vault"', text)
+                self.assertIn('id="открыть-рабочее-хранилище"', text)
                 self.assertEqual(get(port, "/guide?lang=ru", browser)[1]["Content-Language"], "ru")
                 self.assertEqual(get(port, "/guide?page=../../Home")[0], 404)
             with running(second) as port:

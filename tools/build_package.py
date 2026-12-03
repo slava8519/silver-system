@@ -30,9 +30,9 @@ RUNTIME_FILES = {
     """,
     "second_brain": """
         __init__.py __main__.py archive_reader.py history_archive.py batch.py brief.py capture.py check_records.py check_snapshots.py
-        check_sources.py cycles.py demo.py demo_cleanup.py dependencies.py direction_overview.py
-        evidence.py examples.py gantt.py gantt_brief_format.py gantt_feedback.py gantt_group_cards.py
-        gantt_groups.py inbox.py inbox_activity.py inbox_archive.py intake_cli.py legacy_examples.py markdown_sections.py okr.py
+        check_sources.py cycles.py dependencies.py direction_overview.py
+        evidence.py gantt.py gantt_brief_format.py gantt_feedback.py gantt_group_cards.py
+        gantt_groups.py inbox.py inbox_activity.py inbox_archive.py intake_cli.py markdown_sections.py okr.py
         okr_cli.py okr_criteria.py okr_editing.py okr_links.py okr_progress.py okr_progress_cli.py okr_web.py
         people.py plan_dates.py plan_readiness.py plan_scope.py plan_transaction.py plan_tree.py planning.py planning_cli.py
         project_activity.py project_activity_cli.py project_feedback.py project_gantt.py
@@ -43,21 +43,20 @@ RUNTIME_FILES = {
         guide_web.py web_language.py web-messages.en.json webserver.py weekly_evidence.py weekly_report.py work_control.py workspace.py
     """,
     "second_brain/web": """
-        about-map.css about.css about.html activity-help.css activity-help.js app.css app.js
-        batch.js capture.js demo-cleanup.js direction-states.js document-form.js editor-dialog.js editor.css
+        about-map.css about.css about.html activity-help.css activity-help.js app.css
+        batch.js capture.js direction-states.js document-form.js editor-dialog.js editor.css
         markdown-editor.js markdown-format.js gantt-axis.js gantt-cycle.js
         gantt-dependencies.js gantt-detail-text.js gantt-detail.js gantt-inspector.css gantt-layers.css
         gantt-layers.js gantt-okr-detail.js gantt-okr-forms.js gantt-okr-source.js gantt-okr-tracking.js
         gantt-okr-values.js gantt-okr.js gantt-rows.js gantt-tree.js gantt-work-events.js gantt.css
-        gantt.js gantt-scope.js inbox-activity.js index.html intake.js note-links.js obsidian-workspace.js overview-commands.js
+        gantt.js gantt-scope.js inbox-activity.js intake.js note-links.js obsidian-workspace.js overview-commands.js
         overview-folders.js overview.css project-activity.js project-participation.js project-updates.js record-document.js
         relation-map-help.js relation-map.css relation-map.js report-document.js report-forms.js
         report-template-changes.js reports.css reports.js teams.js vault-check.js workspace.css
         workspace.html workspace.js workspace-navigation.js workspace-language.js workspace-messages-en.js
-        demo-language.js guide.css language-switch.js
+        guide.css language-switch.js
     """,
-    "second_brain/web/images": "desk.jpg perfume.jpg personal.jpg work.jpg",
-    "second_brain/web/en": "index.html workspace.html about.html",
+    "second_brain/web/en": "workspace.html about.html",
     PLUGIN: "README.md " + " ".join(PLUGIN_FILES),
 }
 SKILLS = {
@@ -87,9 +86,8 @@ Use `python3 install.py "../MyVault" --lang en` for English starter pages and da
 
 На macOS и Linux выполните `python3 install.py "/путь/к/MyVault"`.
 На Windows выполните `py -3 install.py "C:\\путь\\к\\MyVault"`.
-Для учебного хранилища добавьте к команде `--demo`.
 Для английских стартовых страниц добавьте `--lang en`, для русских — `--lang ru`.
-В шапке админки, демо и справочника можно переключиться между English и Русский.
+В шапке админки и справочника можно переключиться между English и Русский.
 
 Перед обновлением сделайте полную копию папки хранилища, включая скрытые каталоги.
 Храните её отдельно и проверьте установку на второй копии. Перед установкой в рабочую

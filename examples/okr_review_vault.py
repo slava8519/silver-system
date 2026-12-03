@@ -7,7 +7,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from examples.okr_vault import generate as generate_basic
-from second_brain import demo_cleanup, storage
+from second_brain import storage
 from second_brain.gantt import Gantt
 from second_brain.okr import KeyResults
 from second_brain.okr_progress import Progress
@@ -99,7 +99,6 @@ def generate(destination):
     with tempfile.TemporaryDirectory(dir=target.parent) as staging:
         root = generate_basic(Path(staging) / "vault")
         plan_id, result_id = populate(root)
-        demo_cleanup.record_seed(root)
         if target.exists() or target.is_symlink():
             raise FileExistsError(f"Учебный каталог уже занят: {target}")
         root.rename(target)

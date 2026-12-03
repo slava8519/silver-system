@@ -6,15 +6,29 @@ import unittest
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from second_brain import demo, storage
+from second_brain import storage
+from second_brain.query import WorkspaceQuery
+from second_brain.webserver import server
+
+
+SCENARIOS = json.loads((Path(__file__).resolve().parents[1] / "examples" / "scenarios.json").read_text(encoding="utf-8"))
 
 
 class FreeQuestionTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.vault = demo.DemoVault(Path(temporary.name) / "Three examples")
-        self.root = self.vault.root
+        self.root = storage.initialize(Path(temporary.name) / "Three directions").resolve()
+        self.directions = []
+        for scenario in SCENARIOS:
+            direction_id = storage.read_record(
+                storage.create(self.root, "direction", scenario["direction"], scenario["description"])
+            )["id"]
+            self.directions.append(direction_id)
+            for record in scenario["records"]:
+                storage.create(self.root, record["type"], record["title"], record["body"],
+                               aliases=record["aliases"], direction=direction_id)
+        self.vault = WorkspaceQuery(self.root, self.directions, include_people=False)
 
     def supported(self, question):
         reply = self.vault.ask({"query": question})
@@ -37,7 +51,7 @@ class FreeQuestionTests(unittest.TestCase):
                                      expected[title])
                     self.assertTrue(source["href"].startswith("/source/" + item["id"] + "?"))
 
-    def test_scopes_facts_to_the_three_demo_directions(self):
+    def test_scopes_facts_to_the_selected_directions(self):
         area = storage.read_record(storage.create(self.root, "direction", "Мои дела"))["id"]
         storage.create(self.root, "note", "Мой ключ", "Запасной ключ лежит на балконе.", direction=area)
         storage.create(self.root, "note", "Новый металл", "Метеорит находился в сейфе.", direction=area)
@@ -75,7 +89,7 @@ class FreeQuestionTests(unittest.TestCase):
         self.assertEqual(set(self.supported(query)), {"Запуск кабинета поддержки"})
 
     def test_native_source_links_are_independent_of_the_search_page(self):
-        with demo.server(self.root, 0) as httpd:
+        with server(self.root, 0, mode="work") as httpd:
             worker = threading.Thread(target=httpd.serve_forever, daemon=True)
             worker.start()
             connection = http.client.HTTPConnection("127.0.0.1", httpd.server_port, timeout=5)

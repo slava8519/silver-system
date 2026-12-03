@@ -8,7 +8,6 @@ import sys
 
 from . import brief, intake_cli, okr_cli, okr_progress_cli, plan_tree, planning_cli, project_activity_cli
 from . import project_updates_cli, relation_map_cli, report_cli, search, storage, teams_cli, weekly_report
-from .examples import create_examples
 
 
 def command_line():
@@ -16,17 +15,10 @@ def command_line():
     parser.add_argument("--vault", required=True, type=Path, help="путь к хранилищу")
     commands = parser.add_subparsers(dest="command", required=True)
     init = commands.add_parser("init", help="подготовить пустое хранилище или дополнить существующее")
-    examples = commands.add_parser("examples", help="создать отдельное хранилище с тремя примерами")
-    for command in (init, examples):
-        command.add_argument("--lang", choices=("ru", "en"), help="language for new starter pages / язык новых стартовых страниц")
-    demo = commands.add_parser("demo", help="открыть локальный деморежим в браузере")
-    demo.add_argument("--port", type=int, default=8765, help="локальный порт (по умолчанию 8765)")
-    cleanup = commands.add_parser("demo-cleanup", help="показать, какие учебные файлы можно убрать")
-    cleanup.add_argument("--apply", metavar="РЕВИЗИЯ", help="архивировать учебные файлы по подтверждённому предпросмотру")
+    init.add_argument("--lang", choices=("ru", "en"), help="language for new starter pages / язык новых стартовых страниц")
     work = commands.add_parser("work", help="открыть рабочее хранилище в локальной оболочке")
     work.add_argument("--port", type=int, default=8766)
-    for command in (demo, work):
-        command.add_argument("--lang", choices=("ru", "en"), help="initial interface language / язык интерфейса")
+    work.add_argument("--lang", choices=("ru", "en"), help="initial interface language / язык интерфейса")
     ask = commands.add_parser("ask", help="найти ответ в нескольких записях и показать строки источников")
     ask.add_argument("query")
     ask.add_argument("--direction", action="append", metavar="ID", help="ограничить поиск направлением (повторяемый параметр)")
@@ -154,22 +146,10 @@ def list_records(root, args):
 
 
 def run(args):
-    # Keep the final path component intact so examples detects even a dangling symlink.
-    root = args.vault.expanduser().absolute()
-    if args.command in ("demo", "work"):
+    root = args.vault.expanduser().absolute().resolve()
+    if args.command == "work":
         from .webserver import serve
-        return serve(root, args.port, mode=args.command, language=args.lang)
-    if args.command == "examples":
-        create_examples(root, language=args.lang or "ru")
-        return {"vault": str(root)}
-    if args.command == "demo-cleanup":
-        from . import demo_cleanup
-        if root.is_symlink() or not root.is_dir():
-            raise ValueError("Для очистки выберите существующую папку хранилища.")
-        if args.apply is None:
-            return demo_cleanup.preview(root)
-        return demo_cleanup.apply(root, args.apply)
-    root = root.resolve()
+        return serve(root, args.port, language=args.lang)
     if args.command == "init":
         storage.initialize(root, language=args.lang)
         return {"vault": str(root)}
