@@ -14,9 +14,60 @@ import {activityCatalog} from "./project-activity.js";
 import {planProjects} from "./project-participation.js";
 import {projectUpdatesPanel} from "./project-updates.js";
 
-function urlFor(id, task, scope, group = false) {
-  const params = selectionParams(task, scope, group);
-  return "#plan/" + encodeURIComponent(id) + (params.size ? "?" + params : "");
+export function hasPresentationParam(hash = "") {
+  const query = String(hash).split("?")[1] || "";
+  return new URLSearchParams(query).get("present") === "1";
+}
+
+export function ganttHash({id, projectView = false, task = null, scope = "", group = false, present = false}) {
+  const params = selectionParams(task, projectView ? null : scope, group);
+  if (present) params.set("present", "1");
+  return (projectView ? "#project-gantt/" : "#plan/") + encodeURIComponent(id) + (params.size ? "?" + params : "");
+}
+
+export function ganttShareURL(currentHref, hash) {
+  const url = new URL(currentHref);
+  url.searchParams.delete("embed");
+  url.searchParams.delete("binding");
+  url.hash = hash || "";
+  return url.href;
+}
+
+export async function copyText(text, {clipboard = globalThis.navigator?.clipboard, doc = globalThis.document, focusTarget = null} = {}) {
+  if (clipboard?.writeText) {
+    try {
+      await clipboard.writeText(text);
+      return {ok: true, method: "clipboard"};
+    } catch { /* Embedded views and browser permissions can restrict clipboard access. */ }
+  }
+  if (doc?.createElement && doc?.body) {
+    const field = doc.createElement("textarea");
+    field.value = text;
+    field.setAttribute?.("readonly", "");
+    if (field.style) {
+      field.style.position = "fixed";
+      field.style.opacity = "0";
+      field.style.pointerEvents = "none";
+    }
+    doc.body.append(field);
+    field.focus?.({preventScroll: true});
+    field.select?.();
+    field.setSelectionRange?.(0, text.length);
+    let copied = false;
+    try {
+      copied = doc.execCommand?.("copy") === true;
+    } catch {
+      copied = false;
+    }
+    field.remove?.();
+    focusTarget?.focus?.({preventScroll: true});
+    if (copied) return {ok: true, method: "execCommand"};
+  }
+  return {ok: false, method: "manual"};
+}
+
+function urlFor(id, task, scope, group = false, present = false) {
+  return ganttHash({id, task, scope, group, present});
 }
 const endpoint = (path, id) => path + "?id=" + encodeURIComponent(id);
 
@@ -31,19 +82,37 @@ export function planningView(ui) {
     const projectView = page === "project-gantt";
     const planId = projectView ? null : id;
     const source = endpoint(projectView ? "plan/project-gantt" : "plan", id);
-    const chartURL = (key, scope) => {
-      const group = !!describeRow(plan, key);
-      return projectView ? "#project-gantt/" + encodeURIComponent(id)
-        + (key ? "?" + selectionParams(key, null, group) : "") : urlFor(planId, key, scope, group);
-    };
     const life = new AbortController();
+    life.signal.addEventListener("abort", () => globalThis.document?.body?.classList?.remove("gantt-present"), {once: true});
     dispose = () => life.abort();
     const [catalog, initial] = await Promise.all([projectView ? null : api("plans"), api(source)]);
     if (!view.isConnected) return;
     view.classList.add("gantt-workspace");
+    if (typeof MutationObserver === "function" && view.parentNode) {
+      const observer = new MutationObserver(() => {
+        if (!view.isConnected) dispose();
+      });
+      observer.observe(view.parentNode, {childList: true});
+      life.signal.addEventListener("abort", () => observer.disconnect(), {once: true});
+    }
+    if (typeof window !== "undefined") {
+      window.addEventListener("hashchange", () => {
+        if (!view.isConnected) { dispose(); return; }
+        if (editorDialogOpen()) return;
+        const route = (location.hash.slice(1) || "overview").split("?")[0];
+        const [nextPage, nextId] = route.split("/");
+        if (!nextId || (nextPage !== "plan" && nextPage !== "project-gantt")) dispose();
+      }, {signal: life.signal});
+    }
     const {name: vault, root} = catalog || initial;
-    const query = new URLSearchParams(location.hash.split("?")[1]);
+    const hashQuery = location.hash.split("?")[1] || "";
+    const query = new URLSearchParams(hashQuery);
+    let presenting = hasPresentationParam(location.hash);
     let plan = initial, selected = selectedId || query.get("row"), detail = null, inspector = null;
+    const chartURL = (key, nextScope = scope, present = presenting) => {
+      const group = !!describeRow(plan, key);
+      return ganttHash({id, projectView, task: key, scope: nextScope, group, present});
+    };
     let selectedEntryKey = null;
     let inspectorTrigger = null;
     const rootKey = (projectView ? "project/" : "plan/") + id;
@@ -73,14 +142,17 @@ export function planningView(ui) {
     detailPlace.tabIndex = 0;
     const feedback = node("p", "gantt-status");
     feedback.setAttribute("role", "status");
+    const shareManual = node("div", "gantt-share-manual");
+    shareManual.hidden = true;
     const actions = node("div", "work-tools gantt-plan-actions");
+    let chooser = null;
     if (!projectView) {
-      const chooser = node("select");
+      chooser = node("select", "gantt-plan-chooser");
       chooser.setAttribute("aria-label", uiText("Выбрать план"));
       for (const p of catalog.items) chooser.append(option(p.id, p.status === "closed" ? p.title + uiText(" · закрыт") : p.title));
       chooser.value = planId;
       chooser.addEventListener("change", () => {
-        if (!editorDialogOpen()) go(urlFor(chooser.value));
+        if (!editorDialogOpen()) go(urlFor(chooser.value, null, "", false, presenting));
         else chooser.value = planId;
       });
       actions.append(chooser);
@@ -143,7 +215,50 @@ export function planningView(ui) {
         currentPlan:() => plan, refreshChart:() => refreshAfterEdit(uiText("Состав плана перечитан."))}));
     }
     intro.append(connector, context);
-    view.append(intro, stage, detailPlace, feedback);
+    view.append(intro, stage, detailPlace, feedback, shareManual);
+    function syncPresentation() {
+      if (!view.isConnected) return;
+      document.body?.classList?.toggle("gantt-present", presenting);
+      if (chooser) {
+        if (presenting) connector.append(chooser);
+        else actions.prepend(chooser);
+      }
+    }
+    syncPresentation();
+    function clearShareManual() {
+      shareManual.hidden = true;
+      shareManual.replaceChildren();
+    }
+    function setPresenting(next, {focus = false} = {}) {
+      if (!view.isConnected || savedRefresh || editorDialogOpen()) return;
+      const target = Boolean(next);
+      if (target === presenting) return;
+      presenting = target;
+      clearShareManual();
+      syncPresentation();
+      history.replaceState(history.state, "", chartURL(selected, scope, presenting));
+      const pane = detailPlace.querySelector(".gantt-inspector")?.dataset.pane;
+      const inspectorTop = detailPlace.scrollTop;
+      drawChart();
+      drawInspector(pane);
+      detailPlace.scrollTop = inspectorTop;
+      arrangePicker();
+      fitTickLabels();
+      drawLinks();
+      if (focus) stage.querySelector('[data-control="present"]')?.focus({preventScroll: true});
+    }
+    if (typeof window !== "undefined") {
+      window.addEventListener("keydown", event => {
+        if (event.key !== "Escape" || !presenting || event.defaultPrevented || event.repeat || event.isComposing) return;
+        if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+        if (!view.isConnected || editorDialogOpen() || document.querySelector?.("dialog[open]")) return;
+        let pickerOpen = false;
+        try { pickerOpen = Boolean(layerPanel.matches?.(":popover-open")); } catch {}
+        if (pickerOpen) return;
+        event.preventDefault();
+        setPresenting(false, {focus: true});
+      }, {signal: life.signal});
+    }
     const cycleStatus = closed ? node("div", "cycle-heading-status") : null;
     const cycleDate = closed ? node("time", "cycle-stamp") : null;
     function showCycleLinks() {
@@ -271,6 +386,7 @@ export function planningView(ui) {
         selectedEntryKey = entryKey;
         detail = next;
         feedback.textContent = "";
+        clearShareManual();
         const row = plan.items.find(item => item.id === id);
         if (row && ![...stage.querySelectorAll("tr[data-task]")].some(tr => tr.dataset.task === id)) {
           folded.delete(rootKey);
@@ -472,7 +588,7 @@ export function planningView(ui) {
         controls.append(filter);
       } else scope = "";
       const addWork = button(projectView ? uiText("+ Работа") : uiText("+ Веха"), "gantt-tool", () => {
-        if (savedRefresh || editorDialogOpen()) return;
+        if (savedRefresh || editorDialogOpen() || presenting) return;
         newWorkForm(ui, plan, addWork, item => {
           setSelected(item.id);
           return refreshAfterEdit(projectView ? uiText("Работа добавлена в проект.") : uiText("Веха добавлена в план."));
@@ -515,6 +631,37 @@ export function planningView(ui) {
         controls.append(calendarTools, layerButton, layerPanel);
         controls.addEventListener("scroll", arrangePicker);
       }
+      const shareTools = node("div", "gantt-share-tools");
+      const copyLinkButton = button(uiText("Скопировать ссылку"), "gantt-tool gantt-copy-link", async () => {
+        const shareUrl = ganttShareURL(location.href, chartURL(selected, scope, presenting));
+        clearShareManual();
+        const result = await copyText(shareUrl, {focusTarget: copyLinkButton});
+        if (!view.isConnected) return;
+        if (result.ok) {
+          feedback.textContent = uiText("Ссылка скопирована.");
+          return;
+        }
+        const manualField = node("input", "gantt-share-input");
+        manualField.type = "text";
+        manualField.readOnly = true;
+        manualField.value = shareUrl;
+        manualField.setAttribute("aria-label", uiText("Ссылка для ручного копирования"));
+        shareManual.append(manualField);
+        shareManual.hidden = false;
+        manualField.focus();
+        manualField.select();
+        feedback.textContent = uiText("Скопируйте выделенную ссылку.");
+      });
+      copyLinkButton.dataset.control = "copy-link";
+      const presentButton = button(
+        presenting ? uiText("Выйти из режима показа") : uiText("Режим показа"),
+        presenting ? "gantt-tool gantt-present-toggle is-active" : "gantt-tool gantt-present-toggle",
+        () => setPresenting(!presenting, {focus: true})
+      );
+      presentButton.dataset.control = "present";
+      presentButton.setAttribute("aria-pressed", String(presenting));
+      shareTools.append(copyLinkButton, presentButton);
+      controls.append(shareTools);
       const board = node("div", period.zoom ? "gantt-board" : "gantt-board gantt-fit");
       board.tabIndex = 0;
       board.setAttribute("role", "region"); board.setAttribute("aria-label", projectView ? uiText("Работы проекта") : uiText("Задачи плана"));
@@ -644,7 +791,7 @@ export function planningView(ui) {
         const text = known ? (estimated ? "≈" : "") + progressText(value) : "—";
         const descriptor = known ? (estimated ? uiText("Оценка готовности") : uiText("Готовность")) + " " + progressText(value) : uiText("Готовность не записана");
         cell.title = descriptor + (context ? " · " + context : "");
-        if (row && !closed && !row.missing) {
+        if (row && !closed && !presenting && !row.missing) {
           const edit = button(known ? text : uiText("Указать"), "gantt-percent-edit", event =>
             choose(row.id, {field:"readiness", trigger:event.currentTarget}, false, entryKey));
           edit.dataset.readinessTask = row.id;
@@ -828,7 +975,7 @@ export function planningView(ui) {
               symbol.classList.toggle("cut-start", mark.before); symbol.classList.toggle("cut-end", mark.after);
             }
             lane.append(symbol);
-            if (!closed && (mark.kind === "due" || mark.kind === "forecast")) {
+            if (!closed && !presenting && (mark.kind === "due" || mark.kind === "forecast")) {
               const grip = node("span", "gantt-grip grip-" + mark.kind);
               grip.dataset.layer = mark.kind;
               grip.title = symbol.title + uiText(" · перетащить");
@@ -931,7 +1078,7 @@ export function planningView(ui) {
       inspector = null;
       const group = describeRow(plan, selected);
       function scopeSettings(kind, id, title, exclusion) {
-        return {exclusion, scopeButton:planScopeButton(ui, {plan, kind, id, title, exclusion, refresh:refreshAfterEdit})};
+        return {exclusion, scopeButton: presenting ? null : planScopeButton(ui, {plan, kind, id, title, exclusion, refresh:refreshAfterEdit})};
       }
       if (group?.kind === "project" && detail) {
         const project = node("section", "gantt-project-inspector");
@@ -941,7 +1088,7 @@ export function planningView(ui) {
         const title = node("h2", "", detail.title); title.tabIndex = -1;
         header.append(title, close);
         project.append(header, projectUpdatesPanel(ui, {...detail, vaultName:vault},
-          () => refreshAfterEdit(uiText("Сводка проекта сохранена."))));
+          presenting ? undefined : () => refreshAfterEdit(uiText("Сводка проекта сохранена."))));
         detailPlace.replaceChildren(project);
       } else if (group && detail) {
         inspector = rowInspector(ui, {task:{...detail, readOnly:closed || detail.readOnly}, group, plan, root,
@@ -985,7 +1132,7 @@ export function planningView(ui) {
             if (tr && !window.matchMedia("(max-width: 600px)").matches) tr.scrollIntoView({block: "nearest"});
           }});
         detailPlace.replaceChildren(inspector.element);
-        if (!projectView && plan.items.length > 1) {
+        if (!presenting && !projectView && plan.items.length > 1) {
           const row = plan.items.find(item => item.id === selected);
           const parent = plan.items.find(item => item.id === row.parentId);
           const parents = button(parent ? uiText("Подработа · ") + parent.title : uiText("Вложенность работы"), "gantt-action gantt-parent-editor", () => {
