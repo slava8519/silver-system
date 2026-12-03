@@ -1,0 +1,1230 @@
+"""Safe lifecycle operations for managed vault cards and canonical people records."""
+
+from __future__ import annotations
+
+from contextlib import suppress
+import hashlib
+from itertools import count
+import json
+import os
+from pathlib import Path
+import posixpath
+import re
+from urllib.parse import quote, unquote, urlsplit, urlunsplit
+
+from . import batch, cycles, okr, people, plan_scope, plan_tree, planning, storage, teams
+from .gantt_group_cards import GROUP_FIELDS
+from .markdown_sections import fenced_lines
+
+
+_MANAGED_FOLDERS = (*storage.KINDS.values(), "Tasks")
+_MANAGED_KINDS = {**storage.KINDS, "task": "Tasks"}
+_ALL_CARD_FOLDERS = (*_MANAGED_FOLDERS, "Plans", "People")
+_LINK_REWRITE_FOLDERS = ("Plans", "Tasks", "Projects", "Notes", "Directions", "People")
+_ALL_TYPES = {
+    **dict.fromkeys(storage.KINDS, ()),
+    "task": planning.TASK_SCALARS,
+    "plan": (cycles.CYCLE_SEAL,),
+    "objective": ("plan_id",),
+    "key_result": okr._FIELDS,
+    "gantt_group": GROUP_FIELDS,
+    "person": (),
+    "team": (),
+}
+_ID_MARKER = re.compile(
+    r"<!-- (task|predecessor|member|person|team|owner|project|objective)-id: ([A-Za-z0-9._~%\-]+) -->"
+)
+_INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
+_LINK_PATTERN = (
+    r'''(?<!\\)(?P<label>\[(?:\\.|[^\[\]\\])*\])\(\s*(?:(?P<bracketed><[^<>\n]+>)|'''
+    r'''(?P<plain>[^\s()]+|[^()\n]+?(?=\s+(?:"[^"\n]*"|'[^'\n]*')\s*\)|\s*\))))'''
+    r'''(?P<title>\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)'''
+)
+_INLINE_OR_LINK = re.compile(r"(?<!`)(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`)|" + _LINK_PATTERN)
+_SEALED_BLOCKS = (
+    ("<!-- brain-cycle: ", "<!-- /brain-cycle -->"),
+    ("<!-- brain-cycle-projects -->", "<!-- /brain-cycle-projects -->"),
+    ("<!-- brain-cycle-okr -->", "<!-- /brain-cycle-okr -->"),
+    ("<!-- brain-project-links -->", "<!-- /brain-project-entry -->"),
+    ("<!-- brain-gantt-references -->", "<!-- /brain-gantt -->"),
+    ("<!-- okr-criteria -->", "<!-- /okr-criteria -->"),
+    ("<!-- people-history -->", "<!-- /people-history -->"),
+)
+_SOURCE_COMMENTS = {
+    "<!-- okr-source: ": "single",
+    "<!-- okr-criterion: ": "source_nested",
+    "<!-- task-readiness: ": "source_nested",
+    "<!-- brain-schedule: ": "sources_list",
+    "<!-- brain-project-entry: ": "sources_list",
+    "<!-- brain-gantt: ": "sources_list",
+}
+
+
+def _vault_root(root: Path) -> Path:
+    resolved = Path(root).expanduser().resolve()
+    if not resolved.is_dir():
+        raise FileNotFoundError(f"Хранилище не найдено: {resolved}")
+    return resolved
+
+
+def _validate_single_line(value: str, label: str) -> str:
+    if not isinstance(value, str) or not value.strip() or value.splitlines() != [value] or "\0" in value:
+        raise ValueError(f"Укажите корректный {label}.")
+    return value
+
+
+def _validate_bool(value: bool, label: str) -> bool:
+    if type(value) is not bool:
+        raise ValueError(f"Параметр {label} должен быть логическим значением.")
+    return value
+
+
+def _validate_revision(revision: str) -> str:
+    return _validate_single_line(revision, "идентификатор ревизии")
+
+
+def _validate_title(new_title: str) -> str:
+    if not isinstance(new_title, str) or not new_title.strip() or new_title.splitlines() != [new_title] or "\0" in new_title:
+        raise ValueError("Укажите непустое название записи в одну строку.")
+    return new_title.strip()
+
+
+def _iter_md_files(root: Path, folders) -> list[Path]:
+    paths = []
+    for folder in folders:
+        start = storage._inside(root, folder)
+        if not start.is_dir():
+            continue
+        for current, dirs, files in os.walk(start):
+            current_path = Path(current)
+            dirs[:] = sorted(
+                d for d in dirs
+                if not d.startswith(".") and not (current_path / d).is_symlink()
+            )
+            for name in sorted(files):
+                if name.startswith("."):
+                    continue
+                path = current_path / name
+                if path.suffix.lower() != ".md" or path.is_symlink() or not path.is_file():
+                    continue
+                paths.append(path)
+    return paths
+
+
+def _split_frontmatter(data: bytes) -> tuple[bytes, bytes]:
+    lines = data.splitlines(keepends=True)
+    if not lines or not storage.frontmatter_start(lines[0]):
+        return b"", data
+    end = next((i for i in range(1, len(lines)) if lines[i].rstrip(b"\r\n") in (b"---", b"...")), None)
+    if end is None:
+        return b"", data
+    return b"".join(lines[:end + 1]), b"".join(lines[end + 1:])
+
+
+def _header_kind(header: bytes) -> str | None:
+    if not header:
+        return None
+    for line in header.splitlines():
+        if line.startswith(b"type:"):
+            try:
+                value = storage._scalar(line[5:].decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                continue
+            if value in _ALL_TYPES:
+                return value
+    return None
+
+
+def _parse_any_card(path: Path, data: bytes) -> dict | None:
+    header, _ = _split_frontmatter(data)
+    kind = _header_kind(header)
+    if kind is None:
+        return None
+    try:
+        record, _ = storage._parse_record(path, data, kinds=(kind,), optional_scalars=_ALL_TYPES[kind])
+        return record
+    except (ValueError, UnicodeDecodeError):
+        return None
+
+
+def _extract_heading(text: str) -> str | None:
+    lines = text.splitlines()
+    fenced, _ = fenced_lines(lines, comments=False)
+    for index, line in enumerate(lines):
+        if index in fenced:
+            continue
+        match = re.match(r"^\s*#\s+(.+?)\s*$", line)
+        if match:
+            return match[1]
+    return None
+
+
+def _raw_header_scalars(header: bytes) -> dict[str, str]:
+    values = {}
+    for line in header.splitlines()[1:-1]:
+        key, sep, raw = line.partition(b":")
+        if not sep:
+            continue
+        name = key.decode("utf-8", errors="replace").strip()
+        if name in ("id", "type", "title", "direction", "project", "objective_id", "plan_id", "group_key"):
+            with suppress(ValueError, UnicodeDecodeError):
+                values[name] = storage._scalar(raw.decode("utf-8"))
+    return values
+
+
+def _locate_card_in_vault(root: Path, record_id: str, *, folders=_ALL_CARD_FOLDERS) -> list[tuple[Path, bytes, dict, bytes]]:
+    matches = []
+    for path in _iter_md_files(root, folders):
+        header = storage.read_header(path)
+        if not storage._header_matches(header, b"id:", {record_id}):
+            continue
+        data = path.read_bytes()
+        record = _parse_any_card(path, data)
+        if record is not None and record["id"] == record_id:
+            parsed_header, _ = _split_frontmatter(data)
+            matches.append((path, data, record, parsed_header))
+    return matches
+
+
+def _locate_managed_card(root: Path, record_id: str) -> tuple[Path, bytes, dict, bytes]:
+    matches = []
+    for path in _iter_md_files(root, _MANAGED_FOLDERS):
+        header = storage.read_header(path)
+        if not storage._header_matches(header, b"id:", {record_id}):
+            continue
+        kind = _header_kind(header)
+        if kind not in _MANAGED_KINDS:
+            continue
+        data = path.read_bytes()
+        optional = planning.TASK_SCALARS if kind == "task" else ()
+        try:
+            record, parsed_header = storage._parse_record(path, data, kinds=_MANAGED_KINDS, optional_scalars=optional)
+        except storage.UnmanagedMarkdown:
+            continue
+        if record["id"] == record_id:
+            matches.append((path, data, record, parsed_header))
+    if len(matches) > 1:
+        raise storage.ConflictError(storage.duplicate_message([p.relative_to(root) for p, _, _, _ in matches]))
+    if not matches:
+        other = _locate_card_in_vault(root, record_id, folders=("Plans", "People"))
+        if other:
+            kind = other[0][2]["type"]
+            raise ValueError(
+                f"Операция не поддерживается для карточки типа «{kind}». "
+                "Поддерживаются Directions/, Notes/, Projects/, Tasks/."
+            )
+        for r_path in _iter_md_files(root, ("Reports",)):
+            header = storage.read_header(r_path)
+            if storage._header_matches(header, b"id:", {record_id}):
+                scalars = _raw_header_scalars(header)
+                kind = scalars.get("type", "report")
+                raise ValueError(
+                    f"Операция не поддерживается для карточки типа «{kind}». "
+                    "Поддерживаются Directions/, Notes/, Projects/, Tasks/."
+                )
+        raise FileNotFoundError(f"Запись не найдена: {record_id}")
+    return matches[0]
+
+
+def _resolve_relative_link(root: Path, src_parent: Path, raw_url: str) -> tuple[str, object] | None:
+    try:
+        parsed = urlsplit(raw_url)
+    except ValueError:
+        return None
+    if parsed.scheme or parsed.netloc or not parsed.path or parsed.path.startswith("/"):
+        return None
+    try:
+        decoded = unquote(parsed.path, errors="strict")
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not decoded or "\\" in decoded or "\0" in decoded:
+        return None
+    src_rel = src_parent.relative_to(root).as_posix()
+    joined = decoded if src_rel == "." else posixpath.join(src_rel, decoded)
+    norm = posixpath.normpath(joined)
+    if norm in (".", "..") or norm.startswith("../"):
+        return None
+    return norm, parsed
+
+
+def _points_to(root: Path, norm: str, target_rel: str, target_path: Path | None) -> bool:
+    if norm == target_rel:
+        return True
+    if target_path is not None and target_path.exists():
+        try:
+            candidate = storage._inside(root, norm)
+            if candidate.exists() and not candidate.is_symlink() and os.path.samefile(candidate, target_path):
+                return True
+        except (OSError, ValueError):
+            pass
+    return False
+
+
+def _protected_body_lines(lines: list[str], *, skip_history: bool = True) -> set[int]:
+    protected, _ = fenced_lines(lines, comments=False)
+    closer = None
+    blocks = _SEALED_BLOCKS if skip_history else _SEALED_BLOCKS[:-1]
+    for index, line in enumerate(lines):
+        if index in protected:
+            continue
+        stripped = line.rstrip("\r\n")
+        if closer is not None:
+            protected.add(index)
+            if stripped == closer:
+                closer = None
+            continue
+        for start, end in blocks:
+            if stripped.startswith(start) if start.endswith(" ") else stripped == start:
+                protected.add(index)
+                if stripped != end:
+                    closer = end
+                break
+    return protected
+
+
+def _rewrite_links_in_text(
+    data: bytes,
+    root: Path,
+    old_src_dir: Path,
+    new_src_dir: Path,
+    *,
+    old_target_rel: str | None = None,
+    old_target_path: Path | None = None,
+    new_target_path: Path | None = None,
+    rewrite_all_relative: bool = False,
+    replacement_label: str | None = None,
+) -> tuple[bytes, bool]:
+    bom = data.startswith(storage.BOM_UTF8)
+    raw_bytes = data[len(storage.BOM_UTF8):] if bom else data
+    header_bytes, body_bytes = _split_frontmatter(raw_bytes)
+    header_text = header_bytes.decode("utf-8")
+    body_lines = [line.decode("utf-8") for line in body_bytes.splitlines(keepends=True)]
+    plain_body = [line.rstrip("\r\n") for line in body_lines]
+    protected = _protected_body_lines(plain_body, skip_history=True)
+    changed = False
+
+    def rewrite_line(content: str) -> str:
+        nonlocal changed
+
+        def replace_match(match: re.Match[str]) -> str:
+            nonlocal changed
+            if match.group("ticks") is not None:
+                return match.group(0)
+            label_bracket = match.group("label")
+            bracketed = match.group("bracketed")
+            plain = match.group("plain")
+            title_attr = match.group("title") or ""
+            raw_url = (bracketed[1:-1] if bracketed else plain).strip()
+            resolved = _resolve_relative_link(root, old_src_dir, raw_url)
+            if resolved is None:
+                return match.group(0)
+            norm, parsed = resolved
+            if old_target_rel is not None and _points_to(root, norm, old_target_rel, old_target_path):
+                dest_path = new_target_path
+                new_label = f"[{storage.markdown_label(replacement_label)}]" if replacement_label else label_bracket
+            elif rewrite_all_relative:
+                dest_path = root / norm
+                new_label = label_bracket
+            else:
+                return match.group(0)
+            if dest_path is None:
+                return match.group(0)
+            new_rel = Path(os.path.relpath(dest_path, start=new_src_dir)).as_posix()
+            new_url = urlunsplit(("", "", quote(new_rel), parsed.query, parsed.fragment))
+            rebuilt = f"{new_label}({new_url}{title_attr})"
+            if rebuilt != match.group(0):
+                changed = True
+            return rebuilt
+
+        return _INLINE_OR_LINK.sub(replace_match, content)
+
+    output = [header_text] if header_text else []
+    for offset, raw_line in enumerate(body_lines):
+        if offset in protected:
+            output.append(raw_line)
+            continue
+        stripped = raw_line.rstrip("\r\n")
+        ending = raw_line[len(stripped):]
+        output.append(rewrite_line(stripped) + ending)
+    if not changed:
+        return data, False
+    rebuilt = "".join(output).encode("utf-8")
+    return (storage.BOM_UTF8 + rebuilt) if bom else rebuilt, True
+
+
+def _move_file(old_path: Path, old_bytes: bytes, new_path: Path, new_bytes: bytes) -> None:
+    if old_path == new_path:
+        storage.replace_bytes(old_path, old_bytes, new_bytes)
+        return
+    if os.path.lexists(new_path):
+        if (not new_path.is_symlink() and not old_path.is_symlink()
+                and new_path.exists() and os.path.samefile(old_path, new_path)):
+            storage.replace_bytes(old_path, old_bytes, new_bytes)
+            os.replace(old_path, new_path)
+            return
+        raise storage.ConflictError(f"Целевой файл уже существует: {new_path.name}")
+    if old_path.is_symlink() or not old_path.is_file() or old_path.read_bytes() != old_bytes:
+        raise storage.ConflictError(f"Файл изменился. Перечитайте запись: {old_path}")
+    new_path.parent.mkdir(parents=True, exist_ok=True)
+    with storage._staged(new_path, new_bytes) as staged:
+        storage._link_exclusive(staged, new_path)
+    if old_path.is_symlink() or not old_path.is_file() or old_path.read_bytes() != old_bytes:
+        with suppress(OSError):
+            new_path.unlink()
+        raise storage.ConflictError(f"Файл изменился во время переноса: {old_path}")
+    old_path.unlink()
+
+
+def _archive_target(root: Path, old_rel: str) -> Path:
+    rel = Path(old_rel)
+    base_dir = storage._inside(root, Path("Archive") / rel.parent)
+    candidate = base_dir / rel.name
+    if not os.path.lexists(candidate):
+        return candidate
+    stem, suffix = rel.stem, rel.suffix
+    for n in count(2):
+        tag = f" ({n}){suffix}"
+        max_stem = max(1, 240 - len(tag.encode("utf-8")))
+        short_stem = stem.encode("utf-8")[:max_stem].decode("utf-8", errors="ignore")
+        candidate = base_dir / f"{short_stem}{tag}"
+        if not os.path.lexists(candidate):
+            return candidate
+
+
+def _safe_id_suffix(record_id: str) -> str:
+    if re.fullmatch(r"[\w.\-]+", record_id) and not record_id.startswith("."):
+        return record_id
+    return storage._filename(record_id)
+
+
+def _rename_target(old_path: Path, new_title: str, record_id: str) -> Path:
+    stem = storage._filename(new_title)
+    candidate = old_path.parent / f"{stem}.md"
+    if candidate == old_path:
+        return candidate
+    if os.path.lexists(candidate):
+        if not candidate.is_symlink() and candidate.exists() and os.path.samefile(old_path, candidate):
+            return candidate
+        safe_id = _safe_id_suffix(record_id)
+        candidate = old_path.parent / f"{stem} ({safe_id}).md"
+        if candidate == old_path:
+            return candidate
+        if os.path.lexists(candidate):
+            if not candidate.is_symlink() and candidate.exists() and os.path.samefile(old_path, candidate):
+                return candidate
+            for n in count(2):
+                candidate = old_path.parent / f"{stem} ({safe_id}-{n}).md"
+                if not os.path.lexists(candidate):
+                    return candidate
+    return candidate
+
+
+def _comment_json_payload(line: str, prefix: str) -> dict | None:
+    if not line.endswith(" -->"):
+        return None
+    idx = line.rfind(prefix)
+    if idx < 0:
+        return None
+    try:
+        parsed = json.loads(line[idx + len(prefix):-4])
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _source_comment_matches(line: str, record_id: str) -> bool:
+    for prefix, mode in _SOURCE_COMMENTS.items():
+        if prefix not in line:
+            continue
+        payload = _comment_json_payload(line, prefix)
+        if payload is None:
+            continue
+        if mode == "single" and payload.get("id") == record_id:
+            return True
+        if mode == "source_nested" and isinstance(payload.get("source"), dict) and payload["source"].get("id") == record_id:
+            return True
+        if mode == "sources_list" and any(isinstance(s, dict) and s.get("id") == record_id for s in payload.get("sources") or ()):
+            return True
+    return False
+
+
+def _scan_file_references(
+    root: Path,
+    src_path: Path,
+    record_id: str,
+    target_rel: str | None,
+    target_path: Path | None,
+    *,
+    is_owner_profile: bool = False,
+) -> dict | None:
+    raw = src_path.read_bytes()
+    text = raw.removeprefix(storage.BOM_UTF8).decode("utf-8", errors="replace")
+    header_bytes, body_bytes = _split_frontmatter(raw)
+    body_text = body_bytes.decode("utf-8", errors="replace") if header_bytes else text
+    record = None if is_owner_profile else _parse_any_card(src_path, raw)
+    reasons: list[str] = []
+
+    if is_owner_profile:
+        card_id = None
+        card_type = "owner_profile"
+        card_title = _extract_heading(text) or "Профиль владельца"
+        header_fields = {}
+    elif record is not None:
+        card_id = record["id"]
+        card_type = record["type"]
+        card_title = record["title"]
+        header_fields = record
+    else:
+        header_fields = _raw_header_scalars(header_bytes) if header_bytes else {}
+        card_id = header_fields.get("id")
+        card_type = header_fields.get("type") or "markdown"
+        card_title = header_fields.get("title") or _extract_heading(text) or src_path.stem
+
+    for field in ("direction", "project", "objective_id", "plan_id"):
+        if header_fields.get(field) == record_id:
+            reasons.append(f"YAML {field}")
+    if header_fields.get("group_key") in (f"project/{record_id}", f"direction/{record_id}"):
+        reasons.append("YAML group_key")
+
+    lines = body_text.splitlines()
+    fenced, _ = fenced_lines(lines, comments=False)
+    in_history = False
+    for index, line in enumerate(lines):
+        if index in fenced:
+            continue
+        stripped = line.rstrip("\r\n")
+        if stripped == "<!-- people-history -->":
+            in_history = True
+            continue
+        if in_history:
+            if stripped == "<!-- /people-history -->":
+                in_history = False
+            continue
+
+        clean = _INLINE_CODE.sub("", line)
+        for marker_match in _ID_MARKER.finditer(clean):
+            with suppress(ValueError, UnicodeDecodeError):
+                if unquote(marker_match[2], errors="strict") == record_id:
+                    reasons.append(f"marker {marker_match[1]}-id")
+
+        if people._FACT in line:
+            fact_meta = _comment_json_payload(line, people._FACT)
+            if fact_meta and fact_meta.get("direction") == record_id:
+                reasons.append("fact direction")
+
+        if " <!-- okr-edge-weight: " in line:
+            weight_meta = _comment_json_payload(line, " <!-- okr-edge-weight: ")
+            if weight_meta and weight_meta.get("id") == record_id:
+                reasons.append("marker okr-edge-weight")
+
+        if cycles._ROW in line:
+            row_meta = _comment_json_payload(line, cycles._ROW)
+            if row_meta and row_meta.get("id") == record_id:
+                reasons.append("closed plan snapshot")
+
+        if _source_comment_matches(line, record_id):
+            reasons.append("source citation")
+
+        if target_path is not None and target_rel is not None:
+            for link_match in _INLINE_OR_LINK.finditer(line):
+                if link_match.group("ticks") is not None:
+                    continue
+                bracketed = link_match.group("bracketed")
+                plain = link_match.group("plain")
+                raw_url = (bracketed[1:-1] if bracketed else plain).strip()
+                resolved = _resolve_relative_link(root, src_path.parent, raw_url)
+                if resolved and _points_to(root, resolved[0], target_rel, target_path):
+                    reasons.append("markdown link")
+
+    if plan_tree._PARENT in body_text:
+        matched_parent = False
+        if record is not None and record["type"] == "plan":
+            try:
+                parents = plan_tree.parent_links(record["body"])
+                matched_parent = record_id in parents or record_id in parents.values()
+            except ValueError:
+                matched_parent = None
+        if matched_parent is True:
+            reasons.append("marker brain-plan-parent")
+        elif matched_parent is None:
+            for index, line in enumerate(lines):
+                if index not in fenced and plan_tree._PARENT in line:
+                    meta = _comment_json_payload(line, plan_tree._PARENT)
+                    if meta and (meta.get("child") == record_id or meta.get("parent") == record_id):
+                        reasons.append("marker brain-plan-parent")
+                        break
+
+    if plan_scope._MARKER in body_text:
+        matched_scope = False
+        if record is not None and record["type"] == "plan":
+            try:
+                decisions = plan_scope._last_decisions(record)
+                matched_scope = any(d["id"] == record_id and d["reason"] is not None for d in decisions.values())
+            except storage.ConflictError:
+                matched_scope = None
+        if matched_scope is True:
+            reasons.append("marker plan-scope")
+        elif matched_scope is None:
+            for index, line in enumerate(lines):
+                if index not in fenced and plan_scope._MARKER in line:
+                    meta = _comment_json_payload(line, plan_scope._MARKER)
+                    if meta and meta.get("id") == record_id and meta.get("reason") is not None:
+                        reasons.append("marker plan-scope")
+                        break
+
+    if not reasons:
+        return None
+    return {
+        "path": src_path.relative_to(root).as_posix(),
+        "id": card_id,
+        "type": card_type,
+        "title": card_title,
+        "reason": "; ".join(dict.fromkeys(reasons)),
+    }
+
+
+def find_references(root: Path, record_id: str) -> list[dict]:
+    """Scan managed vault folders and Settings/Owner.md for incoming references to record_id."""
+    root = _vault_root(root)
+    record_id = _validate_single_line(record_id, "ID записи")
+    with storage._vault_lock(root, write=False):
+        targets = _locate_card_in_vault(root, record_id)
+        if len(targets) > 1:
+            raise storage.ConflictError(storage.duplicate_message([p.relative_to(root) for p, _, _, _ in targets]))
+        target_path = targets[0][0] if targets else None
+        target_rel = target_path.relative_to(root).as_posix() if target_path is not None else None
+
+        references = []
+        for src_path in _iter_md_files(root, _ALL_CARD_FOLDERS):
+            if target_path is not None and (src_path == target_path or os.path.samefile(src_path, target_path)):
+                continue
+            item = _scan_file_references(root, src_path, record_id, target_rel, target_path)
+            if item is not None:
+                references.append(item)
+
+        owner_path = storage._inside(root, teams._PROFILE)
+        if owner_path.is_file():
+            item = _scan_file_references(
+                root, owner_path, record_id, target_rel, target_path, is_owner_profile=True
+            )
+            if item is not None:
+                references.append(item)
+
+    references.sort(key=lambda entry: (entry["path"], entry["id"] or ""))
+    return references
+
+
+def archive_record(
+    root: Path,
+    record_id: str,
+    revision: str,
+    *,
+    force: bool = False,
+    dry_run: bool = False,
+) -> dict:
+    """Safely archive a managed card in Directions/, Notes/, Projects/, or Tasks/ to Archive/."""
+    root = _vault_root(root)
+    record_id = _validate_single_line(record_id, "ID записи")
+    revision = _validate_revision(revision)
+    _validate_bool(force, "force")
+    _validate_bool(dry_run, "dry_run")
+
+    lock = storage._vault_lock(root, write=False) if dry_run else storage._write_lock(root)
+    with lock:
+        old_path, old_bytes, record, _ = _locate_managed_card(root, record_id)
+        if record["revision"] != revision:
+            raise storage.ConflictError(f"Файл изменился. Перечитайте запись: {old_path}")
+        old_rel = old_path.relative_to(root).as_posix()
+        references = find_references(root, record_id)
+        if references and not force and not dry_run:
+            raise storage.ConflictError(
+                f"Невозможно архивировать запись: найдены входящие ссылки ({len(references)}). "
+                "Используйте force=True для принудительного архивирования."
+            )
+        target_path = _archive_target(root, old_rel)
+        target_rel = target_path.relative_to(root).as_posix()
+        result = {
+            "action": "archive",
+            "dryRun": dry_run,
+            "id": record_id,
+            "from": old_rel,
+            "to": target_rel,
+            "references": references,
+        }
+        if dry_run:
+            result["blocked"] = bool(references and not force)
+            return result
+        updated_bytes, _ = _rewrite_links_in_text(
+            old_bytes,
+            root,
+            old_path.parent,
+            target_path.parent,
+            old_target_rel=old_rel,
+            old_target_path=old_path,
+            new_target_path=target_path,
+            rewrite_all_relative=True,
+        )
+        _move_file(old_path, old_bytes, target_path, updated_bytes)
+        return result
+
+
+def delete_record(
+    root: Path,
+    record_id: str,
+    revision: str,
+    *,
+    force: bool = False,
+    dry_run: bool = False,
+) -> dict:
+    """Safely delete a managed card in Directions/, Notes/, Projects/, or Tasks/."""
+    root = _vault_root(root)
+    record_id = _validate_single_line(record_id, "ID записи")
+    revision = _validate_revision(revision)
+    _validate_bool(force, "force")
+    _validate_bool(dry_run, "dry_run")
+
+    lock = storage._vault_lock(root, write=False) if dry_run else storage._write_lock(root)
+    with lock:
+        old_path, old_bytes, record, _ = _locate_managed_card(root, record_id)
+        if record["revision"] != revision:
+            raise storage.ConflictError(f"Файл изменился. Перечитайте запись: {old_path}")
+        old_rel = old_path.relative_to(root).as_posix()
+        references = find_references(root, record_id)
+        if references and not force and not dry_run:
+            raise storage.ConflictError(
+                f"Невозможно удалить запись: найдены входящие ссылки ({len(references)}). "
+                "Используйте force=True для принудительного удаления."
+            )
+        result = {
+            "action": "delete",
+            "dryRun": dry_run,
+            "id": record_id,
+            "path": old_rel,
+            "references": references,
+        }
+        if dry_run:
+            result["blocked"] = bool(references and not force)
+            return result
+        if old_path.is_symlink() or not old_path.is_file() or old_path.read_bytes() != old_bytes:
+            raise storage.ConflictError(f"Файл изменился перед удалением: {old_path}")
+        old_path.unlink()
+        return result
+
+
+def rename_record(
+    root: Path,
+    record_id: str,
+    revision: str,
+    new_title: str,
+    *,
+    dry_run: bool = False,
+) -> dict:
+    """Rename a managed card in Directions/, Notes/, Projects/, or Tasks/ and update incoming Markdown links."""
+    root = _vault_root(root)
+    record_id = _validate_single_line(record_id, "ID записи")
+    revision = _validate_revision(revision)
+    new_title = _validate_title(new_title)
+    _validate_bool(dry_run, "dry_run")
+
+    lock = storage._vault_lock(root, write=False) if dry_run else storage._write_lock(root)
+    with lock:
+        old_path, old_bytes, record, header = _locate_managed_card(root, record_id)
+        if record["revision"] != revision:
+            raise storage.ConflictError(f"Файл изменился. Перечитайте запись: {old_path}")
+        old_rel = old_path.relative_to(root).as_posix()
+        new_path = _rename_target(old_path, new_title, record_id)
+        new_rel = new_path.relative_to(root).as_posix()
+
+        metadata = {"title": new_title} if new_title != record["title"] else {}
+        new_header = storage._patch_header(header, record, metadata)
+        _, body_bytes = _split_frontmatter(old_bytes)
+        if body_bytes and not new_header.endswith((b"\r", b"\n")):
+            new_header += storage.header_newline(new_header).encode("ascii")
+        new_bytes = new_header + body_bytes
+
+        if old_rel != new_rel:
+            new_bytes, _ = _rewrite_links_in_text(
+                new_bytes,
+                root,
+                old_path.parent,
+                new_path.parent,
+                old_target_rel=old_rel,
+                old_target_path=old_path,
+                new_target_path=new_path,
+            )
+
+        optional = planning.TASK_SCALARS if record["type"] == "task" else ()
+        storage._parse_record(new_path, new_bytes, kinds=_MANAGED_KINDS, optional_scalars=optional)
+        new_rev = hashlib.sha256(new_bytes).hexdigest()
+
+        pending_link_updates: list[tuple[Path, bytes, bytes]] = []
+        updated_links: list[str] = []
+        if old_rel != new_rel:
+            for ref_path in _iter_md_files(root, _LINK_REWRITE_FOLDERS):
+                if ref_path == old_path or (old_path.exists() and os.path.samefile(ref_path, old_path)):
+                    continue
+                ref_before = ref_path.read_bytes()
+                try:
+                    ref_after, changed = _rewrite_links_in_text(
+                        ref_before,
+                        root,
+                        ref_path.parent,
+                        ref_path.parent,
+                        old_target_rel=old_rel,
+                        old_target_path=old_path,
+                        new_target_path=new_path,
+                    )
+                except UnicodeDecodeError:
+                    continue
+                if changed:
+                    pending_link_updates.append((ref_path, ref_before, ref_after))
+                    updated_links.append(ref_path.relative_to(root).as_posix())
+
+        result = {
+            "action": "rename",
+            "dryRun": dry_run,
+            "id": record_id,
+            "title": new_title,
+            "from": old_rel,
+            "to": new_rel,
+            "updatedLinks": updated_links,
+            "revision": new_rev,
+        }
+        if dry_run:
+            return result
+
+        _move_file(old_path, old_bytes, new_path, new_bytes)
+        for ref_path, ref_before, ref_after in pending_link_updates:
+            storage.replace_bytes(ref_path, ref_before, ref_after)
+        return result
+
+
+def _fact_versions(record: dict) -> dict[str, list[dict]]:
+    versions: dict[str, list[dict]] = {}
+    lines = record["body"].splitlines()
+    for i, line in enumerate(lines):
+        if line.startswith(people._VERSION):
+            meta = people._markup(line, people._VERSION)
+            versions.setdefault(meta["id"], []).append({
+                "action": meta["action"],
+                "text": lines[i + 1][2:],
+            })
+    return versions
+
+
+def _direction_label_and_link(root: Path, direction_id: str, base_dir: Path, merge_record: dict, fact: dict) -> tuple[str, str | None]:
+    try:
+        direction_path = storage.find_record(root, direction_id)
+        direction_record = storage.read_record(direction_path)
+        if direction_record["type"] == "direction":
+            rel_link = quote(os.path.relpath(direction_path, base_dir).replace(os.sep, "/"))
+            return direction_record["title"], rel_link
+    except (FileNotFoundError, ValueError):
+        pass
+    lines = merge_record["body"].splitlines()
+    heading_idx = fact["cardLine"] - merge_record["body_start"] - 1
+    if heading_idx >= 0 and lines[heading_idx].startswith("### "):
+        parts = lines[heading_idx].split(" · ")
+        if len(parts) >= 3:
+            return " · ".join(parts[1:-1]), None
+    return direction_id, None
+
+
+def _replace_marker_and_link_on_line(
+    line: str,
+    root: Path,
+    src_dir: Path,
+    entity: str,
+    old_id: str,
+    new_id: str,
+    old_rel: str,
+    old_path: Path,
+    new_path: Path,
+    new_label: str,
+) -> str:
+    marker = teams._link_marker(line, entity)
+    if marker is None:
+        return line
+    before = line[:marker.start()]
+    after = line[marker.end():]
+    rewritten_bytes, _ = _rewrite_links_in_text(
+        before.encode("utf-8"),
+        root,
+        src_dir,
+        src_dir,
+        old_target_rel=old_rel,
+        old_target_path=old_path,
+        new_target_path=new_path,
+        replacement_label=new_label,
+    )
+    new_before = rewritten_bytes.decode("utf-8")
+    return new_before + storage.id_marker(entity, new_id) + after
+
+
+def _rewrite_receipt_for_merge(
+    receipt_before: bytes,
+    root: Path,
+    receipt_path: Path,
+    keep_id: str,
+    merge_id: str,
+    keep_rel: str,
+    merge_rel: str,
+    merge_path: Path,
+    keep_path: Path,
+    fact_id_map: dict[str, str],
+) -> tuple[bytes, bool]:
+    text = receipt_before.removeprefix(storage.BOM_UTF8).decode("utf-8")
+    bom = receipt_before.startswith(storage.BOM_UTF8)
+    lines = text.splitlines(keepends=True)
+    old_person_marker = storage.id_marker("person", merge_id)
+    new_person_marker = storage.id_marker("person", keep_id)
+    fact_marker_map = {
+        storage.id_marker("fact", old_fid): storage.id_marker("fact", new_fid)
+        for old_fid, new_fid in fact_id_map.items()
+    }
+    seen_person = False
+    seen_facts = set()
+    changed = False
+    output = []
+
+    for raw_line in lines:
+        stripped = raw_line.rstrip("\r\n")
+        ending = raw_line[len(stripped):]
+
+        if stripped == new_person_marker:
+            if seen_person:
+                changed = True
+                continue
+            seen_person = True
+            output.append(raw_line)
+            continue
+
+        if stripped == old_person_marker:
+            changed = True
+            if seen_person:
+                continue
+            seen_person = True
+            output.append(new_person_marker + ending)
+            continue
+
+        if stripped in fact_marker_map:
+            new_marker = fact_marker_map[stripped]
+            changed = True
+            if new_marker in seen_facts:
+                continue
+            seen_facts.add(new_marker)
+            output.append(new_marker + ending)
+            continue
+
+        if stripped.startswith("<!-- fact-id: ") and stripped.endswith(" -->"):
+            if stripped in seen_facts:
+                changed = True
+                continue
+            seen_facts.add(stripped)
+            output.append(raw_line)
+            continue
+
+        if stripped.startswith(batch._MARKER):
+            event = people._markup(stripped, batch._MARKER)
+            if event.get("op") == "step":
+                step = event.get("result")
+                if isinstance(step, dict) and step.get("kind") == "person" and step.get("person") == merge_id:
+                    step["person"] = keep_id
+                    if "path" in step:
+                        step["path"] = keep_rel
+                    output.append(people._marker(batch._MARKER, event) + ending)
+                    changed = True
+                    continue
+            output.append(raw_line)
+            continue
+
+        rewritten, line_changed = _rewrite_links_in_text(
+            raw_line.encode("utf-8"),
+            root,
+            receipt_path.parent,
+            receipt_path.parent,
+            old_target_rel=merge_rel,
+            old_target_path=merge_path,
+            new_target_path=keep_path,
+        )
+        if line_changed:
+            changed = True
+            output.append(rewritten.decode("utf-8"))
+        else:
+            output.append(raw_line)
+
+    if not changed:
+        return receipt_before, False
+    rebuilt = "".join(output).encode("utf-8")
+    return (storage.BOM_UTF8 + rebuilt) if bom else rebuilt, True
+
+
+def _combine_aliases(keep_record: dict, merge_record: dict) -> list[str]:
+    """Deduplicate aliases from keep and merge cards while excluding keep's canonical title."""
+    seen_names = {keep_record["title"].strip().casefold()}
+    combined = []
+    for candidate in [*keep_record["aliases"], merge_record["title"], *merge_record["aliases"]]:
+        clean = candidate.strip()
+        if not clean:
+            continue
+        folded = clean.casefold()
+        if folded in seen_names:
+            continue
+        seen_names.add(folded)
+        combined.append(clean)
+    return combined
+
+
+def _transfer_merge_facts(
+    root: Path,
+    keep_path: Path,
+    keep_record: dict,
+    merge_record: dict,
+) -> tuple[list[str], dict[str, str], int, int]:
+    """Build fact/version blocks to append to keep card and map old fact IDs to new ones."""
+    keep_facts = people._parse_facts(keep_record)
+    merge_facts = people._parse_facts(merge_record)
+    merge_versions = _fact_versions(merge_record)
+    keep_id = keep_record["id"]
+
+    additions: list[str] = []
+    fact_id_map: dict[str, str] = {}
+    transferred_count = 0
+    skipped_count = 0
+
+    for old_fid, fact in merge_facts.items():
+        new_fid = people.fact_id(keep_id, fact["sourceId"], fact)
+        fact_id_map[old_fid] = new_fid
+        if new_fid in keep_facts:
+            if keep_facts[new_fid]["visibility"] != fact["visibility"]:
+                raise storage.ConflictError("Этот факт уже сохранён с другой областью видимости.")
+            skipped_count += 1
+            continue
+
+        dir_title, dir_link = _direction_label_and_link(
+            root, fact["direction"], keep_path.parent, merge_record, fact
+        )
+        scope = people._AREAS[fact["visibility"]]
+        role = people._KINDS[fact["kind"]]
+        meta = {
+            "id": new_fid,
+            "kind": fact["kind"],
+            "direction": fact["direction"],
+            "visibility": fact["visibility"],
+            "sourceId": fact["sourceId"],
+            "sourcePath": fact["sourcePath"],
+            "line": fact["line"],
+            "quote": fact["quote"],
+        }
+        orig_link = quote(os.path.relpath(root / fact["sourcePath"], keep_path.parent).replace(os.sep, "/"))
+        links_row = (f"[Направление]({dir_link}) · " if dir_link else "") + f"[Источник, строка {fact['line']}]({orig_link})"
+        additions.append(
+            f"\n### {role} · {dir_title} · {scope}\n"
+            + people._marker(people._FACT, meta)
+            + "\n> " + fact["text"] + "\n\n" + links_row + "\n"
+        )
+        prev_text = fact["quote"]
+        for version in merge_versions.get(old_fid, ()):
+            additions.append(people._snapshot(meta, prev_text, version["text"], version["action"]))
+            prev_text = version["text"]
+        keep_facts[new_fid] = {**meta, "text": fact["text"]}
+        transferred_count += 1
+
+    return additions, fact_id_map, transferred_count, skipped_count
+
+
+def _prepare_group_updates(
+    root: Path,
+    keep_path: Path,
+    keep_record: dict,
+    merge_path: Path,
+    merge_record: dict,
+) -> tuple[list[tuple[Path, bytes, bytes]], list[str]]:
+    """Prepare People/Groups edits replacing or deduplicating merge_id memberships."""
+    keep_id, merge_id = keep_record["id"], merge_record["id"]
+    merge_rel = merge_path.relative_to(root).as_posix()
+    updates: list[tuple[Path, bytes, bytes]] = []
+    updated_paths: list[str] = []
+    for g_path, g_before, g_record, g_header in teams.Teams(root)._groups():
+        g_lines = g_record["body"].splitlines(keepends=True)
+        links, _ = teams._links(g_lines, teams._ROSTER, ("person",))
+        if merge_id not in links:
+            continue
+        g_newline = storage.header_newline(g_header)
+        merge_link = storage.markdown_link(merge_record["title"], merge_path, g_path.parent)
+        keep_link = storage.markdown_link(keep_record["title"], keep_path, g_path.parent)
+        if keep_id in links:
+            teams._remove_link(g_lines, links[merge_id][1], "person")
+        else:
+            idx = links[merge_id][1]
+            g_lines[idx] = _replace_marker_and_link_on_line(
+                g_lines[idx], root, g_path.parent, "person",
+                merge_id, keep_id, merge_rel, merge_path, keep_path, keep_record["title"],
+            )
+        teams._log(
+            g_lines,
+            f"Объединён участник · {teams._identity_link(merge_link, merge_id)} → {teams._identity_link(keep_link, keep_id)}",
+            g_newline,
+        )
+        g_after = g_header + "".join(g_lines).encode("utf-8")
+        storage._parse_record(g_path, g_after, kinds=teams._GROUPS)
+        updates.append((g_path, g_before, g_after))
+        updated_paths.append(g_path.relative_to(root).as_posix())
+    return updates, updated_paths
+
+
+def _prepare_owner_update(
+    root: Path,
+    keep_path: Path,
+    keep_record: dict,
+    merge_path: Path,
+    merge_record: dict,
+) -> tuple[Path, bytes, bytes] | None:
+    """Prepare Settings/Owner.md edit if owner points to merge_id."""
+    owner_path = storage._inside(root, teams._PROFILE)
+    if not owner_path.is_file():
+        return None
+    owner_before = owner_path.read_bytes()
+    owner_lines = owner_before.decode("utf-8").splitlines(keepends=True)
+    refs, _ = teams._links(owner_lines, teams._CONTEXT, ("owner", "team"))
+    keep_id, merge_id = keep_record["id"], merge_record["id"]
+    if "owner" not in refs or refs["owner"][0] != merge_id:
+        return None
+    o_newline = "\r\n" if any(line.endswith("\r\n") for line in owner_lines) else "\n"
+    idx = refs["owner"][1]
+    merge_rel = merge_path.relative_to(root).as_posix()
+    merge_link = storage.markdown_link(merge_record["title"], merge_path, owner_path.parent)
+    keep_link = storage.markdown_link(keep_record["title"], keep_path, owner_path.parent)
+    owner_lines[idx] = _replace_marker_and_link_on_line(
+        owner_lines[idx], root, owner_path.parent, "owner",
+        merge_id, keep_id, merge_rel, merge_path, keep_path, keep_record["title"],
+    )
+    teams._log(
+        owner_lines,
+        f"Моя карточка (объединение) · {teams._identity_link(merge_link, merge_id)} → {teams._identity_link(keep_link, keep_id)}",
+        o_newline,
+    )
+    return owner_path, owner_before, "".join(owner_lines).encode("utf-8")
+
+
+def _prepare_receipt_updates(
+    root: Path,
+    keep_path: Path,
+    keep_id: str,
+    merge_path: Path,
+    merge_id: str,
+    fact_id_map: dict[str, str],
+) -> tuple[list[tuple[Path, bytes, bytes]], list[str]]:
+    """Prepare Sources/Processed edits updating person/fact IDs to keep_id."""
+    keep_rel = keep_path.relative_to(root).as_posix()
+    merge_rel = merge_path.relative_to(root).as_posix()
+    updates: list[tuple[Path, bytes, bytes]] = []
+    updated_paths: list[str] = []
+    for r_path in _iter_md_files(root, ("Sources/Processed",)):
+        r_before = r_path.read_bytes()
+        try:
+            r_after, r_changed = _rewrite_receipt_for_merge(
+                r_before, root, r_path, keep_id, merge_id,
+                keep_rel, merge_rel, merge_path, keep_path, fact_id_map,
+            )
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if r_changed:
+            updates.append((r_path, r_before, r_after))
+            updated_paths.append(r_path.relative_to(root).as_posix())
+    return updates, updated_paths
+
+
+def merge_people(
+    root: Path,
+    keep_id: str,
+    merge_id: str,
+    keep_revision: str,
+    merge_revision: str,
+    *,
+    dry_run: bool = False,
+) -> dict:
+    """Merge two canonical People/ cards, updating facts, versions, groups, Owner.md, and receipts."""
+    root = _vault_root(root)
+    keep_id = _validate_single_line(keep_id, "ID основной карточки")
+    merge_id = _validate_single_line(merge_id, "ID объединяемой карточки")
+    if keep_id == merge_id:
+        raise ValueError("Укажите две разные карточки людей для объединения.")
+    keep_revision = _validate_revision(keep_revision)
+    merge_revision = _validate_revision(merge_revision)
+    _validate_bool(dry_run, "dry_run")
+
+    lock = storage._vault_lock(root, write=False) if dry_run else storage._write_lock(root)
+    with lock:
+        service = people.People(root)
+        keep_path, keep_before, keep_record = service._locate(keep_id)
+        merge_path, merge_before, merge_record = service._locate(merge_id)
+        if keep_record["revision"] != keep_revision:
+            raise storage.ConflictError(f"Основная карточка человека изменилась. Перечитайте её: {keep_path}")
+        if merge_record["revision"] != merge_revision:
+            raise storage.ConflictError(f"Объединяемая карточка человека изменилась. Перечитайте её: {merge_path}")
+
+        combined_aliases = _combine_aliases(keep_record, merge_record)
+        additions, fact_id_map, transferred_count, skipped_count = _transfer_merge_facts(
+            root, keep_path, keep_record, merge_record
+        )
+
+        keep_header, keep_body_bytes = _split_frontmatter(keep_before)
+        newline = storage.header_newline(keep_header)
+        header_patch = {"aliases": combined_aliases} if combined_aliases != keep_record["aliases"] else {}
+        new_keep_header = storage._patch_header(keep_header, keep_record, header_patch)
+        keep_body = keep_body_bytes.decode("utf-8")
+        if additions:
+            if keep_body and not keep_body.endswith(("\r", "\n")):
+                keep_body += newline
+            keep_body += "".join(additions).replace("\n", newline)
+        if keep_body and not new_keep_header.endswith((b"\r", b"\n")):
+            new_keep_header += newline.encode("ascii")
+        keep_after = new_keep_header + keep_body.encode("utf-8")
+        parsed_keep, _ = storage._parse_record(keep_path, keep_after, kinds={"person"})
+        people._parse_facts(parsed_keep)
+
+        keep_rel = keep_path.relative_to(root).as_posix()
+        merge_rel = merge_path.relative_to(root).as_posix()
+        archive_path = _archive_target(root, merge_rel)
+        archive_rel = archive_path.relative_to(root).as_posix()
+        merge_archived_bytes, _ = _rewrite_links_in_text(
+            merge_before, root, merge_path.parent, archive_path.parent,
+            old_target_rel=merge_rel, old_target_path=merge_path,
+            new_target_path=archive_path, rewrite_all_relative=True,
+        )
+
+        group_updates, updated_groups = _prepare_group_updates(root, keep_path, keep_record, merge_path, merge_record)
+        owner_update = _prepare_owner_update(root, keep_path, keep_record, merge_path, merge_record)
+        receipt_updates, updated_receipts = _prepare_receipt_updates(
+            root, keep_path, keep_id, merge_path, merge_id, fact_id_map
+        )
+
+        result = {
+            "action": "merge_people",
+            "dryRun": dry_run,
+            "keepId": keep_id,
+            "mergeId": merge_id,
+            "keepPath": keep_rel,
+            "archivedFrom": merge_rel,
+            "archivedTo": archive_rel,
+            "aliases": combined_aliases,
+            "transferredFacts": transferred_count,
+            "skippedFacts": skipped_count,
+            "updatedGroups": updated_groups,
+            "updatedOwner": owner_update is not None,
+            "updatedReceipts": updated_receipts,
+            "revision": parsed_keep["revision"],
+        }
+        if dry_run:
+            return result
+
+        storage.replace_bytes(keep_path, keep_before, keep_after)
+        for g_path, g_before, g_after in group_updates:
+            storage.replace_bytes(g_path, g_before, g_after)
+        if owner_update is not None:
+            storage.replace_bytes(*owner_update)
+        for r_path, r_before, r_after in receipt_updates:
+            storage.replace_bytes(r_path, r_before, r_after)
+        _move_file(merge_path, merge_before, archive_path, merge_archived_bytes)
+        return result
