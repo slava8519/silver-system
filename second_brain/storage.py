@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -102,6 +103,46 @@ def _staged(path, data):
             os.unlink(name)
 
 
+_LINK_FALLBACK_ERRNOS = frozenset(
+    code for name in ("EPERM", "ENOTSUP", "EOPNOTSUPP", "EXDEV", "EMLINK")
+    if (code := getattr(errno, name, None)) is not None
+)
+
+
+def _link_exclusive(staged, target):
+    """Link staged to target exclusively, with an O_EXCL fallback for cloud/exFAT filesystems."""
+    try:
+        os.link(staged, target)
+    except FileExistsError:
+        raise
+    except OSError as error:
+        if error.errno not in _LINK_FALLBACK_ERRNOS:
+            raise
+        staged_path = Path(staged)
+        if staged_path.is_symlink():
+            raise ValueError(f"Символическая ссылка в пути хранилища: {staged_path}") from error
+        data = staged_path.read_bytes()
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(target, flags, 0o644)
+        try:
+            stream = os.fdopen(fd, "wb")
+        except BaseException:
+            with suppress(OSError):
+                os.close(fd)
+            with suppress(OSError):
+                os.unlink(target)
+            raise
+        try:
+            with stream:
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+        except BaseException:
+            with suppress(OSError):
+                os.unlink(target)
+            raise
+
+
 def replace_bytes(path, before, after):
     """Atomically publish a new file or replace a known, unchanged version."""
     if before == after:
@@ -109,7 +150,7 @@ def replace_bytes(path, before, after):
     with _staged(path, after) as staged:
         if before is None:
             try:
-                os.link(staged, path)
+                _link_exclusive(staged, path)
             except FileExistsError as error:
                 raise ConflictError("Файл уже создан. Перечитайте его.") from error
             return
@@ -157,7 +198,7 @@ def initialize(root: Path, language=None):
             continue
         with _staged(path, content.encode()) as staged:
             with suppress(FileExistsError):
-                os.link(staged, path)
+                _link_exclusive(staged, path)
     return root
 
 
@@ -528,10 +569,10 @@ def _publish_record(root, fields, body, *, kinds=KINDS):
     path = _inside(root, Path(kinds[kind]) / f"{stem}.md")
     with _staged(path, data) as staged:
         try:
-            os.link(staged, path)
+            _link_exclusive(staged, path)
         except FileExistsError:
             path = path.with_name(f"{stem} ({fields['id']}).md")
-            os.link(staged, path)
+            _link_exclusive(staged, path)
     return path
 
 
