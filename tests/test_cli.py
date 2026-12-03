@@ -28,6 +28,19 @@ class VaultWorkflow(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
         return result.stdout
 
+    def seed_scenarios(self):
+        self.cli("init")
+        for scenario in SCENARIOS:
+            direction = json.loads(self.cli("create", "direction", scenario["direction"],
+                                            "--body", scenario["description"]))
+            for record in scenario["records"]:
+                for version in (record, record["en"]):
+                    args = ["create", record["type"], version["title"],
+                            "--direction", direction["id"], "--body", version["body"]]
+                    for alias in version["aliases"]:
+                        args.extend(["--alias", alias])
+                    self.cli(*args)
+
     def assert_sources(self):
         for scenario in SCENARIOS:
             for record in scenario["records"]:
@@ -44,7 +57,7 @@ class VaultWorkflow(unittest.TestCase):
                         self.assertEqual(lines[hit["start"] - 1], version["evidence"])
 
     def test_three_directions_share_one_portable_vault(self):
-        self.cli("examples")
+        self.seed_scenarios()
         self.assert_sources()
         rows = json.loads(self.cli("list"))
         for scenario in SCENARIOS:
@@ -84,7 +97,7 @@ class VaultWorkflow(unittest.TestCase):
         self.cli("update", project["id"], "--revision", read["revision"], "--detach", expect_success=False)
 
     def test_user_can_add_a_direction_and_keep_manual_edits(self):
-        self.cli("examples")
+        self.seed_scenarios()
         originals = {p: p.read_bytes() for p in self.vault.rglob("*.md")}
         area = json.loads(self.cli("create", "direction", "Астрономия"))
         created = json.loads(self.cli("create", "note", "Настройка телескопа",
@@ -99,7 +112,8 @@ class VaultWorkflow(unittest.TestCase):
         self.cli("update", created["id"], "--revision", read["revision"], "--body", "Устаревшая правка.",
                  expect_success=False)
         self.cli("init")
-        self.cli("examples", expect_success=False)
+        for removed in ("demo", "demo-cleanup", "examples"):
+            self.cli(removed, expect_success=False)
         self.assertEqual(file.read_bytes(), manual)
         hits = json.loads(self.cli("search", "лунный фильтр"))
         self.assertEqual(hits[0]["id"], created["id"])

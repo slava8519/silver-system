@@ -82,6 +82,18 @@ class PackageBuildTests(unittest.TestCase):
                         self.assertNotIn(".runtime/.agents", path)
                 self.assertIn(".runtime/second_brain/web/note-links.js", files)
                 self.assertIn(".runtime/second_brain/web/record-document.js", files)
+                for removed in (
+                    ".runtime/second_brain/demo.py",
+                    ".runtime/second_brain/demo_cleanup.py",
+                    ".runtime/second_brain/examples.py",
+                    ".runtime/second_brain/legacy_examples.py",
+                    ".runtime/second_brain/web/index.html",
+                    ".runtime/second_brain/web/en/index.html",
+                    ".runtime/second_brain/web/app.js",
+                    ".runtime/second_brain/web/demo-language.js",
+                    ".runtime/second_brain/web/demo-cleanup.js",
+                ):
+                    self.assertNotIn(removed, files)
                 self.assertIn(".agents/skills/brain-chat-intake/SKILL.md", files)
                 self.assertIn(".agents/skills/brain-update/scripts/compare.py", files)
                 plugin = "plugins/obsidian-gantt/"

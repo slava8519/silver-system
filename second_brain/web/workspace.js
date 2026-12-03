@@ -1,7 +1,6 @@
 import {english, uiText} from "./workspace-language.js";
 import { openObsidianSource, workspaceLink } from "./obsidian-workspace.js";
 import { workspaceBack } from "./workspace-navigation.js";
-import { cleanupNotice, mountCleanup } from "./demo-cleanup.js";
 import { intakeViews } from "./intake.js";
 import { planningView } from "./gantt.js";
 import { catalogSearchText } from "./project-activity.js";
@@ -193,8 +192,6 @@ import { showVaultCheck } from "./vault-check.js";
     main.append(pageHead(data.name, sections.overview, link(uiText("Проверить хранилище"), "#check", "button button-secondary"),
       button(uiText("Обновить обзор"), "button button-secondary", render), newLink()));
     showCatalogWarnings();
-    const receipt = cleanupNotice(node);
-    if (receipt) main.append(receipt);
     const stats = node("nav", "work-stats");
     stats.setAttribute("aria-label", uiText("Состав хранилища"));
     for (const [type, caption] of [["direction",uiText("Направления")],["project",uiText("Проекты")],["note",uiText("Заметки")],["person",uiText("Люди")]]) {
@@ -218,16 +215,11 @@ import { showVaultCheck } from "./vault-check.js";
       }
     });
     const sidebar = node("div", "overview-sidebar");
-    const cleanup = node("div", "overview-maintenance");
-    cleanup.hidden = true;
-    sidebar.append(renderOverviewCommands({node, button}, data.root), renderOverviewFolders({node, counted}, data.folders), cleanup);
+    sidebar.append(renderOverviewCommands({node, button}, data.root), renderOverviewFolders({node, counted}, data.folders));
     primary.append(arrivals, states);
     layout.append(primary, sidebar);
     main.append(stats, layout);
-    await Promise.all([
-      mountInboxActivity(arrivals, {node, link, button, option, notice, api}),
-      mountCleanup(cleanup, api, node)
-    ]);
+    await mountInboxActivity(arrivals, {node, link, button, option, notice, api});
   }
 
   function recordRow(record) {

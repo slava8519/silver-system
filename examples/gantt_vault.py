@@ -7,7 +7,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from examples.planning_vault import generate as generate_plans
-from second_brain import demo_cleanup, storage
+from second_brain import storage
 from second_brain.batch import Batch
 from second_brain.capture import Capture
 from second_brain.gantt import Gantt
@@ -192,7 +192,6 @@ def generate(destination, *, with_project_updates=False):
         _populate(root)
         if with_project_updates:
             _project_updates(root)
-        demo_cleanup.record_seed(root)
         if destination.exists() or destination.is_symlink():
             raise FileExistsError(f"Каталог учебного хранилища уже занят: {destination}")
         root.rename(destination)

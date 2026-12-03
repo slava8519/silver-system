@@ -7,7 +7,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from examples.okr_review_vault import generate as generate_quarter
-from second_brain import demo_cleanup, storage
+from second_brain import storage
 from second_brain.cycles import Cycles
 from second_brain.gantt import Gantt
 from second_brain.okr import KeyResults
@@ -59,7 +59,6 @@ def generate(destination):
         planning.add_task(review, task_ids[0])
         cycles = Cycles(root)
         cycles.close(review, cycles.preview(review)["revision"])
-        demo_cleanup.record_seed(root)
         if target.exists() or target.is_symlink():
             raise FileExistsError(f"Учебный каталог уже занят: {target}")
         root.rename(target)

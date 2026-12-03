@@ -69,41 +69,36 @@ class AboutPageTests(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.work_vault = storage.initialize(Path(tmp.name) / "Work")
-        self.servers = {}
-        for mode, vault in (("work", self.work_vault), ("demo", Path(tmp.name) / "Demo")):
-            httpd = server(vault, 0, mode=mode)
-            worker = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.01})
-            worker.start()
-            self.addCleanup(httpd.server_close)
-            self.addCleanup(worker.join)
-            self.addCleanup(httpd.shutdown)
-            self.servers[mode] = httpd
+        httpd = server(self.work_vault, 0, mode="work")
+        worker = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.01})
+        worker.start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(worker.join)
+        self.addCleanup(httpd.shutdown)
+        self.httpd = httpd
 
-    def get(self, mode, path):
-        conn = HTTPConnection("127.0.0.1", self.servers[mode].server_port, timeout=5)
+    def get(self, path):
+        conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=5)
         try:
             conn.request("GET", path)
             response = conn.getresponse()
             body = response.read()
-            self.assertEqual(response.status, 200, (mode, path))
+            self.assertEqual(response.status, 200, path)
             return response.headers.get_content_type(), body
         finally:
             conn.close()
 
-    def test_both_headers_link_to_the_same_static_help(self):
-        for mode in self.servers:
-            with self.subTest(mode=mode):
-                _, home = self.get(mode, "/")
-                headers = PageLinks(home.decode("utf-8")).header_links
-                self.assertIn("/about.html", [urljoin("/", href) for href in headers])
-        content_type, empty_vault_page = self.get("work", "/about.html")
+    def test_header_links_to_the_static_help(self):
+        _, home = self.get("/")
+        headers = PageLinks(home.decode("utf-8")).header_links
+        self.assertIn("/about.html", [urljoin("/", href) for href in headers])
+        content_type, empty_vault_page = self.get("/about.html")
         self.assertEqual(content_type, "text/html")
-        self.assertEqual(self.get("demo", "/about.html"), (content_type, empty_vault_page))
         storage.create(self.work_vault, "note", "Материал владельца", "Личная запись для проверки.")
-        self.assertEqual(self.get("work", "/about.html")[1], empty_vault_page)
+        self.assertEqual(self.get("/about.html")[1], empty_vault_page)
 
     def test_help_fragments_and_local_links_resolve(self):
-        _, body = self.get("work", "/about.html")
+        _, body = self.get("/about.html")
         page = PageLinks(body.decode("utf-8"))
         checked = set()
         sections = set()
@@ -118,14 +113,13 @@ class AboutPageTests(unittest.TestCase):
             path = url.path + ("?" + url.query if url.query else "")
             if path not in checked:
                 checked.add(path)
-                for mode in self.servers:
-                    with self.subTest(mode=mode, path=path):
-                        _, resource = self.get(mode, path)
-                        self.assertTrue(resource)
+                with self.subTest(path=path):
+                    _, resource = self.get(path)
+                    self.assertTrue(resource)
         self.assertGreaterEqual(len(sections), 2, "В справке нужны переходы к разным разделам.")
 
     def test_system_map_is_linked_and_readable_without_scripting(self):
-        _, body = self.get("work", "/about.html")
+        _, body = self.get("/about.html")
         page = PageLinks(body.decode("utf-8"))
         self.assertIn("/about.html#system-map", [urljoin("/about.html", link) for link in page.navigation_links])
         self.assertEqual(page.ids["system-map"], 1)
@@ -142,4 +136,4 @@ class AboutPageTests(unittest.TestCase):
             url = urlsplit(urljoin("/about.html", reference))
             if url.scheme != "data":
                 self.assertFalse(url.netloc or url.scheme, reference)
-                self.get("work", url.path)
+                self.get(url.path)

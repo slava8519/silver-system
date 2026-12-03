@@ -1,6 +1,5 @@
-"""Local HTTP transport shared by the guide and the working vault."""
+"""Local HTTP transport for the working vault."""
 
-from contextlib import nullcontext
 import hashlib
 import hmac
 from html import escape
@@ -12,7 +11,7 @@ import socket
 import sqlite3
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import brief, demo_cleanup, report_web, storage, web_language, work_control
+from . import brief, report_web, storage, web_language, work_control
 from .batch import Batch
 from .capture import Capture, CaptureTooLarge, MAX_FILE_BYTES, MAX_TEXT_BYTES
 from .inbox import Inbox
@@ -106,25 +105,18 @@ class Handler(BaseHTTPRequestHandler):
         document = path in ("/", "/about.html", "/guide") or path.startswith(("/source/", "/evidence/", "/original/", "/report-source/"))
         self.language = web_language.request_language(self.headers, params, self.server.vault_binding, self.server.language)
         self.save_language = not post and document and params.get("lang") in web_language.LANGUAGES
-        # Each request uses one interface. A separate CLI process can also finish the guide.
-        guide = self.server.guide
-        if guide is not None and demo_cleanup.is_cleaned(self.server.vault.root):
-            guide = None
-        self.mode = "demo" if guide is not None else "work"
-        self.reader = guide if guide is not None else self.server.reader
         frame_mode = params.get("embed")
         self.workspace_embed = not post and frame_mode == "workspace" and (document or path.startswith("/attachment/"))
-        compact = not post and self.mode == "work" and path == "/" and frame_mode == "1"
+        compact = not post and path == "/" and frame_mode == "1"
         self.embedded_page = False
         binding = self.headers.get("X-Brain-Vault")
-        if ((self.workspace_embed and not self.server.work_mode)
-                or ((self.workspace_embed or compact) and params.get("binding") != self.server.vault_binding)
-                or (binding is not None and (self.mode != "work" or binding != self.server.vault_binding))):
+        if ((self.workspace_embed or compact) and params.get("binding") != self.server.vault_binding
+                or (binding is not None and binding != self.server.vault_binding)):
             raise storage.ConflictError("На этом порту открыто другое хранилище. Проверьте подключение в Obsidian.")
         self.embedded_page = compact or (self.workspace_embed and document)
         if post:
-            capture_text = self.mode == "work" and path == "/api/inbox/text"
-            if self.mode == "work" and path == "/api/inbox/file":
+            capture_text = path == "/api/inbox/text"
+            if path == "/api/inbox/file":
                 if self.headers.get_content_type() != "application/octet-stream":
                     self._send(415, {"error": "Передайте содержимое файла."})
                     return
@@ -137,8 +129,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             # JSON escapes can use six bytes for one character of pasted text.
             json_limit = 6 * MAX_TEXT_BYTES + 4096 if capture_text else 64000
-            if self.mode == "work" and path in ("/api/reports/issue", "/api/reports/template", "/api/reports/edit",
-                                                "/api/records/create", "/api/records/edit"):
+            if path in ("/api/reports/issue", "/api/reports/template", "/api/reports/edit",
+                        "/api/records/create", "/api/records/edit"):
                 json_limit = 3 * 1024 * 1024  # Includes Markdown, citations and JSON Unicode escapes.
             content = self._body(json_limit)
             if content is None:
@@ -146,7 +138,7 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(content)
             if not isinstance(data, dict):
                 raise ValueError("Ожидался объект JSON.")
-            if self.mode == "work" and path == "/api/project-history/archive":
+            if path == "/api/project-history/archive":
                 from .history_archive import rotate
                 if (not {"id", "revision"} <= data.keys() or data.keys() - {"id", "revision", "asOf"}
                         or not isinstance(data["revision"], str) or not data["revision"]):
@@ -163,17 +155,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, {"stopping": True})
                 self.server.shutdown()
                 return
-            if path == "/api/demo-cleanup":
-                if set(data) != {"revision"} or not isinstance(data["revision"], str) or not data["revision"]:
-                    raise ValueError("Для очистки подтвердите актуальный предпросмотр.")
-                result = demo_cleanup.apply(self.server.vault.root, data["revision"])
-                self._send(200, {**result, "workUrl": "/"})
+            if self._team_request(path, data, post=True):
                 return
-            if self.mode == "work" and self._team_request(path, data, post=True):
+            if self._planning_request(path, data, post=True):
                 return
-            if self.mode == "work" and self._planning_request(path, data, post=True):
-                return
-            if self.mode == "work" and path.startswith("/api/reports/"):
+            if path.startswith("/api/reports/"):
                 self._send(200, report_web.write(self.server.vault.root, path.removeprefix("/api/reports/"), data,
                                                  language=self.language))
                 return
@@ -183,19 +169,19 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(201, Capture(self.server.vault.root).save_text(data.get("text"), data.get("title")))
                 return
             if path == "/api/ask":
-                self._send(200, guide.ask(data, language=self.language) if guide else self.reader.ask(data))
+                self._send(200, self.server.reader.ask(data))
                 return
             if path == "/api/citation":
-                _, source = self.reader.open_citation(data)
+                _, source = self.server.reader.open_citation(data)
                 self._send(200, source)
                 return
-            if self.mode == "work" and path == "/api/records/create":
+            if path == "/api/records/create":
                 self._send(201, self.server.vault.create_record(data))
                 return
-            if self.mode == "work" and path == "/api/records/edit":
+            if path == "/api/records/edit":
                 self._send(200, self.server.vault.edit_record(data))
                 return
-            if self.mode == "work" and path == "/api/project-brief":
+            if path == "/api/project-brief":
                 from .project_updates import write_update
                 if data.keys() != {"id", "text", "revision"}:
                     raise ValueError("Укажите проект, текст сводки и прочитанную версию.")
@@ -203,50 +189,44 @@ class Handler(BaseHTTPRequestHandler):
                                       revision=data["revision"], actor="manual")
                 self._send(200, result)
                 return
-            if self.mode == "work" and path == "/api/inbox/process":
+            if path == "/api/inbox/process":
                 self._send(200, Inbox(self.server.vault.root).process(data))
                 return
-            if self.mode == "work" and path == "/api/inbox/resolve":
+            if path == "/api/inbox/resolve":
                 self._send(200, Batch(self.server.vault.root).resolve(data.get("id"), data.get("clarification"),
                                                                      revision=data.get("revision")))
                 return
-            if self.mode == "work" and path == "/api/inbox/rule":
+            if path == "/api/inbox/rule":
                 self._send(200, Routing(self.server.vault.root).save_rule(data))
                 return
-            if self.mode == "work" and path == "/api/person/correct":
+            if path == "/api/person/correct":
                 self._send(200, self.server.people.correct(data))
                 return
-            if self.mode == "demo" and path == "/api/directions":
-                self._send(200, guide.add_direction(data))
-                return
-        elif path == "/api/demo-cleanup":
-            self._send(200, demo_cleanup.preview(self.server.vault.root))
-            return
-        elif self.mode == "work" and path == "/api/workspace/context":
+        elif path == "/api/workspace/context":
             self._send(200, self.server.vault.context(directions=params.get("directions") == "1"))
             return
-        elif self.mode == "work" and path == "/api/workspace":
+        elif path == "/api/workspace":
             self._send(200, {**self.server.vault.overview(), "root": str(self.server.vault.root)})
             return
-        elif self.mode == "work" and path == "/api/check":
+        elif path == "/api/check":
             from .vault_check import check_vault
             limit = int(params.get("limit", brief.DEFAULT_LIMIT))
             offset = int(params.get("offset", 0))
             self._send(200, check_vault(self.server.vault.root, limit=limit, offset=offset,
                                         snapshot=params.get("snapshot")))
             return
-        elif self.mode == "work" and path == "/api/direction-states":
+        elif path == "/api/direction-states":
             from .direction_overview import direction_overview
             result = direction_overview(self.server.vault.root, limit=int(params.get("limit", 5)),
                                         offset=int(params.get("offset", 0)), direction=params.get("direction"))
             self._send(200, result)
             return
-        elif self.mode == "work" and path == "/api/inbox/arrivals":
+        elif path == "/api/inbox/arrivals":
             from .inbox_activity import inbox_activity
             self._send(200, inbox_activity(self.server.vault.root, kind=params.get("kind"), day=params.get("day"),
                                            limit=int(params.get("limit", 3)), offset=int(params.get("offset", 0))))
             return
-        elif self.mode == "work" and path in ("/api/map", "/api/map/source"):
+        elif path in ("/api/map", "/api/map/source"):
             from .relation_map import RelationMap
             service = RelationMap(self.server.vault.root)
             if path == "/api/map/source":
@@ -260,17 +240,17 @@ class Handler(BaseHTTPRequestHandler):
                     result = {**result, "root": str(self.server.vault.root)}
             self._send(200, result)
             return
-        elif self.mode == "work" and self._team_request(path, params, post=False):
+        elif self._team_request(path, params, post=False):
             return
-        elif self.mode == "work" and self._intake_page(path, params):
+        elif self._intake_page(path, params):
             return
-        elif self.mode == "work" and self._planning_request(path, params, post=False):
+        elif self._planning_request(path, params, post=False):
             return
-        elif self.mode == "work" and path.startswith("/api/reports/"):
+        elif path.startswith("/api/reports/"):
             self._send(200, report_web.read(self.server.vault.root, path.removeprefix("/api/reports/"), params,
                                             language=self.language))
             return
-        elif self.mode == "work" and path.startswith("/report-source/"):
+        elif path.startswith("/report-source/"):
             from .reports import read_issue_source
             identifier = unquote(path.removeprefix("/report-source/"))
             source = read_issue_source(self.server.vault.root, identifier, int(params.get("index", -1)))
@@ -280,17 +260,17 @@ class Handler(BaseHTTPRequestHandler):
                                              self._text("Выпуск отчёта", "Report issue"))
             self._send(200, document, "text/html; charset=utf-8")
             return
-        elif self.mode == "work" and path == "/api/project-history/archive":
+        elif path == "/api/project-history/archive":
             from .history_archive import rotate
             self._send(200, rotate(self.server.vault.root, params.get("id"), as_of=params.get("asOf")))
             return
-        elif self.mode == "work" and path == "/api/project-updates":
+        elif path == "/api/project-updates":
             from .project_updates import read_updates
             result = read_updates(self.server.vault.root, params.get("id"),
                                   include_archived=params.get("includeArchived") != "0", limit=int(params.get("limit", 5)), offset=int(params.get("offset", 0)))
             self._send(200, result)
             return
-        elif self.mode == "work" and path == "/api/record":
+        elif path == "/api/record":
             current = params.get("view") == "current"
             if "path" in params:
                 target = params["path"]
@@ -310,9 +290,6 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Укажите ID карточки.")
             self._send(200, {**record, "vaultName": self.server.vault.root.name})
             return
-        elif self.mode == "demo" and path == "/api/guide":
-            self._send(200, guide.guide(self.language))
-            return
         elif path.startswith("/source/"):
             self._show_document(unquote(path[len("/source/"):]), parse_qs(url.query))
             return
@@ -322,14 +299,13 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, html.encode(), "text/html; charset=utf-8")
             return
         elif not path.startswith("/api/"):
-            entry = "workspace.html" if self.mode == "work" else "index.html"
-            relative = Path(unquote(path.lstrip("/")) or entry)
+            relative = Path(unquote(path.lstrip("/")) or "workspace.html")
             if relative.parts[:1] == ("en",):
                 self.language = "en"
                 relative = Path(*relative.parts[1:])
             if relative.parts and all(not p.startswith(".") for p in relative.parts):
                 file = (WEB / relative).resolve()
-                if self.language == "en" and relative.name in ("about.html", "index.html", "workspace.html") and len(relative.parts) == 1:
+                if self.language == "en" and relative.name in ("about.html", "workspace.html") and len(relative.parts) == 1:
                     file = (WEB / "en" / relative).resolve()
                 if (WEB in file.parents and file.is_file() and file.suffix.lower() in
                         {".html", ".css", ".js", ".jpg", ".jpeg", ".webp", ".png", ".svg", ".ico", ".woff2"}):
@@ -787,19 +763,18 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def _show_document(self, record_id, params):
-        back, label = (("/#overview", self._text("Обзор хранилища", "Vault overview")) if self.mode == "work"
-                       else ("/#ask", self._text("Вопросы по направлениям", "Ask about your areas")))
+        back, label = "/#overview", self._text("Обзор хранилища", "Vault overview")
         try:
             number = params.get("line", [""])[0]
             number = int(number) if number.isdecimal() else None
             ref = params.get("ref", [None])[0]
             kind = params.get("kind", [None])[0]
-            if self.mode == "work" and kind in ("snapshot", "dependency"):
+            if kind in ("snapshot", "dependency"):
                 from .gantt import Gantt
                 source = Gantt(self.server.vault.root).row_source(kind, record_id, params.get("member", [None])[0])
                 record = source
                 visible = [(source["start"], source["text"])]
-            elif self.mode == "work" and kind == "task":
+            elif kind == "task":
                 from .planning import Planning
                 from .query import _line_ref
                 root = self.server.vault.root
@@ -815,9 +790,9 @@ class Handler(BaseHTTPRequestHandler):
                 source = {"start": number, "path": path.relative_to(root).as_posix()}
                 visible = [(number, lines[number-1])]
             else:
-                record, source = self.reader.open_citation({"id": record_id, "line": number, "ref": ref,
-                                                           "section": params.get("section", [None])[0],
-                                                           "archivePlan": params.get("archivePlan", [None])[0]})
+                record, source = self.server.reader.open_citation({"id": record_id, "line": number, "ref": ref,
+                                                                   "section": params.get("section", [None])[0],
+                                                                   "archivePlan": params.get("archivePlan", [None])[0]})
                 if source["start"] < record["body_start"]:
                     visible = ((item["n"], item["text"]) for item in source["lines"])
                 else:
@@ -875,43 +850,33 @@ class WorkHandler(Handler):
     timeout = 10
 
 
-def server(root, port=8765, *, mode="demo", language=None):
+def server(root, port=8765, *, mode="work", language=None):
     if language is not None and language not in web_language.LANGUAGES:
         raise ValueError("Choose English (en) or Russian (ru).")
     if not 0 <= port <= 65535:
         raise ValueError("Порт должен быть от 0 до 65535.")
+    if mode != "work":
+        raise ValueError("Неизвестный режим оболочки.")
     from .people import People
     from .query import WorkspaceQuery
     from .workspace import Workspace
-    guide = None
-    if mode == "demo":
-        from .demo import DemoVault
-        root = Path(root).expanduser()
-        if root.is_symlink():
-            raise ValueError("Для деморежима выберите обычную папку.")
-        if not demo_cleanup.is_cleaned(root):
-            guide = DemoVault(root, language=language or "ru")
-    elif mode != "work":
-        raise ValueError("Неизвестный режим оболочки.")
     vault = Workspace(root)
     reader = WorkspaceQuery(root)
     people = People(root)
-    httpd = VaultHTTPServer(("127.0.0.1", port), WorkHandler if mode == "work" else Handler)
-    if mode == "work":
-        httpd.daemon_threads = False  # server_close waits for accepted writes to finish.
-    httpd.vault, httpd.reader, httpd.guide = vault, reader, guide
+    httpd = VaultHTTPServer(("127.0.0.1", port), WorkHandler)
+    httpd.daemon_threads = False  # server_close waits for accepted writes to finish.
+    httpd.vault, httpd.reader = vault, reader
     httpd.people = people
     httpd.vault_binding = hashlib.sha256(str(vault.root).encode()).hexdigest()
     httpd.language = language or storage.vault_language(vault.root)
-    httpd.work_mode = mode == "work"
+    httpd.work_mode = True
     httpd.work_control = None
     return httpd
 
 
-def serve(root, port, *, mode="demo", language=None):
-    with server(root, port, mode=mode, language=language) as httpd, (work_control.enable(httpd) if mode == "work" else nullcontext()):
-        if mode == "work":
-            work_control.watch_parent(httpd)
+def serve(root, port=8766, *, mode="work", language=None):
+    with server(root, port, mode=mode, language=language) as httpd, work_control.enable(httpd):
+        work_control.watch_parent(httpd)
         selection = f"?lang={language}" if language else ""
         print(f"http://127.0.0.1:{httpd.server_port}/{selection}", flush=True)
         try:
