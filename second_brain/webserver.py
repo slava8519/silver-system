@@ -9,6 +9,7 @@ import mimetypes
 from pathlib import Path
 import socket
 import sqlite3
+import threading
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from . import brief, report_web, storage, web_language, work_control
@@ -19,6 +20,8 @@ from .routing import Routing
 from .search import visible_body_lines
 
 WEB = Path(__file__).resolve().parent / "web"
+_STATIC_ASSET_EXTENSIONS = {".css", ".js", ".jpg", ".jpeg", ".webp", ".png", ".svg", ".ico", ".woff2"}
+_STATIC_CACHE_CONTROL = "private, max-age=300"
 
 
 class VaultHTTPServer(ThreadingHTTPServer):
@@ -48,7 +51,31 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
-    def _send(self, status, data, content_type="application/json; charset=utf-8", *, download=None):
+    @staticmethod
+    def _etag_matches(header_value, etag):
+        if not header_value or not etag:
+            return False
+        for candidate in header_value.split(","):
+            token = candidate.strip()
+            if token == "*":
+                return True
+            if token.startswith("W/"):
+                token = token[2:].strip()
+            if token == etag:
+                return True
+        return False
+
+    def _send_not_modified(self, etag, cache_control):
+        self.send_response(304)
+        self.send_header("Content-Language", self.language)
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", cache_control)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.end_headers()
+
+    def _send(self, status, data, content_type="application/json; charset=utf-8", *, download=None,
+              cache_control="no-store", etag=None):
         if self.language == "en" and isinstance(data, dict):
             data = web_language.english_response(getattr(self, "api_path", ""), data)
         if getattr(self, "embedded_page", False) and isinstance(data, dict) and "error" in data:
@@ -68,7 +95,9 @@ class Handler(BaseHTTPRequestHandler):
         if download is not None:
             self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(download, safe=""))
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache_control)
+        if etag is not None:
+            self.send_header("ETag", etag)
         self.send_header("X-Content-Type-Options", "nosniff")
         if getattr(self, "embedded_page", False) and content_type.startswith("text/html"):
             self.send_header("Content-Security-Policy", "frame-ancestors app://obsidian.md")
@@ -307,16 +336,27 @@ class Handler(BaseHTTPRequestHandler):
                 file = (WEB / relative).resolve()
                 if self.language == "en" and relative.name in ("about.html", "workspace.html") and len(relative.parts) == 1:
                     file = (WEB / "en" / relative).resolve()
-                if (WEB in file.parents and file.is_file() and file.suffix.lower() in
-                        {".html", ".css", ".js", ".jpg", ".jpeg", ".webp", ".png", ".svg", ".ico", ".woff2"}):
-                    if file.suffix == ".html":
+                suffix = file.suffix.lower()
+                if WEB in file.parents and file.is_file() and (suffix == ".html" or suffix in _STATIC_ASSET_EXTENSIONS):
+                    if suffix == ".html":
                         html = file.read_text(encoding="utf-8")
                         if self.language == "en":
                             html = html.replace('type="module" src="/', 'type="module" src="/en/')
                         html = web_language.page_controls(html, self.path, self.language)
                         self._send(200, html.encode(), "text/html; charset=utf-8")
                     else:
-                        self._send(200, file.read_bytes(), mimetypes.guess_type(file.name)[0] or "application/octet-stream")
+                        raw = file.read_bytes()
+                        etag = f'"{hashlib.sha256(raw).hexdigest()[:16]}"'
+                        if self._etag_matches(self.headers.get("If-None-Match"), etag):
+                            self._send_not_modified(etag, _STATIC_CACHE_CONTROL)
+                        else:
+                            self._send(
+                                200,
+                                raw,
+                                mimetypes.guess_type(file.name)[0] or "application/octet-stream",
+                                cache_control=_STATIC_CACHE_CONTROL,
+                                etag=etag,
+                            )
                     return
         self._send(404, {"error": "Страница не найдена."})
 
@@ -883,3 +923,35 @@ def serve(root, port=8766, *, mode="work", language=None):
             httpd.serve_forever()
         except KeyboardInterrupt:
             pass
+
+
+def start_background(root, port=0, *, mode="work", language=None):
+    """Start the local vault HTTP server in a background daemon thread."""
+    httpd = server(root, port, mode=mode, language=language)
+    started = threading.Event()
+
+    def _serve():
+        started.set()
+        httpd.serve_forever(poll_interval=0.1)
+
+    thread = threading.Thread(
+        target=_serve,
+        name=f"second-brain-web-{httpd.server_port}",
+        daemon=True,
+    )
+    thread.start()
+    started.wait(timeout=2.0)
+    return httpd, thread
+
+
+def stop_background(httpd, thread=None, *, timeout=5.0):
+    """Stop a background vault HTTP server cleanly."""
+    if httpd is None:
+        return
+    try:
+        if thread is None or thread.is_alive():
+            httpd.shutdown()
+    finally:
+        httpd.server_close()
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=timeout)

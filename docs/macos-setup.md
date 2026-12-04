@@ -77,4 +77,56 @@ Your vault only stores your Markdown notes, attachments, `Settings/`, and the re
 
 ## MCP configuration
 
-> Placeholder: MCP server setup instructions for AI clients (Codex, Claude Code, Claude Desktop, and Antigravity) will be added here once the `second-brain` MCP entrypoint is implemented.
+Second Brain ships a zero-dependency stdio MCP server exposing 15 focused tools (`vault_overview`, `vault_search`, `read_lines`, `record_get`, `record_write`, `record_lifecycle`, `inbox_manage`, `people_manage`, `project_updates`, `plan_gantt`, `task_manage`, `okr_manage`, `report_manage`, `vault_check`, and `open_web`).
+
+Verify the entrypoint directly in your terminal (press `Ctrl+D` to exit):
+
+```sh
+second-brain --vault ~/Documents/MyVault mcp --lang en
+```
+
+Or use the dedicated `second-brain-mcp` console script (`second-brain-mcp --vault ~/Documents/MyVault --lang en`). Use the full path from `which second-brain` (for example `~/.local/bin/second-brain`) if a GUI client does not inherit your shell `PATH`.
+
+### Codex (`~/.codex/config.toml`)
+
+```toml
+[mcp_servers.second_brain]
+command = "second-brain"
+args = ["--vault", "/Users/YOUR_USER/Documents/MyVault", "mcp", "--lang", "en"]
+```
+
+### Claude Code (`~/.claude.json` or CLI)
+
+Add via the CLI:
+
+```sh
+claude mcp add second-brain -- second-brain --vault /Users/YOUR_USER/Documents/MyVault mcp --lang en
+```
+
+Or add to `~/.claude.json`:
+
+```json
+{
+  "mcpServers": {
+    "second-brain": {
+      "command": "second-brain",
+      "args": ["--vault", "/Users/YOUR_USER/Documents/MyVault", "mcp", "--lang", "en"]
+    }
+  }
+}
+```
+
+### Antigravity (`~/.gemini/antigravity/mcp_config.json`)
+
+```json
+{
+  "mcpServers": {
+    "second-brain": {
+      "command": "second-brain",
+      "args": ["--vault", "/Users/YOUR_USER/Documents/MyVault", "mcp", "--lang", "en"]
+    }
+  }
+}
+```
+
+> Tip: Replace `--lang en` with `--lang ru` for Russian diagnostics and Web UI default language, and optionally pass `--web-port 8766` if you prefer a fixed local port when calling `open_web`.

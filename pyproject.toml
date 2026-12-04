@@ -12,6 +12,7 @@ dependencies = []
 
 [project.scripts]
 second-brain = "second_brain.__main__:main"
+second-brain-mcp = "second_brain.mcp_server:main"
 
 [tool.setuptools]
 include-package-data = false

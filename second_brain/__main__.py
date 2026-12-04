@@ -19,6 +19,9 @@ def command_line():
     work = commands.add_parser("work", help="открыть рабочее хранилище в локальной оболочке")
     work.add_argument("--port", type=int, default=8766)
     work.add_argument("--lang", choices=("ru", "en"), help="initial interface language / язык интерфейса")
+    mcp = commands.add_parser("mcp", help="запустить stdio MCP-сервер для выбранного хранилища")
+    mcp.add_argument("--lang", choices=("ru", "en"), help="initial interface language / язык интерфейса")
+    mcp.add_argument("--web-port", type=int, default=0, help="локальный порт веб-оболочки (0 — выбрать автоматически)")
     ask = commands.add_parser("ask", help="найти ответ в нескольких записях и показать строки источников")
     ask.add_argument("query")
     ask.add_argument("--direction", action="append", metavar="ID", help="ограничить поиск направлением (повторяемый параметр)")
@@ -155,6 +158,10 @@ def run(args):
         return {"vault": str(root)}
     if not root.is_dir():
         raise FileNotFoundError(f"Хранилище не найдено: {root}")
+    if args.command == "mcp":
+        from .mcp_server import serve_stdio
+        serve_stdio(root, lang=args.lang, web_port=args.web_port)
+        return None
     if args.command == "check":
         from .vault_check import check_vault
         return check_vault(root, limit=args.limit, offset=args.offset, snapshot=args.snapshot)

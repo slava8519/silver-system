@@ -22,7 +22,7 @@ PLUGIN_FILES = ("main.js", "manifest.json", "server.js", "styles.css")
 RUNTIME_FILES = {
     "": "README.md ROADMAP.md",
     "docs": """concept.md concept.en.md demo-scenarios.md demo-scenarios.en.md entities-and-folders.md entities-and-folders.en.md
-        gantt.md gantt.en.md guide.md guide.en.md vault-check.md vault-check.en.md""",
+        gantt.md gantt.en.md guide.md guide.en.md macos-setup.md vault-check.md vault-check.en.md""",
     "docs/images": "guided-demo-source.png",
     "examples": """
         gantt_vault.py inbox_vault.py meeting.md okr_review_vault.py okr_vault.py
@@ -32,7 +32,7 @@ RUNTIME_FILES = {
         __init__.py __main__.py archive_reader.py history_archive.py batch.py brief.py capture.py check_records.py check_snapshots.py
         check_sources.py cycles.py dependencies.py direction_overview.py
         evidence.py gantt.py gantt_brief_format.py gantt_feedback.py gantt_group_cards.py
-        gantt_groups.py inbox.py inbox_activity.py inbox_archive.py intake_cli.py markdown_sections.py okr.py
+        gantt_groups.py inbox.py inbox_activity.py inbox_archive.py intake_cli.py lifecycle.py markdown_sections.py mcp_server.py okr.py
         okr_cli.py okr_criteria.py okr_editing.py okr_links.py okr_progress.py okr_progress_cli.py okr_web.py
         people.py plan_dates.py plan_readiness.py plan_scope.py plan_transaction.py plan_tree.py planning.py planning_cli.py
         project_activity.py project_activity_cli.py project_feedback.py project_gantt.py
