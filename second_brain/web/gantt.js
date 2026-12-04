@@ -14,6 +14,54 @@ import {activityCatalog} from "./project-activity.js";
 import {planProjects} from "./project-participation.js";
 import {projectUpdatesPanel} from "./project-updates.js";
 
+export const DEFAULT_TITLE_COL_WIDTH = 43;
+const COL_WIDTH_STORAGE_KEY = "second-brain:gantt-col-width";
+const INSPECTOR_DOCK_STORAGE_KEY = "second-brain:gantt-inspector-dock";
+
+export function clampColumnWidth(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return DEFAULT_TITLE_COL_WIDTH;
+  return Math.round(Math.min(65, Math.max(22, num)) * 10) / 10;
+}
+
+export function presentationMetrics(plan, rows, statusDay) {
+  const active = (rows || []).filter(row => row && !row.missing && !row.exclusion);
+  let completed = 0, delayed = 0, overdue = 0, milestones = 0, milestonesDone = 0;
+  for (const row of active) {
+    const kind = scheduleState(row, statusDay).kind;
+    const isDone = kind === "completion" || kind === "finished";
+    if (isDone) completed += 1;
+    else if (kind === "overdue") overdue += 1;
+    else if (kind === "delay") delayed += 1;
+    if (row.kind === "milestone") {
+      milestones += 1;
+      if (isDone) milestonesDone += 1;
+    }
+  }
+  const overall = progressValue(plan?.progress?.value);
+  return {
+    total: active.length,
+    completed,
+    delayed,
+    overdue,
+    milestones,
+    milestonesDone,
+    progress: overall,
+    hasEstimates: Boolean(plan?.progress?.hasEstimates)
+  };
+}
+
+function readStored(key) {
+  try { return globalThis.localStorage?.getItem(key) ?? null; } catch { return null; }
+}
+
+function writeStored(key, value) {
+  try {
+    if (value == null) globalThis.localStorage?.removeItem(key);
+    else globalThis.localStorage?.setItem(key, String(value));
+  } catch {}
+}
+
 export function hasPresentationParam(hash = "") {
   const query = String(hash).split("?")[1] || "";
   return new URLSearchParams(query).get("present") === "1";
@@ -83,7 +131,10 @@ export function planningView(ui) {
     const planId = projectView ? null : id;
     const source = endpoint(projectView ? "plan/project-gantt" : "plan", id);
     const life = new AbortController();
-    life.signal.addEventListener("abort", () => globalThis.document?.body?.classList?.remove("gantt-present"), {once: true});
+    life.signal.addEventListener("abort", () => {
+      globalThis.document?.body?.classList?.remove("gantt-present", "gantt-resizing");
+      view.classList?.remove("gantt-layout-side", "has-detail");
+    }, {once: true});
     dispose = () => life.abort();
     const [catalog, initial] = await Promise.all([projectView ? null : api("plans"), api(source)]);
     if (!view.isConnected) return;
@@ -128,8 +179,15 @@ export function planningView(ui) {
     let scope = new URLSearchParams(location.hash.split("?")[1]).get("okr") || "", scopeRows = plan.items;
     let dragging = false, overviewOpen = false;
     let savedRefresh = null;
+    let titleColWidth = clampColumnWidth(readStored(COL_WIDTH_STORAGE_KEY) ?? DEFAULT_TITLE_COL_WIDTH);
+    let inspectorDock = readStored(INSPECTOR_DOCK_STORAGE_KEY) === "bottom" ? "bottom" : "side";
     const folded = initialFolds(plan, scope, selected);
     const stage = node("section", "gantt-stage");
+    function applyLayoutPrefs() {
+      stage.style.setProperty("--gantt-title-col", titleColWidth + "%");
+      view.classList.toggle("gantt-layout-side", inspectorDock === "side");
+    }
+    applyLayoutPrefs();
     const [layerButton, layerPanel] = layerPicker(node, layers, cursorLabel, projectView, applyLayers);
     const narrowToolbar = window.matchMedia("(max-width: 1024px), (max-height: 590px)");
     window.addEventListener("resize", arrangePicker, {signal: life.signal});
@@ -166,7 +224,9 @@ export function planningView(ui) {
     const titleLine = node("div", "gantt-title-line");
     const heading = node("h1", "work-title", plan.title);
     const total = node("span", "gantt-total");
-    titleLine.append(heading, total);
+    const presentKpi = node("div", "gantt-present-kpi");
+    presentKpi.setAttribute("aria-label", uiText("Сводка плана"));
+    titleLine.append(heading, total, presentKpi);
     const context = node("div", "gantt-plan-context");
     context.id = "gantt-plan-context";
     context.hidden = query.get("projects") !== "1" || projectView;
@@ -660,7 +720,27 @@ export function planningView(ui) {
       );
       presentButton.dataset.control = "present";
       presentButton.setAttribute("aria-pressed", String(presenting));
-      shareTools.append(copyLinkButton, presentButton);
+      const dockButton = button(
+        inspectorDock === "side" ? uiText("Панель сбоку") : uiText("Панель снизу"),
+        "gantt-tool gantt-dock-toggle",
+        () => {
+          inspectorDock = inspectorDock === "side" ? "bottom" : "side";
+          writeStored(INSPECTOR_DOCK_STORAGE_KEY, inspectorDock);
+          applyLayoutPrefs();
+          dockButton.textContent = inspectorDock === "side" ? uiText("Панель сбоку") : uiText("Панель снизу");
+          dockButton.setAttribute("aria-pressed", String(inspectorDock === "side"));
+          fitTickLabels();
+          drawLinks();
+        }
+      );
+      dockButton.dataset.control = "inspector-dock";
+      dockButton.setAttribute("aria-pressed", String(inspectorDock === "side"));
+      dockButton.title = uiText("Положение панели подробностей");
+      const printButton = button(uiText("Печать / PDF"), "gantt-tool gantt-print-button", () => {
+        globalThis.window?.print?.();
+      });
+      printButton.dataset.control = "print";
+      shareTools.append(dockButton, copyLinkButton, printButton, presentButton);
       controls.append(shareTools);
       const board = node("div", period.zoom ? "gantt-board" : "gantt-board gantt-fit");
       board.tabIndex = 0;
@@ -672,7 +752,68 @@ export function planningView(ui) {
       const th = title => { const cell = node("th", "", title); cell.scope = "col"; return cell; };
       const percentHead = th(uiText("Готовность"));
       percentHead.className = "gantt-percent";
-      head.append(th(uiText("Работа")), percentHead);
+      const workHead = th(uiText("Работа"));
+      if (mode === "chart") {
+        const resizer = node("span", "gantt-col-resizer");
+        resizer.setAttribute("role", "separator");
+        resizer.setAttribute("aria-orientation", "vertical");
+        resizer.setAttribute("aria-label", uiText("Изменить ширину колонки работ"));
+        resizer.setAttribute("aria-valuemin", "22");
+        resizer.setAttribute("aria-valuemax", "65");
+        resizer.setAttribute("aria-valuenow", String(Math.round(titleColWidth)));
+        resizer.tabIndex = 0;
+        const setColWidth = next => {
+          titleColWidth = clampColumnWidth(next);
+          stage.style.setProperty("--gantt-title-col", titleColWidth + "%");
+          resizer.setAttribute("aria-valuenow", String(Math.round(titleColWidth)));
+          writeStored(COL_WIDTH_STORAGE_KEY, titleColWidth);
+          fitTickLabels();
+          drawLinks();
+        };
+        resizer.addEventListener("dblclick", event => {
+          event.preventDefault();
+          titleColWidth = DEFAULT_TITLE_COL_WIDTH;
+          stage.style.setProperty("--gantt-title-col", titleColWidth + "%");
+          resizer.setAttribute("aria-valuenow", String(Math.round(titleColWidth)));
+          writeStored(COL_WIDTH_STORAGE_KEY, null);
+          fitTickLabels();
+          drawLinks();
+        });
+        resizer.addEventListener("keydown", event => {
+          if (event.key === "ArrowLeft") { event.preventDefault(); setColWidth(titleColWidth - 3); }
+          else if (event.key === "ArrowRight") { event.preventDefault(); setColWidth(titleColWidth + 3); }
+          else if (event.key === "Home") { event.preventDefault(); setColWidth(DEFAULT_TITLE_COL_WIDTH); }
+        });
+        resizer.addEventListener("pointerdown", event => {
+          if (!event.isPrimary || event.button !== 0) return;
+          const tableWidth = table.getBoundingClientRect().width;
+          const startWidth = workHead.getBoundingClientRect().width;
+          if (!tableWidth || !startWidth) return;
+          event.preventDefault();
+          const startX = event.clientX;
+          resizer.setPointerCapture?.(event.pointerId);
+          document.body?.classList?.add("gantt-resizing");
+          const move = e => {
+            titleColWidth = clampColumnWidth((startWidth + (e.clientX - startX)) / tableWidth * 100);
+            stage.style.setProperty("--gantt-title-col", titleColWidth + "%");
+            resizer.setAttribute("aria-valuenow", String(Math.round(titleColWidth)));
+            fitTickLabels();
+            drawLinks();
+          };
+          const end = () => {
+            document.body?.classList?.remove("gantt-resizing");
+            resizer.removeEventListener("pointermove", move);
+            resizer.removeEventListener("pointerup", end);
+            resizer.removeEventListener("pointercancel", end);
+            writeStored(COL_WIDTH_STORAGE_KEY, titleColWidth);
+          };
+          resizer.addEventListener("pointermove", move);
+          resizer.addEventListener("pointerup", end);
+          resizer.addEventListener("pointercancel", end);
+        });
+        workHead.append(resizer);
+      }
+      head.append(workHead, percentHead);
       fitTickLabels = () => {};
       const scaleTicks = ticks(period);
       const statusDay = hasStatusDay ? today : null;
@@ -1062,8 +1203,29 @@ export function planningView(ui) {
           entry.append(node("i", "legend-" + key), node("span", "", label)); legend.append(entry);
         }
       }
-      const overall = progressValue(plan.progress?.value);
-      total.textContent = overall === null ? "" : uiText("Готовность плана · ") + (plan.progress.hasEstimates ? "≈" : "") + progressText(overall);
+      const kpi = presentationMetrics(plan, scopeRows, statusDay);
+      total.textContent = kpi.progress === null ? "" : uiText("Готовность плана · ") + (kpi.hasEstimates ? "≈" : "") + progressText(kpi.progress);
+      presentKpi.replaceChildren();
+      const kpiPill = (kind, label, value) => {
+        const pill = node("span", "gantt-kpi-pill is-" + kind);
+        pill.append(node("span", "gantt-kpi-label", label), node("b", "gantt-kpi-value", value));
+        return pill;
+      };
+      if (kpi.progress !== null) {
+        presentKpi.append(kpiPill("progress", uiText("Готовность"), (kpi.hasEstimates ? "≈" : "") + progressText(kpi.progress)));
+      }
+      if (kpi.total > 0) {
+        presentKpi.append(kpiPill("done", uiText("Завершено"), `${kpi.completed}/${kpi.total}`));
+      }
+      if (kpi.milestones > 0) {
+        presentKpi.append(kpiPill("milestones", uiText("Вехи"), `${kpi.milestonesDone}/${kpi.milestones}`));
+      }
+      if (kpi.delayed > 0) {
+        presentKpi.append(kpiPill("delay", uiText("Сдвиг"), String(kpi.delayed)));
+      }
+      if (kpi.overdue > 0) {
+        presentKpi.append(kpiPill("overdue", uiText("Просрочено"), String(kpi.overdue)));
+      }
       stage.replaceChildren(controls, board, legend);
       arrangePicker();
       controls.scrollLeft = toolbarLeft;
@@ -1077,6 +1239,14 @@ export function planningView(ui) {
     function drawInspector(pane) {
       inspector = null;
       const group = describeRow(plan, selected);
+      const hasDetail = Boolean(
+        (group?.kind === "project" && detail)
+        || (group && detail)
+        || (closed && selected)
+        || (selected && detail)
+      );
+      view.classList.toggle("has-detail", hasDetail);
+      detailPlace.classList.toggle("has-selected", hasDetail);
       function scopeSettings(kind, id, title, exclusion) {
         return {exclusion, scopeButton: presenting ? null : planScopeButton(ui, {plan, kind, id, title, exclusion, refresh:refreshAfterEdit})};
       }

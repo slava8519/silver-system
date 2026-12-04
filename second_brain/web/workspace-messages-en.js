@@ -1399,5 +1399,14 @@ export const enMessages = {
   "Скопировать ссылку": "Copy link",
   "Ссылка скопирована.": "Link copied.",
   "Ссылка для ручного копирования": "Link for manual copying",
-  "Скопируйте выделенную ссылку.": "Copy the selected link."
+  "Скопируйте выделенную ссылку.": "Copy the selected link.",
+  "Изменить ширину колонки работ": "Resize work column width",
+  "Панель сбоку": "Inspector on side",
+  "Панель снизу": "Inspector at bottom",
+  "Положение панели подробностей": "Inspector panel position",
+  "Печать / PDF": "Print / PDF",
+  "Вехи": "Milestones",
+  "Сдвиг": "Slip",
+  "Просрочено": "Overdue",
+  "Сводка плана": "Plan summary"
 };

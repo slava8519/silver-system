@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {copyText, ganttHash, ganttShareURL, hasPresentationParam, planningView} from "../second_brain/web/gantt.js";
+import {
+  DEFAULT_TITLE_COL_WIDTH,
+  clampColumnWidth,
+  copyText,
+  ganttHash,
+  ganttShareURL,
+  hasPresentationParam,
+  planningView,
+  presentationMetrics
+} from "../second_brain/web/gantt.js";
 
 test("hasPresentationParam only matches explicit present=1 in the hash query", () => {
   assert.equal(hasPresentationParam("#plan/q1?present=1"), true);
@@ -295,6 +304,8 @@ function createHarness({initialHref = "http://127.0.0.1:8765/#plan/q1", clipboar
         if (p === "[data-group]") return el.dataset.group !== undefined;
         if (p === '[data-control="present"]') return el.dataset.control === "present";
         if (p === '[data-control="copy-link"]') return el.dataset.control === "copy-link";
+        if (p === '[data-control="inspector-dock"]') return el.dataset.control === "inspector-dock";
+        if (p === '[data-control="print"]') return el.dataset.control === "print";
         if (p === "h2") return el.tagName === "H2";
         if (p === "th") return el.tagName === "TH";
         if (p === "svg") return el.tagName === "SVG";
@@ -587,5 +598,83 @@ test("Escape does not exit presentation mode while a dialog or layer popover is 
     assert.equal(h.doc.body.classList.contains("gantt-present"), false);
   } finally {
     h.cleanup();
+  }
+});
+
+test("clampColumnWidth bounds widths cleanly and presentationMetrics summarizes active work", () => {
+  assert.equal(clampColumnWidth(10), 22);
+  assert.equal(clampColumnWidth(80), 65);
+  assert.equal(clampColumnWidth(37.46), 37.5);
+  assert.equal(clampColumnWidth("bad"), DEFAULT_TITLE_COL_WIDTH);
+
+  const metrics = presentationMetrics(
+    {progress: {value: "65.17", hasEstimates: true}},
+    [
+      {id: "1", kind: "task", due: "2026-11-10", completed: "2026-11-09"},
+      {id: "2", kind: "milestone", due: "2026-11-12", completed: "2026-11-12"},
+      {id: "3", kind: "milestone", due: "2026-11-15", forecast: "2026-11-20"},
+      {id: "4", kind: "task", due: "2026-11-05"},
+      {id: "5", kind: "task", due: "2026-11-05", exclusion: {reason: "out"}},
+      {id: "6", kind: "task", missing: true}
+    ],
+    Math.floor(Date.UTC(2026, 10, 14) / 86400000)
+  );
+  assert.deepEqual(metrics, {
+    total: 4,
+    completed: 2,
+    delayed: 1,
+    overdue: 1,
+    milestones: 2,
+    milestonesDone: 1,
+    progress: 65.17,
+    hasEstimates: true
+  });
+});
+
+test("column resizer keyboard/reset, inspector dock toggle, KPI pills, and print button work in Gantt", async () => {
+  const store = new Map();
+  const prevStorage = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: k => store.has(k) ? store.get(k) : null,
+    setItem: (k, v) => { store.set(k, String(v)); },
+    removeItem: k => { store.delete(k); }
+  };
+  let printed = 0;
+  const h = createHarness({initialHref: "http://127.0.0.1:8765/#plan/q1?task=t1&present=1"});
+  h.win.print = () => { printed += 1; };
+  try {
+    await h.open(h.view, "q1", "t1", "plan");
+
+    // Side drawer defaults to enabled and has-detail is active when a task is selected.
+    assert.equal(h.view.classList.contains("gantt-layout-side"), true);
+    assert.equal(h.view.classList.contains("has-detail"), true);
+    const dockBtn = h.view.querySelector('[data-control="inspector-dock"]');
+    assert.equal(dockBtn.textContent, "Панель сбоку");
+    dockBtn.click();
+    assert.equal(h.view.classList.contains("gantt-layout-side"), false);
+    assert.equal(dockBtn.textContent, "Панель снизу");
+    assert.equal(store.get("second-brain:gantt-inspector-dock"), "bottom");
+
+    // Presentation KPI bar renders progress + completion pills.
+    const kpiPills = h.view.querySelectorAll(".gantt-kpi-pill");
+    assert.ok(kpiPills.length >= 2);
+    assert.ok(kpiPills.some(p => p.classList.contains("is-progress") && p.textContent.includes("50%")));
+    assert.ok(kpiPills.some(p => p.classList.contains("is-done") && p.textContent.includes("0/1")));
+
+    // Column resizer adjusts width with keyboard and resets on dblclick.
+    const resizer = h.view.querySelector(".gantt-col-resizer");
+    assert.ok(resizer);
+    resizer.dispatchEvent({type: "keydown", key: "ArrowRight", defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }});
+    assert.equal(store.get("second-brain:gantt-col-width"), "46");
+    resizer.dispatchEvent({type: "dblclick", defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }});
+    assert.equal(store.has("second-brain:gantt-col-width"), false);
+
+    // Print button triggers window.print().
+    h.view.querySelector('[data-control="print"]').click();
+    assert.equal(printed, 1);
+  } finally {
+    h.cleanup();
+    if (prevStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prevStorage;
   }
 });

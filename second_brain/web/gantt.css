@@ -104,7 +104,41 @@ body.gantt-present .gantt-dependencies > .gantt-action { display: none; }
 .gantt-board:focus-visible { outline-offset: -3px; }
 .gantt-board table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 14px; line-height: 1.35; text-align: left; }
 .gantt-grid { min-width: 685px; }
-.gantt-grid tr > :first-child { width: 43%; }
+.gantt-grid tr > :first-child { width: var(--gantt-title-col, 43%); }
+.gantt-col-resizer {
+  position: absolute; inset: 0 -4px 0 auto; width: 8px; z-index: 5;
+  cursor: col-resize; touch-action: none;
+}
+.gantt-col-resizer::after {
+  content: ""; position: absolute; inset: 3px 3px 3px auto; width: 2px;
+  border-radius: 2px; background: transparent; transition: background .14s;
+}
+.gantt-col-resizer:is(:hover, :focus-visible)::after,
+body.gantt-resizing .gantt-col-resizer::after { background: var(--work-moss); }
+body.gantt-resizing { cursor: col-resize; user-select: none; }
+.gantt-dock-toggle { display: none; }
+.gantt-print-button { display: none; }
+body.gantt-present .gantt-print-button { display: inline-flex; align-items: center; }
+body.gantt-present .gantt-total { display: none; }
+.gantt-present-kpi { display: none; }
+body.gantt-present .gantt-present-kpi {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 5px;
+}
+.gantt-kpi-pill {
+  display: inline-flex; align-items: baseline; gap: 5px;
+  padding: 2px 8px; border-radius: 999px; border: 1px solid #cbd5c5;
+  background: #f3f6f1; color: #2b3f30; font: 500 12px/1.35 var(--sans);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.gantt-kpi-label { color: #546458; }
+.gantt-kpi-value { font-weight: 700; }
+.gantt-kpi-pill.is-progress { background: #e3eee8; border-color: #aac3b3; color: #22442e; }
+.gantt-kpi-pill.is-done { background: #e5f0e3; border-color: #b4cfb4; color: #245e3a; }
+.gantt-kpi-pill.is-milestones { background: #efe9f2; border-color: #d2c4dc; color: #583e73; }
+.gantt-kpi-pill.is-delay { background: #f8ecd9; border-color: #dfc192; color: #805016; }
+.gantt-kpi-pill.is-overdue { background: #f8e4e0; border-color: #dfb2aa; color: #9e2c29; }
+body.gantt-present .gantt-grid td { height: 30px; }
+body.gantt-present .gantt-task, body.gantt-present .gantt-fold { min-height: 30px; }
 .gantt-grid tr > :first-child, .gantt-list-grid tr > :first-child { position: sticky; left: 0; z-index: 2; background: #fffefa; }
 .gantt-board table thead th { position: sticky; top: 0; z-index: 3; font: 600 12px/1.3 var(--sans); color: #536259; background: #f6f8f6; padding: 6px 13px; }
 .gantt-board table thead th:first-child { z-index: 4; }
@@ -669,3 +703,78 @@ body.gantt-present .gantt-dependencies > .gantt-action { display: none; }
 }
 
 .okr-base-weight {display:inline-block; margin-inline-start:.55em; font-weight:400; color:#56634f;}
+
+/* Wide-screen side drawer for the Gantt inspector, preserving full chart height. */
+@media (min-width: 1180px) {
+  .gantt-dock-toggle { display: inline-flex; align-items: center; }
+  .gantt-workspace.gantt-layout-side.has-detail {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(350px, 31vw, 460px);
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+  }
+  .gantt-workspace.gantt-layout-side.has-detail > .gantt-intro { grid-column: 1 / -1; grid-row: 1; }
+  .gantt-workspace.gantt-layout-side.has-detail > .gantt-stage { grid-column: 1; grid-row: 2; }
+  .gantt-workspace.gantt-layout-side.has-detail > .gantt-detail-place {
+    grid-column: 2; grid-row: 2;
+    flex: none; max-height: none;
+    border-top: 0; border-left: 2px solid #c4cec7;
+    container-type: inline-size;
+  }
+  .gantt-workspace.gantt-layout-side.has-detail > .gantt-status { grid-column: 1 / -1; grid-row: 3; }
+  .gantt-workspace.gantt-layout-side.has-detail > .gantt-share-manual { grid-column: 1 / -1; grid-row: 4; }
+  .gantt-workspace.gantt-layout-side.has-detail .gantt-inspector {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .gantt-workspace.gantt-layout-side.has-detail .gantt-inspector > .gantt-pane {
+    max-height: none; overflow: visible;
+  }
+  .gantt-workspace.gantt-layout-side.has-detail .gantt-inspector .gantt-pane + .gantt-pane,
+  .gantt-workspace.gantt-layout-side.has-detail .gantt-inspector .gantt-brief {
+    border-left: 0; border-top: 1px solid var(--work-stroke);
+  }
+}
+
+/* Clean landscape PDF/print layout for Gantt charts and OKR boards. */
+@media print {
+  @page { size: landscape; margin: 10mm; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .masthead,
+  .gantt-toolbar,
+  .gantt-share-manual,
+  .gantt-status,
+  .gantt-context-toggle,
+  .gantt-plan-context,
+  .gantt-plan-chooser,
+  .gantt-col-resizer,
+  .gantt-grip,
+  .gantt-detail-place:not(.has-selected),
+  .okr-editor,
+  .okr-row-actions,
+  .work-tools { display: none !important; }
+  .gantt-screen,
+  .gantt-screen .planning-main,
+  .gantt-workspace,
+  .gantt-workspace.gantt-layout-side.has-detail,
+  .gantt-stage,
+  .gantt-board,
+  .gantt-detail-place {
+    display: block !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    border: 0 !important;
+  }
+  .gantt-intro { max-height: none; overflow: visible; padding: 0 0 8px; }
+  .gantt-present-kpi { display: inline-flex !important; flex-wrap: wrap; gap: 5px; }
+  .gantt-total { display: none !important; }
+  .gantt-board table { width: 100%; min-width: 0; }
+  .gantt-chart-sheet, .gantt-grid { min-width: 0 !important; }
+  .gantt-board thead, .okr-table thead { display: table-header-group; }
+  .gantt-board tr, .okr-table tr { break-inside: avoid; }
+  .gantt-grid tr > :first-child,
+  .gantt-list-grid tr > :first-child,
+  .gantt-board table thead th { position: static !important; }
+  .gantt-detail-place.has-selected { margin-top: 12px; border-top: 1px solid #c4cec7 !important; break-inside: avoid; }
+  .gantt-detail-place.has-selected .gantt-inspector > .gantt-pane { max-height: none; overflow: visible; }
+}
