@@ -5,8 +5,10 @@ from __future__ import annotations
 import argparse
 from contextlib import redirect_stdout
 import json
+import os
 from pathlib import Path
 import sqlite3
+import stat
 import subprocess
 import sys
 import threading
@@ -24,6 +26,7 @@ from . import (
     direction_overview,
     gantt,
     gantt_feedback,
+    gantt_group_cards,
     gantt_groups,
     history_archive,
     inbox,
@@ -33,17 +36,24 @@ from . import (
     lifecycle,
     okr,
     okr_cli,
+    okr_editing,
     okr_progress,
     okr_progress_cli,
     people,
     plan_dates,
     plan_readiness,
+    plan_scope,
+    plan_tree,
     planning,
+    project_activity,
+    project_activity_cli,
+    project_feedback,
     project_gantt,
     project_membership,
     project_updates,
     query as vault_query,
     refresh,
+    relation_map,
     report_cli,
     reports,
     routing,
@@ -141,6 +151,12 @@ def _pick_id(args, *keys):
     raise ValueError(f"Missing required identifier ({'/'.join(keys)}).")
 
 
+def _request_id(args):
+    if args.get("request_id") is None:
+        return str(uuid.uuid4())
+    return _require_str(args, "request_id")
+
+
 def _format_error(exc, lang="ru"):
     text = str(exc) or exc.__class__.__name__
     if lang == "en":
@@ -152,11 +168,15 @@ def _tool_definitions():
     return [
         {
             "name": "vault_overview",
-            "description": "Inspect vault card counts, direction states, inbox arrivals, or folder inventory.",
+            "description": "Inspect vault card counts, direction states, inbox arrivals, folder inventory, or relation map.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "mode": {"type": "string", "enum": ["brief", "states", "arrivals", "folders"], "default": "brief"},
+                    "mode": {
+                        "type": "string",
+                        "enum": ["brief", "states", "arrivals", "folders", "map"],
+                        "default": "brief",
+                    },
                     "direction": {"type": "string", "description": "Filter brief or states by direction ID."},
                     "kind": {
                         "type": "string",
@@ -164,6 +184,21 @@ def _tool_definitions():
                         "description": "Filter arrivals by material kind.",
                     },
                     "day": {"type": "string", "description": "Filter arrivals by YYYY-MM-DD or 'undated'."},
+                    "map_action": {
+                        "type": "string",
+                        "enum": ["home", "search", "focus", "group", "source"],
+                        "default": "home",
+                        "description": "Map operation when mode='map'.",
+                    },
+                    "id": {"type": "string", "description": "Card or source ID for mode='map'."},
+                    "group": {
+                        "type": "string",
+                        "enum": ["directions", "projects", "notes", "tasks", "plans", "unassigned", "broken"],
+                        "description": "Relation group key when map_action='group'.",
+                    },
+                    "query": {"type": "string", "description": "Search or filter text for mode='map'."},
+                    "line": {"type": "integer", "minimum": 1, "description": "Source line for map_action='source'."},
+                    "revision": {"type": "string", "description": "Optional source revision for map_action='source'."},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 20},
                     "offset": {"type": "integer", "minimum": 0},
                 },
@@ -186,7 +221,9 @@ def _tool_definitions():
                         "items": {"type": "string", "enum": list(search.UNIFIED_SCOPES)},
                     },
                     "direction": {"type": "string"},
+                    "directions": {"type": "array", "items": {"type": "string"}},
                     "history": {"type": "boolean", "default": False},
+                    "with_owner_context": {"type": "boolean", "default": False},
                 },
                 "required": ["query"],
             },
@@ -268,21 +305,58 @@ def _tool_definitions():
         },
         {
             "name": "inbox_manage",
-            "description": "Capture text into Inbox, inspect pending items/triage/rules, resolve questions, or archive processed items.",
+            "description": (
+                "Capture text or files into Inbox, inspect pending items/originals/triage/rules, "
+                "process meetings or batch decisions, resolve questions, save direction rules, or archive processed items."
+            ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["capture_text", "list", "new", "read", "triage", "resolve", "archive", "rules"],
+                        "enum": [
+                            "capture_text",
+                            "capture_file",
+                            "list",
+                            "new",
+                            "read",
+                            "original",
+                            "process",
+                            "triage",
+                            "resolve",
+                            "apply",
+                            "archive",
+                            "rules",
+                            "save_rule",
+                        ],
                     },
                     "text": {"type": "string"},
                     "title": {"type": "string"},
+                    "file_path": {"type": "string"},
                     "path": {"type": "string"},
                     "id": {"type": "string"},
+                    "source_id": {"type": "string"},
                     "clarification": {"type": "string"},
-                    "revision": {"type": "string"},
+                    "clarification_revision": {"type": "string"},
+                    "triage_id": {"type": "string"},
+                    "revision": {"type": ["string", "null"]},
                     "direction": {"type": "string"},
+                    "person": {"type": "object"},
+                    "facts": {"type": "array", "items": {"type": "object"}},
+                    "actions": {"type": "array", "items": {"type": "object"}},
+                    "remaining": {
+                        "type": ["boolean", "string"],
+                        "description": "For 'original': true for remaining lines only. For 'process': 'queue' or 'finish'.",
+                    },
+                    "instructions": {"type": "string"},
+                    "project_fields": {
+                        "type": "array",
+                        "items": {"type": "string", "enum": ["status", "due", "next_step", "event", "summary"]},
+                    },
+                    "person_visibilities": {
+                        "type": "array",
+                        "items": {"type": "string", "enum": ["shared", "personal"]},
+                    },
                     "apply": {"type": "boolean", "default": False},
                     "start": {"type": "integer", "minimum": 1},
                     "column": {"type": "integer", "minimum": 1},
@@ -294,16 +368,32 @@ def _tool_definitions():
         },
         {
             "name": "people_manage",
-            "description": "List/show/create people, manage teams and membership, and read or set owner context.",
+            "description": (
+                "List/show/create people, verify fact evidence, correct facts, manage teams and membership, "
+                "and read or set owner context."
+            ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["list", "show", "create", "teams", "team_show", "team_member", "owner_context"],
+                        "enum": [
+                            "list",
+                            "show",
+                            "create",
+                            "teams",
+                            "team_show",
+                            "team_member",
+                            "team_rename",
+                            "owner_context",
+                            "evidence",
+                            "correct",
+                        ],
                     },
                     "id": {"type": "string"},
+                    "fact_id": {"type": "string"},
                     "name": {"type": "string"},
+                    "text": {"type": "string"},
                     "kind": {"type": "string", "enum": ["person", "team"], "default": "person"},
                     "match": {"type": "string"},
                     "direction": {"type": "string"},
@@ -359,7 +449,10 @@ def _tool_definitions():
         },
         {
             "name": "plan_gantt",
-            "description": "List, view, create, and close plans, inspect project Gantt, manage plan projects, and review Gantt feedback.",
+            "description": (
+                "List, view, create, and close plans, inspect plan tree/activity/project Gantt, "
+                "manage hierarchy/scope/project membership, and review Gantt feedback."
+            ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -375,14 +468,27 @@ def _tool_definitions():
                             "close_apply",
                             "feedback",
                             "ack_feedback",
+                            "tree",
+                            "set_parent",
+                            "set_scope",
+                            "project_history",
+                            "activity",
                         ],
                     },
                     "id": {"type": "string"},
                     "plan_id": {"type": "string"},
                     "project_id": {"type": "string"},
                     "task_id": {"type": "string"},
+                    "result_id": {"type": "string"},
+                    "parent_id": {"type": ["string", "null"]},
+                    "kind": {"type": "string", "enum": ["task", "key_result", "objective", "group"]},
+                    "row_id": {"type": "string"},
+                    "reason": {"type": ["string", "null"]},
                     "title": {"type": "string"},
                     "present": {"type": "boolean"},
+                    "pending": {"type": "boolean", "default": False},
+                    "view": {"type": "string", "enum": ["projects", "plans", "unassigned"], "default": "projects"},
+                    "direction": {"type": "string"},
                     "revision": {"type": "string"},
                     "token": {"type": "string"},
                     "actor": {"type": "string", "enum": ["ai", "manual"], "default": "ai"},
@@ -396,7 +502,7 @@ def _tool_definitions():
         },
         {
             "name": "task_manage",
-            "description": "List, inspect, create, schedule, link dependencies, run forecast scenarios, update readiness, and edit Gantt details for tasks.",
+            "description": "List, inspect, create, schedule, link dependencies, run forecast scenarios, update readiness, and edit Gantt details for tasks and plan summary rows.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -430,6 +536,9 @@ def _tool_definitions():
                     "predecessor": {"type": "string"},
                     "remove": {"type": "boolean", "default": False},
                     "history": {"type": "boolean", "default": False},
+                    "manual": {"type": "boolean", "default": False},
+                    "changes": {"type": "boolean", "default": False},
+                    "work_events": {"type": "boolean", "default": False},
                     "revision": {"type": "string"},
                     "actor": {"type": "string", "enum": ["ai", "manual"], "default": "ai"},
                     "reason": {"type": "string"},
@@ -451,7 +560,10 @@ def _tool_definitions():
         },
         {
             "name": "okr_manage",
-            "description": "Manage objectives, key results, task links, measurements, weights, and weighted OKR progress.",
+            "description": (
+                "Manage objectives, key results, initiatives, task/project links, wording, "
+                "criteria, measurements, weights, and weighted OKR progress."
+            ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -468,6 +580,14 @@ def _tool_definitions():
                             "measure",
                             "weight",
                             "progress",
+                            "assign",
+                            "context_project",
+                            "rename",
+                            "create_initiative",
+                            "criterion_show",
+                            "criterion_add",
+                            "criterion_target",
+                            "criterion_measure",
                         ],
                     },
                     "id": {"type": "string"},
@@ -476,18 +596,28 @@ def _tool_definitions():
                     "result_id": {"type": "string"},
                     "task_id": {"type": "string"},
                     "task_ids": {"type": "array", "items": {"type": "string"}},
+                    "project_id": {"type": "string"},
+                    "criterion_id": {"type": "string"},
                     "direction": {"type": "string"},
                     "title": {"type": "string"},
                     "objective": {"type": "string"},
+                    "kind": {"type": "string"},
+                    "actor": {"type": "string", "enum": ["ai", "manual"], "default": "ai"},
+                    "present": {"type": "boolean"},
+                    "primary": {"type": "boolean", "default": False},
+                    "operator": {"type": "string", "enum": ["<=", ">=", "="]},
                     "unit": {"type": "string"},
                     "target": {},
                     "value": {},
                     "weight": {},
+                    "baseline": {"type": ["boolean", "object"]},
                     "date": {"type": "string"},
                     "source": {"type": "object"},
                     "revision": {"type": "string"},
                     "request_id": {"type": "string"},
                     "view": {"type": "string", "enum": ["objectives", "results", "tasks", "gaps"]},
+                    "section": {"type": "string", "enum": ["tasks", "history", "criteria", "projects"]},
+                    "history": {"type": "string", "enum": ["measurements", "baselines", "targets"]},
                     "match": {"type": "string"},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 20},
                     "offset": {"type": "integer", "minimum": 0},
@@ -497,15 +627,16 @@ def _tool_definitions():
         },
         {
             "name": "report_manage",
-            "description": "List, inspect, save, edit, and finalize reports, templates, recurring series, and weekly reviews.",
+            "description": "List, inspect, verify sources, save, edit, and finalize reports, templates, recurring series, and weekly reviews.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["list", "show", "save", "edit", "finalize", "templates", "series", "weekly_review"],
+                        "enum": ["list", "show", "source", "save", "edit", "finalize", "templates", "series", "weekly_review"],
                     },
                     "id": {"type": "string"},
+                    "index": {"type": "integer", "minimum": 0},
                     "plan_id": {"type": "string"},
                     "series_id": {"type": "string"},
                     "template_id": {"type": "string"},
@@ -544,11 +675,11 @@ def _tool_definitions():
         },
         {
             "name": "vault_check",
-            "description": "Verify vault integrity and citations, or refresh summaries, histories, and search indexes.",
+            "description": "Verify vault integrity and citations, refresh summaries and histories, or rebuild search indexes.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["check", "refresh_all"], "default": "check"},
+                    "action": {"type": "string", "enum": ["check", "refresh_all", "rebuild"], "default": "check"},
                     "snapshot": {"type": "string"},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 20},
                     "offset": {"type": "integer", "minimum": 0},
@@ -648,6 +779,9 @@ class SecondBrainMCPServer:
         day = _optional_str(args, "day")
         limit = _int_param(args, "limit", None, minimum=1, maximum=20)
         offset = _int_param(args, "offset", 0, minimum=0)
+        map_keys = ("map_action", "id", "group", "query", "line", "revision")
+        if mode != "map" and any(args.get(k) is not None for k in map_keys):
+            raise ValueError("Parameters 'map_action', 'id', 'group', 'query', 'line', and 'revision' require mode='map'.")
         if mode == "brief":
             if kind is not None or day is not None:
                 raise ValueError("Parameters 'kind' and 'day' require mode='arrivals'.")
@@ -679,15 +813,64 @@ class SecondBrainMCPServer:
                 limit or brief.DEFAULT_LIMIT,
                 offset,
             )
+        if mode == "map":
+            if direction is not None or kind is not None or day is not None:
+                raise ValueError("Parameters 'direction', 'kind', and 'day' are not supported for mode='map'.")
+            map_action = _optional_str(args, "map_action") or "home"
+            service = relation_map.RelationMap(self.root)
+            if map_action == "source":
+                if args.get("group") is not None or args.get("query") is not None:
+                    raise ValueError("Parameters 'group' and 'query' are not supported for map_action='source'.")
+                return service.read_source(
+                    _require_str(args, "id"),
+                    _int_param(args, "line", required=True, minimum=1),
+                    _optional_str(args, "revision"),
+                )
+            if args.get("line") is not None or args.get("revision") is not None:
+                raise ValueError("Parameters 'line' and 'revision' require map_action='source'.")
+            map_limit = limit or brief.DEFAULT_LIMIT
+            if map_action == "search":
+                if args.get("id") is not None or args.get("group") is not None:
+                    raise ValueError("Parameters 'id' and 'group' are not supported for map_action='search'.")
+                return service.query(action="search", query=_require_str(args, "query"), limit=map_limit, offset=offset)
+            if map_action == "focus":
+                if args.get("group") is not None or args.get("query") is not None:
+                    raise ValueError("Parameters 'group' and 'query' are not supported for map_action='focus'.")
+                return service.query(action="focus", id=_require_str(args, "id"), limit=map_limit, offset=offset)
+            if map_action == "group":
+                return service.query(
+                    action="group",
+                    id=_optional_str(args, "id"),
+                    group=_require_str(args, "group"),
+                    query=_optional_str(args, "query") or "",
+                    limit=map_limit,
+                    offset=offset,
+                )
+            if map_action == "home":
+                if args.get("id") is not None or args.get("group") is not None:
+                    raise ValueError("Parameters 'id' and 'group' are not supported for map_action='home'.")
+                return service.query(
+                    action="home",
+                    query=_optional_str(args, "query") or "",
+                    limit=map_limit,
+                    offset=offset,
+                )
+            raise ValueError(f"Unsupported map_action '{map_action}'.")
         raise ValueError(f"Unsupported overview mode '{mode}'.")
 
     def _tool_vault_search(self, args):
         query = _require_str(args, "query")
         mode = _optional_str(args, "mode") or "search"
         direction = _optional_str(args, "direction")
+        directions = args.get("directions")
         history = _optional_bool(args, "history", False)
+        with_owner_context = _optional_bool(args, "with_owner_context", False)
         scopes = args.get("scopes")
         if mode == "search":
+            if directions is not None:
+                raise ValueError("Parameter 'directions' is only supported for mode='ask'.")
+            if with_owner_context:
+                raise ValueError("Parameter 'with_owner_context' is only supported for mode='ask'.")
             limit = _int_param(args, "limit", 10, minimum=1, maximum=100)
             hits = search.unified_search(
                 self.root,
@@ -701,12 +884,25 @@ class SecondBrainMCPServer:
         if mode == "ask":
             if scopes is not None:
                 raise ValueError("Parameter 'scopes' is only supported for mode='search'.")
+            if direction is not None and directions is not None:
+                raise ValueError("Specify either 'direction' or 'directions', not both.")
+            if directions is not None:
+                if (
+                    not isinstance(directions, list)
+                    or not directions
+                    or not all(isinstance(d, str) and d.strip() for d in directions)
+                ):
+                    raise ValueError("Parameter 'directions' must be a non-empty array of strings.")
             limit = _int_param(args, "limit", brief.DEFAULT_LIMIT, minimum=1, maximum=20)
             payload = {"query": query, "history": history, "limit": limit}
-            if direction is not None:
+            if directions is not None:
+                payload["directionIds"] = directions
+            elif direction is not None:
                 payload["directionIds"] = [direction]
-            result = vault_query.WorkspaceQuery(self.root).ask(payload)
-            return brief.answer(result, limit)
+            result = brief.answer(vault_query.WorkspaceQuery(self.root).ask(payload), limit)
+            if with_owner_context:
+                result["ownerContext"] = brief.owner_context(teams.Teams(self.root).context(limit=limit))
+            return result
         raise ValueError(f"Unsupported search mode '{mode}'.")
 
     def _tool_read_lines(self, args):
@@ -867,6 +1063,21 @@ class SecondBrainMCPServer:
                 _require_str(args, "text"),
                 _optional_str(args, "title"),
             )
+        if action == "capture_file":
+            raw_path = _require_str(args, "file_path")
+            if "\0" in raw_path:
+                raise ValueError("Укажите путь к обычному файлу.")
+            file_path = Path(raw_path).expanduser()
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+            try:
+                fd = os.open(file_path, flags)
+            except OSError as exc:
+                raise ValueError("Укажите путь к обычному файлу.") from exc
+            with os.fdopen(fd, "rb") as stream:
+                if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                    raise ValueError("Укажите путь к обычному файлу.")
+                data = stream.read(capture.MAX_FILE_BYTES + 1)
+            return capture.Capture(self.root).save_file(file_path.name, data)
         if action == "list":
             return brief.page(inbox.Inbox(self.root).list_items(), limit, offset)
         if action == "new":
@@ -876,6 +1087,31 @@ class SecondBrainMCPServer:
             column = _int_param(args, "column", 1, minimum=1)
             page = inbox.Inbox(self.root).preview(_require_str(args, "path"), start, limit)
             return intake_cli._excerpt(page, column)
+        if action == "original":
+            source_id = _pick_id(args, "source_id", "id")
+            start = _int_param(args, "start", 1, minimum=1)
+            column = _int_param(args, "column", 1, minimum=1)
+            remaining_only = _optional_bool(args, "remaining", False)
+            svc = inbox.Inbox(self.root)
+            page = svc.remaining(source_id, start, limit) if remaining_only else svc.original(source_id, start, limit)
+            return intake_cli._excerpt(page, column)
+        if action == "process":
+            person = _require_dict(args.get("person"), "person")
+            if not person:
+                raise ValueError("Parameter 'person' must be a non-empty object.")
+            facts = args.get("facts")
+            if not isinstance(facts, list) or not all(isinstance(item, dict) for item in facts):
+                raise ValueError("Parameter 'facts' must be an array of objects.")
+            request = {
+                "path": _require_str(args, "path"),
+                "revision": _require_str(args, "revision"),
+                "person": person,
+                "facts": facts,
+            }
+            remaining = _optional_str(args, "remaining")
+            if remaining is not None:
+                request["remaining"] = remaining
+            return inbox.Inbox(self.root).process(request)
         if action == "triage":
             return brief.page(batch.Batch(self.root).triage(), limit, offset)
         if action == "resolve":
@@ -884,6 +1120,22 @@ class SecondBrainMCPServer:
                 _require_str(args, "clarification"),
                 revision=_optional_str(args, "revision"),
             )
+        if action == "apply":
+            actions = args.get("actions")
+            if not isinstance(actions, list) or not all(isinstance(item, dict) for item in actions):
+                raise ValueError("Parameter 'actions' must be an array of objects.")
+            plan = {
+                "path": _require_str(args, "path"),
+                "revision": _require_str(args, "revision"),
+                "actions": actions,
+            }
+            triage_id = _optional_str(args, "triage_id")
+            if triage_id is not None:
+                plan["triage_id"] = triage_id
+            clarification_revision = _optional_str(args, "clarification_revision")
+            if clarification_revision is not None:
+                plan["clarification_revision"] = clarification_revision
+            return batch.Batch(self.root).apply(plan)
         if action == "archive":
             apply_move = _optional_bool(args, "apply", False)
             return inbox_archive.archive_inbox(self.root, apply=apply_move, limit=limit)
@@ -891,6 +1143,19 @@ class SecondBrainMCPServer:
             direction = _optional_str(args, "direction")
             rows = routing.Routing(self.root).rules()
             return brief.page((r for r in rows if not direction or r["direction"] == direction), limit, offset)
+        if action == "save_rule":
+            data = {
+                "direction": _require_str(args, "direction"),
+                "instructions": _require_str(args, "instructions"),
+            }
+            if "project_fields" in args and args["project_fields"] is not None:
+                data["project_fields"] = args["project_fields"]
+            if "person_visibilities" in args and args["person_visibilities"] is not None:
+                data["person_visibilities"] = args["person_visibilities"]
+            revision = _optional_str(args, "revision")
+            if revision is not None:
+                data["expected_revision"] = revision
+            return routing.Routing(self.root).save_rule(data)
         raise ValueError(f"Unsupported inbox_manage action '{action}'.")
 
     def _tool_people_manage(self, args):
@@ -921,6 +1186,23 @@ class SecondBrainMCPServer:
                 brief.clip_fields(item, ("text", "quote"))
                 displayed.append(item)
             return {**card, "facts": displayed, "total": page["total"], "truncated": page["truncated"]}
+        if action == "evidence":
+            return inbox.Inbox(self.root).fact_evidence(
+                _require_str(args, "id"),
+                _require_str(args, "fact_id"),
+                _optional_bool(args, "personal", False),
+            )
+        if action == "correct":
+            updated = people.People(self.root).correct(
+                {
+                    "id": _require_str(args, "id"),
+                    "factId": _require_str(args, "fact_id"),
+                    "revision": _require_str(args, "revision"),
+                    "text": _require_str(args, "text"),
+                    "personal": _optional_bool(args, "personal", False),
+                }
+            )
+            return brief.named_card({key: updated[key] for key in ("id", "name", "path", "revision")})
 
         service = teams.Teams(self.root)
         if action == "create":
@@ -928,7 +1210,7 @@ class SecondBrainMCPServer:
             if kind not in ("person", "team"):
                 raise ValueError("Parameter 'kind' must be 'person' or 'team'.")
             name = _require_str(args, "name")
-            req_id = _optional_str(args, "request_id") or str(uuid.uuid4())
+            req_id = _request_id(args)
             created = (
                 service.create_person(name, request_id=req_id)
                 if kind == "person"
@@ -957,6 +1239,13 @@ class SecondBrainMCPServer:
                 _require_str(args, "person"),
                 present=_require_bool(args, "present"),
                 revision=_require_str(args, "revision"),
+            )
+            return brief.named_card({k: result[k] for k in ("id", "name", "path", "revision", "total") if k in result})
+        if action == "team_rename":
+            result = service.rename(
+                _require_str(args, "id"),
+                _require_str(args, "name"),
+                _require_str(args, "revision"),
             )
             return brief.named_card({k: result[k] for k in ("id", "name", "path", "revision", "total") if k in result})
         if action == "owner_context":
@@ -1067,6 +1356,67 @@ class SecondBrainMCPServer:
                 _require_str(args, "id"),
                 _require_str(args, "token"),
             )
+        if action == "tree":
+            plan_id = _pick_id(args, "id", "plan_id")
+            result_id = _optional_str(args, "result_id")
+            board = okr.KeyResults(self.root).board(plan_id)
+            entries = plan_tree.outline(board)
+            if result_id is not None:
+                entries = [e for e in entries if e["resultId"] == result_id]
+                if not entries:
+                    raise ValueError("Результат не найден в этом плане.")
+            page = brief.page(entries, limit, offset)
+            for row in page["items"]:
+                brief.clip_fields(row, ("title",))
+            return {"plan": plan_id, "revision": board["plan"]["revision"], "historical": board["historical"], **page}
+        if action == "set_parent":
+            if "parent_id" not in args:
+                raise ValueError("Provide 'parent_id' (task ID or null to clear).")
+            parent_id = _require_str(args, "parent_id") if args["parent_id"] is not None else None
+            return plan_tree.set_parent(
+                planning.Planning(self.root),
+                _pick_id(args, "id", "plan_id"),
+                _require_str(args, "task_id"),
+                parent_id,
+                _require_str(args, "revision"),
+            )
+        if action == "set_scope":
+            if "reason" not in args:
+                raise ValueError("Provide 'reason' (exclusion reason string, or null to restore).")
+            reason = _require_str(args, "reason") if args["reason"] is not None else None
+            return plan_scope.set_scope(
+                self.root,
+                _pick_id(args, "id", "plan_id"),
+                _require_str(args, "kind"),
+                _require_str(args, "row_id"),
+                reason,
+                _require_str(args, "revision"),
+            )
+        if action == "project_history":
+            return project_feedback.ProjectFeedback(self.root).history(
+                _pick_id(args, "id", "plan_id"),
+                pending=_optional_bool(args, "pending", False),
+                limit=limit,
+                offset=offset,
+            )
+        if action == "activity":
+            view = _optional_str(args, "view") or "projects"
+            if view not in ("projects", "plans", "unassigned"):
+                raise ValueError("Activity view must be 'projects', 'plans', or 'unassigned'.")
+            proxy = SimpleNamespace(
+                view=view,
+                direction=_optional_str(args, "direction"),
+                project=_optional_str(args, "project_id"),
+                plan=_optional_str(args, "plan_id"),
+                match=_optional_str(args, "match") or "",
+                limit=limit,
+                offset=offset,
+            )
+            return {
+                **project_activity_cli._activity_page(project_activity.ProjectActivity(self.root).catalog(), proxy),
+                "limit": limit,
+                "offset": offset,
+            }
         raise ValueError(f"Unsupported plan_gantt action '{action}'.")
 
     def _tool_task_manage(self, args):
@@ -1091,7 +1441,60 @@ class SecondBrainMCPServer:
                 item.pop("revision", None)
             return page
         if action == "show":
-            return gantt.Gantt(self.root).detail(_pick_id(args, "id", "task_id"))
+            row_id = _pick_id(args, "id", "task_id")
+            kind = _optional_str(args, "kind") or "task"
+            manual = _optional_bool(args, "manual", False)
+            changes = _optional_bool(args, "changes", False)
+            work_events = _optional_bool(args, "work_events", False)
+            if kind == "task":
+                if _optional_str(args, "plan_id") is not None or changes or work_events:
+                    raise ValueError(
+                        "Parameters 'plan_id', 'changes', and 'work_events' apply only when kind is "
+                        "'plan', 'objective', 'key_result', or 'group'."
+                    )
+                if not manual:
+                    return gantt.Gantt(self.root).detail(row_id)
+                row = gantt.Gantt(self.root).detail(row_id, all_entries=True)
+                entries = (e for e in row["latest"] if e["manual"])
+                page = brief.page(entries, limit, offset)
+                return {
+                    **{
+                        k: row[k]
+                        for k in (
+                            "id",
+                            "title",
+                            "kind",
+                            "revision",
+                            "path",
+                            "start",
+                            "due",
+                            "forecast",
+                            "completed",
+                            "brief",
+                            "baseline",
+                            "baselineLine",
+                            "readiness",
+                        )
+                        if k in row
+                    },
+                    "latest": page["items"],
+                    "latestTotal": page["total"],
+                    "truncated": page["truncated"],
+                }
+            if kind in ("plan", "objective", "key_result", "group"):
+                plan_id = _require_str(args, "plan_id")
+                if sum(bool(flag) for flag in (manual, changes, work_events)) > 1:
+                    raise ValueError("Specify at most one of 'manual', 'changes', or 'work_events'.")
+                if work_events:
+                    return gantt_group_cards.work_events(self.root, plan_id, kind, row_id, limit=limit, offset=offset)
+                if changes:
+                    return gantt_groups.GanttGroups(self.root).history(
+                        plan_id, kind, row_id, limit=limit, offset=offset
+                    )
+                return gantt_groups.GanttGroups(self.root).detail(
+                    plan_id, kind, row_id, limit=limit, offset=offset, manual=manual
+                )
+            raise ValueError("Show kind must be 'task', 'plan', 'objective', 'key_result', or 'group'.")
         if action == "create":
             kind = _optional_str(args, "kind") or "task"
             if kind not in ("task", "milestone"):
@@ -1279,7 +1682,49 @@ class SecondBrainMCPServer:
             ]
             return page
         if action == "show":
-            return service.show(_require_str(args, "id"))
+            section = _optional_str(args, "section")
+            record = service.show(_pick_id(args, "id", "result_id"))
+            if section is None:
+                return record
+            if section == "projects":
+                page = brief.page(record["contextProjects"], limit, offset)
+                for project in page["items"]:
+                    brief.clip_fields(project, ("title",))
+                return {"id": record["id"], "path": record["path"], "revision": record["revision"], **page}
+            if section == "criteria":
+                page = brief.page((okr_cli._criterion_summary(c) for c in record["criteria"]), limit, offset)
+                return {
+                    "id": record["id"],
+                    "path": record["path"],
+                    "revision": record["revision"],
+                    **okr_cli._assessment(record),
+                    **page,
+                }
+            if section in ("tasks", "history"):
+                page = brief.page(
+                    reversed(record["history"]) if section == "history" else record["tasks"],
+                    limit,
+                    offset,
+                )
+                if section == "tasks":
+                    rows = [
+                        {key: task[key] for key in ("id", "title", "path", "missing") if key in task}
+                        for task in page["items"]
+                    ]
+                    for row in rows:
+                        brief.clip_fields(row, ("title",))
+                    page["items"] = rows
+                return {
+                    **okr_cli._summary(record),
+                    **okr_cli._assessment(record),
+                    "revision": record["revision"],
+                    "measurement": record["measurement"],
+                    section: page["items"],
+                    section + "Total": page["total"],
+                    "projectsTotal": len(record["contextProjects"]),
+                    "truncated": page["truncated"],
+                }
+            raise ValueError("Parameter 'section' must be 'tasks', 'history', 'criteria', or 'projects'.")
         if action == "create_objective":
             return service.create_objective(
                 _require_str(args, "title"),
@@ -1339,6 +1784,109 @@ class SecondBrainMCPServer:
                 offset=offset,
             )
             return okr_progress_cli._progress_page(okr_progress.Progress(self.root), proxy)
+        if action == "assign":
+            return service.assign_objective(
+                _pick_id(args, "id", "result_id"),
+                _require_str(args, "objective_id"),
+                _require_str(args, "revision"),
+            )
+        if action == "context_project":
+            return service.context_project(
+                _pick_id(args, "id", "result_id"),
+                _require_str(args, "project_id"),
+                present=_require_bool(args, "present"),
+                revision=_require_str(args, "revision"),
+            )
+        if action == "rename":
+            return okr_editing.rename(
+                service,
+                _require_str(args, "id"),
+                kind=_require_str(args, "kind"),
+                title=_require_str(args, "title"),
+                revision=_require_str(args, "revision"),
+                result_id=_optional_str(args, "result_id"),
+                actor=_optional_str(args, "actor") or "ai",
+            )
+        if action == "create_initiative":
+            return okr_editing.create_initiative(
+                service,
+                _pick_id(args, "id", "result_id"),
+                title=_require_str(args, "title"),
+                project=_optional_str(args, "project_id"),
+                revision=_require_str(args, "revision"),
+                request_id=_request_id(args),
+            )
+        if action == "criterion_show":
+            card = service.show(_pick_id(args, "id", "result_id"))
+            criterion_id = _require_str(args, "criterion_id")
+            item = next((c for c in card["criteria"] if c["id"] == criterion_id), None)
+            if item is None:
+                raise FileNotFoundError("Критерий не найден в указанном КР.")
+            detail = {
+                "id": card["id"],
+                "path": card["path"],
+                "revision": card["revision"],
+                "criterion": okr_cli._criterion_summary(item),
+                **okr_cli._assessment(card),
+            }
+            history_kind = _optional_str(args, "history")
+            if history_kind is not None:
+                field_map = {"measurements": "history", "baselines": "baselineHistory", "targets": "targetHistory"}
+                if history_kind not in field_map:
+                    raise ValueError("Parameter 'history' must be 'measurements', 'baselines', or 'targets'.")
+                detail.update(brief.page(reversed(item[field_map[history_kind]]), limit, offset))
+            return detail
+        if action == "criterion_add":
+            baseline = args.get("baseline")
+            if baseline is not None and not isinstance(baseline, dict):
+                raise ValueError("Parameter 'baseline' must be an object with 'value', 'date', and 'source'.")
+            return service.add_criterion(
+                _pick_id(args, "id", "result_id"),
+                title=_require_str(args, "title"),
+                kind=_require_str(args, "kind"),
+                primary=_optional_bool(args, "primary", False),
+                unit=_optional_str(args, "unit"),
+                operator=_optional_str(args, "operator"),
+                target=args.get("target"),
+                baseline=baseline,
+                revision=_require_str(args, "revision"),
+                request_id=_request_id(args),
+            )
+        if action == "criterion_target":
+            if "target" not in args or args["target"] is None:
+                raise ValueError("Missing required parameter 'target'.")
+            return service.set_criterion_target(
+                _pick_id(args, "id", "result_id"),
+                _require_str(args, "criterion_id"),
+                operator=_require_str(args, "operator"),
+                target=args["target"],
+                revision=_require_str(args, "revision"),
+            )
+        if action == "criterion_measure":
+            if "value" not in args or args["value"] is None:
+                raise ValueError("Missing required parameter 'value'.")
+            value = args["value"]
+            if isinstance(value, str):
+                value = {
+                    "true": True,
+                    "да": True,
+                    "yes": True,
+                    "false": False,
+                    "нет": False,
+                    "no": False,
+                }.get(value.casefold(), value)
+            source = _require_dict(args.get("source"), "source")
+            if not source:
+                raise ValueError("Parameter 'source' is required.")
+            return service.observe_criterion(
+                _pick_id(args, "id", "result_id"),
+                _require_str(args, "criterion_id"),
+                value=value,
+                date=_require_str(args, "date"),
+                source=source,
+                baseline=_optional_bool(args, "baseline", False),
+                revision=_require_str(args, "revision"),
+            )
         raise ValueError(f"Unsupported okr_manage action '{action}'.")
 
     def _tool_report_manage(self, args):
@@ -1358,6 +1906,12 @@ class SecondBrainMCPServer:
         if action == "show":
             issue = reports.get_issue(self.root, _require_str(args, "id"))
             return report_cli._receipt(issue) if _optional_bool(args, "brief", False) else issue
+        if action == "source":
+            return reports.read_issue_source(
+                self.root,
+                _require_str(args, "id"),
+                _int_param(args, "index", required=True, minimum=0),
+            )
         if action == "save":
             return reports.save_issue(
                 self.root,
@@ -1471,6 +2025,9 @@ class SecondBrainMCPServer:
             )
         if action == "refresh_all":
             return refresh.refresh_all(self.root, limit=limit, offset=offset)
+        if action == "rebuild":
+            search.rebuild(self.root)
+            return {"vault": str(self.root), "index": "rebuilt"}
         raise ValueError(f"Unsupported vault_check action '{action}'.")
 
     def _tool_open_web(self, args):
