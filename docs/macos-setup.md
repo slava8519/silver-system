@@ -1,7 +1,7 @@
 ---
 type: doc
 schema_version: 1
-updated: 2026-12-03
+updated: 2026-12-04
 status: active
 ---
 
@@ -92,7 +92,7 @@ Or use the dedicated `second-brain-mcp` console script (`second-brain-mcp --vaul
 ```toml
 [mcp_servers.second_brain]
 command = "second-brain"
-args = ["--vault", "/Users/YOUR_USER/Documents/MyVault", "mcp", "--lang", "en"]
+args = ["--vault", "/Users/YOUR_USER/Documents/MyVault", "mcp", "--lang", "en", "--web-port", "8777"]
 ```
 
 ### Claude Code (`~/.claude.json` or CLI)
@@ -100,7 +100,7 @@ args = ["--vault", "/Users/YOUR_USER/Documents/MyVault", "mcp", "--lang", "en"]
 Add via the CLI:
 
 ```sh
-claude mcp add second-brain -- second-brain --vault /Users/YOUR_USER/Documents/MyVault mcp --lang en
+claude mcp add second-brain -- second-brain --vault /Users/YOUR_USER/Documents/MyVault mcp --lang en --web-port 8777
 ```
 
 Or add to `~/.claude.json`:
@@ -110,23 +110,33 @@ Or add to `~/.claude.json`:
   "mcpServers": {
     "second-brain": {
       "command": "second-brain",
-      "args": ["--vault", "/Users/YOUR_USER/Documents/MyVault", "mcp", "--lang", "en"]
+      "args": ["--vault", "/Users/YOUR_USER/Documents/MyVault", "mcp", "--lang", "en", "--web-port", "8777"]
     }
   }
 }
 ```
 
-### Antigravity (`~/.gemini/antigravity/mcp_config.json`)
+### Antigravity (`~/.gemini/config/mcp_config.json`)
 
 ```json
 {
   "mcpServers": {
     "second-brain": {
       "command": "second-brain",
-      "args": ["--vault", "/Users/YOUR_USER/Documents/MyVault", "mcp", "--lang", "en"]
+      "args": ["--vault", "/Users/YOUR_USER/Documents/MyVault", "mcp", "--lang", "en", "--web-port", "8777"]
     }
   }
 }
 ```
 
-> Tip: Replace `--lang en` with `--lang ru` for Russian diagnostics and Web UI default language, and optionally pass `--web-port 8766` if you prefer a fixed local port when calling `open_web`.
+### Options (`--lang` and `--web-port`)
+
+- `--lang en` / `--lang ru`: Sets the default language for MCP error diagnostics and the Web UI launched by `open_web` (defaults to the vault's `Settings/interface-language.txt`, or `ru` when unset).
+- `--web-port 8777` (default `0`): Fixes the local HTTP port used when `open_web` starts the background Web UI server, giving you stable bookmarkable URLs like `http://127.0.0.1:8777/#plan/...?present=1` across restarts. Omit `--web-port` (or keep `0`) to pick a free ephemeral port automatically, or assign a distinct port per vault if you run multiple vaults simultaneously.
+
+## How MCP and skills work together
+
+- **Global MCP server (`second-brain mcp`)** is configured once in your AI client and provides the 15 typed, schema-validated tools bound to your vault path (`--vault ...`). Your vault stays clean without a `.runtime/` program copy.
+- **Vault-local `AGENTS.md` and `.agents/skills/`** live in the vault folder and hold the behavioral rules: exact line-level source citations, personal vs. shared fact boundaries, revision conflict checks, owner confirmation before destructive changes, and multi-step workflows (Inbox triage, Gantt scheduling, OKRs, editorial report review).
+
+When you open your vault in Codex, Claude Code, or Antigravity, the assistant reads the relevant `SKILL.md` for *how to reason and verify*, and calls the `second-brain` MCP tools directly to read and update records (falling back to the `second-brain` CLI only when MCP is unavailable).

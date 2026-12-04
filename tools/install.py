@@ -282,14 +282,17 @@ class Plan:
     def configure(self, python, first_install, language):
         instructions = (
             "# Второй мозг\n\nРабочее хранилище — папка с этим файлом. Выбирай навыки из "
-            "`.agents/skills/` и читай соответствующий `SKILL.md`. Для команд используй Python "
-            f"`{python}` из рабочего каталога `.runtime` с аргументами `-m second_brain --vault ..`. "
+            "`.agents/skills/` и читай соответствующий `SKILL.md`. Если к хранилищу подключён "
+            "MCP-сервер `second-brain`, используй его инструменты напрямую. Иначе переходи к "
+            "резервному CLI (`second-brain --vault .`, `./brain` или из рабочего каталога "
+            f"`.runtime` через Python `{python}` с аргументами `-m second_brain --vault ..`). "
             "Пути записей отсчитывай от корня хранилища.\n")
         if language == "en":
             instructions = (
                 "# Second Brain\n\nThis folder is the working vault. Choose a skill in `.agents/skills/` "
-                "and read its `SKILL.md`. Run commands from `.runtime` with Python "
-                f"`{python}` and the arguments `-m second_brain --vault ..`. "
+                "and read its `SKILL.md`. When the `second-brain` MCP server is connected for this vault, "
+                "use its MCP tools directly. Otherwise fall back to CLI (`second-brain --vault .`, `./brain`, "
+                f"or run from `.runtime` with Python `{python}` and the arguments `-m second_brain --vault ..`). "
                 "Resolve record paths from the vault root.\n")
         self.instruction("AGENTS.md", instructions.encode("utf-8"),
             lambda text: b".agents/skills" in text and (b".runtime" in text or b"./brain" in text), first_install)
