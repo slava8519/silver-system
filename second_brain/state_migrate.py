@@ -7,19 +7,70 @@ import os
 from pathlib import Path
 import re
 
-from . import cycles, gantt, gantt_group_cards, okr, okr_progress, plan_scope, plan_tree, planning, state_store, storage
+from . import (
+    cycles,
+    dependencies,
+    gantt,
+    gantt_group_cards,
+    okr,
+    okr_criteria,
+    okr_editing,
+    okr_progress,
+    plan_dates,
+    plan_scope,
+    plan_tree,
+    planning,
+    project_feedback,
+    project_updates,
+    refresh_projects,
+    schedule,
+    state_store,
+    storage,
+)
 from .markdown_sections import fenced_lines, has_marker
 
+
+_ALL_DOMAINS = (
+    "parents",
+    "scopeHistory",
+    "projectChanges",
+    "weights",
+    "measurements",
+    "criteriaEvents",
+    "readiness",
+    "scheduleHistory",
+    "dueHistory",
+    "dependencyHistory",
+    "wordingHistory",
+    "ganttHistory",
+    "refreshState",
+)
 
 _MANAGED_HEADINGS = {
     "parents": "## Вложенность работ",
     "scopeHistory": "## Участие строк в плане",
+    "projectChanges": "## История выбора проектов и работ",
     "weights": "## Веса связей",
+    "measurements": "## Измерения",
+    "criteriaEvents": "## Критерии результата",
     "readiness": "## История готовности",
+    "scheduleHistory": "## История дат",
+    "dueHistory": "## История сроков",
+    "dependencyHistory": "## История связей",
+    "wordingHistory": "## История формулировок",
     "ganttHistory": "## История Ганта",
 }
 
-_JSON_COMMENT_RE = re.compile(r"<!--\s*(?:okr-source|okr-criterion|task-readiness|brain-schedule|brain-project-entry|brain-gantt|report-source|brain-fact|second-brain)[^:]*:\s*(\{.*\})\s*-->")
+_WRAPPED_BLOCKS = {
+    "measurements": (okr._HISTORY_START, okr._HISTORY_END),
+    "criteriaEvents": (okr_criteria._BEGIN, okr_criteria._END),
+    "wordingHistory": okr_editing._HISTORY,
+}
+
+_JSON_COMMENT_RE = re.compile(
+    r"<!--\s*(?:okr-source|okr-criterion|task-readiness|brain-schedule|brain-project-entry|"
+    r"brain-gantt|report-source|brain-fact|second-brain)[^:]*:\s*(\{.*\})\s*-->"
+)
 
 
 def _record_citations(obj, cited: dict[str, int]):
@@ -79,32 +130,97 @@ def _cited_max_lines(root: Path) -> dict[str, int]:
     return cited
 
 
-def _strip_domains_from_body(body: str, domains: set[str], newline: str) -> tuple[str, int, int | None]:
-    """Remove only migrated managed marker lines and now-empty managed headings.
+def _strip_domains_from_body(
+    body: str,
+    domains: set[str],
+    newline: str,
+    *,
+    kind: str | None = None,
+) -> tuple[str, int, int | None]:
+    """Remove only migrated managed marker lines, empty wrappers, and now-empty managed headings.
 
     Returns (new_body, removed_marker_count, first_modified_body_index_0based_or_None).
     """
     lines = body.splitlines(keepends=True)
+    plain_lines = [line.rstrip("\r\n") for line in lines]
     fenced, _ = fenced_lines(lines, comments=True)
     fenced_plain, _ = fenced_lines(lines, comments=False)
     remove_indices: set[int] = set()
+    removed_markers = 0
+
+    def _bounds_for(start_mark: str, end_mark: str) -> tuple[int, int] | None:
+        starts = [i for i, s in enumerate(plain_lines) if i not in fenced_plain and s == start_mark]
+        ends = [i for i, s in enumerate(plain_lines) if i not in fenced_plain and s == end_mark]
+        if len(starts) == 1 and len(ends) == 1 and starts[0] < ends[0]:
+            return starts[0], ends[0]
+        return None
+
+    m_bounds = _bounds_for(okr._HISTORY_START, okr._HISTORY_END) if kind == "key_result" else None
+    c_bounds = _bounds_for(okr_criteria._BEGIN, okr_criteria._END) if "criteriaEvents" in domains else None
+    w_bounds = _bounds_for(*okr_editing._HISTORY) if "wordingHistory" in domains else None
+    refresh_idx = refresh_projects._state_line(body)[0] if "refreshState" in domains else None
+
     for index, line in enumerate(lines):
+        stripped = plain_lines[index]
         if "parents" in domains and index not in fenced and line.startswith("- ") and has_marker(line, plan_tree._PARENT):
             remove_indices.add(index)
+            removed_markers += 1
         elif "scopeHistory" in domains and index not in fenced_plain and line.startswith("- ") and plan_scope._MARKER in line:
             remove_indices.add(index)
+            removed_markers += 1
+        elif "projectChanges" in domains and index not in fenced_plain and line.startswith("- ") and project_feedback._MARK in line:
+            remove_indices.add(index)
+            removed_markers += 1
         elif "weights" in domains and index not in fenced and has_marker(line, okr_progress._WEIGHT):
             remove_indices.add(index)
+            removed_markers += 1
         elif "readiness" in domains and index not in fenced and has_marker(line, okr_progress._READING):
             remove_indices.add(index)
+            removed_markers += 1
         elif "ganttHistory" in domains and index not in fenced_plain and line.startswith(gantt._CHANGE):
             remove_indices.add(index)
+            removed_markers += 1
+        elif "scheduleHistory" in domains and index not in fenced_plain and line.startswith("- ") and schedule._MARK in line:
+            remove_indices.add(index)
+            removed_markers += 1
+        elif "dueHistory" in domains and index not in fenced_plain and plan_dates._ENTRY.fullmatch(stripped):
+            remove_indices.add(index)
+            removed_markers += 1
+        elif "dependencyHistory" in domains and index not in fenced_plain and line.startswith("- ") and dependencies._CHANGE in line:
+            remove_indices.add(index)
+            removed_markers += 1
+        elif "measurements" in domains and m_bounds and m_bounds[0] < index < m_bounds[1] and okr._SOURCE in stripped:
+            remove_indices.add(index)
+            removed_markers += 1
+        elif "criteriaEvents" in domains and c_bounds and c_bounds[0] < index < c_bounds[1] and okr_criteria._PREFIX in stripped:
+            remove_indices.add(index)
+            removed_markers += 1
+        elif "wordingHistory" in domains and w_bounds and w_bounds[0] < index < w_bounds[1] and (
+            stripped.endswith(okr_editing._MANUAL_MARK) or stripped.endswith(okr_editing._AI_MARK)
+        ):
+            remove_indices.add(index)
+            removed_markers += 1
+        elif refresh_idx is not None and index == refresh_idx:
+            remove_indices.add(index)
+            removed_markers += 1
+
+    # Remove wrapper marker pairs whose interior is now empty (including empty legacy okr-measurements).
+    wrapper_domains: set[str] = set()
+    for domain, bounds in (("measurements", m_bounds), ("criteriaEvents", c_bounds), ("wordingHistory", w_bounds)):
+        if bounds is None:
+            continue
+        start_i, end_i = bounds
+        if all(i in remove_indices or not plain_lines[i].strip() for i in range(start_i + 1, end_i)):
+            for i in range(start_i, end_i + 1):
+                remove_indices.add(i)
+            wrapper_domains.add(domain)
+
     if not remove_indices:
         return body, 0, None
 
     kept = [(i, line) for i, line in enumerate(lines) if i not in remove_indices]
     kept_texts = [line for _, line in kept]
-    target_headings = {_MANAGED_HEADINGS[d] for d in domains if d in _MANAGED_HEADINGS}
+    target_headings = {_MANAGED_HEADINGS[d] for d in (domains | wrapper_domains) if d in _MANAGED_HEADINGS}
     kept_fenced, _ = fenced_lines(kept_texts, comments=False)
 
     # Remove managed headings whose section now contains only blank lines.
@@ -134,7 +250,8 @@ def _strip_domains_from_body(body: str, domains: set[str], newline: str) -> tupl
     result = "".join(final_lines)
     if result and not result.endswith(("\n", "\r")):
         result += newline
-    return result, len(remove_indices), first_removed
+    effective_removed = removed_markers if removed_markers > 0 else len(wrapper_domains)
+    return result, effective_removed, first_removed
 
 
 def _iter_candidates(root: Path):
@@ -171,8 +288,16 @@ def _iter_candidates(root: Path):
             continue
         yield "gantt_group", path, raw, record, header
 
+    for path in storage.iter_markdown_paths(root, folders=(storage.KINDS["project"],)):
+        raw = path.read_bytes()
+        try:
+            record, header = storage._parse_record(path, raw, kinds=("project",))
+        except storage.UnmanagedMarkdown:
+            continue
+        yield "project", path, raw, record, header
 
-def _extract_legacy_domains(kind: str, record: dict, existing_state: dict) -> tuple[dict, dict[str, int]]:
+
+def _extract_legacy_domains(kind: str, rel: str, header: bytes, record: dict, existing_state: dict) -> tuple[dict, dict[str, int]]:
     """Return (domain_updates_to_write, marker_counts_per_domain) for one card."""
     body = record["body"]
     updates: dict = {}
@@ -191,6 +316,13 @@ def _extract_legacy_domains(kind: str, record: dict, existing_state: dict) -> tu
             if events:
                 updates["scopeHistory"] = events
                 counts["scopeHistory"] = len(events)
+        if "projectChanges" not in existing_state and project_feedback._MARK in body:
+            events = list(project_feedback._legacy_history(record, rel))
+            if events:
+                updates["projectChanges"] = [
+                    {k: v for k, v in item.items() if k not in ("path", "line")} for item in events
+                ]
+                counts["projectChanges"] = len(events)
 
     if kind == "key_result":
         if "weights" not in existing_state and okr_progress._WEIGHT in body:
@@ -198,6 +330,17 @@ def _extract_legacy_domains(kind: str, record: dict, existing_state: dict) -> tu
             if weights:
                 updates["weights"] = okr_progress._weights_to_state(weights)
                 counts["weights"] = len(weights)
+        if "measurements" not in existing_state and okr._SOURCE in body:
+            rows, _ = okr._legacy_ledger(record)
+            if rows:
+                chronological = [okr._measurement_to_state(row) for _, row in reversed(rows)]
+                updates["measurements"] = chronological
+                counts["measurements"] = len(chronological)
+        if "criteriaEvents" not in existing_state and okr_criteria._PREFIX in body:
+            _, _, events = okr_criteria._legacy_read_events(record)
+            if events:
+                updates["criteriaEvents"] = events
+                counts["criteriaEvents"] = len(events)
 
     if kind == "task":
         if "readiness" not in existing_state and okr_progress._READING in body:
@@ -205,12 +348,44 @@ def _extract_legacy_domains(kind: str, record: dict, existing_state: dict) -> tu
             if readings:
                 updates["readiness"] = [okr_progress._reading_to_state(r) for r in readings]
                 counts["readiness"] = len(readings)
+        if "scheduleHistory" not in existing_state and schedule._MARK in body:
+            entries = schedule._legacy_entries(record, rel)
+            if entries:
+                updates["scheduleHistory"] = [schedule._entry_to_state(e) for e in entries]
+                counts["scheduleHistory"] = len(entries)
+        if "dueHistory" not in existing_state and "<!-- brain-due:" in body:
+            changes = plan_dates._legacy_history(record, rel)
+            if changes:
+                updates["dueHistory"] = [plan_dates._change_to_state(c) for c in changes]
+                counts["dueHistory"] = len(changes)
+        if "dependencyHistory" not in existing_state and dependencies._CHANGE in body:
+            entries = dependencies._legacy_dependency_history(record, rel)
+            if entries:
+                updates["dependencyHistory"] = [dependencies._change_to_state(e) for e in entries]
+                counts["dependencyHistory"] = len(entries)
 
-    if "ganttHistory" not in existing_state and gantt._CHANGE in body:
-        changes = gantt._changes(body.splitlines())
-        if changes:
-            updates["ganttHistory"] = changes
-            counts["ganttHistory"] = len(changes)
+    if kind in ("objective", "key_result", "task"):
+        if "wordingHistory" not in existing_state and (
+            okr_editing._MANUAL_MARK in body or okr_editing._AI_MARK in body
+        ):
+            entries = okr_editing._legacy_wording_entries(record)
+            if entries:
+                updates["wordingHistory"] = [{"actor": e["actor"], "text": e["text"]} for e in entries]
+                counts["wordingHistory"] = len(entries)
+
+    if kind in ("plan", "objective", "key_result", "task", "gantt_group"):
+        if "ganttHistory" not in existing_state and gantt._CHANGE in body:
+            changes = gantt._changes(body.splitlines())
+            if changes:
+                updates["ganttHistory"] = changes
+                counts["ganttHistory"] = len(changes)
+
+    if kind == "project":
+        if "refreshState" not in existing_state:
+            state, source_kind = refresh_projects._legacy_refresh_state(header, record)
+            if source_kind is not None:
+                updates["refreshState"] = state
+                counts["refreshState"] = 1
 
     return updates, counts
 
@@ -220,8 +395,9 @@ def migrate_state(root: Path, *, apply: bool = False, strip_markdown: bool = Fal
 
     - apply=False: dry-run preview without modifying any files.
     - apply=True: writes canonical JSON files under Settings/State/ idempotently.
-    - strip_markdown=True (with apply=True): removes migrated comment rows and empty
-      managed sections from Markdown files unless the file is cited elsewhere.
+    - strip_markdown=True (with apply=True): removes migrated comment rows, empty
+      managed wrappers, and empty managed sections from Markdown unless a removed
+      or shifted line is cited elsewhere.
     """
     if type(apply) is not bool or type(strip_markdown) is not bool:
         raise ValueError("Параметры apply и strip_markdown должны быть логическими значениями.")
@@ -235,9 +411,7 @@ def migrate_state(root: Path, *, apply: bool = False, strip_markdown: bool = Fal
         state_writes: list[tuple[str, str, Path, dict, dict[str, int]]] = []
         strip_ops: list[tuple[str, Path, bytes, bytes, int]] = []
         strip_skipped: list[dict] = []
-        domain_markers: dict[str, int] = {
-            "parents": 0, "scopeHistory": 0, "weights": 0, "readiness": 0, "ganttHistory": 0,
-        }
+        domain_markers: dict[str, int] = dict.fromkeys(_ALL_DOMAINS, 0)
         migrated_entities = 0
         stripped_files = 0
         stripped_markers = 0
@@ -245,7 +419,7 @@ def migrate_state(root: Path, *, apply: bool = False, strip_markdown: bool = Fal
         for kind, path, raw, record, header in _iter_candidates(root):
             rel = path.relative_to(root).as_posix()
             existing = state_store.read_state(root, kind, record["id"]) or {}
-            updates, counts = _extract_legacy_domains(kind, record, existing)
+            updates, counts = _extract_legacy_domains(kind, rel, header, record, existing)
             if updates:
                 migrated_entities += 1
                 for domain, count in counts.items():
@@ -253,12 +427,13 @@ def migrate_state(root: Path, *, apply: bool = False, strip_markdown: bool = Fal
                 state_writes.append((kind, record["id"], path, updates, counts))
 
             if strip_markdown:
-                available_domains = set(existing.keys()) | set(updates.keys())
-                available_domains &= set(_MANAGED_HEADINGS.keys())
-                if available_domains:
+                available_domains = (set(existing.keys()) | set(updates.keys())) & set(_ALL_DOMAINS)
+                if available_domains or (kind == "key_result" and okr._HISTORY_START in record["body"]):
                     newline = storage.header_newline(header)
-                    new_body, removed, first_removed = _strip_domains_from_body(record["body"], available_domains, newline)
-                    if removed > 0:
+                    new_body, removed, first_removed = _strip_domains_from_body(
+                        record["body"], available_domains, newline, kind=kind
+                    )
+                    if removed > 0 and new_body != record["body"]:
                         first_file_line = record["body_start"] + (first_removed or 0)
                         max_cited = cited_max.get(rel, 0)
                         if max_cited and first_file_line <= max_cited:
@@ -270,6 +445,9 @@ def migrate_state(root: Path, *, apply: bool = False, strip_markdown: bool = Fal
                             new_raw = header + new_body.encode("utf-8")
                             if kind == "key_result":
                                 okr._parse_key_result(path, new_raw)
+                            elif kind == "project":
+                                parsed, _ = storage._parse_record(path, new_raw, kinds=("project",))
+                                project_updates._layout(parsed, strict=True)
                             else:
                                 opt = (
                                     planning.TASK_SCALARS if kind == "task"

@@ -264,12 +264,14 @@ class RefreshProjectsTests(unittest.TestCase):
                 key, path = self.card("Макет " + (legacy or "новый"), edited + "\n" + removed, status="Готов")
                 self.assertEqual(self.run_refresh()["eventsAdded"], 2)
                 raw = path.read_text()
+                self.assertNotIn("<!-- brain-project-refresh:", raw)
                 if legacy:
-                    state_line = next(s for s in raw.splitlines() if s.startswith("<!-- brain-project-refresh: "))
-                    state = json.loads(state_line.partition(": ")[2][:-4])
+                    from second_brain import state_store
+                    state = state_store.read_state(self.root, "project", key)["refreshState"]
+                    state_store.delete_state(self.root, "project", key)
                     marks = ["# project-refresh-event " + k for k in state["events"]]
                     marks.append("# project-refresh-brief " + state["brief"])
-                    raw = raw.replace(state_line + "\n", "").replace("schema_version: 1", "schema_version: 1"
+                    raw = raw.replace("schema_version: 1", "schema_version: 1"
                         + (("\n" + "\n".join(marks)) if legacy == "standalone" else ("  " + "  ".join(marks))))
                     path.write_text(raw)
                     result = self.run_refresh()
@@ -314,12 +316,14 @@ class RefreshProjectsTests(unittest.TestCase):
     def test_migration_corrects_old_source_labels_when_no_new_decision_is_needed(self):
         key, path = self.card("Переплёт", "## Журнал\nРешили утвердить макет.", status="Готов")
         self.run_refresh()
+        from second_brain import state_store
         raw = path.read_text()
-        state_line = next(s for s in raw.splitlines() if s.startswith("<!-- brain-project-refresh: "))
-        state = json.loads(state_line.partition(": ")[2][:-4])
+        self.assertNotIn("<!-- brain-project-refresh:", raw)
+        state = state_store.read_state(self.root, "project", key)["refreshState"]
+        state_store.delete_state(self.root, "project", key)
         marks = ["# project-refresh-event " + k for k in state["events"]] + ["# project-refresh-brief " + state["brief"]]
         # A previous release wrote its marker in YAML and an edit moved the cited passage.
-        path.write_text(raw.replace(state_line + "\n", "").replace("schema_version: 1", "schema_version: 1  " + "  ".join(marks))
+        path.write_text(raw.replace("schema_version: 1", "schema_version: 1  " + "  ".join(marks))
                         .replace("## Журнал\n", "## Журнал\nПояснение владельца.\n"))
         result = self.run_refresh()
         self.assertEqual((result["changed"], result["eventsAdded"], result["summariesUpdated"]), (1, 0, 0))

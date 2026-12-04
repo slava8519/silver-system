@@ -5,7 +5,7 @@ import hashlib
 import json
 import re
 
-from . import state_store, storage
+from . import plan_transaction, state_store, storage
 from .evidence import linked_source, resolve_source, verify_sources
 from .planning import Planning, TASK_SCALARS, validate_due
 
@@ -19,7 +19,28 @@ def _hash(value):
                                      separators=(",", ":")).encode()).hexdigest()
 
 
-def _entries(record, path):
+def _validate_entry(change, seen):
+    if not isinstance(change, dict):
+        raise ValueError
+    token = change["revision"]
+    if (not re.fullmatch("[0-9a-f]{64}", token) or token in seen or change["field"] not in _LABELS
+            or not re.fullmatch("[0-9a-f]{64}", change["requestHash"])
+            or change["actor"] not in ("ai", "manual") or type(change["ownerConfirmed"]) is not bool):
+        raise ValueError
+    validate_due(change["before"])
+    validate_due(change["after"])
+    sources = [linked_source(s) for s in change["sources"]]
+    seen.add(token)
+    return {**change, "sources": sources}
+
+
+def _entry_to_state(entry):
+    cleaned = {k: v for k, v in entry.items() if k not in ("path", "line")}
+    cleaned["sources"] = [{k: v for k, v in s.items() if k != "href"} for s in cleaned["sources"]]
+    return cleaned
+
+
+def _legacy_entries(record, path):
     entries = []
     seen = set()
     for number, line in enumerate(record["body"].splitlines(), record["body_start"]):
@@ -28,25 +49,35 @@ def _entries(record, path):
         try:
             if not line.startswith("- ") or not line.endswith(" -->"):
                 raise ValueError
-            change = json.loads(line.rsplit(_MARK, 1)[1][:-4])
-            token = change["revision"]
-            if (not re.fullmatch("[0-9a-f]{64}", token) or token in seen or change["field"] not in _LABELS
-                    or not re.fullmatch("[0-9a-f]{64}", change["requestHash"])
-                    or change["actor"] not in ("ai", "manual") or type(change["ownerConfirmed"]) is not bool):
-                raise ValueError
-            validate_due(change["before"])
-            validate_due(change["after"])
-            change["sources"] = [linked_source(s) for s in change["sources"]]
-            seen.add(token)
+            change = _validate_entry(json.loads(line.rsplit(_MARK, 1)[1][:-4]), seen)
         except (TypeError, KeyError, ValueError) as error:
             raise storage.ConflictError(f"Проверьте запись истории дат в {path}, строка {number}.") from error
         entries.append({**change, "path": path, "line": number})
     return entries
 
 
-def schedule_history(record, relative_path):
+def _entries(record, path, *, root=None):
+    present, raw = state_store.get_domain(root, "task", record.get("id"), "scheduleHistory")
+    if present:
+        state_rel = state_store.relative_path(root, "task", record["id"])
+        if not isinstance(raw, list):
+            raise storage.ConflictError(f"Проверьте историю дат в {state_rel}.")
+        entries = []
+        seen = set()
+        for item in raw:
+            try:
+                change = _validate_entry(item, seen)
+            except (TypeError, KeyError, ValueError) as error:
+                raise storage.ConflictError(f"Проверьте запись истории дат в {state_rel}.") from error
+            entries.append({**change, "path": path, "line": 0})
+        return entries
+    return _legacy_entries(record, path)
+
+
+def schedule_history(record, relative_path, *, root=None):
     """Return authored changes, oldest first, with clickable original evidence."""
-    return [{k: v for k, v in entry.items() if k != "requestHash"} for entry in _entries(record, relative_path)]
+    return [{k: v for k, v in entry.items() if k != "requestHash"}
+            for entry in _entries(record, relative_path, root=root)]
 
 
 def resolved_history(root, entries):
@@ -95,23 +126,12 @@ def _request(field, value, actor, reason, sources, owner_confirmed):
             "ownerConfirmed": owner_confirmed}
 
 
-def _with_change(root, path, record, header, change, entries):
-    newline = storage.header_newline(header)
+def _prepare_change(root, record, header, change, entries):
     header = storage._patch_header(header, record, {change["field"]: change["after"]})
-    body = record["body"].splitlines(keepends=True)
-    insert_at = entries[-1]["line"] - record["body_start"] + 1 if entries else len(body)
-    line = f'- {_LABELS[change["field"]]}: {change["before"] or "не указано"} → {change["after"] or "не указано"}'
-    if change["reason"]:
-        line += " · " + storage.markdown_label(change["reason"])
-    for ref in change["sources"]:
-        line += " · " + storage.markdown_link(f'{ref["path"]} · {ref["line"]}', root / ref["path"], path.parent)
-    line += _MARK + storage.comment_json(change) + " -->" + newline
-    if not entries:
-        line = newline + "## История дат" + newline + newline + line
-    if insert_at and not body[insert_at - 1].endswith(("\n", "\r")):
-        line = newline + line
-    body.insert(insert_at, line)
-    return header + "".join(body).encode()
+    updated = header + record["body"].encode("utf-8")
+    state_entries = [_entry_to_state(entry) for entry in entries] + [_entry_to_state(change)]
+    state_op = state_store.prepare_domains(root, "task", record["id"], {"scheduleHistory": state_entries})
+    return updated, state_op
 
 
 class Schedule:
@@ -121,7 +141,9 @@ class Schedule:
 
     def history(self, task_id):
         path, _, record, _ = self.planning._find("task", task_id)
-        return list(resolved_history(self.root, schedule_history(record, path.relative_to(self.root).as_posix())))
+        return list(resolved_history(self.root, schedule_history(
+            record, path.relative_to(self.root).as_posix(), root=self.root
+        )))
 
     def _context(self, record, path):
         plans = [{k: p[k] for k in ("id", "title", "path")} for p in self.planning.plans_for_task(record["id"])]
@@ -152,7 +174,7 @@ class Schedule:
         with storage._write_lock(self.root):
             path, data, record, header = self.planning._find("task", task_id)
             context = self._context(record, path)
-            entries = _entries(record, context["path"])
+            entries = _entries(record, context["path"], root=self.root)
             existing = next((e for e in entries if e["revision"] == revision), None)
             if existing:
                 if existing["requestHash"] != _hash(request):
@@ -170,9 +192,9 @@ class Schedule:
                 return {**proposal, "replayed": False, "change": None}
             change = {**request, "sources": proposal["sources"], "updated": datetime.now(timezone.utc).isoformat(),
                       "revision": revision, "requestHash": _hash(request), "before": proposal["before"]}
-            updated = _with_change(self.root, path, record, header, change, entries)
+            updated, (s_path, s_before, s_after) = _prepare_change(self.root, record, header, change, entries)
             saved, _ = storage._parse_record(path, updated, kinds=("task",), optional_scalars=TASK_SCALARS)
-            state_store.apply_revision(self.root, saved)
-            entry = schedule_history(saved, context["path"])[-1]
-            storage.replace_bytes(path, data, updated)
+            state_store.apply_revision(self.root, saved, state_bytes=s_after)
+            plan_transaction.publish(self.root, [(path, data, updated), (s_path, s_before, s_after, path)])
+            entry = schedule_history(saved, context["path"], root=self.root)[-1]
             return {**proposal, field: value, "taskRevision": saved["revision"], "replayed": False, "change": entry}

@@ -220,7 +220,7 @@ def _work(root, scope, path, record, group, cache):
     if record.get("completed"):
         try:
             day = validate_due(record["completed"])
-            changes = [c for c in schedule_history(record, card["path"]) if c["field"] == "completed"]
+            changes = [c for c in schedule_history(record, card["path"], root=root) if c["field"] == "completed"]
         except (KeyError, ValueError):
             return
         entry = _item("Веха достигнута" if card["type"] == "milestone" else "Работа завершена",

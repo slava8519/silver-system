@@ -196,9 +196,9 @@ class CriteriaTests(unittest.TestCase):
                 self.observe(kr, 0, 10, date, {**proof, "quote": quote})
         # Before the count syntax was supported, the adjacent unit allowed
         # the denominator to be saved in either journal.
-        path = self.root / kr["path"]
-        path.write_text(path.read_text().replace("· 6 прогонов ·", "· 10 прогонов ·")
-                        .replace('"value":"6"', '"value":"10"'))
+        from second_brain import state_store
+        state_file = state_store.state_path(self.root, "key_result", kr["id"])
+        state_file.write_text(state_file.read_text(encoding="utf-8").replace('"value": "6"', '"value": "10"'), encoding="utf-8")
         existing = self.service.show(kr["id"])
         self.assertEqual(existing["history"][0]["value"], "10")
         self.assertEqual(existing["criteria"][0]["measurement"]["value"], "10")
@@ -311,9 +311,8 @@ class CriteriaTests(unittest.TestCase):
         kr = self.observe(kr, 1, True, "2026-11-22", check)
         path = self.root / kr["path"]
         raw = path.read_bytes()
-        expected = {n for n, row in enumerate(raw.decode().splitlines(), 1)
-                    if " <!-- okr-source: " in row or row.startswith(("- База · ", "- Факт · "))}
-        self.assertEqual(len(expected), 3)
+        self.assertNotIn(b"<!-- okr-source:", raw)
+        self.assertNotIn(b"<!-- okr-criterion:", raw)
         old = self.root / proof["path"]
         moved = old.rename(old.with_name("Перенесённый протокол.md"))
         moved.write_text(moved.read_text().replace(proof["quote"], "Введение\n" + proof["quote"]))
@@ -323,8 +322,10 @@ class CriteriaTests(unittest.TestCase):
         changed.write_text(changed.read_text().replace("Приёмка — да.", "Приёмка — нет."))
         result = check_vault(self.root)
         self.assertEqual(result["status"], "issues")
-        self.assertEqual({(r["path"], r["line"], r["code"]) for r in result["issues"]["items"]},
-                         {(kr["path"], n, "okr.source_unavailable") for n in expected})
+        issues = result["issues"]["items"]
+        self.assertEqual(len(issues), 3)
+        self.assertEqual({(r["path"], r["line"], r["code"]) for r in issues},
+                         {(kr["path"], 0, "okr.source_unavailable")})
         self.assertEqual(path.read_bytes(), raw)
 
     def test_bom_and_crlf_survive_writing_a_criterion_and_its_measurement(self):
@@ -369,6 +370,8 @@ class CriteriaTests(unittest.TestCase):
         raw = path.read_bytes()
         self.assertIn("Ручные уточнения владельца.\r\n".encode(), raw)
         self.assertNotIn(b"\n", raw.replace(b"\r\n", b""))
-        path.write_bytes(raw.replace("· = 2 ч".encode(), "· = 20 ч".encode(), 1))
+        from second_brain import state_store
+        state_file = state_store.state_path(self.root, "key_result", kr["id"])
+        state_file.write_text(state_file.read_text(encoding="utf-8").replace('"value": "2"', '"value": "20"', 1), encoding="utf-8")
         with self.assertRaises(storage.ConflictError):
             self.service.show(kr["id"])

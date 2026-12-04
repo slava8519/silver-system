@@ -7,7 +7,7 @@ import json
 import re
 import uuid
 
-from . import evidence, storage
+from . import evidence, state_store, storage
 from .okr import (_check_date, _check_quote, _check_revision, _dated_observation, _latest_observation,
                   _measured_date, _number, _observation_replayed, _text, _valid_revision)
 
@@ -96,10 +96,65 @@ def _row(event, criterion):
     return _visible(event, criterion) + _PREFIX + storage.comment_json(event) + " -->"
 
 
-def _read(record, *, source_lines=None):
+def _event_to_state(event):
+    cleaned = {k: v for k, v in event.items() if k != "directory"}
+    if isinstance(cleaned.get("source"), dict):
+        cleaned["source"] = {k: v for k, v in cleaned["source"].items() if k != "href"}
+    return cleaned
+
+
+def _replay_event(criteria, event, *, line_number=0, source_lines=None):
+    if not isinstance(event, dict):
+        raise ValueError
+    identifier = event["id"]
+    if not isinstance(identifier, str) or str(uuid.UUID(identifier)) != identifier:
+        raise ValueError
+    action = event["event"]
+    if action == "define":
+        if identifier in criteria or type(event["primary"]) is not bool:
+            raise ValueError
+        criterion = {k: event[k] for k in ("id", "kind", "title", "primary", "unit", "operator", "target")}
+        _text(criterion["title"], "название критерия")
+        if criterion["kind"] == "numeric":
+            _text(criterion["unit"], "единицу измерения")
+            _comparison(criterion["operator"], criterion["target"])
+            if criterion["primary"] and any(c["primary"] for c in criteria.values()):
+                raise ValueError
+        elif (criterion["kind"] != "boolean" or criterion["primary"]
+              or any(criterion[k] is not None for k in ("unit", "operator", "target"))):
+            raise ValueError
+        criterion.update(history=[], baselineHistory=[], targetHistory=[], requestHash=event["requestHash"])
+        criteria[identifier] = criterion
+        return criterion
+    criterion = criteria[identifier]
+    if action == "target":
+        if criterion["kind"] != "numeric" or not datetime.fromisoformat(event["changedAt"]).tzinfo:
+            raise ValueError
+        _comparison(event["operator"], event["target"])
+        change = {k: event[k] for k in ("fromOperator", "fromTarget", "operator", "target", "changedAt")}
+        criterion["targetHistory"].append(change)
+        criterion.update(operator=change["operator"], target=change["target"])
+    elif action in ("measure", "baseline"):
+        if (action == "baseline" and criterion["kind"] != "numeric"
+                or action == "measure" and criterion["primary"]):
+            raise ValueError
+        value = _value(criterion, event["value"])
+        date = _measured_date(event["date"])
+        source = evidence.linked_source(event["source"])
+        _validate_observation(criterion, value, date, source["quote"])
+        ledger = criterion["baselineHistory" if action == "baseline" else "history"]
+        ledger.append({"value": value, "date": date, "source": source})
+        if source_lines is not None:
+            source_lines.append((line_number, source))
+    else:
+        raise ValueError
+    return criterion
+
+
+def _legacy_read_events(record, *, source_lines=None):
     lines = record["body"].splitlines()
     if not any(marker in record["body"] for marker in (_BEGIN, _END, _PREFIX)):
-        return {}, None
+        return {}, None, []
     try:
         if lines.count(_BEGIN) != 1 or lines.count(_END) != 1:
             raise ValueError
@@ -107,6 +162,7 @@ def _read(record, *, source_lines=None):
         if begin >= end:
             raise ValueError
         criteria = {}
+        events = []
         for i, line in enumerate(lines):
             if _PREFIX not in line:
                 if begin < i < end and line.startswith(("- Критерий · ", "- Ориентир · ", "- Факт · ", "- База · ")):
@@ -116,53 +172,36 @@ def _read(record, *, source_lines=None):
                 raise ValueError
             visible, encoded = line.rsplit(_PREFIX, 1)
             event = json.loads(encoded[:-4])
-            identifier = event["id"]
-            if not isinstance(identifier, str) or str(uuid.UUID(identifier)) != identifier:
-                raise ValueError
-            action = event["event"]
-            if action == "define":
-                if identifier in criteria or type(event["primary"]) is not bool:
-                    raise ValueError
-                criterion = {k: event[k] for k in ("id", "kind", "title", "primary", "unit", "operator", "target")}
-                _text(criterion["title"], "название критерия")
-                if criterion["kind"] == "numeric":
-                    _text(criterion["unit"], "единицу измерения")
-                    _comparison(criterion["operator"], criterion["target"])
-                    if criterion["primary"] and any(c["primary"] for c in criteria.values()):
-                        raise ValueError
-                elif (criterion["kind"] != "boolean" or criterion["primary"]
-                      or any(criterion[k] is not None for k in ("unit", "operator", "target"))):
-                    raise ValueError
-                criterion.update(history=[], baselineHistory=[], targetHistory=[], requestHash=event["requestHash"])
-                criteria[identifier] = criterion
-            else:
-                criterion = criteria[identifier]
-                if action == "target":
-                    if criterion["kind"] != "numeric" or not datetime.fromisoformat(event["changedAt"]).tzinfo:
-                        raise ValueError
-                    _comparison(event["operator"], event["target"])
-                    change = {k: event[k] for k in ("fromOperator", "fromTarget", "operator", "target", "changedAt")}
-                    criterion["targetHistory"].append(change)
-                    criterion.update(operator=change["operator"], target=change["target"])
-                elif action in ("measure", "baseline"):
-                    if (action == "baseline" and criterion["kind"] != "numeric"
-                            or action == "measure" and criterion["primary"]):
-                        raise ValueError
-                    value = _value(criterion, event["value"])
-                    date = _measured_date(event["date"])
-                    source = evidence.linked_source(event["source"])
-                    _validate_observation(criterion, value, date, source["quote"])
-                    ledger = criterion["baselineHistory" if action == "baseline" else "history"]
-                    ledger.append({"value": value, "date": date, "source": source})
-                    if source_lines is not None:
-                        source_lines.append((record["body_start"] + i, source))
-                else:
-                    raise ValueError
+            criterion = _replay_event(criteria, event, line_number=record["body_start"] + i, source_lines=source_lines)
             if visible != _visible(event, criterion):
                 raise ValueError
-        return criteria, end
+            events.append(_event_to_state(event))
+        return criteria, end, events
     except (ValueError, TypeError, KeyError, AttributeError) as error:
         raise storage.ConflictError(f'Проверьте раздел критериев в «{record["title"]}».') from error
+
+
+def _read_events(record, *, root=None, source_lines=None):
+    present, raw = state_store.get_domain(root, "key_result", record.get("id"), "criteriaEvents")
+    if present:
+        try:
+            if not isinstance(raw, list):
+                raise ValueError
+            criteria = {}
+            events = []
+            for event in raw:
+                _replay_event(criteria, event, line_number=0, source_lines=source_lines)
+                events.append(_event_to_state(event))
+            return criteria, events
+        except (ValueError, TypeError, KeyError, AttributeError) as error:
+            raise storage.ConflictError(f'Проверьте раздел критериев в «{record["title"]}».') from error
+    criteria, _, events = _legacy_read_events(record, source_lines=source_lines)
+    return criteria, events
+
+
+def _read(record, *, root=None, source_lines=None):
+    criteria, _ = _read_events(record, root=root, source_lines=source_lines)
+    return criteria, None
 
 
 def _resolve(root, observation):
@@ -174,7 +213,7 @@ def _resolve(root, observation):
 
 
 def summarize(root, record, metric_history, detailed):
-    criteria, _ = _read(record)
+    criteria, _ = _read(record, root=root)
     result = []
     for c in criteria.values():
         c.pop("requestHash")
@@ -212,26 +251,34 @@ def summarize(root, record, metric_history, detailed):
     return {"criteria": result, "criteriaMet": all(values) if values and None not in values else None}
 
 
-def _save(service, entry, end, rows, *, target=None):
-    from . import state_store
+def _save(service, entry, existing_events, new_events, *, target=None):
     from .okr import _parse_key_result
     path, original, record, header = entry
-    newline = storage.header_newline(header)
+    all_events = [_event_to_state(e) for e in existing_events] + [_event_to_state(e) for e in new_events]
+    # Validate full event stream in memory before touching disk.
+    check = {}
+    for item in all_events:
+        _replay_event(check, item)
+    s_path, s_before, s_after = state_store.prepare_domains(
+        service.root, "key_result", record["id"], {"criteriaEvents": all_events}
+    )
     if target is not None:
         header = storage._patch_header(header, record, {"target": target})
-    lines = record["body"].splitlines(keepends=True)
-    if end is None:
-        if lines and not lines[-1].endswith(("\n", "\r")):
-            lines[-1] += newline
-        lines.extend(text + newline for text in ("", "## Критерии результата", "", _BEGIN, *rows, _END))
+        updated = header + record["body"].encode("utf-8")
+        saved, _ = _parse_key_result(path, updated)
+        storage.replace_bytes(path, original, updated)
+        try:
+            s_path.parent.mkdir(parents=True, exist_ok=True)
+            storage.replace_bytes(s_path, s_before, s_after)
+        except BaseException:
+            storage.replace_bytes(path, updated, original)
+            raise
     else:
-        lines[end:end] = [text + newline for text in rows]
-    updated = header + "".join(lines).encode()
-    saved, _ = _parse_key_result(path, updated)
-    state_store.apply_revision(service.root, saved)
-    result = service._summarize(path, saved, detailed=True)
-    storage.replace_bytes(path, original, updated)
-    return result
+        s_path.parent.mkdir(parents=True, exist_ok=True)
+        storage.replace_bytes(s_path, s_before, s_after)
+        saved = dict(record)
+    state_store.apply_revision(service.root, saved, state_bytes=s_after)
+    return service._summarize(path, saved, detailed=True)
 
 
 def _active(service, record):
@@ -255,7 +302,7 @@ def add_criterion(service, identifier, *, title, kind, revision, request_id, uni
     with storage._write_lock(service.root):
         entry = service._find(identifier)
         path, _, record, _ = entry
-        criteria, end = _read(record)
+        criteria, existing_events = _read_events(record, root=service.root)
         params = [title, kind, primary, unit, operator, target]
         if kind == "boolean":
             if primary or any(v is not None for v in (unit, operator, target, baseline)):
@@ -271,15 +318,14 @@ def add_criterion(service, identifier, *, title, kind, revision, request_id, uni
             operator, target = _comparison(operator, target)
         definition = {"id": cid, "event": "define", "kind": kind, "title": title, "unit": unit,
                       "operator": operator, "target": target, "primary": primary}
-        rows = []
+        new_events = []
         if baseline is not None:
             if not isinstance(baseline, dict):
                 raise ValueError("Укажите значение базы, дату и ссылку на строку.")
             obs = _observation(service.root, definition, baseline.get("value"), baseline.get("date"), baseline.get("source"))
             source = obs["source"]
             params.append([obs["value"], obs["date"], source["id"], source["ref"], source["quote"]])
-            event = {"id": cid, "event": "baseline", "directory": path.parent.relative_to(service.root).as_posix(), **obs}
-            rows.append(_row(event, definition))
+            new_events.append({"id": cid, "event": "baseline", **obs})
         definition["requestHash"] = hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest()
         if cid in criteria:
             if criteria[cid]["requestHash"] != definition["requestHash"]:
@@ -292,8 +338,8 @@ def add_criterion(service, identifier, *, title, kind, revision, request_id, uni
         if primary and record.get("target") is not None and record["target"] != target:
             change = {"id": cid, "event": "target", "changedAt": datetime.now(timezone.utc).isoformat(),
                       "fromOperator": None, "fromTarget": record["target"], "operator": operator, "target": target}
-            rows.insert(0, _row(change, definition))
-        return _save(service, entry, end, [_row(definition, definition), *rows], target=target if primary else None)
+            new_events.insert(0, change)
+        return _save(service, entry, existing_events, [definition, *new_events], target=target if primary else None)
 
 
 def observe_criterion(service, identifier, criterion_id, *, value, date, source, revision, baseline=False):
@@ -303,7 +349,7 @@ def observe_criterion(service, identifier, criterion_id, *, value, date, source,
     with storage._write_lock(service.root):
         entry = service._find(identifier)
         path, _, record, _ = entry
-        criteria, end = _read(record)
+        criteria, existing_events = _read_events(record, root=service.root)
         c = criteria.get(_text(criterion_id, "ID критерия"))
         if c is None:
             raise FileNotFoundError("Критерий не найден в указанном КР.")
@@ -316,9 +362,8 @@ def observe_criterion(service, identifier, criterion_id, *, value, date, source,
         if _observation_replayed(reversed(history), obs, fresh_revision=revision == record["revision"]):
             return service._summarize(path, record, detailed=True)
         _check_revision(record, revision)
-        event = {"event": "baseline" if baseline else "measure", "id": criterion_id,
-                 "directory": path.parent.relative_to(service.root).as_posix(), **obs}
-        return _save(service, entry, end, [_row(event, c)])
+        event = {"event": "baseline" if baseline else "measure", "id": criterion_id, **obs}
+        return _save(service, entry, existing_events, [event])
 
 
 def set_criterion_target(service, identifier, criterion_id, *, operator, target, revision):
@@ -327,7 +372,7 @@ def set_criterion_target(service, identifier, criterion_id, *, operator, target,
     with storage._write_lock(service.root):
         entry = service._find(identifier)
         path, _, record, _ = entry
-        criteria, end = _read(record)
+        criteria, existing_events = _read_events(record, root=service.root)
         c = criteria.get(_text(criterion_id, "ID критерия"))
         if c is None:
             raise FileNotFoundError("Критерий не найден в указанном КР.")
@@ -340,4 +385,4 @@ def set_criterion_target(service, identifier, criterion_id, *, operator, target,
         _active(service, record)
         change = {"id": criterion_id, "event": "target", "changedAt": datetime.now(timezone.utc).isoformat(),
                   "fromTarget": old_target, "fromOperator": c["operator"], "operator": operator, "target": target}
-        return _save(service, entry, end, [_row(change, c)], target=target if c["primary"] else None)
+        return _save(service, entry, existing_events, [change], target=target if c["primary"] else None)

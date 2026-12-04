@@ -10,18 +10,48 @@ from .teams import _bounds, _ensure_section
 
 _HISTORY = ("<!-- okr-wording-history -->", "<!-- /okr-wording-history -->")
 _MANUAL_MARK = " <!-- okr-wording: manual -->"
+_AI_MARK = " <!-- okr-wording: ai -->"
 
 
-def manual_wording(record):
-    """Older unmarked entries labelled every writer as the owner; their actor is unknown."""
-    if _MANUAL_MARK not in record["body"]:
+def _legacy_wording_entries(record):
+    """Parse explicitly attributed legacy wording entries inside the history block."""
+    if _MANUAL_MARK not in record["body"] and _AI_MARK not in record["body"]:
         return []
     lines = record["body"].splitlines()
     bounds = _bounds(lines, _HISTORY)
     if not bounds:
         return []
-    return [(record["body_start"] + n, lines[n][:-len(_MANUAL_MARK)])
-            for n in range(bounds[0] + 1, bounds[1]) if lines[n].endswith(_MANUAL_MARK)]
+    entries = []
+    for n in range(bounds[0] + 1, bounds[1]):
+        line = lines[n]
+        if line.endswith(_MANUAL_MARK):
+            entries.append({"line": record["body_start"] + n, "actor": "manual", "text": line[:-len(_MANUAL_MARK)]})
+        elif line.endswith(_AI_MARK):
+            entries.append({"line": record["body_start"] + n, "actor": "ai", "text": line[:-len(_AI_MARK)]})
+    return entries
+
+
+def wording_history(record, *, root=None):
+    """Return attributed wording changes, oldest first."""
+    kind = record.get("type")
+    present, raw = state_store.get_domain(root, kind, record.get("id"), "wordingHistory")
+    if present:
+        state_rel = state_store.relative_path(root, kind, record["id"])
+        if not isinstance(raw, list):
+            raise storage.ConflictError(f"Проверьте историю формулировок в {state_rel}.")
+        entries = []
+        for item in raw:
+            if (not isinstance(item, dict) or item.get("actor") not in ("manual", "ai")
+                    or not isinstance(item.get("text"), str) or not item["text"]):
+                raise storage.ConflictError(f"Проверьте историю формулировок в {state_rel}.")
+            entries.append({**item, "line": 0})
+        return entries
+    return _legacy_wording_entries(record)
+
+
+def manual_wording(record, *, root=None):
+    """Older unmarked entries labelled every writer as the owner; their actor is unknown."""
+    return [(entry["line"], entry["text"]) for entry in wording_history(record, root=root) if entry["actor"] == "manual"]
 
 
 def _active_result(service, result_id):
@@ -70,15 +100,24 @@ def rename(service, identifier, *, kind, title, revision, result_id=None, actor=
         first = next((i for i, line in enumerate(lines) if line.strip()), None)
         if first is not None and lines[first].rstrip("\r\n") in ("# " + old, "# " + storage.markdown_label(old)):
             lines[first] = "# " + storage.markdown_label(title) + newline
-        position = _ensure_section(lines, _bounds(lines, _HISTORY), "## История формулировок", _HISTORY, newline)
         stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
         author = "Владелец" if actor == "manual" else "ИИ"
-        mark = _MANUAL_MARK if actor == "manual" else " <!-- okr-wording: ai -->"
-        lines.insert(position, f"- {stamp} · {author} · {storage.markdown_label(old)} → {storage.markdown_label(title)}{mark}{newline}")
+        text = f"- {stamp} · {author} · {storage.markdown_label(old)} → {storage.markdown_label(title)}"
+        existing = [{k: v for k, v in e.items() if k != "line"} for e in wording_history(record, root=service.root)]
+        existing.append({"updated": stamp, "actor": actor, "old": old, "title": title, "text": text})
+        s_path, s_before, s_after = state_store.prepare_domains(
+            service.root, kind, record["id"], {"wordingHistory": existing}
+        )
         updated = storage._patch_header(header, record, {"title": title}) + "".join(lines).encode()
         saved, _ = storage._parse_record(path, updated, kinds=(kind,))
-        state_store.apply_revision(service.root, saved)
+        state_store.apply_revision(service.root, saved, state_bytes=s_after)
         storage.replace_bytes(path, original, updated)
+        try:
+            s_path.parent.mkdir(parents=True, exist_ok=True)
+            storage.replace_bytes(s_path, s_before, s_after)
+        except BaseException:
+            storage.replace_bytes(path, updated, original)
+            raise
         return _receipt(service.root, path, saved)
 
 

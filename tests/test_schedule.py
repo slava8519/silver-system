@@ -263,7 +263,11 @@ class ScheduleTests(unittest.TestCase):
         self.assertIn("# владельца\r\nextra: [custom]".encode(), saved)
         self.assertNotIn(b"\n", saved.replace(b"\r\n", b""))
         entry, = self.schedule.history(self.identifier)
-        self.assertIn("2020-04-25 → не указано", self.path.read_text().splitlines()[entry["line"] - 1])
+        self.assertEqual((entry["before"], entry["after"], entry["line"]), ("2020-04-25", None, 0))
+        self.assertNotIn(b"<!-- brain-schedule:", saved)
+        from second_brain import state_store
+        state_entry, = state_store.read_state(self.root, "task", self.identifier)["scheduleHistory"]
+        self.assertEqual((state_entry["before"], state_entry["after"]), ("2020-04-25", None))
 
 
 if __name__ == "__main__":

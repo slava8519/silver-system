@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 
-from . import state_store, storage
+from . import plan_transaction, state_store, storage
 from .planning import Planning, validate_due
 
 
@@ -13,7 +13,7 @@ _DATE = r"(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|без срока)"
 _ENTRY = re.compile(rf"- Срок: ({_DATE}) → ({_DATE}) <!-- brain-due:([0-9a-f]{{64}}) -->")
 
 
-def _history(record, path):
+def _legacy_history(record, path):
     changes = []
     seen = set()
     for number, line in enumerate(record["body"].splitlines(), record["body_start"]):
@@ -30,22 +30,33 @@ def _history(record, path):
     return changes
 
 
-def _with_entry(header, record, changes, proposal):
-    newline = storage.header_newline(header)
-    header = storage._patch_header(header, record, {"due": proposal["after"]})
-    before, after = proposal["before"] or _EMPTY, proposal["after"] or _EMPTY
-    entry = f"- Срок: {before} → {after} <!-- brain-due:{proposal['revision']} -->" + newline
-    lines = record["body"].splitlines(keepends=True)
-    if changes:
-        # Keep the log together even when the owner added other sections after it.
-        index = changes[-1]["line"] - record["body_start"] + 1
-    else:
-        index = len(lines)
-        entry = newline + "## История сроков" + newline + newline + entry
-    if index and not lines[index - 1].endswith(("\n", "\r")):
-        entry = newline + entry
-    lines.insert(index, entry)
-    return header + "".join(lines).encode()
+def _history(record, path, *, root=None):
+    present, raw = state_store.get_domain(root, "task", record.get("id"), "dueHistory")
+    if present:
+        state_rel = state_store.relative_path(root, "task", record["id"])
+        if not isinstance(raw, list):
+            raise storage.ConflictError(f"Проверьте историю сроков в {state_rel}.")
+        changes = []
+        seen = set()
+        for item in raw:
+            try:
+                if not isinstance(item, dict):
+                    raise ValueError
+                revision = item["revision"]
+                if not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{64}", revision) or revision in seen:
+                    raise ValueError
+                before = validate_due(item["before"])
+                after = validate_due(item["after"])
+            except (KeyError, TypeError, ValueError) as error:
+                raise storage.ConflictError(f"Проверьте запись истории срока в {state_rel}.") from error
+            seen.add(revision)
+            changes.append({"before": before, "after": after, "path": path, "line": 0, "revision": revision})
+        return changes
+    return _legacy_history(record, path)
+
+
+def _change_to_state(change):
+    return {"before": change["before"], "after": change["after"], "revision": change["revision"]}
 
 
 class Deadlines:
@@ -77,7 +88,7 @@ class Deadlines:
 
     def history(self, task_id):
         path, _, record, _ = self.planning._find("task", task_id)
-        return _history(record, path.relative_to(self.root).as_posix())
+        return _history(record, path.relative_to(self.root).as_posix(), root=self.root)
 
     def apply(self, task_id, due, revision):
         due = validate_due(due)
@@ -87,7 +98,7 @@ class Deadlines:
             file, data, record, header = self.planning._find("task", task_id)
             path = file.relative_to(self.root).as_posix()
             proposal = self._preview(path, record, header, due)
-            changes = _history(record, path)
+            changes = _history(record, path, root=self.root)
             existing = next((change for change in changes if change["revision"] == revision), None)
             result = {key: proposal[key] for key in ("id", "title", "path", "due", "taskRevision", "plans")}
             if existing and existing["after"] == due:
@@ -97,10 +108,14 @@ class Deadlines:
             self._check_start(record, due)
             if not proposal["changed"]:
                 return {**result, "changed": False, "replayed": False, "change": None}
-            updated = _with_entry(header, record, changes, proposal)
+            updated = storage._patch_header(header, record, {"due": proposal["after"]}) + record["body"].encode("utf-8")
+            state_entries = [_change_to_state(c) for c in changes] + [_change_to_state(proposal)]
+            s_path, s_before, s_after = state_store.prepare_domains(
+                self.root, "task", record["id"], {"dueHistory": state_entries}
+            )
             saved, _ = storage._parse_record(file, updated, kinds={"task"})
-            state_store.apply_revision(self.root, saved)
-            change = _history(saved, path)[-1]
-            storage.replace_bytes(file, data, updated)
+            state_store.apply_revision(self.root, saved, state_bytes=s_after)
+            plan_transaction.publish(self.root, [(file, data, updated), (s_path, s_before, s_after, file)])
+            change = _history(saved, path, root=self.root)[-1]
             return {**result, "due": due, "taskRevision": saved["revision"], "changed": True,
                     "replayed": False, "change": change}

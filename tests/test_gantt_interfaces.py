@@ -299,8 +299,12 @@ class GanttInterfaces(unittest.TestCase):
         pending = self.cli("plan-project", pid, "--history", "--pending", "--limit", "1")
         self.assertTrue(pending["truncated"])
         event, = pending["items"]
+        from second_brain import state_store
         self.assertEqual((event["action"], event["actor"], event["taskId"]), ("add-task", "manual", chosen["id"]))
-        self.assertIn("Выбрать одно помещение", (self.root / event["path"]).read_text().splitlines()[event["line"]-1])
+        self.assertEqual(event["path"], state_store.relative_path(self.root, "plan", pid))
+        self.assertEqual(event["line"], 0)
+        self.assertIn("Выбрать одно помещение", (self.root / event["path"]).read_text())
+        self.assertNotIn("<!-- brain-project-change:", (self.root / plan["path"]).read_text())
         history = self.request("/api/plan/project-history?id=" + pid + "&pending=1&offset=1")[1]
         self.assertEqual(history["items"][0]["action"], "include")
         self.assertEqual(history["token"], pending["token"])

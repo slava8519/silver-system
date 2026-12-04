@@ -1,9 +1,11 @@
 """Canonical JSON structured state store under Settings/State/.
 
-Replaces hidden HTML-comment JSON payloads inside Markdown cards for pure
-machine-managed domains (plan hierarchy, scope decisions, OKR edge weights,
-task readiness readings, and Gantt audit history) while keeping Markdown
-cards clean, Git-friendly, and cloud-sync safe.
+Replaces hidden HTML-comment JSON payloads inside Markdown cards for all pure
+machine-managed domains (plan hierarchy, scope exclusions, plan project choices,
+OKR edge weights, OKR measurements, OKR criteria events, wording history, task
+readiness readings, schedule/due/dependency histories, Gantt audit history, and
+project refresh markers) while keeping Markdown cards clean, Git-friendly, and
+cloud-sync safe.
 
 One-way dependency: state_store -> storage (no circular imports).
 """
@@ -29,7 +31,9 @@ BUCKETS = {
     "task": "tasks",
     "objective": "objectives",
     "gantt_group": "gantt_groups",
+    "project": "projects",
 }
+REVISION_KINDS = frozenset(("plan", "key_result", "task", "objective", "gantt_group"))
 BUCKET_TO_KIND = {bucket: kind for kind, bucket in BUCKETS.items()}
 
 _SAFE_ID = re.compile(r"[A-Za-z0-9._-]{1,120}")
@@ -67,25 +71,36 @@ def relative_path(root: Path, kind: str, entity_id: str) -> str:
     return state_path(root, kind, entity_id).relative_to(Path(root)).as_posix()
 
 
+def _pending_version(root: Path, path: Path, current: bytes | None) -> bytes | None:
+    pending_file = Path(root) / ".second-brain-forecast-pending.json"
+    if not pending_file.exists():
+        return current
+    from .plan_transaction import previous_versions
+    versions = previous_versions(Path(root))
+    if path not in versions:
+        return current
+    before, after_hash = versions[path]
+    if current is not None and hashlib.sha256(current).hexdigest() == after_hash:
+        return before
+    return current
+
+
 def has_state(root: Path, kind: str, entity_id: str) -> bool:
-    if kind not in BUCKETS or not isinstance(entity_id, str) or not entity_id.strip():
-        return False
-    try:
-        path = state_path(root, kind, entity_id)
-    except ValueError:
-        return False
-    return path.is_file() and not path.is_symlink()
+    return read_bytes(root, kind, entity_id) is not None
 
 
 def read_bytes(root: Path, kind: str, entity_id: str) -> bytes | None:
     if kind not in BUCKETS or not isinstance(entity_id, str) or not entity_id.strip():
         return None
-    path = state_path(root, kind, entity_id)
-    if not path.exists():
+    try:
+        path = state_path(root, kind, entity_id)
+    except ValueError:
         return None
+    if not path.exists():
+        return _pending_version(Path(root), path, None)
     if path.is_symlink() or not path.is_file():
         raise storage.ConflictError(f"Проверьте файл структурированного состояния: {path.relative_to(Path(root)).as_posix()}")
-    return path.read_bytes()
+    return _pending_version(Path(root), path, path.read_bytes())
 
 
 def parse_state(root: Path, path: Path, raw: bytes, *, expected_kind: str | None = None, expected_id: str | None = None) -> dict:
@@ -116,11 +131,10 @@ def read_state(root: Path, kind: str, entity_id: str) -> dict | None:
     kind = _validate_kind(kind)
     entity_id = _validate_id(entity_id)
     path = state_path(root, kind, entity_id)
-    if not path.exists():
+    raw = read_bytes(root, kind, entity_id)
+    if raw is None:
         return None
-    if path.is_symlink() or not path.is_file():
-        raise storage.ConflictError(f"Проверьте файл структурированного состояния: {path.relative_to(Path(root)).as_posix()}")
-    return parse_state(root, path, path.read_bytes(), expected_kind=kind, expected_id=entity_id)
+    return parse_state(root, path, raw, expected_kind=kind, expected_id=entity_id)
 
 
 def get_domain(root: Path | None, kind: str, entity_id: str | None, domain: str) -> tuple[bool, object]:
@@ -209,7 +223,7 @@ def archive_state(root: Path, kind: str, entity_id: str) -> Path | None:
 
 def effective_revision(root: Path | None, kind: str, entity_id: str, md_revision: str, *, state_bytes=_UNSET) -> str:
     """Combine Markdown and structured JSON state into one optimistic-lock SHA-256."""
-    if root is None or kind not in BUCKETS or not isinstance(entity_id, str) or not entity_id.strip():
+    if root is None or kind not in REVISION_KINDS or not isinstance(entity_id, str) or not entity_id.strip():
         return md_revision
     if state_bytes is _UNSET:
         state_bytes = read_bytes(root, kind, entity_id)

@@ -75,8 +75,11 @@ class DependencyTests(unittest.TestCase):
         result = self.links.apply(self.origin, "2020-04-30", preview["revision"])
         self.assertEqual(result["changed"], 2)
         after = self.snapshot()
-        changed = {p.relative_to(self.root).as_posix() for p in before if before[p] != after[p]}
-        self.assertEqual(changed, {self.plans.task(key)["path"] for key in (self.origin, self.mark)})
+        from second_brain import state_store
+        changed = {p.relative_to(self.root).as_posix() for p in after if before.get(p) != after[p]}
+        expected = ({self.plans.task(key)["path"] for key in (self.origin, self.mark)}
+                    | {state_store.relative_path(self.root, "task", key) for key in (self.origin, self.mark)})
+        self.assertEqual(changed, expected)
         for p in plans:
             mark, work = self.plans.view(p["id"])["items"]
             self.assertEqual([r["due"] for r in (mark, work)], ["2020-04-28", "2020-04-25"])

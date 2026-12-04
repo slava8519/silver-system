@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from urllib.parse import unquote
 import unittest
 
-from second_brain import storage
+from second_brain import state_store, storage
 from second_brain.okr import KeyResults
 from second_brain.planning import Planning
 from second_brain.query import WorkspaceQuery
@@ -113,8 +113,10 @@ class KeyResultsTests(unittest.TestCase):
         self.assertEqual([(h["date"], h["value"]) for h in changed["history"]],
                          [("2026-11-20", "24"), ("2026-11-22", "18.5"), ("2026-11-22", "17")])
         md = (self.root / changed["path"]).read_text()
-        self.assertLess(md.index("· 17 мин ·"), md.index("· 18.5 мин ·"))
-        self.assertLess(md.index("· 18.5 мин ·"), md.index("· 24 мин ·"))
+        self.assertNotIn("<!-- okr-source:", md)
+        stored = state_store.read_state(self.root, "key_result", identifier)["measurements"]
+        self.assertEqual([(m["date"], m["value"]) for m in stored],
+                         [("2026-11-22", "18.5"), ("2026-11-20", "24"), ("2026-11-22", "17")])
         proof = first["measurement"]["source"]
         self.assertEqual((proof["quote"], proof["line"], proof["path"]), (line, source["line"], source["path"]))
         path = self.root / source["path"]
@@ -259,9 +261,11 @@ class KeyResultsTests(unittest.TestCase):
             futures = [pool.submit(measure, v, revision) for v in (2, 4)]
         self.assertEqual(sum(isinstance(f.exception(), storage.ConflictError) for f in futures), 1)
         saved = path.read_bytes()
-        self.assertEqual(b"".join(l for l in saved.splitlines(keepends=True) if b"<!-- okr-source:" not in l), manual)
-        # A spontaneous manual rewrite of the visible measurement has to agree with the original quote.
-        path.write_bytes(saved.replace(b"2026-11-22 \xc2\xb7 ", b"2026-11-22 \xc2\xb7 123"))
+        self.assertEqual(saved, manual)
+        # A tampered measurement value in state must still agree with the original quote.
+        state_file = state_store.state_path(self.root, "key_result", result["id"])
+        state_text = state_file.read_text(encoding="utf-8")
+        state_file.write_text(state_text.replace('"value": "2"', '"value": "123"').replace('"value": "4"', '"value": "123"'), encoding="utf-8")
         with self.assertRaises(storage.ConflictError):
             self.results.show(result["id"])
 

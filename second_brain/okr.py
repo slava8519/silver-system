@@ -214,11 +214,18 @@ def _check_quote(value, unit, date, quote, *, full_line=None, allow_counts=False
     raise ValueError("В цитате должны быть записаны измеренное значение и его единица рядом.")
 
 
-def _ledger(record):
+def _measurement_to_state(row):
+    source = {k: v for k, v in row["source"].items() if k != "href"}
+    return {"date": row["date"], "value": row["value"], "source": source}
+
+
+def _legacy_ledger(record):
     """Visible dates and values are the record. The comment identifies their source."""
     lines = record["body"].splitlines(keepends=True)
     starts = [i for i, line in enumerate(lines) if line.rstrip("\r\n") == _HISTORY_START]
     ends = [i for i, line in enumerate(lines) if line.rstrip("\r\n") == _HISTORY_END]
+    if not starts and not ends and _SOURCE not in record["body"]:
+        return [], None
     if len(starts) != 1 or len(ends) != 1 or starts[0] >= ends[0]:
         raise ValueError("Проверьте границы истории измерений в карточке ключевого результата.")
     rows = []
@@ -245,6 +252,31 @@ def _ledger(record):
             ) from error
         rows.append((i, {"date": date, "value": value, "source": source}))
     return rows, ends[0]
+
+
+def _ledger(record, *, root=None):
+    """Return measurements newest-first; reads canonical JSON first with legacy Markdown fallback."""
+    present, raw = state_store.get_domain(root, "key_result", record.get("id"), "measurements")
+    if present:
+        state_rel = state_store.relative_path(root, "key_result", record["id"])
+        if not isinstance(raw, list):
+            raise storage.ConflictError(f'Проверьте историю измерений в «{record["title"]}» ({state_rel}).')
+        chronological = []
+        for item in raw:
+            try:
+                if not isinstance(item, dict) or not record.get("unit"):
+                    raise ValueError
+                date = _measured_date(item["date"])
+                value = _number(item["value"])
+                source = evidence.linked_source(item["source"])
+                _check_quote(value, record["unit"], date, source["quote"], allow_counts=True)
+            except (KeyError, ValueError, TypeError) as error:
+                raise storage.ConflictError(
+                    f'Проверьте измерение в «{record["title"]}» ({state_rel}).'
+                ) from error
+            chronological.append({"date": date, "value": value, "source": source})
+        return [(None, row) for row in reversed(chronological)], None
+    return _legacy_ledger(record)
 
 
 def _check_revision(record, revision):
@@ -457,7 +489,7 @@ class KeyResults:
         return matches[0]
 
     def _summarize(self, path, record, detailed=False, parent=None, project_cache=None):
-        rows, _ = _ledger(record)
+        rows, _ = _ledger(record, root=self.root)
         # Markdown shows the newest first. When two observations share a date,
         # the one added last sits above its predecessor.
         history = sorted((row for _, row in reversed(rows)), key=lambda row: row["date"])
@@ -578,8 +610,7 @@ class KeyResults:
                     storage.markdown_link(area["title"], direction_path, folder), '',
                     *([storage.markdown_link(parent["title"], self.root / parent["path"], folder), ''] if parent else []),
                     "## Связанные работы", '', planning._BEGIN,
-                    *(self._task_link(folder, task_id) for task_id in ids), planning._END,
-                    '', "## Измерения", '', _HISTORY_START, _HISTORY_END, '']
+                    *(self._task_link(folder, task_id) for task_id in ids), planning._END, '']
             folder.mkdir(parents=True, exist_ok=True)
             storage._publish_record(self.root, fields, "\n".join(body), kinds=_KINDS)
             return self.show(identifier)
@@ -643,15 +674,15 @@ class KeyResults:
                 raise ValueError("У этого результата нет основной числовой метрики. Выберите критерий.")
             checked, full_line = evidence.verify_source_line(self.root, source)
             _check_quote(value, record["unit"], date, checked["quote"], full_line=full_line, allow_counts=True)
-            rows, end = _ledger(record)
+            rows, _ = _ledger(record, root=self.root)
             observation = {"value": value, "date": date, "source": checked}
             if _observation_replayed((past for _, past in rows), observation,
                                      fresh_revision=revision == record["revision"]):
                 return self._summarize(path, record, detailed=True)
             _check_revision(record, revision)
-            link = storage.markdown_link(f'Строка {checked["line"]} · {checked["path"]}',
-                                         self.root / checked["path"], path.parent)
-            measured = f'{value} {storage.markdown_label(record["unit"])}'
-            line = f'- {date} · {measured} · {link}{_SOURCE}{storage.comment_json(checked)} -->'
-            position = next((i for i, past in rows if past["date"] <= date), end)
-            return self._insert(entry, position, line)
+            chronological = [_measurement_to_state(past) for _, past in reversed(rows)]
+            chronological.append(_measurement_to_state(observation))
+            _, state_bytes = state_store.write_domain(self.root, "key_result", record["id"], "measurements", chronological)
+            saved = dict(record)
+            state_store.apply_revision(self.root, saved, state_bytes=state_bytes)
+            return self._summarize(path, saved, detailed=True)

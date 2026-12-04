@@ -8,8 +8,9 @@ import posixpath
 import re
 from urllib.parse import unquote, urlsplit
 
-from . import archive_reader, cycles, dependencies, evidence, gantt, okr, okr_criteria, okr_links, okr_progress, people
-from . import plan_scope, plan_tree, planning, project_membership, project_updates, reports, state_store, storage, teams
+from . import archive_reader, cycles, dependencies, evidence, gantt, okr, okr_criteria, okr_editing, okr_links
+from . import okr_progress, people, plan_dates, plan_scope, plan_tree, planning, project_feedback, project_membership
+from . import project_updates, refresh_projects, reports, state_store, storage, teams
 from .gantt_group_cards import GROUP_FIELDS, GROUP_FOLDER
 from .markdown_sections import fenced_lines
 from .schedule import schedule_history
@@ -186,10 +187,14 @@ def _check_sources(root, path, source_lines, report, *, prefix="okr", subject="�
 def _body_links(root, record, path, report, declared_archives):
     """Yield (stable ID, expected kind, one-based source line)."""
     kind, base = record["type"], record["body_start"]
+    relative = path.relative_to(root).as_posix()
     lines = record["body"].splitlines()
     if kind in ("plan", "objective", "key_result", "gantt_group"):
         gantt._row_fields(record, all_entries=True, root=root)
+    if kind in ("objective", "key_result", "task"):
+        okr_editing.wording_history(record, root=root)
     if kind == "plan":
+        project_feedback._events_for(root, record, relative)
         closed = cycles.closed_metadata(record)
         if closed:
             cycles.frozen_rows(record, closed)
@@ -216,7 +221,9 @@ def _body_links(root, record, path, report, declared_archives):
         if start and due and start > due:
             report.add("record.date", path, record["field_lines"]["due"], "Согласованный срок раньше начала работы.")
         gantt._row_fields(record, all_entries=True, root=root)
-        completion_sources = ((change["line"], source) for change in schedule_history(record, path)
+        plan_dates._history(record, relative, root=root)
+        dependencies.dependency_history(record, relative, root=root)
+        completion_sources = ((change["line"], source) for change in schedule_history(record, relative, root=root)
                               if change["field"] == "completed" for source in change["sources"])
         _check_sources(root, path, completion_sources, report, prefix="completion", subject="завершения задачи")
         readings = okr_progress._readings(record, root=root)
@@ -234,20 +241,23 @@ def _body_links(root, record, path, report, declared_archives):
             yield identifier, "person", base + index
     elif kind == "project":
         project_updates._layout(record, strict=True)
-        for relative in archive_reader.pointers(record):
-            declared_archives.add(relative)
+        present_refresh, raw_refresh = state_store.get_domain(root, "project", record["id"], "refreshState")
+        if present_refresh:
+            refresh_projects._validate_state(raw_refresh)
+        for relative_archive in archive_reader.pointers(record):
+            declared_archives.add(relative_archive)
             try:
-                archived = archive_reader.read_path(root, relative, owner=(path, record))
+                archived = archive_reader.read_path(root, relative_archive, owner=(path, record))
                 project_updates._layout(archived, strict=True)
             except (ValueError, OSError) as error:
-                report.add("project.archive", path, 0, f"Не удалось проверить архив {relative}: {error}")
+                report.add("project.archive", path, 0, f"Не удалось проверить архив {relative_archive}: {error}")
         start, due = (storage._iso_date(record.get(k)) for k in ("project_start", "due"))
         if start and due and start > due:
             report.add("record.date", path, record["field_lines"]["due"], "Согласованный срок раньше начала проекта.")
     elif kind == "key_result":
-        rows, _ = okr._ledger(record)
-        source_lines = [(base + i, row["source"]) for i, row in rows]
-        okr_criteria._read(record, source_lines=source_lines)
+        rows, _ = okr._ledger(record, root=root)
+        source_lines = [(0 if i is None else base + i, row["source"]) for i, row in rows]
+        okr_criteria._read(record, root=root, source_lines=source_lines)
         okr_progress._weights(record, root=root)
         _check_sources(root, path, source_lines, report)
 

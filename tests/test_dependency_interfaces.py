@@ -76,11 +76,14 @@ class DependencyInterfaces(unittest.TestCase):
         self.assertEqual(self.cli("task-dependency", work["id"])["successorsTotal"], 0)
         history = self.cli("task-dependency", milestone["id"], "--history")
         self.assertEqual([(h["action"], h["actor"]) for h in history["items"]], [("remove", "manual"), ("add", "ai")])
+        from second_brain import state_store
         for change in history["items"]:
-            self.assertEqual((change["predecessor"], change["predecessorTitle"], change["path"]),
-                             (work["id"], work["title"], milestone["path"]))
-            line = (self.root / change["path"]).read_text().splitlines()[change["line"] - 1]
-            self.assertIn(work["title"], line)
+            self.assertEqual((change["predecessor"], change["predecessorTitle"], change["path"], change["line"]),
+                             (work["id"], work["title"], milestone["path"], 0))
+        self.assertNotIn("<!-- brain-dependency-change:", (self.root / milestone["path"]).read_text())
+        stored_deps = state_store.read_state(self.root, "task", milestone["id"])["dependencyHistory"]
+        self.assertEqual(len(stored_deps), 2)
+        self.assertTrue(all(d["predecessorTitle"] == work["title"] for d in stored_deps))
 
     def test_direction_cycle_and_request_errors(self):
         ids = [self.cli("task-create", title, "--kind", "milestone")["id"] for title in ("Первая", "Вторая")]

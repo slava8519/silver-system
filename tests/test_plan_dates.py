@@ -39,13 +39,17 @@ class DeadlineTests(unittest.TestCase):
         self.assertTrue(receipt["changed"])
         self.assertFalse(receipt["replayed"])
         now = self.snapshot()
-        self.assertEqual([name for name in now if now[name] != before[name]], [Path(self.task["path"])])
+        from second_brain import state_store
+        state_rel = Path(state_store.relative_path(self.root, "task", self.task_id))
+        self.assertEqual({name for name in now if now[name] != before.get(name)}, {Path(self.task["path"]), state_rel})
         for i in ids:
             item, = self.planning.view(i)["items"]
             self.assertEqual((item["id"], item["due"]), (self.task_id, "2028-02-29"))
         change, = self.dates.history(self.task_id)
         self.assertEqual(change, receipt["change"])
-        self.assertIn("без срока → 2028-02-29", self.file.read_text().splitlines()[change["line"] - 1])
+        self.assertEqual((change["before"], change["after"], change["line"]), (None, "2028-02-29", 0))
+        self.assertNotIn("<!-- brain-due:", self.file.read_text())
+        self.assertEqual(state_store.read_state(self.root, "task", self.task_id)["dueHistory"][0]["after"], "2028-02-29")
 
     def test_conflicts_bind_entire_task_membership_and_requested_date(self):
         proposal = self.dates.preview(self.task_id, "2027-01-06")
@@ -82,7 +86,8 @@ class DeadlineTests(unittest.TestCase):
         self.assertIsNone(self.planning.task(self.task_id)["due"])
         self.assertEqual([(r["before"], r["after"]) for r in self.dates.history(self.task_id)],
                          [("2027-01-05", "2027-01-07"), ("2027-01-07", None)])
-        self.assertEqual(saved.count("## История сроков".encode()), 1)
+        self.assertNotIn(b"<!-- brain-due:", saved)
+        self.assertNotIn("## История сроков".encode(), saved)
 
     def test_replay_after_a_later_change_never_restores_an_old_due(self):
         first = self.dates.preview(self.task_id, "2027-01-10")

@@ -50,13 +50,25 @@ class ProjectMembership:
                 "path": path.relative_to(self.root).as_posix(), "revision": plan["revision"], "changed": changed}
 
     def _save(self, entry, lines, **event):
-        from .project_feedback import append_event
-        path, original, _, header = entry
-        append_event(lines, **event)
+        from .project_feedback import _events_for, append_event
+        path, original, record, header = entry
+        relative = path.relative_to(self.root).as_posix()
+        events = [{k: v for k, v in item.items() if k not in ("path", "line")}
+                  for item in _events_for(self.root, record, relative)]
+        append_event(events, **event)
         updated = header + "".join(lines).encode()
         plan, _ = storage._parse_record(path, updated, kinds=("plan",))
-        state_store.apply_revision(self.root, plan)
+        s_path, s_before, s_after = state_store.prepare_domains(
+            self.root, "plan", plan["id"], {"projectChanges": events}
+        )
+        state_store.apply_revision(self.root, plan, state_bytes=s_after)
         storage.replace_bytes(path, original, updated)
+        try:
+            s_path.parent.mkdir(parents=True, exist_ok=True)
+            storage.replace_bytes(s_path, s_before, s_after)
+        except BaseException:
+            storage.replace_bytes(path, updated, original)
+            raise
         return plan
 
     def set(self, plan_id, project_id, *, present, revision, actor="ai"):

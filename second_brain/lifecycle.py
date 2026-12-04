@@ -594,25 +594,29 @@ def _scan_file_references(
         with suppress(storage.ConflictError, ValueError, OSError):
             state_data = state_store.read_state(root, record["type"], record["id"])
         if isinstance(state_data, dict):
-            if isinstance(state_data.get("readiness"), list):
-                for row in state_data["readiness"]:
-                    src = row.get("source") if isinstance(row, dict) else None
-                    if isinstance(src, dict) and src.get("id") == record_id:
-                        reasons.append("source citation")
-                        break
-            if isinstance(state_data.get("ganttHistory"), list):
-                found_hist = False
-                for entry in state_data["ganttHistory"]:
-                    if not isinstance(entry, dict):
-                        continue
-                    for key in ("sources", "beforeSources"):
-                        refs = entry.get(key)
-                        if isinstance(refs, list) and any(isinstance(s, dict) and s.get("id") == record_id for s in refs):
+            for single_domain in ("readiness", "measurements", "criteriaEvents"):
+                rows = state_data.get(single_domain)
+                if isinstance(rows, list):
+                    for row in rows:
+                        src = row.get("source") if isinstance(row, dict) else None
+                        if isinstance(src, dict) and src.get("id") == record_id:
                             reasons.append("source citation")
-                            found_hist = True
                             break
-                    if found_hist:
-                        break
+            for list_domain, keys in (("ganttHistory", ("sources", "beforeSources")), ("scheduleHistory", ("sources",))):
+                entries = state_data.get(list_domain)
+                if isinstance(entries, list):
+                    found_hist = False
+                    for entry in entries:
+                        if not isinstance(entry, dict):
+                            continue
+                        for key in keys:
+                            refs = entry.get(key)
+                            if isinstance(refs, list) and any(isinstance(s, dict) and s.get("id") == record_id for s in refs):
+                                reasons.append("source citation")
+                                found_hist = True
+                                break
+                        if found_hist:
+                            break
 
     if not reasons:
         return None
@@ -836,23 +840,27 @@ def rename_record(
                 except (OSError, storage.ConflictError):
                     continue
                 s_changed = False
-                if isinstance(s_data.get("readiness"), list):
-                    for row in s_data["readiness"]:
-                        src = row.get("source") if isinstance(row, dict) else None
-                        if isinstance(src, dict) and src.get("path") == old_rel:
-                            src["path"] = new_rel
-                            s_changed = True
-                if isinstance(s_data.get("ganttHistory"), list):
-                    for entry in s_data["ganttHistory"]:
-                        if not isinstance(entry, dict):
-                            continue
-                        for key in ("sources", "beforeSources"):
-                            refs = entry.get(key)
-                            if isinstance(refs, list):
-                                for src in refs:
-                                    if isinstance(src, dict) and src.get("path") == old_rel:
-                                        src["path"] = new_rel
-                                        s_changed = True
+                for single_domain in ("readiness", "measurements", "criteriaEvents"):
+                    rows = s_data.get(single_domain)
+                    if isinstance(rows, list):
+                        for row in rows:
+                            src = row.get("source") if isinstance(row, dict) else None
+                            if isinstance(src, dict) and src.get("path") == old_rel:
+                                src["path"] = new_rel
+                                s_changed = True
+                for list_domain, keys in (("ganttHistory", ("sources", "beforeSources")), ("scheduleHistory", ("sources",))):
+                    entries = s_data.get(list_domain)
+                    if isinstance(entries, list):
+                        for entry in entries:
+                            if not isinstance(entry, dict):
+                                continue
+                            for key in keys:
+                                refs = entry.get(key)
+                                if isinstance(refs, list):
+                                    for src in refs:
+                                        if isinstance(src, dict) and src.get("path") == old_rel:
+                                            src["path"] = new_rel
+                                            s_changed = True
                 if s_changed:
                     s_after = state_store.serialize(s_kind, s_data["id"], s_data)
                     pending_link_updates.append((s_path, s_before, s_after))

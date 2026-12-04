@@ -318,7 +318,7 @@ class Gantt:
 
     def _detail(self, path, record, *, all_entries=False):
         from .okr_progress import current_readiness
-        dates = schedule_history(record, path.relative_to(self.root).as_posix())
+        dates = schedule_history(record, path.relative_to(self.root).as_posix(), root=self.root)
         return {**self.planning._task_summary(path, record, self.planning._project_directions([record])),
                 "readiness": current_readiness(self.root, record),
                 "scheduleHistory": list(resolved_history(self.root, reversed(dates[-8:]))), "scheduleHistoryTotal": len(dates),

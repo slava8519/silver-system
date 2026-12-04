@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 from urllib.parse import unquote, urlsplit
 
-from . import archive_reader, evidence, project_updates as updates, storage
+from . import archive_reader, evidence, project_updates as updates, state_store, storage
 from .batch import Batch
 from .routing import Routing
 from .markdown_sections import fenced_lines, prose_lines, section_fingerprint, section_index
@@ -39,15 +39,24 @@ def _state_line(body):
     return next(iter(rows), (None, None))
 
 
-def _refresh_state(header, record):
+def _validate_state(state):
+    if (not isinstance(state, dict) or not isinstance(state.get("events"), list)
+            or not all(isinstance(s, str) and re.fullmatch("[0-9a-f]{64}", s)
+                       for s in state["events"] + ([state["brief"]] if "brief" in state else []))):
+        raise ValueError("Проверьте отметку обновления истории проекта.")
+    result = {"events": list(state["events"])}
+    if "brief" in state:
+        result["brief"] = state["brief"]
+    return result
+
+
+def _legacy_refresh_state(header, record):
     _, line = _state_line(record["body"])
     if line is not None:
-        state = json.loads(line[len(_STATE):-4])
-        if (not line.endswith(" -->") or not isinstance(state, dict) or not isinstance(state.get("events"), list)
-                or not all(isinstance(s, str) and re.fullmatch("[0-9a-f]{64}", s)
-                           for s in state["events"] + ([state["brief"]] if "brief" in state else []))):
+        if not line.endswith(" -->"):
             raise ValueError("Проверьте отметку обновления истории проекта.")
-        return state, False
+        state = _validate_state(json.loads(line[len(_STATE):-4]))
+        return state, "comment"
     state = {"events": []}
     for i, row in enumerate(header.splitlines(), 1):
         if i != record["field_lines"]["schema_version"] and not row.startswith(b"# project-refresh-"):
@@ -57,21 +66,15 @@ def _refresh_state(header, record):
                 state["brief"] = digest.decode()
             else:
                 state["events"].append(digest.decode())
-    return state, bool(state["events"] or "brief" in state)
+    return state, ("yaml" if (state["events"] or "brief" in state) else None)
 
 
-def _with_state(body, state, newline):
-    lines = body.splitlines(keepends=True)
-    index, _ = _state_line(body)
-    mark = _STATE + storage.comment_json(state) + " -->" + newline
-    if index is None:
-        _, index = fenced_lines(lines, comments=True)
-        if index and not lines[index-1].endswith(("\r", "\n")):
-            mark = newline + mark
-        lines.insert(index, mark)
-    else:
-        lines[index] = mark
-    return "".join(lines)
+def _refresh_state(root, header, record):
+    present, raw = state_store.get_domain(root, "project", record.get("id"), "refreshState")
+    if present:
+        return _validate_state(raw), False
+    state, source_kind = _legacy_refresh_state(header, record)
+    return state, source_kind == "yaml"
 
 
 def _hash(value):
@@ -261,20 +264,24 @@ def _apply_card(root, path, expected_revision, permissions, receipt_rows, notes,
     candidates.extend(_decisions(record, path, root))
     candidates.extend(notes)
 
-    state, migrate_state = _refresh_state(header, record)
+    state, migrate_state = _refresh_state(root, header, record)
+    card_changed = False
 
     def save(body):
-        nonlocal before, record, header
+        nonlocal before, record, header, card_changed
         newline = storage.header_newline(header)
         updated = header if header.endswith((b"\r", b"\n")) else header + newline.encode()
-        after = updated + _with_state(body, state, newline).encode("utf-8")
-        parsed, new_header = storage._parse_record(path, after)
-        updates._layout(parsed, strict=True)
-        storage.replace_bytes(path, before, after)
-        if record["revision"] == first_revision:
+        after = updated + body.encode("utf-8")
+        if after != before:
+            parsed, new_header = storage._parse_record(path, after)
+            updates._layout(parsed, strict=True)
+            storage.replace_bytes(path, before, after)
+            before, record, header = after, parsed, new_header
+        state_store.write_domain(root, "project", record["id"], "refreshState", state)
+        if not card_changed:
+            card_changed = True
             counts["changed"] += 1
             counts.setdefault("example", {"id": record["id"], "path": path.relative_to(root).as_posix()})
-        before, record, header = after, parsed, new_header
 
     if migrate_state:
         lines = record["body"].splitlines(keepends=True)

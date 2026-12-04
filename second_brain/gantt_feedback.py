@@ -24,12 +24,12 @@ def _snapshot(record, path, *, fields=None, root=None):
         refs = [(s["id"], s["ref"], s["quote"]) for s in entry["sources"]]
         decisions.append([field, entry.get("id"), entry.get("date"), entry["text"], refs])
     dates = [record.get("start"), record.get("due")]
-    history = schedule_history(record, path)
+    history = schedule_history(record, path, root=root)
     if history or record.get("forecast") or record.get("completed"):
         # Retain review tokens from vaults that have only the original two dates.
         dates.extend([record.get("forecast"), record.get("completed"), history[-1]["revision"] if history else None])
     snapshot = [record["id"], dates, decisions]
-    deadlines = due_history(record, path)
+    deadlines = due_history(record, path, root=root)
     if deadlines:
         snapshot.append(["due", deadlines[-1]["revision"]])
     predecessors = sorted(predecessor_ids(record))
@@ -37,7 +37,7 @@ def _snapshot(record, path, *, fields=None, root=None):
     if predecessors or kind != "task":
         snapshot.append([kind, predecessors])
     # An add followed by a removal can restore the same set of predecessors.
-    last_edit = next((e for e in reversed(dependency_history(record, path)) if e["actor"] == "manual"), None)
+    last_edit = next((e for e in reversed(dependency_history(record, path, root=root)) if e["actor"] == "manual"), None)
     if last_edit:
         snapshot.append([last_edit["updated"], last_edit["action"], last_edit["predecessor"]])
     # An acknowledged percentage is stable across unrelated edits and line shifts.
@@ -45,7 +45,7 @@ def _snapshot(record, path, *, fields=None, root=None):
                        if reading.get("origin") == "gantt" and reading["actor"] == "manual"]
     if manual_readings:
         snapshot.append(["readiness", manual_readings])
-    wording = manual_wording(record)
+    wording = manual_wording(record, root=root)
     if wording:
         snapshot.append(["wording", [text for _, text in wording]])
     token = hashlib.sha256(json.dumps(snapshot, ensure_ascii=False,
@@ -63,7 +63,8 @@ def pending_task(record, relative, *, fields=None, root=None):
     if (previous or manual_count or has_history or due_total or any(dates.values()) or predecessor_count
             or kind == "milestone") and previous != token:
         return {"id": record["id"], "title": record["title"], "path": relative,
-                **({"wordingLine": wording[-1][0]} if wording else {}),
+                **({"wordingLine": wording[-1][0]} if wording and wording[-1][0] > 0 else {}),
+                **({"wordingChange": wording[-1][1]} if wording else {}),
                 **({"dueHistoryTotal": due_total} if due_total else {}),
                 **dates, "manualEntries": manual_count, "kind": kind, "predecessorCount": predecessor_count,
                 "firstReview": previous is None, "token": token}

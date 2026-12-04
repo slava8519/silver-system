@@ -86,6 +86,7 @@ class OkrBoardTests(unittest.TestCase):
             self.goal("Другая цель", request_id="g1")
 
     def test_manual_wording_edits_history_and_existing_task_references(self):
+        from second_brain import state_store
         from second_brain.okr_editing import rename
         goal = self.goal()
         task = self.plan.create_task("Старое название")
@@ -101,7 +102,9 @@ class OkrBoardTests(unittest.TestCase):
                             result_id=kr["id"], revision=item["revision"])
             self.assertEqual((result["id"], result["path"]), (item["id"], item["path"]))
             saved = (self.root / item["path"]).read_text()
-            self.assertIn(item["title"] + " → " + updated, saved)
+            self.assertNotIn("<!-- okr-wording", saved)
+            state_doc = state_store.read_state(self.root, kind, item["id"])
+            self.assertIn(item["title"] + " → " + updated, state_doc["wordingHistory"][-1]["text"])
             self.assertIn(updated, saved.splitlines()[result["titleLine"] - 1])
             self.assertEqual(rename(self.kr, item["id"], kind=kind, title=updated,
                                    result_id=kr["id"], revision=item["revision"]), result)
@@ -148,7 +151,10 @@ class OkrBoardTests(unittest.TestCase):
                 receipt = cli("okr-rename", "task", saved["id"], "Новая формулировка", "--result",
                               result["id"], "--revision", saved["revision"])
                 self.assertEqual(receipt["id"], saved["id"])
-                self.assertIn(" · ИИ · ", (self.root / receipt["path"]).read_text())
+                from second_brain import state_store
+                state_doc = state_store.read_state(self.root, "task", saved["id"])
+                self.assertIn(" · ИИ · ", state_doc["wordingHistory"][-1]["text"])
+                self.assertNotIn("<!-- okr-wording", (self.root / receipt["path"]).read_text())
                 self.assertLess(len(json.dumps(receipt, ensure_ascii=False).encode()), 600)
 
     def test_review_wording_for_owners_only_and_preserve_ambiguous_legacy_history(self):
@@ -175,8 +181,8 @@ class OkrBoardTests(unittest.TestCase):
                                   result_id=result["id"], revision=item["revision"])
                 manual = change(original, "manual")
                 row, = review.pending()
-                path = self.root / row["path"]
-                self.assertIn(" · Владелец · ", path.read_text().splitlines()[row["wordingLine"] - 1])
+                self.assertIn(" · Владелец · ", row["wordingChange"])
+                self.assertNotIn("wordingLine", row)
                 # A later automated change preserves the token for that specific owner decision.
                 change(manual, "ai")
                 after, = review.pending()

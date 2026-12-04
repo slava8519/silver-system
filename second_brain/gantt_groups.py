@@ -229,7 +229,7 @@ class GanttGroups:
             if item["manual"]:
                 refs = sorted((s["id"], s["ref"], s["quote"]) for s in item["sources"])
                 decisions.append([field, item.get("id"), item.get("date"), item["text"], refs, bool(item.get("deleted"))])
-        wording = manual_wording(record)
+        wording = manual_wording(record, root=self.root)
         decisions.extend(["wording", text] for _, text in wording)
         receipt = self._receipt(plan_id, kind, identifier)
         previous = receipt.read_text(encoding="ascii").strip() if receipt.exists() else None
@@ -245,7 +245,9 @@ class GanttGroups:
             item = _metadata(self.root, kind, identifier, plan_id or None, path, record)
             brief.clip_fields(item, ("title",))
             if wording:
-                item["wordingLine"] = wording[-1][0]
+                if wording[-1][0] > 0:
+                    item["wordingLine"] = wording[-1][0]
+                item["wordingChange"] = wording[-1][1]
             return {**item, "manualEntries": count, "firstReview": previous is None, "token": token}
 
     def pending(self, plan_id=None):
@@ -263,7 +265,7 @@ class GanttGroups:
             if plan_id is None:
                 for entry in self.okr._entries():
                     record = entry[2]
-                    if not record.get("objective_id") and manual_wording(record):
+                    if not record.get("objective_id") and manual_wording(record, root=self.root):
                         row = self._pending_row("", "key_result", record["id"], entry)
                         if row:
                             rows.append(row)

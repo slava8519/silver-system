@@ -2,6 +2,7 @@
 
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
+import json
 from pathlib import PurePosixPath
 from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -155,6 +156,28 @@ def _snapshot_fact(plan, row):
             "dates": dates, "text": f"{subject} — {description}.", "sources": [citation]}
 
 
+def _state_reason_line(raw, revision):
+    lines = raw.decode("utf-8").splitlines()
+    needle = f'"revision": {json.dumps(revision, ensure_ascii=False)}'
+    for index, text in enumerate(lines):
+        if needle not in text:
+            continue
+        indent = text[:len(text) - len(text.lstrip())]
+        if len(indent) >= 2:
+            brace = indent[:-2]
+            start = index
+            while start > 0 and not lines[start].startswith(brace + "{"):
+                start -= 1
+            end = index
+            while end + 1 < len(lines) and not lines[end].startswith(brace + "}"):
+                end += 1
+            for pos in range(start, end + 1):
+                if lines[pos].startswith(indent + '"reason": '):
+                    return pos + 1, lines[pos]
+        return index + 1, text
+    return None
+
+
 def _events(row, current, cutoff, start, end, snapshot, root, warnings):
     completion = row.get("completed")
     in_period = completion and start <= completion <= end
@@ -180,7 +203,7 @@ def _events(row, current, cutoff, start, end, snapshot, root, warnings):
         yield {**common, "kind": "event", "date": day, "text": event["text"], "sources": sources}
     if not in_period:
         return
-    history = [change for change in schedule_history(record, path) if change["field"] == "completed"
+    history = [change for change in schedule_history(record, path, root=root) if change["field"] == "completed"
                and _recorded(change["updated"], cutoff, unchanged)]
     if not history or history[-1]["after"] != completion:
         warnings.append(f'«{common["title"]}» — основание даты завершения при закрытии требует сверки.')
@@ -199,10 +222,28 @@ def _events(row, current, cutoff, start, end, snapshot, root, warnings):
             return
     if confirmed:
         number = change["line"]
-        digest = _line_ref(record["body"].splitlines()[number - record["body_start"]])
-        href = f"/source/{quote(row['id'], safe='')}?kind=task&line={number}&ref={digest}#cited-line"
-        completion_sources.append({"kind": "source", "path": path, "line": number,
-                                   "quote": change["reason"], "href": href})
+        if number > 0:
+            digest = _line_ref(record["body"].splitlines()[number - record["body_start"]])
+            href = f"/source/{quote(row['id'], safe='')}?kind=task&line={number}&ref={digest}#cited-line"
+            completion_sources.append({"kind": "source", "path": path, "line": number,
+                                       "quote": change["reason"], "href": href})
+        else:
+            state_raw = state_store.read_bytes(root, "task", record["id"])
+            located = _state_reason_line(state_raw, change["revision"]) if state_raw is not None else None
+            if located is not None:
+                number, line_text = located
+                state_rel = state_store.relative_path(root, "task", record["id"])
+                digest = _line_ref(line_text)
+                href = f"/source/{quote(row['id'], safe='')}?kind=task&line={number}&ref={digest}&state=1#cited-line"
+                completion_sources.append({"kind": "source", "path": state_rel, "line": number,
+                                           "quote": change["reason"], "href": href})
+            else:
+                number = record["field_lines"]["completed"]
+                raw_lines = (root / path).read_text(encoding="utf-8").splitlines()
+                digest = _line_ref(raw_lines[number - 1])
+                href = f"/source/{quote(row['id'], safe='')}?kind=task&line={number}&ref={digest}#cited-line"
+                completion_sources.append({"kind": "source", "path": path, "line": number,
+                                           "quote": change["reason"], "href": href})
     yield {**common, "kind": "event", "date": completion,
            "text": f'Подтверждено завершение работы «{common["title"]}».', "sources": completion_sources}
 

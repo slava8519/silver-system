@@ -815,11 +815,19 @@ class Handler(BaseHTTPRequestHandler):
                 record = source
                 visible = [(source["start"], source["text"])]
             elif kind == "task":
+                from . import state_store
                 from .planning import Planning
                 from .query import _line_ref
                 root = self.server.vault.root
                 path, raw, record, _ = Planning(root)._find("task", record_id)
-                lines = raw.decode("utf-8").splitlines()
+                if params.get("state", [None])[0] == "1":
+                    state_raw = state_store.read_bytes(root, "task", record["id"])
+                    if state_raw is None:
+                        raise FileNotFoundError("Файл состояния работы не найден.")
+                    path = state_store.state_path(root, "task", record["id"])
+                    lines = state_raw.decode("utf-8").splitlines()
+                else:
+                    lines = raw.decode("utf-8").splitlines()
                 if not number or not ref:
                     raise ValueError("Для источника работы нужны строка и её отпечаток.")
                 if number > len(lines) or _line_ref(lines[number-1]) != ref:

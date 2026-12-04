@@ -7,16 +7,24 @@ import unittest
 
 from second_brain import (
     cycles,
+    dependencies,
     gantt,
     gantt_feedback,
     gantt_groups,
     lifecycle,
     mcp_server,
     okr,
+    okr_criteria,
+    okr_editing,
     okr_progress,
+    plan_dates,
     plan_scope,
     plan_tree,
     planning,
+    project_feedback,
+    project_membership,
+    refresh_projects,
+    schedule,
     state_migrate,
     state_store,
     storage,
@@ -254,7 +262,10 @@ class StateStoreTests(unittest.TestCase):
         self.assertEqual(preview["stateFilesToWrite"], 3)
         self.assertEqual(preview["stateFilesWritten"], 0)
         self.assertEqual(preview["markersByDomain"], {
-            "parents": 1, "scopeHistory": 1, "weights": 3, "readiness": 1, "ganttHistory": 1,
+            "parents": 1, "scopeHistory": 1, "projectChanges": 0,
+            "weights": 3, "measurements": 0, "criteriaEvents": 0,
+            "readiness": 1, "scheduleHistory": 0, "dueHistory": 0, "dependencyHistory": 0,
+            "wordingHistory": 0, "ganttHistory": 1, "refreshState": 0,
         })
         self.assertFalse(state_store.has_state(self.root, "plan", plan["id"]))
 
@@ -291,6 +302,199 @@ class StateStoreTests(unittest.TestCase):
         second = state_migrate.migrate_state(self.root, apply=True, strip_markdown=True)
         self.assertEqual(second["stateFilesWritten"], 0)
         self.assertEqual(second["markdownFilesStripped"], 0)
+
+    def test_wave2_eight_domains_legacy_fallback_migration_and_lifecycle(self):
+        plan = self.planning.create_plan("Волна 2")
+        goal = self.okr.create_objective("Надёжность 2", plan_id=plan["id"], direction=self.area)
+        proj_path = storage.create(self.root, "project", "Сервис", "Решили утвердить релиз.", direction=self.area)
+        proj = storage.read_record(proj_path)
+        task1 = self.planning.create_task("База", project=proj["id"], due="2026-11-25")
+        task2 = self.planning.create_task("Синхронизация", project=proj["id"], due="2026-11-28")
+        kr = self.okr.create("Скорость ответа", objective_id=goal["id"], unit="мс", target=200, task_ids=[task1["id"]])
+
+        proof_path = storage.create(
+            self.root, "note", "Замер стенда",
+            "2026-11-22. Измерено 150 мс.\n2026-11-22. Работа завершена 22 ноября 2026 года.\n2026-11-22. Приёмка — да.",
+            direction=self.area,
+        )
+        proof_rec = storage.read_record(proof_path)
+        proof_rel = proof_path.relative_to(self.root).as_posix()
+        s_metric = {"path": proof_rel, "line": proof_rec["body_start"], "quote": "2026-11-22. Измерено 150 мс."}
+        s_done = {"path": proof_rel, "line": proof_rec["body_start"] + 1}
+        s_bool = {"path": proof_rel, "line": proof_rec["body_start"] + 2, "quote": "2026-11-22. Приёмка — да."}
+
+        # Exercise all 8 Wave 2 writers -> JSON state, zero HTML comments in MD
+        sched = schedule.Schedule(self.root)
+        p_comp = sched.preview(task1["id"], "completed", "2026-11-22", actor="ai", sources=[s_done])
+        sched.apply(task1["id"], "completed", "2026-11-22", p_comp["revision"], actor="ai", sources=[s_done])
+
+        dl = plan_dates.Deadlines(self.root)
+        p_due = dl.preview(task2["id"], "2026-11-30")
+        dl.apply(task2["id"], "2026-11-30", p_due["revision"])
+
+        deps = dependencies.Dependencies(self.root)
+        deps.link(task2["id"], task1["id"], actor="manual")
+
+        kr_measured = self.okr.measure(kr["id"], value=150, date="2026-11-22", source=s_metric, revision=kr["revision"])
+        kr_crit = self.okr.add_criterion(
+            kr["id"], title="Приёмка", kind="boolean", revision=kr_measured["revision"], request_id="c-bool"
+        )
+        cid = kr_crit["criteria"][0]["id"]
+        kr_obs = self.okr.observe_criterion(
+            kr["id"], cid, value=True, date="2026-11-22", source=s_bool, revision=kr_crit["revision"]
+        )
+        self.assertTrue(kr_obs["criteria"][0]["met"])
+
+        okr_editing.rename(self.okr, goal["id"], kind="objective", title="Надёжность v2", revision=goal["revision"], actor="manual")
+
+        pm = project_membership.ProjectMembership(self.root)
+        plan_rev = self.planning.view(plan["id"])["revision"]
+        pm.set(plan["id"], proj["id"], present=True, revision=plan_rev, actor="manual")
+
+        with storage._write_lock(self.root):
+            refresh_projects.refresh_projects(self.root)
+
+        # Verify zero Wave 2 HTML comments in Markdown cards
+        for rel in (plan["path"], goal["path"], kr["path"], task1["path"], task2["path"], proj_path.relative_to(self.root).as_posix()):
+            text = (self.root / rel).read_text(encoding="utf-8")
+            for marker in (
+                "<!-- brain-schedule:", "<!-- brain-due:", "<!-- brain-dependency-change:",
+                "<!-- okr-source:", "<!-- okr-criterion:", "<!-- okr-wording:",
+                "<!-- brain-project-change:", "<!-- brain-project-refresh:",
+            ):
+                self.assertNotIn(marker, text, f"Unexpected {marker} in {rel}")
+
+        # Verify lifecycle find_references and rename_record rewrite source.path across scheduleHistory, measurements, criteriaEvents
+        refs = lifecycle.find_references(self.root, proof_rec["id"])
+        ref_ids = {r["id"] for r in refs}
+        self.assertIn(task1["id"], ref_ids)
+        self.assertIn(kr["id"], ref_ids)
+
+        renamed = lifecycle.rename_record(self.root, proof_rec["id"], proof_rec["revision"], "Замер финальный")
+        self.assertIn(state_store.relative_path(self.root, "task", task1["id"]), renamed["updatedLinks"])
+        self.assertIn(state_store.relative_path(self.root, "key_result", kr["id"]), renamed["updatedLinks"])
+        self.assertEqual(state_store.read_state(self.root, "task", task1["id"])["scheduleHistory"][0]["sources"][0]["path"], renamed["to"])
+        self.assertEqual(state_store.read_state(self.root, "key_result", kr["id"])["measurements"][0]["source"]["path"], renamed["to"])
+        self.assertEqual(state_store.read_state(self.root, "key_result", kr["id"])["criteriaEvents"][1]["source"]["path"], renamed["to"])
+        self.assertEqual(vault_check.check_vault(self.root)["issues"]["total"], 0)
+
+        # Now convert all 8 domains into legacy Markdown comments, delete JSON state, and test legacy fallback + migration!
+        sched_entry = state_store.read_state(self.root, "task", task1["id"])["scheduleHistory"][0]
+        due_entry = state_store.read_state(self.root, "task", task2["id"])["dueHistory"][0]
+        dep_entry = state_store.read_state(self.root, "task", task2["id"])["dependencyHistory"][0]
+        meas_entry = state_store.read_state(self.root, "key_result", kr["id"])["measurements"][0]
+        crit_events = state_store.read_state(self.root, "key_result", kr["id"])["criteriaEvents"]
+        wording_entry = state_store.read_state(self.root, "objective", goal["id"])["wordingHistory"][0]
+        proj_change = state_store.read_state(self.root, "plan", plan["id"])["projectChanges"][0]
+        refresh_st = state_store.read_state(self.root, "project", proj["id"])["refreshState"]
+
+        for k, eid in (
+            ("task", task1["id"]), ("task", task2["id"]), ("key_result", kr["id"]),
+            ("objective", goal["id"]), ("plan", plan["id"]), ("project", proj["id"]),
+        ):
+            state_store.delete_state(self.root, k, eid)
+
+        t1_path = self.root / task1["path"]
+        t1_path.write_text(
+            t1_path.read_text()
+            + "\n## История дат\n\n"
+            + f"- Факт завершения: не указано → 2026-11-22 <!-- brain-schedule: {storage.comment_json(sched_entry)} -->\n"
+        )
+        t2_path = self.root / task2["path"]
+        t2_path.write_text(
+            t2_path.read_text()
+            + "\n## История сроков\n\n"
+            + f"- Срок: 2026-11-28 → 2026-11-30 <!-- brain-due:{due_entry['revision']} -->\n"
+            + "\n## История связей\n\n"
+            + f"- 2026-11-22 10:00 UTC · владелец · Добавлен предшественник База <!-- brain-dependency-change: {storage.comment_json(dep_entry)} -->\n"
+        )
+        kr_path = self.root / kr["path"]
+        crit_dir = kr_path.parent.relative_to(self.root).as_posix()
+        c_def = crit_events[0]
+        c_obs = {**crit_events[1], "directory": crit_dir}
+        kr_path.write_text(
+            kr_path.read_text()
+            + "\n## Измерения\n\n<!-- okr-measurements -->\n"
+            + f"- 2026-11-22 · 150 мс · [Замер](../Notes/Замер.md) <!-- okr-source: {storage.comment_json(meas_entry['source'])} -->\n"
+            + "<!-- /okr-measurements -->\n"
+            + "\n## Критерии результата\n\n<!-- okr-criteria -->\n"
+            + okr_criteria._row(c_def, c_def) + "\n"
+            + okr_criteria._row(c_obs, c_def) + "\n"
+            + "<!-- /okr-criteria -->\n"
+        )
+        goal_path = self.root / goal["path"]
+        ambiguous_line = "- 2026-01-01 · Владелец · Старая цель → Надёжность 2"
+        goal_path.write_text(
+            goal_path.read_text()
+            + "\n## История формулировок\n\n<!-- okr-wording-history -->\n"
+            + ambiguous_line + "\n"
+            + wording_entry["text"] + " <!-- okr-wording: manual -->\n"
+            + "<!-- /okr-wording-history -->\n"
+        )
+        plan_path = self.root / plan["path"]
+        plan_path.write_text(
+            plan_path.read_text()
+            + "\n## История выбора проектов и работ\n\n"
+            + f"- 2026-11-22 10:00 UTC · владелец · Включён проект Сервис <!-- brain-project-change: {storage.comment_json(proj_change)} -->\n"
+        )
+        proj_path.write_text(
+            proj_path.read_text()
+            + f"<!-- brain-project-refresh: {storage.comment_json(refresh_st)} -->\n"
+        )
+
+        # Capture exact baselines from legacy Markdown fallback BEFORE migration
+        fb_before = list(gantt_feedback.GanttFeedback(self.root).pending(plan["id"]))
+        pf_before = project_feedback.ProjectFeedback(self.root).pending(plan["id"])
+        kr_before = self.okr.show(kr["id"])
+        sched_before = sched.history(task1["id"])
+        due_before = dl.history(task2["id"])
+        dep_before = deps.history(task2["id"])
+
+        # Dry-run & apply full migration + strip
+        dry = state_migrate.migrate_state(self.root, apply=False, strip_markdown=True)
+        self.assertEqual(dry["markersByDomain"]["scheduleHistory"], 1)
+        self.assertEqual(dry["markersByDomain"]["dueHistory"], 1)
+        self.assertEqual(dry["markersByDomain"]["dependencyHistory"], 1)
+        self.assertEqual(dry["markersByDomain"]["measurements"], 1)
+        self.assertEqual(dry["markersByDomain"]["criteriaEvents"], 2)
+        self.assertEqual(dry["markersByDomain"]["wordingHistory"], 1)
+        self.assertEqual(dry["markersByDomain"]["projectChanges"], 1)
+        self.assertEqual(dry["markersByDomain"]["refreshState"], 1)
+
+        applied = state_migrate.migrate_state(self.root, apply=True, strip_markdown=True)
+        self.assertEqual(applied["stateFilesWritten"], 6)
+        self.assertEqual(applied["markdownFilesStripped"], 6)
+        self.assertEqual(applied["stripSkipped"], [])
+
+        # Ambiguous unmarked legacy wording line was safely preserved while marked line was stripped!
+        self.assertIn(ambiguous_line, goal_path.read_text())
+        self.assertNotIn("<!-- okr-wording: manual -->", goal_path.read_text())
+        self.assertNotIn("<!-- brain-schedule:", t1_path.read_text())
+        self.assertNotIn("<!-- brain-due:", t2_path.read_text())
+        self.assertNotIn("<!-- brain-dependency-change:", t2_path.read_text())
+        self.assertNotIn("<!-- okr-measurements -->", kr_path.read_text())
+        self.assertNotIn("<!-- okr-criteria -->", kr_path.read_text())
+        self.assertNotIn("<!-- brain-project-change:", plan_path.read_text())
+        self.assertNotIn("<!-- brain-project-refresh:", proj_path.read_text())
+
+        # Exact parity after migration (tokens, histories, KR criteria, refresh idempotency)
+        self.assertEqual([r["token"] for r in gantt_feedback.GanttFeedback(self.root).pending(plan["id"])], [r["token"] for r in fb_before])
+        self.assertEqual([r["token"] for r in project_feedback.ProjectFeedback(self.root).pending(plan["id"])], [r["token"] for r in pf_before])
+        kr_after = self.okr.show(kr["id"])
+        self.assertEqual((kr_after["measurement"]["value"], kr_after["criteria"][0]["met"]),
+                         (kr_before["measurement"]["value"], kr_before["criteria"][0]["met"]))
+        self.assertEqual(len(sched.history(task1["id"])), len(sched_before))
+        self.assertEqual([(c["before"], c["after"], c["revision"]) for c in dl.history(task2["id"])],
+                         [(c["before"], c["after"], c["revision"]) for c in due_before])
+        self.assertEqual([(c["action"], c["predecessor"]) for c in deps.history(task2["id"])],
+                         [(c["action"], c["predecessor"]) for c in dep_before])
+        with storage._write_lock(self.root):
+            self.assertEqual(refresh_projects.refresh_projects(self.root)["changed"], 0)
+        self.assertEqual(vault_check.check_vault(self.root)["issues"]["total"], 0)
+
+        # Idempotent on second migration run
+        second = state_migrate.migrate_state(self.root, apply=True, strip_markdown=True)
+        self.assertEqual((second["stateFilesWritten"], second["markdownFilesStripped"]), (0, 0))
 
 
 if __name__ == "__main__":

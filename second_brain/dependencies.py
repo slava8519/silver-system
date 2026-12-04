@@ -7,7 +7,7 @@ import json
 import re
 from urllib.parse import unquote
 
-from . import plan_transaction, schedule, storage
+from . import plan_transaction, schedule, state_store, storage
 from .planning import Planning, validate_due
 
 
@@ -48,7 +48,18 @@ def predecessor_line(record, predecessor):
     return record["body_start"] + index if index is not None else None
 
 
-def dependency_history(record, path):
+def _validate_change(change):
+    if not isinstance(change, dict):
+        raise ValueError
+    if (change["action"] not in ("add", "remove") or change["actor"] not in ("ai", "manual")
+            or not isinstance(change["predecessor"], str) or not change["predecessor"]
+            or not isinstance(change["predecessorTitle"], str)
+            or datetime.fromisoformat(change["updated"]).tzinfo is None):
+        raise ValueError
+    return change
+
+
+def _legacy_dependency_history(record, path):
     entries = []
     for number, line in enumerate(record["body"].splitlines(), record["body_start"]):
         if _CHANGE not in line:
@@ -56,33 +67,32 @@ def dependency_history(record, path):
         try:
             if not line.startswith("- ") or not line.endswith(" -->"):
                 raise ValueError
-            change = json.loads(line.rsplit(_CHANGE, 1)[1][:-4])
-            if (change["action"] not in ("add", "remove") or change["actor"] not in ("ai", "manual")
-                    or not isinstance(change["predecessor"], str) or not change["predecessor"]
-                    or not isinstance(change["predecessorTitle"], str)
-                    or datetime.fromisoformat(change["updated"]).tzinfo is None):
-                raise ValueError
+            change = _validate_change(json.loads(line.rsplit(_CHANGE, 1)[1][:-4]))
         except (KeyError, TypeError, ValueError) as error:
             raise storage.ConflictError(f"Проверьте запись истории связей в {path}, строка {number}.") from error
         entries.append({**change, "path": path, "line": number})
     return entries
 
 
-def _log_link(lines, newline, predecessor, remove, actor):
-    stamp = datetime.now(timezone.utc)
-    change = {"action": "remove" if remove else "add", "actor": actor, "updated": stamp.isoformat(),
-              "predecessor": predecessor["id"], "predecessorTitle": predecessor["title"]}
-    author = "владелец" if actor == "manual" else "ИИ"
-    verb = "Снят" if remove else "Добавлен"
-    entry = (f'- {stamp:%Y-%m-%d %H:%M} UTC · {author} · {verb} предшественник '
-             + storage.markdown_label(predecessor["title"]) + _CHANGE + storage.comment_json(change) + " -->" + newline)
-    last = next((i for i in reversed(range(len(lines))) if _CHANGE in lines[i]), None)
-    index = len(lines) if last is None else last + 1
-    if last is None:
-        entry = newline + "## История связей" + newline + newline + entry
-    if index and not lines[index - 1].endswith(("\n", "\r")):
-        entry = newline + entry
-    lines.insert(index, entry)
+def dependency_history(record, path, *, root=None):
+    present, raw = state_store.get_domain(root, "task", record.get("id"), "dependencyHistory")
+    if present:
+        state_rel = state_store.relative_path(root, "task", record["id"])
+        if not isinstance(raw, list):
+            raise storage.ConflictError(f"Проверьте историю связей в {state_rel}.")
+        entries = []
+        for item in raw:
+            try:
+                change = _validate_change(item)
+            except (KeyError, TypeError, ValueError) as error:
+                raise storage.ConflictError(f"Проверьте запись истории связей в {state_rel}.") from error
+            entries.append({**change, "path": path, "line": 0})
+        return entries
+    return _legacy_dependency_history(record, path)
+
+
+def _change_to_state(entry):
+    return {k: v for k, v in entry.items() if k not in ("path", "line")}
 
 
 def _reachable(origins, adjacency):
@@ -160,11 +170,11 @@ def _slack(due, finish):
     return None
 
 
-def _independent_forecast(record, path, before):
+def _independent_forecast(record, path, before, *, root=None):
     """A prior calculation is not an independent lower bound on the next one."""
-    if not before or '"scenarioRevision"' not in record["body"]:
+    if not before or ('"scenarioRevision"' not in record["body"] and not state_store.has_state(root, "task", record.get("id"))):
         return before
-    for change in reversed(schedule.schedule_history(record, path)):
+    for change in reversed(schedule.schedule_history(record, path, root=root)):
         if change["field"] != "forecast":
             continue
         if (change["after"] == before and change.get("scenarioRevision")
@@ -207,7 +217,7 @@ class Dependencies:
 
     def history(self, task_id):
         path, _, record, _ = self.planning._find("task", task_id)
-        return dependency_history(record, path.relative_to(self.root).as_posix())
+        return dependency_history(record, path.relative_to(self.root).as_posix(), root=self.root)
 
     def link(self, successor_id, predecessor_id, *, remove=False, actor="ai"):
         if not all(isinstance(key, str) and key.strip() for key in (successor_id, predecessor_id)):
@@ -223,7 +233,7 @@ class Dependencies:
             if (remove and predecessor_id not in edges) or (not remove and predecessor_id in edges):
                 return graph.links(successor_id)
             newline = storage.header_newline(header)
-            dependency_history(record, path.relative_to(self.root).as_posix())
+            existing_history = dependency_history(record, path.relative_to(self.root).as_posix(), root=self.root)
             if remove:
                 del lines[edges[predecessor_id]]
             else:
@@ -239,8 +249,16 @@ class Dependencies:
                                   entry, _END + newline])
                 else:
                     lines.insert(end, entry)
-            _log_link(lines, newline, graph.describe(predecessor_id), remove, actor)
-            storage.replace_bytes(path, previous, header + "".join(lines).encode())
+            predecessor = graph.describe(predecessor_id)
+            change = {"action": "remove" if remove else "add", "actor": actor,
+                      "updated": datetime.now(timezone.utc).isoformat(),
+                      "predecessor": predecessor["id"], "predecessorTitle": predecessor["title"]}
+            state_entries = [_change_to_state(e) for e in existing_history] + [change]
+            s_path, s_before, s_after = state_store.prepare_domains(
+                self.root, "task", record["id"], {"dependencyHistory": state_entries}
+            )
+            updated = header + "".join(lines).encode()
+            plan_transaction.publish(self.root, [(path, previous, updated), (s_path, s_before, s_after, path)])
             return _Graph(self.planning).links(successor_id)
 
     def _scenario(self, graph, task_id, forecast, actor):
@@ -261,7 +279,7 @@ class Dependencies:
             _, _, record, header = graph.card(key)
             info = graph.describe(key)
             before = schedule._current_field(record, header, "forecast")
-            floor = _independent_forecast(record, info["path"], before)
+            floor = _independent_forecast(record, info["path"], before, root=self.root)
             completed = schedule._current_field(record, header, "completed")
             due = validate_due(record.get("due"))
             parents = graph.parents[key]
@@ -307,11 +325,13 @@ class Dependencies:
         expected_counts = set()
         # A receipt may be on a successor only, when the root already had the
         # requested date. Resolve by ID even if a card has since been renamed.
+        rev_bytes = revision.encode("ascii")
         for key, (_, _, record, _) in graph.cards.items():
-            if revision not in record["body"]:
+            raw_state = state_store.read_bytes(self.root, "task", key)
+            if revision not in record["body"] and (raw_state is None or rev_bytes not in raw_state):
                 continue
             info = graph.describe(key)
-            for entry in schedule.schedule_history(record, info["path"]):
+            for entry in schedule.schedule_history(record, info["path"], root=self.root):
                 if entry.get("scenarioRevision") != revision:
                     continue
                 if (entry.get("scenarioRoot"), entry.get("scenarioForecast"), entry["actor"]) != (task_id, forecast, actor):
@@ -362,8 +382,9 @@ class Dependencies:
                           "independentForecast": row["independentForecast"],
                           "predecessors": graph.parents[key], "revision": schedule._hash([revision, key]),
                           "requestHash": schedule._hash(["scenario", revision, key])}
-                history = schedule.schedule_history(record, row["path"])
-                updated = schedule._with_change(self.root, path, record, header, change, history)
+                entries = schedule._entries(record, row["path"], root=self.root)
+                updated, (s_path, s_before, s_after) = schedule._prepare_change(self.root, record, header, change, entries)
                 changes.append((path, previous, updated))
+                changes.append((s_path, s_before, s_after, path))
             plan_transaction.publish(self.root, changes)
             return {**proposal, "replayed": False}

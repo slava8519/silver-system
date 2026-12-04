@@ -23,7 +23,7 @@ def _dated_facts(record, relative, *, root=None):
             _check_readiness_fact(reading["value"], day, source["quote"], count=reading.get("count"))
             facts.append((day, source["quote"], [source]))
 
-    dates = schedule_history(record, relative)
+    dates = schedule_history(record, relative, root=root)
     last = next((row for row in reversed(dates) if row["field"] == "completed"), None)
     if last and last["after"] and record.get("completed") == last["after"]:
         quote = evidence.dated_quote(last["after"], last["sources"])

@@ -5,56 +5,72 @@ import hashlib
 import json
 import re
 
-from . import brief, storage
+from . import brief, state_store, storage
 from .planning import Planning
 
 _MARK = " <!-- brain-project-change: "
 _PREFIX = "plan-projects:"
 
 
-def append_event(lines, *, project_id, title, present, actor, newline, task_id=None, task_title=None):
-    """Insert the audit line in the same plan write as the edited membership."""
+def _validate_event(event):
+    if not isinstance(event, dict):
+        raise ValueError
+    if (event["action"] not in ("include", "exclude", "add-task") or event["actor"] not in ("ai", "manual")
+            or datetime.fromisoformat(event["updated"]).tzinfo is None):
+        raise ValueError
+    keys = ("projectId", "projectTitle")
+    if event["action"] == "add-task":
+        keys += ("taskId", "taskTitle")
+    if any(not isinstance(event[key], str) or not event[key] for key in keys):
+        raise ValueError
+    return event
+
+
+def append_event(events, *, project_id, title, present, actor, newline=None, task_id=None, task_title=None):
+    """Validate and append one audit event for plan project/task membership."""
     if actor not in ("ai", "manual"):
         raise ValueError("Укажите автора изменения плана.")
     stamp = datetime.now(timezone.utc)
     event = {"action": "include" if present else "exclude", "actor": actor, "updated": stamp.isoformat(),
              "projectId": project_id, "projectTitle": title}
-    label = ("Включён проект " if present else "Снято включение проекта ") + storage.markdown_label(title)
     if task_id is not None:
         event.update(action="add-task", taskId=task_id, taskTitle=task_title)
-        label = f"Выбрана работа {storage.markdown_label(task_title)} · {storage.markdown_label(title)}"
-    author = "владелец" if actor == "manual" else "ИИ"
-    entry = f"- {stamp:%Y-%m-%d %H:%M} UTC · {author} · {label}{_MARK}{storage.comment_json(event)} -->{newline}"
-    last = next((i for i in reversed(range(len(lines))) if _MARK in lines[i]), None)
-    if last is None:
-        if lines and not lines[-1].endswith(("\n", "\r")):
-            lines.append(newline)
-        lines.extend([newline, "## История выбора проектов и работ" + newline, newline, entry])
-    else:
-        if not lines[last].endswith(("\n", "\r")):
-            lines[last] += newline
-        lines.insert(last + 1, entry)
+    events.append(event)
+    return event
 
 
-def _history(record, path):
+def _legacy_history(record, path):
     for number, line in enumerate(record["body"].splitlines(), record["body_start"]):
         if _MARK not in line:
             continue
         try:
             if not line.startswith("- ") or not line.endswith(" -->"):
                 raise ValueError
-            event = json.loads(line.rsplit(_MARK, 1)[1][:-4])
-            if (event["action"] not in ("include", "exclude", "add-task") or event["actor"] not in ("ai", "manual")
-                    or datetime.fromisoformat(event["updated"]).tzinfo is None):
-                raise ValueError
-            keys = ("projectId", "projectTitle")
-            if event["action"] == "add-task":
-                keys += ("taskId", "taskTitle")
-            if any(not isinstance(event[key], str) or not event[key] for key in keys):
-                raise ValueError
+            event = _validate_event(json.loads(line.rsplit(_MARK, 1)[1][:-4]))
         except (ValueError, TypeError, KeyError) as error:
             raise storage.ConflictError(f"Проверьте историю выбора проектов в {path}, строка {number}.") from error
         yield {**event, "path": path, "line": number}
+
+
+def _events_for(root, record, path):
+    present, raw = state_store.get_domain(root, "plan", record.get("id"), "projectChanges")
+    if present:
+        state_rel = state_store.relative_path(root, "plan", record["id"])
+        if not isinstance(raw, list):
+            raise storage.ConflictError(f"Проверьте историю выбора проектов в {state_rel}.")
+        events = []
+        for item in raw:
+            try:
+                event = _validate_event(item)
+            except (ValueError, TypeError, KeyError) as error:
+                raise storage.ConflictError(f"Проверьте историю выбора проектов в {state_rel}.") from error
+            events.append({**event, "path": state_rel, "line": 0})
+        return events
+    return list(_legacy_history(record, path))
+
+
+def _history(record, path, *, root=None):
+    yield from _events_for(root, record, path)
 
 
 class ProjectFeedback:
@@ -73,7 +89,7 @@ class ProjectFeedback:
         previous = receipt.read_text(encoding="ascii").strip() if receipt.exists() else None
         if previous is not None and not re.fullmatch(_PREFIX + "[0-9a-f]{64}", previous):
             raise storage.ConflictError("Проверьте отметку сверки проектов плана в Settings/Reviews.")
-        events = list(_history(record, relative))
+        events = _events_for(self.planning.root, record, relative)
         digest = hashlib.sha256(record["id"].encode())
         pending = []
         token = None
@@ -94,7 +110,7 @@ class ProjectFeedback:
         with storage._vault_lock(self.planning.root, write=False):
             entries = [self.planning._find("plan", plan_id)] if plan_id is not None else self.planning._entries("plan")
             for entry in entries:
-                if _MARK not in entry[2]["body"]:
+                if _MARK not in entry[2]["body"] and not state_store.has_state(self.planning.root, "plan", entry[2]["id"]):
                     continue
                 _, pending, previous, token = self._state(entry)
                 if pending:
