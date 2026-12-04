@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 
-from . import storage
+from . import state_store, storage
 from .planning import Planning, validate_due
 
 
@@ -99,6 +99,7 @@ class Deadlines:
                 return {**result, "changed": False, "replayed": False, "change": None}
             updated = _with_entry(header, record, changes, proposal)
             saved, _ = storage._parse_record(file, updated, kinds={"task"})
+            state_store.apply_revision(self.root, saved)
             change = _history(saved, path)[-1]
             storage.replace_bytes(file, data, updated)
             return {**result, "due": due, "taskRevision": saved["revision"], "changed": True,

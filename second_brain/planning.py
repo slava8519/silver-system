@@ -8,7 +8,7 @@ import re
 from urllib.parse import unquote
 import uuid
 
-from . import storage
+from . import state_store, storage
 from .cycles import CYCLE_SEAL, closed_metadata, frozen_rows
 
 
@@ -111,6 +111,7 @@ class Planning:
                 raise ValueError(f"Один ID найден в нескольких файлах: {identifier}")
             seen.add(identifier)
             if identifiers is None or identifier in identifiers:
+                state_store.apply_revision(self.root, record)
                 yield path, data, record, header
 
     def _find(self, kind, identifier):
@@ -253,7 +254,7 @@ class Planning:
                               "revision": None, "project": None, "direction": None, "start": None, "startLine": None,
                               "due": None, "dueLine": None, "forecast": None, "forecastLine": None,
                               "completed": None, "completedLine": None})
-        parents = parent_links(plan["body"])
+        parents = parent_links(plan["body"], root=self.root, plan_id=plan["id"])
         check_parents(parents)
         for row in items:
             if row["id"] in parents:

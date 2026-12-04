@@ -7,7 +7,7 @@ import json
 import re
 import uuid
 
-from . import evidence, planning, storage
+from . import evidence, planning, state_store, storage
 
 
 _KINDS = {"key_result": "Plans/OKR"}
@@ -300,6 +300,7 @@ class KeyResults:
             seen.add(identifier)
             if plan_ids is not None and record.get("plan_id") not in plan_ids:
                 continue
+            state_store.apply_revision(self.root, record)
             yield {"id": identifier, "title": record["title"], "planId": _text(record.get("plan_id"), "ID плана"),
                    "direction": _text(record.get("direction"), "ID направления"), "revision": record["revision"],
                    "path": path.relative_to(self.root).as_posix(), "creation_hash": record.get("creation_hash")}
@@ -369,6 +370,7 @@ class KeyResults:
                 raise ValueError(f'Один ID ключевого результата найден в нескольких файлах: {record["id"]}')
             seen.add(record["id"])
             if objective_ids is None or record.get("objective_id") in objective_ids:
+                state_store.apply_revision(self.root, record)
                 yield path, data, record, header
 
     def plan_task_ids(self, plan_ids):
@@ -415,7 +417,7 @@ class KeyResults:
         structure = {"objectives": list(goals.values()), "gaps": gaps}
         from .okr_progress import enrich_board
         from .plan_scope import decisions
-        exclusions = decisions(plan)
+        exclusions = decisions(plan, root=self.root)
         if exclusions:
             view["exclusions"] = exclusions
         enrich_board(self.root, view, structure)
@@ -493,7 +495,7 @@ class KeyResults:
         result["contextProjects"] = context_projects(self.root, record, project_cache)
         from .okr_criteria import summarize
         from .okr_progress import weight_fields
-        result.update(summarize(self.root, record, history, detailed), **weight_fields(record))
+        result.update(summarize(self.root, record, history, detailed), **weight_fields(record, root=self.root))
         return result
 
     def add_criterion(self, identifier, **options):
@@ -589,6 +591,7 @@ class KeyResults:
         lines.insert(position, line + newline)
         updated = header + "".join(lines).encode()
         saved, _ = _parse_key_result(path, updated)
+        state_store.apply_revision(self.root, saved)
         result = self._summarize(path, saved, detailed=True)
         storage.replace_bytes(path, data, updated)
         return result
@@ -613,6 +616,7 @@ class KeyResults:
             note = f"Цель плана — {link} {storage.id_marker('objective', objective_id)}"
             updated = header + (record["body"] + newline + newline + note + newline).encode()
             parsed, _ = _parse_key_result(path, updated)
+            state_store.apply_revision(self.root, parsed)
             result = self._summarize(path, parsed, detailed=True, parent=parent)
             storage.replace_bytes(path, original, updated)
             return result

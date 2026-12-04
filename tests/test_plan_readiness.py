@@ -61,8 +61,10 @@ class PlanReadinessTests(unittest.TestCase):
         self.assertEqual(unknown["reviewFlags"], ["unknownValue"])
         self.assertEqual(first["sourcePaths"][known["source"]["pathIndex"]], self.source["path"])
         self.assertEqual(known["source"]["line"], self.source["line"])
-        line = (self.root / it["path"]).read_text().splitlines()[known["cardLine"] - 1]
-        self.assertIn("0% · оценка", line)
+        self.assertNotIn("task-readiness:", (self.root / it["path"]).read_text())
+        from second_brain import state_store
+        state = state_store.read_state(self.root, "task", it["id"])
+        self.assertEqual((state["readiness"][0]["value"], state["readiness"][0]["kind"]), ("0", "estimate"))
 
         # The source path table is local to the returned page. One catalog scan serves all IDs.
         full = self.page()
@@ -149,6 +151,8 @@ class PlanReadinessTests(unittest.TestCase):
                                                     "afterHash": hashlib.sha256(edited).hexdigest()}]))
         previous = self.page()["items"][0]
         self.assertEqual((previous["id"], previous["value"]), (task["id"], "50"))
-        self.assertEqual(self.plans.task(task["id"])["revision"], hashlib.sha256(original).hexdigest())
+        from second_brain import state_store
+        expected_rev = state_store.effective_revision(self.root, "task", task["id"], hashlib.sha256(original).hexdigest())
+        self.assertEqual(self.plans.task(task["id"])["revision"], expected_rev)
         path.write_bytes(edited + b"External edit\n")
         self.assertTrue(self.page()["items"][0]["missing"])

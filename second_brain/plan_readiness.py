@@ -30,8 +30,8 @@ def _summary(task, reading):
 def _active_row(root, path, record, sources, day):
     reading = current_readiness(root, record, sources=sources)
     row = _summary(record, reading)
-    fields = _row_fields(record, all_entries=True, with_lines=True)
-    pending = pending_task(record, path.relative_to(root).as_posix(), fields=fields)
+    fields = _row_fields(record, all_entries=True, with_lines=True, root=root)
+    pending = pending_task(record, path.relative_to(root).as_posix(), fields=fields, root=root)
     flags = []
     if pending:
         flags.append("firstGanttReview" if pending["firstReview"] else "unreviewedGantt")

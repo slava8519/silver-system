@@ -12,7 +12,7 @@ import posixpath
 import re
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
-from . import batch, cycles, okr, people, plan_scope, plan_tree, planning, storage, teams
+from . import batch, cycles, okr, okr_progress, people, plan_scope, plan_tree, planning, state_store, storage, teams
 from .gantt_group_cards import GROUP_FIELDS
 from .markdown_sections import fenced_lines
 
@@ -202,6 +202,7 @@ def _locate_managed_card(root: Path, record_id: str) -> tuple[Path, bytes, dict,
         except storage.UnmanagedMarkdown:
             continue
         if record["id"] == record_id:
+            state_store.apply_revision(root, record)
             matches.append((path, data, record, parsed_header))
     if len(matches) > 1:
         raise storage.ConflictError(storage.duplicate_message([p.relative_to(root) for p, _, _, _ in matches]))
@@ -536,40 +537,81 @@ def _scan_file_references(
                 if resolved and _points_to(root, resolved[0], target_rel, target_path):
                     reasons.append("markdown link")
 
-    if plan_tree._PARENT in body_text:
-        matched_parent = False
-        if record is not None and record["type"] == "plan":
-            try:
-                parents = plan_tree.parent_links(record["body"])
-                matched_parent = record_id in parents or record_id in parents.values()
-            except ValueError:
-                matched_parent = None
+    if record is not None and record["type"] == "plan":
+        try:
+            parents = plan_tree.parent_links(record["body"], root=root, plan_id=record["id"])
+            matched_parent = record_id in parents or record_id in parents.values()
+        except ValueError:
+            matched_parent = None
         if matched_parent is True:
             reasons.append("marker brain-plan-parent")
-        elif matched_parent is None:
+        elif matched_parent is None and plan_tree._PARENT in body_text:
             for index, line in enumerate(lines):
                 if index not in fenced and plan_tree._PARENT in line:
                     meta = _comment_json_payload(line, plan_tree._PARENT)
                     if meta and (meta.get("child") == record_id or meta.get("parent") == record_id):
                         reasons.append("marker brain-plan-parent")
                         break
+    elif plan_tree._PARENT in body_text:
+        for index, line in enumerate(lines):
+            if index not in fenced and plan_tree._PARENT in line:
+                meta = _comment_json_payload(line, plan_tree._PARENT)
+                if meta and (meta.get("child") == record_id or meta.get("parent") == record_id):
+                    reasons.append("marker brain-plan-parent")
+                    break
 
-    if plan_scope._MARKER in body_text:
-        matched_scope = False
-        if record is not None and record["type"] == "plan":
-            try:
-                decisions = plan_scope._last_decisions(record)
-                matched_scope = any(d["id"] == record_id and d["reason"] is not None for d in decisions.values())
-            except storage.ConflictError:
-                matched_scope = None
+    if record is not None and record["type"] == "plan":
+        try:
+            decisions = plan_scope._last_decisions(record, root=root)
+            matched_scope = any(d["id"] == record_id and d["reason"] is not None for d in decisions.values())
+        except storage.ConflictError:
+            matched_scope = None
         if matched_scope is True:
             reasons.append("marker plan-scope")
-        elif matched_scope is None:
+        elif matched_scope is None and plan_scope._MARKER in body_text:
             for index, line in enumerate(lines):
                 if index not in fenced and plan_scope._MARKER in line:
                     meta = _comment_json_payload(line, plan_scope._MARKER)
                     if meta and meta.get("id") == record_id and meta.get("reason") is not None:
                         reasons.append("marker plan-scope")
+                        break
+    elif plan_scope._MARKER in body_text:
+        for index, line in enumerate(lines):
+            if index not in fenced and plan_scope._MARKER in line:
+                meta = _comment_json_payload(line, plan_scope._MARKER)
+                if meta and meta.get("id") == record_id and meta.get("reason") is not None:
+                    reasons.append("marker plan-scope")
+                    break
+
+    if record is not None and record["type"] == "key_result":
+        present, raw_weights = state_store.get_domain(root, "key_result", record["id"], "weights")
+        if present and isinstance(raw_weights, dict):
+            if any(isinstance(raw_weights.get(k), dict) and record_id in raw_weights[k] for k in ("objective", "task")):
+                reasons.append("marker okr-edge-weight")
+
+    if record is not None and record["type"] in state_store.BUCKETS:
+        state_data = None
+        with suppress(storage.ConflictError, ValueError, OSError):
+            state_data = state_store.read_state(root, record["type"], record["id"])
+        if isinstance(state_data, dict):
+            if isinstance(state_data.get("readiness"), list):
+                for row in state_data["readiness"]:
+                    src = row.get("source") if isinstance(row, dict) else None
+                    if isinstance(src, dict) and src.get("id") == record_id:
+                        reasons.append("source citation")
+                        break
+            if isinstance(state_data.get("ganttHistory"), list):
+                found_hist = False
+                for entry in state_data["ganttHistory"]:
+                    if not isinstance(entry, dict):
+                        continue
+                    for key in ("sources", "beforeSources"):
+                        refs = entry.get(key)
+                        if isinstance(refs, list) and any(isinstance(s, dict) and s.get("id") == record_id for s in refs):
+                            reasons.append("source citation")
+                            found_hist = True
+                            break
+                    if found_hist:
                         break
 
     if not reasons:
@@ -665,6 +707,10 @@ def archive_record(
             rewrite_all_relative=True,
         )
         _move_file(old_path, old_bytes, target_path, updated_bytes)
+        if record["type"] in state_store.BUCKETS:
+            archived_state = state_store.archive_state(root, record["type"], record_id)
+            if archived_state is not None:
+                result["archivedState"] = archived_state.relative_to(root).as_posix()
         return result
 
 
@@ -708,6 +754,8 @@ def delete_record(
         if old_path.is_symlink() or not old_path.is_file() or old_path.read_bytes() != old_bytes:
             raise storage.ConflictError(f"Файл изменился перед удалением: {old_path}")
         old_path.unlink()
+        if record["type"] in state_store.BUCKETS:
+            state_store.delete_state(root, record["type"], record_id)
         return result
 
 
@@ -755,7 +803,9 @@ def rename_record(
 
         optional = planning.TASK_SCALARS if record["type"] == "task" else ()
         storage._parse_record(new_path, new_bytes, kinds=_MANAGED_KINDS, optional_scalars=optional)
-        new_rev = hashlib.sha256(new_bytes).hexdigest()
+        new_rev = state_store.effective_revision(
+            root, record["type"], record_id, hashlib.sha256(new_bytes).hexdigest()
+        )
 
         pending_link_updates: list[tuple[Path, bytes, bytes]] = []
         updated_links: list[str] = []
@@ -779,6 +829,34 @@ def rename_record(
                 if changed:
                     pending_link_updates.append((ref_path, ref_before, ref_after))
                     updated_links.append(ref_path.relative_to(root).as_posix())
+            for s_kind, s_path in state_store.iter_state_files(root):
+                try:
+                    s_before = s_path.read_bytes()
+                    s_data = state_store.parse_state(root, s_path, s_before, expected_kind=s_kind)
+                except (OSError, storage.ConflictError):
+                    continue
+                s_changed = False
+                if isinstance(s_data.get("readiness"), list):
+                    for row in s_data["readiness"]:
+                        src = row.get("source") if isinstance(row, dict) else None
+                        if isinstance(src, dict) and src.get("path") == old_rel:
+                            src["path"] = new_rel
+                            s_changed = True
+                if isinstance(s_data.get("ganttHistory"), list):
+                    for entry in s_data["ganttHistory"]:
+                        if not isinstance(entry, dict):
+                            continue
+                        for key in ("sources", "beforeSources"):
+                            refs = entry.get(key)
+                            if isinstance(refs, list):
+                                for src in refs:
+                                    if isinstance(src, dict) and src.get("path") == old_rel:
+                                        src["path"] = new_rel
+                                        s_changed = True
+                if s_changed:
+                    s_after = state_store.serialize(s_kind, s_data["id"], s_data)
+                    pending_link_updates.append((s_path, s_before, s_after))
+                    updated_links.append(s_path.relative_to(root).as_posix())
 
         result = {
             "action": "rename",

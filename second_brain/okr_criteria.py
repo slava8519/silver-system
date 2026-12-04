@@ -213,6 +213,7 @@ def summarize(root, record, metric_history, detailed):
 
 
 def _save(service, entry, end, rows, *, target=None):
+    from . import state_store
     from .okr import _parse_key_result
     path, original, record, header = entry
     newline = storage.header_newline(header)
@@ -227,6 +228,7 @@ def _save(service, entry, end, rows, *, target=None):
         lines[end:end] = [text + newline for text in rows]
     updated = header + "".join(lines).encode()
     saved, _ = _parse_key_result(path, updated)
+    state_store.apply_revision(service.root, saved)
     result = service._summarize(path, saved, detailed=True)
     storage.replace_bytes(path, original, updated)
     return result

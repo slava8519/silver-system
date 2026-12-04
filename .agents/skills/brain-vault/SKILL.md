@@ -12,6 +12,7 @@ description: Проверить целостность второго мозга
 | Архивировать историю проектов | Составь [предпросмотр по кварталам](../brain-record/SKILL.md#квартальный-архив-проекта) через `project_updates(action="archive_history", ...)` и примени согласованный перенос. |
 | Открыть веб-оболочку | `open_web(view="overview", lang="ru"\|"en", open_browser=true\|false)` запустит или переиспользует локальный сервер и вернёт URL (в настольном Codex при необходимости открой его через `open_in_codex`, иначе передай ссылку). CLI: `work --port 0` (по умолчанию 8766). |
 | Восстановить поисковый индекс | `vault_check(action="rebuild")` пересоберёт индекс FTS5 из Markdown (CLI: `rebuild`). Обычный поиск сам подхватывает новые, изменённые, перемещённые и удалённые файлы. |
+| Вынести служебное состояние в JSON | `vault_check(action="migrate_state", apply=false, strip_markdown=false)` покажет предпросмотр переноса старых HTML-комментариев в `Settings/State/` (с `apply=true` перенесёт, со `strip_markdown=true` безопасно очистит перенесённые комментарии без сдвига цитат; CLI: `migrate-state [--apply] [--strip-markdown]`). |
 | Начать с пустого хранилища | CLI: `second-brain --vault "$VAULT" init --lang ru\|en` создаст папки и стартовые страницы. |
 
 Язык веб-оболочки переключается параметром `lang` в `open_web` (`--lang` в `init` и `work`) или ссылкой **English / Русский** в шапке. Цитируй записи на языке оригинала.

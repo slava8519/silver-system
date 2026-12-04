@@ -4,16 +4,16 @@ from datetime import date, datetime
 
 from . import evidence, storage
 from .cycles import CYCLE_SEAL
-from .gantt import Gantt, _changes, _row_fields, _source_keys
+from .gantt import Gantt, _changes_for, _row_fields, _source_keys
 from .okr import KeyResults
 from .okr_progress import _check_readiness_fact, _readings
 from .schedule import schedule_history
 
 
-def _dated_facts(record, relative):
+def _dated_facts(record, relative, *, root=None):
     # Multiple decisions about one day are revisions. Use its last recorded
     # reading; an estimate does not establish measured progress.
-    readings = _readings(record)
+    readings = _readings(record, root=root)
     today = date.today().isoformat()
     effective = {reading["date"]: reading for reading in readings if reading["date"] <= today}
     facts = []
@@ -42,12 +42,12 @@ def _dated_facts(record, relative):
     return facts, historical - current
 
 
-def _known_events(record, live):
+def _known_events(record, live, *, root=None):
     """An edited or deleted event is still evidence of the owner's decision."""
     known = set()
     for row in live:
         known.update((row.get("date"), key) for key in _source_keys(row["sources"]))
-    for row in _changes(record["body"].splitlines()):
+    for row in _changes_for(record, record["body"].splitlines(), root=root):
         if row.get("field") == "latest":
             for day, refs in ((row.get("date"), row.get("sources", [])),
                               (row.get("beforeDate"), row.get("beforeSources", []))):
@@ -100,16 +100,16 @@ def _refresh_task(gantt, record, relative, report, source_cache):
             sources.append(source_cache[key])
         return sources
 
-    fields = _row_fields(record, all_entries=True)
+    fields = _row_fields(record, all_entries=True, root=gantt.root)
     brief = fields["brief"]
     events = [row for row in fields["latest"] if not row.get("deleted")]
     for entry in [brief, *events]:
         if entry["sources"]:
             resolved(entry["sources"])
-    known = _known_events(record, events)
+    known = _known_events(record, events, root=gantt.root)
     revision = record["revision"]
     event_added = False
-    facts, superseded = _dated_facts(record, relative)
+    facts, superseded = _dated_facts(record, relative, root=gantt.root)
     for day, text, refs in facts:
         keys = {(day, key) for key in _source_keys(refs)}
         if known.intersection(keys) or any(e.get("date") == day and e["text"] == text for e in events):

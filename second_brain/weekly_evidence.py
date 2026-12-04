@@ -6,9 +6,9 @@ from pathlib import PurePosixPath
 from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from . import storage
+from . import state_store, storage
 from .evidence import resolve_source, verify_sources
-from .gantt import _changes, _entries, _source_keys
+from .gantt import _changes_for, _entries, _source_keys
 from .plan_transaction import previous_versions
 from .planning import Planning, TASK_SCALARS, validate_due
 from .query import _line_ref
@@ -57,6 +57,7 @@ def _task_records(planning, rows):
                     if sha256(raw).hexdigest() == after_hash:
                         raw = before
                 record, _ = storage._parse_record(path, raw, kinds=("task",), optional_scalars=TASK_SCALARS)
+                state_store.apply_revision(planning.root, record)
                 if record["id"] == row["id"]:
                     records[row["id"]] = record, relative.as_posix()
                     continue
@@ -93,11 +94,11 @@ def _recorded(updated, cutoff, unchanged=False):
     return stamp <= closed
 
 
-def _as_of_events(record, cutoff, unchanged, start, end, title, warnings):
+def _as_of_events(record, cutoff, unchanged, start, end, title, warnings, *, root=None):
     lines = record["body"].splitlines(keepends=True)
-    live = {e["id"]: e for e, _, _ in _entries(lines, "latest", base=record["body_start"])}
+    live = {e["id"]: e for e, _, _ in _entries(lines, "latest", base=record["body_start"], record=record, root=root)}
     histories = {}
-    for change in _changes(lines):
+    for change in _changes_for(record, lines, root=root):
         if change.get("field") == "latest" and change.get("entryId"):
             histories.setdefault(change["entryId"], []).append(change)
     for identifier in dict.fromkeys([*live, *histories]):
@@ -164,7 +165,7 @@ def _events(row, current, cutoff, start, end, snapshot, root, warnings):
         return
     record, path = current
     unchanged = record["revision"] == row["revision"]
-    for event in _as_of_events(record, cutoff, unchanged, start, end, common["title"], warnings):
+    for event in _as_of_events(record, cutoff, unchanged, start, end, common["title"], warnings, root=root):
         day = event.get("date")
         if not day or not start <= day <= end:
             continue

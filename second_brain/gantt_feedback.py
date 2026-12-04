@@ -14,9 +14,9 @@ from .project_feedback import ProjectFeedback
 from .schedule import schedule_history
 
 
-def _snapshot(record, path, *, fields=None):
+def _snapshot(record, path, *, fields=None, root=None):
     if fields is None:
-        fields = _row_fields(record, all_entries=True)
+        fields = _row_fields(record, all_entries=True, root=root)
     manual = [("brief", fields["brief"])] if fields["brief"]["manual"] else []
     manual.extend(("latest", entry) for entry in fields["latest"] if entry["manual"])
     decisions = []
@@ -41,7 +41,7 @@ def _snapshot(record, path, *, fields=None):
     if last_edit:
         snapshot.append([last_edit["updated"], last_edit["action"], last_edit["predecessor"]])
     # An acknowledged percentage is stable across unrelated edits and line shifts.
-    manual_readings = [{k: v for k, v in reading.items() if k != "line"} for reading in _readings(record)
+    manual_readings = [{k: v for k, v in reading.items() if k != "line"} for reading in _readings(record, root=root)
                        if reading.get("origin") == "gantt" and reading["actor"] == "manual"]
     if manual_readings:
         snapshot.append(["readiness", manual_readings])
@@ -53,8 +53,10 @@ def _snapshot(record, path, *, fields=None):
     return token, len(manual) + len(manual_readings) + len(wording), bool(history or last_edit), len(predecessors), wording, len(deadlines)
 
 
-def pending_task(record, relative, *, fields=None):
-    token, manual_count, has_history, predecessor_count, wording, due_total = _snapshot(record, relative, fields=fields)
+def pending_task(record, relative, *, fields=None, root=None):
+    token, manual_count, has_history, predecessor_count, wording, due_total = _snapshot(
+        record, relative, fields=fields, root=root
+    )
     previous = record.get("gantt_reviewed")
     dates = {key: record.get(key) for key in ("start", "due", "forecast", "completed")}
     kind = record.get("task_kind", "task")
@@ -85,7 +87,7 @@ class GanttFeedback:
             if members is not None and record["id"] not in members:
                 continue
             relative = path.relative_to(self.planning.root).as_posix()
-            pending = pending_task(record, relative)
+            pending = pending_task(record, relative, root=self.planning.root)
             if pending:
                 yield pending
 
@@ -97,7 +99,7 @@ class GanttFeedback:
             return GanttGroups(self.planning.root).acknowledge(task_id, token)
         with storage._write_lock(self.planning.root):
             path, before, record, header = self.planning._find("task", task_id)
-            current, *_ = _snapshot(record, path.relative_to(self.planning.root).as_posix())
+            current, *_ = _snapshot(record, path.relative_to(self.planning.root).as_posix(), root=self.planning.root)
             if token != current:
                 raise storage.ConflictError("После чтения изменились даты, зависимости или ручные уточнения. Сверьте их снова.")
             changed = record.get("gantt_reviewed") != token

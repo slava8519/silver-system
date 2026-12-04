@@ -4,9 +4,9 @@ from datetime import datetime, timezone
 import re
 from urllib.parse import unquote
 
-from . import planning, storage
+from . import planning, state_store, storage
 from .okr import _check_revision, _parse_key_result, _text, _valid_revision
-from .okr_progress import _WEIGHT, _weights
+from .okr_progress import _WEIGHT, _weights, _weights_to_state
 from .teams import _bounds, _ensure_section
 
 
@@ -88,7 +88,8 @@ def set_connection(service, identifier, linked_id, *, kind, present, revision):
             if end is None:
                 raise ValueError("Проверьте границы списка связанных работ в карточке.")
         rows, bounds = _connections(lines, markers, kind)
-        weight = _weights(record).get(("task", linked_id)) if task else None
+        all_weights = _weights(record, root=service.root) if task else {}
+        weight = all_weights.get(("task", linked_id)) if task else None
         if present == (linked_id in rows) and (present or weight is None):
             return service._summarize(path, record, detailed=True)
         _check_revision(record, revision)
@@ -96,12 +97,20 @@ def set_connection(service, identifier, linked_id, *, kind, present, revision):
             service._active_plan(service._objective(record["objective_id"])["planId"])
         newline = storage.header_newline(header)
         note = ("Добавлена" if present else "Снята") + (" связь с работой" if task else " связь с проектом")
+        state_update = None
         if weight is not None:
             # Also clear an orphaned weight if the owner removed the membership
             # in Obsidian and later links that task again through the app.
-            previous = lines[weight[0]].rsplit(_WEIGHT, 1)[0].removeprefix("- ")
-            note += " · прежняя запись веса — " + previous
-            lines[weight[0]] = ""
+            if weight[0] is not None:
+                previous = lines[weight[0]].rsplit(_WEIGHT, 1)[0].removeprefix("- ")
+                note += " · прежняя запись веса — " + previous
+                lines[weight[0]] = ""
+            else:
+                note += " · прежняя запись веса — вес " + weight[1]
+                remaining = {k: v for k, v in all_weights.items() if k != ("task", linked_id)}
+                state_update = state_store.prepare_domains(
+                    service.root, "key_result", record["id"], {"weights": _weights_to_state(remaining)}
+                )
         if present:
             linked = service.planning.task(linked_id) if task else _project(service.root, linked_id, required=True)
             link = storage.markdown_link(linked["title"], service.root / linked["path"], path.parent)
@@ -117,6 +126,13 @@ def set_connection(service, identifier, linked_id, *, kind, present, revision):
         lines.insert(position, f"- {stamp} · {note} · {storage.markdown_label(linked_id)}{newline}")
         updated = header + "".join(lines).encode()
         saved, _ = _parse_key_result(path, updated)
+        if state_update is not None:
+            s_path, s_before, s_after = state_update
+            s_path.parent.mkdir(parents=True, exist_ok=True)
+            storage.replace_bytes(s_path, s_before, s_after)
+            state_store.apply_revision(service.root, saved, state_bytes=s_after)
+        else:
+            state_store.apply_revision(service.root, saved)
         result = service._summarize(path, saved, detailed=True)
         storage.replace_bytes(path, original, updated)
         return result

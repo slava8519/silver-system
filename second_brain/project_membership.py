@@ -1,6 +1,6 @@
 """A plan's explicitly chosen projects and the individual work selected from them."""
 
-from . import planning, storage
+from . import planning, state_store, storage
 from .cycles import closed_metadata
 from .okr import KeyResults, _text
 from .okr_links import _connections, _remove
@@ -55,6 +55,7 @@ class ProjectMembership:
         append_event(lines, **event)
         updated = header + "".join(lines).encode()
         plan, _ = storage._parse_record(path, updated, kinds=("plan",))
+        state_store.apply_revision(self.root, plan)
         storage.replace_bytes(path, original, updated)
         return plan
 

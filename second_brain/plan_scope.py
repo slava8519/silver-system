@@ -1,10 +1,9 @@
 """Owner decisions about which rows count in one period's readiness."""
 
 from datetime import datetime, timezone
-import hashlib
 import json
 
-from . import storage
+from . import state_store, storage
 from .markdown_sections import fenced_lines
 from .okr import KeyResults, _text, _valid_revision
 
@@ -22,34 +21,76 @@ def _reason(value):
     return value
 
 
-def _last_decisions(plan):
+def _validate_event(event, error_message):
+    try:
+        if not isinstance(event, dict):
+            raise ValueError
+        kind = event["kind"]
+        identifier = _text(event["id"], "ID строки")
+        reason = _reason(event["reason"])
+        title = _text(event.get("title", identifier), "название строки")
+        if kind not in _KINDS:
+            raise ValueError
+        normalized = {"kind": kind, "id": identifier, "title": title, "reason": reason}
+        if "updated" in event:
+            if not isinstance(event["updated"], str) or not event["updated"].strip():
+                raise ValueError
+            normalized["updated"] = event["updated"]
+        if "actor" in event:
+            if event["actor"] not in ("manual", "ai"):
+                raise ValueError
+            normalized["actor"] = event["actor"]
+        return normalized
+    except (TypeError, KeyError, ValueError) as error:
+        raise storage.ConflictError(error_message) from error
+
+
+def _legacy_events(plan):
     body = plan["body"]
     if _MARKER not in body:
-        return {}
+        return []
     lines = body.splitlines()
     protected, _ = fenced_lines(lines)
-    current = {}
+    events = []
     for index, line in enumerate(lines):
         if index in protected or not line.startswith("- ") or _MARKER not in line:
             continue
+        error_msg = f'Проверьте решение об участии в плане в строке {plan["body_start"] + index}.'
         try:
             encoded = line.rsplit(_MARKER, 1)[1]
             if not encoded.endswith(" -->"):
                 raise ValueError
             event = json.loads(encoded[:-4])
-            kind, identifier, reason = event["kind"], _text(event["id"], "ID строки"), _reason(event["reason"])
-            title = _text(event.get("title", identifier), "название строки")
-            if kind not in _KINDS:
-                raise ValueError
-        except (TypeError, KeyError, ValueError) as error:
-            raise storage.ConflictError(f'Проверьте решение об участии в плане в строке {plan["body_start"] + index}.') from error
-        current[kind, identifier] = {"kind": kind, "id": identifier, "reason": reason, "title": title}
+        except ValueError as error:
+            raise storage.ConflictError(error_msg) from error
+        events.append(_validate_event(event, error_msg))
+    return events
+
+
+def scope_history(plan, *, root=None):
+    if root is not None:
+        present, raw = state_store.get_domain(root, "plan", plan["id"], "scopeHistory")
+        if present:
+            location = state_store.relative_path(root, "plan", plan["id"])
+            error_msg = f"Проверьте решения об участии в плане в файле состояния {location}."
+            if not isinstance(raw, list):
+                raise storage.ConflictError(error_msg)
+            return [_validate_event(item, error_msg) for item in raw]
+    return _legacy_events(plan)
+
+
+def _last_decisions(plan, *, root=None):
+    current = {}
+    for event in scope_history(plan, root=root):
+        current[event["kind"], event["id"]] = {
+            "kind": event["kind"], "id": event["id"], "reason": event["reason"], "title": event["title"],
+        }
     return current
 
 
-def decisions(plan):
+def decisions(plan, *, root=None):
     return [{k: event[k] for k in ("kind", "id", "reason")}
-            for event in _last_decisions(plan).values() if event["reason"] is not None]
+            for event in _last_decisions(plan, root=root).values() if event["reason"] is not None]
 
 
 def _row_title(service, path, plan, kind, identifier):
@@ -92,7 +133,8 @@ def set_scope(root, plan_id, kind, row_id, reason, revision):
         path, original, plan, header = service.planning._find("plan", plan_id)
         if closed_metadata(plan):
             raise storage.ConflictError("Участие строк зафиксировано в снимке закрытого плана.")
-        previous = _last_decisions(plan).get((kind, row_id))
+        events = scope_history(plan, root=service.root)
+        previous = next((e for e in reversed(events) if (e["kind"], e["id"]) == (kind, row_id)), None)
         result = {"id": plan_id, "kind": kind, "rowId": row_id, "reason": reason, "revision": plan["revision"]}
         if previous and previous["reason"] == reason:
             return result
@@ -107,23 +149,12 @@ def set_scope(root, plan_id, kind, row_id, reason, revision):
                 return result
         when = datetime.now(timezone.utc).isoformat(timespec="seconds")
         event = {"kind": kind, "id": row_id, "title": title, "reason": reason, "updated": when, "actor": "manual"}
-        label = "Исключено · " + reason if reason is not None else "Возвращено в расчёт"
-        text = f"- {when} · {storage.markdown_label(title)} · {storage.markdown_label(label)}{_MARKER}{storage.comment_json(event)} -->"
-        lines = plan["body"].splitlines(keepends=True)
-        protected, end = fenced_lines(lines)
-        heading = next((n for n in range(end) if n not in protected and lines[n].rstrip() == _HEADING), None)
-        newline = storage.header_newline(header)
-        if heading is None:
-            addition = newline + _HEADING + newline * 2 + text
-        else:
-            end = next((n for n in range(heading + 1, end) if n not in protected and lines[n].startswith(("# ", "## "))), end)
-            addition = text
-        if end and not lines[end - 1].endswith(("\r", "\n")):
-            addition = newline + addition
-        lines.insert(end, addition + newline)
-        saved = header + "".join(lines).encode()
-        storage.replace_bytes(path, original, saved)
-        return {**result, "revision": hashlib.sha256(saved).hexdigest()}
+        updated_events = [*events, event]
+        _, state_bytes = state_store.write_domain(service.root, "plan", plan_id, "scopeHistory", updated_events)
+        new_rev = state_store.effective_revision(
+            service.root, "plan", plan_id, plan["md_revision"], state_bytes=state_bytes
+        )
+        return {**result, "revision": new_rev}
 
 
 def mark_rows(view, structure):

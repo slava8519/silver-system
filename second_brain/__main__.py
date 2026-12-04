@@ -92,6 +92,10 @@ def command_line():
     refresh.add_argument("--limit", type=brief.result_limit, default=brief.DEFAULT_LIMIT,
                          help="сколько замечаний показать после полного обхода (1–20)")
     refresh.add_argument("--offset", type=brief.offset, default=0, help="сколько замечаний пропустить в выдаче")
+    migrate = commands.add_parser("migrate-state", help="вынести служебное состояние из HTML-комментариев в Settings/State/")
+    migrate.add_argument("--apply", action="store_true", help="записать JSON-файлы состояния (без флага — предпросмотр)")
+    migrate.add_argument("--strip-markdown", action="store_true",
+                         help="очистить перенесённые служебные комментарии из Markdown-карточек")
     intake_cli.add_commands(commands)
     planning_cli.add_commands(commands)
     okr_cli.add_commands(commands)
@@ -182,6 +186,9 @@ def run(args):
     if args.command == "refresh-all":
         from .refresh import refresh_all
         return refresh_all(root, limit=args.limit, offset=args.offset)
+    if args.command == "migrate-state":
+        from .state_migrate import migrate_state
+        return migrate_state(root, apply=args.apply, strip_markdown=args.strip_markdown)
     if args.command == "map":
         return relation_map_cli.run(root, args)
     if getattr(args, "teams", False):
@@ -294,7 +301,7 @@ def main():
           or getattr(args, "planning", False) or getattr(args, "okr", False) or getattr(args, "teams", False)
           or getattr(args, "plan_tree", False) or getattr(args, "okr_progress", False)
           or getattr(args, "reports", False) or getattr(args, "project_activity", False)
-          or args.command in ("map", "weekly-review", "project-updates", "project-update", "project-history-archive", "refresh-all", "check")
+          or args.command in ("map", "weekly-review", "project-updates", "project-update", "project-history-archive", "refresh-all", "check", "migrate-state")
           or (args.command == "list" and isinstance(result, dict))):
         print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
     else:

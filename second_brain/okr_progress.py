@@ -6,8 +6,8 @@ import hashlib
 import json
 import re
 
-from . import brief, evidence, planning, storage
-from .markdown_sections import fenced_lines, has_marker, write_section_row
+from . import brief, evidence, planning, state_store, storage
+from .markdown_sections import fenced_lines, has_marker
 from .okr import (KeyResults, _GROUPED_INTEGER, _UNGROUP, _check_date, _check_quote, _dated_observation,
                   _is_reported_quantity, _latest_observation, _measured_date, _number, _text, _valid_revision)
 
@@ -83,7 +83,7 @@ def _marked(record, marker):
             yield index, visible, data
 
 
-def _weights(record):
+def _legacy_weights(record):
     rows = {}
     for index, visible, edge in _marked(record, _WEIGHT):
         label, separator, weight = visible.rpartition(" · вес ")
@@ -98,40 +98,104 @@ def _weights(record):
     return rows
 
 
-def weight_fields(record):
-    rows = _weights(record)
+def _validate_state_weights(raw, location):
+    if not isinstance(raw, dict):
+        raise storage.ConflictError(f"Проверьте веса связей в файле состояния {location}.")
+    rows = {}
+    for kind in ("objective", "task"):
+        bucket = raw.get(kind, {})
+        if not isinstance(bucket, dict):
+            raise storage.ConflictError(f"Проверьте веса связей в файле состояния {location}.")
+        for identifier, weight in bucket.items():
+            try:
+                if not isinstance(identifier, str) or not identifier.strip():
+                    raise ValueError
+                rows[(kind, identifier)] = (None, _bounded_number(weight, 1))
+            except (TypeError, ValueError) as error:
+                raise storage.ConflictError(f"Проверьте вес в файле состояния {location}.") from error
+    return rows
+
+
+def _weights_to_state(rows):
+    payload = {"objective": {}, "task": {}}
+    for (kind, identifier), (_, value) in sorted(rows.items()):
+        if kind in payload:
+            payload[kind][identifier] = value
+    return payload
+
+
+def _weights(record, *, root=None):
+    if root is not None:
+        present, raw = state_store.get_domain(root, "key_result", record["id"], "weights")
+        if present:
+            return _validate_state_weights(raw, state_store.relative_path(root, "key_result", record["id"]))
+    return _legacy_weights(record)
+
+
+def weight_fields(record, *, root=None):
+    rows = _weights(record, root=root)
     weight = rows.get(("objective", record.get("objective_id")))
     return {"weight": weight[1] if weight else None,
             "taskWeights": {key: item[1] for (kind, key), item in rows.items() if kind == "task"}}
 
 
-def _readings(record):
+def _validate_reading(data, *, line, error_message, visible=None):
+    try:
+        if not isinstance(data, dict):
+            raise ValueError
+        data = dict(data)
+        date = _measured_date(data["date"])
+        value = _bounded_number(data["value"], 100)
+        kind = _KIND[data["kind"]]
+        if visible is not None and not visible.startswith(f"- {date} · {value}% · {kind} · "):
+            raise ValueError
+        if data["actor"] not in ("ai", "manual") or type(data["ownerConfirmed"]) is not bool:
+            raise ValueError
+        reason = data["reason"]
+        if reason is not None:
+            _text(reason, "основание")
+        owner_basis = reason and (data["actor"] == "manual" or data["ownerConfirmed"])
+        count = data.get("count")
+        if count is not None and (data["kind"] != "fact" or data["source"] is None):
+            raise ValueError
+        if data["source"] is not None:
+            data["source"] = evidence.linked_source(data["source"], allow_originals=True)
+            if data["kind"] == "fact" and (count is not None or not owner_basis):
+                _check_readiness_fact(value, date, data["source"]["quote"], count=count)
+        elif not owner_basis:
+            raise ValueError
+        return {**data, "line": line}
+    except (KeyError, TypeError, ValueError) as error:
+        raise storage.ConflictError(error_message) from error
+
+
+def _legacy_readings(record):
     rows = []
     for index, visible, data in _marked(record, _READING):
-        try:
-            date = _measured_date(data["date"])
-            value = _bounded_number(data["value"], 100)
-            kind = _KIND[data["kind"]]
-            if (not visible.startswith(f"- {date} · {value}% · {kind} · ")
-                    or data["actor"] not in ("ai", "manual") or type(data["ownerConfirmed"]) is not bool):
-                raise ValueError
-            reason = data["reason"]
-            if reason is not None:
-                _text(reason, "основание")
-            owner_basis = reason and (data["actor"] == "manual" or data["ownerConfirmed"])
-            count = data.get("count")
-            if count is not None and (data["kind"] != "fact" or data["source"] is None):
-                raise ValueError
-            if data["source"] is not None:
-                data["source"] = evidence.linked_source(data["source"], allow_originals=True)
-                if data["kind"] == "fact" and (count is not None or not owner_basis):
-                    _check_readiness_fact(value, date, data["source"]["quote"], count=count)
-            elif not owner_basis:
-                raise ValueError
-            rows.append({**data, "line": record["body_start"] + index})
-        except (KeyError, TypeError, ValueError) as error:
-            raise storage.ConflictError(f'Проверьте готовность в строке {index + record["body_start"]}.') from error
+        line = record["body_start"] + index
+        rows.append(_validate_reading(data, line=line, visible=visible,
+                                      error_message=f"Проверьте готовность в строке {line}."))
     return sorted(rows, key=lambda row: row["date"])
+
+
+def _readings(record, *, root=None):
+    if root is not None:
+        present, raw = state_store.get_domain(root, "task", record["id"], "readiness")
+        if present:
+            location = state_store.relative_path(root, "task", record["id"])
+            error_msg = f"Проверьте готовность в файле состояния {location}."
+            if not isinstance(raw, list):
+                raise storage.ConflictError(error_msg)
+            rows = [_validate_reading(item, line=0, error_message=error_msg) for item in raw]
+            return sorted(rows, key=lambda row: row["date"])
+    return _legacy_readings(record)
+
+
+def _reading_to_state(row):
+    item = {k: v for k, v in row.items() if k != "line"}
+    if item.get("source") is not None:
+        item["source"] = {k: v for k, v in item["source"].items() if k != "href"}
+    return item
 
 
 def _resolve(root, row, *, sources=None):
@@ -148,7 +212,7 @@ def _resolve(root, row, *, sources=None):
 
 def current_readiness(root, record, *, sources=None):
     """Read the latest dated entry from this exact task revision, including a recorded zero."""
-    return _resolve(root, _latest_observation(_readings(record)), sources=sources)
+    return _resolve(root, _latest_observation(_readings(record, root=root)), sources=sources)
 
 
 def _result(formula, count, value, weight_sum, missing_weights, missing_values, estimates):
@@ -292,12 +356,13 @@ def _task_readings(root, items):
             payload = path.read_bytes()
             if path in pending and hashlib.sha256(payload).hexdigest() == pending[path][1]:
                 payload = pending[path][0]
-            current_revision = hashlib.sha256(payload).hexdigest()
+            md_revision = hashlib.sha256(payload).hexdigest()
+            current_revision = state_store.effective_revision(root, "task", task["id"], md_revision)
             expected_revision = task.get("revision")
             if expected_revision is not None and expected_revision != current_revision:
                 raise storage.ConflictError("Задача изменилась во время чтения. Откройте план ещё раз.")
             task["revision"] = current_revision
-            if expected_revision is None or _READING.encode() in payload:
+            if expected_revision is None or _READING.encode() in payload or state_store.has_state(root, "task", task["id"]):
                 record, _ = storage._parse_record(path, payload, kinds=("task",))
                 if record["id"] != task["id"]:
                     raise storage.ConflictError("Карточка задачи была заменена. Откройте результат ещё раз.")
@@ -334,7 +399,7 @@ def enrich_card(root, card):
         active = plan is not None and closed_metadata(plan) is None
         if active:
             card["effectiveWeight"] = card.get("weight")
-        if active and decisions(plan):
+        if active and decisions(plan, root=root):
             board = service.board(plan["id"])
             parent = next((g for g in board["objectives"] if g["id"] == card["objectiveId"]), None)
             selected = next((kr for kr in parent["results"] if kr["id"] == card["id"]), None) if parent else None
@@ -431,20 +496,18 @@ class Progress:
             if parent_id:
                 parent = self.results._objective(parent_id)
                 self.results._active_plan(parent["planId"])
-            weights = _weights(record)
+            weights = _weights(record, root=self.root)
             if task_id is not None:
                 ids, _ = planning._membership(record["body"])
                 if task_id not in ids:
                     raise ValueError("Сначала свяжите эту задачу с ключевым результатом.")
                 key = ("task", task_id)
-                label = "Задача " + (self.planning.task(task_id)["title"] if weight is not None else task_id)
                 other_weights = [weights[("task", i)][1] for i in ids if i != task_id and ("task", i) in weights]
             else:
                 if not parent_id:
                     raise ValueError("Сначала привяжите ключевой результат к цели периода.")
                 key = ("objective", parent_id)
-                label = "Вклад в цель " + parent["title"]
-                other_weights = [weight_fields(kr)["weight"] for _, _, kr, _ in self.results._entries({parent_id})
+                other_weights = [weight_fields(kr, root=self.root)["weight"] for _, _, kr, _ in self.results._entries({parent_id})
                                  if kr["id"] != result_id]
             current = weights.get(key)
             answer = {"id": result_id, "path": path.relative_to(self.root).as_posix(), "revision": record["revision"],
@@ -457,22 +520,25 @@ class Progress:
                 ctx.prec = 600
                 if weight is not None and Decimal(weight) + sum(Decimal(w) for w in other_weights if w is not None) > 1:
                     raise ValueError("Сумма весов превышает 1. Сначала уменьшите другой вес.")
-            line = None
-            if weight is not None:
-                marker = storage.comment_json({"kind": key[0], "id": key[1]})
-                line = f"- {storage.markdown_label(label)} · вес {weight}{_WEIGHT}{marker} -->"
-            body = write_section_row(record["body"], "## Веса связей", _WEIGHT, line, storage.header_newline(header),
-                                     index=current[0] if current else None)
-            updated = header + body.encode()
-            storage.replace_bytes(path, data, updated)
-            return {**answer, "revision": hashlib.sha256(updated).hexdigest()}
+            updated_weights = dict(weights)
+            if weight is None:
+                updated_weights.pop(key, None)
+            else:
+                updated_weights[key] = (None, weight)
+            _, state_bytes = state_store.write_domain(
+                self.root, "key_result", result_id, "weights", _weights_to_state(updated_weights)
+            )
+            new_rev = state_store.effective_revision(
+                self.root, "key_result", result_id, record["md_revision"], state_bytes=state_bytes
+            )
+            return {**answer, "revision": new_rev}
 
     def readiness(self, task_id, *, limit=20, offset=0):
         if type(limit) is not int or not 1 <= limit <= 20 or type(offset) is not int or offset < 0:
             raise ValueError("Укажите размер страницы 1–20 и неотрицательное смещение.")
         with storage._vault_lock(self.root, write=False):
             path, _, record, _ = self.planning._find("task", task_id)
-            rows = _readings(record)
+            rows = _readings(record, root=self.root)
             page = brief.page(reversed(rows), limit, offset)
             return {**self.planning._summary(path, record), **page, "limit": limit, "offset": offset,
                     "readiness": _resolve(self.root, _latest_observation(rows)),
@@ -504,7 +570,7 @@ class Progress:
                 decision["origin"] = "gantt"
             if count is not None:
                 decision["count"] = list(count)
-            rows = _readings(record)
+            rows = _readings(record, root=self.root)
             latest = _latest_observation(rows)
             same_day = next((r for r in reversed(rows) if r["date"] == date), None)
             if same_day:
@@ -519,18 +585,8 @@ class Progress:
             if protected and not manual and (protected["actor"] == "manual" or protected["ownerConfirmed"]
                                              or (protected["kind"] == "fact" and kind == "estimate")):
                 raise storage.ConflictError("Для изменения подтверждённой готовности нужно явное решение владельца.")
-            explanation = ["владелец" if actor == "manual" else
-                           "ИИ с подтверждением владельца" if owner_confirmed else "ИИ"]
-            if reason:
-                explanation.append(storage.markdown_label(reason))
-            if source:
-                explanation.append(storage.markdown_link(f'{source["path"]} · {source["line"]}',
-                                                         self.root / source["path"], path.parent))
-            line = (f"- {date} · {value}% · {_KIND[kind]} · " + " · ".join(explanation)
-                    + _READING + storage.comment_json(decision) + " -->")
-            body = write_section_row(record["body"], "## История готовности", _READING, line, storage.header_newline(header))
-            updated = header + body.encode()
-            parsed, _ = storage._parse_record(path, updated, kinds=("task",))
-            latest = _latest_observation(_readings(parsed))
-            storage.replace_bytes(path, original, updated)
-            return {**self.planning._summary(path, parsed), "readiness": _resolve(self.root, latest)}
+            stored_rows = [*(_reading_to_state(r) for r in rows), _reading_to_state(decision)]
+            _, state_bytes = state_store.write_domain(self.root, "task", task_id, "readiness", stored_rows)
+            updated_record = state_store.apply_revision(self.root, dict(record), state_bytes=state_bytes)
+            latest = _latest_observation(_readings(updated_record, root=self.root))
+            return {**self.planning._summary(path, updated_record), "readiness": _resolve(self.root, latest)}

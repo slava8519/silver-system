@@ -48,6 +48,9 @@ class GanttTests(unittest.TestCase):
         # Older releases stored the positional ID in both the event and its history.
         raw = raw.replace(event["id"], "markdown-1").replace("## Последнее\n", "## Последнее\n\nНовая запись.\n")
         self.path.write_text(raw)
+        from second_brain import state_store
+        state_file = state_store.state_path(self.root, "task", self.task["id"])
+        state_file.write_text(state_file.read_text().replace(event["id"], "markdown-1"))
         rows = {e["text"]: e for e in self.detail()["latest"]}
         self.assertEqual(rows["Уточнение"]["id"], "markdown-1")
         self.assertEqual(rows["Новая запись."]["id"], "markdown-2")
@@ -251,9 +254,10 @@ class GanttTests(unittest.TestCase):
         self.assertEqual(revised["history"][0]["before"], native["text"])
         latest = self.edit("latest", text="Событие", sources=[self.source])["latest"][0]
         data = self.path.read_text()
+        self.assertNotIn("## История Ганта", data)
         # Simulate removing the entire entry, including the markers, in a Markdown editor.
-        self.path.write_text(data[:data.index("## Последнее")].replace(
-            data[data.index("## Коротко"):data.index("## История Ганта")], ""))
+        first_section = min(data.index("## Коротко"), data.index("## Последнее"))
+        self.path.write_text(data[:first_section])
         removed = self.gantt.detail(self.task["id"], all_entries=True)
         self.assertTrue(removed["brief"]["deleted"])
         self.assertEqual((removed["latest"][0]["id"], removed["latest"][0]["deleted"]), (latest["id"], True))

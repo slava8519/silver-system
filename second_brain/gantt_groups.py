@@ -6,9 +6,9 @@ import json
 import re
 from urllib.parse import quote, unquote
 
-from . import brief, storage
+from . import brief, state_store, storage
 from .cycles import closed_metadata, frozen_rows
-from .gantt import _empty, _row_fields, _write_history, write_entry
+from .gantt import _empty, _prepare_history, _row_fields, write_entry
 from .okr import KeyResults
 from .okr_editing import manual_wording
 
@@ -24,8 +24,8 @@ def _arguments(kind, identifier, limit, offset):
         raise ValueError("Укажите размер страницы от 1 до 20 и неотрицательное смещение.")
 
 
-def _fields(record):
-    return _row_fields(record, all_entries=True, all_history=True, with_lines=True)
+def _fields(record, *, root=None):
+    return _row_fields(record, all_entries=True, all_history=True, with_lines=True, root=root)
 
 
 def _updated(fields):
@@ -59,6 +59,7 @@ class GanttGroups:
         path = storage._inside(self.root, goal["path"])
         data = path.read_bytes()
         record, header = storage._parse_record(path, data, kinds=("objective",), optional_scalars=("plan_id",))
+        state_store.apply_revision(self.root, record)
         if record["revision"] != goal["revision"]:
             raise storage.ConflictError("Цель изменилась. Перечитайте строку.")
         return path, data, record, header
@@ -110,7 +111,7 @@ class GanttGroups:
         closed = closed_metadata(plan)
         if closed is None:
             target, data, record, _ = self._active_entry(plan_entry, kind, identifier)
-            return {**_metadata(self.root, kind, identifier, plan_id, target, record), "readOnly": False, "stored": data is not None}, _fields(record)
+            return {**_metadata(self.root, kind, identifier, plan_id, target, record), "readOnly": False, "stored": data is not None}, _fields(record, root=self.root)
         rows = frozen_rows(plan, closed)
         goals = (closed.get("okr") or {}).get("objectives", [])
         # Validate membership against the sealed plan even if the source card was renamed or removed.
@@ -171,15 +172,15 @@ class GanttGroups:
             lines = record["body"].splitlines(keepends=True)
             newline = storage.header_newline(header)
             updated = datetime.now(timezone.utc).isoformat(timespec="microseconds")
-            change = write_entry(self.root, path, data, lines, newline, updated, accepted_manual_revision)
+            change = write_entry(self.root, path, data, lines, newline, updated, accepted_manual_revision, record=record)
             if change is not None:
                 if data["actor"] == "ai" and data["field"] == "brief" and change["after"] != change["before"]:
                     from .gantt_brief_format import validate_group_brief
                     validate_group_brief(change["after"])
-                _write_history(lines, {**change, "field": data["field"], "actor": data["actor"], "updated": updated}, newline)
+                history_entry = {**change, "field": data["field"], "actor": data["actor"], "updated": updated}
+                s_path, s_before, s_after = _prepare_history(self.root, record, lines, history_entry)
                 after = header + "".join(lines).encode()
                 saved, _ = storage._parse_record(path, after, kinds=(record["type"],))
-                values = _fields(saved)
                 if path != plan[0]:
                     if plan[0].read_bytes() != plan[1]:
                         raise storage.ConflictError("План изменился. Перечитайте строку перед сохранением.")
@@ -191,9 +192,13 @@ class GanttGroups:
                 if before is None:
                     path.parent.mkdir(parents=True, exist_ok=True)
                 storage.replace_bytes(path, before, after)
+                s_path.parent.mkdir(parents=True, exist_ok=True)
+                storage.replace_bytes(s_path, s_before, s_after)
+                state_store.apply_revision(self.root, saved, state_bytes=s_after)
+                values = _fields(saved, root=self.root)
                 record = saved
             else:
-                values = _fields(record)
+                values = _fields(record, root=self.root)
             result = _metadata(self.root, kind, identifier, plan_id, path, record)
             return {**result, "readOnly": False, "stored": before is not None or change is not None,
                     **_display(values, limit=5, offset=0)}
@@ -201,7 +206,7 @@ class GanttGroups:
     def snapshot(self, plan_entry):
         journals = {}
         for kind, identifier, entry in self._members(plan_entry):
-            values = _fields(entry[2])
+            values = _fields(entry[2], root=self.root)
             if values["brief"]["manual"] or values["brief"]["text"] or values["latest"] or values["history"]:
                 # Only the sealed plan is a stable source location after the cycle closes.
                 fields = {key: value for key, value in values.items() if key != "latestTotal"}
@@ -217,7 +222,7 @@ class GanttGroups:
         return storage._inside(self.root, f"Settings/Reviews/GanttGroups/{key}.txt")
 
     def _review_state(self, plan_id, kind, identifier, record):
-        fields = _fields(record)
+        fields = _fields(record, root=self.root)
         entries = [("brief", fields["brief"]), *(("latest", item) for item in fields["latest"])]
         decisions = []
         for field, item in entries:

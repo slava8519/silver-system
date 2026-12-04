@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
-from . import storage
+from . import state_store, storage
 from .okr import KeyResults
 from .plan_tree import outline
 
@@ -47,6 +47,7 @@ def iter_group_entries(planning, plan_entry):
         if not key or record.get("plan_id") != plan_id or record["id"] != _identifier(plan_id, key) or key in seen:
             raise storage.ConflictError(f"Проверьте идентификатор группы плана в {path.name}.")
         seen.add(key)
+        state_store.apply_revision(planning.root, record)
         yield key, (path, data, record, header)
 
 
@@ -68,6 +69,7 @@ def group_entry(planning, plan_entry, identifier):
     text = "---\n" + "".join(k + ": " + json.dumps(v, ensure_ascii=False) + "\n" for k, v in fields.items())
     text += "---\n\n# " + title + "\n\n" + origin + "\n"
     record, header = storage._parse_record(path, text.encode(), kinds=("gantt_group",), optional_scalars=GROUP_FIELDS)
+    state_store.apply_revision(planning.root, record)
     return path, None, record, header
 
 
@@ -109,9 +111,11 @@ def work_events(root, plan_id, kind, identifier, *, limit, offset):
                 continue
             path = storage._inside(service.root, row["path"])
             record, _ = storage._parse_record(path, path.read_bytes(), kinds=("task",))
+            state_store.apply_revision(service.root, record)
             if record["id"] != row["id"] or record["revision"] != row["revision"]:
                 raise storage.ConflictError("Состав работ изменился. Обновите Гант.")
-            events = _entries(record["body"].splitlines(keepends=True), "latest", base=record["body_start"])
+            events = _entries(record["body"].splitlines(keepends=True), "latest", base=record["body_start"],
+                              record=record, root=service.root)
             for event, _, _ in events:
                 operation, separator, _ = event["text"].partition(" · ")
                 if separator and operation.casefold() in _JOURNAL_MAINTENANCE:

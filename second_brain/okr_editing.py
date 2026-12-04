@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 import uuid
 
-from . import planning, storage
+from . import planning, state_store, storage
 from .okr import _check_revision, _text, _valid_revision
 from .teams import _bounds, _ensure_section
 
@@ -49,6 +49,7 @@ def rename(service, identifier, *, kind, title, revision, result_id=None, actor=
             path = storage._inside(service.root, goal["path"])
             original = path.read_bytes()
             record, header = storage._parse_record(path, original, kinds=("objective",))
+            state_store.apply_revision(service.root, record)
         elif kind == "key_result":
             path, original, record, header = _active_result(service, identifier)
         elif kind == "task":
@@ -76,6 +77,7 @@ def rename(service, identifier, *, kind, title, revision, result_id=None, actor=
         lines.insert(position, f"- {stamp} · {author} · {storage.markdown_label(old)} → {storage.markdown_label(title)}{mark}{newline}")
         updated = storage._patch_header(header, record, {"title": title}) + "".join(lines).encode()
         saved, _ = storage._parse_record(path, updated, kinds=(kind,))
+        state_store.apply_revision(service.root, saved)
         storage.replace_bytes(path, original, updated)
         return _receipt(service.root, path, saved)
 
@@ -109,6 +111,7 @@ def create_initiative(service, result_id, *, title, revision, request_id, projec
             if not existed:
                 path = storage._inside(service.root, task["path"])
                 actual, _ = storage._parse_record(path, path.read_bytes(), kinds=("task",))
+                state_store.apply_revision(service.root, actual)
                 if actual["revision"] == task["revision"]:
                     path.unlink()
             raise

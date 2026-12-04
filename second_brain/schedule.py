@@ -5,7 +5,7 @@ import hashlib
 import json
 import re
 
-from . import storage
+from . import state_store, storage
 from .evidence import linked_source, resolve_source, verify_sources
 from .planning import Planning, TASK_SCALARS, validate_due
 
@@ -172,6 +172,7 @@ class Schedule:
                       "revision": revision, "requestHash": _hash(request), "before": proposal["before"]}
             updated = _with_change(self.root, path, record, header, change, entries)
             saved, _ = storage._parse_record(path, updated, kinds=("task",), optional_scalars=TASK_SCALARS)
+            state_store.apply_revision(self.root, saved)
             entry = schedule_history(saved, context["path"])[-1]
             storage.replace_bytes(path, data, updated)
             return {**proposal, field: value, "taskRevision": saved["revision"], "replayed": False, "change": entry}

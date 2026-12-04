@@ -6,7 +6,7 @@ import json
 from pathlib import PurePosixPath
 import re
 
-from . import storage
+from . import state_store, storage
 
 
 _META = "<!-- brain-cycle: "
@@ -255,6 +255,7 @@ class Cycles:
             header = storage._patch_header(header, plan, {CYCLE_SEAL: _digest([meta, rows])})
             saved = header + (body + newline.join(lines)).encode()
             record, _ = storage._parse_record(path, saved, kinds=("plan",), optional_scalars=(CYCLE_SEAL,))
+            state_store.apply_revision(self.planning.root, record)
             result = self.planning._view(path, record)
             # Native Markdown editors do not take the CLI lock. Recheck the other
             # files once the snapshot is ready; replace_bytes guards the plan itself.

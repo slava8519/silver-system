@@ -39,7 +39,7 @@ RUNTIME_FILES = {
         project_membership.py project_updates.py project_updates_cli.py query.py questions.py
         refresh.py refresh_people.py refresh_planning.py refresh_projects.py relation_map.py
         relation_map_cli.py report_cli.py report_defaults.py report_sources.py report_web.py
-        reports.py routing.py schedule.py search.py search_index.py search_sections.py storage.py teams.py teams_cli.py vault_check.py
+        reports.py routing.py schedule.py search.py search_index.py search_sections.py state_migrate.py state_store.py storage.py teams.py teams_cli.py vault_check.py
         guide_web.py web_language.py web-messages.en.json webserver.py weekly_evidence.py weekly_report.py work_control.py workspace.py
     """,
     "second_brain/web": """

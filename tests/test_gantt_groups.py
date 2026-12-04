@@ -47,6 +47,7 @@ class GanttGroupTests(unittest.TestCase):
         self.assertEqual(self.service.detail(self.period, kind, identifier)["revision"], saved["revision"])
 
     def test_parent_journal_stays_in_its_section_and_recovers_legacy_rows(self):
+        from second_brain import state_store
         parent = self.plans.create_task("Исследование")["id"]
         child = self.plans.create_task("Образец")["id"]
         for task in (parent, child):
@@ -60,36 +61,46 @@ class GanttGroupTests(unittest.TestCase):
         summary = self.edit("plan", self.period, "Исследуем")
         reparent(None)
         path = self.root / summary["path"]
-        lines = path.read_text().splitlines(keepends=True)
-        positions = [i for i, line in enumerate(lines) if " <!-- brain-plan-parent: " in line]
-        self.assertEqual(len(positions), 2)
-        self.assertLess(positions[-1], lines.index("## Последнее\n"))
-        # Older files kept the last change at EOF inside the brief.
-        displaced = lines.pop(positions[-1])
-        path.write_text("".join(lines) + "\n" + displaced)
-        detail = self.service.detail(self.period, "plan", self.period)
+        self.assertNotIn(" <!-- brain-plan-parent: ", path.read_text())
+        self.assertEqual(state_store.read_state(self.root, "plan", self.period)["parents"], {})
+        # Legacy files without JSON state may contain displaced parent rows at EOF inside the brief.
+        legacy_plan = self.plans.create_plan("Прежний период")["id"]
+        for task in (parent, child):
+            self.plans.add_task(legacy_plan, task)
+        self.service.edit(legacy_plan, "plan", legacy_plan, {
+            "revision": self.service.detail(legacy_plan, "plan", legacy_plan)["revision"],
+            "field": "latest", "actor": "manual", "text": "Запуск",
+        })
+        legacy_summary = self.service.edit(legacy_plan, "plan", legacy_plan, {
+            "revision": self.service.detail(legacy_plan, "plan", legacy_plan)["revision"],
+            "field": "brief", "actor": "manual", "text": "Исследуем",
+        })
+        legacy_path = self.root / legacy_summary["path"]
+        displaced_set = f'- Образец → Исследование <!-- brain-plan-parent: {{"child":"{child}","parent":"{parent}"}} -->\n'
+        displaced_clear = f'- Образец → верхний уровень <!-- brain-plan-parent: {{"child":"{child}","parent":null}} -->\n'
+        legacy_path.write_text(legacy_path.read_text() + "\n" + displaced_set + displaced_clear)
+        detail = self.service.detail(legacy_plan, "plan", legacy_plan)
         self.assertEqual((detail["brief"]["text"], detail["latestTotal"]), ("Исследуем", 1))
         self.assertTrue(list(GanttFeedback(self.root).pending()))
-        self.assertTrue(Cycles(self.root).preview(self.period)["revision"])
-        self.assertNotIn(child, parent_links(path.read_text()))
-        example = ('\n## Примеры\n\n```md\n' + displaced + '```\n'
+        self.assertTrue(Cycles(self.root).preview(legacy_plan)["revision"])
+        self.assertNotIn(child, parent_links(legacy_path.read_text(), root=self.root, plan_id=legacy_plan))
+        example = ('\n## Примеры\n\n```md\n' + displaced_set + '```\n'
                    '- Синтаксис `имя <!-- brain-plan-parent: пример -->`.\n'
                    '- Обозначение %% пример <!-- brain-plan-parent: другое --> %% видно в редакторе.\n')
-        path.write_text(path.read_text() + example)
-        reparent(parent)
-        saved = path.read_text()
+        legacy_path.write_text(legacy_path.read_text() + example)
+        set_parent(self.plans, legacy_plan, child, parent, self.plans.view(legacy_plan)["revision"])
+        saved = legacy_path.read_text()
         self.assertTrue(saved.endswith(example))
-        saved = saved[:-len(example)]
-        self.assertEqual(parent_links(saved)[child], parent)
-        self.assertEqual(saved.count(" <!-- brain-plan-parent: "), 3)
-        self.assertLess(saved.rindex(" <!-- brain-plan-parent: "), saved.index("## Последнее"))
+        self.assertEqual(parent_links(saved, root=self.root, plan_id=legacy_plan)[child], parent)
+        self.assertEqual(state_store.read_state(self.root, "plan", legacy_plan)["parents"], {child: parent})
 
     def test_readding_last_weight_keeps_brief_and_legacy_weight_readable(self):
+        from second_brain import state_store
         progress = Progress(self.root)
         kr = self.kr["id"]
 
-        def weight(value):
-            progress.set_weight(kr, weight=value, revision=self.service.okr.show(kr)["revision"])
+        def weight(value, target_kr=kr):
+            progress.set_weight(target_kr, weight=value, revision=self.service.okr.show(target_kr)["revision"])
 
         weight("0.5")
         self.edit("key_result", kr, "Событие", field="latest")
@@ -97,17 +108,21 @@ class GanttGroupTests(unittest.TestCase):
         weight(None)
         weight(1)
         path = self.root / summary["path"]
-        text = path.read_text()
-        self.assertLess(text.index(" <!-- okr-edge-weight: "), text.index("## Последнее"))
-        lines = text.splitlines(keepends=True)
-        index = next(i for i, s in enumerate(lines) if " <!-- okr-edge-weight: " in s)
-        displaced = lines.pop(index)
-        path.write_text("".join(lines) + "\n" + displaced)
-        self.assertEqual(self.service.detail(self.period, "key_result", kr)["brief"]["text"], "Сводка")
-        weight("0.3")
-        text = path.read_text()
-        self.assertEqual(self.service.okr.show(kr)["weight"], "0.3")
-        self.assertLess(text.index(" <!-- okr-edge-weight: "), text.index("## Последнее"))
+        self.assertNotIn(" <!-- okr-edge-weight: ", path.read_text())
+        self.assertEqual(self.service.okr.show(kr)["weight"], "1")
+        # Legacy KR with displaced weight row below ## Последнее remains readable and migrates cleanly on write.
+        legacy_kr = self.service.okr.create("Прежний результат", objective_id=self.goal["id"])["id"]
+        self.edit("key_result", legacy_kr, "Событие", field="latest")
+        legacy_summary = self.edit("key_result", legacy_kr, "Сводка")
+        legacy_path = self.root / legacy_summary["path"]
+        displaced = f'- Вклад в цель · вес 0.5 <!-- okr-edge-weight: {{"kind":"objective","id":"{self.goal["id"]}"}} -->\n'
+        legacy_path.write_text(legacy_path.read_text() + "\n" + displaced)
+        self.assertEqual(self.service.detail(self.period, "key_result", legacy_kr)["brief"]["text"], "Сводка")
+        self.assertEqual(self.service.okr.show(legacy_kr)["weight"], "0.5")
+        weight("0.3", kr)
+        weight("0.3", legacy_kr)
+        self.assertEqual(self.service.okr.show(legacy_kr)["weight"], "0.3")
+        self.assertEqual(state_store.read_state(self.root, "key_result", legacy_kr)["weights"]["objective"][self.goal["id"]], "0.3")
 
     def test_independent_canonical_cards_journal_and_evidence(self):
         task = self.plans.create_task("Работа")

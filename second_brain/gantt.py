@@ -7,7 +7,7 @@ from pathlib import PurePosixPath
 import re
 import uuid
 
-from . import storage
+from . import state_store, storage
 from .evidence import linked_source, require_event_date, verify_sources
 from .markdown_sections import fenced_lines, has_marker
 from .planning import Planning, TASK_SCALARS, validate_due
@@ -65,14 +65,14 @@ def _empty():
     return {"text": "", "author": None, "manual": False, "updated": None, "sources": []}
 
 
-def _initial_empty_brief(entry, lines, code):
+def _initial_empty_brief(entry, lines, code, *, record=None, root=None):
     """Recognize only the exact empty first save written by earlier editors."""
     if entry["author"] != "manual" or entry["text"] or entry["sources"] or not entry["updated"]:
         return False
     expected = {"field": "brief", "actor": "manual", "updated": entry["updated"], "entryId": None,
                 "before": "", "after": "", "beforeAuthor": None, "beforeManual": False,
                 "beforeSources": [], "sources": [], "beforeDate": None, "date": None}
-    return [c for c in _changes(lines, code) if c.get("field") == "brief"] == [expected]
+    return [c for c in _changes_for(record, lines, code, root=root) if c.get("field") == "brief"] == [expected]
 
 
 def _journal_regions(lines):
@@ -86,7 +86,7 @@ def _journal_regions(lines):
     return protected, append_at
 
 
-def _entries(lines, field, *, code=None, base=1, bounds=None):
+def _entries(lines, field, *, code=None, base=1, bounds=None, record=None, root=None):
     """Read managed text and ordinary owner-written paragraphs under the same heading."""
     if code is None:
         code, _ = _journal_regions(lines)
@@ -145,7 +145,7 @@ def _entries(lines, field, *, code=None, base=1, bounds=None):
                         entry["text"] = "\n\n".join(filter(None, (text, refs)))
             except (KeyError, TypeError, ValueError) as error:
                 raise storage.ConflictError(f"Проверьте служебные поля Ганта, строка {base + pos}.") from error
-            if field == "brief" and _initial_empty_brief(entry, lines, code):
+            if field == "brief" and _initial_empty_brief(entry, lines, code, record=record, root=root):
                 entry = _empty()
             if field == "latest":
                 if entry["id"] in saved_ids:
@@ -171,7 +171,7 @@ def _entries(lines, field, *, code=None, base=1, bounds=None):
     if native:
         # A previous release persisted positional IDs. Keep existing links,
         # including history for deleted events, when numbering native prose.
-        for change in _changes(lines, code):
+        for change in _changes_for(record, lines, code, root=root):
             if change.get("field") == "latest" and isinstance(change.get("entryId"), str):
                 saved_ids.add(change["entryId"])
         number = 1
@@ -210,17 +210,33 @@ def _changes(lines, code=None, base=1, *, with_lines=False):
     return changes
 
 
+def _changes_for(record, lines, code=None, base=1, *, root=None, with_lines=False):
+    if root is not None and record is not None:
+        present, raw = state_store.get_domain(root, record["type"], record["id"], "ganttHistory")
+        if present:
+            location = state_store.relative_path(root, record["type"], record["id"])
+            if not isinstance(raw, list) or any(not isinstance(item, dict) for item in raw):
+                raise storage.ConflictError(f"Повреждена служебная история Ганта в файле состояния {location}.")
+            return [dict(item) for item in raw]
+    return _changes(lines, code, base, with_lines=with_lines)
+
+
+def _prepare_history(root, record, lines, change):
+    existing = _changes_for(record, lines, root=root)
+    return state_store.prepare_domains(root, record["type"], record["id"], {"ganttHistory": [*existing, change]})
+
+
 def _deleted():
     # The owner removed a previously recorded block using a Markdown editor.
     return {**_empty(), "author": "manual", "manual": True, "deleted": True}
 
 
-def _row_fields(record, *, all_entries=False, with_lines=False, all_history=False):
+def _row_fields(record, *, all_entries=False, with_lines=False, all_history=False, root=None):
     lines = record["body"].splitlines(keepends=True)
     base = record["body_start"]
     code, _ = _journal_regions(lines)
-    changes = _changes(lines, code, base, with_lines=with_lines)
-    brief = _entries(lines, "brief", code=code, base=base)
+    changes = _changes_for(record, lines, code, base, root=root, with_lines=with_lines)
+    brief = _entries(lines, "brief", code=code, base=base, record=record, root=root)
     if brief:
         summary = brief[0][0]
         if with_lines:
@@ -230,7 +246,7 @@ def _row_fields(record, *, all_entries=False, with_lines=False, all_history=Fals
     else:
         summary = _empty()
     latest = []
-    for entry, start, _ in _entries(lines, "latest", code=code, base=base):
+    for entry, start, _ in _entries(lines, "latest", code=code, base=base, record=record, root=root):
         if with_lines:
             entry["line"] = base + start + int(lines[start].startswith(_OPEN))
         latest.append(entry)
@@ -306,7 +322,7 @@ class Gantt:
         return {**self.planning._task_summary(path, record, self.planning._project_directions([record])),
                 "readiness": current_readiness(self.root, record),
                 "scheduleHistory": list(resolved_history(self.root, reversed(dates[-8:]))), "scheduleHistoryTotal": len(dates),
-                **_row_fields(record, all_entries=all_entries)}
+                **_row_fields(record, all_entries=all_entries, root=self.root)}
 
     def edit(self, data, *, accepted_manual_revision=None):
         if not isinstance(data, dict) or data.get("actor") not in ("ai", "manual"):
@@ -345,18 +361,21 @@ class Gantt:
                 header = storage._patch_header(header, record, {"start": start})
                 change = {"before": previous_start, "after": start}
             else:
-                change = write_entry(self.root, path, data, lines, newline, updated, accepted_manual_revision)
+                change = write_entry(self.root, path, data, lines, newline, updated, accepted_manual_revision, record=record)
             if change is None:
                 return current
-            _write_history(lines, {**change, "field": field, "actor": actor, "updated": updated}, newline)
+            history_entry = {**change, "field": field, "actor": actor, "updated": updated}
+            s_path, s_before, s_after = _prepare_history(self.root, record, lines, history_entry)
             after = header + "".join(lines).encode()
             saved, _ = storage._parse_record(path, after, kinds=("task",), optional_scalars=TASK_SCALARS)
-            result = self._detail(path, saved)
             storage.replace_bytes(path, before, after)
-            return result
+            s_path.parent.mkdir(parents=True, exist_ok=True)
+            storage.replace_bytes(s_path, s_before, s_after)
+            state_store.apply_revision(self.root, saved, state_bytes=s_after)
+            return self._detail(path, saved)
 
 
-def write_entry(root, path, data, lines, newline, updated, accepted_manual_revision):
+def write_entry(root, path, data, lines, newline, updated, accepted_manual_revision, *, record=None):
     field, actor, entry_id = data["field"], data["actor"], data.get("entryId")
     text = data.get("text")
     if not isinstance(text, str):
@@ -372,19 +391,19 @@ def write_entry(root, path, data, lines, newline, updated, accepted_manual_revis
         raise ValueError("Закройте блок кода в тексте записи.")
     code, append_at = _journal_regions(lines)
     bounds = _window(lines, field, code, 1)
-    entries = _entries(lines, field, bounds=bounds, code=code) if bounds else []
+    entries = _entries(lines, field, bounds=bounds, code=code, record=record, root=root) if bounds else []
     old = None
     previous = _empty()
     if field == "brief":
         if entry_id is not None:
             raise ValueError("ID события допустим только для поля latest.")
         old = entries[0] if entries else None
-        if not old and any(c.get("field") == "brief" for c in _changes(lines, code)):
+        if not old and any(c.get("field") == "brief" for c in _changes_for(record, lines, code, root=root)):
             previous = _deleted()
     elif entry_id is not None:
         old = next((row for row in entries if row[0]["id"] == entry_id), None)
         if not old:
-            if not any(c.get("field") == "latest" and c.get("entryId") == entry_id for c in _changes(lines, code)):
+            if not any(c.get("field") == "latest" and c.get("entryId") == entry_id for c in _changes_for(record, lines, code, root=root)):
                 raise storage.ConflictError("Событие не найдено. Перечитайте карточку.")
             previous = _deleted()
     if old:
@@ -424,7 +443,7 @@ def write_entry(root, path, data, lines, newline, updated, accepted_manual_revis
     if actor == "ai" and field == "latest" and entry_id is None:
         protected = {e["id"] for e, _, _ in entries if e["manual"]}
         live = {e["id"] for e, _, _ in entries}
-        for change in _changes(lines, code):
+        for change in _changes_for(record, lines, code, root=root):
             if (change.get("field") == "latest" and (change["entryId"] in protected or change["entryId"] not in live)
                     and change["after"] == text and change.get("date") == entry.get("date")
                     and _source_keys(change.get("sources", [])) == _source_keys(sources)):

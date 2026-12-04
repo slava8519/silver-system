@@ -60,6 +60,7 @@ from . import (
     schedule,
     search,
     search_index,
+    state_migrate,
     storage,
     teams,
     vault_check as vault_check_mod,
@@ -675,12 +676,21 @@ def _tool_definitions():
         },
         {
             "name": "vault_check",
-            "description": "Verify vault integrity and citations, refresh summaries and histories, or rebuild search indexes.",
+            "description": (
+                "Verify vault integrity and citations, refresh summaries and histories, "
+                "rebuild search indexes, or migrate legacy Markdown comment state to Settings/State/."
+            ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["check", "refresh_all", "rebuild"], "default": "check"},
+                    "action": {
+                        "type": "string",
+                        "enum": ["check", "refresh_all", "rebuild", "migrate_state"],
+                        "default": "check",
+                    },
                     "snapshot": {"type": "string"},
+                    "apply": {"type": "boolean", "default": False},
+                    "strip_markdown": {"type": "boolean", "default": False},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 20},
                     "offset": {"type": "integer", "minimum": 0},
                 },
@@ -2028,6 +2038,12 @@ class SecondBrainMCPServer:
         if action == "rebuild":
             search.rebuild(self.root)
             return {"vault": str(self.root), "index": "rebuilt"}
+        if action == "migrate_state":
+            return state_migrate.migrate_state(
+                self.root,
+                apply=_optional_bool(args, "apply", False),
+                strip_markdown=_optional_bool(args, "strip_markdown", False),
+            )
         raise ValueError(f"Unsupported vault_check action '{action}'.")
 
     def _tool_open_web(self, args):

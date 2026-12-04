@@ -3,14 +3,14 @@
 import json
 import re
 
-from . import brief, storage
-from .markdown_sections import fenced_lines, has_marker, write_section_row
+from . import brief, state_store, storage
+from .markdown_sections import fenced_lines, has_marker
 
 
 _PARENT = " <!-- brain-plan-parent: "
 
 
-def parent_links(body):
+def _legacy_parent_links(body):
     parents = {}
     if _PARENT not in body:
         return parents
@@ -34,6 +34,25 @@ def parent_links(body):
         except (ValueError, TypeError, KeyError) as error:
             raise ValueError("Проверьте запись вложенности в карточке плана.") from error
     return parents
+
+
+def _validate_state_parents(raw, location):
+    if not isinstance(raw, dict):
+        raise storage.ConflictError(f"Проверьте запись вложенности в файле состояния {location}.")
+    parents = {}
+    for child, parent in raw.items():
+        if not isinstance(child, str) or not child.strip() or not isinstance(parent, str) or not parent.strip():
+            raise storage.ConflictError(f"Проверьте запись вложенности в файле состояния {location}.")
+        parents[child] = parent
+    return parents
+
+
+def parent_links(body, *, root=None, plan_id=None):
+    if root is not None and plan_id is not None:
+        present, raw = state_store.get_domain(root, "plan", plan_id, "parents")
+        if present:
+            return _validate_state_parents(raw, state_store.relative_path(root, "plan", plan_id))
+    return _legacy_parent_links(body)
 
 
 def check_parents(parents):
@@ -64,22 +83,21 @@ def set_parent(planning, plan_id, task_id, parent_id, revision):
         parent = members.get(parent_id)
         if not child or child.get("missing") or (parent_id is not None and (not parent or parent.get("missing"))):
             raise ValueError("Выберите существующие работы этого плана.")
-        parents = parent_links(record["body"])
+        parents = parent_links(record["body"], root=planning.root, plan_id=plan_id)
         if parents.get(task_id) != parent_id:
             if revision != record["revision"]:
                 raise storage.ConflictError("План изменился. Перечитайте его перед изменением вложенности.")
-            if parent_id:
-                parents[task_id] = parent_id
-                check_parents(parents)
-            name = storage.markdown_link(child["title"], planning.root / child["path"], path.parent)
-            target = storage.markdown_link(parent["title"], planning.root / parent["path"], path.parent) if parent else "верхний уровень"
-            event = storage.comment_json({"child": task_id, "parent": parent_id})
-            newline = storage.header_newline(header)
-            line = f"- {name} → {target}{_PARENT}{event} -->"
-            body = write_section_row(record["body"], "## Вложенность работ", _PARENT, line, newline)
-            saved = header + body.encode()
-            storage.replace_bytes(path, raw, saved)
-            revision = storage._parse_record(path, saved, kinds=("plan",))[0]["revision"]
+            updated_parents = dict(parents)
+            if parent_id is None:
+                updated_parents.pop(task_id, None)
+            else:
+                updated_parents[task_id] = parent_id
+                check_parents(updated_parents)
+            updated_parents = dict(sorted(updated_parents.items()))
+            _, state_bytes = state_store.write_domain(planning.root, "plan", plan_id, "parents", updated_parents)
+            revision = state_store.effective_revision(
+                planning.root, "plan", plan_id, record["md_revision"], state_bytes=state_bytes
+            )
         else:
             revision = record["revision"]
         return {"id": plan_id, "taskId": task_id, "parentId": parent_id, "revision": revision}

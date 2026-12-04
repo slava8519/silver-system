@@ -155,9 +155,12 @@ class PlanScopeTests(unittest.TestCase):
         self.change("key_result", trial, None)
         self.assertEqual(self.board()["progress"]["value"], "44")
         text = (self.root / board["plan"]["path"]).read_text()
-        self.assertEqual(text.count(" <!-- plan-scope: "), 2)
-        self.assertIn(reason, text)
-        self.assertIn("Возвращено в расчёт", text)
+        self.assertEqual(text.count(" <!-- plan-scope: "), 0)
+        from second_brain import state_store
+        state = state_store.read_state(self.root, "plan", self.plan)
+        self.assertEqual(len(state["scopeHistory"]), 2)
+        self.assertEqual(state["scopeHistory"][0]["reason"], reason)
+        self.assertIsNone(state["scopeHistory"][1]["reason"])
 
     def test_task_exclusion_and_closed_snapshot_stay_in_the_selected_period(self):
         task = self.task("Этикетка", 45)
@@ -224,7 +227,10 @@ class PlanScopeTests(unittest.TestCase):
         self.assertEqual(self.change("group", group, None, rev), restored)
         self.assertNotIn("exclusions", self.board()["plan"])
         text = (self.root / self.board()["plan"]["path"]).read_text()
-        self.assertIn("Лаборатория · Возвращено в расчёт", text)
+        self.assertNotIn(" <!-- plan-scope: ", text)
+        from second_brain import state_store
+        history = state_store.read_state(self.root, "plan", self.plan)["scopeHistory"]
+        self.assertEqual((history[-1]["title"], history[-1]["reason"]), ("Лаборатория", None))
 
     def test_missing_active_values_and_weights_and_cli_restore(self):
         first, second, spare = self.task("A", 0), self.task("Б"), self.task("В")

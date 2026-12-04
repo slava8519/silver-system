@@ -9,7 +9,7 @@ import re
 from urllib.parse import unquote, urlsplit
 
 from . import archive_reader, cycles, dependencies, evidence, gantt, okr, okr_criteria, okr_links, okr_progress, people
-from . import plan_scope, plan_tree, planning, project_membership, project_updates, reports, storage, teams
+from . import plan_scope, plan_tree, planning, project_membership, project_updates, reports, state_store, storage, teams
 from .gantt_group_cards import GROUP_FIELDS, GROUP_FOLDER
 from .markdown_sections import fenced_lines
 from .schedule import schedule_history
@@ -188,14 +188,14 @@ def _body_links(root, record, path, report, declared_archives):
     kind, base = record["type"], record["body_start"]
     lines = record["body"].splitlines()
     if kind in ("plan", "objective", "key_result", "gantt_group"):
-        gantt._row_fields(record, all_entries=True)
+        gantt._row_fields(record, all_entries=True, root=root)
     if kind == "plan":
         closed = cycles.closed_metadata(record)
         if closed:
             cycles.frozen_rows(record, closed)
             return
-        plan_scope.decisions(record)
-        plan_tree.check_parents(plan_tree.parent_links(record["body"]))
+        plan_scope.decisions(record, root=root)
+        plan_tree.check_parents(plan_tree.parent_links(record["body"], root=root, plan_id=record["id"]))
     if kind in ("plan", "key_result"):
         planning._membership(record["body"])
         tasks, _ = okr_links._connections(lines, (planning._BEGIN, planning._END), "task")
@@ -215,11 +215,11 @@ def _body_links(root, record, path, report, declared_archives):
         start, due = (storage._iso_date(record.get(k)) for k in ("start", "due"))
         if start and due and start > due:
             report.add("record.date", path, record["field_lines"]["due"], "Согласованный срок раньше начала работы.")
-        gantt._row_fields(record, all_entries=True)
+        gantt._row_fields(record, all_entries=True, root=root)
         completion_sources = ((change["line"], source) for change in schedule_history(record, path)
                               if change["field"] == "completed" for source in change["sources"])
         _check_sources(root, path, completion_sources, report, prefix="completion", subject="завершения задачи")
-        readings = okr_progress._readings(record)
+        readings = okr_progress._readings(record, root=root)
         _check_sources(root, path, ((row["line"], row["source"]) for row in readings if row["source"]),
                        report, prefix="readiness", subject="готовности задачи", allow_originals=True)
     elif kind == "report_issue":
@@ -248,8 +248,37 @@ def _body_links(root, record, path, report, declared_archives):
         rows, _ = okr._ledger(record)
         source_lines = [(base + i, row["source"]) for i, row in rows]
         okr_criteria._read(record, source_lines=source_lines)
-        okr_progress._weights(record)
+        okr_progress._weights(record, root=root)
         _check_sources(root, path, source_lines, report)
+
+
+def _check_state_files(root, report, identities):
+    """Validate structured JSON state files under Settings/State/."""
+    base = root / state_store.STATE_DIR
+    try:
+        storage._inside(root, state_store.STATE_DIR)
+    except ValueError:
+        report.unreadable("state.unreadable", base, 0, "Раздел структурированного состояния недоступен.")
+        return
+    if not base.exists():
+        return
+    if base.is_symlink() or not base.is_dir():
+        report.unreadable("state.unreadable", base, 0, "Раздел структурированного состояния недоступен.")
+        return
+    for kind, state_path in state_store.iter_state_files(root):
+        try:
+            raw = state_path.read_bytes()
+        except OSError:
+            report.unreadable("state.unreadable", state_path, 0, "Не удалось прочитать файл структурированного состояния.")
+            continue
+        try:
+            data = state_store.parse_state(root, state_path, raw, expected_kind=kind)
+        except storage.ConflictError:
+            report.add("state.structure", state_path, 0, "Проверьте формат файла структурированного состояния.")
+            continue
+        matches = identities.get(data["id"], ())
+        if not any(found == kind for _, _, found in matches):
+            report.add("state.orphan", state_path, 0, "Не найдена карточка для файла структурированного состояния.")
 
 
 _REFS = {"note": {"direction": "direction"}, "project": {"direction": "direction"},
@@ -348,6 +377,7 @@ def check_records(root, report):
             line = int(coordinate[1]) if coordinate else min(record["body_start"], len(data.splitlines()))
             report.add("record.structure", path, line, "Проверьте служебные разделы и разметку в теле карточки.")
     _owner(root, report, links)
+    _check_state_files(root, report, identities)
     for path, line, target in archive_links:
         if target not in declared_archives:
             report.add("project.archive", path, line,
