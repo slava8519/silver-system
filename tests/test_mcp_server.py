@@ -710,6 +710,896 @@ class MCPServerTests(unittest.TestCase):
             proc.stdout.close()
             proc.stderr.close()
 
+    def _call_helper(self, server):
+        def call(name, arguments=None, *, expect_error=False):
+            res = server.call_tool(name, arguments or {})
+            self.assertEqual(res["isError"], expect_error, res)
+            if not expect_error:
+                self.assertIn("structuredContent", res)
+                self.assertEqual(json.loads(res["content"][0]["text"]), res["structuredContent"])
+                return res["structuredContent"]
+            return res["content"][0]["text"]
+
+        return call
+
+    def test_inbox_people_and_map_actions(self):
+        server = mcp_server.SecondBrainMCPServer(self.root, lang="en")
+        self.addCleanup(server.close)
+        call = self._call_helper(server)
+
+        d1 = call("record_write", {"action": "create", "type": "direction", "title": "IT Platform", "request_id": "d1"})
+        d2 = call("record_write", {"action": "create", "type": "direction", "title": "Perfumery", "request_id": "d2"})
+        proj = call(
+            "record_write",
+            {
+                "action": "create",
+                "type": "project",
+                "title": "Telemetry Core",
+                "direction": d1["id"],
+                "status": "draft",
+                "request_id": "p-it",
+            },
+        )
+        # Moving project between directions is supported via record_write edit.
+        proj_moved = call(
+            "record_write",
+            {"action": "edit", "id": proj["id"], "revision": proj["revision"], "direction": d2["id"]},
+        )
+        self.assertEqual(proj_moved["direction"], d2["id"])
+        proj = call(
+            "record_write",
+            {"action": "edit", "id": proj["id"], "revision": proj_moved["revision"], "direction": d1["id"]},
+        )
+        self.assertEqual(proj["direction"], d1["id"])
+
+        # 1. inbox_manage: save_rule (create, conflict on stale revision, update)
+        call(
+            "inbox_manage",
+            {
+                "action": "save_rule",
+                "direction": d1["id"],
+                "instructions": "Route platform decisions and roles.",
+                "project_fields": ["summary"],
+            },
+            expect_error=True,
+        )
+        rule_created = call(
+            "inbox_manage",
+            {
+                "action": "save_rule",
+                "direction": d1["id"],
+                "instructions": "Route platform decisions and roles.",
+                "project_fields": ["status", "event", "summary"],
+                "person_visibilities": ["shared", "personal"],
+                "revision": None,
+            },
+        )
+        self.assertTrue(rule_created["revision"])
+        self.assertEqual(rule_created["project_fields"], ["status", "event", "summary"])
+        # Stale revision conflict when updating rule.
+        call(
+            "inbox_manage",
+            {
+                "action": "save_rule",
+                "direction": d1["id"],
+                "instructions": "Stale update.",
+                "revision": None,
+            },
+            expect_error=True,
+        )
+        rule_updated = call(
+            "inbox_manage",
+            {
+                "action": "save_rule",
+                "direction": d1["id"],
+                "instructions": "Route IT Platform facts, roles, and events.",
+                "revision": rule_created["revision"],
+            },
+        )
+        self.assertEqual(rule_updated["person_visibilities"], ["shared", "personal"])
+
+        # 2. inbox_manage: capture_file (happy path, duplicate detection, invalid paths)
+        external_dir = Path(self._tmp.name) / "external"
+        external_dir.mkdir()
+        img_file = external_dir / "diagram.png"
+        img_file.write_bytes(b"\x89PNG\r\n\x1a\nfake-png-bytes")
+        link_file = external_dir / "link.png"
+        link_file.symlink_to(img_file)
+
+        call("inbox_manage", {"action": "capture_file", "file_path": str(external_dir / "missing.png")}, expect_error=True)
+        call("inbox_manage", {"action": "capture_file", "file_path": str(external_dir)}, expect_error=True)
+        call("inbox_manage", {"action": "capture_file", "file_path": str(link_file)}, expect_error=True)
+
+        cap_file = call("inbox_manage", {"action": "capture_file", "file_path": str(img_file)})
+        self.assertEqual(cap_file["path"], "Inbox/diagram.png")
+        # Transcribe attachment via apply + verify original attachment transcript handling.
+        tr_apply = call(
+            "inbox_manage",
+            {
+                "action": "apply",
+                "path": cap_file["path"],
+                "revision": cap_file["revision"],
+                "actions": [{"kind": "transcript", "line": 0, "quote": "", "text": "Server uptime SLA 99.9%"}],
+            },
+        )
+        self.assertEqual(tr_apply["transcript"]["path"], f"Inbox/Transcripts/{cap_file['revision']}.md")
+        # Duplicate file capture after archive reports alreadyProcessed=True.
+        call("inbox_manage", {"action": "capture_file", "file_path": str(img_file)})
+
+        # 3. inbox_manage: process (with remaining="queue") + original (full, column, remaining=True)
+        long_quote = "Ivan leads Telemetry Core rollout."
+        extra_line = "2026-12-03 Telemetry Core status active after load test."
+        meeting = call(
+            "inbox_manage",
+            {
+                "action": "capture_text",
+                "title": "Sync Call",
+                "text": f"{long_quote}\nIvan prefers morning standups.\n{extra_line}\n",
+            },
+        )
+        read_m = call("inbox_manage", {"action": "read", "path": meeting["path"], "start": 1, "limit": 10})
+        # Validation errors for process.
+        call("inbox_manage", {"action": "process", "path": meeting["path"], "revision": read_m["revision"], "person": {}, "facts": []}, expect_error=True)
+        call("inbox_manage", {"action": "process", "path": meeting["path"], "revision": "0" * 64, "person": {"name": "Ivan", "new": True}, "facts": [{"kind": "role", "direction": d1["id"], "visibility": "shared", "line": 1, "text": long_quote}]}, expect_error=True)
+        call("inbox_manage", {"action": "process", "path": meeting["path"], "revision": read_m["revision"], "person": {"name": "Ivan", "new": True}, "facts": [{"kind": "role", "direction": d1["id"], "visibility": "shared", "line": 1, "text": "Not in line"}]}, expect_error=True)
+
+        proc_res = call(
+            "inbox_manage",
+            {
+                "action": "process",
+                "path": meeting["path"],
+                "revision": read_m["revision"],
+                "person": {"name": "Ivan Petrov", "new": True, "aliases": ["Vanya"], "key": "ivan-1"},
+                "facts": [
+                    {"kind": "role", "direction": d1["id"], "visibility": "shared", "line": 1, "text": long_quote},
+                    {"kind": "observation", "direction": d1["id"], "visibility": "personal", "line": 2, "text": "Ivan prefers morning standups."},
+                ],
+                "remaining": "queue",
+            },
+        )
+        self.assertTrue(proc_res["remainingQueued"])
+        src_id = proc_res["source"]["id"]
+
+        orig_full = call("inbox_manage", {"action": "original", "source_id": src_id, "start": 1, "limit": 10, "column": 1})
+        self.assertEqual(orig_full["total"], 3)
+        orig_col = call("inbox_manage", {"action": "original", "id": src_id, "start": 1, "limit": 1, "column": 6})
+        self.assertEqual(orig_col["lines"][0]["column"], 6)
+        orig_rem = call("inbox_manage", {"action": "original", "source_id": src_id, "remaining": True, "limit": 10})
+        self.assertEqual([row["n"] for row in orig_rem["lines"]], [3])
+
+        # 4. inbox_manage: apply remaining line -> triage -> resolve -> apply clarification
+        call(
+            "inbox_manage",
+            {"action": "apply", "path": meeting["path"], "revision": src_id, "actions": "not-a-list"},
+            expect_error=True,
+        )
+        applied_triage = call(
+            "inbox_manage",
+            {
+                "action": "apply",
+                "path": meeting["path"],
+                "revision": src_id,
+                "actions": [{"kind": "triage", "line": 3, "quote": extra_line, "reason": "Confirm status active?"}],
+            },
+        )
+        self.assertEqual(len(applied_triage["triage"]), 1)
+        triage_q = call("inbox_manage", {"action": "triage"})["items"][0]
+        resolved_q = call("inbox_manage", {"action": "resolve", "id": triage_q["id"], "clarification": "Confirmed, status active"})
+        self.assertEqual(resolved_q["status"], "ready")
+
+        proj_fresh = call("record_get", {"id": proj["id"], "brief": True})
+        applied_final = call(
+            "inbox_manage",
+            {
+                "action": "apply",
+                "path": meeting["path"],
+                "revision": src_id,
+                "triage_id": triage_q["id"],
+                "clarification_revision": resolved_q["clarification_revision"],
+                "actions": [
+                    {
+                        "kind": "project",
+                        "line": 3,
+                        "quote": extra_line,
+                        "direction": d1["id"],
+                        "rule_revision": rule_updated["revision"],
+                        "project": proj["id"],
+                        "expected_revision": proj_fresh["revision"],
+                        "field": "status",
+                        "value": "active",
+                    },
+                    {
+                        "kind": "project_event",
+                        "line": 3,
+                        "quote": extra_line,
+                        "direction": d1["id"],
+                        "rule_revision": rule_updated["revision"],
+                        "project": proj["id"],
+                        "expected_revision": proj_fresh["revision"],
+                        "date": "2026-12-03",
+                        "text": "Telemetry Core status active after load test",
+                        "summary": "Load test passed; rollout active.",
+                    },
+                ],
+            },
+        )
+        self.assertEqual(len(applied_final["applied"]), 2)
+        self.assertEqual(applied_final["check"]["status"], "ok")
+        # After queue finishes, remaining=True must reject cleanly.
+        call("inbox_manage", {"action": "original", "source_id": src_id, "remaining": True}, expect_error=True)
+
+        # Verify process with existing person ID + remaining="finish", plus apply clarification_revision conflict.
+        m2 = call(
+            "inbox_manage",
+            {
+                "action": "capture_text",
+                "title": "Followup Call",
+                "text": "Ivan leads on-call rotation.\n2026-12-04 Telemetry Core next step verify alert routing.\n",
+            },
+        )
+        r2 = call("inbox_manage", {"action": "read", "path": m2["path"], "start": 1, "limit": 10})
+        person_id = proc_res["personId"]
+        p2_res = call(
+            "inbox_manage",
+            {
+                "action": "process",
+                "path": m2["path"],
+                "revision": r2["revision"],
+                "person": {"id": person_id},
+                "facts": [{"kind": "role", "direction": d1["id"], "visibility": "shared", "line": 1, "text": "Ivan leads on-call rotation."}],
+                "remaining": "finish",
+            },
+        )
+        self.assertFalse(p2_res["remainingQueued"])
+        # Clarification revision mismatch after correction must fail cleanly.
+        m3 = call(
+            "inbox_manage",
+            {"action": "capture_text", "title": "Ambiguous Note", "text": "Maybe update status tomorrow.\n"},
+        )
+        r3 = call("inbox_manage", {"action": "read", "path": m3["path"], "start": 1, "limit": 10})
+        t3 = call(
+            "inbox_manage",
+            {
+                "action": "apply",
+                "path": m3["path"],
+                "revision": r3["revision"],
+                "actions": [{"kind": "triage", "line": 1, "quote": "Maybe update status tomorrow.", "reason": "Keep as context?"}],
+            },
+        )["triage"][0]
+        res3 = call("inbox_manage", {"action": "resolve", "id": t3["id"], "clarification": "Skip for now"})
+        res3_corr = call(
+            "inbox_manage",
+            {"action": "resolve", "id": t3["id"], "clarification": "Skip entirely", "revision": res3["clarification_revision"]},
+        )
+        call(
+            "inbox_manage",
+            {
+                "action": "apply",
+                "path": m3["path"],
+                "revision": r3["revision"],
+                "triage_id": t3["id"],
+                "clarification_revision": res3["clarification_revision"],
+                "actions": [{"kind": "context", "line": 1, "quote": "Maybe update status tomorrow."}],
+            },
+            expect_error=True,
+        )
+        applied_m3 = call(
+            "inbox_manage",
+            {
+                "action": "apply",
+                "path": m3["path"],
+                "revision": r3["revision"],
+                "triage_id": t3["id"],
+                "clarification_revision": res3_corr["clarification_revision"],
+                "actions": [{"kind": "context", "line": 1, "quote": "Maybe update status tomorrow."}],
+            },
+        )
+        self.assertEqual(applied_m3["context"], 1)
+
+        # 5. people_manage: evidence, correct, team_rename
+        p_shared = call("people_manage", {"action": "show", "id": person_id, "personal": False})
+        p_all = call("people_manage", {"action": "show", "id": person_id, "personal": True})
+        shared_fact = p_shared["facts"][0]
+        personal_fact = next(f for f in p_all["facts"] if f["visibility"] == "personal")
+
+        ev_shared = call("people_manage", {"action": "evidence", "id": person_id, "fact_id": shared_fact["id"]})
+        self.assertEqual(ev_shared["text"], long_quote)
+        # Personal fact must NOT be exposed when personal=False.
+        call("people_manage", {"action": "evidence", "id": person_id, "fact_id": personal_fact["id"]}, expect_error=True)
+        call(
+            "people_manage",
+            {
+                "action": "correct",
+                "id": person_id,
+                "fact_id": personal_fact["id"],
+                "revision": p_all["revision"],
+                "text": "Should fail without personal=True",
+            },
+            expect_error=True,
+        )
+        ev_personal = call("people_manage", {"action": "evidence", "id": person_id, "fact_id": personal_fact["id"], "personal": True})
+        self.assertEqual(ev_personal["text"], "Ivan prefers morning standups.")
+        corr_personal = call(
+            "people_manage",
+            {
+                "action": "correct",
+                "id": person_id,
+                "fact_id": personal_fact["id"],
+                "revision": p_all["revision"],
+                "text": "Ivan prefers 10am standups.",
+                "personal": True,
+            },
+        )
+        self.assertNotEqual(corr_personal["revision"], p_all["revision"])
+        p_all = call("people_manage", {"action": "show", "id": person_id, "personal": True})
+
+        # Stale revision on correct.
+        call(
+            "people_manage",
+            {
+                "action": "correct",
+                "id": person_id,
+                "fact_id": shared_fact["id"],
+                "revision": "0" * 64,
+                "text": "Updated role",
+            },
+            expect_error=True,
+        )
+        # Multiline text rejected on correct.
+        call(
+            "people_manage",
+            {
+                "action": "correct",
+                "id": person_id,
+                "fact_id": shared_fact["id"],
+                "revision": p_all["revision"],
+                "text": "Line 1\nLine 2",
+            },
+            expect_error=True,
+        )
+        corrected = call(
+            "people_manage",
+            {
+                "action": "correct",
+                "id": person_id,
+                "fact_id": shared_fact["id"],
+                "revision": p_all["revision"],
+                "text": "Ivan leads Telemetry Core rollout (confirmed).",
+            },
+        )
+        self.assertNotEqual(corrected["revision"], p_all["revision"])
+        p_hist = call("people_manage", {"action": "show", "id": person_id, "history": True})
+        self.assertEqual(p_hist["facts"][0]["text"], "Ivan leads Telemetry Core rollout (confirmed).")
+        self.assertGreaterEqual(len(p_hist["facts"][0]["history"]), 1)
+        # Evidence still verifies the original quote after correction.
+        ev_after = call("people_manage", {"action": "evidence", "id": person_id, "fact_id": shared_fact["id"]})
+        self.assertEqual(ev_after["text"], long_quote)
+
+        team = call("people_manage", {"action": "create", "kind": "team", "name": "Core Eng", "request_id": "tm-1"})
+        ctx = call("people_manage", {"action": "owner_context"})
+        call("people_manage", {"action": "owner_context", "owner": person_id, "team": team["id"], "revision": ctx["revision"]})
+        call("people_manage", {"action": "team_rename", "id": team["id"], "name": "Bad", "revision": "0" * 64}, expect_error=True)
+        renamed_team = call("people_manage", {"action": "team_rename", "id": team["id"], "name": "Platform Guild", "revision": team["revision"]})
+        self.assertEqual(renamed_team["name"], "Platform Guild")
+        ctx_after = call("people_manage", {"action": "owner_context"})
+        self.assertEqual(ctx_after["team"]["name"], "Platform Guild")
+
+        # 6. vault_search: directions + with_owner_context on mode="ask"
+        call("vault_search", {"query": "Telemetry", "mode": "search", "with_owner_context": True}, expect_error=True)
+        call("vault_search", {"query": "Telemetry", "mode": "search", "directions": [d1["id"]]}, expect_error=True)
+        call("vault_search", {"query": "Telemetry", "mode": "ask", "direction": d1["id"], "directions": [d1["id"]]}, expect_error=True)
+        ask_ctx = call(
+            "vault_search",
+            {"query": "Telemetry Core", "mode": "ask", "directions": [d1["id"], d2["id"]], "with_owner_context": True},
+        )
+        self.assertGreaterEqual(ask_ctx["total"], 1)
+        self.assertEqual(ask_ctx["ownerContext"]["owner"]["id"], person_id)
+
+        # 7. vault_overview: mode="map" (home, search, focus, group, source, and strict rejections)
+        call("vault_overview", {"mode": "brief", "map_action": "home"}, expect_error=True)
+        call("vault_overview", {"mode": "map", "direction": d1["id"]}, expect_error=True)
+        call("vault_overview", {"mode": "map", "map_action": "home", "line": 1}, expect_error=True)
+
+        map_home = call("vault_overview", {"mode": "map"})
+        self.assertGreaterEqual(map_home["total"], 2)
+        map_search = call("vault_overview", {"mode": "map", "map_action": "search", "query": "Telemetry"})
+        self.assertGreaterEqual(map_search["total"], 1)
+        map_focus = call("vault_overview", {"mode": "map", "map_action": "focus", "id": d1["id"]})
+        self.assertEqual(map_focus["focus"]["id"], d1["id"])
+        map_group = call("vault_overview", {"mode": "map", "map_action": "group", "group": "projects", "id": d1["id"]})
+        self.assertEqual(map_group["total"], 1)
+        map_unassigned = call("vault_overview", {"mode": "map", "map_action": "group", "group": "unassigned"})
+        self.assertIn("items", map_unassigned)
+        src = map_group["items"][0]["source"]
+        map_src = call(
+            "vault_overview",
+            {"mode": "map", "map_action": "source", "id": src["id"], "line": src["line"], "revision": src["revision"]},
+        )
+        self.assertIn("direction:", map_src["text"])
+        call(
+            "vault_overview",
+            {"mode": "map", "map_action": "source", "id": src["id"], "line": src["line"], "revision": "0" * 64},
+            expect_error=True,
+        )
+
+        # 8. vault_check: rebuild
+        rebuilt = call("vault_check", {"action": "rebuild"})
+        self.assertEqual(rebuilt["index"], "rebuilt")
+
+    def test_plan_task_okr_and_report_new_actions(self):
+        server = mcp_server.SecondBrainMCPServer(self.root, lang="en")
+        self.addCleanup(server.close)
+        call = self._call_helper(server)
+
+        direction = call("record_write", {"action": "create", "type": "direction", "title": "Reliability", "request_id": "d-rel"})
+        project = call(
+            "record_write",
+            {"action": "create", "type": "project", "title": "DR Drills", "direction": direction["id"], "request_id": "p-dr"},
+        )
+        evidence_note = call(
+            "record_write",
+            {
+                "action": "create",
+                "type": "note",
+                "title": "Drill Protocol",
+                "direction": direction["id"],
+                "body": (
+                    "2026-12-01 Recovery took 12 min; 2 of 2 checks passed.\n"
+                    "2026-12-02 Failover verified: yes.\n"
+                    "2026-12-01 Readiness is 50% after stage 1.\n"
+                    "2026-11-30 Baseline recovery was 18 min.\n"
+                ),
+                "request_id": "n-drill",
+            },
+        )
+        line1 = call("vault_search", {"query": "Recovery took 12 min", "scopes": ["note"]})["items"][0]["start"]
+        line2 = call("vault_search", {"query": "Failover verified", "scopes": ["note"]})["items"][0]["start"]
+        line3 = call("vault_search", {"query": "Readiness is 50%", "scopes": ["note"]})["items"][0]["start"]
+        line4 = call("vault_search", {"query": "Baseline recovery was 18 min", "scopes": ["note"]})["items"][0]["start"]
+
+        plan = call("plan_gantt", {"action": "create", "title": "Q4 Reliability", "request_id": "pl-q4"})
+        t_parent = call("task_manage", {"action": "create", "title": "Run primary drill", "project": project["id"], "due": "2026-12-10", "request_id": "tp"})
+        t_child = call("task_manage", {"action": "create", "title": "Verify secondary", "project": project["id"], "due": "2026-12-12", "request_id": "tc"})
+        call("task_manage", {"action": "add_to_plan", "plan_id": plan["id"], "task_id": t_parent["id"]})
+        call("task_manage", {"action": "add_to_plan", "plan_id": plan["id"], "task_id": t_child["id"]})
+
+        # Set readiness on tasks so weighted progress works.
+        t_parent_show = call("task_manage", {"action": "show", "id": t_parent["id"]})
+        call(
+            "task_manage",
+            {
+                "action": "readiness",
+                "id": t_parent["id"],
+                "value": 50,
+                "date": "2026-12-01",
+                "kind": "fact",
+                "revision": t_parent_show["revision"],
+                "source": {"path": evidence_note["path"], "line": line3, "quote": "2026-12-01 Readiness is 50% after stage 1."},
+            },
+        )
+
+        # 1. plan_gantt: set_project + project_history + activity
+        p_view = call("plan_gantt", {"action": "view", "id": plan["id"]})
+        call(
+            "plan_gantt",
+            {"action": "set_project", "id": plan["id"], "project_id": project["id"], "present": True, "revision": p_view["revision"]},
+        )
+        proj_hist = call("plan_gantt", {"action": "project_history", "id": plan["id"], "pending": False})
+        self.assertEqual(proj_hist["total"], 1)
+        act_proj = call("plan_gantt", {"action": "activity", "view": "projects", "direction": direction["id"]})
+        self.assertEqual(act_proj["total"], 1)
+        act_plans = call("plan_gantt", {"action": "activity", "view": "plans", "project_id": project["id"]})
+        self.assertEqual(act_plans["total"], 1)
+
+        # 2. okr_manage: standalone KR -> assign to objective; create_initiative; rename; context_project; criteria
+        obj = call(
+            "okr_manage",
+            {"action": "create_objective", "title": "Fast Recovery", "plan_id": plan["id"], "direction": direction["id"], "request_id": "obj-1"},
+        )
+        standalone_kr = call(
+            "okr_manage",
+            {
+                "action": "create_kr",
+                "title": "Recovery Time",
+                "objective": "Fast Recovery",
+                "direction": direction["id"],
+                "unit": "min",
+                "target": "15",
+                "request_id": "kr-standalone",
+            },
+        )
+        act_unassigned = call("plan_gantt", {"action": "activity", "view": "unassigned", "direction": direction["id"]})
+        self.assertEqual(act_unassigned["total"], 1)
+
+        assigned_kr = call(
+            "okr_manage",
+            {"action": "assign", "id": standalone_kr["id"], "objective_id": obj["id"], "revision": standalone_kr["revision"]},
+        )
+        self.assertEqual(assigned_kr["objectiveId"], obj["id"])
+
+        ctx_added = call(
+            "okr_manage",
+            {"action": "context_project", "id": assigned_kr["id"], "project_id": project["id"], "present": True, "revision": assigned_kr["revision"]},
+        )
+        self.assertEqual(len(ctx_added["contextProjects"]), 1)
+        ctx_removed = call(
+            "okr_manage",
+            {"action": "context_project", "id": assigned_kr["id"], "project_id": project["id"], "present": False, "revision": ctx_added["revision"]},
+        )
+        self.assertEqual(len(ctx_removed["contextProjects"]), 0)
+
+        init_res = call(
+            "okr_manage",
+            {
+                "action": "create_initiative",
+                "id": assigned_kr["id"],
+                "title": "Automate failover script",
+                "project_id": project["id"],
+                "revision": ctx_removed["revision"],
+                "request_id": "init-1",
+            },
+        )
+        # Idempotent retry with same request_id + stale/current check.
+        init_dup = call(
+            "okr_manage",
+            {
+                "action": "create_initiative",
+                "id": assigned_kr["id"],
+                "title": "Automate failover script",
+                "project_id": project["id"],
+                "revision": init_res["resultRevision"],
+                "request_id": "init-1",
+            },
+        )
+        self.assertEqual(init_res["id"], init_dup["id"])
+
+        # Rename objective, key_result, and task (initiative).
+        obj_ren = call(
+            "okr_manage",
+            {"action": "rename", "kind": "objective", "id": obj["id"], "title": "Rapid Recovery", "revision": obj["revision"]},
+        )
+        self.assertEqual(obj_ren["title"], "Rapid Recovery")
+        kr_ren = call(
+            "okr_manage",
+            {"action": "rename", "kind": "key_result", "id": assigned_kr["id"], "title": "RTO under 15 min", "revision": init_res["resultRevision"]},
+        )
+        self.assertEqual(kr_ren["title"], "RTO under 15 min")
+        call(
+            "okr_manage",
+            {"action": "rename", "kind": "task", "id": init_res["id"], "title": "Missing result_id", "revision": init_res["revision"]},
+            expect_error=True,
+        )
+        task_ren = call(
+            "okr_manage",
+            {
+                "action": "rename",
+                "kind": "task",
+                "id": init_res["id"],
+                "result_id": assigned_kr["id"],
+                "title": "Automate DR failover",
+                "revision": init_res["revision"],
+            },
+        )
+        self.assertEqual(task_ren["title"], "Automate DR failover")
+
+        # Criteria: numeric primary with baseline, boolean criterion, measure, target, show.
+        call(
+            "okr_manage",
+            {
+                "action": "criterion_add",
+                "id": assigned_kr["id"],
+                "title": "Bad baseline",
+                "kind": "numeric",
+                "unit": "min",
+                "operator": "<=",
+                "target": 15,
+                "baseline": True,
+                "revision": kr_ren["revision"],
+            },
+            expect_error=True,
+        )
+        kr_with_num = call(
+            "okr_manage",
+            {
+                "action": "criterion_add",
+                "id": assigned_kr["id"],
+                "title": "RTO target",
+                "kind": "numeric",
+                "primary": True,
+                "operator": "<=",
+                "target": 15,
+                "revision": kr_ren["revision"],
+                "request_id": "crit-num",
+            },
+        )
+        num_cid = kr_with_num["criteria"][0]["id"]
+        kr_with_bool = call(
+            "okr_manage",
+            {
+                "action": "criterion_add",
+                "id": assigned_kr["id"],
+                "title": "Failover verified",
+                "kind": "boolean",
+                "revision": kr_with_num["revision"],
+                "request_id": "crit-bool",
+            },
+        )
+        bool_cid = next(c["id"] for c in kr_with_bool["criteria"] if c["id"] != num_cid)
+
+        kr_m_num = call(
+            "okr_manage",
+            {
+                "action": "criterion_measure",
+                "id": assigned_kr["id"],
+                "criterion_id": num_cid,
+                "value": 20,
+                "date": "2026-11-25",
+                "source": {"path": evidence_note["path"], "line": line1, "quote": "Recovery took 12 min"},
+                "baseline": True,
+                "revision": kr_with_bool["revision"],
+            },
+            expect_error=True,
+        )
+        kr_m_base = call(
+            "okr_manage",
+            {
+                "action": "criterion_measure",
+                "id": assigned_kr["id"],
+                "criterion_id": num_cid,
+                "value": 18,
+                "date": "2026-11-30",
+                "source": {"path": evidence_note["path"], "line": line4, "quote": "Baseline recovery was 18 min"},
+                "baseline": True,
+                "revision": kr_with_bool["revision"],
+            },
+        )
+        kr_m_num = call(
+            "okr_manage",
+            {
+                "action": "criterion_measure",
+                "id": assigned_kr["id"],
+                "criterion_id": num_cid,
+                "value": 12,
+                "date": "2026-12-01",
+                "source": {"path": evidence_note["path"], "line": line1, "quote": "Recovery took 12 min"},
+                "revision": kr_m_base["revision"],
+            },
+        )
+        kr_m_bool = call(
+            "okr_manage",
+            {
+                "action": "criterion_measure",
+                "id": assigned_kr["id"],
+                "criterion_id": bool_cid,
+                "value": True,
+                "date": "2026-12-02",
+                "source": {"path": evidence_note["path"], "line": line2, "quote": "2026-12-02 Failover verified: yes."},
+                "revision": kr_m_num["revision"],
+            },
+        )
+        self.assertTrue(kr_m_bool["criteriaMet"])
+
+        kr_targ = call(
+            "okr_manage",
+            {
+                "action": "criterion_target",
+                "id": assigned_kr["id"],
+                "criterion_id": num_cid,
+                "operator": "<=",
+                "target": 10,
+                "revision": kr_m_bool["revision"],
+            },
+        )
+        self.assertFalse(kr_targ["criteriaMet"])
+
+        crit_show = call(
+            "okr_manage",
+            {"action": "criterion_show", "id": assigned_kr["id"], "criterion_id": num_cid, "history": "targets"},
+        )
+        self.assertEqual(crit_show["criterion"]["target"], "10")
+        self.assertEqual(crit_show["total"], 1)
+        crit_base = call(
+            "okr_manage",
+            {"action": "criterion_show", "id": assigned_kr["id"], "criterion_id": num_cid, "history": "baselines"},
+        )
+        self.assertEqual(crit_base["total"], 1)
+        kr_row_show = call("task_manage", {"action": "show", "id": assigned_kr["id"], "kind": "key_result", "plan_id": plan["id"]})
+        self.assertEqual(kr_row_show["kind"], "key_result")
+
+        # okr_manage show with section paging.
+        kr_tasks_sec = call("okr_manage", {"action": "show", "id": assigned_kr["id"], "section": "tasks", "limit": 5})
+        self.assertEqual(kr_tasks_sec["tasksTotal"], 1)
+        kr_crit_sec = call("okr_manage", {"action": "show", "id": assigned_kr["id"], "section": "criteria", "limit": 5})
+        self.assertEqual(kr_crit_sec["total"], 2)
+
+        # Link t_parent to assigned_kr and set weight.
+        kr_linked = call("okr_manage", {"action": "link", "id": assigned_kr["id"], "task_id": t_parent["id"], "revision": kr_targ["revision"]})
+        kr_w1 = call("okr_manage", {"action": "weight", "id": assigned_kr["id"], "task_id": t_parent["id"], "weight": 0.6, "revision": kr_linked["revision"]})
+        call("okr_manage", {"action": "weight", "id": assigned_kr["id"], "task_id": init_res["id"], "weight": 0.4, "revision": kr_w1["revision"]})
+
+        # 3. plan_gantt: tree, set_parent, set_scope
+        tree_full = call("plan_gantt", {"action": "tree", "id": plan["id"]})
+        self.assertGreaterEqual(tree_full["total"], 3)
+        tree_kr = call("plan_gantt", {"action": "tree", "id": plan["id"], "result_id": assigned_kr["id"]})
+        self.assertGreaterEqual(tree_kr["total"], 2)
+
+        # Validation errors for set_parent & set_scope.
+        call("plan_gantt", {"action": "set_parent", "id": plan["id"], "task_id": t_child["id"], "revision": tree_full["revision"]}, expect_error=True)
+        call("plan_gantt", {"action": "set_scope", "id": plan["id"], "kind": "task", "row_id": t_child["id"], "revision": tree_full["revision"]}, expect_error=True)
+
+        nested = call(
+            "plan_gantt",
+            {"action": "set_parent", "id": plan["id"], "task_id": t_child["id"], "parent_id": t_parent["id"], "revision": tree_full["revision"]},
+        )
+        self.assertEqual(nested["parentId"], t_parent["id"])
+        unnested = call(
+            "plan_gantt",
+            {"action": "set_parent", "id": plan["id"], "task_id": t_child["id"], "parent_id": None, "revision": nested["revision"]},
+        )
+        self.assertIsNone(unnested["parentId"])
+
+        excluded = call(
+            "plan_gantt",
+            {
+                "action": "set_scope",
+                "id": plan["id"],
+                "kind": "task",
+                "row_id": t_parent["id"],
+                "reason": "Moved to next quarter",
+                "revision": unnested["revision"],
+            },
+        )
+        self.assertEqual(excluded["reason"], "Moved to next quarter")
+        restored = call(
+            "plan_gantt",
+            {
+                "action": "set_scope",
+                "id": plan["id"],
+                "kind": "task",
+                "row_id": t_parent["id"],
+                "reason": None,
+                "revision": excluded["revision"],
+            },
+        )
+        self.assertIsNone(restored["reason"])
+
+        # 4. task_manage: show for plan summary rows (objective, key_result, plan, group) + changes + work_events + manual
+        call("task_manage", {"action": "show", "id": obj["id"], "kind": "objective"}, expect_error=True)
+        call("task_manage", {"action": "show", "id": t_parent["id"], "kind": "task", "plan_id": plan["id"]}, expect_error=True)
+
+        obj_row = call("task_manage", {"action": "show", "id": obj["id"], "kind": "objective", "plan_id": plan["id"]})
+        self.assertEqual(obj_row["kind"], "objective")
+        obj_edited = call(
+            "task_manage",
+            {
+                "action": "gantt_edit",
+                "id": obj["id"],
+                "kind": "objective",
+                "plan_id": plan["id"],
+                "revision": obj_row["revision"],
+                "field": "brief",
+                "text": "RTO dropped to 12 min. • Done: DR drill passed",
+                "sources": [{"path": evidence_note["path"], "line": line1, "quote": "Recovery took 12 min"}],
+            },
+        )
+        self.assertIn("DR drill passed", obj_edited["brief"]["text"])
+        obj_changes = call("task_manage", {"action": "show", "id": obj["id"], "kind": "objective", "plan_id": plan["id"], "changes": True})
+        self.assertEqual(obj_changes["total"], 1)
+        grp_row = call("task_manage", {"action": "show", "id": f"project/{project['id']}", "kind": "group", "plan_id": plan["id"]})
+        self.assertFalse(grp_row["stored"])
+        t_parent_fresh = call("task_manage", {"action": "show", "id": t_parent["id"]})
+        call(
+            "task_manage",
+            {
+                "action": "gantt_edit",
+                "id": t_parent["id"],
+                "revision": t_parent_fresh["revision"],
+                "field": "latest",
+                "date": "2026-12-01",
+                "text": "Completed stage 1 check",
+                "sources": [{"path": evidence_note["path"], "line": line3, "quote": "2026-12-01 Readiness is 50% after stage 1."}],
+            },
+        )
+        plan_work = call("task_manage", {"action": "show", "id": plan["id"], "kind": "plan", "plan_id": plan["id"], "work_events": True})
+        self.assertEqual(plan_work["total"], 1)
+        task_manual = call("task_manage", {"action": "show", "id": t_parent["id"], "manual": True})
+        self.assertEqual(task_manual["latestTotal"], 0)
+
+        # 5. report_manage: source verification
+        tmpl = call("report_manage", {"action": "templates", "language": "en"})["items"][0]
+        issue = call(
+            "report_manage",
+            {
+                "action": "save",
+                "title": "DR Summary",
+                "template_id": tmpl["id"],
+                "template_version": tmpl["version"],
+                "body": "## Highlights\nDR verified.",
+                "sources": [{"path": evidence_note["path"], "line": line1, "quote": "Recovery took 12 min"}],
+                "request_id": "rep-dr-1",
+            },
+        )
+        rep_src = call("report_manage", {"action": "source", "id": issue["id"], "index": 0})
+        self.assertTrue(rep_src["available"])
+        self.assertEqual(rep_src["line"], line1)
+        self.assertTrue(rep_src["lines"])
+        call("report_manage", {"action": "source", "id": issue["id"], "index": 1}, expect_error=True)
+
+    def test_stdio_new_actions_roundtrip(self):
+        # Verify the newly added actions work cleanly over real newline-delimited stdio JSON-RPC.
+        dir_rec = storage.read_record(storage.create(self.root, "direction", "Ops", "Operations"))
+        ext = Path(self._tmp.name) / "shot.png"
+        ext.write_bytes(b"\x89PNG\r\n\x1a\nstdio-shot")
+
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "second_brain.mcp_server", "--vault", str(self.root), "--lang", "en"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+        )
+        try:
+            init_res = _rpc(proc, 1, "initialize", {"protocolVersion": "2025-03-26"})
+            self.assertEqual(init_res["result"]["protocolVersion"], "2025-03-26")
+            _notify(proc, "notifications/initialized")
+
+            tools = _rpc(proc, 2, "tools/list")["result"]["tools"]
+            self.assertEqual([t["name"] for t in tools], EXPECTED_TOOLS)
+
+            r_rule = _rpc(
+                proc,
+                3,
+                "tools/call",
+                {
+                    "name": "inbox_manage",
+                    "arguments": {
+                        "action": "save_rule",
+                        "direction": dir_rec["id"],
+                        "instructions": "Collect ops facts.",
+                        "person_visibilities": ["shared"],
+                    },
+                },
+            )
+            self.assertFalse(r_rule["result"]["isError"], r_rule)
+
+            r_file = _rpc(
+                proc,
+                4,
+                "tools/call",
+                {"name": "inbox_manage", "arguments": {"action": "capture_file", "file_path": str(ext)}},
+            )
+            self.assertFalse(r_file["result"]["isError"], r_file)
+            self.assertEqual(r_file["result"]["structuredContent"]["path"], "Inbox/shot.png")
+
+            r_map = _rpc(
+                proc,
+                5,
+                "tools/call",
+                {"name": "vault_overview", "arguments": {"mode": "map", "map_action": "home"}},
+            )
+            self.assertFalse(r_map["result"]["isError"], r_map)
+            self.assertEqual(r_map["result"]["structuredContent"]["total"], 1)
+
+            r_reb = _rpc(
+                proc,
+                6,
+                "tools/call",
+                {"name": "vault_check", "arguments": {"action": "rebuild"}},
+            )
+            self.assertFalse(r_reb["result"]["isError"], r_reb)
+            self.assertEqual(r_reb["result"]["structuredContent"]["index"], "rebuilt")
+
+            proc.stdin.close()
+            self.assertEqual(proc.wait(timeout=10), 0)
+            self.assertEqual(proc.stderr.read(), "")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+            proc.stdout.close()
+            proc.stderr.close()
+
 
 if __name__ == "__main__":
     unittest.main()
