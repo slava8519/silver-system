@@ -8,125 +8,25 @@ from pathlib import Path
 import re
 import stat
 
-from . import people, storage
+from . import inbox_archive, inbox_core, people, storage
+from .inbox_core import (
+    EXTENSIONS,
+    KINDS,
+    VISIBILITY,
+    _ARCHIVE_SUFFIX,
+    _HEADING,
+    _REMAINDER,
+    _SECTION_LABELS,
+    _TRANSCRIPT_HEADING,
+    _digest,
+    _file_digest,
+    _frontmatter_formatting,
+    _lines,
+    manual_remainder,
+    review_lines,
+    without_remainder,
+)
 from .storage import id_marker as _receipt_marker, markdown_label as _label, markdown_link as _link
-
-
-EXTENSIONS = {".md", ".txt"}
-_ARCHIVE_SUFFIX = re.compile(r"\.[a-z0-9]{1,16}\Z")
-_REMAINDER = "<!-- inbox-remaining: "
-_HEADING = re.compile(r"^\s{0,3}#{1,6}(?:\s|$)")
-_SECTION_LABELS = {
-    "", "встреча", "встреча команды", "протокол", "протокол встречи", "повестка",
-    "участники", "итоги", "решения", "договорённости", "следующие шаги",
-    "контекст", "заметки", "вопросы", "расшифровка", "стенограмма",
-    "meeting", "meeting notes", "minutes", "agenda", "attendees", "decisions",
-    "action items", "next steps", "notes", "transcript",
-}
-_TRANSCRIPT_HEADING = re.compile(
-    r"# Расшифровка \[исходного вложения\]\(\.\./\.\./Sources/Originals/([0-9a-f]{64})\.[a-z0-9]{1,16}\)")
-KINDS = {"role": "Роль", "fact": "Факт", "observation": "Наблюдение"}
-VISIBILITY = {"shared": "Общее", "personal": "Личное"}
-
-
-def _digest(data):
-    return hashlib.sha256(data).hexdigest()
-
-
-def _file_digest(path, destination=None):
-    digest = hashlib.sha256()
-    size = 0
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
-    with os.fdopen(fd, "rb") as reader:
-        if not stat.S_ISREG(os.fstat(reader.fileno()).st_mode):
-            raise ValueError("В Inbox ожидается обычный файл.")
-        for chunk in iter(lambda: reader.read(1024 * 1024), b""):
-            digest.update(chunk)
-            size += len(chunk)
-            if destination is not None:
-                destination.write(chunk)
-    return digest.hexdigest(), size
-
-
-def _lines(data):
-    try:
-        text = data.decode("utf-8-sig")
-    except UnicodeDecodeError as error:
-        raise ValueError("Для разбора нужен текстовый файл в UTF-8.") from error
-    if "\0" in text:
-        raise ValueError("Во входящем файле обнаружены двоичные данные.")
-    return text.splitlines()
-
-
-def _frontmatter_formatting(lines):
-    """Identify formatting in a leading properties block, preserving original line numbers."""
-    if not lines or lines[0].rstrip() != "---":
-        return set()
-    formatting = {1}
-    has_property = skip_value = False
-    for number, line in enumerate(lines[1:], 2):
-        if line.rstrip() in ("---", "..."):
-            return formatting | {number} if has_property else set()
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        if line[0].isspace() or line.startswith("- "):
-            if not has_property:
-                return set()
-            if skip_value:
-                formatting.add(number)
-            continue
-        field = re.fullmatch(r"([^:#]+):(?:[ \t]+(.*)|$)", line)
-        if not field:
-            return set()
-        has_property = True
-        key = field[1].strip(" \"'").casefold()
-        value = (field[2] or "").strip(" \"'").casefold()
-        skip_value = key in ("cssclasses", "cssclass")
-        document_kind = key == "type" and value in ("meeting", "minutes", "note", "встреча", "протокол", "заметка")
-        if skip_value or document_kind:
-            formatting.add(number)
-    return set()
-
-
-def review_lines(lines, *, markdown=True):
-    formatting = _frontmatter_formatting(lines) if markdown else set()
-    result = set()
-    for number, line in enumerate(lines, 1):
-        if number in formatting or not line.strip() or _TRANSCRIPT_HEADING.fullmatch(line):
-            continue
-        heading = _HEADING.match(line)
-        if heading:
-            label = re.sub(r"(?:^|\s)#+\s*$", "", line[heading.end():]).strip().rstrip(":").casefold()
-            if label in _SECTION_LABELS:
-                continue
-        result.add(number)
-    return result
-
-
-def manual_remainder(raw):
-    """Read the optional line selection; older manual receipts are complete."""
-    if not raw or _REMAINDER.encode() not in raw:
-        return None
-    from .batch import _MARKER, _stored_path
-    markers = [row.decode() for row in raw.splitlines() if row.startswith(_REMAINDER.encode())]
-    if not markers:
-        return None
-    try:
-        marker, = markers
-        state = people._markup(marker, _REMAINDER)
-        if (any(row.startswith(_MARKER.encode()) for row in raw.splitlines())
-                or not _stored_path(state["path"], "Inbox") or Path(state["path"]).suffix.lower() not in EXTENSIONS
-                or not isinstance(state["lines"], list) or not state["lines"]
-                or any(type(n) is not int or n < 1 for n in state["lines"])
-                or sorted(set(state["lines"])) != state["lines"]):
-            raise ValueError
-    except (KeyError, TypeError, ValueError) as error:
-        raise storage.ConflictError("Проверьте отметку оставшихся строк в квитанции разбора.") from error
-    return state
-
-
-def without_remainder(text):
-    return "".join(line for line in text.splitlines(keepends=True) if not line.startswith(_REMAINDER))
 
 
 def _page(lines, start, limit):
@@ -356,7 +256,6 @@ class Inbox:
                 os.replace(staged, path)
 
     def process(self, data):
-        from .inbox_archive import finish_review
         required = {"path", "revision", "person", "facts"}
         if (not isinstance(data, dict) or not required <= data.keys() <= required | {"remaining"}
                 or data.get("remaining", "finish") not in ("queue", "finish")):
@@ -379,7 +278,7 @@ class Inbox:
                                           remaining=data.get("remaining", "finish"))
         if "remaining" not in data:
             result.pop("remainingQueued")
-        return {**result, **finish_review(self, data["path"], digest)}
+        return {**result, **inbox_archive.finish_review(self, data["path"], digest)}
 
     def _process_person(self, incoming, raw, digest, choice, items, *, remaining=None):
         """Import one identity and its evidence under the caller's vault lock."""

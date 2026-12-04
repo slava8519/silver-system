@@ -7,9 +7,9 @@ import json
 import re
 import uuid
 
-from . import evidence, state_store, storage
-from .okr import (_check_date, _check_quote, _check_revision, _dated_observation, _latest_observation,
-                  _measured_date, _number, _observation_replayed, _text, _valid_revision)
+from . import evidence, plan_transaction, state_store, storage
+from .okr_core import (_check_date, _check_quote, _check_revision, _dated_observation, _latest_observation,
+                       _measured_date, _number, _observation_replayed, _parse_key_result, _text, _valid_revision)
 
 
 _BEGIN, _END = "<!-- okr-criteria -->", "<!-- /okr-criteria -->"
@@ -252,7 +252,6 @@ def summarize(root, record, metric_history, detailed):
 
 
 def _save(service, entry, existing_events, new_events, *, target=None):
-    from .okr import _parse_key_result
     path, original, record, header = entry
     all_events = [_event_to_state(e) for e in existing_events] + [_event_to_state(e) for e in new_events]
     # Validate full event stream in memory before touching disk.
@@ -266,13 +265,7 @@ def _save(service, entry, existing_events, new_events, *, target=None):
         header = storage._patch_header(header, record, {"target": target})
         updated = header + record["body"].encode("utf-8")
         saved, _ = _parse_key_result(path, updated)
-        storage.replace_bytes(path, original, updated)
-        try:
-            s_path.parent.mkdir(parents=True, exist_ok=True)
-            storage.replace_bytes(s_path, s_before, s_after)
-        except BaseException:
-            storage.replace_bytes(path, updated, original)
-            raise
+        plan_transaction.publish(service.root, [(path, original, updated), (s_path, s_before, s_after, path)])
     else:
         s_path.parent.mkdir(parents=True, exist_ok=True)
         storage.replace_bytes(s_path, s_before, s_after)

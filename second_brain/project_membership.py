@@ -1,8 +1,9 @@
 """A plan's explicitly chosen projects and the individual work selected from them."""
 
-from . import planning, state_store, storage
-from .cycles import closed_metadata
-from .okr import KeyResults, _text
+from . import plan_transaction, planning, project_feedback, state_store, storage
+from .cycle_snapshots import closed_metadata
+from .okr import KeyResults
+from .okr_core import _text
 from .okr_links import _connections, _remove
 from .teams import _check_revision, _ensure_section, _require_revision
 
@@ -50,25 +51,18 @@ class ProjectMembership:
                 "path": path.relative_to(self.root).as_posix(), "revision": plan["revision"], "changed": changed}
 
     def _save(self, entry, lines, **event):
-        from .project_feedback import _events_for, append_event
         path, original, record, header = entry
         relative = path.relative_to(self.root).as_posix()
         events = [{k: v for k, v in item.items() if k not in ("path", "line")}
-                  for item in _events_for(self.root, record, relative)]
-        append_event(events, **event)
+                  for item in project_feedback._events_for(self.root, record, relative)]
+        project_feedback.append_event(events, **event)
         updated = header + "".join(lines).encode()
         plan, _ = storage._parse_record(path, updated, kinds=("plan",))
         s_path, s_before, s_after = state_store.prepare_domains(
             self.root, "plan", plan["id"], {"projectChanges": events}
         )
         state_store.apply_revision(self.root, plan, state_bytes=s_after)
-        storage.replace_bytes(path, original, updated)
-        try:
-            s_path.parent.mkdir(parents=True, exist_ok=True)
-            storage.replace_bytes(s_path, s_before, s_after)
-        except BaseException:
-            storage.replace_bytes(path, updated, original)
-            raise
+        plan_transaction.publish(self.root, [(path, original, updated), (s_path, s_before, s_after, path)])
         return plan
 
     def set(self, plan_id, project_id, *, present, revision, actor="ai"):

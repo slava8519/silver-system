@@ -8,60 +8,19 @@ import re
 from urllib.parse import unquote
 import uuid
 
-from . import state_store, storage
-from .cycles import CYCLE_SEAL, closed_metadata, frozen_rows
-
-
-FOLDERS = {"task": "Tasks", "plan": "Plans"}
-TASK_SCALARS = ("project", "task_kind", "start", "baseline", "forecast", "completed", "gantt_reviewed")
-_MEMBER = re.compile(r"^\s*[-*+]\s+.+\s+<!-- task-id: ([A-Za-z0-9._~%\-]+) -->\s*$")
-_BEGIN, _END = "<!-- plan-members -->", "<!-- /plan-members -->"
-
-
-def validate_due(value):
-    if value is None:
-        return None
-    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
-        raise ValueError("Срок задачи задаётся датой ГГГГ-ММ-ДД.")
-    try:
-        date.fromisoformat(value)
-    except ValueError as error:
-        raise ValueError("Укажите существующую календарную дату.") from error
-    return value
-
-
-def _membership(body):
-    """Read only the plan's editable membership section; preserve all other prose."""
-    lines = body.splitlines(keepends=True)
-    starts = [i for i, line in enumerate(lines) if line.rstrip("\r\n") == _BEGIN]
-    ends = [i for i, line in enumerate(lines) if line.rstrip("\r\n") == _END]
-    if not starts and not ends:
-        return [], None
-    if len(starts) != 1 or len(ends) != 1 or starts[0] >= ends[0]:
-        raise ValueError("Проверьте границы списка задач в файле плана.")
-    ids = []
-    seen = set()
-    for line in lines[starts[0] + 1:ends[0]]:
-        if "<!-- task-id:" not in line:
-            continue
-        match = _MEMBER.fullmatch(line)
-        if not match:
-            raise ValueError("Проверьте ссылку и ID задачи в списке плана.")
-        identifier = unquote(match[1], errors="strict")
-        if identifier in seen:
-            raise ValueError(f"Задача дважды указана в плане: {identifier}")
-        ids.append(identifier)
-        seen.add(identifier)
-    return ids, ends[0]
-
-
-def _insert_task(lines, end, task, target, plan_path, newline):
-    link = storage.markdown_link(task["title"], target, plan_path.parent)
-    member = f"- {link} {storage.id_marker('task', task['id'])}{newline}"
-    if end is None:
-        lines.extend([newline, _BEGIN + newline, member, _END + newline])
-    else:
-        lines.insert(end, member)
+from . import okr_core, okr_readiness, plan_core, plan_transaction, plan_tree_core, state_store, storage
+from .cycle_snapshots import CYCLE_SEAL, closed_metadata, frozen_rows
+from .plan_core import (
+    FOLDERS,
+    TASK_SCALARS,
+    _BEGIN,
+    _END,
+    _MEMBER,
+    _current_field,
+    _insert_task,
+    _membership,
+    validate_due,
+)
 
 
 class Planning:
@@ -76,8 +35,7 @@ class Planning:
         yield from rows
 
     def _read_entries(self, kind, identifiers=None, *, on_error=None, include_duplicates=False):
-        from .plan_transaction import previous_versions
-        pending = previous_versions(self.root) if kind == "task" else {}
+        pending = plan_transaction.previous_versions(self.root) if kind == "task" else {}
         seen = set()
         fields = TASK_SCALARS if kind == "task" else (CYCLE_SEAL,)
         for path in storage.iter_markdown_paths(self.root, folders=(FOLDERS[kind],)):
@@ -180,10 +138,9 @@ class Planning:
         return self.memberships(include_closed=False)
 
     def memberships(self, *, include_closed):
-        from .okr import KeyResults
         with storage._vault_lock(self.root, write=False):
             plans = [(path, record, closed_metadata(record)) for path, _, record, _ in self._entries("plan")]
-            linked = KeyResults(self.root).plan_task_ids({r["id"] for _, r, closed in plans if closed is None})
+            linked = okr_core.plan_task_ids(self.root, {r["id"] for _, r, closed in plans if closed is None})
             memberships = []
             for path, record, closed in plans:
                 if closed is None:
@@ -200,8 +157,7 @@ class Planning:
         """Stable order and unique identities shared by the active plan views."""
         direct, _ = _membership(plan["body"])
         if linked_task_ids is None:
-            from .okr import KeyResults
-            linked_task_ids = KeyResults(self.root).plan_task_ids({plan["id"]}).get(plan["id"], ())
+            linked_task_ids = okr_core.plan_task_ids(self.root, {plan["id"]}).get(plan["id"], ())
         return list(dict.fromkeys([*direct, *linked_task_ids]))
 
     def view(self, plan_id):
@@ -211,7 +167,6 @@ class Planning:
 
     def _view(self, path, plan, *, validate_dates=False, linked_task_ids=None,
               tasks_by_id=None, project_directions=None, include_readiness=False):
-        from .plan_tree import check_parents, parent_links
         closed = closed_metadata(plan)
         result = self._plan_summary(path, plan, closed)
         if closed is not None:
@@ -238,7 +193,6 @@ class Planning:
             if identifier in selected:
                 member_path, record, header = selected[identifier]
                 if validate_dates:
-                    from .schedule import _current_field
                     for field in ("start", "baseline", "due", "forecast", "completed"):
                         try:
                             _current_field(record, header, field)
@@ -246,16 +200,15 @@ class Planning:
                             raise ValueError(f"Проверьте {field} в {member_path.relative_to(self.root)}. {error}") from error
                 task = self._task_summary(member_path, record, directions)
                 if include_readiness:
-                    from .okr_progress import current_readiness
-                    task["readiness"] = current_readiness(self.root, record, sources=sources)
+                    task["readiness"] = okr_readiness.current_readiness(self.root, record, sources=sources)
                 items.append(task)
             else:
                 items.append({"id": identifier, "type": "task", "kind": None, "missing": True, "title": None, "path": None,
                               "revision": None, "project": None, "direction": None, "start": None, "startLine": None,
                               "due": None, "dueLine": None, "forecast": None, "forecastLine": None,
                               "completed": None, "completedLine": None})
-        parents = parent_links(plan["body"], root=self.root, plan_id=plan["id"])
-        check_parents(parents)
+        parents = plan_tree_core.parent_links(plan["body"], root=self.root, plan_id=plan["id"])
+        plan_tree_core.check_parents(parents)
         for row in items:
             if row["id"] in parents:
                 row["parentId"] = parents[row["id"]]
@@ -278,7 +231,8 @@ class Planning:
     def create_plan(self, title, *, request_id=None):
         return self._create("plan", title, {}, request_id)
 
-    def _create(self, kind, title, options, request_id):
+    def _prepare_create(self, kind, title, options, request_id):
+        """Validate and prepare bytes for a new task or plan under the caller's write lock."""
         if not isinstance(title, str) or not title.strip() or title.splitlines() != [title] or "\0" in title:
             raise ValueError("Укажите название карточки в одну строку.")
         fields = {"type": kind, "schema_version": 1, "title": title}
@@ -291,38 +245,77 @@ class Planning:
             identifier = str(uuid.uuid5(uuid.NAMESPACE_URL, f"second-brain/{kind}/{request_id}"))
             fields["creation_hash"] = hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
         fields["id"] = identifier
+        if request_id is not None:
+            try:
+                existing_path, _, previous, _ = self._find(kind, identifier)
+            except FileNotFoundError:
+                pass
+            else:
+                if previous.get("creation_hash") != fields["creation_hash"]:
+                    raise storage.ConflictError("Идентификатор запроса уже использован с другими данными.")
+                return identifier, existing_path, None, previous
+        folder = storage._inside(self.root, FOLDERS[kind])
+        body = f"# {title}\n"
+        if kind == "plan":
+            body += f"\n## Задачи\n\n{_BEGIN}\n{_END}\n"
+        else:
+            for key in ("project", "direction"):
+                if key not in fields:
+                    continue
+                storage._validate_fields({"direction": fields[key]})
+                target = storage.find_record(self.root, fields[key])
+                parent = storage.read_record(target)
+                if parent["type"] != key:
+                    raise ValueError("Проверьте тип указанного проекта или направления.")
+                if key == "project" and parent["direction"]:
+                    explicit = fields.pop("direction", None)
+                    if explicit is not None and explicit != parent["direction"]:
+                        raise ValueError("Указанное направление отличается от направления проекта.")
+                body += "\n" + storage.markdown_link(parent["title"], target, folder) + "\n"
+        folder.mkdir(exist_ok=True)
+        path, data = storage._prepare_record_bytes(self.root, fields, body, kinds=FOLDERS)
+        record, _ = storage._parse_record(path, data, kinds=(kind,), optional_scalars=TASK_SCALARS if kind == "task" else (CYCLE_SEAL,))
+        state_store.apply_revision(self.root, record)
+        return identifier, path, data, record
+
+    def _create(self, kind, title, options, request_id):
         read_back = self.task if kind == "task" else self.view
         with storage._write_lock(self.root):
-            if request_id is not None:
-                try:
-                    _, _, previous, _ = self._find(kind, identifier)
-                except FileNotFoundError:
-                    pass
-                else:
-                    if previous.get("creation_hash") != fields["creation_hash"]:
-                        raise storage.ConflictError("Идентификатор запроса уже использован с другими данными.")
-                    return read_back(identifier)
-            folder = storage._inside(self.root, FOLDERS[kind])
-            body = f"# {title}\n"
-            if kind == "plan":
-                body += f"\n## Задачи\n\n{_BEGIN}\n{_END}\n"
-            else:
-                for key in ("project", "direction"):
-                    if key not in fields:
-                        continue
-                    storage._validate_fields({"direction": fields[key]})
-                    target = storage.find_record(self.root, fields[key])
-                    parent = storage.read_record(target)
-                    if parent["type"] != key:
-                        raise ValueError("Проверьте тип указанного проекта или направления.")
-                    if key == "project" and parent["direction"]:
-                        explicit = fields.pop("direction", None)
-                        if explicit is not None and explicit != parent["direction"]:
-                            raise ValueError("Указанное направление отличается от направления проекта.")
-                    body += "\n" + storage.markdown_link(parent["title"], target, folder) + "\n"
-            folder.mkdir(exist_ok=True)
-            storage._publish_record(self.root, fields, body, kinds=FOLDERS)
+            identifier, path, data, _ = self._prepare_create(kind, title, options, request_id)
+            if data is not None:
+                storage.replace_bytes(path, None, data)
             return read_back(identifier)
+
+    def create_task_in_plan(self, plan_id, title, *, direction=None, project=None, due=None,
+                            request_id=None, kind="task", expected_revision=None):
+        """Atomically create a task/milestone and include it in an active plan."""
+        if kind not in ("task", "milestone"):
+            raise ValueError("Выберите задачу или веху.")
+        values = {"direction": direction, "project": project, "due": validate_due(due)}
+        if kind == "milestone":
+            values["task_kind"] = kind
+        with storage._write_lock(self.root):
+            plan_path, plan_data, plan, header = self._find("plan", plan_id)
+            if closed_metadata(plan) is not None:
+                raise storage.ConflictError("План уже закрыт. Добавьте веху в активный план.")
+            identifier, task_path, task_data, task = self._prepare_create("task", title, values, request_id)
+            members, end = _membership(plan["body"])
+            changes = []
+            if task_data is not None:
+                changes.append((task_path, None, task_data))
+            if identifier not in members:
+                if expected_revision is not None and expected_revision != plan["revision"]:
+                    raise storage.ConflictError("План изменился. Перечитайте его перед добавлением задачи.")
+                newline = storage.header_newline(header)
+                lines = plan["body"].splitlines(keepends=True)
+                _insert_task(lines, end, task, task_path, plan_path, newline)
+                changes.append((plan_path, plan_data, header + "".join(lines).encode()))
+            if len(changes) > 1:
+                plan_transaction.publish(self.root, changes)
+            elif len(changes) == 1:
+                path, before, after = changes[0]
+                storage.replace_bytes(path, before, after)
+            return self.task(identifier)
 
     def add_task(self, plan_id, task_id, *, expected_revision=None):
         with storage._write_lock(self.root):

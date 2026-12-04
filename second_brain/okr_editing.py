@@ -3,8 +3,8 @@
 from datetime import datetime, timezone
 import uuid
 
-from . import planning, state_store, storage
-from .okr import _check_revision, _text, _valid_revision
+from . import okr_links, plan_transaction, planning, state_store, storage
+from .okr_core import _check_revision, _text, _valid_revision
 from .teams import _bounds, _ensure_section
 
 
@@ -111,18 +111,12 @@ def rename(service, identifier, *, kind, title, revision, result_id=None, actor=
         updated = storage._patch_header(header, record, {"title": title}) + "".join(lines).encode()
         saved, _ = storage._parse_record(path, updated, kinds=(kind,))
         state_store.apply_revision(service.root, saved, state_bytes=s_after)
-        storage.replace_bytes(path, original, updated)
-        try:
-            s_path.parent.mkdir(parents=True, exist_ok=True)
-            storage.replace_bytes(s_path, s_before, s_after)
-        except BaseException:
-            storage.replace_bytes(path, updated, original)
-            raise
+        plan_transaction.publish(service.root, [(path, original, updated), (s_path, s_before, s_after, path)])
         return _receipt(service.root, path, saved)
 
 
 def create_initiative(service, result_id, *, title, revision, request_id, project=None):
-    """A retry reuses the same task, including after an interrupted create-and-link."""
+    """Atomically create a task card and link it to the key result; safe across retries."""
     title = _text(title, "название инициативы")
     _valid_revision(revision)
     if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 128:
@@ -131,28 +125,43 @@ def create_initiative(service, result_id, *, title, revision, request_id, projec
     key = str(uuid.uuid5(uuid.NAMESPACE_URL, "second-brain/initiative/" + result_id + "/" + request_id))
     task_id = str(uuid.uuid5(uuid.NAMESPACE_URL, "second-brain/task/" + key))
     with storage._write_lock(service.root):
-        record = _active_result(service, result_id)[2]
+        entry = _active_result(service, result_id)
+        kr_path, _, record, _ = entry
         members, end = planning._membership(record["body"])
         if end is None:
             raise ValueError("Проверьте границы списка связанных работ в карточке КР.")
         if task_id not in members:
             _check_revision(record, revision)
-        try:
-            service.planning._find("task", task_id)
-            existed = True
-        except FileNotFoundError:
-            existed = False
-        task = service.planning.create_task(title, project=project, direction=None if project else record["direction"],
-                                            request_id=key)
-        try:
-            result = service.link(result_id, task["id"], revision)
-        except Exception:
-            if not existed:
-                path = storage._inside(service.root, task["path"])
-                actual, _ = storage._parse_record(path, path.read_bytes(), kinds=("task",))
-                state_store.apply_revision(service.root, actual)
-                if actual["revision"] == task["revision"]:
-                    path.unlink()
-            raise
+        options = {"project": project, "direction": None if project else record["direction"]}
+        identifier, task_path, task_data, task_record = service.planning._prepare_create("task", title, options, key)
+        linked_override = {
+            "id": identifier,
+            "title": task_record["title"],
+            "path": task_path.relative_to(service.root).as_posix(),
+        }
+        prepared_link = okr_links._prepare_connection(
+            service, entry, identifier, kind="task", present=True, revision=revision, linked_override=linked_override
+        )
+        changes = []
+        if task_data is not None:
+            changes.append((task_path, None, task_data))
+        if prepared_link is not None:
+            link_path, link_before, link_after, saved_kr, state_update = prepared_link
+            changes.append((link_path, link_before, link_after))
+            if state_update is not None:
+                s_path, s_before, s_after = state_update
+                changes.append((s_path, s_before, s_after, link_path))
+                state_store.apply_revision(service.root, saved_kr, state_bytes=s_after)
+            else:
+                state_store.apply_revision(service.root, saved_kr)
+            result_revision = saved_kr["revision"]
+        else:
+            result_revision = record["revision"]
+        if len(changes) > 1:
+            plan_transaction.publish(service.root, changes)
+        elif len(changes) == 1:
+            p, before, after = changes[0][:3]
+            storage.replace_bytes(p, before, after)
+        task = service.planning.task(identifier)
         return {"id": task["id"], "title": task["title"], "path": task["path"], "revision": task["revision"],
-                "resultId": result_id, "resultRevision": result["revision"]}
+                "resultId": result_id, "resultRevision": result_revision}

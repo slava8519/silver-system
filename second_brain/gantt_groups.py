@@ -6,11 +6,13 @@ import json
 import re
 from urllib.parse import quote, unquote
 
-from . import brief, state_store, storage
-from .cycles import closed_metadata, frozen_rows
-from .gantt import _empty, _prepare_history, _row_fields, write_entry
+from . import brief, plan_transaction, state_store, storage
+from .cycle_snapshots import closed_metadata, frozen_rows
+from .gantt_core import _empty, _prepare_history, _row_fields, write_entry
+from .gantt_group_cards import group_entry, iter_group_entries
 from .okr import KeyResults
 from .okr_editing import manual_wording
+from .plan_tree_core import group_title, outline
 
 
 _KINDS = {"plan", "objective", "key_result", "group"}
@@ -70,7 +72,6 @@ class GanttGroups:
             if identifier == plan_id:
                 return plan_entry
         elif kind == "group":
-            from .gantt_group_cards import group_entry
             return group_entry(self.planning, plan_entry, identifier)
         else:
             goals = {item["id"]: item for item in self.okr._objectives({plan_id})}
@@ -83,7 +84,6 @@ class GanttGroups:
         raise FileNotFoundError("Эта строка не входит в выбранный план.")
 
     def _members(self, plan_entry):
-        from .gantt_group_cards import iter_group_entries
         plan_id = plan_entry[2]["id"]
         yield "plan", plan_id, plan_entry
         goals = {item["id"]: item for item in self.okr._objectives({plan_id})}
@@ -94,8 +94,6 @@ class GanttGroups:
                 yield "key_result", entry[2]["id"], entry
         groups = list(iter_group_entries(self.planning, plan_entry))
         if groups:
-            from .gantt_group_cards import group_title
-            from .plan_tree import outline
             board = self.okr.board(plan_id)
             outside = any(row["kind"] == "outside" for row in outline(board))
             for identifier, entry in groups:
@@ -116,8 +114,6 @@ class GanttGroups:
         goals = (closed.get("okr") or {}).get("objectives", [])
         # Validate membership against the sealed plan even if the source card was renamed or removed.
         if kind == "group":
-            from .gantt_group_cards import group_title
-            from .plan_tree import outline
             outside = identifier == "outside" and any(item["kind"] == "outside" for item in outline({"items": rows, "objectives": goals}))
             title = group_title(identifier, rows, outside)
         elif kind == "plan" and plan_id == identifier:
@@ -189,11 +185,7 @@ class GanttGroups:
                     checked = self._active_entry(plan, kind, identifier)
                     if checked[0] != path or checked[2]["revision"] != record["revision"]:
                         raise storage.ConflictError("Строка изменилась. Перечитайте её перед сохранением.")
-                if before is None:
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                storage.replace_bytes(path, before, after)
-                s_path.parent.mkdir(parents=True, exist_ok=True)
-                storage.replace_bytes(s_path, s_before, s_after)
+                plan_transaction.publish(self.root, [(path, before, after), (s_path, s_before, s_after, path)])
                 state_store.apply_revision(self.root, saved, state_bytes=s_after)
                 values = _fields(saved, root=self.root)
                 record = saved

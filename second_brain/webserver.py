@@ -12,12 +12,43 @@ import sqlite3
 import threading
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import brief, report_web, storage, web_language, work_control
+from . import brief, okr_web, report_web, state_store, storage, web_language, work_control
 from .batch import Batch
 from .capture import Capture, CaptureTooLarge, MAX_FILE_BYTES, MAX_TEXT_BYTES
+from .citations import _line_ref
+from .cycles import Cycles
+from .dependencies import Dependencies
+from .direction_overview import direction_overview
+from .gantt import Gantt
+from .gantt_feedback import GanttFeedback
+from .gantt_group_cards import work_events
+from .gantt_groups import GanttGroups
+from .guide_web import handbook
+from .history_archive import rotate
 from .inbox import Inbox
+from .inbox_activity import inbox_activity
+from .okr import KeyResults
+from .okr_progress import Progress, enrich_card
+from .people import People
+from .plan_dates import Deadlines
+from .plan_scope import set_scope
+from .plan_tree import set_parent
+from .planning import Planning
+from .project_activity import ProjectActivity
+from .project_feedback import ProjectFeedback
+from .project_gantt import ProjectGantt
+from .project_membership import ProjectMembership
+from .project_updates import read_updates, write_update
+from .query import WorkspaceQuery
+from .relation_map import RelationMap
+from .reports import read_issue_source
 from .routing import Routing
-from .search import visible_body_lines
+from .schedule import Schedule
+from .search import _normalize, visible_body_lines
+from .teams import Teams
+from .vault_check import check_vault
+from .weekly_report import published_issues
+from .workspace import Workspace
 
 WEB = Path(__file__).resolve().parent / "web"
 _STATIC_ASSET_EXTENSIONS = {".css", ".js", ".jpg", ".jpeg", ".webp", ".png", ".svg", ".ico", ".woff2"}
@@ -168,7 +199,6 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data, dict):
                 raise ValueError("Ожидался объект JSON.")
             if path == "/api/project-history/archive":
-                from .history_archive import rotate
                 if (not {"id", "revision"} <= data.keys() or data.keys() - {"id", "revision", "asOf"}
                         or not isinstance(data["revision"], str) or not data["revision"]):
                     raise ValueError("Для архивации подтвердите предпросмотр этого проекта.")
@@ -211,7 +241,6 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, self.server.vault.edit_record(data))
                 return
             if path == "/api/project-brief":
-                from .project_updates import write_update
                 if data.keys() != {"id", "text", "revision"}:
                     raise ValueError("Укажите проект, текст сводки и прочитанную версию.")
                 result = write_update(self.server.vault.root, data["id"], field="brief", text=data["text"],
@@ -238,25 +267,21 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, {**self.server.vault.overview(), "root": str(self.server.vault.root)})
             return
         elif path == "/api/check":
-            from .vault_check import check_vault
             limit = int(params.get("limit", brief.DEFAULT_LIMIT))
             offset = int(params.get("offset", 0))
             self._send(200, check_vault(self.server.vault.root, limit=limit, offset=offset,
                                         snapshot=params.get("snapshot")))
             return
         elif path == "/api/direction-states":
-            from .direction_overview import direction_overview
             result = direction_overview(self.server.vault.root, limit=int(params.get("limit", 5)),
                                         offset=int(params.get("offset", 0)), direction=params.get("direction"))
             self._send(200, result)
             return
         elif path == "/api/inbox/arrivals":
-            from .inbox_activity import inbox_activity
             self._send(200, inbox_activity(self.server.vault.root, kind=params.get("kind"), day=params.get("day"),
                                            limit=int(params.get("limit", 3)), offset=int(params.get("offset", 0))))
             return
         elif path in ("/api/map", "/api/map/source"):
-            from .relation_map import RelationMap
             service = RelationMap(self.server.vault.root)
             if path == "/api/map/source":
                 result = service.read_source(params.get("id"), int(params.get("line", 0)), params.get("revision"))
@@ -280,7 +305,6 @@ class Handler(BaseHTTPRequestHandler):
                                             language=self.language))
             return
         elif path.startswith("/report-source/"):
-            from .reports import read_issue_source
             identifier = unquote(path.removeprefix("/report-source/"))
             source = read_issue_source(self.server.vault.root, identifier, int(params.get("index", -1)))
             back = "/#reports/issue?id=" + quote(identifier, safe="")
@@ -290,11 +314,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, document, "text/html; charset=utf-8")
             return
         elif path == "/api/project-history/archive":
-            from .history_archive import rotate
             self._send(200, rotate(self.server.vault.root, params.get("id"), as_of=params.get("asOf")))
             return
         elif path == "/api/project-updates":
-            from .project_updates import read_updates
             result = read_updates(self.server.vault.root, params.get("id"),
                                   include_archived=params.get("includeArchived") != "0", limit=int(params.get("limit", 5)), offset=int(params.get("offset", 0)))
             self._send(200, result)
@@ -323,7 +345,6 @@ class Handler(BaseHTTPRequestHandler):
             self._show_document(unquote(path[len("/source/"):]), parse_qs(url.query))
             return
         elif path == "/guide":
-            from .guide_web import handbook
             html = handbook(params.get("page", "guide"), self.language, self.path)
             self._send(200, html.encode(), "text/html; charset=utf-8")
             return
@@ -366,7 +387,6 @@ class Handler(BaseHTTPRequestHandler):
                   "/api/teams/member", "/api/people/context"}
         if path not in (writes if post else reads):
             return False
-        from .teams import Teams
         service = Teams(self.server.vault.root)
         status = 200
         if not post:
@@ -409,7 +429,6 @@ class Handler(BaseHTTPRequestHandler):
                        "/api/plan/scenario/preview", "/api/plan/scenario/apply"}
         context_keys = data.keys() & {"planId", "projectId"}
         if post and context_keys and path in row_actions:
-            from .planning import Planning
             root = self.server.vault.root
             if len(context_keys) != 1:
                 raise ValueError("Укажите одно представление, из которого открыта работа.")
@@ -443,9 +462,6 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def _plan_data(self, path, data, *, post, gantt_view=False):
-        from .gantt import Gantt
-        from .plan_dates import Deadlines
-        from .planning import Planning
 
         root = self.server.vault.root
         identifier = data.get("id")
@@ -457,16 +473,13 @@ class Handler(BaseHTTPRequestHandler):
         elif not post and path == "/api/plans":
             result = {"items": Planning(root).plans(), "name": root.name, "root": str(root)}
         elif not post and path == "/api/plan/activity":
-            from .project_activity import ProjectActivity
             result = ProjectActivity(root).catalog()
         elif post and path == "/api/plan/project-membership":
-            from .project_membership import ProjectMembership
             if data.keys() != {"id", "projectId", "present", "revision"} or type(data["present"]) is not bool:
                 raise ValueError("Укажите план, проект, действие и прочитанную версию плана.")
             result = ProjectMembership(root).set(identifier, data["projectId"], present=data["present"],
                                                  revision=data["revision"], actor="manual")
         elif post and path == "/api/plan/project-task":
-            from .project_membership import ProjectMembership
             if data.keys() != {"id", "projectId", "taskId", "revision"}:
                 raise ValueError("Укажите план, проект, выбранную работу и прочитанную версию плана.")
             result = ProjectMembership(root).add_task(identifier, data["projectId"], data["taskId"],
@@ -476,21 +489,17 @@ class Handler(BaseHTTPRequestHandler):
             if not 1 <= limit <= 20 or offset < 0:
                 raise ValueError("Укажите от 1 до 20 записей и неотрицательное смещение.")
             if path.endswith("/feedback"):
-                from .gantt_feedback import GanttFeedback
                 result = brief.page(GanttFeedback(root).pending(data.get("planId")), limit, offset)
             else:
-                from .project_feedback import ProjectFeedback
                 if data.get("pending", "0") not in ("0", "1"):
                     raise ValueError("Для несверенной истории укажите pending=1.")
                 result = ProjectFeedback(root).history(identifier, pending=data.get("pending") == "1",
                                                        limit=limit, offset=offset)
         elif post and path == "/api/plan/reviewed":
-            from .gantt_feedback import GanttFeedback
             if data.keys() != {"id", "token"}:
                 raise ValueError("Укажите ID и отпечаток прочитанных ручных правок.")
             result = GanttFeedback(root).acknowledge(identifier, data["token"])
         elif not post and path == "/api/plan/project-gantt":
-            from .project_gantt import ProjectGantt
             result = {"name": root.name, "root": str(root), **ProjectGantt(root).view(identifier)}
         elif post and path == "/api/plan/project-work":
             if (not {"title", "kind", "projectId", "requestId"} <= data.keys()
@@ -502,36 +511,28 @@ class Handler(BaseHTTPRequestHandler):
         elif not post and path in ("/api/plan/okrs", "/api/plan/okr"):
             return self._okr_page(root, identifier, catalog=path.endswith("/okrs"))
         elif not post and path == "/api/plan/okr-board":
-            from .okr import KeyResults
             result = {"name": root.name, "root": str(root), **KeyResults(root).board(identifier)}
         elif not post and path == "/api/plan/okr-periods":
-            from .okr_web import periods
-            return periods(root)
+            return okr_web.periods(root)
         elif not post and path in ("/api/plan/okr-sources", "/api/plan/okr-source-lines"):
-            from .okr_web import source_page
-            result = source_page(root, path.removeprefix("/api/plan/okr-"), data)
+            result = okr_web.source_page(root, path.removeprefix("/api/plan/okr-"), data)
         elif not post and path == "/api/plan/okr/readiness":
-            from .okr_progress import Progress
             limit, offset = int(data.get("limit", 10)), int(data.get("offset", 0))
             if not 1 <= limit <= 20 or offset < 0:
                 raise ValueError("Проверьте размер страницы и смещение.")
             result = Progress(root).readiness(identifier, limit=limit, offset=offset)
         elif post and path in {"/api/plan/okr/" + action for action in
                               ("criterion", "criterion-target", "measure", "observe", "weight", "readiness", "rename", "initiative")}:
-            from .okr_web import write
-            return write(root, path.rsplit("/", 1)[1], data, gantt_view=gantt_view)
+            return okr_web.write(root, path.rsplit("/", 1)[1], data, gantt_view=gantt_view)
         elif post and path == "/api/plan/scope":
-            from .plan_scope import set_scope
             if data.keys() != {"id", "kind", "rowId", "reason", "revision"}:
                 raise ValueError("Укажите план, вид и ID строки, причину или null и прочитанную версию плана.")
             result = set_scope(root, identifier, data["kind"], data["rowId"], data["reason"], data["revision"])
         elif post and path == "/api/plan/parent":
-            from .plan_tree import set_parent
             if data.keys() != {"id", "taskId", "parentId", "revision"}:
                 raise ValueError("Укажите план, работу, родителя и версию плана.")
             result = set_parent(Planning(root), identifier, data["taskId"], data["parentId"], data["revision"])
         elif not post and path == "/api/plan/okr-options":
-            from .okr import KeyResults
             planning = Planning(root)
             with storage._vault_lock(root, write=False):
                 records = {r["id"]: r for r in storage.record_headers(root, ("direction", "project"))}
@@ -554,7 +555,6 @@ class Handler(BaseHTTPRequestHandler):
         elif not post and path == "/api/plan":
             result = Gantt(root).view(identifier)
             if result["status"] == "closed":
-                from .weekly_report import published_issues
                 try:
                     result["weeklyReviews"] = published_issues(root, identifier)
                 except (OSError, ValueError):
@@ -565,8 +565,6 @@ class Handler(BaseHTTPRequestHandler):
             source = Gantt(root).row_source(data.get("kind"), identifier, data.get("member"))
             result = {"path": source["path"], "start": source["start"]}
         elif not post and path in ("/api/plan/row", "/api/plan/row/events", "/api/plan/row/work-events"):
-            from .gantt_group_cards import work_events
-            from .gantt_groups import GanttGroups
             limit, offset = int(data.get("limit", 12)), int(data.get("offset", 0))
             if not 1 <= limit <= 20 or offset < 0:
                 raise ValueError("Укажите от 1 до 20 событий и неотрицательное смещение.")
@@ -576,7 +574,6 @@ class Handler(BaseHTTPRequestHandler):
                 result = GanttGroups(root).detail(data.get("planId"), data.get("kind"), identifier,
                                                   limit=limit, offset=offset)
         elif post and path == "/api/plan/row/edit":
-            from .gantt_groups import GanttGroups
             required = {"id", "planId", "kind", "revision", "field", "text"}
             if not required <= data.keys() or data.keys() - required - {"date", "sources", "entryId"}:
                 raise ValueError("Укажите строку, версию и текст ручной правки.")
@@ -588,14 +585,12 @@ class Handler(BaseHTTPRequestHandler):
                 row = planning.task(identifier)
                 result = {"id": row["id"], "path": row["path"], "plans": planning.plans_for_task(identifier)}
         elif post and path in {"/api/plan/close/preview", "/api/plan/close/apply"}:
-            from .cycles import Cycles
             preview = path.endswith("/preview")
             if set(data) != ({"id"} if preview else {"id", "revision"}):
                 raise ValueError("Для предпросмотра передайте ID плана. Для закрытия добавьте ревизию предпросмотра.")
             cycles = Cycles(root)
             result = cycles.preview(identifier) if preview else cycles.close(identifier, data["revision"])
         elif not post and path == "/api/plan/tasks":
-            from .search import _normalize
             limit, offset = int(data.get("limit", 10)), int(data.get("offset", 0))
             if not 1 <= limit <= 20 or offset < 0:
                 raise ValueError("Укажите от 1 до 20 работ и неотрицательное смещение.")
@@ -604,10 +599,8 @@ class Handler(BaseHTTPRequestHandler):
                     for row in Planning(root).tasks() if query in _normalize(row["title"]))
             result = brief.page(rows, limit, offset)
         elif not post and path == "/api/plan/dependencies":
-            from .dependencies import Dependencies
             result = Dependencies(root).links(identifier)
         elif post and path == "/api/plan/dependency":
-            from .dependencies import Dependencies
             if data.keys() - {"id", "predecessor", "action"} or data.get("action") not in ("add", "remove"):
                 raise ValueError("Для зависимости укажите работу, предшественника и действие add или remove.")
             result = Dependencies(root).link(identifier, data.get("predecessor"), remove=data["action"] == "remove",
@@ -615,16 +608,12 @@ class Handler(BaseHTTPRequestHandler):
         elif post and path == "/api/plan/milestone":
             if data.keys() - {"title", "planId", "project", "direction", "due", "requestId"} or not data.get("requestId"):
                 raise ValueError("Передайте план, название вехи и ключ запроса.")
-            planning = Planning(root)
-            with storage._write_lock(root):
-                plan = planning.view(data.get("planId"))
-                if plan["status"] == "closed":
-                    raise storage.ConflictError("План уже закрыт. Добавьте веху в активный план.")
-                result = planning.create_task(data.get("title"), kind="milestone", project=data.get("project"),
-                                              direction=data.get("direction"), due=data.get("due"), request_id=data["requestId"])
-                planning.add_task(plan["id"], result["id"])
+            result = Planning(root).create_task_in_plan(
+                data.get("planId"), data.get("title"), kind="milestone",
+                project=data.get("project"), direction=data.get("direction"),
+                due=data.get("due"), request_id=data["requestId"],
+            )
         elif post and path in {"/api/plan/scenario/preview", "/api/plan/scenario/apply"}:
-            from .dependencies import Dependencies
             if data.keys() - {"id", "forecast", "revision"} or not isinstance(data.get("forecast"), str):
                 raise ValueError("Для сценария передайте работу и предполагаемую дату завершения.")
             service = Dependencies(root)
@@ -644,7 +633,6 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Правку в интерфейсе сохраняет владелец.")
             result = Gantt(root).edit({**data, "actor": "manual"})
         elif post and path in {"/api/plan/schedule/preview", "/api/plan/schedule/apply"}:
-            from .schedule import Schedule
             if "value" not in data:
                 raise ValueError("Передайте дату или null для снятия даты.")
             if data.keys() - {"id", "field", "value", "reason", "sources", "revision"}:
@@ -669,8 +657,6 @@ class Handler(BaseHTTPRequestHandler):
         return result
 
     def _write_plan_okr(self, root, path, data):
-        from .okr import KeyResults
-        from .planning import Planning
 
         if path in ("/api/plan/okr/link", "/api/plan/okr/unlink"):
             if data.keys() != {"id", "taskId", "revision"}:
@@ -706,9 +692,6 @@ class Handler(BaseHTTPRequestHandler):
                                        request_id=data["requestId"])
 
     def _okr_page(self, root, identifier, *, catalog):
-        from .okr import KeyResults
-        from .okr_progress import enrich_card
-        from .planning import Planning
 
         service = KeyResults(root)
         with storage._vault_lock(root, write=False):
@@ -810,14 +793,10 @@ class Handler(BaseHTTPRequestHandler):
             ref = params.get("ref", [None])[0]
             kind = params.get("kind", [None])[0]
             if kind in ("snapshot", "dependency"):
-                from .gantt import Gantt
                 source = Gantt(self.server.vault.root).row_source(kind, record_id, params.get("member", [None])[0])
                 record = source
                 visible = [(source["start"], source["text"])]
             elif kind == "task":
-                from . import state_store
-                from .planning import Planning
-                from .query import _line_ref
                 root = self.server.vault.root
                 path, raw, record, _ = Planning(root)._find("task", record_id)
                 if params.get("state", [None])[0] == "1":
@@ -905,9 +884,6 @@ def server(root, port=8765, *, mode="work", language=None):
         raise ValueError("Порт должен быть от 0 до 65535.")
     if mode != "work":
         raise ValueError("Неизвестный режим оболочки.")
-    from .people import People
-    from .query import WorkspaceQuery
-    from .workspace import Workspace
     vault = Workspace(root)
     reader = WorkspaceQuery(root)
     people = People(root)

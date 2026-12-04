@@ -7,7 +7,8 @@ from difflib import SequenceMatcher
 from fractions import Fraction
 from typing import NamedTuple
 
-from .search import visible_body_lines, word_stems
+from .search_sections import visible_body_lines
+from .text_utils import word_stems
 
 
 # These words express the request rather than the subject being retrieved.

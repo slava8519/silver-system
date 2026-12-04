@@ -7,103 +7,18 @@ from pathlib import Path
 import re
 import stat
 
-from . import inbox, people, storage
+from . import inbox, inbox_archive, inbox_core, people, storage
+from .inbox_core import (
+    _DECISION_FIELDS,
+    _FIRST,
+    _MARKER,
+    _PROJECT_ACTIONS,
+    _attachment_actions,
+    _journal,
+    _question_id,
+    _stored_path,
+)
 from .routing import Routing
-
-
-_MARKER = "<!-- inbox-batch: "
-_FIRST = "initial"
-_DECISION_FIELDS = {"person": ("direction", "fact_kind", "visibility"),
-                    "project": ("direction", "project", "field", "expected_revision", "value"),
-                    "project_event": ("direction", "project", "expected_revision")}
-_PROJECT_ACTIONS = ("project", "project_event")
-
-
-def _stored_path(value, folder):
-    if not isinstance(value, str) or "\0" in value:
-        return False
-    path = Path(value)
-    return (not path.is_absolute() and len(path.parts) >= 2 and path.parts[0] == folder
-            and all(not part.startswith(".") for part in path.parts))
-
-
-def _journal(previous, digest):
-    """Rebuild jobs and questions without trusting edited receipt metadata or paths."""
-    jobs, questions = {}, {}
-    if not previous or _MARKER.encode() not in previous:
-        return jobs, questions
-    try:
-        for row in previous.splitlines():
-            if not row.startswith(_MARKER.encode()):
-                continue
-            event = people._markup(row.decode("utf-8"), _MARKER)
-            op = event["op"]
-            if op == "begin":
-                name, path, source = event["job"], event["path"], event["source_path"]
-                if (name in jobs or (name != _FIRST and name not in questions)
-                        or not _stored_path(path, "Inbox") or not isinstance(source, str)
-                        or not re.fullmatch(rf"Sources/Originals/{digest}\.[a-z0-9]{{1,16}}", source)
-                        or (jobs and (path != jobs[_FIRST]["path"] or source != jobs[_FIRST]["source_path"]))
-                        or not isinstance(event["actions"], list)
-                        or not all(isinstance(a, dict) and a.get("kind") in (*_DECISION_FIELDS, "triage", "context", "transcript")
-                                   and type(a.get("line")) is int and isinstance(a.get("quote"), str)
-                                   for a in event["actions"])):
-                    raise ValueError()
-                if Path(path).suffix.lower() not in inbox.EXTENSIONS:
-                    if not event["actions"] or Batch._attachment_actions(event["actions"], name != _FIRST) != event["actions"]:
-                        raise ValueError()
-                elif any(action["kind"] == "transcript" for action in event["actions"]):
-                    raise ValueError()
-                jobs[name] = {**event, "steps": {}, "done": False}
-            elif op == "step":
-                name, index, result = event["job"], event["index"], event["result"]
-                job = jobs[name]
-                if (job["done"] or type(index) is not int or index != len(job["steps"])
-                        or index >= len(job["actions"]) or result["line"] != job["actions"][index]["line"]
-                        or result["quote"] != job["actions"][index]["quote"]
-                        or result["kind"] not in (job["actions"][index]["kind"], "triage")):
-                    raise ValueError()
-                job["steps"][index] = result
-                if result["kind"] == "triage":
-                    if (result["id"] != _question_id(digest, name, index) or result["path"] != job["path"]
-                            or result["revision"] != digest or result["source_path"] != job["source_path"]
-                            or not people._single_line(result["reason"])):
-                        raise ValueError()
-                    questions[result["id"]] = {**result, "status": "open"}
-                if result["kind"] in _PROJECT_ACTIONS and not all(isinstance(result[k], str) for k in
-                        ("project", "initial_revision", "chain_revision", "path", "revision")):
-                    raise ValueError()
-                if result["kind"] == "project" and not all(isinstance(result[k], str) for k in ("field", "value")):
-                    raise ValueError()
-                if result["kind"] == "project_event" and not isinstance(result["eventId"], str):
-                    raise ValueError()
-                if result["kind"] == "transcript" and result["path"] != f"Inbox/Transcripts/{digest}.md":
-                    raise ValueError()
-            elif op == "end":
-                job = jobs[event["job"]]
-                if job["done"] or len(job["steps"]) != len(job["actions"]):
-                    raise ValueError()
-                job["done"] = True
-                questions.pop(event["job"], None)
-            elif op in ("clarify", "correct"):
-                item = questions[event["id"]]
-                if (item["id"] in jobs or not people._single_line(event["clarification"])
-                        or (op == "clarify" and item["status"] != "open")
-                        or (op == "correct" and (item["status"] != "ready"
-                            or event["previous"] != item["clarification_revision"]))):
-                    raise ValueError()
-                item.update(status="ready", clarification=event["clarification"],
-                            clarification_revision=inbox._digest(row), corrected=op == "correct")
-            else:
-                raise ValueError()
-    except (ValueError, TypeError, KeyError, IndexError) as error:
-        raise storage.ConflictError("Повреждены служебные строки разбора. Сверьте файл разбора в Obsidian.") from error
-    return jobs, questions
-
-
-def _question_id(digest, job, index):
-    suffix = sha256(f"{job}/{index}".encode()).hexdigest()[:20]
-    return f"{digest}:{suffix}"
 
 
 def _identity(value):
@@ -426,9 +341,8 @@ class Batch:
         return result
 
     def apply(self, plan):
-        from .inbox_archive import finish_review
         result = self._apply(plan)
-        return {**result, **finish_review(self.inbox, result["path"], result["revision"])}
+        return {**result, **inbox_archive.finish_review(self.inbox, result["path"], result["revision"])}
 
     def _apply(self, plan):
         if (not isinstance(plan, dict) or plan.keys() - {"path", "revision", "actions", "triage_id", "clarification_revision"}

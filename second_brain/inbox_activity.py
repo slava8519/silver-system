@@ -10,8 +10,8 @@ import subprocess
 import sys
 from urllib.parse import urlencode
 
-from . import brief, storage
-from .inbox import Inbox, EXTENSIONS, _ARCHIVE_SUFFIX, _file_digest
+from . import brief, inbox_core, storage
+from .inbox_core import EXTENSIONS, _ARCHIVE_SUFFIX, _file_digest
 
 
 KINDS = ("meeting", "report", "thread", "recipe", "image", "attachment", "other")
@@ -169,7 +169,7 @@ def _describe(name, source):
 
 
 def _materials(root):
-    service = Inbox(root)
+    root = inbox_core.ensure_inbox_folders(root)
     names = {}
     arrivals = {}
     for digest, name, fields in _headers(root, "Sources/Arrivals", "inbox_arrival"):
@@ -192,7 +192,7 @@ def _materials(root):
             unique = path.stem not in originals and not path.is_symlink() and path.is_file()
             originals[path.stem] = path if unique else None
     active = {}
-    for path in service._files():
+    for path in inbox_core.list_inbox_files(root):
         try:
             info = path.stat()
             digest = _active_digest(path, (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
@@ -214,7 +214,7 @@ def _materials(root):
         stamp, basis = arrivals.get(digest, (None, None))
         if stamp:
             item["dateSource"] = f"Sources/Arrivals/{digest}.md"
-        elif current in external_dates and _same_arrival(service._receipt(digest), current.relative_to(root),
+        elif current in external_dates and _same_arrival(inbox_core.receipt_path(root, digest), current.relative_to(root),
                                                         external_dates[current]):
             stamp, basis = external_dates[current], "folder"
             item["dateSource"] = current.relative_to(root).as_posix()

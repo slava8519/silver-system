@@ -8,11 +8,30 @@ import re
 import stat
 from urllib.parse import unquote
 
-from . import batch, inbox, people, storage
+from . import brief, inbox_core, people, storage
 
 
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _DESTINATION = re.compile(r"<!-- (person|fact)-id: (.+) -->")
+
+
+class SourceFindings:
+    def __init__(self, root):
+        self.root = root
+        self.items = []
+        self.incomplete = False
+        self._destinations = []
+
+    def add(self, code, path, line, message):
+        self.items.append({"code": code, "path": path.relative_to(self.root).as_posix(),
+                           "line": line, "message": message})
+
+    def unreadable(self, code, path, line, message):
+        self.incomplete = True
+        self.add(code, path, line, message)
+
+    def destination(self, path, line, kind, identifier):
+        self._destinations.append((path, line, kind, identifier))
 
 
 @contextmanager
@@ -68,7 +87,7 @@ def _header(lines, digest):
             return number
         if key in found or (key in required and value != required[key]):
             return number
-        if key == "inbox_path" and not batch._stored_path(value, "Inbox"):
+        if key == "inbox_path" and not inbox_core._stored_path(value, "Inbox"):
             return number
         found[key] = value
     return 1
@@ -80,7 +99,7 @@ def _broken_event(markers, digest):
     while lo < hi:
         middle = (lo + hi) // 2
         try:
-            batch._journal("\n".join(row for _, row in markers[:middle + 1]).encode(), digest)
+            inbox_core._journal("\n".join(row for _, row in markers[:middle + 1]).encode(), digest)
         except (ValueError, RecursionError):
             hi = middle
         else:
@@ -133,13 +152,13 @@ def _check_receipt(root, receipt, original, report):
         report.add("receipt_header", receipt, bad_line, "Сверьте шапку разбора и ID источника с именем файла.")
         return
     try:
-        remainder = inbox.manual_remainder(raw)
+        remainder = inbox_core.manual_remainder(raw)
         if remainder and original:
-            location = next(i for i, line in enumerate(lines, 1) if line.startswith(inbox._REMAINDER))
+            location = next(i for i, line in enumerate(lines, 1) if line.startswith(inbox_core._REMAINDER))
             # The marker is sorted. Existence of its last line covers all previous coordinates.
             check_quotes(original, {remainder["lines"][-1]: [("", receipt, location)]}, report, "receipt_remaining")
     except ValueError:
-        location = next((i for i, line in enumerate(lines, 1) if line.startswith(inbox._REMAINDER)), 1)
+        location = next((i for i, line in enumerate(lines, 1) if line.startswith(inbox_core._REMAINDER)), 1)
         report.add("receipt_remaining", receipt, location, "Проверьте отметку оставшихся строк ручного разбора.")
     markers = []
     has_fact = False
@@ -149,7 +168,7 @@ def _check_receipt(root, receipt, original, report):
             report.destination(receipt, number, destination[1], unquote(destination[2]))
             if destination[1] == "fact":
                 has_fact = True
-        elif row.startswith(batch._MARKER):
+        elif row.startswith(inbox_core._MARKER):
             markers.append((number, row))
     if not markers:
         if not has_fact:
@@ -157,18 +176,18 @@ def _check_receipt(root, receipt, original, report):
                        "В разборе отсутствуют метки фактов и журнал обработки. Сверьте квитанцию с оригиналом.")
         return
     try:
-        jobs, _ = batch._journal(raw, receipt.stem)
+        jobs, _ = inbox_core._journal(raw, receipt.stem)
     except (ValueError, RecursionError):
         report.add("receipt_journal", receipt, _broken_event(markers, receipt.stem),
                    "Нарушена последовательность или структура служебных строк разбора.")
         return
     requested = defaultdict(list)
     for number, row in markers:
-        event = people._markup(row, batch._MARKER)
+        event = people._markup(row, inbox_core._MARKER)
         if event["op"] == "step":
             step = event["result"]
             kind = step["kind"]
-            target = "project" if kind in batch._PROJECT_ACTIONS else "person" if kind == "person" else None
+            target = "project" if kind in inbox_core._PROJECT_ACTIONS else "person" if kind == "person" else None
             if target:
                 identifier = step.get(target)
                 if people._single_line(identifier):
@@ -201,14 +220,14 @@ def check_sources(root, report, *, source_id=None):
     archives = defaultdict(list)
     verified = {}
     for path in entries or ():
-        if not inbox._ARCHIVE_SUFFIX.fullmatch(path.suffix):
+        if not inbox_core._ARCHIVE_SUFFIX.fullmatch(path.suffix):
             continue
         digest = path.stem
         archives[digest].append(path)
         try:
             if path.is_symlink():
                 raise OSError()
-            actual, _ = inbox._file_digest(path)
+            actual, _ = inbox_core._file_digest(path)
         except (ValueError, OSError):
             report.unreadable("source_unreadable", path, 0, "Не удалось прочесть обычный файл оригинала.")
             continue
@@ -230,3 +249,28 @@ def check_sources(root, report, *, source_id=None):
             report.add("source_missing", receipt, 1, "Для этого разбора отсутствует архивный оригинал.")
         _check_receipt(root, receipt, verified.get(receipt.stem), report)
     return {"receipts": len(receipts), "originals": sum(map(len, archives.values()))}
+
+
+def check_after_intake(root, source_id):
+    """Check the archived version returned by a successful write or replay."""
+    if not isinstance(source_id, str) or not _DIGEST.fullmatch(source_id):
+        raise ValueError("Для проверки разбора нужен ID сохранённого оригинала.")
+    resolved = Path(root).expanduser().resolve()
+    report = SourceFindings(resolved)
+    checked = dict(cards=0, originals=0, receipts=0)
+    try:
+        with storage._vault_lock(resolved, write=False):
+            for folder in ("Sources/Processed", "Sources/Originals"):
+                try:
+                    valid = storage._inside(resolved, folder).is_dir()
+                except (OSError, ValueError):
+                    valid = False
+                if not valid:
+                    report.unreadable("vault_folder", resolved / folder, 0,
+                                      "Для проверки нужна доступная папка хранилища.")
+            checked.update(check_sources(resolved, report, source_id=source_id))
+    except (ValueError, OSError):
+        report.unreadable("check_interrupted", resolved, 0, "Не удалось завершить чтение хранилища.")
+    status = "incomplete" if report.incomplete else "issues" if report.items else "ok"
+    report.items.sort(key=lambda item: (item["path"], item["line"], item["code"], item["message"]))
+    return {"status": status, "scope": "source", "checked": checked, "issues": brief.page(report.items, 1)}

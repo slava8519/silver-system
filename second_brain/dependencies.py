@@ -8,7 +8,8 @@ import re
 from urllib.parse import unquote
 
 from . import plan_transaction, schedule, state_store, storage
-from .planning import Planning, validate_due
+from .plan_core import validate_due
+from .planning import Planning
 
 
 _BEGIN = "<!-- brain-predecessors -->"

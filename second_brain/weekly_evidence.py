@@ -8,11 +8,12 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import state_store, storage
+from .citations import _line_ref
 from .evidence import resolve_source, verify_sources
-from .gantt import _changes_for, _entries, _source_keys
+from .gantt_core import _changes_for, _entries, _source_keys
+from .plan_core import TASK_SCALARS, validate_due
 from .plan_transaction import previous_versions
-from .planning import Planning, TASK_SCALARS, validate_due
-from .query import _line_ref
+from .planning import Planning
 from .schedule import owner_basis, schedule_history
 
 

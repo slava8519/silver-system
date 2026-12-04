@@ -7,75 +7,11 @@ import re
 import sqlite3
 from urllib.parse import quote
 
-from . import archive_reader, questions, search_index, storage
-from .markdown_sections import quote_is_visible, same_section, section_fingerprint, section_index
-from .search import people_warning, visible_body_lines
-
-
-def _line_ref(text):
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def _source_link(record, number, ref, archive_plan=None, *, section=None):
-    plan = archive_plan or record.get("archivePlan")
-    suffix = "&archivePlan=" + quote(plan, safe="") if plan else ""
-    if section:
-        suffix += "&section=" + quote(section, safe="")
-    return f"/source/{quote(record['id'], safe='')}?line={number}&ref={ref}{suffix}#cited-line"
-
-
-def _state_sources(root, path, record):
-    """Expose just the YAML line of each public project state field."""
-    if record["type"] != "project":
-        return
-    raw = record["raw"].splitlines()
-    for field in storage.PROJECT_EVIDENCE_FIELDS:
-        if not record.get(field):
-            continue
-        number = record["field_lines"][field]
-        line = raw[number - 1]
-        # A cleared field must never reattach to matching prose in the body.
-        ref = _line_ref(f"project-field\0{field}\0{line}")
-        yield field, {"path": path.relative_to(root).as_posix(), "start": number, "end": number,
-                      "lines": [{"n": number, "text": line}], "ref": ref, "href": _source_link(record, number, ref)}
-
-
-def source_fragment(root, path, record, number, *, linked=True, visible=None, cited_ref=None, bind_section=True):
-    """Build a citation from a single file revision, including its nearby lines."""
-    first = record["body_start"]
-    lines = record["body"].splitlines()
-    index = number - first
-    if not 0 <= index < len(lines):
-        raise storage.ConflictError("Строка источника изменилась. Повторите вопрос.")
-    if visible is None and record["type"] in ("project", "project_history"):
-        visible = dict(visible_body_lines(record))
-    if visible is not None and number not in visible:
-        raise storage.ConflictError("Строка источника изменилась. Повторите вопрос.")
-    context = range(max(0, index - 2), min(len(lines), index + 3))
-    source = {"path": path.relative_to(root).as_posix(), "start": number, "end": number,
-              "lines": [{"n": first + i, "text": visible[first+i] if isinstance(visible, dict) else lines[i]} for i in context
-                        if visible is None or first + i in visible]}
-    cited_text = archive_reader.original_citation(record, number, cited_ref)
-    if cited_text is not None:
-        next(row for row in source["lines"] if row["n"] == number)["text"] = cited_text
-    if linked:
-        ref = cited_ref if cited_text is not None else _line_ref(lines[index])
-        plan = archive_reader.latest_plan(record) if record["type"] == "project" else None
-        section = None
-        if bind_section and record["type"] in ("project", "note"):
-            section = section_fingerprint(section_index(lines, start=0), index + 1,
-                                          unique=lines.count(lines[index]) == 1, project=record["type"] == "project")
-            source["section"] = section
-        source.update(ref=ref, href=_source_link(record, number, ref, plan, section=section))
-        if record["type"] == "project_history":
-            source["id"] = record["id"]
-        if plan:
-            source["archivePlan"] = plan
-        if "evidence" in record:
-            evidence = record["evidence"]
-            source["evidence"] = evidence
-            source["evidenceHref"] = f"/evidence/{quote(evidence['personId'], safe='')}/{quote(evidence['factId'], safe='')}"
-    return source
+from . import archive_reader, citations, evidence, inbox, people, project_layout, project_updates, questions, search_index, storage
+from .citations import _line_ref, _source_link, _state_sources, open_card_citation, source_fragment
+from .markdown_sections import quote_is_visible
+from .search import people_warning
+from .search_sections import visible_body_lines
 
 
 class ProjectEntrySources:
@@ -92,7 +28,6 @@ class ProjectEntrySources:
         self.warnings = set()
 
     def _available(self, source):
-        from . import evidence
         # An immutable Inbox original has its own verification and availability
         # indicator. Markdown origins can additionally move into comments or examples.
         if evidence.is_original_path(source["path"]):
@@ -147,12 +82,11 @@ class ProjectEntrySources:
         return False
 
     def accepts_line(self, record, number):
-        from . import project_updates
         key = record["id"]
         if key not in self.rows:
             rows = {}
-            if project_updates._ENTRY in record["body"]:
-                for entry in project_updates.projection(record)[0]:
+            if project_layout._ENTRY in record["body"]:
+                for entry in project_layout.projection(record)[0]:
                     if not entry["manual"]:
                         for n in range(entry["line"], entry["end"] + 1):
                             rows[n] = entry
@@ -184,23 +118,20 @@ class WorkspaceQuery:
         )
 
     def _verify_person_source(self, source, cards, originals):
-        from .inbox import Inbox
-        from .people import People
         ref = source["evidence"]
         person = ref["personId"]
         if person not in cards:
-            cards[person] = {fact["id"]: fact for fact in People(self.root).detail(person)["facts"]}
+            cards[person] = {fact["id"]: fact for fact in people.People(self.root).detail(person)["facts"]}
         fact = cards[person].get(ref["factId"])
         if not fact:
             raise storage.ConflictError("Карточка человека изменилась. Повторите вопрос.")
         try:
-            Inbox(self.root).read_fact_quote(fact, originals=originals)
+            inbox.Inbox(self.root).read_fact_quote(fact, originals=originals)
             ref["available"] = True
         except (OSError, ValueError):
             ref.update(available=False, quote=fact["quote"], line=fact["line"])
 
     def _project_updates(self, request, scoped, limit, *, allow_state, origins):
-        from . import project_updates
         fields, names, message, period = request
         briefs, events, gaps = [], [], []
         total = 0
@@ -450,8 +381,7 @@ class WorkspaceQuery:
                 or section is not None and (not isinstance(section, str) or not re.fullmatch(r"[0-9a-f]{64}(?:\.[0-9a-f]{64})?", section))):
             raise ValueError("Ссылка на строку источника неполна.")
         if self.include_people and record_id.startswith("person:"):
-            from .people import People
-            for fact in People(self.root).shared_facts(direction_ids=self.direction_ids, skipped=lambda path: None):
+            for fact in people.People(self.root).shared_facts(direction_ids=self.direction_ids, skipped=lambda path: None):
                 record = self._fact_record(fact)
                 if record["id"] == record_id:
                     if _line_ref(fact["text"]) != ref:
@@ -460,49 +390,4 @@ class WorkspaceQuery:
                     self._verify_person_source(source, {fact["personId"]: {fact["id"]: fact}}, {})
                     return record, source
             raise FileNotFoundError("Подтверждённый общий факт не найден.")
-        if archive_reader.is_archive_id(record_id):
-            record = archive_reader.by_id(self.root, record_id)
-            path = self.root / record["path"]
-            allowed = self.direction_ids is None or record["direction"] in self.direction_ids
-        else:
-            path = storage.find_record(self.root, record_id)
-            record = storage.read_record(path, include_raw=True)
-            allowed = self.allows(record)
-        if record["id"] != record_id or not allowed:
-            raise ValueError("Запись находится за пределами выбранной области поиска.")
-        for _, source in _state_sources(self.root, path, record):
-            if source["ref"] == ref:
-                return record, source
-        available = dict(visible_body_lines(record))
-        lines = record["body"].splitlines()
-        first = record["body_start"]
-        sections = section_index(lines, start=0) if record["type"] in ("project", "note") else None
-        prior_rotation = record["type"] == "project" and archive_reader.latest_plan(record) != plan
-        if sections is not None and section is None and not prior_rotation:
-            # Old links only carry the line number and text hash. A match in a different
-            # section from that coordinate cannot establish the original statement.
-            if len(sections.numbers) > 1 and not first <= number < first + len(lines):
-                raise storage.ConflictError("Не удалось подтвердить исходный раздел ссылки.")
-            section = section_fingerprint(sections, max(1, number - first + 1))
-
-        def matches(n):
-            line = lines[n - first]
-            if _line_ref(line) != ref:
-                return False
-            if sections is None or section is None:
-                return True
-            current = section_fingerprint(sections, n - first + 1, unique="." in section and lines.count(line) == 1,
-                                          project=record["type"] == "project")
-            return same_section(section, current)
-        original = archive_reader.original_citation(record, number, ref)
-        if prior_rotation or number not in available or (original is None and not matches(number)):
-            candidates = [n for n in available if matches(n)]
-            if prior_rotation:
-                path, record, number = archive_reader.citation_line(self.root, path, record, number, ref, candidates, plan)
-                if record["type"] == "project_history":
-                    available = archive_reader.visible_lines(record)
-            elif len(candidates) == 1:
-                number = candidates[0]
-            else:
-                raise storage.ConflictError("Строка источника изменилась. Задайте вопрос ещё раз.")
-        return record, source_fragment(self.root, path, record, number, visible=available, cited_ref=ref)
+        return open_card_citation(self.root, data, direction_ids=self.direction_ids)

@@ -4,8 +4,9 @@ from pathlib import PurePosixPath, PureWindowsPath
 import re
 
 from . import archive_reader, evidence, project_updates, storage
+from .citations import _line_ref, _state_sources
 from .markdown_sections import quote_is_visible, section_at as _section_at, section_index as _section_index
-from .query import ProjectEntrySources, _line_ref, _state_sources
+from .query import ProjectEntrySources
 
 
 _PROJECT_FIELD_PREFIXES = tuple(key + ":" for key in storage.PROJECT_EVIDENCE_FIELDS)

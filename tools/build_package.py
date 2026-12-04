@@ -30,16 +30,16 @@ RUNTIME_FILES = {
     """,
     "second_brain": """
         __init__.py __main__.py archive_reader.py history_archive.py batch.py brief.py capture.py check_records.py check_snapshots.py
-        check_sources.py cycles.py dependencies.py direction_overview.py
-        evidence.py gantt.py gantt_brief_format.py gantt_feedback.py gantt_group_cards.py
-        gantt_groups.py inbox.py inbox_activity.py inbox_archive.py intake_cli.py lifecycle.py markdown_sections.py mcp_server.py okr.py
-        okr_cli.py okr_criteria.py okr_editing.py okr_links.py okr_progress.py okr_progress_cli.py okr_web.py
-        people.py plan_dates.py plan_readiness.py plan_scope.py plan_transaction.py plan_tree.py planning.py planning_cli.py
-        project_activity.py project_activity_cli.py project_feedback.py project_gantt.py
+        check_sources.py citations.py cycle_snapshots.py cycles.py dependencies.py direction_overview.py
+        evidence.py fs_ops.py gantt.py gantt_brief_format.py gantt_core.py gantt_feedback.py gantt_group_cards.py
+        gantt_groups.py inbox.py inbox_activity.py inbox_archive.py inbox_core.py intake_cli.py lifecycle.py markdown_sections.py mcp_planning.py mcp_schemas.py mcp_server.py okr.py
+        okr_cli.py okr_core.py okr_criteria.py okr_editing.py okr_links.py okr_progress.py okr_progress_cli.py okr_readiness.py okr_web.py
+        people.py plan_core.py plan_dates.py plan_readiness.py plan_scope.py plan_scope_rules.py plan_transaction.py plan_tree.py plan_tree_core.py planning.py planning_cli.py
+        project_activity.py project_activity_cli.py project_feedback.py project_gantt.py project_layout.py
         project_membership.py project_updates.py project_updates_cli.py query.py questions.py
         refresh.py refresh_people.py refresh_planning.py refresh_projects.py relation_map.py
         relation_map_cli.py report_cli.py report_defaults.py report_sources.py report_web.py
-        reports.py routing.py schedule.py search.py search_index.py search_sections.py state_migrate.py state_store.py storage.py teams.py teams_cli.py vault_check.py
+        reports.py routing.py schedule.py search.py search_index.py search_sections.py state_migrate.py state_store.py storage.py teams.py teams_cli.py text_utils.py vault_check.py
         guide_web.py web_language.py web-messages.en.json webserver.py weekly_evidence.py weekly_report.py work_control.py workspace.py
     """,
     "second_brain/web": """

@@ -26,10 +26,7 @@ _SOURCE = "<!-- report-source "
 _TEMPLATE_LINK = {"ru": "Шаблон выпуска — ", "en": "Report template — "}
 _EVIDENCE_HEADING = {"ru": "## Основания выпуска", "en": "## Supporting evidence"}
 _TEMPLATE_FIELDS = ("version", "audience", "guidance", "parent_revision")
-_ISSUE_FIELDS = ("template_id", "template_version", "template_revision", "series_id", "period_start",
-                 "period_end", "created_at", "as_of", "release_date",
-                 "editorial_status", "finalized_at", "finalized_unavailable", "finalized_hash", "publication_status", "draft",
-                 "source_path", "published_source", "draft_attempt", "draft_write_hash")
+_ISSUE_FIELDS = storage.REPORT_ISSUE_FIELDS
 _SERIES_FIELDS = ("template_id", "cadence", "period_start")
 
 

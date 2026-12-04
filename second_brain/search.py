@@ -10,7 +10,9 @@ from typing import Optional
 
 from . import search_index, search_sections, storage
 from .search_index import rebuild
+from .search_sections import source_lines as _source_lines, visible_body_lines
 from .storage import KINDS
+from .text_utils import _ENDINGS, _STOP_WORDS, _WORD, _normalize, word_stems
 
 
 UNIFIED_SCOPES = (
@@ -49,68 +51,12 @@ _MAX_READ_LINES = 120
 _MAX_READ_BYTES = 16 * 1024 * 1024
 
 
-_WORD = re.compile(r"[^\W_]+", re.UNICODE)
-_STOP_WORDS = set("""
-    а без бы был была было были в во где для до его ее за и из или к как какой
-    какая какие какое каких какому на над о об от по под при с со у чем чему
-    через что этот эта это the a an is at by for of on to what where which
-""".split())
-
-# Prefix queries cover common Russian case endings without a dictionary.
-_ENDINGS = (
-    "иями", "ями", "ами", "ого", "его", "ыми", "ими", "ому", "ему",
-    "лась", "лось", "лся", "лись",
-    "ом", "ем", "ой", "ей", "ым", "им", "ах", "ях", "ам", "ям", "ии", "ия",
-    "ую", "юю", "ая", "яя", "ые", "ие", "ое", "ее", "ый", "ий",
-    "а", "я", "у", "ю", "е", "ы", "и", "ь",
-)
-
-
-def _normalize(text):
-    return unicodedata.normalize("NFKC", text).casefold().replace("ё", "е")
-
-
-def word_stems(text):
-    """Yield normalized search terms in order, keeping phrase boundaries comparable."""
-    for word in _WORD.findall(_normalize(text)):
-        if word in _STOP_WORDS:
-            continue
-        for ending in _ENDINGS:
-            if word.endswith(ending) and len(word) - len(ending) >= 3:
-                word = word[:-len(ending)]
-                break
-        yield word
-
-
 def _match_query(query):
     if len(query) > 1000:
         raise ValueError("Сократите запрос до 1000 символов.")
     terms = dict.fromkeys(word_stems(query))
     # Only alphanumeric tokens enter MATCH. Its operators are ordinary text here.
     return " OR ".join(f'"{term}"*' for term in terms)
-
-
-def visible_body_lines(record, *, history=None):
-    """All citable lines for source views, or just one search scope."""
-    if "candidate_lines" in record:
-        return iter(record["candidate_lines"])
-    return ((number, text) for number, text, past in search_sections.lines(record)
-            if history is None or past == history)
-
-
-def _source_lines(path, record, hidden):
-    found_current = False
-    for number, line, history in search_sections.lines(record, hidden=hidden):
-        if line.strip() and line.strip() != "# " + record["title"]:
-            if not history:
-                found_current = True
-            yield number, line, history
-    if not found_current and record["type"] != "project_history":
-        # Empty cards still have a citable title in their Markdown source.
-        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            if line.startswith("title:") or line.strip() == "# " + record["title"]:
-                yield number, line, False
-                return
 
 
 def refresh_index(root: Path):

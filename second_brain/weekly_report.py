@@ -15,7 +15,7 @@ from .weekly_evidence import _period, build_weekly_evidence
 
 
 _REPORT_TYPE = "weekly_review"
-_REPORT_FIELDS = ("plan_id", "period_start", "period_end", "timezone")
+_REPORT_FIELDS = storage.WEEKLY_REPORT_FIELDS
 _FORMAT_PATH = "Settings/Formats/Weekly.md"
 _KIND_LABELS = {
     "event": "События недели",
@@ -79,7 +79,7 @@ _LEGACY_ROW_LINK = re.compile(r" · строка ([1-9][0-9]*)\]\(([^()\s]+)#" +
 
 def legacy_snapshot_links(root, issue, body):
     """Locate earlier reports' heading links by the finding's task in the sealed snapshot."""
-    from .cycles import CYCLE_SEAL, closed_metadata, frozen_rows
+    from .cycle_snapshots import CYCLE_SEAL, closed_metadata, frozen_rows
 
     plans, links = {}, {}
     for line in body.splitlines():

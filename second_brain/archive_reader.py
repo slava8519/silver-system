@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 from urllib.parse import quote, unquote
 
-from . import storage
+from . import project_layout, storage
 from .markdown_sections import fenced_lines
 
 
@@ -165,8 +165,7 @@ def parts(root, path, project, *, warnings=None):
 
 
 def visible_lines(record):
-    from .project_updates import projection
-    _, hidden = projection(record)
+    _, hidden = project_layout.projection(record)
     lines = record["body"].splitlines()
     first = record["body_start"]
     result = {}

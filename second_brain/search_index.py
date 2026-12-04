@@ -11,9 +11,10 @@ from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from urllib.parse import unquote
 
-from . import storage
+from . import archive_reader, cycle_snapshots, okr_core, plan_core, project_layout, search_sections, storage
 from .markdown_sections import prose_lines
 from .people import People
+from .text_utils import _normalize, word_stems
 
 
 _VERSION = 13  # Index Tasks, Plans/OKR, Reports, Inbox, Sources/Originals, and unmanaged Markdown.
@@ -93,7 +94,6 @@ def _manifest(root, *, include_extended=False):
 
 
 def _archive_paths(root):
-    from . import archive_reader
     directory = storage._inside(root, archive_reader.BASE)
     if directory.is_dir():
         for owner in sorted(directory.iterdir()):
@@ -115,7 +115,6 @@ def _unified_database(root):
 
 
 def _connect(path, *, read_only=False):
-    from .search import _normalize
     db = sqlite3.connect(path.as_uri() + ("?mode=ro" if read_only else ""), uri=True, timeout=15)
     db.create_function("fold", 1, _normalize)
     db.row_factory = sqlite3.Row
@@ -171,7 +170,6 @@ def _yaml_frontmatter_end(lines):
 
 
 def _unicode_break_kind(line):
-    from .search import _normalize
     if not line.isascii() and any(
             unicodedata.category(m[0]) in ("Mn", "Mc", "Me", "Co", "Cn")
             for m in _NON_ASCII_BREAK.finditer(_normalize(line))):
@@ -227,8 +225,7 @@ def _card_body_lines(record):
 
 
 def _lines(path, record, facts=()):
-    from .search import _source_lines
-    from .project_updates import projection
+    _source_lines = search_sections.source_lines
     kind_type = record["type"]
     if kind_type == "person":
         for fact in facts:
@@ -251,7 +248,7 @@ def _lines(path, record, facts=()):
         for number, text, kind in _card_body_lines(record):
             yield number, text, "", False, None, kind, None, False
         return
-    projected, hidden = projection(record) if kind_type == "project" else ([], set())
+    projected, hidden = project_layout.projection(record) if kind_type == "project" else ([], set())
     fields = {entry["line"]: entry for entry in projected}
     if kind_type == "project":
         raw = record["raw"].splitlines()
@@ -285,7 +282,6 @@ def _load_record(db, root, path, relative, archive_owners, skipped, *, include_e
     parts = Path(relative).parts
     top = parts[0]
     if parts[:2] == ("Archive", "ProjectHistory"):
-        from .archive_reader import read_path
         project_id = unquote(path.parent.name)
         if project_id not in archive_owners:
             parents = list(db.execute("SELECT path FROM documents WHERE type='project' AND id=?", (project_id,)))
@@ -298,7 +294,7 @@ def _load_record(db, root, path, relative, archive_owners, skipped, *, include_e
             archive_owners[project_id] = owner
         owner = archive_owners[project_id]
         try:
-            return (read_path(root, path, owner=owner) if owner is not None else None), ()
+            return (archive_reader.read_path(root, path, owner=owner) if owner is not None else None), ()
         except FileNotFoundError:
             return None, ()  # A staged or unreferenced part is outside search.
     if top == "People":
@@ -319,17 +315,15 @@ def _load_record(db, root, path, relative, archive_owners, skipped, *, include_e
     if not include_extended:
         return None, ()
     if top == "Tasks":
-        from . import planning
-        record = _read_managed(path, ("task",), planning.TASK_SCALARS)
+        record = _read_managed(path, ("task",), plan_core.TASK_SCALARS)
         if record is not None:
             record["project_id"] = record.get("project")
         return record, ()
     if top == "Plans":
-        from . import cycles, okr
-        return _read_managed(path, ("plan", "objective", "key_result"), (cycles.CYCLE_SEAL, "plan_id", *okr._FIELDS)), ()
+        return _read_managed(path, ("plan", "objective", "key_result"),
+                             (cycle_snapshots.CYCLE_SEAL, "plan_id", *okr_core._FIELDS)), ()
     if top == "Reports":
-        from . import reports, weekly_report
-        report_fields = tuple(dict.fromkeys((*reports._ISSUE_FIELDS, *weekly_report._REPORT_FIELDS, "closed_at")))
+        report_fields = tuple(dict.fromkeys((*storage.REPORT_ISSUE_FIELDS, *storage.WEEKLY_REPORT_FIELDS, "closed_at")))
         return _read_managed(path, ("report_issue", "weekly_review"), report_fields), ()
     if top == "Inbox" or parts[:2] == ("Sources", "Originals"):
         loaded = _read_plain_text(path)
@@ -343,7 +337,6 @@ def _load_record(db, root, path, relative, archive_owners, skipped, *, include_e
 
 
 def _index_file(db, root, relative, stamp, archive_owners, *, include_extended=False):
-    from .search import _normalize, word_stems
     path = storage._inside(root, relative)
     skipped = []
     record, facts = _load_record(db, root, path, relative, archive_owners, skipped,
@@ -355,8 +348,7 @@ def _index_file(db, root, relative, stamp, archive_owners, *, include_extended=F
         names = "\x1f" + "\x1f".join(" ".join(word_stems(n)) for n in [record["title"], *aliases]) + "\x1f"
         archive_signature = None
         if record["type"] == "project":
-            from .archive_reader import pointers
-            manifest = {name: marker["sha256"] for name, marker in pointers(record).items()}
+            manifest = {name: marker["sha256"] for name, marker in archive_reader.pointers(record).items()}
             archive_signature = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
         db.execute("""UPDATE documents SET id=?,type=?,title=?,aliases=?,alias_terms=?,direction=?,
                       revision=?,brief_names=?,project_id=?,archive_signature=? WHERE key=?""",

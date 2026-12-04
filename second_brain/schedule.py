@@ -7,7 +7,8 @@ import re
 
 from . import plan_transaction, state_store, storage
 from .evidence import linked_source, resolve_source, verify_sources
-from .planning import Planning, TASK_SCALARS, validate_due
+from .plan_core import TASK_SCALARS, _current_field, validate_due
+from .planning import Planning
 
 
 _LABELS = {"forecast": "Прогноз", "completed": "Факт завершения"}
@@ -93,10 +94,6 @@ def resolved_history(root, entries):
                 source.pop("href", None)
             sources.append(source)
         yield {**entry, "sources": sources}
-
-
-def _current_field(record, header, field):
-    return validate_due(storage.editable_scalar(record, header, field))
 
 
 def owner_basis(change):

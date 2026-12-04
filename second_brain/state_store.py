@@ -72,14 +72,15 @@ def relative_path(root: Path, kind: str, entity_id: str) -> str:
 
 
 def _pending_version(root: Path, path: Path, current: bytes | None) -> bytes | None:
-    pending_file = Path(root) / ".second-brain-forecast-pending.json"
+    pending_file = Path(root) / storage._PENDING_JOURNAL
     if not pending_file.exists():
         return current
-    from .plan_transaction import previous_versions
-    versions = previous_versions(Path(root))
+    versions = storage.previous_versions(Path(root))
     if path not in versions:
         return current
     before, after_hash = versions[path]
+    if after_hash is None:
+        return before if current is None else current
     if current is not None and hashlib.sha256(current).hexdigest() == after_hash:
         return before
     return current

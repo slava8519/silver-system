@@ -12,7 +12,7 @@ import posixpath
 import re
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
-from . import batch, cycles, okr, okr_progress, people, plan_scope, plan_tree, planning, state_store, storage, teams
+from . import batch, cycles, okr, okr_progress, people, plan_scope, plan_transaction, plan_tree, planning, state_store, storage, teams
 from .gantt_group_cards import GROUP_FIELDS
 from .markdown_sections import fenced_lines
 
@@ -879,9 +879,24 @@ def rename_record(
         if dry_run:
             return result
 
-        _move_file(old_path, old_bytes, new_path, new_bytes)
-        for ref_path, ref_before, ref_after in pending_link_updates:
-            storage.replace_bytes(ref_path, ref_before, ref_after)
+        case_only = False
+        if old_path == new_path:
+            tx_ops = [(old_path, old_bytes, new_bytes), *pending_link_updates]
+        elif os.path.lexists(new_path):
+            if (not new_path.is_symlink() and not old_path.is_symlink()
+                    and new_path.exists() and os.path.samefile(old_path, new_path)):
+                case_only = True
+                tx_ops = [(old_path, old_bytes, new_bytes), *pending_link_updates]
+            else:
+                raise storage.ConflictError(f"Целевой файл уже существует: {new_path.name}")
+        else:
+            tx_ops = [(new_path, None, new_bytes), *pending_link_updates, (old_path, old_bytes, None)]
+        if len(tx_ops) > 1:
+            plan_transaction.publish(root, tx_ops)
+        else:
+            storage.replace_bytes(*tx_ops[0])
+        if case_only:
+            os.replace(old_path, new_path)
         return result
 
 
@@ -1305,12 +1320,15 @@ def merge_people(
         if dry_run:
             return result
 
-        storage.replace_bytes(keep_path, keep_before, keep_after)
-        for g_path, g_before, g_after in group_updates:
-            storage.replace_bytes(g_path, g_before, g_after)
-        if owner_update is not None:
-            storage.replace_bytes(*owner_update)
-        for r_path, r_before, r_after in receipt_updates:
-            storage.replace_bytes(r_path, r_before, r_after)
-        _move_file(merge_path, merge_before, archive_path, merge_archived_bytes)
+        if os.path.lexists(archive_path):
+            raise storage.ConflictError(f"Целевой файл уже существует: {archive_path.name}")
+        tx_ops = [
+            (keep_path, keep_before, keep_after),
+            *group_updates,
+            *([owner_update] if owner_update is not None else []),
+            *receipt_updates,
+            (archive_path, None, merge_archived_bytes),
+            (merge_path, merge_before, None),
+        ]
+        plan_transaction.publish(root, tx_ops)
         return result

@@ -5,28 +5,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 import re
 
-from . import brief, check_snapshots, inbox, storage
+from . import brief, check_snapshots, inbox_core, storage
 from .check_records import check_records
-from .check_sources import check_quotes, check_sources
+from .check_sources import SourceFindings, check_after_intake, check_quotes, check_sources
 from .routing import Routing, _rule_parts
 
 
-class Findings:
+class Findings(SourceFindings):
     def __init__(self, root):
-        self.root = root
-        self.items = []
-        self.incomplete = False
+        super().__init__(root)
         self._ids = defaultdict(set)
         self._fact_sources = defaultdict(lambda: defaultdict(list))
-        self._destinations = []
-
-    def add(self, code, path, line, message):
-        self.items.append({"code": code, "path": path.relative_to(self.root).as_posix(),
-                           "line": line, "message": message})
-
-    def unreadable(self, code, path, line, message):
-        self.incomplete = True
-        self.add(code, path, line, message)
 
     def record_id(self, kind, identifier):
         self._ids[kind].add(identifier)
@@ -35,13 +24,10 @@ class Findings:
         self.record_id("fact", fact["id"])
         source_path = fact["sourcePath"]
         if (not re.fullmatch("[0-9a-f]{64}", fact["sourceId"])
-                or source_path not in (f"Sources/Originals/{fact['sourceId']}{ext}" for ext in inbox.EXTENSIONS)):
+                or source_path not in (f"Sources/Originals/{fact['sourceId']}{ext}" for ext in inbox_core.EXTENSIONS)):
             self.add("fact_source_path", path, fact["cardLine"], "Проверьте ссылку факта на архивный текст.")
             return
         self._fact_sources[source_path][fact["line"]].append((fact["quote"], path, fact["cardLine"]))
-
-    def destination(self, path, line, kind, identifier):
-        self._destinations.append((path, line, kind, identifier))
 
     def check_evidence(self):
         for path, line, kind, identifier in self._destinations:
@@ -134,11 +120,3 @@ def check_vault(root, *, limit=brief.DEFAULT_LIMIT, offset=0, snapshot=None):
             summary.update(snapshot=None, snapshotWarning="Не удалось сохранить проверку в локальном кеше. "
                            "Открытие следующей страницы потребует нового прохода.")
     return {**summary, "issues": brief.page(issues, limit, offset)}
-
-
-def check_after_intake(root, source_id):
-    """Check the archived version returned by a successful write or replay."""
-    if not isinstance(source_id, str) or not re.fullmatch("[0-9a-f]{64}", source_id):
-        raise ValueError("Для проверки разбора нужен ID сохранённого оригинала.")
-    summary, issues = _scan(Path(root).expanduser().resolve(), source_id)
-    return {**summary, "issues": brief.page(issues, 1)}

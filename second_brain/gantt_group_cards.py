@@ -3,26 +3,16 @@ import json
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
-from . import state_store, storage
+from . import brief, state_store, storage
+from .gantt_core import _entries
 from .okr import KeyResults
-from .plan_tree import outline
+from .plan_tree_core import group_title, outline
 
 
 GROUP_FIELDS = ("plan_id", "group_key")
 GROUP_FOLDER = "Plans/Groups"
 # Imported work journals also record regenerated summaries and administrative changes.
 _JOURNAL_MAINTENANCE = {"сводка", "влияние пересчитано", "нагрузка применена", "правки возвращены"}
-
-
-def group_title(identifier, rows, has_outside):
-    if identifier == "outside" and has_outside:
-        return "Другие работы плана"
-    kind, separator, value = identifier.partition("/")
-    if separator and kind in ("project", "direction"):
-        for row in rows:
-            if (row.get(kind) or "") == value:
-                return row.get(kind + "Title") or ("Без проекта" if kind == "project" else "Без направления")
-    raise FileNotFoundError("Такая группа не входит в план.")
 
 
 def _directory(plan_id):
@@ -75,9 +65,6 @@ def group_entry(planning, plan_entry, identifier):
 
 def work_events(root, plan_id, kind, identifier, *, limit, offset):
     """A bounded, attributed view of the work below a row, independent of its own journal."""
-    from . import brief
-    from .gantt import _entries
-
     if not isinstance(identifier, str) or not identifier:
         raise ValueError("Укажите ID выбранной строки.")
     service = KeyResults(root)

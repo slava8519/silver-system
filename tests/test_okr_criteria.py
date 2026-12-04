@@ -50,7 +50,7 @@ class CriteriaTests(unittest.TestCase):
         for baseline in (False, True):
             with self.assertRaisesRegex(ValueError, "будущ"):
                 self.observe(kr, 0, 100, future.isoformat(), target, baseline=baseline)
-        with patch("second_brain.okr.calendar_date") as clock:
+        with patch("second_brain.okr_core.calendar_date") as clock:
             clock.today.return_value = future
             kr = self.observe(kr, 0, 100, future.isoformat(), target, baseline=True)
             kr = self.observe(kr, 0, 100, future.isoformat(), target)

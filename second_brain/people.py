@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from . import storage
+from .text_utils import _normalize
 
 
 _KINDS = {"role": "Роль", "fact": "Факт", "observation": "Наблюдение"}
@@ -174,7 +175,6 @@ class People:
         return self.candidate_page(match, limit, direction_id=direction_id, offset=offset, strict=True)["items"]
 
     def candidate_page(self, match="", limit=10, *, direction_id=None, offset=0, strict=False):
-        from .search import _normalize
         if not isinstance(match, str) or type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
             raise ValueError("Проверьте строку поиска, размер и начало страницы людей.")
         if direction_id is not None:

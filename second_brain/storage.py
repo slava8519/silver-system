@@ -11,18 +11,38 @@ import stat
 import tempfile
 import threading
 import uuid
-from codecs import BOM_UTF8
 from contextlib import contextmanager, suppress
 from datetime import date
 from html import escape
 from pathlib import Path
 from urllib.parse import quote
 
+from .fs_ops import (
+    BOM_UTF8,
+    ConflictError,
+    UnmanagedMarkdown,
+    UnsupportedSchema,
+    _HELD_LOCKS,
+    _LINK_FALLBACK_ERRNOS,
+    _inside,
+    _link_exclusive,
+    _staged,
+    _vault_lock,
+)
+
 
 KINDS = {"direction": "Directions", "note": "Notes", "project": "Projects"}
 STATE_FIELDS = ("status", "due", "next_step")
 _COMMENT_ESCAPES = {ord(c): f"\\u{ord(c):04x}" for c in "<>\u0085\u2028\u2029"}
 PROJECT_EVIDENCE_FIELDS = (*STATE_FIELDS, "owner")
+REPORT_ISSUE_FIELDS = (
+    "template_id", "template_version", "template_revision", "series_id", "period_start",
+    "period_end", "created_at", "as_of", "release_date",
+    "editorial_status", "finalized_at", "finalized_unavailable", "finalized_hash",
+    "publication_status", "draft", "source_path", "published_source", "draft_attempt",
+    "draft_write_hash",
+)
+WEEKLY_REPORT_FIELDS = ("plan_id", "period_start", "period_end", "timezone")
 EDITABLE = {"title", "aliases", "direction", "project_start", *STATE_FIELDS}
 FOLDERS = (
     "Inbox", *KINDS.values(), "People", "Plans", "Tasks", "Reports", "Sources/Originals",
@@ -66,81 +86,6 @@ def vault_language(root):
     except (OSError, ValueError):
         pass
     return "ru"
-
-
-class ConflictError(ValueError):
-    """The record changed since the caller read it."""
-
-
-class UnmanagedMarkdown(ValueError):
-    """An ordinary Markdown file without a managed record."""
-
-
-class UnsupportedSchema(ValueError):
-    """A managed record whose schema cannot be read by this version."""
-
-
-def _inside(root, relative):
-    path = root
-    for part in Path(relative).parts:
-        path = path / part
-        if path.is_symlink():
-            raise ValueError(f"Символическая ссылка в пути хранилища: {path}")
-    return path
-
-
-@contextmanager
-def _staged(path, data):
-    fd, name = tempfile.mkstemp(prefix=".brain-", suffix=".tmp", dir=path.parent)
-    try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        yield Path(name)
-    finally:
-        with suppress(FileNotFoundError):
-            os.unlink(name)
-
-
-_LINK_FALLBACK_ERRNOS = frozenset(
-    code for name in ("EPERM", "ENOTSUP", "EOPNOTSUPP", "EXDEV", "EMLINK")
-    if (code := getattr(errno, name, None)) is not None
-)
-
-
-def _link_exclusive(staged, target):
-    """Link staged to target exclusively, with an O_EXCL fallback for cloud/exFAT filesystems."""
-    try:
-        os.link(staged, target)
-    except FileExistsError:
-        raise
-    except OSError as error:
-        if error.errno not in _LINK_FALLBACK_ERRNOS:
-            raise
-        staged_path = Path(staged)
-        if staged_path.is_symlink():
-            raise ValueError(f"Символическая ссылка в пути хранилища: {staged_path}") from error
-        data = staged_path.read_bytes()
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-        fd = os.open(target, flags, 0o644)
-        try:
-            stream = os.fdopen(fd, "wb")
-        except BaseException:
-            with suppress(OSError):
-                os.close(fd)
-            with suppress(OSError):
-                os.unlink(target)
-            raise
-        try:
-            with stream:
-                stream.write(data)
-                stream.flush()
-                os.fsync(stream.fileno())
-        except BaseException:
-            with suppress(OSError):
-                os.unlink(target)
-            raise
 
 
 def replace_bytes(path, before, after):
@@ -448,16 +393,7 @@ def direction_headers(root):
 
 
 def find_record(root: Path, record_id: str) -> Path:
-    from . import search_index
     root = Path(root).resolve()
-    with search_index.optional(root, allow_sync=False) as db:
-        if db is not None:
-            row = search_index.find(db, record_id)
-            path = search_index.record_path(root, row["path"])
-            path = _inside(root, path.relative_to(root))
-            if path.is_file() and _header_has(read_header(path), b"id:", record_id):
-                return path
-    # Missing or stale cache, or an editor moved the selected card during the lookup.
     matches = []
     for path in iter_markdown_paths(root):
         if not _header_has(read_header(path), b"id:", record_id):
@@ -542,7 +478,8 @@ def create(root: Path, kind: str, title: str, body: str = "", aliases=None, dire
     _validate_project_dates(kind, {}, fields)
     if request_id is None:
         fields["id"] = str(uuid.uuid4())
-        return _publish_record(root, fields, body)
+        with _write_lock(root):
+            return _publish_record(root, fields, body)
     if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 128:
         raise ValueError("Некорректный идентификатор запроса.")
 
@@ -558,6 +495,18 @@ def create(root: Path, kind: str, title: str, body: str = "", aliases=None, dire
         if read_record(previous).get("creation_hash") != fields["creation_hash"]:
             raise ConflictError("Идентификатор запроса уже использован с другими данными.")
         return previous
+
+
+def _prepare_record_bytes(root, fields, body, *, kinds=KINDS):
+    kind = fields["type"]
+    _check_direction(root, kind, fields.get("direction"))
+    header = "".join(f"{k}: {json.dumps(v, ensure_ascii=False)}\n" for k, v in fields.items())
+    data = ("---\n" + header + "---\n" + body).encode("utf-8")
+    stem = _filename(fields["title"])
+    path = _inside(root, Path(kinds[kind]) / f"{stem}.md")
+    if path.exists():
+        path = path.with_name(f"{stem} ({fields['id']}).md")
+    return path, data
 
 
 def _publish_record(root, fields, body, *, kinds=KINDS):
@@ -576,48 +525,178 @@ def _publish_record(root, fields, body, *, kinds=KINDS):
     return path
 
 
-_HELD_LOCKS = threading.local()
+_PENDING_JOURNAL = ".second-brain-forecast-pending.json"
+_TX_CARD_ROOTS = frozenset(("Directions", "Projects", "Notes", "Tasks", "Plans", "People", "Reports", "Archive"))
 
 
-@contextmanager
-def _vault_lock(root, *, write):
-    # A separate lock inode survives replacement of the record; the OS releases
-    # the lock on process exit, even if the process is killed.
-    lock = _inside(root, ".second-brain.lock")
-    held = getattr(_HELD_LOCKS, "paths", {})
-    if lock in held:
-        if write and not held[lock]:
-            raise RuntimeError("Нельзя изменять карточку во время чтения.")
-        yield
-        return
-    mode = os.O_CREAT | os.O_RDWR if write else os.O_RDONLY
+def _tx_journal(root):
+    return _inside(root, _PENDING_JOURNAL)
+
+
+def _tx_allowed_path(rel: Path) -> bool:
+    if rel.is_absolute() or ".." in rel.parts or not rel.parts or any(part.startswith(".") for part in rel.parts):
+        return False
+    if rel.parts[:2] == ("Settings", "State") and rel.suffix.lower() == ".json":
+        return True
+    if rel.suffix.lower() != ".md":
+        return False
+    if rel.parts[0] in _TX_CARD_ROOTS or rel.parts[0] == "Settings":
+        return True
+    return rel.parts[:2] == ("Sources", "Processed")
+
+
+def _tx_read_journal(root):
+    journal = _tx_journal(root)
+    if not journal.exists():
+        return {}, {}
     try:
-        fd = os.open(lock, mode | getattr(os, "O_NOFOLLOW", 0), 0o600)
-    except FileNotFoundError:
-        if write:
-            raise
-        # Read-only and older vaults need no new file just to show their records.
-        yield
+        entries = json.loads(journal.read_bytes())
+        versions = {}
+        paired = {}
+        if not isinstance(entries, list) or not entries:
+            raise ValueError
+        for entry in entries:
+            rel = Path(entry["path"])
+            after_hash = entry["afterHash"]
+            if not _tx_allowed_path(rel):
+                raise ValueError
+            if after_hash is not None and not (isinstance(after_hash, str) and re.fullmatch("[0-9a-f]{64}", after_hash)):
+                raise ValueError
+            path = _inside(root, rel)
+            if path in versions:
+                raise ValueError
+            raw_before = entry["before"]
+            if raw_before is None:
+                if after_hash is None:
+                    raise ValueError
+                before_bytes = None
+            elif isinstance(raw_before, str):
+                before_bytes = raw_before.encode("utf-8")
+            else:
+                raise ValueError
+            versions[path] = (before_bytes, after_hash)
+            raw_paired = entry.get("pairedPath")
+            if raw_paired is not None:
+                if not isinstance(raw_paired, str) or rel.parts[:2] != ("Settings", "State"):
+                    raise ValueError
+                p_rel = Path(raw_paired)
+                if not _tx_allowed_path(p_rel) or p_rel.parts[:2] == ("Settings", "State"):
+                    raise ValueError
+                paired[path] = _inside(root, p_rel)
+        if any(target not in versions for target in paired.values()):
+            raise ValueError
+        return versions, paired
+    except (TypeError, KeyError, AttributeError, ValueError) as error:
+        raise ConflictError(f"Повреждён журнал незавершённого сценария {journal.name}.") from error
+
+
+def previous_versions(root):
+    return _tx_read_journal(root)[0]
+
+
+def recover_transaction(root):
+    """Restore only our published bytes. Leave an external editor's version intact."""
+    versions, paired = _tx_read_journal(root)
+    if not versions:
         return
-    try:
-        if os.name == "nt":
-            import msvcrt
-            msvcrt.locking(fd, msvcrt.LK_LOCK if write else msvcrt.LK_RLCK, 1)
+    external = []
+    external_paths = set()
+
+    def _restore_one(path, before, after_hash):
+        if before is None:
+            if not path.exists():
+                return
+            if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == after_hash:
+                path.unlink()
+                return
+            external.append(path.name)
+            external_paths.add(path)
+            return
+        if after_hash is None:
+            # Transaction deleted this file; restore it unless someone replaced it.
+            if not path.exists():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                replace_bytes(path, None, before)
+                return
+            if path.is_file() and path.read_bytes() == before:
+                return
+            external.append(path.name)
+            external_paths.add(path)
+            return
+        if path.is_file():
+            current = path.read_bytes()
+            if current == before:
+                return
+            if hashlib.sha256(current).hexdigest() == after_hash:
+                replace_bytes(path, current, before)
+                return
+        external.append(path.name)
+        external_paths.add(path)
+
+    for path, (before, after_hash) in versions.items():
+        if path not in paired:
+            _restore_one(path, before, after_hash)
+    for path, (before, after_hash) in versions.items():
+        if path in paired:
+            # If the paired Markdown card kept our new version plus an owner's external edit,
+            # keep its matching structured state on the same generation too.
+            if paired[path] in external_paths:
+                continue
+            _restore_one(path, before, after_hash)
+    _tx_journal(root).unlink()
+    if external:
+        raise ConflictError("При отмене сценария сохранены внешние правки: " + ", ".join(external))
+
+
+def publish_transaction(root, changes):
+    """Caller holds the exclusive lock and has verified the full scenario."""
+    if not changes:
+        return
+    journal = _tx_journal(root)
+    entries = []
+    normalized = []
+    for item in changes:
+        if len(item) == 4:
+            path, before, after, paired_path = item
         else:
-            import fcntl
-            fcntl.flock(fd, fcntl.LOCK_EX if write else fcntl.LOCK_SH)
-        _HELD_LOCKS.paths = {**held, lock: write}
-        yield
-    finally:
-        _HELD_LOCKS.paths = held
-        os.close(fd)
+            path, before, after = item
+            paired_path = None
+        rel = path.relative_to(root)
+        if not _tx_allowed_path(rel):
+            raise ValueError(f"Недопустимый путь для транзакционной записи: {rel.as_posix()}")
+        if before is None and after is None:
+            continue
+        entry = {
+            "path": rel.as_posix(),
+            "before": None if before is None else before.decode("utf-8"),
+            "afterHash": None if after is None else hashlib.sha256(after).hexdigest(),
+        }
+        if paired_path is not None:
+            entry["pairedPath"] = paired_path.relative_to(root).as_posix()
+        entries.append(entry)
+        normalized.append((path, before, after))
+    if not entries:
+        return
+    replace_bytes(journal, None, json.dumps(entries, ensure_ascii=False).encode())
+    try:
+        for path, before, after in normalized:
+            if after is None:
+                if path.is_symlink() or not path.is_file() or path.read_bytes() != before:
+                    raise ConflictError("Файл изменился. Перечитайте его.")
+                path.unlink()
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                replace_bytes(path, before, after)
+        journal.unlink()
+    except BaseException:
+        recover_transaction(root)
+        raise
 
 
 @contextmanager
 def _write_lock(root):
     with _vault_lock(root, write=True):
-        from .plan_transaction import recover
-        recover(root)
+        recover_transaction(root)
         yield
 
 

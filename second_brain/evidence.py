@@ -3,8 +3,7 @@
 from pathlib import PurePosixPath
 import re
 
-from . import archive_reader, query, storage
-from .inbox import Inbox
+from . import archive_reader, citations, inbox_core, storage
 from .markdown_sections import same_section
 
 
@@ -50,7 +49,7 @@ def original_lines(root, relative, *, cache=None):
     expected = root / relative
     if cache is not None and expected in cache:
         return cache[expected]
-    path, lines = Inbox(root).original_text(relative.stem)
+    path, lines = inbox_core.original_text(root, relative.stem)
     if path != expected:
         raise storage.ConflictError("Путь не совпадает с сохранённым оригиналом.")
     if cache is not None:
@@ -97,7 +96,7 @@ def linked_source(source, *, allow_originals=False):
         if source["id"] != path.stem:
             raise ValueError("ID оригинала не совпадает с путём.")
         return {**source, "href": f'/original/{path.stem}?start={source["line"]}'}
-    return {**source, "href": query._source_link(source, source["line"], source["ref"], section=source.get("section"))}
+    return {**source, "href": citations._source_link(source, source["line"], source["ref"], section=source.get("section"))}
 
 
 def verify_source_line(root, item, *, records=None, allow_originals=False, bind_section=False):
@@ -114,7 +113,7 @@ def verify_source_line(root, item, *, records=None, allow_originals=False, bind_
         if number > len(lines):
             raise ValueError("Укажите существующую строку оригинала.")
         line_text = lines[number - 1]
-        return _verified(item, relative.stem, query._line_ref(line_text), line_text)
+        return _verified(item, relative.stem, citations._line_ref(line_text), line_text)
     if records is not None and path in records:
         record = records[path]
     else:
@@ -126,16 +125,16 @@ def verify_source_line(root, item, *, records=None, allow_originals=False, bind_
         raise ValueError("Укажите строку заметки или проекта.")
     if (record["type"] == "project" and number >= record["body_start"] and item.get("id") == record["id"]
             and item.get("ref") and archive_reader.latest_plan(record) != item.get("archivePlan")):
-        record, fragment = query.WorkspaceQuery(root, include_people=False).open_citation(item)
+        record, fragment = citations.open_card_citation(root, item)
         number = fragment["start"]
         item = {**item, "path": fragment["path"], "line": number, "id": record["id"]}
     elif number < record["body_start"]:
-        fragment = next((s for _, s in query._state_sources(root, path, record) if s["start"] == number), None)
+        fragment = next((s for _, s in citations._state_sources(root, path, record) if s["start"] == number), None)
         if not fragment:
             raise ValueError("В шапке проекта доступны статус, срок, следующий шаг и владелец.")
     else:
-        fragment = query.source_fragment(root, path, record, number, cited_ref=item.get("ref"),
-                                         bind_section=bind_section or "section" in item)
+        fragment = citations.source_fragment(root, path, record, number, cited_ref=item.get("ref"),
+                                             bind_section=bind_section or "section" in item)
     line_text = next(row["text"] for row in fragment["lines"] if row["n"] == number)
     source, line_text = _verified(item, record["id"], fragment["ref"], line_text)
     if record["type"] != "project_history" and "section" in item and (
@@ -255,7 +254,7 @@ def resolve_source(root, reference, *, records=None, allow_originals=False, bind
         if is_original_path(ref["path"]):
             # An immutable original has no replacement card or moved passage.
             raise
-        record, fragment = query.WorkspaceQuery(root, include_people=False).open_citation(ref)
+        record, fragment = citations.open_card_citation(root, ref)
         line = next(v["text"] for v in fragment["lines"] if v["n"] == fragment["start"])
         if ref["quote"] not in line:
             raise storage.ConflictError("Цитата в исходной записи изменилась.")

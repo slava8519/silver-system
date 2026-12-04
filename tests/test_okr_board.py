@@ -135,8 +135,14 @@ class OkrBoardTests(unittest.TestCase):
                 def cli(*args):
                     return run(parser.parse_args(["--vault", str(self.root), *args]))
                 count = len(self.plan.tasks())
-                with patch.object(self.kr, "link", side_effect=ValueError("failed")):
-                    with self.assertRaises(ValueError):
+                kr_file = self.root / result["path"]
+                real_replace = storage.replace_bytes
+                def fail_kr(target, before, after):
+                    if target == kr_file:
+                        raise OSError("failed")
+                    return real_replace(target, before, after)
+                with patch.object(storage, "replace_bytes", side_effect=fail_kr):
+                    with self.assertRaises(OSError):
                         create_initiative(self.kr, result["id"], title="Новая работа", request_id="one",
                                           revision=result["revision"])
                 self.assertEqual(len(self.plan.tasks()), count)

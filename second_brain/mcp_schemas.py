@@ -1,0 +1,654 @@
+"""MCP tool JSON schemas, protocol constants, and argument validation helpers."""
+
+from __future__ import annotations
+
+import uuid
+
+from . import inbox_activity, search, storage, web_language
+
+
+SERVER_NAME = "second-brain"
+SERVER_VERSION = "0.1.0"
+SUPPORTED_PROTOCOL_VERSIONS = ("2025-03-26", "2024-11-05")
+_WEB_VIEWS = (
+    "overview",
+    "inbox",
+    "activity",
+    "plan",
+    "project-gantt",
+    "okr",
+    "reports",
+    "records",
+    "record",
+    "people",
+    "person",
+    "map",
+    "check",
+)
+
+
+def _require_dict(value, label="arguments"):
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError(f"Expected object for {label}.")
+    return value
+
+
+def _require_str(args, key):
+    value = args.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"Missing or invalid string parameter '{key}'.")
+    return value
+
+
+def _optional_str(args, key):
+    if key not in args or args[key] is None:
+        return None
+    value = args[key]
+    if not isinstance(value, str):
+        raise ValueError(f"Parameter '{key}' must be a string.")
+    return value
+
+
+def _optional_bool(args, key, default=False):
+    if key not in args or args[key] is None:
+        return default
+    value = args[key]
+    if type(value) is not bool:
+        raise ValueError(f"Parameter '{key}' must be a boolean.")
+    return value
+
+
+def _require_bool(args, key):
+    if key not in args or type(args[key]) is not bool:
+        raise ValueError(f"Missing or invalid boolean parameter '{key}'.")
+    return args[key]
+
+
+def _int_param(args, key, default=None, *, minimum=None, maximum=None, required=False):
+    if key not in args or args[key] is None:
+        if required:
+            raise ValueError(f"Missing required integer parameter '{key}'.")
+        return default
+    value = args[key]
+    if type(value) is not int:
+        raise ValueError(f"Parameter '{key}' must be an integer.")
+    if minimum is not None and value < minimum:
+        raise ValueError(f"Parameter '{key}' must be >= {minimum}.")
+    if maximum is not None and value > maximum:
+        raise ValueError(f"Parameter '{key}' must be <= {maximum}.")
+    return value
+
+
+def _pick_id(args, *keys):
+    for key in keys:
+        value = args.get(key)
+        if isinstance(value, str) and value.strip():
+            return value
+    raise ValueError(f"Missing required identifier ({'/'.join(keys)}).")
+
+
+def _request_id(args):
+    if args.get("request_id") is None:
+        return str(uuid.uuid4())
+    return _require_str(args, "request_id")
+
+
+def _format_error(exc, lang="ru"):
+    text = str(exc) or exc.__class__.__name__
+    if lang == "en":
+        text = web_language.english_message(text)
+    return text
+
+
+def _tool_definitions():
+    return [
+        {
+            "name": "vault_overview",
+            "description": "Inspect vault card counts, direction states, inbox arrivals, folder inventory, or relation map.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "mode": {
+                        "type": "string",
+                        "enum": ["brief", "states", "arrivals", "folders", "map"],
+                        "default": "brief",
+                    },
+                    "direction": {"type": "string", "description": "Filter brief or states by direction ID."},
+                    "kind": {
+                        "type": "string",
+                        "enum": ["meeting", "report", "thread", "recipe", "image", "attachment", "other"],
+                        "description": "Filter arrivals by material kind.",
+                    },
+                    "day": {"type": "string", "description": "Filter arrivals by YYYY-MM-DD or 'undated'."},
+                    "map_action": {
+                        "type": "string",
+                        "enum": ["home", "search", "focus", "group", "source"],
+                        "default": "home",
+                        "description": "Map operation when mode='map'.",
+                    },
+                    "id": {"type": "string", "description": "Card or source ID for mode='map'."},
+                    "group": {
+                        "type": "string",
+                        "enum": ["directions", "projects", "notes", "tasks", "plans", "unassigned", "broken"],
+                        "description": "Relation group key when map_action='group'.",
+                    },
+                    "query": {"type": "string", "description": "Search or filter text for mode='map'."},
+                    "line": {"type": "integer", "minimum": 1, "description": "Source line for map_action='source'."},
+                    "revision": {"type": "string", "description": "Optional source revision for map_action='source'."},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "offset": {"type": "integer", "minimum": 0},
+                },
+            },
+        },
+        {
+            "name": "vault_search",
+            "description": (
+                "Unified FTS5 search across cards, tasks, plans, OKRs, reports, inbox, originals, "
+                "and unmanaged Markdown, or source-backed Q&A via mode='ask'."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string"},
+                    "mode": {"type": "string", "enum": ["search", "ask"], "default": "search"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                    "scopes": {
+                        "type": "array",
+                        "items": {"type": "string", "enum": list(search.UNIFIED_SCOPES)},
+                    },
+                    "direction": {"type": "string"},
+                    "directions": {"type": "array", "items": {"type": "string"}},
+                    "history": {"type": "boolean", "default": False},
+                    "with_owner_context": {"type": "boolean", "default": False},
+                },
+                "required": ["query"],
+            },
+        },
+        {
+            "name": "read_lines",
+            "description": "Safely read a bounded 1-based line range from a vault Markdown or plain-text file.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "start": {"type": "integer", "minimum": 1},
+                    "end": {"type": "integer", "minimum": 1},
+                },
+                "required": ["path", "start", "end"],
+            },
+        },
+        {
+            "name": "record_get",
+            "description": "Read one direction/project/note card by ID, or list matching cards.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "brief": {"type": "boolean", "default": False},
+                    "type": {"type": "string", "enum": list(storage.KINDS)},
+                    "direction": {"type": "string"},
+                    "match": {"type": "string"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "offset": {"type": "integer", "minimum": 0},
+                },
+            },
+        },
+        {
+            "name": "record_write",
+            "description": "Create or edit a direction, project, or note card with optimistic revision control.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["create", "edit"]},
+                    "id": {"type": "string"},
+                    "revision": {"type": "string"},
+                    "type": {"type": "string", "enum": list(storage.KINDS)},
+                    "title": {"type": "string"},
+                    "body": {"type": "string"},
+                    "aliases": {"type": "array", "items": {"type": "string"}},
+                    "direction": {"type": ["string", "null"]},
+                    "status": {"type": ["string", "null"]},
+                    "due": {"type": ["string", "null"]},
+                    "project_start": {"type": ["string", "null"]},
+                    "next_step": {"type": ["string", "null"]},
+                    "request_id": {"type": "string"},
+                },
+                "required": ["action"],
+            },
+        },
+        {
+            "name": "record_lifecycle",
+            "description": "Find incoming references, safely archive, delete, rename cards, or merge duplicate people.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["find_references", "archive", "delete", "rename", "merge_people"],
+                    },
+                    "id": {"type": "string"},
+                    "revision": {"type": "string"},
+                    "new_title": {"type": "string"},
+                    "force": {"type": "boolean", "default": False},
+                    "dry_run": {"type": "boolean", "default": False},
+                    "keep_id": {"type": "string"},
+                    "merge_id": {"type": "string"},
+                    "keep_revision": {"type": "string"},
+                    "merge_revision": {"type": "string"},
+                },
+                "required": ["action"],
+            },
+        },
+        {
+            "name": "inbox_manage",
+            "description": (
+                "Capture text or files into Inbox, inspect pending items/originals/triage/rules, "
+                "process meetings or batch decisions, resolve questions, save direction rules, or archive processed items."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": [
+                            "capture_text",
+                            "capture_file",
+                            "list",
+                            "new",
+                            "read",
+                            "original",
+                            "process",
+                            "triage",
+                            "resolve",
+                            "apply",
+                            "archive",
+                            "rules",
+                            "save_rule",
+                        ],
+                    },
+                    "text": {"type": "string"},
+                    "title": {"type": "string"},
+                    "file_path": {"type": "string"},
+                    "path": {"type": "string"},
+                    "id": {"type": "string"},
+                    "source_id": {"type": "string"},
+                    "clarification": {"type": "string"},
+                    "clarification_revision": {"type": "string"},
+                    "triage_id": {"type": "string"},
+                    "revision": {"type": ["string", "null"]},
+                    "direction": {"type": "string"},
+                    "person": {"type": "object"},
+                    "facts": {"type": "array", "items": {"type": "object"}},
+                    "actions": {"type": "array", "items": {"type": "object"}},
+                    "remaining": {
+                        "type": ["boolean", "string"],
+                        "description": "For 'original': true for remaining lines only. For 'process': 'queue' or 'finish'.",
+                    },
+                    "instructions": {"type": "string"},
+                    "project_fields": {
+                        "type": "array",
+                        "items": {"type": "string", "enum": ["status", "due", "next_step", "event", "summary"]},
+                    },
+                    "person_visibilities": {
+                        "type": "array",
+                        "items": {"type": "string", "enum": ["shared", "personal"]},
+                    },
+                    "apply": {"type": "boolean", "default": False},
+                    "start": {"type": "integer", "minimum": 1},
+                    "column": {"type": "integer", "minimum": 1},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "offset": {"type": "integer", "minimum": 0},
+                },
+                "required": ["action"],
+            },
+        },
+        {
+            "name": "people_manage",
+            "description": (
+                "List/show/create people, verify fact evidence, correct facts, manage teams and membership, "
+                "and read or set owner context."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": [
+                            "list",
+                            "show",
+                            "create",
+                            "teams",
+                            "team_show",
+                            "team_member",
+                            "team_rename",
+                            "owner_context",
+                            "evidence",
+                            "correct",
+                        ],
+                    },
+                    "id": {"type": "string"},
+                    "fact_id": {"type": "string"},
+                    "name": {"type": "string"},
+                    "text": {"type": "string"},
+                    "kind": {"type": "string", "enum": ["person", "team"], "default": "person"},
+                    "match": {"type": "string"},
+                    "direction": {"type": "string"},
+                    "person": {"type": "string"},
+                    "present": {"type": "boolean"},
+                    "owner": {"type": ["string", "null"]},
+                    "team": {"type": ["string", "null"]},
+                    "revision": {"type": "string"},
+                    "request_id": {"type": "string"},
+                    "personal": {"type": "boolean", "default": False},
+                    "history": {"type": "boolean", "default": False},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                    "offset": {"type": "integer", "minimum": 0},
+                },
+                "required": ["action"],
+            },
+        },
+        {
+            "name": "project_updates",
+            "description": "Read or write source-backed project briefs and events, or rotate quarterly project history.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["read", "write", "archive_history"]},
+                    "id": {"type": "string"},
+                    "revision": {"type": "string"},
+                    "field": {"type": "string", "enum": ["brief", "event"]},
+                    "text": {"type": "string"},
+                    "date": {"type": "string"},
+                    "actor": {"type": "string", "enum": ["ai", "manual"], "default": "ai"},
+                    "accepted_manual_revision": {"type": "string"},
+                    "sources": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "path": {"type": "string"},
+                                "line": {"type": "integer", "minimum": 1},
+                                "quote": {"type": "string"},
+                            },
+                            "required": ["path", "line"],
+                        },
+                    },
+                    "include_archived": {"type": "boolean", "default": True},
+                    "as_of": {"type": "string"},
+                    "apply": {"type": "string"},
+                    "reviewed_links": {"type": ["object", "array"]},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "offset": {"type": "integer", "minimum": 0},
+                },
+                "required": ["action", "id"],
+            },
+        },
+        {
+            "name": "plan_gantt",
+            "description": (
+                "List, view, create, and close plans, inspect plan tree/activity/project Gantt, "
+                "manage hierarchy/scope/project membership, and review Gantt feedback."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": [
+                            "list",
+                            "view",
+                            "project_gantt",
+                            "create",
+                            "set_project",
+                            "close_preview",
+                            "close_apply",
+                            "feedback",
+                            "ack_feedback",
+                            "tree",
+                            "set_parent",
+                            "set_scope",
+                            "project_history",
+                            "activity",
+                        ],
+                    },
+                    "id": {"type": "string"},
+                    "plan_id": {"type": "string"},
+                    "project_id": {"type": "string"},
+                    "task_id": {"type": "string"},
+                    "result_id": {"type": "string"},
+                    "parent_id": {"type": ["string", "null"]},
+                    "kind": {"type": "string", "enum": ["task", "key_result", "objective", "group"]},
+                    "row_id": {"type": "string"},
+                    "reason": {"type": ["string", "null"]},
+                    "title": {"type": "string"},
+                    "present": {"type": "boolean"},
+                    "pending": {"type": "boolean", "default": False},
+                    "view": {"type": "string", "enum": ["projects", "plans", "unassigned"], "default": "projects"},
+                    "direction": {"type": "string"},
+                    "revision": {"type": "string"},
+                    "token": {"type": "string"},
+                    "actor": {"type": "string", "enum": ["ai", "manual"], "default": "ai"},
+                    "request_id": {"type": "string"},
+                    "match": {"type": "string"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "offset": {"type": "integer", "minimum": 0},
+                },
+                "required": ["action"],
+            },
+        },
+        {
+            "name": "task_manage",
+            "description": "List, inspect, create, schedule, link dependencies, run forecast scenarios, update readiness, and edit Gantt details for tasks and plan summary rows.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": [
+                            "list",
+                            "show",
+                            "create",
+                            "add_to_plan",
+                            "schedule",
+                            "dependency",
+                            "scenario",
+                            "readiness",
+                            "gantt_edit",
+                        ],
+                    },
+                    "id": {"type": "string"},
+                    "plan_id": {"type": "string"},
+                    "task_id": {"type": "string"},
+                    "title": {"type": "string"},
+                    "kind": {"type": "string"},
+                    "project": {"type": "string"},
+                    "direction": {"type": "string"},
+                    "due": {"type": "string"},
+                    "field": {"type": "string"},
+                    "value": {},
+                    "text": {"type": "string"},
+                    "date": {"type": ["string", "null"]},
+                    "forecast": {"type": "string"},
+                    "predecessor": {"type": "string"},
+                    "remove": {"type": "boolean", "default": False},
+                    "history": {"type": "boolean", "default": False},
+                    "manual": {"type": "boolean", "default": False},
+                    "changes": {"type": "boolean", "default": False},
+                    "work_events": {"type": "boolean", "default": False},
+                    "revision": {"type": "string"},
+                    "actor": {"type": "string", "enum": ["ai", "manual"], "default": "ai"},
+                    "reason": {"type": "string"},
+                    "source": {"type": "object"},
+                    "sources": {"type": "array", "items": {"type": "object"}},
+                    "owner_confirmed": {"type": "boolean", "default": False},
+                    "count": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2},
+                    "entry_id": {"type": "string"},
+                    "accepted_manual_revision": {"type": "string"},
+                    "review_on": {"type": "string"},
+                    "candidates": {"type": "boolean", "default": False},
+                    "request_id": {"type": "string"},
+                    "match": {"type": "string"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "offset": {"type": "integer", "minimum": 0},
+                },
+                "required": ["action"],
+            },
+        },
+        {
+            "name": "okr_manage",
+            "description": (
+                "Manage objectives, key results, initiatives, task/project links, wording, "
+                "criteria, measurements, weights, and weighted OKR progress."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": [
+                            "board",
+                            "list",
+                            "show",
+                            "create_objective",
+                            "create_kr",
+                            "link",
+                            "unlink",
+                            "measure",
+                            "weight",
+                            "progress",
+                            "assign",
+                            "context_project",
+                            "rename",
+                            "create_initiative",
+                            "criterion_show",
+                            "criterion_add",
+                            "criterion_target",
+                            "criterion_measure",
+                        ],
+                    },
+                    "id": {"type": "string"},
+                    "plan_id": {"type": "string"},
+                    "objective_id": {"type": "string"},
+                    "result_id": {"type": "string"},
+                    "task_id": {"type": "string"},
+                    "task_ids": {"type": "array", "items": {"type": "string"}},
+                    "project_id": {"type": "string"},
+                    "criterion_id": {"type": "string"},
+                    "direction": {"type": "string"},
+                    "title": {"type": "string"},
+                    "objective": {"type": "string"},
+                    "kind": {"type": "string"},
+                    "actor": {"type": "string", "enum": ["ai", "manual"], "default": "ai"},
+                    "present": {"type": "boolean"},
+                    "primary": {"type": "boolean", "default": False},
+                    "operator": {"type": "string", "enum": ["<=", ">=", "="]},
+                    "unit": {"type": "string"},
+                    "target": {},
+                    "value": {},
+                    "weight": {},
+                    "baseline": {"type": ["boolean", "object"]},
+                    "date": {"type": "string"},
+                    "source": {"type": "object"},
+                    "revision": {"type": "string"},
+                    "request_id": {"type": "string"},
+                    "view": {"type": "string", "enum": ["objectives", "results", "tasks", "gaps"]},
+                    "section": {"type": "string", "enum": ["tasks", "history", "criteria", "projects"]},
+                    "history": {"type": "string", "enum": ["measurements", "baselines", "targets"]},
+                    "match": {"type": "string"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "offset": {"type": "integer", "minimum": 0},
+                },
+                "required": ["action"],
+            },
+        },
+        {
+            "name": "report_manage",
+            "description": "List, inspect, verify sources, save, edit, and finalize reports, templates, recurring series, and weekly reviews.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["list", "show", "source", "save", "edit", "finalize", "templates", "series", "weekly_review"],
+                    },
+                    "id": {"type": "string"},
+                    "index": {"type": "integer", "minimum": 0},
+                    "plan_id": {"type": "string"},
+                    "series_id": {"type": "string"},
+                    "template_id": {"type": "string"},
+                    "template_version": {"type": "integer", "minimum": 1},
+                    "template_revision": {"type": "string"},
+                    "version": {"type": "integer", "minimum": 1},
+                    "title": {"type": "string"},
+                    "audience": {"type": "string"},
+                    "guidance": {"type": "string"},
+                    "body": {"type": "string"},
+                    "sources": {"type": "array", "items": {"type": "object"}},
+                    "status": {"type": "string", "enum": ["draft", "final", "posted"]},
+                    "origin": {"type": "string", "enum": ["builtin", "custom"]},
+                    "cadence": {"type": "string", "enum": ["daily", "weekly", "biweekly", "monthly", "quarterly", "yearly"]},
+                    "start": {"type": "string"},
+                    "end": {"type": "string"},
+                    "as_of": {"type": "string"},
+                    "due_on": {"type": "string"},
+                    "draft": {"type": "boolean", "default": False},
+                    "brief": {"type": "boolean", "default": False},
+                    "revision": {"type": "string"},
+                    "reviewed_unavailable": {"type": "array", "items": {"type": "integer"}},
+                    "timezone": {"type": "string", "default": "UTC"},
+                    "gantt_url": {"type": "string"},
+                    "previous": {"type": "string"},
+                    "save": {"type": "boolean", "default": False},
+                    "warnings_only": {"type": "boolean", "default": False},
+                    "language": {"type": "string", "enum": ["ru", "en"]},
+                    "request_id": {"type": "string"},
+                    "match": {"type": "string"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "offset": {"type": "integer", "minimum": 0},
+                },
+                "required": ["action"],
+            },
+        },
+        {
+            "name": "vault_check",
+            "description": (
+                "Verify vault integrity and citations, refresh summaries and histories, "
+                "rebuild search indexes, or migrate legacy Markdown comment state to Settings/State/."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["check", "refresh_all", "rebuild", "migrate_state"],
+                        "default": "check",
+                    },
+                    "snapshot": {"type": "string"},
+                    "apply": {"type": "boolean", "default": False},
+                    "strip_markdown": {"type": "boolean", "default": False},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "offset": {"type": "integer", "minimum": 0},
+                },
+            },
+        },
+        {
+            "name": "open_web",
+            "description": (
+                "Start or reuse the local Second Brain Web UI HTTP server in the background and return a URL "
+                "for the requested view (including Gantt presentation mode via present=true)."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "view": {"type": "string", "enum": list(_WEB_VIEWS), "default": "overview"},
+                    "id": {"type": "string"},
+                    "present": {"type": "boolean", "default": False},
+                    "lang": {"type": "string", "enum": ["ru", "en"]},
+                    "open_browser": {"type": "boolean", "default": False},
+                },
+            },
+        },
+    ]
+

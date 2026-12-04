@@ -69,7 +69,7 @@ class WeightedProgress(unittest.TestCase):
             self.results.measure(kr["id"], value=100, date=future, source=source, revision=kr["revision"])
 
         # Simulate rows that older installations allowed, including in the primary metric journal.
-        with patch("second_brain.okr.calendar_date") as clock:
+        with patch("second_brain.okr_core.calendar_date") as clock:
             clock.today.return_value = date.fromisoformat(future)
             self.reading(task, 100, date=future)
             self.results.measure(kr["id"], value=100, date=future, source=source,
@@ -350,7 +350,8 @@ class WeightedProgress(unittest.TestCase):
             self.assertEqual(source["quote"], quote)
             self.assertEqual(source["href"], f'/original/{original["id"]}?start={line}')
             self.assertNotIn("Соседнее замечание", str(reopened))
-        with patch.object(Inbox, "original_text", autospec=True, side_effect=Inbox.original_text) as read:
+        from second_brain import inbox_core
+        with patch.object(inbox_core, "original_text", wraps=inbox_core.original_text) as read:
             board = self.results.board(self.plan)
             self.assertEqual(read.call_count, 1)
         self.assertEqual(board["progress"]["value"], "55")
