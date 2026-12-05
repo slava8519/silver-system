@@ -161,6 +161,8 @@ class SecondBrainMCPServer:
                 return "#activity?view=plans" if view == "plan" else "#activity?view=projects"
             suffix = "?present=1" if present else ""
             return f"#{view}/{quote(record_id, safe='')}{suffix}"
+        if view == "offplan-gantt":
+            return f"#offplan-gantt?direction={quote(record_id, safe='')}" if record_id else "#offplan-gantt"
         if view == "okr":
             if not record_id:
                 return "#okr"
@@ -1026,7 +1028,10 @@ class SecondBrainMCPServer:
 
     def _tool_plan_read(self, args):
         action = _require_str(args, "action")
-        plan_actions = {"list", "view", "project_gantt", "feedback", "tree", "project_history", "activity", "unpackaged_activity"}
+        plan_actions = {
+            "list", "view", "project_gantt", "offplan_gantt", "feedback",
+            "tree", "project_history", "activity", "unpackaged_activity", "work_suggestions",
+        }
         if action in plan_actions:
             return self._tool_plan_gantt(args)
         if action == "task_list":
@@ -1048,7 +1053,7 @@ class SecondBrainMCPServer:
 
     def _tool_okr_read(self, args):
         action = _require_str(args, "action")
-        allowed = {"board", "list", "show", "progress", "criterion_show", "unpackaged_activity"}
+        allowed = {"board", "list", "show", "progress", "criterion_show", "unpackaged_activity", "work_suggestions"}
         if action not in allowed:
             raise ValueError(f"Action '{action}' is not read-only; use okr_manage for writes.")
         return self._tool_okr_manage(args)

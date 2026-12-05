@@ -22,6 +22,7 @@ export function parentView(hash) {
     case "inbox": return query ? "#inbox" : "#overview";
     case "plan": return "#activity?view=plans";
     case "project-gantt": return "#activity?view=projects";
+    case "offplan-gantt": return "#activity?view=projects";
     case "okr": return id && params.has("plan") ? boardURL(params.get("plan")) : "#activity?view=okr";
     case "reports":
       if (["template", "edit-template"].includes(id)) return "#reports/templates";

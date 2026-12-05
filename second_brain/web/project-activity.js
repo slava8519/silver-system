@@ -67,12 +67,13 @@ export async function activityCatalog(ui, view, defaultScope = "all") {
   let page = Math.max(1,Number.parseInt(params.get("page"),10) || 1);
   const selectedDirection = params.get("direction");
   const createProject = link(uiText("Создать проект"), "#new/project", "button button-primary");
+  const offplanLink = link(uiText("Гант вне планов"), "#offplan-gantt", "button button-secondary");
   const createPlan = planEditor(ui,saved=>ui.go(scope === "okr" ? boardURL(saved.id) : planURL(saved.id)));
   const help = link(uiText("О разделе"), "#activity-help", "text-link activity-help-link");
   const helpIcon = node("span", "about-icon", "i");
   helpIcon.setAttribute("aria-hidden", "true");
   help.prepend(helpIcon);
-  const heading = ui.pageHead(data.name, uiText("Проекты и Гант"), help,createProject,createPlan);
+  const heading = ui.pageHead(data.name, uiText("Проекты и Гант"), help, offplanLink, createProject, createPlan);
   heading.classList.add("activity-heading");
   const toolbar = node("div","activity-toolbar");
   const tabs = node("div","activity-scopes");

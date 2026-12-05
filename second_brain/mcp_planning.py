@@ -13,6 +13,7 @@ from . import (
     gantt_feedback,
     gantt_group_cards,
     gantt_groups,
+    offplan_gantt,
     okr,
     okr_cli,
     okr_editing,
@@ -165,6 +166,21 @@ def tool_plan_gantt(root, args):
             plan_id=_optional_str(args, "plan_id") or _optional_str(args, "id"),
             limit=limit,
             offset=offset,
+        )
+    if action == "offplan_gantt":
+        return offplan_gantt.OffplanGantt(root).view(
+            direction=_optional_str(args, "direction"),
+            include_standalone=_optional_bool(args, "include_standalone", False),
+            include_completed=_optional_bool(args, "include_completed", False),
+        )
+    if action == "work_suggestions":
+        return direction_analytics.work_suggestions(
+            root,
+            start=_optional_str(args, "start"),
+            end=_optional_str(args, "end"),
+            direction=_optional_str(args, "direction"),
+            plan_id=_optional_str(args, "plan_id") or _optional_str(args, "id"),
+            limit=limit,
         )
     raise ValueError(f"Unsupported plan_gantt action '{action}'.")
 
@@ -645,5 +661,14 @@ def tool_okr_manage(root, args):
             plan_id=_optional_str(args, "plan_id") or _optional_str(args, "id"),
             limit=limit,
             offset=offset,
+        )
+    if action == "work_suggestions":
+        return direction_analytics.work_suggestions(
+            root,
+            start=_optional_str(args, "start"),
+            end=_optional_str(args, "end"),
+            direction=_optional_str(args, "direction"),
+            plan_id=_optional_str(args, "plan_id") or _optional_str(args, "id"),
+            limit=limit,
         )
     raise ValueError(f"Unsupported okr_manage action '{action}'.")

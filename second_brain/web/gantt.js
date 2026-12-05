@@ -12,6 +12,7 @@ import {layerPicker, positionPicker, readLayers} from "./gantt-layers.js";
 import {describeRow, recordedSpan, selectionParams} from "./gantt-rows.js";
 import {planScopeButton, planScopeLabel} from "./gantt-scope.js";
 import {activityCatalog} from "./project-activity.js";
+import {offplanGanttView} from "./offplan-gantt.js";
 import {planProjects} from "./project-participation.js";
 import {projectUpdatesPanel} from "./project-updates.js";
 
@@ -126,6 +127,7 @@ export function planningView(ui) {
   let dispose = () => {};
   return async function open(view, id, selectedId, page) {
     dispose();
+    if (page === "offplan-gantt") return offplanGanttView(ui, view);
     if (page === "okr" || page === "activity" || (page === "project-gantt" && !id)) return openOKR(ui, view, id, urlFor);
     if (!id) return activityCatalog(ui, view, "plans");
     const projectView = page === "project-gantt";
@@ -209,10 +211,12 @@ export function planningView(ui) {
       chooser = node("select", "gantt-plan-chooser");
       chooser.setAttribute("aria-label", uiText("Выбрать план"));
       for (const p of catalog.items) chooser.append(option(p.id, p.status === "closed" ? p.title + uiText(" · закрыт") : p.title));
+      chooser.append(option("__offplan__", uiText("Проекты вне планов")));
       chooser.value = planId;
       chooser.addEventListener("change", () => {
-        if (!editorDialogOpen()) go(urlFor(chooser.value, null, "", false, presenting));
-        else chooser.value = planId;
+        if (editorDialogOpen()) { chooser.value = planId; return; }
+        if (chooser.value === "__offplan__") go("#offplan-gantt");
+        else go(urlFor(chooser.value, null, "", false, presenting));
       });
       actions.append(chooser);
     }

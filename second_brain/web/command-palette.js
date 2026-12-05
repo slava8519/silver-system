@@ -67,6 +67,7 @@ export function quickCommands({go, onToggleTheme} = {}) {
     {id: "nav-overview", title: uiText("Обзор"), keywords: "overview home главная сводка", group: uiText("Разделы"), run: () => go("#overview")},
     {id: "nav-inbox", title: uiText("Входящие"), keywords: "inbox capture добавить файл текст", group: uiText("Разделы"), run: () => go("#inbox")},
     {id: "nav-activity", title: uiText("Проекты и Гант"), keywords: "gantt plans okr проекты планы гант", group: uiText("Разделы"), run: () => go("#activity")},
+    {id: "nav-offplan-gantt", title: uiText("Проекты вне планов"), keywords: "offplan adhoc вне планов вне okr гант спонтанные", group: uiText("Разделы"), run: () => go("#offplan-gantt")},
     {id: "nav-reports", title: uiText("Отчёты"), keywords: "reports templates series отчёты шаблоны", group: uiText("Разделы"), run: () => go("#reports")},
     {id: "nav-records", title: uiText("Карточки"), keywords: "records cards notes направления заметки карточки", group: uiText("Разделы"), run: () => go("#records")},
     {id: "nav-people", title: uiText("Люди"), keywords: "people teams люди команда", group: uiText("Разделы"), run: () => go("#people")},

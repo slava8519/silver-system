@@ -86,6 +86,7 @@ _WEB_VIEWS = (
     "activity",
     "plan",
     "project-gantt",
+    "offplan-gantt",
     "okr",
     "reports",
     "records",
@@ -535,6 +536,8 @@ def _tool_definitions():
                             "project_history",
                             "activity",
                             "unpackaged_activity",
+                            "offplan_gantt",
+                            "work_suggestions",
                         ],
                     },
                     "id": {"type": "string"},
@@ -549,6 +552,8 @@ def _tool_definitions():
                     "title": {"type": "string"},
                     "present": {"type": "boolean"},
                     "pending": {"type": "boolean", "default": False},
+                    "include_standalone": {"type": "boolean", "default": False},
+                    "include_completed": {"type": "boolean", "default": False},
                     "view": {"type": "string", "enum": ["projects", "plans", "unassigned"], "default": "projects"},
                     "direction": {"type": "string"},
                     "start": {"type": "string"},
@@ -653,6 +658,7 @@ def _tool_definitions():
                             "criterion_target",
                             "criterion_measure",
                             "unpackaged_activity",
+                            "work_suggestions",
                         ],
                     },
                     "id": {"type": "string"},
@@ -850,9 +856,9 @@ def _tool_definitions():
         {
             "name": "plan_read",
             "description": (
-                "Read-only inspection of plans, Gantt views, project Gantt, plan tree/activity/history, "
-                "unpackaged direction activity outside OKRs, pending Gantt feedback, tasks, readiness summaries, "
-                "forecast scenario previews, and project/direction updates."
+                "Read-only inspection of plans, Gantt views, project Gantt, off-plan (non-OKR) projects Gantt, "
+                "plan tree/activity/history, unpackaged direction activity outside OKRs, project/OKR link suggestions, "
+                "pending Gantt feedback, tasks, readiness summaries, forecast scenario previews, and project/direction updates."
             ),
             "inputSchema": {
                 "type": "object",
@@ -863,11 +869,13 @@ def _tool_definitions():
                             "list",
                             "view",
                             "project_gantt",
+                            "offplan_gantt",
                             "feedback",
                             "tree",
                             "project_history",
                             "activity",
                             "unpackaged_activity",
+                            "work_suggestions",
                             "task_list",
                             "task_show",
                             "task_scenario",
@@ -890,6 +898,8 @@ def _tool_definitions():
                     "changes": {"type": "boolean", "default": False},
                     "work_events": {"type": "boolean", "default": False},
                     "include_archived": {"type": "boolean", "default": True},
+                    "include_standalone": {"type": "boolean", "default": False},
+                    "include_completed": {"type": "boolean", "default": False},
                     "forecast": {"type": "string"},
                     "review_on": {"type": "string"},
                     "candidates": {"type": "boolean", "default": False},
@@ -904,14 +914,15 @@ def _tool_definitions():
             "name": "okr_read",
             "description": (
                 "Read-only inspection of OKR boards, objectives, key results, criteria, weighted OKR progress, "
-                "and unpackaged activity outside OKR key results (action='unpackaged_activity')."
+                "unpackaged activity outside OKR key results (action='unpackaged_activity'), and suggestions "
+                "for off-plan projects or extra KR initiatives (action='work_suggestions')."
             ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["board", "list", "show", "progress", "criterion_show", "unpackaged_activity"],
+                        "enum": ["board", "list", "show", "progress", "criterion_show", "unpackaged_activity", "work_suggestions"],
                     },
                     "id": {"type": "string"},
                     "plan_id": {"type": "string"},

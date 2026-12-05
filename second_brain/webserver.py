@@ -13,7 +13,7 @@ import sqlite3
 import threading
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import attention, brief, check_snapshots, extract_text, okr_web, report_web, state_store, storage, web_language, work_control
+from . import attention, brief, check_snapshots, direction_analytics, extract_text, lifecycle, okr_web, report_web, state_store, storage, web_language, work_control
 from .batch import Batch
 from .capture import Capture, CaptureTooLarge, MAX_FILE_BYTES, MAX_TEXT_BYTES
 from .citations import _line_ref
@@ -28,6 +28,7 @@ from .guide_web import handbook
 from .history_archive import rotate
 from .inbox import Inbox
 from .inbox_activity import inbox_activity
+from .offplan_gantt import OffplanGantt
 from .okr import KeyResults
 from .okr_progress import Progress, enrich_card
 from .people import People
@@ -251,6 +252,31 @@ class Handler(BaseHTTPRequestHandler):
                     self._send(200, result)
                     return
                 raise ValueError("Для /api/stream/desk укажите action: add или close.")
+            if path == "/api/lifecycle/promote-to-project":
+                allowed = {
+                    "id", "revision", "title", "entryIds", "deskTexts", "summary",
+                    "status", "due", "projectStart", "nextStep", "closeDeskItems", "dryRun", "requestId",
+                }
+                if not {"id", "revision", "title"} <= data.keys() or data.keys() - allowed:
+                    raise ValueError("Для выделения проекта укажите id направления, revision и title.")
+                result = lifecycle.promote_to_project(
+                    self.server.vault.root,
+                    data["id"],
+                    data["revision"],
+                    data["title"],
+                    entry_ids=data.get("entryIds"),
+                    desk_texts=data.get("deskTexts"),
+                    summary=data.get("summary"),
+                    status=data.get("status"),
+                    due=data.get("due"),
+                    project_start=data.get("projectStart"),
+                    next_step=data.get("nextStep"),
+                    close_desk_items=data.get("closeDeskItems", True),
+                    dry_run=data.get("dryRun", False),
+                    request_id=data.get("requestId"),
+                )
+                self._send(200 if data.get("dryRun") else 201, result)
+                return
             if path == "/api/inbox/process":
                 self._send(200, Inbox(self.server.vault.root).process(data))
                 return
@@ -579,6 +605,26 @@ class Handler(BaseHTTPRequestHandler):
             result = GanttFeedback(root).acknowledge(identifier, data["token"])
         elif not post and path == "/api/plan/project-gantt":
             result = {"name": root.name, "root": str(root), **ProjectGantt(root).view(identifier)}
+        elif not post and path == "/api/plan/offplan-gantt":
+            result = {
+                "name": root.name,
+                "root": str(root),
+                **OffplanGantt(root).view(
+                    direction=data.get("direction") or None,
+                    include_standalone=data.get("includeStandalone") == "1",
+                    include_completed=data.get("includeCompleted") == "1",
+                ),
+            }
+        elif not post and path == "/api/plan/suggestions":
+            limit = int(data.get("limit", 20))
+            result = direction_analytics.work_suggestions(
+                root,
+                start=data.get("start") or None,
+                end=data.get("end") or None,
+                direction=data.get("direction") or None,
+                plan_id=data.get("planId") or None,
+                limit=limit,
+            )
         elif post and path == "/api/plan/project-work":
             if (not {"title", "kind", "projectId", "requestId"} <= data.keys()
                     or data.keys() - {"title", "kind", "projectId", "requestId", "due"}

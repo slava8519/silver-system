@@ -5,6 +5,7 @@ import {dateText} from "./gantt-axis.js";
 import {objectiveEditor, resultEditor, rowActions, taskScope, wordingButton} from "./gantt-okr-forms.js";
 import {aggregateReadiness, boardURL, resultURL, planName, primaryOf, quantity, threshold, reading, readiness, checkSummary, checkOutcome, contributionPoints, effectiveWeightLabels, weightDescription} from "./gantt-okr-values.js";
 import {cardPage, initiativesPanel} from "./gantt-okr-detail.js";
+import {mountOkrBoardSuggestions} from "./offplan-gantt.js";
 import {activityCatalog} from "./project-activity.js";
 
 const catalogTitle = uiText("Цели и ключевые результаты");
@@ -221,6 +222,9 @@ async function boardPage(ui, view, planId, planURL) {
         list.append(li);
       }
       box.append(list); content.append(box);
+    }
+    if (!historical) {
+      mountOkrBoardSuggestions(ui, content, {planId: plan.id, onApplied: () => refresh(uiText("Связь с КР обновлена."))});
     }
     targetNodes.get(focusId)?.focus({preventScroll:true});
   }
