@@ -448,18 +448,28 @@ def _convert_legacy_entries(
     for entry, begin, end in rows:
         if entry.get("compact") or entry["updated"] is None:
             continue
+        if not entry.get("text") or "\n" in entry["text"]:
+            continue
         if begin >= len(body_lines) or not body_lines[begin].startswith(project_updates._ENTRY):
             continue
         raw_meta = body_lines[begin].rstrip("\r\n")
         if not raw_meta.endswith(" -->"):
             continue
         meta = json.loads(raw_meta[len(project_updates._ENTRY):-4])
-        convertible.append((entry, begin, end, meta))
+        slice_stripped = [row.rstrip("\r\n") for row in body_lines[begin:end]]
+        if project_updates._LINKS not in slice_stripped or project_updates._END not in slice_stripped:
+            continue
+        refs_rel = slice_stripped.index(project_updates._LINKS)
+        end_rel = slice_stripped.index(project_updates._END, refs_rel + 1)
+        actual_footer = "\n".join(slice_stripped[refs_rel + 1:end_rel])
+        if "\n" in actual_footer:
+            continue
+        convertible.append((entry, begin, end, meta, actual_footer))
     if not convertible:
         return body, None, 0, None
     merged_entries = dict(existing_entries or {})
-    first_begin = min(begin for _, begin, _, _ in convertible)
-    for entry, begin, end, meta in reversed(convertible):
+    first_begin = min(begin for _, begin, _, _, _ in convertible)
+    for entry, begin, end, meta, actual_footer in reversed(convertible):
         prefix = {"brief": "br", "desk": "dk", "event": "ev"}[entry["field"]]
         seed = json.dumps([entry["field"], entry["updated"], meta["digest"], begin], ensure_ascii=False).encode("utf-8")
         eid = f"{prefix}_{hashlib.sha256(seed).hexdigest()[:12]}"
@@ -468,12 +478,12 @@ def _convert_legacy_entries(
             eid = f"{prefix}_{hashlib.sha256(seed + str(counter).encode()).hexdigest()[:12]}"
             counter += 1
         compact_meta = {
-            "field": meta["field"],
+            "field": entry["field"],
             "author": meta["author"],
             "updated": meta["updated"],
             "date": meta.get("date"),
             "sources": meta.get("sources", []),
-            "footer": meta.get("footer", ""),
+            "footer": actual_footer,
             "digest": meta["digest"],
         }
         if meta.get("acceptedByOwner"):
@@ -481,8 +491,8 @@ def _convert_legacy_entries(
         merged_entries[eid] = compact_meta
         visible_line = ("- " + entry["text"]) if entry["field"] == "desk" else entry["text"]
         block = [project_updates._COMPACT_ENTRY + eid + " -->", visible_line]
-        if compact_meta["footer"]:
-            block.append(compact_meta["footer"])
+        if actual_footer:
+            block.append(actual_footer)
         body_lines[begin:end] = [row + newline for row in block]
     return "".join(body_lines), merged_entries, len(convertible), first_begin
 

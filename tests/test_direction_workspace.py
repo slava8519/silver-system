@@ -419,13 +419,12 @@ class DirectionWorkspaceStage2Tests(unittest.TestCase):
         verified_src = project_updates._source(self.root, {
             "path": renamed["to"], "line": src["line"], "quote": src["quote"],
         })
+        # Real legacy <!-- brain-project-entry --> metadata omits "field" (inferred from section heading).
         legacy_meta = {
-            "field": "event",
             "author": "ai",
             "updated": "2026-12-04T10:00:00+00:00",
             "date": "2026-12-04",
             "sources": [verified_src],
-            "footer": footer,
             "digest": project_updates._digest("Старое событие.\0" + footer),
         }
         legacy_block = (
