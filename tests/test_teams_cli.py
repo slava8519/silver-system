@@ -94,7 +94,7 @@ class TeamsCLI(unittest.TestCase):
         initial = self.cli("owner-context")
         saved = self.cli("owner-context", "--owner", person["id"], "--team", team["id"], "--revision", initial["revision"])
         show = self.cli("team-show", team["id"])
-        brief_context = self.cli("ask", "Кто участвует?", "--brief", "--with-owner-context")["ownerContext"]
+        brief_context = self.cli("search", "участвует", "--brief", "--with-owner-context")["ownerContext"]
         self.assertEqual(self.cli("owner-context"), brief_context)
         for row, name in ((person, person_name), (team, team_name), (membership, team_name),
                           (saved["owner"], person_name), (saved["team"], team_name),
@@ -105,7 +105,7 @@ class TeamsCLI(unittest.TestCase):
                           (brief_context["members"][0], person_name)):
             self.assertEqual(row["name"], name[:EXCERPT_LENGTH])
             self.assertEqual(row["truncatedFields"], ["name"])
-        full = self.cli("ask", "Кто участвует?", "--with-owner-context")["ownerContext"]
+        full = self.cli("search", "участвует", "--with-owner-context")["ownerContext"]
         self.assertEqual(full["owner"]["name"], person_name)
         self.assertEqual(full["team"]["name"], team_name)
         self.assertEqual(full["members"][0]["name"], person_name)

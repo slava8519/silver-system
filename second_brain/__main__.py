@@ -27,13 +27,6 @@ def command_line():
     mcp = commands.add_parser("mcp", help="запустить stdio MCP-сервер для выбранного хранилища")
     mcp.add_argument("--lang", choices=("ru", "en"), help="initial interface language / язык интерфейса")
     mcp.add_argument("--web-port", type=int, default=0, help="локальный порт веб-оболочки (0 — выбрать автоматически)")
-    ask = commands.add_parser("ask", help="найти ответ в нескольких записях и показать строки источников")
-    ask.add_argument("query")
-    ask.add_argument("--direction", action="append", metavar="ID", help="ограничить поиск направлением (повторяемый параметр)")
-    ask.add_argument("--brief", action="store_true", help="вернуть только выдержки и координаты источников")
-    ask.add_argument("--with-owner-context", action="store_true",
-                     help="добавить выбранные владельцем карточку, команду и страницу её участников")
-    ask.add_argument("--limit", type=brief.result_limit, help="число записей в кратком ответе (1–20, обычно 5)")
     overview = commands.add_parser("overview", help="показать состав и записанное состояние хранилища")
     overview.add_argument("--brief", action="store_true", help="показать только количество карточек по типам")
     overview.add_argument("--states", action="store_true", help="показать сводки направлений и последние события с источниками")
@@ -81,8 +74,13 @@ def command_line():
     lookup = commands.add_parser("search", help="найти фрагменты с путями и номерами строк")
     lookup.add_argument("query")
     lookup.add_argument("--limit", type=int, default=5)
-    for command in (ask, lookup):
-        command.add_argument("--history", action="store_true", help="искать в журналах и прежних состояниях карточек")
+    lookup.add_argument("--history", action="store_true", help="искать в журналах и прежних состояниях карточек")
+    lookup.add_argument("--direction", action="append", metavar="ID", help="ограничить поиск направлением (повторяемый параметр)")
+    lookup.add_argument("--scope", action="append", choices=search.UNIFIED_SCOPES,
+                        help="ограничить поиск областью (повторяемый параметр)")
+    lookup.add_argument("--brief", action="store_true", help="вернуть структурированный компактный ответ со ссылками")
+    lookup.add_argument("--with-owner-context", action="store_true",
+                        help="добавить выбранные владельцем карточку, команду и страницу её участников")
     read = commands.add_parser("read", help="открыть строки источника из выдачи поиска")
     read.add_argument("path")
     read.add_argument("start", type=int)
@@ -248,24 +246,6 @@ def run(args):
         return report_cli.run(root, args)
     if args.command == "weekly-review":
         return weekly_report.run(root, args)
-    if args.command == "ask":
-        from .query import WorkspaceQuery
-        if args.limit and not args.brief:
-            raise ValueError("Для ограничения числа выдержек укажите --brief.")
-        data = {"query": args.query, "history": args.history}
-        if args.direction:
-            data["directionIds"] = args.direction
-        if args.brief:
-            data["limit"] = args.limit or brief.DEFAULT_LIMIT
-        result = WorkspaceQuery(root).ask(data)
-        limit = args.limit or brief.DEFAULT_LIMIT
-        if args.brief:
-            result = brief.answer(result, limit)
-        if args.with_owner_context:
-            from .teams import Teams
-            context = Teams(root).context(limit=limit)
-            result["ownerContext"] = brief.owner_context(context) if args.brief else context
-        return result
     if args.command in ("create", "update", "overview"):
         from .workspace import Workspace
         workspace = Workspace(root)
@@ -326,6 +306,33 @@ def run(args):
         return {**record, "path": path.relative_to(root).as_posix()}
     if args.command == "search":
         warnings = []
+        if args.direction or args.scope or args.brief or args.with_owner_context:
+            if args.brief and not 1 <= args.limit <= 20:
+                raise ValueError("Число результатов для --brief должно быть от 1 до 20.")
+            hits = search.unified_search(
+                root,
+                args.query,
+                limit=args.limit,
+                scopes=args.scope,
+                directions=args.direction,
+                history=args.history,
+                warnings=warnings,
+            )
+            if args.brief:
+                clipped = []
+                for hit in hits:
+                    item = dict(hit)
+                    brief.clip_fields(item, ("title", "text"))
+                    clipped.append(item)
+                hits = clipped
+            result = {"items": hits, "total": len(hits)}
+            if warnings:
+                result["warnings"] = warnings
+            if args.with_owner_context:
+                from .teams import Teams
+                context = Teams(root).context(limit=min(args.limit, 20))
+                result["ownerContext"] = brief.owner_context(context) if args.brief else context
+            return result
         hits = search.search(root, args.query, args.limit, history=args.history, warnings=warnings)
         for warning in warnings:
             print(warning, file=sys.stderr)

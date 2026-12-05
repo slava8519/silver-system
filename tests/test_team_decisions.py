@@ -15,12 +15,12 @@ class TeamDecisionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = generate(Path(temporary) / "Учебные команды", with_teams=True)
             parser = command_line()
-            def ask(*args):
-                return run(parser.parse_args(["--vault", str(root), "ask", *args]))
+            def find(*args):
+                return run(parser.parse_args(["--vault", str(root), "search", *args]))
 
-            question = "За что отвечает Лидия Белова по проекту Маяк?"
-            plain = ask(question, "--brief")
-            annotated = ask(question, "--brief", "--with-owner-context")
+            query = "Лидия Белова Маяк"
+            plain = find(query, "--brief")
+            annotated = find(query, "--brief", "--with-owner-context")
             context = annotated.pop("ownerContext")
             self.assertEqual(annotated, plain)
             self.assertEqual(context["owner"]["name"], "Александра Орлова")
@@ -40,7 +40,7 @@ class TeamDecisionTests(unittest.TestCase):
             self.assertTrue(any("отвечает за проверку переключения" in f["text"] for f in facts))
             workshop, = roster.list(match="Мастерская")["items"]
             roster.set_context(revision=context["revision"], team=workshop["id"])
-            new = ask(question, "--with-owner-context")["ownerContext"]
+            new = find(query, "--with-owner-context")["ownerContext"]
             self.assertEqual(new["owner"]["id"], context["owner"]["id"])
             self.assertEqual([p["name"] for p in new["members"]], ["Ева Ланская"])
             overview = Workspace(root).overview()
@@ -50,7 +50,7 @@ class TeamDecisionTests(unittest.TestCase):
     def test_existing_vault_has_no_implicit_owner_or_team(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = generate(Path(temporary) / "Без настроек")
-            args = command_line().parse_args(["--vault", str(root), "ask", "Кто я?", "--brief", "--with-owner-context"])
+            args = command_line().parse_args(["--vault", str(root), "search", "Кто я?", "--brief", "--with-owner-context"])
             context = run(args)["ownerContext"]
             self.assertIsNone(context["owner"])
             self.assertIsNone(context["team"])

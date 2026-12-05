@@ -635,12 +635,13 @@ class MCPServerTests(unittest.TestCase):
         wr = call("report_manage", {"action": "weekly_review", "plan_id": plan["id"]})
         self.assertEqual(wr["planId"], plan["id"])
 
-        # 9. vault_search (unified search on tasks/plans/reports + ask mode)
+        # 9. vault_search (unified search on tasks/plans/reports + direction filter; mode='ask' removed)
         s_task = call("vault_search", {"query": "Blend sample", "scopes": ["task"]})
         self.assertGreaterEqual(s_task["total"], 1)
         self.assertTrue(any(item["id"] == t1["id"] for item in s_task["items"]))
-        s_ask = call("vault_search", {"query": "Labdanum tincture", "mode": "ask", "direction": direction["id"]})
-        self.assertGreaterEqual(s_ask["total"], 1)
+        s_dir = call("vault_search", {"query": "Labdanum tincture", "direction": direction["id"]})
+        self.assertGreaterEqual(s_dir["total"], 1)
+        call("vault_search", {"query": "Labdanum tincture", "mode": "ask"}, expect_error=True)
 
         # 10. vault_check (check + refresh_all)
         chk = call("vault_check", {"action": "check"})
@@ -1125,16 +1126,16 @@ class MCPServerTests(unittest.TestCase):
         ctx_after = call("people_manage", {"action": "owner_context"})
         self.assertEqual(ctx_after["team"]["name"], "Platform Guild")
 
-        # 6. vault_search: directions + with_owner_context on mode="ask"
-        call("vault_search", {"query": "Telemetry", "mode": "search", "with_owner_context": True}, expect_error=True)
-        call("vault_search", {"query": "Telemetry", "mode": "search", "directions": [d1["id"]]}, expect_error=True)
-        call("vault_search", {"query": "Telemetry", "mode": "ask", "direction": d1["id"], "directions": [d1["id"]]}, expect_error=True)
-        ask_ctx = call(
+        # 6. vault_search: directions + with_owner_context on unified search; mode='ask' rejected
+        call("vault_search", {"query": "Telemetry", "mode": "ask"}, expect_error=True)
+        call("vault_search", {"query": "Telemetry", "direction": d1["id"], "directions": [d1["id"]]}, expect_error=True)
+        call("vault_search", {"query": "Telemetry", "directions": []}, expect_error=True)
+        search_ctx = call(
             "vault_search",
-            {"query": "Telemetry Core", "mode": "ask", "directions": [d1["id"], d2["id"]], "with_owner_context": True},
+            {"query": "Telemetry Core", "directions": [d1["id"], d2["id"]], "with_owner_context": True},
         )
-        self.assertGreaterEqual(ask_ctx["total"], 1)
-        self.assertEqual(ask_ctx["ownerContext"]["owner"]["id"], person_id)
+        self.assertGreaterEqual(search_ctx["total"], 1)
+        self.assertEqual(search_ctx["ownerContext"]["owner"]["id"], person_id)
 
         # 7. vault_overview: mode="map" (home, search, focus, group, source, and strict rejections)
         call("vault_overview", {"mode": "brief", "map_action": "home"}, expect_error=True)

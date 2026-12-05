@@ -13,7 +13,7 @@ This guide covers cards, incoming material, plans and reports. Run the commands 
 
 ## How the assistant chooses a skill
 
-Describe what you want to do and name the vault. The dashboard calls the Python operations over local HTTP. The assistant selects a task-specific skill and calls the same operations through the CLI. For a question about decisions on two projects, for example, `ask --brief` returns a passage and a source location for each match. Open the full card when you need more context.
+Describe what you want to do and name the vault. The dashboard calls the Python operations over local HTTP. The assistant selects a task-specific skill and calls the same operations through MCP (`second-brain`) or the CLI fallback. For a question about decisions on two projects, for example, `vault_search` (CLI: `search --brief`) returns matching lines with file paths and line numbers, and `read_lines` verifies the exact passage. Open the full card when you need more context.
 
 | Ask in your own words | Skill or guide |
 |---|---|
@@ -72,10 +72,10 @@ If a note links to a missing document, the message identifies its name or path. 
 
 Open **Formatting**, select several lines and apply **Task list**. Each line gets a checkbox visible in Preview. The palette stays open as you select other text and apply more commands. Collapse it with Formatting or `Esc`. The palette shows the Markdown syntax for each action. Try a highlight (`==important==`), a note link (`[[Note]]`), a quotation, a table or a fenced code block. `Ctrl+B`, `Ctrl+I` and `Ctrl+K` apply bold, italics and links (`⌘B`, `⌘I` and `⌘K` on Mac). Undo with `Ctrl+Z` or `⌘Z`.
 
-Ask Codex, “What decisions did we make for Меридиан and Палитра?” Each decision has its own source. `ask` returns passages, IDs, file paths and line numbers even when the server is stopped. Add `--direction DIRECTION_ID` to search within one area.
+Ask your assistant, “What decisions did we make for Меридиан and Палитра?” Each decision has its own source. `search` returns matching passages, IDs, file paths and line numbers even when the server is stopped. Add `--direction DIRECTION_ID` to search within one area.
 
 ```sh
-python3 -m second_brain --vault local/WorkshopVault ask "Что решили по Меридиану и Палитре?"
+python3 -m second_brain --vault local/WorkshopVault search "Меридиан Палитра" --brief
 python3 -m second_brain --vault local/WorkshopVault overview
 ```
 
@@ -189,7 +189,7 @@ After renaming the only heading in a note while keeping its level and section te
 
 When projects have similar names, quote each exact title or alias separately. For example, `Последние события по проектам «Поставка А» и «Поставка Б»` retrieves the latest events from both cards. If they share an alias, give the full title of the intended project.
 
-Use ordinary search for current state. Add `--history` to `search` or `ask` to retrieve earlier wording. For example, `search "первая поставка" --history` searches marked history sections and quarterly project archives. Dates in an ordinary note do not by themselves put it in historical search.
+Use ordinary search for current state. Add `--history` to `search` (or `history=true` in `vault_search`) to retrieve earlier wording. For example, `search "первая поставка" --history` searches marked history sections and quarterly project archives. Dates in an ordinary note do not by themselves put it in historical search.
 
 ### Quarterly project archive
 

@@ -85,7 +85,8 @@ class ProjectUpdatesTests(unittest.TestCase):
             new = entry["sources"][0]
             self.assertEqual((new["available"], new["path"], new["line"]), (True, "Notes/Проверка.md", line + 1))
         self.assertEqual(reader.open_citation(saved)[1]["start"], line + 1)
-        self.assertEqual(reader.ask({"query": "Коротко по проекту «Переезд»"})["items"][0]["answer"], claim)
+        from second_brain import search
+        self.assertEqual(search.search(self.root, "Переезд")[0]["text"], claim)
         self.assertTrue(reports.read_issue_source(self.root, issue["id"], 0)["available"])
         before = self.path.read_bytes()
         self.save("brief", claim, sources=[{"path": new["path"], "line": new["line"], "quote": self.quote}])

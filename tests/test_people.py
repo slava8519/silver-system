@@ -1,15 +1,13 @@
 import json
-from contextlib import nullcontext, redirect_stderr
+from contextlib import redirect_stderr
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
 
 from second_brain import storage
 from second_brain.__main__ import command_line, run
 from second_brain.people import People
-from second_brain.query import WorkspaceQuery
 
 
 class PeopleTests(unittest.TestCase):
@@ -58,18 +56,17 @@ class PeopleTests(unittest.TestCase):
                 self.assertEqual(hits[0]["text"], line)
                 self.assertIn(self.person["path"], warning)
                 self.assertEqual(find("куратор")[0], [])
-        reader = WorkspaceQuery(self.root)
-        question = {"query": "Где лежит запасной термометр?"}
-        indexed = reader.ask(question)
-        with patch("second_brain.query.search_index.optional", return_value=nullcontext(None)):
-            self.assertEqual(reader.ask(question), indexed)
-            limited = reader.ask({**question, "directionIds": [self.studio]})
-            self.assertNotIn(self.person["path"], str(limited))
-        self.assertEqual(indexed["items"][0]["answer"], line)
-        self.assertIn(self.person["path"], indexed["message"])
-        cli = run(parser.parse_args(["--vault", str(self.root), "ask", question["query"], "--brief"]))
-        self.assertIn(self.person["path"], cli["message"])
-        self.assertEqual(cli["items"][0]["answer"], line)
+        from second_brain import search
+        all_warnings, scoped_warnings = [], []
+        hits = search.unified_search(self.root, "запасной термометр", warnings=all_warnings)
+        self.assertEqual(hits[0]["text"], line)
+        self.assertTrue(any(self.person["path"] in w for w in all_warnings))
+        scoped = search.unified_search(self.root, "запасной термометр", direction=self.studio, warnings=scoped_warnings)
+        self.assertNotIn(self.person["path"], str(scoped))
+        self.assertEqual(scoped_warnings, [])
+        cli = run(parser.parse_args(["--vault", str(self.root), "search", "запасной термометр", "--brief"]))
+        self.assertTrue(any(self.person["path"] in w for w in cli["warnings"]))
+        self.assertEqual(cli["items"][0]["text"], line)
         path.write_text(original)
         hits, warning = find("куратор")
         self.assertEqual((hits[0]["path"], warning), (self.person["path"], ""))

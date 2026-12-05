@@ -212,9 +212,6 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("Для заметки передайте текст и при желании название.")
                 self._send(201, Capture(self.server.vault.root).save_text(data.get("text"), data.get("title")))
                 return
-            if path == "/api/ask":
-                self._send(200, self.server.reader.ask(data))
-                return
             if path == "/api/citation":
                 _, source = self.server.reader.open_citation(data)
                 self._send(200, source)

@@ -33,33 +33,6 @@ def page(rows, limit, skip=0):
     return {"items": items, "total": total, "truncated": total > skip + len(items)}
 
 
-def answer(result, limit):
-    items = []
-    for item in result["items"][:limit]:
-        citation = item["source"]
-        excerpt = item["answer"]
-        entry = {"id": item["id"], "label": item["label"], "answer": excerpt[:EXCERPT_LENGTH],
-                 "source": {key: citation[key] for key in ("path", "start", "end")}}
-        if "evidence" in citation:
-            evidence = dict(citation["evidence"])
-            if "quote" in evidence:
-                clip_fields(evidence, ("quote",))
-            entry["source"]["evidence"] = evidence
-        if "origin" in citation:
-            entry["source"]["origin"] = origin_location(citation["origin"])
-        for key in ("kind", "date"):
-            if key in item:
-                entry[key] = item[key]
-        if len(excerpt) > EXCERPT_LENGTH:
-            entry["answerTruncated"] = True
-        clip_fields(entry, ("label",))
-        items.append(entry)
-    total = result.get("total", len(result["items"]))
-    response = {"items": items, "total": total, "truncated": total > len(items), "message": result["message"]}
-    clip_fields(response, ("message",))
-    return response
-
-
 def clip_fields(item, fields):
     for field in fields:
         value = item[field]

@@ -181,10 +181,11 @@ class DirectionRoutingTests(unittest.TestCase):
         self.routing.apply_project({**action, "expected_revision": saved["revision"],
                                     "quote": source.decode(), "value": "готово"}, digest)
         storage.create(self.root, "project", "Берег", "Старый статус здесь тоже сохранён.", status="приёмка")
+        from second_brain.citations import _state_sources
         reader = WorkspaceQuery(self.root)
-        result = reader.ask({"query": "Какой текущий статус у Озера и Берега?"})["items"]
-        self.assertEqual([item["answer"] for item in result], ["готово", "приёмка"])
-        current = result[0]["source"]
+        record = storage.read_record(path, include_raw=True)
+        self.assertEqual(record["status"], "готово")
+        current = dict(_state_sources(self.root, path, record))["status"]
         self.assertEqual(current["lines"], [{"n": current["start"], "text": 'status: "готово"'}])
         with server(self.root, 0, mode="work") as httpd:
             worker = threading.Thread(target=httpd.serve_forever)
@@ -206,21 +207,22 @@ class DirectionRoutingTests(unittest.TestCase):
                 moved = reader.open_citation({"id": action["project"], "ref": current["ref"], "line": current["start"]})[1]
                 self.assertEqual(moved["start"], current["start"] + 1)
                 storage.edit(self.root, action["project"], storage.read_record(path)["revision"], {"status": None})
-                remaining = reader.ask({"query": "Статусы Озера и Берега?"})
-                self.assertEqual([r["answer"] for r in remaining["items"]], ["приёмка"])
-                self.assertIn("Озеро", remaining["message"])
+                cleared = storage.read_record(path, include_raw=True)
+                self.assertNotIn("status", dict(_state_sources(self.root, path, cleared)))
                 self.assertEqual(open_source()[0], 409)
             finally:
                 httpd.shutdown()
                 worker.join()
 
-    def test_named_current_due_and_next_step_preserve_other_questions(self):
-        storage.create(self.root, "project", "Блокнот", "Решили выбрать бархат для обложки.",
-                       due="2026-12-10", next_step="Закрепить образец")
-        reader = WorkspaceQuery(self.root)
-        for question, expected in [("Какой срок у Блокнота?", "2026-12-10"),
-                                   ("Следующий шаг по Блокноту?", "Закрепить образец"),
-                                   ("Что решили по Блокноту?", "Решили выбрать бархат для обложки.")]:
-            with self.subTest(question=question):
-                answer, = reader.ask({"query": question})["items"]
-                self.assertEqual(answer["answer"], expected)
+    def test_named_current_due_and_next_step_are_indexed_with_body(self):
+        from second_brain import search
+        project = storage.create(self.root, "project", "Блокнот", "Решили выбрать бархат для обложки.",
+                                 due="2026-12-10", next_step="Закрепить образец")
+        record = storage.read_record(project, include_raw=True)
+        self.assertEqual((record["due"], record["next_step"]), ("2026-12-10", "Закрепить образец"))
+        for query, expected in [("2026-12-10", "2026-12-10"),
+                                ("Закрепить образец", "Закрепить образец"),
+                                ("бархат обложки", "Решили выбрать бархат для обложки.")]:
+            with self.subTest(query=query):
+                hit, = search.unified_search(self.root, query, scopes=["project"])
+                self.assertIn(expected, hit["text"])

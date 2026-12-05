@@ -8,7 +8,6 @@ from unittest.mock import patch
 from second_brain import cycles, history_archive, okr, planning, reports, search, search_index, storage, weekly_report
 from second_brain.inbox import Inbox
 from second_brain.people import People
-from second_brain.query import WorkspaceQuery
 from second_brain.teams import Teams
 
 
@@ -218,10 +217,14 @@ class UnifiedSearchTests(unittest.TestCase):
             with self.subTest(bad_kwargs=bad_kwargs), self.assertRaises(ValueError):
                 search.unified_search(self.root, "passkey", **bad_kwargs)
 
-    def test_legacy_search_and_ask_remain_backward_compatible(self):
+    def test_legacy_search_remains_scoped_to_cards_and_unified_supports_multi_directions(self):
         direction = self._dir("Разработка")
+        other = self._dir("Инфраструктура")
         note = storage.read_record(storage.create(
             self.root, "note", "Базовая заметка", "Основной протокол работает.", direction=direction["id"]
+        ))
+        note2 = storage.read_record(storage.create(
+            self.root, "note", "Резервная заметка", "Основной протокол продублирован.", direction=other["id"]
         ))
         unmanaged = self.root / "Notes" / "Черновик.md"
         unmanaged.write_text("Уникальноесловобезкарточки в свободной заметке.\n", encoding="utf-8")
@@ -232,8 +235,12 @@ class UnifiedSearchTests(unittest.TestCase):
         self.assertEqual(search.search(self.root, "Уникальноесловозадачи"), [])
         self.assertEqual(search.search(self.root, "Уникальноеслововходящего"), [])
         self.assertEqual(search.search(self.root, "протокол")[0]["id"], note["id"])
-        ask_res = WorkspaceQuery(self.root).ask({"query": "Что работает в основном протоколе?"})
-        self.assertEqual(ask_res["items"][0]["id"], note["id"])
+        both = search.unified_search(self.root, "протокол", directions=[direction["id"], other["id"]])
+        self.assertEqual({h["id"] for h in both}, {note["id"], note2["id"]})
+        with self.assertRaises(ValueError):
+            search.unified_search(self.root, "протокол", direction=direction["id"], directions=[other["id"]])
+        with self.assertRaises(ValueError):
+            search.unified_search(self.root, "протокол", directions=[])
 
     def test_privacy_and_exclusion_boundaries(self):
         direction = self._dir("Личное")

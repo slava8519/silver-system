@@ -6,7 +6,6 @@ import os
 import re
 import sqlite3
 import tempfile
-import unicodedata
 from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from urllib.parse import unquote
@@ -23,7 +22,6 @@ _MD_ONLY = frozenset({".md"})
 _TEXT_EXTENSIONS = frozenset({".md", ".txt"})
 _TASK_EVIDENCE_FIELDS = ("status", "due", "next_step", "start", "baseline", "forecast", "completed", "task_kind")
 _KR_EVIDENCE_FIELDS = ("objective", "unit", "target")
-_NON_ASCII_BREAK = re.compile(r"[^\w\s\x00-\x7f](?=[^\W_])")
 _SCHEMA = """
 CREATE TABLE metadata(signature TEXT NOT NULL);
 CREATE TABLE documents(
@@ -38,7 +36,6 @@ CREATE TABLE lines(
     terms_suffix TEXT NOT NULL, brief INTEGER NOT NULL, fact_id TEXT, kind TEXT, direction TEXT,
     history INTEGER NOT NULL);
 CREATE INDEX lines_document ON lines(document);
-CREATE INDEX lines_unicode ON lines(key) WHERE kind='unicode-break';
 CREATE VIEW fragment_terms AS
     SELECT l.key AS rowid, fold(d.title) AS title_terms, d.alias_terms,
            fold(l.heading) AS heading_terms,
@@ -174,17 +171,6 @@ def _yaml_frontmatter_end(lines):
     return 0
 
 
-def _unicode_break_kind(line):
-    if not line.isascii() and any(
-            unicodedata.category(m[0]) in ("Mn", "Mc", "Me", "Co", "Cn")
-            for m in _NON_ASCII_BREAK.finditer(_normalize(line))):
-        # Python can split at marks/private characters that SQLite unicode61
-        # keeps inside a token, e.g. casefolded capital İ. Verify these rare
-        # lines in ask even when FTS reports no hit. Lexical ranking stays intact.
-        return "unicode-break"
-    return None
-
-
 def _visible_prose(body_lines, start_line, *, skip_headings=()):
     for index, text in prose_lines(body_lines):
         stripped = text.strip()
@@ -192,7 +178,7 @@ def _visible_prose(body_lines, start_line, *, skip_headings=()):
             continue
         if text != body_lines[index]:
             text = text.rstrip()
-        yield start_line + index, text, _unicode_break_kind(text)
+        yield start_line + index, text, None
 
 
 def _plain_lines(record):
@@ -202,7 +188,7 @@ def _plain_lines(record):
     if not record.get("is_markdown"):
         for number, line in enumerate(raw_lines, 1):
             if line.strip():
-                yield number, line, _unicode_break_kind(line)
+                yield number, line, None
         return
     body_start = _yaml_frontmatter_end(raw_lines)
     found = False
@@ -301,7 +287,7 @@ def _lines(path, record, facts=(), *, private_lines=None):
             suffix = " коротко сводка"
         elif entry:
             suffix = " событие история " + (entry.get("date") or "")
-        kind = "title" if number < record["body_start"] else _unicode_break_kind(line)
+        kind = "title" if number < record["body_start"] else None
         yield number, line, hmap.get(number, ""), suffix, brief, None, kind, None, history
 
 
@@ -651,42 +637,3 @@ def records(root, db, *, kind=None, direction=None, scope=None):
 
 def skipped_people(db):
     return [row[0] for row in db.execute("SELECT path FROM documents WHERE person_warning=1 ORDER BY path LIMIT 3")]
-
-
-def shared_facts(db, scope):
-    permitted = _scope_filter(db, scope, "l.direction")
-    for row in db.execute(f"""SELECT d.path,d.id AS personId,d.title AS personName,d.aliases,l.line AS cardLine,
-                             l.text,l.fact_id AS id,l.kind,l.direction FROM lines l
-                             JOIN documents d ON d.key=l.document WHERE l.fact_id IS NOT NULL AND {permitted}
-                             ORDER BY d.path,l.line"""):
-        yield {**row, "aliases": json.loads(row["aliases"])}
-
-
-def archive_records(root, db, scope):
-    permitted = _scope_filter(db, scope, "direction")
-    for row in db.execute(f"""SELECT path,id,type,title,aliases,direction,revision,project_id FROM documents
-                              WHERE type='project_history' AND {permitted} ORDER BY path"""):
-        record = dict(row)
-        path = storage._inside(root, record.pop("path"))
-        record["aliases"] = json.loads(record["aliases"])
-        yield path, record
-
-
-def matching_lines(db, terms, scope, *, history=False):
-    # _related permits a stem to be a prefix in either direction from four letters.
-    # Shorter prefixes deliberately overselect. Markdown scoring verifies all evidence.
-    prefixes = sorted({t[:4] for t in terms if t.isascii() or all('а' <= c <= 'я' for c in t)})
-    if not prefixes:
-        return None
-    expr = "body_terms : (" + " AND ".join(f'"{term}"*' for term in prefixes[:16]) + ")"
-    matched = {}
-    permitted = _scope_filter(db, scope, "d.direction")
-    for row in db.execute(f"""WITH candidates(key) AS (
-            SELECT rowid FROM fragments WHERE fragments MATCH ?
-            UNION SELECT key FROM lines WHERE kind='unicode-break')
-            SELECT d.id,l.line,l.text FROM candidates c JOIN lines l ON l.key=c.key
-            JOIN documents d ON d.key=l.document
-            WHERE d.type IN ('project','note','project_history') AND l.kind IS NOT 'title' AND l.kind IS NOT 'field'
-            AND l.history=? AND {permitted} ORDER BY d.key,l.line""", (expr, history)):
-        matched.setdefault(row["id"], []).append((row["line"], row["text"]))
-    return matched

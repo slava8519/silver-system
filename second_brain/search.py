@@ -12,7 +12,7 @@ from . import search_index, search_sections, storage
 from .search_index import rebuild
 from .search_sections import source_lines as _source_lines, visible_body_lines
 from .storage import KINDS
-from .text_utils import _ENDINGS, _STOP_WORDS, _WORD, _normalize, search_stems, word_stems
+from .text_utils import _ENDINGS, _STOP_WORDS, _WORD, _normalize, word_stems
 
 
 UNIFIED_SCOPES = (
@@ -54,7 +54,7 @@ _MAX_READ_BYTES = 16 * 1024 * 1024
 def _match_query(query, *, joiner=" OR "):
     if len(query) > 1000:
         raise ValueError("Сократите запрос до 1000 символов.")
-    terms = list(dict.fromkeys(search_stems(query)))
+    terms = list(dict.fromkeys(word_stems(query)))
     # Only alphanumeric tokens enter MATCH. Its operators are ordinary text here.
     return joiner.join(f'"{term}"*' for term in terms)
 
@@ -164,9 +164,16 @@ def fragment(root: Path, path: str, start: int, end: int) -> str:
     raise ValueError(f"В файле только {number} строк.")
 
 
-def _unified_results(db, expression, limit, doc_types, direction, name, history_clause):
+def _unified_results(db, expression, limit, doc_types, direction_ids, name, history_clause):
     db.row_factory = sqlite3.Row
     placeholders = ",".join("?" for _ in doc_types)
+    if direction_ids is None:
+        dir_clause = "1"
+        dir_params = ()
+    else:
+        dir_placeholders = ",".join("?" for _ in direction_ids)
+        dir_clause = f"(resolved_direction IN ({dir_placeholders}) OR (type = 'direction' AND id IN ({dir_placeholders})))"
+        dir_params = (*direction_ids, *direction_ids)
     rows = db.execute(f"""
         WITH candidates AS (
             SELECT d.key AS doc_key, d.path, d.id, d.type, d.title,
@@ -194,7 +201,7 @@ def _unified_results(db, expression, limit, doc_types, direction, name, history_
                        ORDER BY exact_brief DESC, raw_rank ASC, line ASC
                    ) AS position
             FROM candidates
-            WHERE (? IS NULL OR resolved_direction = ? OR (type = 'direction' AND id = ?))
+            WHERE {dir_clause}
         )
         SELECT path, id, type, title, resolved_direction AS direction,
                line AS start, line AS end, text, raw_rank, exact_brief
@@ -202,7 +209,7 @@ def _unified_results(db, expression, limit, doc_types, direction, name, history_
         WHERE position = 1
         ORDER BY exact_brief DESC, raw_rank ASC, path ASC
         LIMIT ?
-    """, (name, expression, *doc_types, direction, direction, direction, limit))
+    """, (name, expression, *doc_types, *dir_params, limit))
     return [
         {
             "path": row["path"],
@@ -220,7 +227,8 @@ def _unified_results(db, expression, limit, doc_types, direction, name, history_
 
 
 def unified_search(root: Path, query: str, *, limit: int = 10, scopes=None,
-                   direction: Optional[str] = None, history: bool = False) -> list[dict]:
+                   direction: Optional[str] = None, directions=None,
+                   history: bool = False, warnings=None) -> list[dict]:
     """Search across all indexed vault scopes with line-level citations."""
     if not isinstance(query, str):
         raise ValueError("Укажите текстовый поисковый запрос.")
@@ -228,8 +236,18 @@ def unified_search(root: Path, query: str, *, limit: int = 10, scopes=None,
         raise ValueError("Количество результатов должно быть от 1 до 100.")
     if type(history) is not bool:
         raise ValueError("Укажите логическое значение для history.")
-    if direction is not None and (not isinstance(direction, str) or not direction.strip()):
-        raise ValueError("Укажите непустой ID направления.")
+    if direction is not None and directions is not None:
+        raise ValueError("Укажите либо direction, либо directions, но не оба сразу.")
+    direction_ids = None
+    if direction is not None:
+        if not isinstance(direction, str) or not direction.strip():
+            raise ValueError("Укажите непустой ID направления.")
+        direction_ids = (direction,)
+    elif directions is not None:
+        if (isinstance(directions, (str, bytes)) or not isinstance(directions, (list, tuple, set, frozenset))
+                or not directions or not all(isinstance(d, str) and d.strip() for d in directions)):
+            raise ValueError("Укажите непустой список ID направлений.")
+        direction_ids = tuple(dict.fromkeys(directions))
     selected_scopes = None
     if scopes is not None:
         if isinstance(scopes, (str, bytes)):
@@ -259,15 +277,19 @@ def unified_search(root: Path, query: str, *, limit: int = 10, scopes=None,
     name = "\x1f" + " ".join(word_stems(query)) + "\x1f"
 
     def run_query(db):
+        if warnings is not None and direction_ids is None:
+            skipped = search_index.skipped_people(db)
+            if skipped:
+                warnings.append(people_warning(skipped))
         if not multi_term:
-            return _unified_results(db, or_expr, limit, doc_types, direction, name, history_clause)
-        strict_hits = _unified_results(db, and_expr, limit, doc_types, direction, name, history_clause)
+            return _unified_results(db, or_expr, limit, doc_types, direction_ids, name, history_clause)
+        strict_hits = _unified_results(db, and_expr, limit, doc_types, direction_ids, name, history_clause)
         for hit in strict_hits:
             hit["score"] = round(hit["score"] + 50.0, 6)
         if len(strict_hits) >= limit:
             return strict_hits[:limit]
         seen_paths = {hit["path"] for hit in strict_hits}
-        fallback = _unified_results(db, or_expr, limit + len(seen_paths), doc_types, direction, name, history_clause)
+        fallback = _unified_results(db, or_expr, limit + len(seen_paths), doc_types, direction_ids, name, history_clause)
         for hit in fallback:
             if hit["path"] not in seen_paths:
                 seen_paths.add(hit["path"])

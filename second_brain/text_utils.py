@@ -16,16 +16,8 @@ _STOP_WORDS = set("""
     через что этот эта это the a an is at by for of on to what where which
 """.split())
 
-# Prefix queries cover common Russian case endings without a dictionary.
+# Prefix queries cover common Russian case and verb endings without a dictionary.
 _ENDINGS = (
-    "иями", "ями", "ами", "ого", "его", "ыми", "ими", "ому", "ему",
-    "лась", "лось", "лся", "лись",
-    "ом", "ем", "ой", "ей", "ым", "им", "ах", "ях", "ам", "ям", "ии", "ия",
-    "ую", "юю", "ая", "яя", "ые", "ие", "ое", "ее", "ый", "ий",
-    "а", "я", "у", "ю", "е", "ы", "и", "ь",
-)
-# Additional Russian verb/infinitive endings for full-text search queries.
-_SEARCH_ENDINGS = (
     "иться", "аться", "яться", "еться", "уться", "оться",
     "иями", "ями", "ами", "ого", "его", "ыми", "ими", "ому", "ему",
     "лась", "лось", "лись", "ться",
@@ -48,20 +40,8 @@ def word_stems(text):
     for word in _WORD.findall(_normalize(text)):
         if word in _STOP_WORDS:
             continue
-        for ending in _ENDINGS:
-            if word.endswith(ending) and len(word) - len(ending) >= 3:
-                word = word[:-len(ending)]
-                break
-        yield word
-
-
-def search_stems(text):
-    """Yield normalized search terms with broader Russian verb stemming for FTS5 queries."""
-    for word in _WORD.findall(_normalize(text)):
-        if word in _STOP_WORDS:
-            continue
         stemmed = False
-        for ending in _SEARCH_ENDINGS:
+        for ending in _ENDINGS:
             if word.endswith(ending) and len(word) - len(ending) >= 3:
                 word = word[:-len(ending)]
                 stemmed = True

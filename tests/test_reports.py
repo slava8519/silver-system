@@ -482,9 +482,9 @@ class Reports(unittest.TestCase):
                   for _, s in _state_sources(self.root, project, record)]
         issue = self.issue(sources=fields)
         self.assertEqual([s["ref"] for s in issue["sources"]], [s["ref"] for s in fields])
-        owner, = WorkspaceQuery(self.root).ask({"query": "Кто владелец проекта «Переезд»?"})["items"]
-        self.assertEqual(owner["answer"], "Ирина")
-        self.assertIn(owner["source"]["ref"], [s["ref"] for s in issue["sources"] if s["scope"] == "field"])
+        owner_source = dict(_state_sources(self.root, project, record))["owner"]
+        self.assertEqual(record["owner"], "Ирина")
+        self.assertIn(owner_source["ref"], [s["ref"] for s in issue["sources"] if s["scope"] == "field"])
         old = self.issue(sources=fields, request_id="legacy")
         old_path = self.root / old["path"]
         old_lines = old_path.read_text().splitlines()

@@ -274,49 +274,41 @@ class SecondBrainMCPServer:
     def _tool_vault_search(self, args):
         query = _require_str(args, "query")
         mode = _optional_str(args, "mode") or "search"
+        if mode != "search":
+            raise ValueError(f"Unsupported search mode '{mode}'. Use mode='search'.")
         direction = _optional_str(args, "direction")
         directions = args.get("directions")
+        if direction is not None and directions is not None:
+            raise ValueError("Specify either 'direction' or 'directions', not both.")
+        if directions is not None:
+            if (
+                not isinstance(directions, list)
+                or not directions
+                or not all(isinstance(d, str) and d.strip() for d in directions)
+            ):
+                raise ValueError("Parameter 'directions' must be a non-empty array of strings.")
         history = _optional_bool(args, "history", False)
         with_owner_context = _optional_bool(args, "with_owner_context", False)
         scopes = args.get("scopes")
-        if mode == "search":
-            if directions is not None:
-                raise ValueError("Parameter 'directions' is only supported for mode='ask'.")
-            if with_owner_context:
-                raise ValueError("Parameter 'with_owner_context' is only supported for mode='ask'.")
-            limit = _int_param(args, "limit", 10, minimum=1, maximum=100)
-            hits = search.unified_search(
-                self.root,
-                query,
-                limit=limit,
-                scopes=scopes,
-                direction=direction,
-                history=history,
-            )
-            return {"items": hits, "total": len(hits)}
-        if mode == "ask":
-            if scopes is not None:
-                raise ValueError("Parameter 'scopes' is only supported for mode='search'.")
-            if direction is not None and directions is not None:
-                raise ValueError("Specify either 'direction' or 'directions', not both.")
-            if directions is not None:
-                if (
-                    not isinstance(directions, list)
-                    or not directions
-                    or not all(isinstance(d, str) and d.strip() for d in directions)
-                ):
-                    raise ValueError("Parameter 'directions' must be a non-empty array of strings.")
-            limit = _int_param(args, "limit", brief.DEFAULT_LIMIT, minimum=1, maximum=20)
-            payload = {"query": query, "history": history, "limit": limit}
-            if directions is not None:
-                payload["directionIds"] = directions
-            elif direction is not None:
-                payload["directionIds"] = [direction]
-            result = brief.answer(vault_query.WorkspaceQuery(self.root).ask(payload), limit)
-            if with_owner_context:
-                result["ownerContext"] = brief.owner_context(teams.Teams(self.root).context(limit=limit))
-            return result
-        raise ValueError(f"Unsupported search mode '{mode}'.")
+        limit = _int_param(args, "limit", 10, minimum=1, maximum=100)
+        warnings = []
+        hits = search.unified_search(
+            self.root,
+            query,
+            limit=limit,
+            scopes=scopes,
+            direction=direction,
+            directions=directions,
+            history=history,
+            warnings=warnings,
+        )
+        result = {"items": hits, "total": len(hits)}
+        if warnings:
+            result["warnings"] = warnings
+        if with_owner_context:
+            ctx_limit = min(limit, 20)
+            result["ownerContext"] = brief.owner_context(teams.Teams(self.root).context(limit=ctx_limit))
+        return result
 
     def _tool_read_lines(self, args):
         items = args.get("items")

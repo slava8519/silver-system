@@ -33,16 +33,15 @@ class HistorySearchTests(unittest.TestCase):
                                        "## Журнал\n- Отправлен берилл.\n")
             identifier = storage.read_record(file)["id"]
             for archived, wanted in ((False, "янтарь"), (True, "сапфир")):
-                request = {"query": "Какой носитель?", "history": archived, "directionIds": [direction], "limit": 1}
                 for idx in (False, True):
                     if idx:
                         search.rebuild(self.root)
-                    item, = self.reader.ask(request)["items"]
-                    self.assertIn(wanted, item["answer"])
-                    src = item["source"]
-                    self.assertEqual(file.read_text().splitlines()[src["start"]-1], item["answer"])
-                    self.assertEqual(self.reader.open_citation({"id": identifier, "line": src["start"],
-                                                               "ref": src["ref"]})[1]["start"], src["start"])
+                    item, = search.unified_search(self.root, "носитель", direction=direction, history=archived, limit=1)
+                    self.assertIn(wanted, item["text"])
+                    self.assertEqual(file.read_text().splitlines()[item["start"] - 1], item["text"])
+                    from second_brain.citations import _line_ref
+                    self.assertEqual(self.reader.open_citation({"id": identifier, "line": item["start"],
+                                                               "ref": _line_ref(item["text"])})[1]["start"], item["start"])
                 self.assertIn(wanted, search.search(self.root, "носитель", record_id=identifier, history=archived)[0]["text"])
             self.assertEqual(search.search(self.root, "берилл", record_id=identifier), [])
             self.assertTrue(search.search(self.root, "обсидиан", record_id=identifier))
@@ -50,11 +49,12 @@ class HistorySearchTests(unittest.TestCase):
             self.assertIn("утверждён", search.search(self.root, "утверждён", record_id=identifier)[0]["text"])
         self.assertFalse(self.cli("search", "сапфир"))
         self.assertTrue(self.cli("search", "сапфир", "--history"))
-        self.assertTrue(self.cli("ask", "Где сапфир?", "--history", "--brief")["items"])
+        self.assertTrue(self.cli("search", "сапфир", "--history", "--brief")["items"])
         note = storage.create(self.root, "note", "Учебник", body="## История парфюмерии\nРецептура помандера.")
         self.assertEqual(search.search(self.root, "помандер")[0]["path"], note.relative_to(self.root).as_posix())
 
     def test_old_summary_is_citable_only_as_history_and_cache_upgrades(self):
+        from second_brain.citations import _line_ref
         path = storage.create(self.root, "project", "Склад")
         card = storage.read_record(path)
         first = project_updates.write_update(self.root, card["id"], field="brief", text="Выбран циркон.",
@@ -67,10 +67,9 @@ class HistorySearchTests(unittest.TestCase):
         self.assertFalse(search.search(self.root, "циркон"))
         hit, = search.search(self.root, "циркон", history=True)
         self.assertEqual(hit["text"], "Выбран циркон.")
-        self.assertIn(hit["text"], search.fragment(self.root, hit["path"], hit["start"], hit["end"]))
-        item, = self.reader.ask({"query": "Где циркон?", "history": True})["items"]
-        src = item["source"]
-        _, opened = self.reader.open_citation({"id": card["id"], "line": src["start"], "ref": src["ref"]})
+        raw_line = search.fragment(self.root, hit["path"], hit["start"], hit["end"])
+        self.assertIn(hit["text"], raw_line)
+        _, opened = self.reader.open_citation({"id": card["id"], "line": hit["start"], "ref": _line_ref(raw_line)})
         self.assertEqual(opened["start"], hit["start"])
         with closing(sqlite3.connect(self.root / ".second-brain/search.sqlite3")) as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], search_index._VERSION)
@@ -85,8 +84,8 @@ class HistorySearchTests(unittest.TestCase):
             with self.subTest(word=word):
                 self.assertEqual(len(search.search(self.root, word, history=archived)), 1)
                 self.assertEqual(search.search(self.root, word, history=not archived), [])
-                item, = self.reader.ask({"query": f"Где {word}?", "history": archived})["items"]
-                self.assertIn(word, path.read_text().splitlines()[item["source"]["start"]-1])
+                item, = search.unified_search(self.root, word, history=archived)
+                self.assertIn(word, path.read_text().splitlines()[item["start"] - 1])
 
     def test_setext_heading_excludes_table_bodies_and_list_continuations(self):
         from second_brain.markdown_sections import headings
@@ -117,13 +116,12 @@ class HistorySearchTests(unittest.TestCase):
         with patch("second_brain.archive_reader.read_path", side_effect=AssertionError("cold part reindexed")):
             self.assertTrue(search.search(self.root, "формат"))
             self.assertEqual(search.search(self.root, "кианит", history=True), [hit])
-        request = {"query": "Где кианит?", "directionIds": [area], "history": True}
-        answer, = self.reader.ask(request)["items"]
-        self.assertEqual(answer["source"]["path"], archived)
-        self.assertEqual(answer["id"], hit["id"])
+        scoped_hit, = search.unified_search(self.root, "кианит", direction=area, history=True)
+        self.assertEqual(scoped_hit["path"], archived)
+        self.assertEqual(scoped_hit["id"], hit["id"])
         (self.root / ".second-brain/search.sqlite3").unlink()
-        self.assertEqual(self.reader.ask(request)["items"][0]["source"], answer["source"])
-        self.assertFalse((self.root / ".second-brain/search.sqlite3").exists())
+        rebuilt_hit, = search.unified_search(self.root, "кианит", direction=area, history=True)
+        self.assertEqual((rebuilt_hit["path"], rebuilt_hit["start"]), (archived, hit["start"]))
         search.rebuild(self.root)
         current = storage.read_record(path)
         storage.edit(self.root, card["id"], current["revision"], {"title": "Картотека", "aliases": ["Нувоит"]})

@@ -143,27 +143,25 @@ class SearchTest(unittest.TestCase):
         self.assertEqual(search(self.root, "Постоянное")[0]["path"], stable.relative_to(self.root).as_posix())
         self.assertEqual(identity, db_path.stat().st_ino)
 
-    def test_warm_ask_reads_only_sources_returned_and_checks_all_matches(self):
+    def test_warm_unified_search_reads_no_markdown_files_and_filters_direction(self):
         from unittest.mock import patch
         from second_brain import storage
-        from second_brain.query import WorkspaceQuery
+        from second_brain.search import unified_search
 
         area = read_record(self.add("direction", "Системы"))["id"]
-        project = self.add("project", "Стабилизация", "Договорились сверить аудит.", direction=area)
+        self.add("project", "Стабилизация", "Договорились сверить аудит.", direction=area)
         for i in range(12):
             self.add("note", f"Запись {i}", f"Последняя партия компаса принята, номер {i}.", direction=area)
         self.add("note", "Другая тема", "Термин встречается только в чужом вопросе.")
         rebuild(self.root)
-        reader = WorkspaceQuery(self.root)
         with patch.object(storage, "read_record", wraps=storage.read_record) as reads:
-            answer = reader.ask({"query": "Что известно про компас?", "limit": 1})
-        self.assertEqual((len(answer["items"]), answer["total"], answer["truncated"]), (1, 12, True))
-        hit, = answer["items"]
-        self.assertEqual([c.args[0] for c in reads.call_args_list], [self.root / hit["source"]["path"]])
+            hits = unified_search(self.root, "компас", limit=1, direction=area)
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(reads.call_count, 0)
         with patch.object(storage, "read_record", wraps=storage.read_record) as reads:
-            answer = reader.ask({"query": "Какой срок у проекта «Стабилизация»?", "directionIds": [area]})
-        self.assertEqual(answer["items"], [])
-        self.assertEqual([c.args[0] for c in reads.call_args_list], [project])
+            all_hits = unified_search(self.root, "компас", limit=20, directions=[area])
+        self.assertEqual(len(all_hits), 12)
+        self.assertEqual(reads.call_count, 0)
 
     def test_parallel_refresh_after_move_returns_new_path_and_never_changes_markdown(self):
         from concurrent.futures import ThreadPoolExecutor
@@ -184,20 +182,10 @@ class SearchTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "нескольких файлах"):
             storage.find_record(self.root, identifier)
 
-    def test_empty_card_title_is_searchable_but_cannot_answer_a_body_question(self):
-        from contextlib import nullcontext
-        from unittest.mock import patch
-        from second_brain.query import WorkspaceQuery
-
+    def test_empty_card_title_is_searchable(self):
         self.add("note", "Выбор кедра")
         hit, = search(self.root, "кедр")
         self.assertIn("Выбор кедра", hit["text"])
-        reader = WorkspaceQuery(self.root)
-        question = {"query": "Где кедр?"}
-        with patch("second_brain.query.search_index.optional", return_value=nullcontext(None)):
-            expected = reader.ask(question)
-        self.assertEqual(expected["items"], [])
-        self.assertEqual(reader.ask(question), expected)
 
     def test_person_fact_made_private_leaves_search_and_cached_terms(self):
         from second_brain.people import People
@@ -215,31 +203,22 @@ class SearchTest(unittest.TestCase):
         self.assertEqual(search(self.root, text), [])
         self.assertNotIn(text.encode(), (self.root / ".second-brain/search.sqlite3").read_bytes())
 
-    def test_ask_recovers_when_only_the_postings_table_is_lost(self):
+    def test_search_recovers_when_only_the_postings_table_is_lost(self):
         import sqlite3
-        from second_brain.query import WorkspaceQuery
+        from second_brain.search import unified_search
 
         self.add("note", "Цвета", "Карандаш лежит в ящике.")
-        reader = WorkspaceQuery(self.root)
-        question = {"query": "Где карандаш?"}
-        expected = reader.ask(question)
+        expected = search(self.root, "карандаш")[0]["text"]
         with closing(sqlite3.connect(self.root / ".second-brain/search.sqlite3")) as db:
             db.execute("DROP TABLE fragments")
             db.commit()
-        self.assertEqual(reader.ask(question), expected)
-        self.assertEqual(search(self.root, "карандаш")[0]["text"], expected["items"][0]["answer"])
+        self.assertEqual(search(self.root, "карандаш")[0]["text"], expected)
+        with closing(sqlite3.connect(self.root / ".second-brain/search.sqlite3")) as db:
+            db.execute("DROP TABLE fragments")
+            db.commit()
+        self.assertEqual(unified_search(self.root, "карандаш")[0]["text"], expected)
 
-    def test_unicode_word_boundaries_keep_lexical_search_and_markdown_answer(self):
-        from contextlib import nullcontext
-        from unittest.mock import patch
-        from second_brain.query import WorkspaceQuery
-
+    def test_unicode_word_boundaries_keep_lexical_search(self):
         self.add("note", "Справочник", "Сведения о İstanbul.")
-        reader = WorkspaceQuery(self.root)
-        question = {"query": "Что известно про stanbul?"}
-        with patch("second_brain.query.search_index.optional", return_value=nullcontext(None)):
-            direct = reader.ask(question)
-        self.assertEqual(direct["items"][0]["answer"], "Сведения о İstanbul.")
-        self.assertEqual(reader.ask(question), direct)
         self.assertEqual(search(self.root, "Istanbul")[0]["text"], "Сведения о İstanbul.")
         self.assertEqual(search(self.root, "stanbul"), [])

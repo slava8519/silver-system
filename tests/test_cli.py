@@ -90,10 +90,10 @@ class VaultWorkflow(unittest.TestCase):
         self.assertEqual((current["status"], current["nextStep"]), ("Назначена репетиция", "Выбрать студию."))
         source = current["fieldSources"]["due"]
         self.assertIn("2026-12-10", self.cli("read", source["path"], str(source["line"]), str(source["line"])))
-        question = "Что решили по Триоли?"
-        self.assertEqual(json.loads(self.cli("ask", question, "--direction", music["id"]))["items"], [])
-        answer, = json.loads(self.cli("ask", question, "--direction", field["id"]))["items"]
-        self.assertEqual(answer["answer"], "Согласовали состав квартета.")
+        self.assertEqual(json.loads(self.cli("search", "Триоль квартет", "--direction", music["id"]))["items"], [])
+        hit, = json.loads(self.cli("search", "Триоль квартет", "--direction", field["id"]))["items"]
+        self.assertEqual(hit["id"], project["id"])
+        self.assertEqual(hit["text"], "Согласовали состав квартета.")
         self.cli("update", project["id"], "--revision", read["revision"], "--detach", expect_success=False)
 
     def test_user_can_add_a_direction_and_keep_manual_edits(self):
@@ -112,7 +112,7 @@ class VaultWorkflow(unittest.TestCase):
         self.cli("update", created["id"], "--revision", read["revision"], "--body", "Устаревшая правка.",
                  expect_success=False)
         self.cli("init")
-        for removed in ("demo", "demo-cleanup", "examples"):
+        for removed in ("ask", "demo", "demo-cleanup", "examples"):
             self.cli(removed, expect_success=False)
         self.assertEqual(file.read_bytes(), manual)
         hits = json.loads(self.cli("search", "лунный фильтр"))

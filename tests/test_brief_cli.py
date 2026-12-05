@@ -31,33 +31,27 @@ class BriefCommandTests(unittest.TestCase):
     def values(self, *args):
         return json.loads(self.call(*args))
 
-    def test_ask_keeps_source_refs_and_reports_partial_results(self):
+    def test_search_brief_keeps_source_refs_and_respects_direction_and_limit(self):
         decision = "Решили собрать образцы. " + "Обоснование выбора. " * 120 + "Конец решения."
         bird = self.create("project", "Экспедиция", decision, aliases=["Сокол"], direction=self.area)
         frog = self.create("project", "Водоём", "Решили отметить приток.", aliases=["Тритон"], direction=self.other)
-        question = "Что решили по Соколу и Тритону?"
-        full = self.values("ask", question)
-        brief = self.values("ask", question, "--brief", "--limit", "1")
-        self.assertEqual(brief["total"], 2)
-        self.assertTrue(brief["truncated"])
+        full = self.values("search", "Сокол Тритон", "--limit", "5")
+        brief = self.values("search", "Сокол", "--brief", "--limit", "1")
+        self.assertEqual(brief["total"], 1)
         item, = brief["items"]
-        self.assertEqual((item["id"], item["label"]), (bird, "Сокол"))
-        self.assertTrue(item["answerTruncated"])
-        self.assertTrue(decision.startswith(item["answer"]))
-        self.assertLessEqual(len(item["answer"]), 600)
+        self.assertEqual(item["id"], bird)
+        self.assertIn("text", item["truncatedFields"])
+        self.assertTrue(decision.startswith(item["text"]))
+        self.assertLessEqual(len(item["text"]), 600)
         self.assertNotIn("Конец решения.", json.dumps(brief, ensure_ascii=False))
-        source = item["source"]
-        self.assertEqual(set(source), {"path", "start", "end"})
-        self.assertEqual(source["start"], full["items"][0]["source"]["start"])
-        self.assertIn(decision, self.call("read", source["path"], str(source["start"]), str(source["end"])))
-        scoped = self.values("ask", question, "--direction", self.other, "--brief")
+        self.assertEqual(item["start"], next(h["start"] for h in full if h["id"] == bird))
+        self.assertIn(decision, self.call("read", item["path"], str(item["start"]), str(item["end"])))
+        scoped = self.values("search", "Решили", "--direction", self.other, "--brief")
         self.assertEqual([i["id"] for i in scoped["items"]], [frog])
-        self.assertTrue(scoped["message"])
-        absent = self.values("ask", "Где ананас?", "--brief")
+        absent = self.values("search", "ананас", "--brief")
         self.assertEqual(absent["items"], [])
-        self.assertTrue(absent["message"])
         for value in ("0", "21"):
-            self.call("ask", question, "--brief", "--limit", value, ok=False)
+            self.call("search", "Сокол", "--brief", "--limit", value, ok=False)
 
     def test_bounded_discovery_and_scoped_counts(self):
         for i in range(8):

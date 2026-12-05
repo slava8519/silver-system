@@ -18,8 +18,9 @@ SERVER_INSTRUCTIONS = (
     "inbox_read, people_read, plan_read, okr_read, report_read, vault_inspect) whenever "
     "inspecting or analyzing data; call *_manage, record_write, or record_lifecycle only "
     "when actually modifying the vault. "
-    "Prefer vault_search(mode='search') (unified FTS5 across all 13 scopes with section "
-    "heading context) followed by read_lines or record_get over the deprecated regex mode='ask'. "
+    "Use vault_search (unified FTS5 across all 13 scopes with section heading context, "
+    "optional direction/directions filter, and optional with_owner_context) followed by "
+    "read_lines or record_get to answer questions with verified line citations. "
     "Use vault_overview(mode='attention') for a single-call morning summary and MCP server status. "
     "Core vault invariants: never invent dates, progress, authorship, or citations; verify "
     "quoted source lines with read_lines or vault_inspect(action='verify_citations'); always "
@@ -218,13 +219,13 @@ def _tool_definitions():
             "name": "vault_search",
             "description": (
                 "Unified FTS5 search across cards, tasks, plans, OKRs, reports, inbox, originals, "
-                "and unmanaged Markdown, or source-backed Q&A via mode='ask'."
+                "and unmanaged Markdown with line-level citations."
             ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "query": {"type": "string"},
-                    "mode": {"type": "string", "enum": ["search", "ask"], "default": "search"},
+                    "mode": {"type": "string", "enum": ["search"], "default": "search"},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                     "scopes": {
                         "type": "array",

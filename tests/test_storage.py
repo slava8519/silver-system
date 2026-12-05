@@ -115,7 +115,7 @@ class StorageTests(unittest.TestCase):
                     hit = search.search(self.root, text)[0]
                     self.assertEqual((hit["id"], hit["start"]), (original["id"], original["body_start"]))
                     self.assertEqual(search.fragment(self.root, hit["path"], hit["start"], hit["start"]), text)
-                    self.assertEqual(cli("ask", text, "--brief")["items"][0]["source"]["start"], hit["start"])
+                    self.assertEqual(cli("search", text, "--brief")["items"][0]["start"], hit["start"])
                 current = storage.read_record(path)
                 cli("update", original["id"], "--revision", current["revision"], "--title", "Перечень")
                 self.assertEqual(path.read_bytes(), data.replace("Список".encode(), "Перечень".encode()))

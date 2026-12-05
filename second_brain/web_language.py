@@ -55,8 +55,6 @@ def english_response(path, data):
     if "error" in data:
         return {**data, "error": english_message(data["error"])}
     result = dict(data)
-    if path == "/api/ask" and data.get("message"):
-        result["message"] = english_message(data["message"])
     if "warnings" in data and isinstance(data["warnings"], list):
         result["warnings"] = [_warning(w) for w in data["warnings"]]
     if path == "/api/people" and data.get("warning"):
