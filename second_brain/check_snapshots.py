@@ -79,3 +79,28 @@ def read(root, identifier, limit, offset):
     except sqlite3.Error as error:
         raise ValueError(_MISSING) from error
     return {**json.loads(metadata), "issues": {"items": items, "total": total, "truncated": offset + len(items) < total}}
+
+
+def latest(root):
+    """Return metadata for the most recent cached vault check, or None when unavailable."""
+    try:
+        path = _database(root)
+    except ValueError:
+        return None
+    if not path.is_file():
+        return None
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db, db:
+            row = db.execute("SELECT metadata, total FROM checks ORDER BY rowid DESC LIMIT 1").fetchone()
+    except sqlite3.Error:
+        return None
+    if row is None:
+        return None
+    metadata = json.loads(row[0])
+    return {
+        "snapshot": metadata.get("snapshot"),
+        "status": metadata.get("status"),
+        "checkedAt": metadata.get("checkedAt"),
+        "checked": metadata.get("checked"),
+        "issuesTotal": row[1],
+    }

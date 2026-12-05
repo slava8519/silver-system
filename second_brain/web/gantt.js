@@ -1,4 +1,5 @@
 import {uiText} from "./workspace-language.js";
+import {showToast} from "./toast.js";
 import {editorDialogOpen, openEditorDialog} from "./editor-dialog.js";
 import {calendarYear, dateText, dayOf, fitWindow, intervalEnd, isoDay, monthBands, progressText, progressValue, scheduleMarks, scheduleState, shortDay, tickAlignments, ticks, timelineDates, todayDay, visibleFill, windowTitle} from "./gantt-axis.js";
 import {cardLinks, rowInspector} from "./gantt-detail.js";
@@ -304,16 +305,44 @@ export function planningView(ui) {
       drawLinks();
       if (focus) stage.querySelector('[data-control="present"]')?.focus({preventScroll: true});
     }
+    function isTypingTarget(target) {
+      if (!target) return false;
+      const tag = String(target.tagName || "").toUpperCase();
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+      if (target.isContentEditable) return true;
+      return typeof target.closest === "function" && Boolean(target.closest("input, textarea, select, [contenteditable]"));
+    }
+    function jumpToToday() {
+      if (mode !== "chart") return;
+      updateChart(() => {
+        if (period.zoom === "year") { period = calendarYear(today); return; }
+        const size = period.zoom ? period.size : 14;
+        period = {start: today - Math.floor(size / 2), size, zoom: String(size)};
+      }, "today");
+    }
     if (typeof window !== "undefined") {
       window.addEventListener("keydown", event => {
-        if (event.key !== "Escape" || !presenting || event.defaultPrevented || event.repeat || event.isComposing) return;
-        if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+        if (event.defaultPrevented || event.repeat || event.isComposing) return;
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
         if (!view.isConnected || editorDialogOpen() || document.querySelector?.("dialog[open]")) return;
         let pickerOpen = false;
         try { pickerOpen = Boolean(layerPanel.matches?.(":popover-open")); } catch {}
         if (pickerOpen) return;
-        event.preventDefault();
-        setPresenting(false, {focus: true});
+        if (event.key === "Escape" && !event.shiftKey) {
+          if (presenting) {
+            event.preventDefault();
+            setPresenting(false, {focus: true});
+          } else if (selected && !isTypingTarget(event.target)) {
+            event.preventDefault();
+            choose(null);
+          }
+          return;
+        }
+        const isT = event.code === "KeyT" || String(event.key || "").toLowerCase() === "t";
+        if (isT && !event.shiftKey && !isTypingTarget(event.target) && mode === "chart") {
+          event.preventDefault();
+          jumpToToday();
+        }
       }, {signal: life.signal});
     }
     const cycleStatus = closed ? node("div", "cycle-heading-status") : null;
@@ -393,6 +422,7 @@ export function planningView(ui) {
       detailPlace.scrollTop = inspectorTop;
       if (message) {
         feedback.textContent = message;
+        showToast(message, {kind: "ok"});
         detailPlace.querySelector(".gantt-pane-heading h2")?.focus({preventScroll: true});
       }
     }
@@ -695,7 +725,9 @@ export function planningView(ui) {
         const result = await copyText(shareUrl, {focusTarget: copyLinkButton});
         if (!view.isConnected) return;
         if (result.ok) {
-          feedback.textContent = uiText("Ссылка скопирована.");
+          const copiedMsg = uiText("Ссылка скопирована.");
+          feedback.textContent = copiedMsg;
+          showToast(copiedMsg, {kind: "ok"});
           return;
         }
         const manualField = node("input", "gantt-share-input");
@@ -903,11 +935,34 @@ export function planningView(ui) {
       const body = table.createTBody();
       body.addEventListener("keydown", event => {
         const current = event.target.closest("[data-selection]");
-        if (!current || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
-        const controls = [...body.querySelectorAll("[data-selection]")];
-        const next = controls[controls.indexOf(current) + (event.key === "ArrowDown" ? 1 : -1)];
-        event.preventDefault();
-        if (next) { next.focus(); choose(next.dataset.selection, undefined, true); }
+        if (!current) return;
+        if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+          const controls = [...body.querySelectorAll("[data-selection]")];
+          const next = controls[controls.indexOf(current) + (event.key === "ArrowDown" ? 1 : -1)];
+          event.preventDefault();
+          if (next) { next.focus(); choose(next.dataset.selection, undefined, true); }
+          return;
+        }
+        if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+          const tr = current.closest?.("tr");
+          const toggle = tr?.querySelector?.("[data-group]");
+          const key = toggle?.dataset?.group;
+          if (!key) return;
+          const isClosed = folded.has(key);
+          if (event.key === "ArrowLeft" && !isClosed) {
+            event.preventDefault();
+            folded.add(key);
+            const sel = current.dataset.selection;
+            drawChart();
+            [...stage.querySelectorAll("[data-selection]")].find(c => c.dataset.selection === sel)?.focus?.({preventScroll: true});
+          } else if (event.key === "ArrowRight" && isClosed) {
+            event.preventDefault();
+            folded.delete(key);
+            const sel = current.dataset.selection;
+            drawChart();
+            [...stage.querySelectorAll("[data-selection]")].find(c => c.dataset.selection === sel)?.focus?.({preventScroll: true});
+          }
+        }
       });
       function toggleButton(key, label, className = "gantt-fold") {
         const open = !folded.has(key);

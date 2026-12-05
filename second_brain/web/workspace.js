@@ -13,8 +13,12 @@ import { recordDocument, recordSection } from "./record-document.js";
 import { projectArchiveControl, projectEvents, projectUpdatesPanel } from "./project-updates.js";
 import { mountDirectionStates } from "./direction-states.js";
 import { mountInboxActivity } from "./inbox-activity.js";
+import { renderOverviewAttention } from "./overview-attention.js";
 import { renderOverviewCommands } from "./overview-commands.js";
 import { renderOverviewFolders } from "./overview-folders.js";
+import { mountCommandPalette } from "./command-palette.js";
+import { mountThemeSwitch } from "./theme.js";
+import { showToast } from "./toast.js";
 import { reportsView } from "./reports.js";
 import { showVaultCheck } from "./vault-check.js";
 
@@ -153,16 +157,30 @@ import { showVaultCheck } from "./vault-check.js";
   const planning = planningView({node, link, button, option, labelled, notice, api, go, counted, pageHead});
   const reports = reportsView({node, link, button, option, labelled, notice, api, go, counted, pageHead, refreshAfterEdit});
 
+  const utilities = document.querySelector(".masthead-utilities");
+  const themeControl = utilities ? mountThemeSwitch(utilities, {node, button}) : null;
+  if (utilities) {
+    mountCommandPalette(utilities, {
+      node, button, api, go,
+      onToggleTheme: () => {
+        if (!themeControl) return;
+        themeControl.toggle();
+      }
+    });
+  }
+
   async function refreshAfterEdit(saved) {
     const current = location.hash;
     await render();
     if (current !== location.hash) return;
+    const message = [uiText("Изменения сохранены."), ...(saved?.projectUpdates?.warnings || [])].join(" ");
+    showToast(message, {kind: "ok"});
     const trigger = main.querySelector("[data-edit-document]");
     if (!trigger) return;
     const status = node("span", "report-status");
     status.setAttribute("role", "status");
     trigger.after(status);
-    status.textContent = [uiText("Изменения сохранены."), ...(saved?.projectUpdates?.warnings || [])].join(" ");
+    status.textContent = message;
     trigger.focus({preventScroll:true});
   }
 
@@ -208,7 +226,9 @@ import { showVaultCheck } from "./vault-check.js";
       }
     });
     const sidebar = node("div", "overview-sidebar");
-    sidebar.append(renderOverviewCommands({node, button}, data.root), renderOverviewFolders({node, counted}, data.folders));
+    const commandsFold = node("details", "work-panel overview-commands-fold");
+    commandsFold.append(node("summary", "", uiText("Запросы для чата")), renderOverviewCommands({node, button}, data.root));
+    sidebar.append(renderOverviewAttention({node, link}, api), renderOverviewFolders({node, counted}, data.folders), commandsFold);
     primary.append(arrivals, states);
     layout.append(primary, sidebar);
     main.append(stats, layout);
@@ -303,6 +323,12 @@ import { showVaultCheck } from "./vault-check.js";
       try { await editPage(id, null, params, version, edit); }
       catch (error) { if (edit.isConnected) edit.after(notice(error.message)); }
       finally { edit.disabled = false; }
+    }
+    if (record.root && record.path) {
+      const obsidianHref = "obsidian://open?path=" + encodeURIComponent(record.root + "/" + record.path);
+      const obsidianLink = link(uiText("Открыть в Obsidian ↗"), obsidianHref, "button button-secondary obsidian-open-link");
+      obsidianLink.title = record.path;
+      actions.push(obsidianLink);
     }
     if (record.type !== "markdown") actions.push(link(uiText("Показать связи"), "#map?" + new URLSearchParams({id}), "text-link"), edit);
     if (record.type === "markdown" && record.project_id) actions.push(link(uiText("К проекту"), recordURL(record.project_id), "text-link"));

@@ -64,7 +64,17 @@ export function rowInspector(ui, settings) {
   title.tabIndex = -1;
   const close = button("×", "gantt-close", deselect);
   close.setAttribute("aria-label", uiText("Снять выделение"));
-  heading.append(title, close);
+  const headActions = node("div", "gantt-pane-actions");
+  const markdownLink = cardLinks(ui, root);
+  if (root && task.path && task.stored !== false) {
+    const quickObsidian = markdownLink("Obsidian ↗", task.path);
+    quickObsidian.className = "gantt-obsidian-chip";
+    quickObsidian.title = uiText("Открыть в Obsidian · ") + task.path;
+    quickObsidian.setAttribute("aria-label", uiText("Открыть в Obsidian · ") + task.title);
+    headActions.append(quickObsidian);
+  }
+  headActions.append(close);
+  heading.append(title, headActions);
   const sectionHeader = node("div", "gantt-inspector-head");
   sectionHeader.append(heading);
   identity.append(sectionHeader);
@@ -72,7 +82,6 @@ export function rowInspector(ui, settings) {
   identity.append(facts);
   const scope = [row?.directionTitle, row?.projectTitle].filter(Boolean).join(" / ");
   if (milestone || scope) facts.append(node("p", "gantt-context", [milestone ? uiText("Веха") : "", scope].filter(Boolean).join(" · ")));
-  const markdownLink = cardLinks(ui, root);
   const prose = (text, style, journalEntry) => inspectorText(ui, style, text, task.textPath || task.path, markdownLink, journalEntry);
   const cardActions = node("div", "work-tools");
   if (task.path && task.stored !== false) cardActions.append(markdownLink(readOnly ? uiText("Открыть снимок в Obsidian ↗") : uiText("Открыть карточку в Obsidian ↗"), task.path));

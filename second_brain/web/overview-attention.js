@@ -1,0 +1,126 @@
+import {uiText} from "./workspace-language.js";
+import {dateText} from "./gantt-axis.js";
+
+export function buildAttentionModel(data) {
+  const signals = [];
+  if (data.inboxNew > 0) {
+    signals.push({
+      kind: "inbox",
+      tone: "info",
+      count: data.inboxNew,
+      label: uiText("Новое во Входящих"),
+      href: "#inbox"
+    });
+  }
+  if (data.inboxQuestions > 0) {
+    signals.push({
+      kind: "questions",
+      tone: "warn",
+      count: data.inboxQuestions,
+      label: uiText("Вопросы владельцу"),
+      href: "#inbox?view=questions"
+    });
+  }
+  if (data.ganttFeedback > 0) {
+    signals.push({
+      kind: "feedback",
+      tone: "warn",
+      count: data.ganttFeedback,
+      label: uiText("Ручные правки Ганта"),
+      href: data.feedbackPlanId ? "#plan/" + encodeURIComponent(data.feedbackPlanId) : "#activity?view=plans"
+    });
+  }
+  if (data.lastCheck) {
+    const issues = Number(data.lastCheck.issuesTotal || 0);
+    signals.push({
+      kind: "check",
+      tone: issues > 0 ? "warn" : "ok",
+      count: issues,
+      label: issues > 0 ? uiText("Замечания проверки") : uiText("Проверка хранилища"),
+      valueText: issues > 0 ? String(issues) : uiText("ОК"),
+      href: data.lastCheck.snapshot ? "#check?snapshot=" + encodeURIComponent(data.lastCheck.snapshot) : "#check"
+    });
+  }
+  const upcoming = (data.upcoming || []).map(item => ({
+    ...item,
+    href: "#plan/" + encodeURIComponent(item.planId) + "?task=" + encodeURIComponent(item.id),
+    badge: item.state === "overdue" ? uiText("Просрочено")
+      : item.state === "delay" ? uiText("Сдвиг")
+      : item.kind === "milestone" ? uiText("Веха") : uiText("Скоро"),
+    dateLabel: item.state === "delay" && item.forecast
+      ? dateText(item.due) + " → " + dateText(item.forecast)
+      : item.due ? dateText(item.due) : ""
+  }));
+  const calm = data.inboxNew === 0 && data.inboxQuestions === 0 && data.ganttFeedback === 0 && upcoming.length === 0;
+  return {signals, upcoming, calm};
+}
+
+export function renderOverviewAttention({node, link}, api) {
+  const panel = node("section", "work-panel overview-attention");
+  const head = node("div", "attention-head");
+  const heading = node("h2", "work-heading", uiText("Требует внимания"));
+  heading.id = "overview-attention-heading";
+  panel.setAttribute("aria-labelledby", heading.id);
+  head.append(heading);
+  const body = node("div", "attention-body");
+  body.append(node("p", "muted attention-loading", uiText("Проверяем активные дела…")));
+  panel.append(head, body);
+
+  Promise.resolve()
+    .then(() => api("overview/attention"))
+    .then(data => {
+      if (panel.isConnected === false) return;
+      const model = buildAttentionModel(data || {});
+      body.replaceChildren();
+      if (model.signals.length) {
+        const grid = node("div", "attention-signals");
+        for (const sig of model.signals) {
+          const item = link("", sig.href, "attention-signal is-" + sig.tone);
+          item.append(
+            node("span", "attention-signal-label", sig.label),
+            node("strong", "attention-signal-value", sig.valueText ?? String(sig.count))
+          );
+          grid.append(item);
+        }
+        body.append(grid);
+      }
+      if (model.upcoming.length) {
+        const sub = node("div", "attention-upcoming");
+        sub.append(node("h3", "attention-subhead", uiText("Ближайшие сроки и сдвиги")));
+        const list = node("ul", "attention-list");
+        for (const task of model.upcoming) {
+          const li = node("li", "attention-item");
+          const row = link("", task.href, "attention-link");
+          const top = node("div", "attention-link-top");
+          top.append(
+            node("span", "attention-badge is-" + task.state, task.badge),
+            node("span", "attention-task-title", task.title)
+          );
+          row.append(top);
+          const meta = [task.dateLabel, task.planTitle].filter(Boolean).join(" · ");
+          if (meta) row.append(node("span", "attention-task-meta", meta));
+          li.append(row);
+          list.append(li);
+        }
+        sub.append(list);
+        body.append(sub);
+      }
+      if (model.calm) {
+        body.append(node("p", "attention-calm", uiText("Срочных задач и неразобранных входящих сейчас нет.")));
+      }
+      const actions = node("div", "attention-footer");
+      if (data?.primaryPlanId) {
+        actions.append(link(uiText("Открыть активный Гант →"), "#plan/" + encodeURIComponent(data.primaryPlanId), "text-link"));
+      }
+      if (!data?.lastCheck) {
+        actions.append(link(uiText("Запустить проверку"), "#check", "text-link"));
+      }
+      if (actions.childElementCount) body.append(actions);
+    })
+    .catch(() => {
+      if (panel.isConnected === false) return;
+      body.replaceChildren(node("p", "muted", uiText("Сводка внимания временно недоступна.")));
+    });
+
+  return panel;
+}
