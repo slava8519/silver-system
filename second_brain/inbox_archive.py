@@ -20,7 +20,7 @@ def completed_original(service, digest, check=None):
     if raw is None or inbox_core.manual_remainder(raw):
         return None
     jobs, questions = inbox_core._journal(raw, digest)
-    if questions or any(not job["done"] for job in jobs.values()):
+    if questions or any(not job["done"] for job in jobs.values()) or inbox_core.window_remaining(jobs):
         return None
     checked = check if check is not None else check_sources.check_after_intake(root, digest)
     if checked["status"] != "ok":

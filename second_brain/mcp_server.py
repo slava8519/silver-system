@@ -31,6 +31,7 @@ from . import (
     inbox,
     inbox_activity,
     inbox_archive,
+    inbox_chunks,
     intake_cli,
     lifecycle,
     mcp_extensions,
@@ -577,6 +578,35 @@ class SecondBrainMCPServer:
             svc = inbox.Inbox(self.root)
             page = svc.remaining(source_id, start, limit) if remaining_only else svc.original(source_id, start, limit)
             return intake_cli._excerpt(page, column)
+        if action == "prepare_chunk":
+            start_line = args.get("start_line")
+            if start_line is not None and (type(start_line) is not int or start_line < 1):
+                raise ValueError("Parameter 'start_line' must be a positive integer.")
+            window_size = _int_param(args, "window_size", 40, minimum=10, maximum=60)
+            overlap = _int_param(args, "overlap", 5, minimum=0, maximum=10)
+            return inbox_chunks.prepare_chunk(
+                self.root,
+                path=_optional_str(args, "path"),
+                start_line=start_line,
+                window_size=window_size,
+                overlap=overlap,
+                direction=_optional_str(args, "direction"),
+                include_krs=_optional_bool(args, "include_krs", True),
+            )
+        if action == "apply_chunk":
+            actions = args.get("actions")
+            if not isinstance(actions, list) or not all(isinstance(item, dict) for item in actions):
+                raise ValueError("Parameter 'actions' must be an array of objects.")
+            suggestions = args.get("suggestions")
+            if suggestions is not None and (not isinstance(suggestions, list) or not all(isinstance(item, dict) for item in suggestions)):
+                raise ValueError("Parameter 'suggestions' must be an array of objects.")
+            return inbox_chunks.apply_chunk(
+                self.root,
+                chunk_id=_require_str(args, "chunk_id"),
+                actions=actions,
+                default_context=_optional_bool(args, "default_context", False),
+                suggestions=suggestions,
+            )
         if action == "process":
             person = _require_dict(args.get("person"), "person")
             if not person:
@@ -1012,7 +1042,7 @@ class SecondBrainMCPServer:
 
     def _tool_inbox_read(self, args):
         action = _require_str(args, "action")
-        allowed = {"list", "new", "read", "original", "triage", "rules"}
+        allowed = {"list", "new", "read", "original", "triage", "rules", "prepare_chunk"}
         if action not in allowed:
             raise ValueError(f"Action '{action}' is not read-only; use inbox_manage for writes.")
         return self._tool_inbox_manage(args)

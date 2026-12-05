@@ -349,6 +349,7 @@ def _tool_definitions():
             "description": (
                 "Capture text or files into Inbox (optionally running local OCR/PDF extraction via ocr=true), "
                 "extract text from Inbox/Originals images or PDFs (action='extract_text'), inspect pending items/originals/triage/rules, "
+                "run compact windowed triage (action='prepare_chunk' -> action='apply_chunk' with D/P/U/K aliases and line+anchor), "
                 "process meetings or batch decisions, resolve questions, save direction rules, or archive processed items."
             ),
             "inputSchema": {
@@ -364,6 +365,8 @@ def _tool_definitions():
                             "new",
                             "read",
                             "original",
+                            "prepare_chunk",
+                            "apply_chunk",
                             "process",
                             "triage",
                             "resolve",
@@ -377,6 +380,13 @@ def _tool_definitions():
                     "title": {"type": "string"},
                     "file_path": {"type": "string"},
                     "path": {"type": "string"},
+                    "chunk_id": {"type": "string"},
+                    "start_line": {"type": "integer", "minimum": 1},
+                    "window_size": {"type": "integer", "minimum": 10, "maximum": 60, "default": 40},
+                    "overlap": {"type": "integer", "minimum": 0, "maximum": 10, "default": 5},
+                    "include_krs": {"type": "boolean", "default": True},
+                    "default_context": {"type": "boolean", "default": False},
+                    "suggestions": {"type": "array", "items": {"type": "object"}},
                     "ocr": {"type": "boolean", "default": False},
                     "force": {"type": "boolean", "default": False},
                     "max_pages": {"type": "integer", "minimum": 1, "maximum": 200},
@@ -805,13 +815,16 @@ def _tool_definitions():
         },
         {
             "name": "inbox_read",
-            "description": "Read-only inspection of Inbox items, pending queue, original excerpts, owner triage questions, and direction routing rules.",
+            "description": (
+                "Read-only inspection of Inbox items, pending queue, original excerpts, owner triage questions, "
+                "direction routing rules, and compact Local-LLM friendly windowed triage chunks (action='prepare_chunk')."
+            ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["list", "new", "read", "original", "triage", "rules"],
+                        "enum": ["list", "new", "read", "original", "triage", "rules", "prepare_chunk"],
                     },
                     "path": {"type": "string"},
                     "source_id": {"type": "string"},
@@ -819,6 +832,10 @@ def _tool_definitions():
                     "direction": {"type": "string"},
                     "remaining": {"type": "boolean", "default": False},
                     "start": {"type": "integer", "minimum": 1},
+                    "start_line": {"type": "integer", "minimum": 1},
+                    "window_size": {"type": "integer", "minimum": 10, "maximum": 60, "default": 40},
+                    "overlap": {"type": "integer", "minimum": 0, "maximum": 10, "default": 5},
+                    "include_krs": {"type": "boolean", "default": True},
                     "column": {"type": "integer", "minimum": 1},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 20},
                     "offset": {"type": "integer", "minimum": 0},

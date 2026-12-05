@@ -28,6 +28,7 @@ VISIBILITY = {"shared": "Общее", "personal": "Личное"}
 
 _MARKER = "<!-- inbox-batch: "
 _FIRST = "initial"
+_WINDOW_JOB = re.compile(r"^window:(\d+)-(\d+)$")
 _DECISION_FIELDS = {
     "person": ("direction", "fact_kind", "visibility"),
     "project": ("direction", "project", "field", "expected_revision", "value"),
@@ -145,6 +146,33 @@ def _attachment_actions(actions, question):
     raise ValueError("Для вложения нужна одна расшифровка или вопрос со строкой 0 и пустой цитатой.")
 
 
+def window_job_name(start, end):
+    return f"window:{start}-{end}"
+
+
+def parse_window_job(name):
+    if not isinstance(name, str):
+        return None
+    match = _WINDOW_JOB.fullmatch(name)
+    if not match:
+        return None
+    start, end = int(match.group(1)), int(match.group(2))
+    return (start, end) if 1 <= start <= end else None
+
+
+def window_remaining(jobs):
+    """Return remaining line numbers from the latest completed window job, or None if not windowed."""
+    if not jobs or _FIRST in jobs:
+        return None
+    latest = None
+    for name, job in jobs.items():
+        if parse_window_job(name) is None:
+            continue
+        if job.get("done") and isinstance(job.get("remaining"), list):
+            latest = list(job["remaining"])
+    return latest
+
+
 def _journal(previous, digest):
     """Rebuild jobs and questions without trusting edited receipt metadata or paths."""
     jobs, questions = {}, {}
@@ -158,17 +186,23 @@ def _journal(previous, digest):
             op = event["op"]
             if op == "begin":
                 name, path, source = event["job"], event["path"], event["source_path"]
-                if (name in jobs or (name != _FIRST and name not in questions)
+                window_bounds = parse_window_job(name)
+                first_job = next(iter(jobs.values()), None)
+                if (name in jobs or (name != _FIRST and window_bounds is None and name not in questions)
                         or not _stored_path(path, "Inbox") or not isinstance(source, str)
                         or not re.fullmatch(rf"Sources/Originals/{digest}\.[a-z0-9]{{1,16}}", source)
-                        or (jobs and (path != jobs[_FIRST]["path"] or source != jobs[_FIRST]["source_path"]))
+                        or (first_job is not None and (path != first_job["path"] or source != first_job["source_path"]))
                         or not isinstance(event["actions"], list)
                         or not all(isinstance(a, dict) and a.get("kind") in (*_DECISION_FIELDS, "triage", "context", "transcript")
                                    and type(a.get("line")) is int and isinstance(a.get("quote"), str)
                                    for a in event["actions"])):
                     raise ValueError()
+                if window_bounds is not None:
+                    win = event.get("window")
+                    if win != [window_bounds[0], window_bounds[1]]:
+                        raise ValueError()
                 if Path(path).suffix.lower() not in EXTENSIONS:
-                    if not event["actions"] or _attachment_actions(event["actions"], name != _FIRST) != event["actions"]:
+                    if window_bounds is not None or not event["actions"] or _attachment_actions(event["actions"], name != _FIRST) != event["actions"]:
                         raise ValueError()
                 elif any(action["kind"] == "transcript" for action in event["actions"]):
                     raise ValueError()
@@ -204,6 +238,13 @@ def _journal(previous, digest):
                 job = jobs[event["job"]]
                 if job["done"] or len(job["steps"]) != len(job["actions"]):
                     raise ValueError()
+                if parse_window_job(event["job"]) is not None and "remaining" in event:
+                    rem = event["remaining"]
+                    if (not isinstance(rem, list)
+                            or any(type(n) is not int or n < 1 for n in rem)
+                            or sorted(set(rem)) != rem):
+                        raise ValueError()
+                    job["remaining"] = rem
                 job["done"] = True
                 questions.pop(event["job"], None)
             elif op in ("clarify", "correct"):
