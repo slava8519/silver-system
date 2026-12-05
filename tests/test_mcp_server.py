@@ -99,7 +99,14 @@ class MCPServerTests(unittest.TestCase):
             self.assertEqual(init_res["id"], 1)
             self.assertEqual(init_res["result"]["protocolVersion"], "2025-03-26")
             self.assertEqual(init_res["result"]["serverInfo"]["name"], "second-brain")
-            self.assertEqual(init_res["result"]["capabilities"], {"tools": {"listChanged": False}})
+            self.assertEqual(
+                init_res["result"]["capabilities"],
+                {
+                    "tools": {"listChanged": False},
+                    "resources": {"subscribe": False, "listChanged": False},
+                    "prompts": {"listChanged": False},
+                },
+            )
             self.assertIn("open_web", init_res["result"]["instructions"])
 
             # Notification must NOT produce a response line.
@@ -121,7 +128,7 @@ class MCPServerTests(unittest.TestCase):
             bad_json = json.loads(proc.stdout.readline())
             self.assertEqual(bad_json["error"]["code"], -32700)
 
-            unknown_method = _rpc(proc, 4, "resources/list")
+            unknown_method = _rpc(proc, 4, "unknown/method")
             self.assertEqual(unknown_method["error"]["code"], -32601)
 
             # Search across managed and unmanaged notes, then read exact lines.
@@ -210,6 +217,8 @@ class MCPServerTests(unittest.TestCase):
             with self.assertRaises((urllib.error.URLError, ConnectionError, OSError)):
                 urllib.request.urlopen(f"{web_origin}/api/workspace", timeout=2)
         finally:
+            if proc.stdin and not proc.stdin.closed:
+                proc.stdin.close()
             if proc.poll() is None:
                 proc.kill()
                 proc.wait(timeout=5)
@@ -705,6 +714,8 @@ class MCPServerTests(unittest.TestCase):
             self.assertEqual(proc.wait(timeout=10), 0)
             self.assertEqual(proc.stderr.read(), "")
         finally:
+            if proc.stdin and not proc.stdin.closed:
+                proc.stdin.close()
             if proc.poll() is None:
                 proc.kill()
                 proc.wait(timeout=5)
@@ -1595,6 +1606,8 @@ class MCPServerTests(unittest.TestCase):
             self.assertEqual(proc.wait(timeout=10), 0)
             self.assertEqual(proc.stderr.read(), "")
         finally:
+            if proc.stdin and not proc.stdin.closed:
+                proc.stdin.close()
             if proc.poll() is None:
                 proc.kill()
                 proc.wait(timeout=5)
@@ -1657,6 +1670,277 @@ class MCPServerTests(unittest.TestCase):
         finally:
             srv2.close()
             blocker.close()
+
+    def test_tool_annotations_and_attention_overview(self):
+        tools = {t["name"]: t for t in mcp_server._tool_definitions()}
+        self.assertEqual(list(tools.keys()), EXPECTED_TOOLS)
+        for name, tool in tools.items():
+            ann = tool.get("annotations")
+            self.assertIsInstance(ann, dict, f"Missing annotations on {name}")
+            for key in ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"):
+                self.assertIn(key, ann, f"Missing {key} on {name}")
+            self.assertFalse(ann["openWorldHint"], name)
+        for ro in ("vault_overview", "vault_search", "read_lines", "record_get"):
+            self.assertTrue(tools[ro]["annotations"]["readOnlyHint"], ro)
+            self.assertFalse(tools[ro]["annotations"]["destructiveHint"], ro)
+        self.assertTrue(tools["open_web"]["annotations"]["readOnlyHint"])
+        self.assertTrue(tools["record_lifecycle"]["annotations"]["destructiveHint"])
+
+        dir_rec = storage.read_record(storage.create(self.root, "direction", "Ops", "Operations"))
+        plan = planning.Planning(self.root).create_plan("Q4 Plan", request_id="att-plan-1")
+        task = planning.Planning(self.root).create_task("Overdue task", direction=dir_rec["id"], due="2020-01-01")
+        planning.Planning(self.root).add_task(plan["id"], task["id"])
+
+        srv = mcp_server.SecondBrainMCPServer(self.root, lang="en")
+        try:
+            cap = srv.call_tool("inbox_manage", {"action": "capture_text", "title": "inbox-note", "text": "New inbox note"})
+            self.assertFalse(cap["isError"], cap)
+            att = srv.call_tool("vault_overview", {"mode": "attention"})
+            self.assertFalse(att["isError"], att)
+            data = att["structuredContent"]
+            self.assertEqual(data["inboxNew"], 1)
+            self.assertEqual(data["overdueCount"], 1)
+            self.assertEqual(data["upcoming"][0]["id"], task["id"])
+            self.assertEqual(data["server"]["name"], "second-brain")
+            self.assertEqual(data["server"]["vault"], str(self.root))
+            self.assertTrue(data["server"]["startedAt"])
+            self.assertFalse(data["server"]["webRunning"])
+            self.assertIsNone(data["server"]["webUrl"])
+
+            web = srv.call_tool("open_web", {"view": "overview"})
+            self.assertFalse(web["isError"], web)
+            att2 = srv.call_tool("vault_overview", {"mode": "attention"})["structuredContent"]
+            self.assertTrue(att2["server"]["webRunning"])
+            self.assertEqual(att2["server"]["webPort"], web["structuredContent"]["port"])
+            self.assertEqual(att2["server"]["webUrl"], web["structuredContent"]["origin"] + "/")
+        finally:
+            srv.close()
+
+    def test_batch_read_lines_and_arrivals_original_path(self):
+        dir_rec = storage.read_record(storage.create(self.root, "direction", "Ops", "Operations"))
+        note_a = storage.create(self.root, "note", "Alpha", "Line A1\nLine A2")
+        note_b = storage.create(self.root, "note", "Beta", "Line B1\nLine B2")
+        rel_a = note_a.relative_to(self.root).as_posix()
+        rel_b = note_b.relative_to(self.root).as_posix()
+
+        # Capture + process one inbox note so Sources/Originals and Sources/Arrivals both exist.
+        srv = mcp_server.SecondBrainMCPServer(self.root, lang="ru")
+        try:
+            captured = srv.call_tool(
+                "inbox_manage",
+                {"action": "capture_text", "title": "sync-note", "text": "Meeting sync\nDecision made."},
+            )["structuredContent"]
+            person = srv.call_tool("people_manage", {"action": "create", "kind": "person", "name": "Alice"})["structuredContent"]
+            inbox_path = captured["path"]
+            preview = srv.call_tool("inbox_manage", {"action": "read", "path": inbox_path})["structuredContent"]
+            proc_res = srv.call_tool(
+                "inbox_manage",
+                {
+                    "action": "process",
+                    "path": inbox_path,
+                    "revision": preview["revision"],
+                    "person": {"id": person["id"]},
+                    "facts": [
+                        {
+                            "kind": "role",
+                            "visibility": "shared",
+                            "direction": dir_rec["id"],
+                            "line": 1,
+                            "text": "Meeting sync",
+                        }
+                    ],
+                },
+            )
+            self.assertFalse(proc_res["isError"], proc_res)
+
+            arrivals_days = srv.call_tool("vault_overview", {"mode": "arrivals"})["structuredContent"]
+            day = arrivals_days["items"][0]["day"]
+            arrivals = srv.call_tool("vault_overview", {"mode": "arrivals", "day": day})["structuredContent"]
+            entry = arrivals["items"][0]
+            self.assertTrue(entry.get("receivedAt"))
+            self.assertTrue(entry["originalPath"].startswith("Sources/Originals/"))
+            self.assertEqual(entry["originalPath"], entry["path"])
+
+            # Batch read succeeds on valid files and isolates disallowed Sources/Arrivals with a clear hint.
+            res = srv.call_tool(
+                "read_lines",
+                {
+                    "items": [
+                        {"path": rel_a, "start": 1, "end": 5},
+                        {"path": entry["originalPath"], "start": 1, "end": 2},
+                        {"path": entry["dateSource"], "start": 1, "end": 5},
+                    ]
+                },
+            )
+            self.assertFalse(res["isError"], res)
+            batch_data = res["structuredContent"]
+            self.assertEqual(batch_data["total"], 3)
+            self.assertEqual(batch_data["errors"], 1)
+            self.assertIn("Alpha", batch_data["items"][0]["text"])
+            self.assertIn("Meeting sync", batch_data["items"][1]["text"])
+            self.assertIn("Sources/Originals/", batch_data["items"][2]["error"])
+
+            # Validation guards: mixing single + batch, >10 items, and >240 line budget.
+            self.assertTrue(srv.call_tool("read_lines", {"path": rel_a, "start": 1, "end": 1, "items": [{"path": rel_b, "start": 1, "end": 1}]})["isError"])
+            self.assertTrue(srv.call_tool("read_lines", {"items": [{"path": rel_a, "start": 1, "end": 1}] * 11})["isError"])
+            self.assertTrue(srv.call_tool("read_lines", {"items": [{"path": rel_a, "start": 1, "end": 120}, {"path": rel_b, "start": 1, "end": 120}, {"path": rel_a, "start": 1, "end": 1}]})["isError"])
+        finally:
+            srv.close()
+
+    def test_mcp_resources_and_prompts_stdio_roundtrip(self):
+        dir_rec = storage.read_record(storage.create(self.root, "direction", "Product", "Product dir"))
+        note_path = storage.create(self.root, "note", "Design Doc", "Architecture details.\nSecond line.", direction=dir_rec["id"])
+        note_rec = storage.read_record(note_path)
+        note_rel = note_path.relative_to(self.root).as_posix()
+        plan = planning.Planning(self.root).create_plan("Q4 Plan", request_id="res-plan-1")
+        setup_srv = mcp_server.SecondBrainMCPServer(self.root, lang="en")
+        try:
+            obj_res = setup_srv.call_tool(
+                "okr_manage",
+                {"action": "create_objective", "plan_id": plan["id"], "title": "Ship MCP v2", "direction": dir_rec["id"], "request_id": "res-obj-1"},
+            )
+            self.assertFalse(obj_res["isError"], obj_res)
+            obj = obj_res["structuredContent"]
+            kr_res = setup_srv.call_tool(
+                "okr_manage",
+                {"action": "create_kr", "objective_id": obj["id"], "title": "100% MCP resources covered", "request_id": "res-kr-1"},
+            )
+            self.assertFalse(kr_res["isError"], kr_res)
+            kr = kr_res["structuredContent"]
+            person = setup_srv.call_tool("people_manage", {"action": "create", "kind": "person", "name": "Bob"})["structuredContent"]
+            captured = setup_srv.call_tool(
+                "inbox_manage",
+                {"action": "capture_text", "title": "bob-note", "text": "Bob leads QA.\nPrivate coaching note."},
+            )["structuredContent"]
+            preview = setup_srv.call_tool("inbox_manage", {"action": "read", "path": captured["path"]})["structuredContent"]
+            proc_res = setup_srv.call_tool(
+                "inbox_manage",
+                {
+                    "action": "process",
+                    "path": captured["path"],
+                    "revision": preview["revision"],
+                    "person": {"id": person["id"]},
+                    "facts": [
+                        {
+                            "kind": "role",
+                            "visibility": "shared",
+                            "direction": dir_rec["id"],
+                            "line": 1,
+                            "text": "Bob leads QA.",
+                        },
+                        {
+                            "kind": "observation",
+                            "visibility": "personal",
+                            "direction": dir_rec["id"],
+                            "line": 2,
+                            "text": "Private coaching note.",
+                        },
+                    ],
+                },
+            )
+            self.assertFalse(proc_res["isError"], proc_res)
+            setup_srv.call_tool("inbox_manage", {"action": "capture_text", "title": "pending-item", "text": "Pending inbox item"})
+        finally:
+            setup_srv.close()
+
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "second_brain.mcp_server", "--vault", str(self.root), "--lang", "en"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+        )
+        try:
+            init = _rpc(proc, 1, "initialize", {"protocolVersion": "2025-03-26"})
+            self.assertIn("resources", init["result"]["capabilities"])
+            self.assertIn("prompts", init["result"]["capabilities"])
+            _notify(proc, "notifications/initialized")
+
+            res_list = _rpc(proc, 2, "resources/list")["result"]["resources"]
+            uris = [r["uri"] for r in res_list]
+            self.assertEqual(uris, ["vault://overview", "vault://attention", "vault://owner", "vault://inbox/new"])
+
+            tpl_list = _rpc(proc, 3, "resources/templates/list")["result"]["resourceTemplates"]
+            tpl_uris = [t["uriTemplate"] for t in tpl_list]
+            self.assertIn("vault://record/{id}", tpl_uris)
+            self.assertIn("vault://person/{id}", tpl_uris)
+            self.assertIn("vault://plan/{id}", tpl_uris)
+            self.assertIn("vault://okr/{id}", tpl_uris)
+            self.assertIn("vault://file/{path}", tpl_uris)
+
+            # Read static + dynamic resources.
+            att = json.loads(_rpc(proc, 4, "resources/read", {"uri": "vault://attention"})["result"]["contents"][0]["text"])
+            self.assertEqual(att["inboxNew"], 1)
+            self.assertEqual(att["server"]["name"], "second-brain")
+
+            ov = json.loads(_rpc(proc, 5, "resources/read", {"uri": "vault://overview"})["result"]["contents"][0]["text"])
+            self.assertIn("counts", ov)
+
+            owner = json.loads(_rpc(proc, 6, "resources/read", {"uri": "vault://owner"})["result"]["contents"][0]["text"])
+            self.assertIn("owner", owner)
+
+            inbox_new = json.loads(_rpc(proc, 7, "resources/read", {"uri": "vault://inbox/new"})["result"]["contents"][0]["text"])
+            self.assertEqual(inbox_new["total"], 1)
+
+            rec = json.loads(_rpc(proc, 8, "resources/read", {"uri": f"vault://record/{note_rec['id']}"})["result"]["contents"][0]["text"])
+            self.assertEqual(rec["id"], note_rec["id"])
+
+            # Person resource MUST exclude personal observations!
+            p_text = _rpc(proc, 9, "resources/read", {"uri": f"vault://person/{person['id']}"})["result"]["contents"][0]["text"]
+            self.assertIn("Bob leads QA.", p_text)
+            self.assertNotIn("Private coaching note.", p_text)
+
+            pl = json.loads(_rpc(proc, 10, "resources/read", {"uri": f"vault://plan/{plan['id']}"})["result"]["contents"][0]["text"])
+            self.assertEqual(pl["id"], plan["id"])
+
+            ok_node = json.loads(_rpc(proc, 11, "resources/read", {"uri": f"vault://okr/{kr['id']}"})["result"]["contents"][0]["text"])
+            self.assertEqual(ok_node["id"], kr["id"])
+            ok_board = json.loads(_rpc(proc, 12, "resources/read", {"uri": f"vault://okr/{plan['id']}"})["result"]["contents"][0]["text"])
+            self.assertEqual(ok_board["plan"]["id"], plan["id"])
+
+            file_res = _rpc(proc, 13, "resources/read", {"uri": f"vault://file/{note_rel}?start=1&end=20"})["result"]["contents"][0]
+            self.assertEqual(file_res["mimeType"], "text/markdown")
+            self.assertIn("Architecture details.", file_res["text"])
+
+            # Security & missing resource checks.
+            missing = _rpc(proc, 14, "resources/read", {"uri": "vault://record/does-not-exist"})
+            self.assertEqual(missing["error"]["code"], -32002)
+            blocked_state = _rpc(proc, 15, "resources/read", {"uri": "vault://file/Settings/State/secret.json"})
+            self.assertEqual(blocked_state["error"]["code"], -32602)
+            blocked_person = _rpc(proc, 16, "resources/read", {"uri": f"vault://file/{person['path']}"})
+            self.assertEqual(blocked_person["error"]["code"], -32602)
+
+            # Prompts list & get.
+            prompts = _rpc(proc, 17, "prompts/list")["result"]["prompts"]
+            self.assertEqual(
+                [p["name"] for p in prompts],
+                ["morning-brief", "triage-inbox", "weekly-review", "prepare-report", "project-status", "check-vault"],
+            )
+            mb = _rpc(proc, 18, "prompts/get", {"name": "morning-brief", "arguments": {"direction": "Product"}})["result"]
+            self.assertEqual(mb["messages"][0]["role"], "user")
+            self.assertIn("vault_overview(mode='attention')", mb["messages"][0]["content"]["text"])
+            self.assertIn("Product", mb["messages"][0]["content"]["text"])
+
+            pr = _rpc(proc, 19, "prompts/get", {"name": "prepare-report", "arguments": {"series_or_topic": "QA-Radio"}})["result"]
+            self.assertIn("QA-Radio", pr["messages"][0]["content"]["text"])
+
+            missing_arg = _rpc(proc, 20, "prompts/get", {"name": "project-status", "arguments": {}})
+            self.assertEqual(missing_arg["error"]["code"], -32602)
+            unknown_prompt = _rpc(proc, 21, "prompts/get", {"name": "no-such-prompt"})
+            self.assertEqual(unknown_prompt["error"]["code"], -32602)
+
+            proc.stdin.close()
+            self.assertEqual(proc.wait(timeout=10), 0)
+            self.assertEqual(proc.stderr.read(), "")
+        finally:
+            if proc.stdin and not proc.stdin.closed:
+                proc.stdin.close()
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+            proc.stdout.close()
+            proc.stderr.close()
 
 
 if __name__ == "__main__":

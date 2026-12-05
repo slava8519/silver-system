@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import redirect_stdout
+from datetime import datetime, timezone
 import errno
 import json
 import os
@@ -19,6 +20,7 @@ import uuid
 import webbrowser
 
 from . import (
+    attention,
     batch,
     brief,
     capture,
@@ -29,6 +31,7 @@ from . import (
     inbox_archive,
     intake_cli,
     lifecycle,
+    mcp_extensions,
     mcp_planning,
     mcp_schemas,
     people,
@@ -81,9 +84,26 @@ class SecondBrainMCPServer:
             raise ValueError("Web port must be an integer between 0 and 65535.")
         self.lang = lang
         self.web_port = web_port
+        self._started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         self._web_lock = threading.Lock()
         self._httpd = None
         self._web_thread = None
+
+    def _server_diagnostics(self):
+        with self._web_lock:
+            running = self._httpd is not None and (self._web_thread is None or self._web_thread.is_alive())
+            port = self._httpd.server_port if running else None
+        return {
+            "name": SERVER_NAME,
+            "version": SERVER_VERSION,
+            "vault": str(self.root),
+            "lang": self._effective_lang(),
+            "startedAt": self._started_at,
+            "configuredWebPort": self.web_port,
+            "webRunning": running,
+            "webPort": port,
+            "webUrl": f"http://127.0.0.1:{port}/" if running and port is not None else None,
+        }
 
     def close(self):
         with self._web_lock:
@@ -170,6 +190,13 @@ class SecondBrainMCPServer:
             if kind is not None or day is not None:
                 raise ValueError("Parameters 'kind' and 'day' require mode='arrivals'.")
             return brief.overview(workspace.Workspace(self.root).overview(), direction)
+        if mode == "attention":
+            if direction is not None or kind is not None or day is not None or offset != 0:
+                raise ValueError("Attention overview only accepts optional limit.")
+            return {
+                **attention.overview_attention(self.root, upcoming_limit=limit or 5),
+                "server": self._server_diagnostics(),
+            }
         if mode == "states":
             if kind is not None or day is not None:
                 raise ValueError("Parameters 'kind' and 'day' require mode='arrivals'.")
@@ -290,6 +317,42 @@ class SecondBrainMCPServer:
         raise ValueError(f"Unsupported search mode '{mode}'.")
 
     def _tool_read_lines(self, args):
+        items = args.get("items")
+        has_single = any(args.get(k) is not None for k in ("path", "start", "end"))
+        if items is not None:
+            if has_single:
+                raise ValueError("Specify either 'items' or ('path', 'start', 'end'), not both.")
+            if not isinstance(items, list) or not 1 <= len(items) <= 10:
+                raise ValueError("Parameter 'items' must be a list of 1 to 10 read requests.")
+            parsed = []
+            total_requested = 0
+            for idx, entry in enumerate(items):
+                if not isinstance(entry, dict):
+                    raise ValueError(f"Item #{idx + 1} in 'items' must be an object.")
+                path = _require_str(entry, "path")
+                start = _int_param(entry, "start", required=True, minimum=1)
+                end = _int_param(entry, "end", required=True, minimum=1)
+                if end < start:
+                    raise ValueError(f"Item #{idx + 1}: 'end' must be >= 'start'.")
+                span = end - start + 1
+                total_requested += span
+                parsed.append((path, start, end))
+            if total_requested > 240:
+                raise ValueError("Total requested lines across batch 'items' must not exceed 240.")
+            results = []
+            errors = 0
+            for path, start, end in parsed:
+                try:
+                    results.append(search.read_lines(self.root, path, start, end))
+                except (ValueError, FileNotFoundError, OSError, UnicodeError) as exc:
+                    errors += 1
+                    results.append({
+                        "path": path,
+                        "start": start,
+                        "end": end,
+                        "error": _format_error(exc, self._effective_lang()),
+                    })
+            return {"items": results, "total": len(results), "errors": errors}
         path = _require_str(args, "path")
         start = _int_param(args, "start", required=True, minimum=1)
         end = _int_param(args, "end", required=True, minimum=1)
@@ -953,7 +1016,11 @@ class SecondBrainMCPServer:
             )
             result = {
                 "protocolVersion": protocol,
-                "capabilities": {"tools": {"listChanged": False}},
+                "capabilities": {
+                    "tools": {"listChanged": False},
+                    "resources": {"subscribe": False, "listChanged": False},
+                    "prompts": {"listChanged": False},
+                },
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                 "instructions": SERVER_INSTRUCTIONS,
             }
@@ -973,6 +1040,50 @@ class SecondBrainMCPServer:
                 "id": req_id,
                 "result": self.call_tool(params["name"], params.get("arguments")),
             }
+
+        if method == "resources/list":
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {"resources": mcp_extensions.list_resources(self._effective_lang())},
+            }
+
+        if method == "resources/templates/list":
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {"resourceTemplates": mcp_extensions.list_resource_templates(self._effective_lang())},
+            }
+
+        if method == "resources/read":
+            if not isinstance(params, dict) or not isinstance(params.get("uri"), str):
+                return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "Invalid params"}}
+            try:
+                with redirect_stdout(sys.stderr):
+                    res = mcp_extensions.read_resource(self, params["uri"])
+                return {"jsonrpc": "2.0", "id": req_id, "result": res}
+            except mcp_extensions.MCPProtocolError as exc:
+                return {"jsonrpc": "2.0", "id": req_id, "error": {"code": exc.code, "message": exc.message}}
+
+        if method == "prompts/list":
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {"prompts": mcp_extensions.list_prompts(self._effective_lang())},
+            }
+
+        if method == "prompts/get":
+            if not isinstance(params, dict) or not isinstance(params.get("name"), str):
+                return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "Invalid params"}}
+            try:
+                res = mcp_extensions.get_prompt(
+                    params["name"],
+                    params.get("arguments"),
+                    lang=self._effective_lang(),
+                )
+                return {"jsonrpc": "2.0", "id": req_id, "result": res}
+            except mcp_extensions.MCPProtocolError as exc:
+                return {"jsonrpc": "2.0", "id": req_id, "error": {"code": exc.code, "message": exc.message}}
 
         return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}
 

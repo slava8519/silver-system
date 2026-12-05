@@ -11,14 +11,58 @@ SERVER_NAME = "second-brain"
 SERVER_VERSION = "0.1.0"
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-03-26", "2024-11-05")
 SERVER_INSTRUCTIONS = (
-    "Use the second-brain MCP tools directly for vault search, reading lines, "
-    "cards, inbox, people, plans, tasks, OKRs, reports, and integrity checks. "
+    "Use the second-brain MCP tools directly for vault search, reading lines "
+    "(including batch read_lines via items=[...]), cards, inbox, people, plans, "
+    "tasks, OKRs, reports, and integrity checks. Use vault_overview(mode='attention') "
+    "for a single-call morning summary and MCP server status. "
     "To open or restart the local Web UI in the system browser, call "
     "open_web(open_browser=true) or open_web(restart=true, open_browser=true) "
     "instead of shell commands or an embedded webview browser. "
     "If second-brain Python code was updated on disk, tell the user to restart "
     "the MCP server in the client so new modules are loaded."
 )
+
+_READ_ONLY_ANNOTATIONS = {
+    "readOnlyHint": True,
+    "destructiveHint": False,
+    "idempotentHint": True,
+    "openWorldHint": False,
+}
+_OPEN_WEB_ANNOTATIONS = {
+    "readOnlyHint": True,
+    "destructiveHint": False,
+    "idempotentHint": False,
+    "openWorldHint": False,
+}
+_WRITE_ANNOTATIONS = {
+    "readOnlyHint": False,
+    "destructiveHint": False,
+    "idempotentHint": False,
+    "openWorldHint": False,
+}
+_DESTRUCTIVE_ANNOTATIONS = {
+    "readOnlyHint": False,
+    "destructiveHint": True,
+    "idempotentHint": False,
+    "openWorldHint": False,
+}
+_TOOL_ANNOTATIONS = {
+    "vault_overview": _READ_ONLY_ANNOTATIONS,
+    "vault_search": _READ_ONLY_ANNOTATIONS,
+    "read_lines": _READ_ONLY_ANNOTATIONS,
+    "record_get": _READ_ONLY_ANNOTATIONS,
+    "record_write": _WRITE_ANNOTATIONS,
+    "record_lifecycle": _DESTRUCTIVE_ANNOTATIONS,
+    "inbox_manage": _WRITE_ANNOTATIONS,
+    "people_manage": _WRITE_ANNOTATIONS,
+    "project_updates": _WRITE_ANNOTATIONS,
+    "plan_gantt": _WRITE_ANNOTATIONS,
+    "task_manage": _WRITE_ANNOTATIONS,
+    "okr_manage": _WRITE_ANNOTATIONS,
+    "report_manage": _WRITE_ANNOTATIONS,
+    "vault_check": _WRITE_ANNOTATIONS,
+    "open_web": _OPEN_WEB_ANNOTATIONS,
+}
 _WEB_VIEWS = (
     "overview",
     "inbox",
@@ -112,16 +156,19 @@ def _format_error(exc, lang="ru"):
 
 
 def _tool_definitions():
-    return [
+    tools = [
         {
             "name": "vault_overview",
-            "description": "Inspect vault card counts, direction states, inbox arrivals, folder inventory, or relation map.",
+            "description": (
+                "Inspect vault card counts, direction states, inbox arrivals, folder inventory, "
+                "relation map, or actionable attention summary with MCP server status (mode='attention')."
+            ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "mode": {
                         "type": "string",
-                        "enum": ["brief", "states", "arrivals", "folders", "map"],
+                        "enum": ["brief", "states", "arrivals", "folders", "map", "attention"],
                         "default": "brief",
                     },
                     "direction": {"type": "string", "description": "Filter brief or states by direction ID."},
@@ -177,15 +224,31 @@ def _tool_definitions():
         },
         {
             "name": "read_lines",
-            "description": "Safely read a bounded 1-based line range from a vault Markdown or plain-text file.",
+            "description": (
+                "Safely read a bounded 1-based line range from one vault Markdown/text file "
+                "(path, start, end) or up to 10 excerpts in one batch call via items=[{path, start, end}]."
+            ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "path": {"type": "string"},
                     "start": {"type": "integer", "minimum": 1},
                     "end": {"type": "integer", "minimum": 1},
+                    "items": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 10,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "path": {"type": "string"},
+                                "start": {"type": "integer", "minimum": 1},
+                                "end": {"type": "integer", "minimum": 1},
+                            },
+                            "required": ["path", "start", "end"],
+                        },
+                    },
                 },
-                "required": ["path", "start", "end"],
             },
         },
         {
@@ -662,4 +725,7 @@ def _tool_definitions():
             },
         },
     ]
+    for tool in tools:
+        tool["annotations"] = dict(_TOOL_ANNOTATIONS[tool["name"]])
+    return tools
 

@@ -13,7 +13,7 @@ description: Найти в записях второго мозга ответ �
 
 1. Для ответа со ссылками вызови `vault_search(mode="ask", query="$QUESTION", limit=5)` (CLI: `ask "$QUESTION" --brief`).
 2. По умолчанию ищи во всех направлениях. Передавай `direction=ID` или `directions=[...]` (CLI: `--direction ID`), только если владелец задал область поиска. ID направления найди через `record_get(type="direction", match="название", limit=3)`.
-3. Для каждого элемента `items` выведи отдельный пункт: название `label`, факт `answer` и ссылку на `source.path` со строкой `source.start`. Если `answerTruncated=true`, дочитай выдержку через `read_lines(path=source.path, start=..., end=...)`. При `truncated=true` уточни вопрос или увеличь `limit` (до 20). Если для части вопроса подтверждения нет, укажи это явно.
+3. Для каждого элемента `items` выведи отдельный пункт: название `label`, факт `answer` и ссылку на `source.path` со строкой `source.start`. Если `answerTruncated=true`, дочитай выдержку через `read_lines(path=source.path, start=..., end=...)` (для нескольких файлов сразу — пакетно через `read_lines(items=[...])`). При `truncated=true` уточни вопрос или увеличь `limit` (до 20). Если для части вопроса подтверждения нет, укажи это явно.
 4. Для широкого поиска по ключевым словам по всем разделам (заметки, проекты, задачи, планы, OKR, отчёты, входящие, оригиналы, история, неуправляемый Markdown) используй `vault_search(mode="search", query="фраза", limit=10)` с необязательными фильтрами `scopes` и `direction` (CLI: `search "фраза" --limit 3`). Найденные строки открывай через `read_lines(path, start, end)`.
 
 ## Текущее состояние и история

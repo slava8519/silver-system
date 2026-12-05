@@ -220,10 +220,12 @@ def _materials(root):
             item["dateSource"] = current.relative_to(root).as_posix()
         item["day"] = stamp.date().isoformat() if stamp else None
         if stamp:
+            item["receivedAt"] = stamp.isoformat(timespec="seconds")
             item["dateBasis"] = basis
         if source:
             item["path"] = source.relative_to(root).as_posix()
             if originals.get(digest):
+                item["originalPath"] = item["path"]
                 route = "/original/" if source.suffix.lower() in EXTENSIONS else "/attachment/"
                 item["href"] = route + digest
             elif source.suffix.lower() in EXTENSIONS:

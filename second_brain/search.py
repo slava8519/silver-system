@@ -290,6 +290,11 @@ def _validate_read_path(path):
         return raw, "text"
     if parts[:2] == ["Sources", "Originals"] and len(parts) >= 3 and suffix in _READ_TEXT_EXTENSIONS:
         return raw, "text"
+    if parts[:2] == ["Sources", "Arrivals"]:
+        raise ValueError(
+            "Файлы Sources/Arrivals/ содержат только служебные метаданные даты поступления; "
+            "для чтения текста используйте originalPath/path в Sources/Originals/ или Inbox/."
+        )
     raise ValueError("Путь находится за пределами разрешённых разделов чтения.")
 
 
