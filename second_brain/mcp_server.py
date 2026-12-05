@@ -25,6 +25,7 @@ from . import (
     brief,
     capture,
     direction_overview,
+    extract_text,
     history_archive,
     inbox,
     inbox_activity,
@@ -45,6 +46,7 @@ from . import (
     routing,
     search,
     search_index,
+    skills_install,
     state_migrate,
     storage,
     teams,
@@ -524,7 +526,23 @@ class SecondBrainMCPServer:
                 if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
                     raise ValueError("Укажите путь к обычному файлу.")
                 data = stream.read(capture.MAX_FILE_BYTES + 1)
-            return capture.Capture(self.root).save_file(file_path.name, data)
+            saved = capture.Capture(self.root).save_file(file_path.name, data)
+            if _optional_bool(args, "ocr", False) and extract_text.is_extractable(saved["path"]):
+                saved["extracted"] = extract_text.extract_inbox_text(
+                    self.root,
+                    saved["path"],
+                    max_pages=_int_param(args, "max_pages", extract_text.DEFAULT_MAX_PAGES, minimum=1, maximum=extract_text.MAX_PAGES_LIMIT),
+                    language=self._effective_lang(),
+                )
+            return saved
+        if action == "extract_text":
+            return extract_text.extract_inbox_text(
+                self.root,
+                _require_str(args, "path"),
+                force=_optional_bool(args, "force", False),
+                max_pages=_int_param(args, "max_pages", extract_text.DEFAULT_MAX_PAGES, minimum=1, maximum=extract_text.MAX_PAGES_LIMIT),
+                language=self._effective_lang(),
+            )
         if action == "list":
             return brief.page(inbox.Inbox(self.root).list_items(), limit, offset)
         if action == "new":
@@ -910,14 +928,104 @@ class SecondBrainMCPServer:
             if lang is not None and lang not in web_language.LANGUAGES:
                 raise ValueError("Parameter 'language' must be 'ru' or 'en'.")
             storage.initialize(self.root, language=lang or self.lang)
-            return {
+            payload = {
                 "vault": str(self.root),
                 "initialized": True,
                 "language": storage.vault_language(self.root),
             }
+            if _optional_bool(args, "with_skills", False):
+                payload["skills"] = skills_install.install_skills(
+                    self.root,
+                    language=lang or self.lang,
+                    force=_optional_bool(args, "force", False),
+                )
+            return payload
+        if action == "install_skills":
+            lang = _optional_str(args, "language")
+            if lang is not None and lang not in web_language.LANGUAGES:
+                raise ValueError("Parameter 'language' must be 'ru' or 'en'.")
+            return skills_install.install_skills(
+                self.root,
+                language=lang or self.lang,
+                force=_optional_bool(args, "force", False),
+            )
         if action == "verify_citations":
             return self._verify_citations(args.get("citations"))
         raise ValueError(f"Unsupported vault_check action '{action}'.")
+
+    def _tool_inbox_read(self, args):
+        action = _require_str(args, "action")
+        allowed = {"list", "new", "read", "original", "triage", "rules"}
+        if action not in allowed:
+            raise ValueError(f"Action '{action}' is not read-only; use inbox_manage for writes.")
+        return self._tool_inbox_manage(args)
+
+    def _tool_people_read(self, args):
+        action = _require_str(args, "action")
+        allowed = {"list", "show", "teams", "team_show", "owner_context", "evidence"}
+        if action not in allowed:
+            raise ValueError(f"Action '{action}' is not read-only; use people_manage for writes.")
+        if action == "owner_context" and ({"owner", "team", "revision"} & args.keys()):
+            raise ValueError("Modifying owner context is not allowed in people_read; use people_manage.")
+        return self._tool_people_manage(args)
+
+    def _tool_plan_read(self, args):
+        action = _require_str(args, "action")
+        plan_actions = {"list", "view", "project_gantt", "feedback", "tree", "project_history", "activity"}
+        if action in plan_actions:
+            return self._tool_plan_gantt(args)
+        if action == "task_list":
+            return self._tool_task_manage({**args, "action": "list"})
+        if action == "task_show":
+            return self._tool_task_manage({**args, "action": "show"})
+        if action == "task_scenario":
+            if "revision" in args or _optional_bool(args, "apply", False):
+                raise ValueError("Applying a forecast scenario is not allowed in plan_read; use task_manage.")
+            clean = {k: v for k, v in args.items() if k not in ("revision", "apply")}
+            return self._tool_task_manage({**clean, "action": "scenario"})
+        if action == "task_readiness":
+            if any(k in args for k in ("value", "count", "revision", "source", "sources")):
+                raise ValueError("Recording task readiness is not allowed in plan_read; use task_manage.")
+            return self._tool_task_manage({**args, "action": "readiness"})
+        if action == "project_updates":
+            return self._tool_project_updates({**args, "action": "read"})
+        raise ValueError(f"Action '{action}' is not supported in plan_read.")
+
+    def _tool_okr_read(self, args):
+        action = _require_str(args, "action")
+        allowed = {"board", "list", "show", "progress", "criterion_show"}
+        if action not in allowed:
+            raise ValueError(f"Action '{action}' is not read-only; use okr_manage for writes.")
+        return self._tool_okr_manage(args)
+
+    def _tool_report_read(self, args):
+        action = _require_str(args, "action")
+        allowed = {"list", "show", "source", "templates", "series", "weekly_review"}
+        if action not in allowed:
+            raise ValueError(f"Action '{action}' is not read-only; use report_manage for writes.")
+        if action == "templates" and args.get("body") is not None:
+            raise ValueError("Saving a report template is not allowed in report_read; use report_manage.")
+        if action == "series" and args.get("title") is not None:
+            raise ValueError("Creating a report series is not allowed in report_read; use report_manage.")
+        if action == "weekly_review" and _optional_bool(args, "save", False):
+            raise ValueError("Saving a weekly review is not allowed in report_read; use report_manage.")
+        clean = {**args, "save": False} if action == "weekly_review" else args
+        return self._tool_report_manage(clean)
+
+    def _tool_vault_inspect(self, args):
+        action = _optional_str(args, "action") or "check"
+        if action == "check":
+            snapshot = _optional_str(args, "snapshot")
+            if snapshot == "new":
+                raise ValueError("Creating a check snapshot writes to disk; omit snapshot or use vault_check.")
+            return self._tool_vault_check({**args, "action": "check"})
+        if action == "verify_citations":
+            return self._verify_citations(args.get("citations"))
+        if action == "find_references":
+            return lifecycle.find_references(self.root, _require_str(args, "id"))
+        if action == "migrate_state_preview":
+            return state_migrate.migrate_state(self.root, apply=False, strip_markdown=False)
+        raise ValueError(f"Unsupported vault_inspect action '{action}'.")
 
     def _verify_citations(self, citations):
         if not isinstance(citations, list) or not 1 <= len(citations) <= 20:
@@ -1082,6 +1190,12 @@ class SecondBrainMCPServer:
             "okr_manage": self._tool_okr_manage,
             "report_manage": self._tool_report_manage,
             "vault_check": self._tool_vault_check,
+            "inbox_read": self._tool_inbox_read,
+            "people_read": self._tool_people_read,
+            "plan_read": self._tool_plan_read,
+            "okr_read": self._tool_okr_read,
+            "report_read": self._tool_report_read,
+            "vault_inspect": self._tool_vault_inspect,
             "open_web": self._tool_open_web,
         }
         handler = handlers.get(name)
@@ -1239,7 +1353,10 @@ def main(argv=None):
     parser.add_argument("--web-port", type=int, default=0, help="local Web UI port (0 = automatic)")
     args = parser.parse_args(argv)
     root = args.vault.expanduser().absolute().resolve()
-    if not root.is_dir():
+    if root.exists() and not root.is_dir():
+        print(f"Vault path is not a directory: {root}", file=sys.stderr)
+        return 1
+    if not root.exists() and not root.parent.is_dir():
         print(f"Vault directory not found: {root}", file=sys.stderr)
         return 1
     try:

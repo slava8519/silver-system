@@ -41,6 +41,7 @@ class RefreshAllTests(unittest.TestCase):
             plan = planning.create_plan(f"План {i}")
             planning.add_task(plan["id"], tasks[i]["id"])
             planning.add_task(plan["id"], tasks[-1]["id"])
+        search.rebuild(self.root)
         reads = Counter()
         read_bytes = Path.read_bytes
 

@@ -12,12 +12,12 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from . import archive_reader, cycle_snapshots, okr_core, plan_core, project_layout, search_sections, storage
-from .markdown_sections import prose_lines
+from .markdown_sections import headings as markdown_headings, prose_lines
 from .people import People
 from .text_utils import _normalize, word_stems
 
 
-_VERSION = 13  # Index Tasks, Plans/OKR, Reports, Inbox, Sources/Originals, and unmanaged Markdown.
+_VERSION = 14  # Unified single SQLite catalogue + section heading context in FTS5.
 MAX_PLAIN_BYTES = 2 * 1024 * 1024
 _MD_ONLY = frozenset({".md"})
 _TEXT_EXTENSIONS = frozenset({".md", ".txt"})
@@ -31,18 +31,22 @@ CREATE TABLE documents(
     id TEXT, type TEXT, title TEXT, aliases TEXT, alias_terms TEXT, direction TEXT,
     revision TEXT, brief_names TEXT, project_id TEXT, archive_signature TEXT, person_warning INTEGER NOT NULL);
 CREATE INDEX documents_id ON documents(id);
+CREATE INDEX documents_type_id ON documents(type, id);
 CREATE TABLE lines(
     key INTEGER PRIMARY KEY, document INTEGER NOT NULL, line INTEGER NOT NULL, text TEXT NOT NULL,
+    heading TEXT NOT NULL DEFAULT '',
     terms_suffix TEXT NOT NULL, brief INTEGER NOT NULL, fact_id TEXT, kind TEXT, direction TEXT,
     history INTEGER NOT NULL);
 CREATE INDEX lines_document ON lines(document);
 CREATE INDEX lines_unicode ON lines(key) WHERE kind='unicode-break';
 CREATE VIEW fragment_terms AS
     SELECT l.key AS rowid, fold(d.title) AS title_terms, d.alias_terms,
+           fold(l.heading) AS heading_terms,
            fold(l.text) || l.terms_suffix AS body_terms
     FROM lines l JOIN documents d ON d.key=l.document;
 CREATE VIRTUAL TABLE fragments USING fts5(
-    title_terms, alias_terms, body_terms, content='fragment_terms', content_rowid='rowid', tokenize='unicode61');
+    title_terms, alias_terms, heading_terms, body_terms,
+    content='fragment_terms', content_rowid='rowid', tokenize='unicode61');
 """
 
 
@@ -111,7 +115,8 @@ def _database(root, filename="search.sqlite3"):
 
 
 def _unified_database(root):
-    return _database(root, "unified.sqlite3")
+    # Unified single SQLite catalogue and FTS5 index (replaces separate unified.sqlite3).
+    return _database(root, "search.sqlite3")
 
 
 def _connect(path, *, read_only=False):
@@ -224,17 +229,47 @@ def _card_body_lines(record):
                 return
 
 
-def _lines(path, record, facts=()):
+def _heading_context(body_lines, start_line, *, doc_title=None):
+    """Map 1-based line numbers to their enclosing Markdown section heading chain."""
+    heads = markdown_headings(body_lines)
+    if not heads:
+        return {}
+    stack = []
+    mapping = {}
+    skip_title = doc_title.casefold() if isinstance(doc_title, str) and doc_title else None
+    for index in range(len(body_lines)):
+        entry = heads.get(index)
+        if entry is not None:
+            level, title, _ = entry
+            while stack and stack[-1][0] >= level:
+                stack.pop()
+            if not (level == 1 and skip_title and title.casefold() == skip_title):
+                stack.append((level, title))
+            # A heading line already has its own title in body_terms; attach only parent headings.
+            if len(stack) > 1:
+                mapping[start_line + index] = " ".join(part for _, part in stack[:-1])
+        elif stack:
+            mapping[start_line + index] = " ".join(part for _, part in stack)
+    return mapping
+
+
+def _lines(path, record, facts=(), *, private_lines=None):
     _source_lines = search_sections.source_lines
     kind_type = record["type"]
     if kind_type == "person":
         for fact in facts:
             if fact["visibility"] == "shared":
-                yield (fact["cardLine"], fact["text"], "", False, fact["id"], fact["kind"], fact["direction"], False)
+                yield (fact["cardLine"], fact["text"], "", "", False, fact["id"], fact["kind"], fact["direction"], False)
         return
     if kind_type in ("unmanaged", "inbox", "original"):
+        raw_lines = record["text"].splitlines()
+        body_start = _yaml_frontmatter_end(raw_lines) if record.get("is_markdown") else 0
+        hmap = (_heading_context(raw_lines[body_start:], body_start + 1, doc_title=record.get("title"))
+                if record.get("is_markdown") else {})
         for number, text, kind in _plain_lines(record):
-            yield number, text, "", False, None, kind, None, False
+            if private_lines and number in private_lines:
+                continue
+            yield number, text, hmap.get(number, ""), "", False, None, kind, None, False
         return
     if kind_type in ("task", "plan", "objective", "key_result", "report_issue", "weekly_review"):
         field_names = (_TASK_EVIDENCE_FIELDS if kind_type == "task"
@@ -244,18 +279,20 @@ def _lines(path, record, facts=()):
             for key in field_names:
                 if record.get(key) is not None and key in record["field_lines"]:
                     number = record["field_lines"][key]
-                    yield number, raw[number - 1], "", False, None, "field", None, False
+                    yield number, raw[number - 1], "", "", False, None, "field", None, False
+        hmap = _heading_context(record["body"].splitlines(), record["body_start"], doc_title=record.get("title"))
         for number, text, kind in _card_body_lines(record):
-            yield number, text, "", False, None, kind, None, False
+            yield number, text, hmap.get(number, ""), "", False, None, kind, None, False
         return
     projected, hidden = project_layout.projection(record) if kind_type == "project" else ([], set())
     fields = {entry["line"]: entry for entry in projected}
+    hmap = _heading_context(record["body"].splitlines(), record["body_start"], doc_title=record.get("title"))
     if kind_type == "project":
         raw = record["raw"].splitlines()
         for key in storage.PROJECT_EVIDENCE_FIELDS:
             if record.get(key):
                 number = record["field_lines"][key]
-                yield number, raw[number-1], "", False, None, "field", None, False
+                yield number, raw[number-1], "", "", False, None, "field", None, False
     for number, line, history in _source_lines(path, record, hidden):
         entry = fields.get(number)
         brief = bool(entry and entry["field"] == "brief")
@@ -265,14 +302,14 @@ def _lines(path, record, facts=()):
         elif entry:
             suffix = " событие история " + (entry.get("date") or "")
         kind = "title" if number < record["body_start"] else _unicode_break_kind(line)
-        yield number, line, suffix, brief, None, kind, None, history
+        yield number, line, hmap.get(number, ""), suffix, brief, None, kind, None, history
 
 
 def _read_managed(path, kinds, optional_scalars):
-    data = path.read_bytes()
     try:
+        data = path.read_bytes()
         record, _ = storage._parse_record(path, data, kinds=kinds, optional_scalars=optional_scalars)
-    except storage.UnmanagedMarkdown:
+    except (storage.UnmanagedMarkdown, ValueError, OSError, UnicodeDecodeError):
         return None
     record["raw"] = data.decode("utf-8")
     return record
@@ -336,7 +373,17 @@ def _load_record(db, root, path, relative, archive_owners, skipped, *, include_e
     return None, ()
 
 
-def _index_file(db, root, relative, stamp, archive_owners, *, include_extended=False):
+def _private_source_lines(root):
+    """Map source SHA-256 digests to line numbers classified as personal in People/ cards."""
+    masked = {}
+    for _, _, facts in People(root).fact_cards(skipped=lambda _path: None):
+        for fact in facts:
+            if fact["visibility"] == "personal":
+                masked.setdefault(fact["sourceId"], set()).add(fact["line"])
+    return masked
+
+
+def _index_file(db, root, relative, stamp, archive_owners, *, include_extended=False, private_sources=None):
     path = storage._inside(root, relative)
     skipped = []
     record, facts = _load_record(db, root, path, relative, archive_owners, skipped,
@@ -355,28 +402,35 @@ def _index_file(db, root, relative, stamp, archive_owners, *, include_extended=F
                    (record["id"], record["type"], record["title"], json.dumps(aliases, ensure_ascii=False),
                     _normalize(" ".join(aliases)), record.get("direction"), record["revision"], names,
                     record.get("project_id"), archive_signature, key))
-        db.executemany("""INSERT INTO lines(document,line,text,terms_suffix,brief,fact_id,kind,direction,history)
-                          VALUES (?,?,?,?,?,?,?,?,?)""", ((key, *line) for line in _lines(path, record, facts)))
-        db.execute("""INSERT INTO fragments(rowid,title_terms,alias_terms,body_terms)
-                      SELECT rowid,title_terms,alias_terms,body_terms FROM fragment_terms
+        masked_lines = None
+        if record["type"] in ("inbox", "original") and private_sources is not None:
+            masked_lines = private_sources.get(record["revision"])
+        db.executemany("""INSERT INTO lines(document,line,text,heading,terms_suffix,brief,fact_id,kind,direction,history)
+                          VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                       ((key, *line) for line in _lines(path, record, facts, private_lines=masked_lines)))
+        db.execute("""INSERT INTO fragments(rowid,title_terms,alias_terms,heading_terms,body_terms)
+                      SELECT rowid,title_terms,alias_terms,heading_terms,body_terms FROM fragment_terms
                       WHERE rowid IN (SELECT key FROM lines WHERE document=?)""", (key,))
     if _stamp(path) != stamp:
         raise storage.ConflictError("Карточка изменилась во время индексирования. Повторите запрос.")
 
 
-def _update_documents(db, root, files, previous, changed, *, include_extended=False):
+def _update_documents(db, root, files, previous, changed, *, include_extended=False, private_sources=None):
     # Delete using the original indexed terms before replacing the source rows.
     for relative in changed & previous.keys():
         key = previous[relative]["key"]
-        db.execute("""INSERT INTO fragments(fragments,rowid,title_terms,alias_terms,body_terms)
-                      SELECT 'delete',rowid,title_terms,alias_terms,body_terms FROM fragment_terms
+        db.execute("""INSERT INTO fragments(fragments,rowid,title_terms,alias_terms,heading_terms,body_terms)
+                      SELECT 'delete',rowid,title_terms,alias_terms,heading_terms,body_terms FROM fragment_terms
                       WHERE rowid IN (SELECT key FROM lines WHERE document=?)""", (key,))
         db.execute("DELETE FROM lines WHERE document=?", (key,))
         db.execute("DELETE FROM documents WHERE key=?", (key,))
     archive_owners = {}
     for relative, stamp in files.items():
         if relative in changed:
-            _index_file(db, root, relative, stamp, archive_owners, include_extended=include_extended)
+            if private_sources is None and (relative.startswith("Inbox/") or relative.startswith("Sources/Originals/")):
+                private_sources = _private_source_lines(root)
+            _index_file(db, root, relative, stamp, archive_owners,
+                        include_extended=include_extended, private_sources=private_sources)
 
 
 def _owner_states(db):
@@ -389,9 +443,22 @@ def _sync(db, root, files, signature, *, include_extended=False):
     names = files.keys() | previous.keys()
     changed = {name for name in names if name not in previous or files.get(name) != previous[name]["stamp"]}
     archives = {name for name in names if name.startswith("Archive/ProjectHistory/")}
+    person_changed = any(
+        name.startswith("People/") or (name in previous and previous[name]["type"] == "person")
+        for name in changed
+    )
     removed_person_facts = any(previous[name]["type"] == "person" for name in changed & previous.keys())
+    private_sources = None
+    if person_changed and include_extended:
+        private_sources = _private_source_lines(root)
+        # Re-evaluate Inbox/ and Sources/Originals/ whenever People/ privacy classifications change.
+        changed |= {
+            name for name in names
+            if name.startswith("Inbox/") or name.startswith("Sources/Originals/")
+        }
     owners_before = _owner_states(db) if archives else {}
-    _update_documents(db, root, files, previous, changed - archives, include_extended=include_extended)
+    _update_documents(db, root, files, previous, changed - archives,
+                      include_extended=include_extended, private_sources=private_sources)
     if archives:
         # Routine edits of a project's active journal leave its cold parts indexed.
         owners_after = _owner_states(db)
@@ -446,18 +513,23 @@ def _update(root, database, *, force=False, include_extended=False):
 
 def rebuild(root):
     root = Path(root).resolve()
-    _update(root, _database(root), force=True, include_extended=False)
-    _update(root, _unified_database(root), force=True, include_extended=True)
+    _update(root, _database(root), force=True, include_extended=True)
+    # Remove retired legacy unified.sqlite3 cache when upgrading to the single unified index.
+    legacy = _database(root, "unified.sqlite3")
+    try:
+        if legacy.is_file() and not legacy.is_symlink():
+            legacy.unlink()
+    except OSError:
+        pass
 
 
 def unified_rebuild(root):
     """Force-rebuild the unified multi-scope FTS5 index from vault files."""
-    root = Path(root).resolve()
-    _update(root, _unified_database(root), force=True, include_extended=True)
+    rebuild(root)
 
 
 @contextmanager
-def _current(root, database, *, allow_sync=True, include_extended=False):
+def _current(root, database, *, allow_sync=True, include_extended=True):
     if database.is_file():
         _, signature = _manifest(root, include_extended=include_extended)
         with _connect(database, read_only=True) as db:
@@ -480,15 +552,15 @@ def _current(root, database, *, allow_sync=True, include_extended=False):
 
 @contextmanager
 def current(root, *, allow_sync=True):
-    """Pin one SQLite read transaction so catalogue and passages agree across writers."""
-    with _current(root, _database(root), allow_sync=allow_sync, include_extended=False) as result:
+    """Pin one SQLite read transaction on the unified catalogue and FTS5 index."""
+    with _current(root, _database(root), allow_sync=allow_sync, include_extended=True) as result:
         yield result
 
 
 @contextmanager
 def unified_current(root, *, allow_sync=True):
     """Pin one SQLite read transaction on the unified multi-scope search index."""
-    with _current(root, _unified_database(root), allow_sync=allow_sync, include_extended=True) as result:
+    with _current(root, _database(root), allow_sync=allow_sync, include_extended=True) as result:
         yield result
 
 
@@ -518,6 +590,38 @@ def find(db, identifier):
     if not rows:
         raise FileNotFoundError(f"Запись не найдена: {identifier}")
     return rows[0]
+
+
+def catalogue_paths(root, kind, folder, identifiers):
+    """Resolve specific managed IDs via the warm unified SQLite catalogue, or None to fall back."""
+    if not identifiers:
+        return []
+    prefix = folder.rstrip("/") + "/"
+    with optional(root, allow_sync=False) as db:
+        if db is None:
+            return None
+        try:
+            # Any unindexed file in this folder may be a malformed card that requires normal error reporting.
+            if db.execute(
+                "SELECT 1 FROM documents WHERE path LIKE ? AND type IS NULL LIMIT 1",
+                (prefix + "%",),
+            ).fetchone():
+                return None
+            dup = db.execute(
+                "SELECT id FROM documents WHERE type=? AND id IS NOT NULL GROUP BY id HAVING count(*)>1 LIMIT 1",
+                (kind,),
+            ).fetchone()
+            if dup is not None:
+                raise ValueError(f"Один ID найден в нескольких файлах: {dup[0]}")
+            wanted = list(identifiers)
+            placeholders = ",".join("?" for _ in wanted)
+            rows = db.execute(
+                f"SELECT path FROM documents WHERE type=? AND id IN ({placeholders}) ORDER BY path",
+                (kind, *wanted),
+            ).fetchall()
+            return [storage._inside(root, row["path"]) for row in rows]
+        except sqlite3.DatabaseError:
+            return None
 
 
 def _scope_filter(db, scope, column):

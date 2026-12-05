@@ -24,15 +24,15 @@ cd silver-system
 uv tool install .   # or: pipx install .  /  pip install -e .
 ```
 
-Initialize a new vault (or add Second Brain folders to an existing Obsidian vault) and point your MCP client at it:
+Initialize a new vault (including bundled agent skills `.agents/skills/`, `AGENTS.md`, and `CLAUDE.md`) and point your MCP client at it:
 
 ```sh
-second-brain --vault ~/Documents/MyVault init --lang en
+second-brain --vault ~/Documents/MyVault init --lang en --with-skills
 second-brain --vault ~/Documents/MyVault overview --brief
 second-brain --vault ~/Documents/MyVault work --port 0
 ```
 
-See [macOS & MCP setup](docs/macos-setup.md) for Codex, Claude Code, and Antigravity MCP configuration, editable installs, and `--web-port` / `--lang` options.
+See [macOS & MCP setup](docs/macos-setup.md) for Codex, Claude Code, and Antigravity MCP configuration, and [Quick capture & local OCR](docs/quick-capture.en.md) for macOS Vision/PDFKit extraction and Apple Shortcuts capture.
 
 ## Save a note and find it again
 

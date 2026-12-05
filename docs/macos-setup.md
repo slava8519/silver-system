@@ -60,11 +60,17 @@ Add `~/.venvs/second-brain/bin` to your `PATH` (or symlink `~/.venvs/second-brai
 Once installed, run `second-brain` from any directory and pass your vault folder via `--vault`:
 
 ```sh
-# Initialize a new vault (or add Second Brain folders to an existing Markdown folder)
-second-brain --vault ~/Documents/MyVault init --lang en
+# Initialize a new vault with bundled agent skills (.agents/skills/, AGENTS.md, CLAUDE.md)
+second-brain --vault ~/Documents/MyVault init --lang en --with-skills
+
+# Or update skills later in an existing vault without a separate ZIP
+second-brain --vault ~/Documents/MyVault install-skills --lang en
 
 # Print a brief summary of cards and folders
 second-brain --vault ~/Documents/MyVault overview --brief
+
+# Quick-capture text or a screenshot/PDF with local macOS Vision/PDFKit OCR
+second-brain --vault ~/Documents/MyVault quick-capture --file ~/Desktop/shot.png --ocr
 
 # Launch the local web dashboard (cards, inbox, Gantt charts, presentation mode)
 second-brain --vault ~/Documents/MyVault work --port 0
@@ -73,11 +79,11 @@ second-brain --vault ~/Documents/MyVault work --port 0
 second-brain --vault ~/Documents/MyVault check
 ```
 
-Your vault only stores your Markdown notes, attachments, `Settings/`, and the rebuildable `.second-brain/` SQLite search index — no `.runtime/` program copy is needed. For full workflow details, see the [User guide](guide.en.md) and [README](../README.md).
+Your vault only stores your Markdown notes, attachments, `Settings/`, `.agents/skills/`, and the rebuildable `.second-brain/search.sqlite3` unified FTS5 search index — no `.runtime/` program copy is needed. For full workflow details, see the [User guide](guide.en.md), [Quick capture & local OCR](quick-capture.en.md), and [README](../README.md).
 
 ## MCP configuration
 
-Second Brain ships a zero-dependency stdio MCP server exposing 15 focused tools (`vault_overview`, `vault_search`, `read_lines`, `record_get`, `record_write`, `record_lifecycle`, `inbox_manage`, `people_manage`, `project_updates`, `plan_gantt`, `task_manage`, `okr_manage`, `report_manage`, `vault_check`, and `open_web`).
+Second Brain ships a zero-dependency stdio MCP server exposing 21 typed tools: read-only tools with `readOnlyHint: true` (`vault_overview`, `vault_search`, `read_lines`, `record_get`, `inbox_read`, `people_read`, `plan_read`, `okr_read`, `report_read`, `vault_inspect`, `open_web`) plus explicit write/manage tools (`record_write`, `record_lifecycle`, `inbox_manage`, `people_manage`, `project_updates`, `plan_gantt`, `task_manage`, `okr_manage`, `report_manage`, `vault_check`).
 
 Verify the entrypoint directly in your terminal (press `Ctrl+D` to exit):
 

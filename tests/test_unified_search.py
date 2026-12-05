@@ -310,15 +310,15 @@ class UnifiedSearchTests(unittest.TestCase):
             self.assertEqual(search.unified_search(self.root, "гигантскийтекст"), [])
             self.assertEqual(len(search.unified_search(self.root, "валидноеслововходящего")), 1)
 
-        # Changing shared fact to personal wipes it from FTS and sqlite bytes
+        # Changing shared fact to personal wipes it from FTS and sqlite bytes in the single unified index
         person_path.write_text(
             person_path.read_text(encoding="utf-8").replace('"visibility":"shared"', '"visibility":"personal"'),
             encoding="utf-8",
         )
         self.assertEqual(search.unified_search(self.root, "открытый релиз", scopes=["person"]), [])
-        self.assertNotIn("открытый релиз".encode("utf-8"), (self.root / ".second-brain" / "unified.sqlite3").read_bytes())
         self.assertEqual(search.search(self.root, "открытый релиз"), [])
         self.assertNotIn("открытый релиз".encode("utf-8"), (self.root / ".second-brain" / "search.sqlite3").read_bytes())
+        self.assertFalse((self.root / ".second-brain" / "unified.sqlite3").exists())
 
     def test_incremental_sync_after_edits_deletes_conversions_and_cache_upgrade(self):
         it_dir = self._dir("ИТ")
@@ -366,10 +366,14 @@ class UnifiedSearchTests(unittest.TestCase):
         self.assertEqual(search.unified_search(self.root, "топаз"), [])
         self.assertEqual(search.unified_search(self.root, "Задача маяка", scopes=["task"]), [])
 
-        # Old version DB upgrades cleanly & corrupted FTS table rebuilds
-        db_path = self.root / ".second-brain" / "unified.sqlite3"
+        # Old version DB upgrades cleanly, cleans up legacy unified.sqlite3, and rebuilds corrupted FTS table
+        db_path = self.root / ".second-brain" / "search.sqlite3"
+        legacy_db = self.root / ".second-brain" / "unified.sqlite3"
+        legacy_db.write_bytes(b"legacy-cache")
+        search.rebuild(self.root)
+        self.assertFalse(legacy_db.exists())
         with closing(sqlite3.connect(db_path)) as db:
-            db.execute("PRAGMA user_version=12")
+            db.execute("PRAGMA user_version=13")
             db.commit()
         self.assertEqual(search.unified_search(self.root, "мрамор")[0]["id"], managed_id)
         with closing(sqlite3.connect(db_path)) as db:
@@ -505,6 +509,45 @@ class UnifiedSearchTests(unittest.TestCase):
         for bad_start, bad_end in ((0, 1), (2, 1), (999, 999), (True, 1), (1, False)):
             with self.subTest(bad_start=bad_start, bad_end=bad_end), self.assertRaises(ValueError):
                 search.read_lines(self.root, note_rel, bad_start, bad_end)
+
+    def test_section_heading_context_verb_stemming_and_catalogue_lookup(self):
+        direction = self._dir("Дом")
+        kitchen = storage.read_record(storage.create(
+            self.root,
+            "note",
+            "Ремонт квартиры",
+            "## Кухня\n### Вытяжка\nРешили поставить тихий канальный вентилятор.\n",
+            direction=direction["id"],
+        ))
+        noise = storage.read_record(storage.create(
+            self.root,
+            "note",
+            "Шумная заметка",
+            "Обсуждали канальный вариант для другой комнаты без решения.\n",
+            direction=direction["id"],
+        ))
+        # Query spans parent section heading ("Вытяжка") + body ("вентилятор") + Russian verb inflection ("решить" vs "Решили").
+        hits = search.unified_search(self.root, "решить вытяжка вентилятор")
+        self.assertGreaterEqual(len(hits), 1)
+        self.assertEqual(hits[0]["id"], kitchen["id"])
+        self.assertIn("тихий канальный вентилятор", hits[0]["text"])
+        # AND-first ranking places full heading+body match strictly above partial match.
+        hits2 = search.unified_search(self.root, "вытяжка канальный")
+        self.assertEqual(hits2[0]["id"], kitchen["id"])
+        self.assertGreater(hits2[0]["score"], hits2[1]["score"] if len(hits2) > 1 else 0)
+
+        # Warm SQLite catalogue accelerates single-task lookup without scanning unrelated task files.
+        svc = planning.Planning(self.root)
+        target_task = svc.create_task("Проверить клапан", direction=direction["id"])
+        for i in range(5):
+            svc.create_task(f"Посторонняя работа {i}", direction=direction["id"])
+        search.rebuild(self.root)
+        with patch.object(storage, "iter_markdown_paths", wraps=storage.iter_markdown_paths) as walks:
+            loaded = svc.task(target_task["id"])
+        self.assertEqual(loaded["title"], "Проверить клапан")
+        # iter_markdown_paths was NOT called for Tasks/ (only record_headers for direction if needed).
+        task_walks = [call for call in walks.call_args_list if call.kwargs.get("folders") == ("Tasks",)]
+        self.assertEqual(task_walks, [])
 
 
 if __name__ == "__main__":

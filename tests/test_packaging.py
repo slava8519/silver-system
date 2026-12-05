@@ -39,6 +39,11 @@ def _stage_source_copy(dest):
         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
     )
     shutil.copytree(ROOT / "docs", dest / "docs")
+    shutil.copytree(
+        ROOT / ".agents" / "skills",
+        dest / ".agents" / "skills",
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+    )
 
 
 def _clean_env(extra=None):
@@ -158,6 +163,7 @@ class PackagingTests(unittest.TestCase):
                 self.assertTrue(any(n.endswith(".data/data/share/second-brain/docs/guide.md") for n in names))
                 self.assertTrue(any(n.endswith(".data/data/share/second-brain/docs/guide.en.md") for n in names))
                 self.assertTrue(any(n.endswith(".data/data/share/second-brain/docs/macos-setup.md") for n in names))
+                self.assertTrue(any(n.endswith(".data/data/share/second-brain/skills/brain-start/SKILL.md") for n in names))
                 for forbidden in ("private/", "tests/", "examples/", "plugins/", "tools/"):
                     self.assertFalse(any(n.startswith(forbidden) for n in names), forbidden)
 
@@ -178,15 +184,21 @@ class PackagingTests(unittest.TestCase):
             env = _clean_env()
 
             init = subprocess.run(
-                [str(cli), "--vault", str(vault), "init", "--lang", "en"],
+                [str(cli), "--vault", str(vault), "init", "--lang", "en", "--with-skills"],
                 cwd=outside,
                 env=env,
                 check=True,
                 capture_output=True,
                 text=True,
             )
-            self.assertEqual(json.loads(init.stdout)["vault"], str(vault))
+            init_payload = json.loads(init.stdout)
+            self.assertEqual(init_payload["vault"], str(vault))
+            self.assertEqual(init_payload["skills"]["skillsCount"], 12)
             self.assertTrue((vault / "Home.md").is_file())
+            self.assertTrue((vault / ".agents/skills/brain-start/SKILL.md").is_file())
+            self.assertTrue((vault / ".agents/second-brain-manifest.json").is_file())
+            self.assertTrue((vault / "AGENTS.md").is_file())
+            self.assertTrue((vault / "CLAUDE.md").is_file())
             self.assertFalse((vault / ".runtime").exists())
 
             overview = subprocess.run(

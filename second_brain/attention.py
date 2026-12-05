@@ -5,8 +5,9 @@ from __future__ import annotations
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import check_snapshots
+from . import check_snapshots, okr_core, plan_scope_rules, storage
 from .batch import Batch
+from .cycle_snapshots import closed_metadata, frozen_rows
 from .gantt_feedback import GanttFeedback
 from .planning import Planning
 
@@ -46,56 +47,109 @@ def overview_attention(root, *, upcoming_limit=5):
     overdue_count = 0
     delay_count = 0
     soon_count = 0
-    seen_tasks = set()
     try:
         planning_svc = Planning(vault_root)
-        all_plans = planning_svc.plans()
-        active_plans = [p for p in all_plans if p.get("status") != "closed"]
-        for plan in active_plans[:8]:
-            try:
-                view = planning_svc.view(plan["id"])
-            except (OSError, ValueError):
+        with storage._vault_lock(planning_svc.root, write=False):
+            plan_entries = list(planning_svc._read_entries("plan"))
+            closed_by_id = {rec["id"]: closed_metadata(rec) for _, _, rec, _ in plan_entries}
+            active_records = [(p, rec) for p, _, rec, _ in plan_entries if closed_by_id[rec["id"]] is None]
+            active_plans = [planning_svc._plan_summary(p, rec, None) for p, rec in active_records]
+            active_ids = {rec["id"] for _, rec in active_records}
+            linked = okr_core.plan_task_ids(planning_svc.root, active_ids) if active_ids else {}
+
+            # Map each task to its first active (non-excluded) plan, and track tasks
+            # that belong solely to closed historical snapshots so we don't resurrect them.
+            active_task_plan = {}
+            all_active_members = set()
+            for _, rec in active_records:
+                plan_id = rec["id"]
+                plan_title = rec["title"]
+                members = planning_svc.member_ids(rec, linked.get(plan_id, ()))
+                excluded = set()
+                try:
+                    excluded = {
+                        item["id"] for item in plan_scope_rules.decisions(rec, root=planning_svc.root)
+                        if item.get("kind") == "task"
+                    }
+                except (OSError, ValueError):
+                    pass
+                for tid in members:
+                    all_active_members.add(tid)
+                    if tid not in excluded and tid not in active_task_plan:
+                        active_task_plan[tid] = (plan_id, plan_title)
+
+            closed_only_tasks = set()
+            for _, _, rec, _ in plan_entries:
+                closed = closed_by_id[rec["id"]]
+                if closed is not None:
+                    for row in frozen_rows(rec, closed):
+                        tid = row.get("id")
+                        if tid and tid not in all_active_members:
+                            closed_only_tasks.add(tid)
+
+            task_rows = [(p, rec) for p, _, rec, _ in planning_svc._read_entries("task")]
+
+        parent_ids = {
+            rec[field]
+            for _, rec in task_rows
+            for field in ("project", "direction")
+            if rec.get(field)
+        }
+        parent_titles = (
+            {r["id"]: r["title"] for r in storage.record_headers(planning_svc.root, ("project", "direction"), parent_ids, skip_invalid=True)}
+            if parent_ids
+            else {}
+        )
+
+        for _, rec in task_rows:
+            tid = rec.get("id")
+            if not tid or rec.get("completed"):
                 continue
-            for row in view.get("items", []):
-                tid = row.get("id")
-                if not tid or tid in seen_tasks or row.get("missing") or row.get("exclusion") or row.get("completed"):
-                    continue
-                status_val = str(row.get("status") or "").strip().lower()
-                if status_val in _CLOSED_STATUSES:
-                    continue
-                due = row.get("due")
-                forecast = row.get("forecast")
-                state = None
-                priority = 9
-                if due and due < today_iso:
-                    state = "overdue"
-                    priority = 0
-                    overdue_count += 1
-                elif due and forecast and forecast > due:
-                    state = "delay"
-                    priority = 1
-                    delay_count += 1
-                elif due and today_iso <= due <= soon_iso:
-                    state = "soon"
-                    priority = 2
-                    soon_count += 1
-                if state is not None:
-                    seen_tasks.add(tid)
-                    upcoming_candidates.append((
-                        priority,
-                        due or forecast or "",
-                        row.get("title") or "",
-                        {
-                            "id": tid,
-                            "title": row.get("title") or tid,
-                            "kind": row.get("kind") or "task",
-                            "planId": plan["id"],
-                            "planTitle": plan.get("title") or "",
-                            "due": due,
-                            "forecast": forecast,
-                            "state": state,
-                        },
-                    ))
+            # Skip tasks excluded from every active plan they belong to, or tasks
+            # archived solely inside closed historical snapshots.
+            if tid in all_active_members and tid not in active_task_plan:
+                continue
+            if tid in closed_only_tasks:
+                continue
+            status_val = str(rec.get("status") or "").strip().lower()
+            if status_val in _CLOSED_STATUSES:
+                continue
+            due = rec.get("due")
+            forecast = rec.get("forecast")
+            state = None
+            priority = 9
+            if due and due < today_iso:
+                state = "overdue"
+                priority = 0
+                overdue_count += 1
+            elif due and forecast and forecast > due:
+                state = "delay"
+                priority = 1
+                delay_count += 1
+            elif due and today_iso <= due <= soon_iso:
+                state = "soon"
+                priority = 2
+                soon_count += 1
+            if state is not None:
+                plan_id, plan_title = active_task_plan.get(tid, (None, ""))
+                project_id = rec.get("project")
+                direction_id = rec.get("direction")
+                context_title = plan_title or parent_titles.get(project_id) or parent_titles.get(direction_id) or ""
+                item = {
+                    "id": tid,
+                    "title": rec.get("title") or tid,
+                    "kind": "milestone" if rec.get("task_kind") == "milestone" else "task",
+                    "planId": plan_id,
+                    "planTitle": context_title,
+                    "due": due,
+                    "forecast": forecast,
+                    "state": state,
+                }
+                if project_id:
+                    item["projectId"] = project_id
+                if direction_id:
+                    item["directionId"] = direction_id
+                upcoming_candidates.append((priority, due or forecast or "", item["title"], item))
     except (OSError, ValueError):
         pass
 

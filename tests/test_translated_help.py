@@ -5,11 +5,11 @@ import re
 import unittest
 from urllib.parse import unquote, urlsplit
 
-from second_brain.guide_web import PAGES, handbook
+from second_brain.guide_web import PAGES, SINGLE_LANG_PAGES, _link, handbook
 
 
 ROOT = Path(__file__).resolve().parents[1]
-GUIDES = ("guide", "gantt", "vault-check", "demo-scenarios", "concept", "entities-and-folders")
+GUIDES = ("guide", "gantt", "vault-check", "concept", "entities-and-folders", "quick-capture")
 
 
 class HelpStructure(HTMLParser):
@@ -93,3 +93,13 @@ class TranslatedHelpTests(unittest.TestCase):
                         anchors = {re.sub(r"[^\w -]", "", h.lower()).replace(" ", "-") for h in headings}
                         anchors.update(re.findall(r'<a (?:name|id)="([^"]+)"', content))
                         self.assertIn(unquote(link.fragment), anchors)
+
+    def test_handbook_rewrites_local_dashboard_links_and_serves_macos_setup_offline(self):
+        self.assertEqual(_link("http://127.0.0.1:8766/#inbox", "ru"), "/#inbox")
+        self.assertEqual(_link("http://127.0.0.1:8768/#activity?view=plans", "en"), "/#activity?view=plans")
+        self.assertEqual(_link("http://127.0.0.1:8766/about.html#system-map", "en"), "/about.html?lang=en#system-map")
+        self.assertEqual(_link("macos-setup.md", "en"), "/guide?page=macos-setup&lang=en")
+        self.assertIn("macos-setup", SINGLE_LANG_PAGES)
+        rendered = handbook("macos-setup", "en", "/guide?page=macos-setup&lang=en")
+        self.assertIn("macOS Setup Guide", rendered)
+        self.assertIn("second-brain-mcp", rendered)

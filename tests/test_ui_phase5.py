@@ -98,6 +98,32 @@ class UIPhase5Tests(unittest.TestCase):
             body = self.get(asset)
             self.assertGreater(len(body), 50, asset)
 
+    def test_attention_includes_standalone_tasks_and_search_avoids_n_plus_1_plan_walks(self):
+        from unittest.mock import patch
+
+        yesterday = (date.today() - timedelta(days=3)).isoformat()
+        standalone = self.planning.create_task("Заменить фильтр воды", direction=self.area["id"], due=yesterday)
+        project = storage.read_record(storage.create(self.root, "project", "Ремонт", direction=self.area["id"]))
+        proj_task = self.planning.create_task("Заказать плитку", project=project["id"], due=yesterday)
+
+        att = self.get("/api/overview/attention")
+        self.assertEqual(att["overdueCount"], 3)
+        by_id = {item["id"]: item for item in att["upcoming"]}
+        self.assertIn(standalone["id"], by_id)
+        self.assertIsNone(by_id[standalone["id"]]["planId"])
+        self.assertEqual(by_id[standalone["id"]]["directionId"], self.area["id"])
+        self.assertEqual(by_id[standalone["id"]]["planTitle"], "Дом")
+        self.assertIn(proj_task["id"], by_id)
+        self.assertEqual(by_id[proj_task["id"]]["projectId"], project["id"])
+        self.assertEqual(by_id[proj_task["id"]]["planTitle"], "Ремонт")
+
+        # Multiple matching tasks in /api/search must scan active plans at most once.
+        with patch.object(Planning, "active_memberships", wraps=Planning.active_memberships, autospec=True) as calls:
+            res = self.get("/api/search", q="Проверить OR Собрать OR Заменить OR Заказать", limit="12")
+            task_hits = [item for item in res["items"] if item["type"] == "task"]
+            self.assertGreaterEqual(len(task_hits), 2)
+            self.assertEqual(calls.call_count, 1)
+
     def test_phase5_ui_end_to_end_in_chromium(self):
         chrome = (shutil.which("chromium") or shutil.which("google-chrome")
                   or "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")

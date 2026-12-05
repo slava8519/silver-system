@@ -16,6 +16,11 @@ def command_line():
     commands = parser.add_subparsers(dest="command", required=True)
     init = commands.add_parser("init", help="подготовить пустое хранилище или дополнить существующее")
     init.add_argument("--lang", choices=("ru", "en"), help="language for new starter pages / язык новых стартовых страниц")
+    init.add_argument("--with-skills", action="store_true",
+                      help="также установить навыки .agents/skills/, AGENTS.md и CLAUDE.md из пакета")
+    skills_cmd = commands.add_parser("install-skills", help="установить или обновить навыки агентов из пакета")
+    skills_cmd.add_argument("--lang", choices=("ru", "en"), help="язык стартовых инструкций AGENTS.md")
+    skills_cmd.add_argument("--force", action="store_true", help="перезаписать локально изменённые файлы навыков")
     work = commands.add_parser("work", help="открыть рабочее хранилище в локальной оболочке")
     work.add_argument("--port", type=int, default=8766)
     work.add_argument("--lang", choices=("ru", "en"), help="initial interface language / язык интерфейса")
@@ -96,6 +101,19 @@ def command_line():
     migrate.add_argument("--apply", action="store_true", help="записать JSON-файлы состояния (без флага — предпросмотр)")
     migrate.add_argument("--strip-markdown", action="store_true",
                          help="очистить перенесённые служебные комментарии из Markdown-карточек")
+    ocr_cmd = commands.add_parser("extract-text", help="распознать текст из изображения или PDF во входящих (локальный macOS Vision/PDFKit)")
+    ocr_cmd.add_argument("path", help="относительный путь к файлу в Inbox/ или Sources/Originals/")
+    ocr_cmd.add_argument("--force", action="store_true", help="перезаписать существующий .ocr.md")
+    ocr_cmd.add_argument("--max-pages", type=int, default=50, help="максимум страниц PDF (1–200)")
+    ocr_cmd.add_argument("--lang", choices=("ru", "en"), help="язык заголовков результата")
+    quick_cmd = commands.add_parser("quick-capture", help="быстро положить текст, stdin или файл во входящие (для Shortcuts/Raycast)")
+    quick_group = quick_cmd.add_mutually_exclusive_group(required=True)
+    quick_group.add_argument("--text", help="текст заметки или выдержки")
+    quick_group.add_argument("--stdin", action="store_true", help="прочитать UTF-8 текст из stdin")
+    quick_group.add_argument("--file", type=Path, help="путь к файлу, скриншоту или PDF")
+    quick_cmd.add_argument("--title", help="необязательное название для текстовой записи")
+    quick_cmd.add_argument("--ocr", action="store_true", help="сразу распознать текст, если передано изображение или PDF")
+    quick_cmd.add_argument("--lang", choices=("ru", "en"), help="язык заголовков OCR-результата")
     intake_cli.add_commands(commands)
     planning_cli.add_commands(commands)
     okr_cli.add_commands(commands)
@@ -159,13 +177,24 @@ def run(args):
         return serve(root, args.port, language=args.lang)
     if args.command == "init":
         storage.initialize(root, language=args.lang)
-        return {"vault": str(root)}
-    if not root.is_dir():
-        raise FileNotFoundError(f"Хранилище не найдено: {root}")
+        result = {"vault": str(root)}
+        if getattr(args, "with_skills", False):
+            from . import skills_install
+            result["skills"] = skills_install.install_skills(root, language=args.lang)
+        return result
+    if args.command == "install-skills":
+        from . import skills_install
+        return skills_install.install_skills(root, language=args.lang, force=args.force)
     if args.command == "mcp":
+        if root.exists() and not root.is_dir():
+            raise ValueError(f"Ожидался каталог хранилища: {root}")
+        if not root.exists() and not root.parent.is_dir():
+            raise FileNotFoundError(f"Хранилище не найдено: {root}")
         from .mcp_server import serve_stdio
         serve_stdio(root, lang=args.lang, web_port=args.web_port)
         return None
+    if not root.is_dir():
+        raise FileNotFoundError(f"Хранилище не найдено: {root}")
     if args.command == "check":
         from .vault_check import check_vault
         return check_vault(root, limit=args.limit, offset=args.offset, snapshot=args.snapshot)
@@ -189,6 +218,28 @@ def run(args):
     if args.command == "migrate-state":
         from .state_migrate import migrate_state
         return migrate_state(root, apply=args.apply, strip_markdown=args.strip_markdown)
+    if args.command == "extract-text":
+        from . import extract_text
+        return extract_text.extract_inbox_text(
+            root,
+            args.path,
+            force=args.force,
+            max_pages=args.max_pages,
+            language=args.lang,
+        )
+    if args.command == "quick-capture":
+        from . import capture, extract_text
+        svc = capture.Capture(root)
+        if args.file is not None:
+            file_path = args.file.expanduser()
+            if not file_path.is_file() or file_path.is_symlink():
+                raise ValueError(f"Ожидался обычный файл: {file_path}")
+            saved = svc.save_file(file_path.name, file_path.read_bytes())
+            if args.ocr and extract_text.is_extractable(saved["path"]):
+                saved["extracted"] = extract_text.extract_inbox_text(root, saved["path"], language=args.lang)
+            return saved
+        raw_text = sys.stdin.read() if args.stdin else args.text
+        return svc.save_text(raw_text, args.title)
     if args.command == "map":
         return relation_map_cli.run(root, args)
     if getattr(args, "teams", False):

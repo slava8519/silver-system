@@ -1446,6 +1446,10 @@ export const enMessages = {
   "Создать заметку": "Create note",
   "Срочных задач и неразобранных входящих сейчас нет.": "No urgent tasks or unprocessed Inbox items right now.",
   "Требует внимания": "Needs attention",
+  "Распознать текст (OCR)": "Extract text (OCR)",
+  "Распознаём текст…": "Extracting text…",
+  "Текст: ": "Text: ",
+  "Текст распознан и сохранён в Inbox": "Text extracted and saved to Inbox",
   "Человек": "Person",
   "строка ": "line ",
   "↑↓ выбор · Enter открыть · Esc закрыть": "↑↓ select · Enter open · Esc close"

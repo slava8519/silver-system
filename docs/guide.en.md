@@ -316,48 +316,22 @@ For the next page, substitute the returned ID in `check --snapshot ID --limit 5 
 
 After each saved Inbox review, the system checks the processing record and archived original, including an attachment. After processing a non-empty queue, Codex also runs a full vault check. It looks for duplicate IDs, broken record links, invalid area rules, changed quotations and altered originals. The check reads vault data. It reports its scope and issue count separately from write receipts and owner questions. [Interpret the result](../.agents/skills/brain-vault/SKILL.md#проверить-хранилище) · [Check options and scope](vault-check.en.md)
 
-## Explore the guided demo
-
-The [local guide](http://127.0.0.1:8765/) opens after starting the demo. From the source checkout, use the following command for a new English demo vault. Restart it with the same path.
-
-```sh
-python3 -m second_brain --vault local/DemoVaultEN demo --lang en
-```
-
-The first run creates a dedicated vault with three examples. Choose **Start the guide** or select any example card. Pick a question, read the answer and open the source. The guide reopens the file and highlights the cited line. An area is complete once you have opened the sources for all its questions. In **Personal life**, ask **“Where is the spare key from the travel kit?”** The answer reads **“The spare key is in the blue pouch.”** In a fresh English vault it cites `Notes/Travel checklist.md`, line 9.
-
-Use [Ask your records](http://127.0.0.1:8765/#ask) from the home page or from any example. Try “What did we decide for Beacon and Orbit?” The search covers the example projects and notes across all three areas. Each project returns its own Markdown passage and line link. Open the excerpt beneath the answer, copy the link, or open it in a separate tab to read the entire record. The same field searches the personal checklist and fragrance observations.
-
-Choose **Add your own area**, enter a topic name, note title and fact, then ask a question about the note. Records are saved under `local/DemoVaultEN/Directions` and `local/DemoVaultEN/Notes`. They reappear under your areas after restart. Viewing progress is kept in this browser. The guide uses local files and search and can run without an AI account.
-
-### Remove demo data and keep your own records
-
-Choose **Remove demo data** from the guide’s home page or your example vault’s working **Overview**. Preview how many files will be archived and how many will stay. You can cancel. After confirmation the same URL opens that vault’s working dashboard.
-
-Your records, edited examples and sample files your records depend on remain in place. Removed examples are collected in a single ZIP under `Archive/DemoCleanup/`, preserving their relative paths. The overview gives the counts kept and archived. When every sample stays, the dashboard opens without creating a ZIP. If an earlier release created an empty archive because of references under the program folder, reopen **Remove demo data** after updating and check the new preview. Running `demo` on the same path after conversion opens the working dashboard. For a different existing vault, use `python3 -m second_brain --vault "/path/to/vault" work`.
-
-Ask Codex, “Show which demo records can be removed from my practice vault.” [Vault commands](../.agents/skills/brain-vault/SKILL.md)
-
 ## Try the command line
 
-Run these from the source checkout. The commands use Python 3.9+ with SQLite FTS5 and the Python standard library.
+Run these from the source checkout (or using the installed `second-brain` command). The commands use Python 3.9+ with SQLite FTS5 and the Python standard library.
 
 ```sh
-python3 -m second_brain --vault "local/My Examples" examples --lang en
-python3 -m second_brain --vault "local/My Examples" search "What must the Beacon team test before the cutover?"
+python3 examples/working_vault.py "local/My Examples"
+second-brain --vault "local/My Examples" search "Меридиан"
 ```
 
-Open `Home.md` in the new vault to visit the three areas. `search` includes a path and line numbers. To inspect an exact match, pass the path and range from your result to `read`, for example:
+Open `Home.md` in the new vault to browse the example areas. `search` includes a path and line numbers. To inspect an exact match, pass the path and range from your result to `read`, for example:
 
 ```sh
-python3 -m second_brain --vault "local/My Examples" read "Projects/Order database migration.md" 11 11
+second-brain --vault "local/My Examples" read "Projects/Меридиан.md" 1 12
 ```
 
-In a fresh chat with an assistant that can run local commands, give the source directory and vault path. For example:
-
-> In this project, use `python3 -m second_brain --vault "local/My Examples"`. What did the Orbit team agree to use for sign-in at the first release? Use `search`, verify the passage with `read`, then give the file and lines. Tell me if the source does not establish the answer.
-
-Then ask where the spare key is, or how Cedar smelled after 24 hours. For the fragrance question check whether the recorded observation covers that interval. Use a new path for another clean set of examples. `examples` creates a new vault.
+In a fresh chat with an assistant connected to the `second-brain` MCP server (or with CLI access), ask about the records, verify the passage with `read_lines`, and cite the file and line numbers. Use a new path for another clean set of examples.
 
 ## Add your own topic
 
@@ -385,8 +359,8 @@ You can edit Markdown by hand. For a CLI edit, first read `show ID`, then run `u
 - [Automated tests](../tests/). Reproducible CLI, vault and interface scenarios.
 - [Instructions for agents working on this project](../AGENTS.md).
 - [Product concept and design](concept.en.md).
-- [Guided demo walkthrough](demo-scenarios.en.md). Start with a familiar example and add a topic of your own.
 - [Entities and folder design](entities-and-folders.en.md).
+- [macOS & MCP setup](macos-setup.md).
 - [Example data](../examples/). Vault generators with fictional records.
 
 ## Source and release status

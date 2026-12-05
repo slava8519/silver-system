@@ -28,6 +28,12 @@ EXPECTED_TOOLS = [
     "okr_manage",
     "report_manage",
     "vault_check",
+    "inbox_read",
+    "people_read",
+    "plan_read",
+    "okr_read",
+    "report_read",
+    "vault_inspect",
     "open_web",
 ]
 
@@ -660,12 +666,35 @@ class MCPServerTests(unittest.TestCase):
         self.assertIn("Unknown tool", unknown_err)
 
     def test_console_entrypoint_main_validates_vault(self):
-        missing = self.root.parent / "MissingVault"
+        missing_parent = self.root.parent / "NoSuchParent" / "MissingVault"
         err = io.StringIO()
         with redirect_stderr(err):
-            rc = mcp_server.main(["--vault", str(missing)])
+            rc = mcp_server.main(["--vault", str(missing_parent)])
         self.assertEqual(rc, 1)
         self.assertIn("Vault directory not found", err.getvalue())
+
+        not_a_dir = self.root.parent / "regular-file.txt"
+        not_a_dir.write_text("file", encoding="utf-8")
+        err2 = io.StringIO()
+        with redirect_stderr(err2):
+            rc2 = mcp_server.main(["--vault", str(not_a_dir)])
+        self.assertEqual(rc2, 1)
+        self.assertIn("not a directory", err2.getvalue())
+
+        # A not-yet-created vault under an existing parent starts cleanly so vault_check(action="init") works.
+        new_vault = self.root.parent / "FreshViaMCP"
+        req = json.dumps({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "vault_check", "arguments": {"action": "init", "language": "en"}},
+        }) + "\n"
+        out = io.StringIO()
+        mcp_server.serve_stdio(new_vault, lang="en", stdin=io.StringIO(req), stdout=out)
+        resp = json.loads(out.getvalue().strip())
+        self.assertFalse(resp["result"]["isError"], resp)
+        self.assertTrue((new_vault / "Directions").is_dir())
+        self.assertTrue((new_vault / "Home.md").is_file())
 
     def test_security_rejections_delete_and_module_entrypoint(self):
         server = mcp_server.SecondBrainMCPServer(self.root, lang="en")
@@ -1680,9 +1709,21 @@ class MCPServerTests(unittest.TestCase):
             for key in ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"):
                 self.assertIn(key, ann, f"Missing {key} on {name}")
             self.assertFalse(ann["openWorldHint"], name)
-        for ro in ("vault_overview", "vault_search", "read_lines", "record_get"):
+        for ro in (
+            "vault_overview",
+            "vault_search",
+            "read_lines",
+            "record_get",
+            "inbox_read",
+            "people_read",
+            "plan_read",
+            "okr_read",
+            "report_read",
+            "vault_inspect",
+        ):
             self.assertTrue(tools[ro]["annotations"]["readOnlyHint"], ro)
             self.assertFalse(tools[ro]["annotations"]["destructiveHint"], ro)
+            self.assertTrue(tools[ro]["annotations"]["idempotentHint"], ro)
         self.assertTrue(tools["open_web"]["annotations"]["readOnlyHint"])
         self.assertTrue(tools["record_lifecycle"]["annotations"]["destructiveHint"])
 
@@ -1957,6 +1998,39 @@ class MCPServerTests(unittest.TestCase):
             self.assertTrue((empty_vault / "Home.md").is_file())
         finally:
             init_srv.close()
+
+        # 1b. vault_check(action="init", with_skills=True) installs bundled skills in one step,
+        # and read-only tools work cleanly while rejecting mutating flags/actions.
+        with_skills_vault = Path(self._tmp.name).resolve() / "SkillsVault"
+        sk_srv = mcp_server.SecondBrainMCPServer(with_skills_vault, lang="en")
+        try:
+            init_res = sk_srv.call_tool("vault_check", {"action": "init", "language": "en", "with_skills": True})
+            self.assertFalse(init_res["isError"], init_res)
+            self.assertEqual(init_res["structuredContent"]["skills"]["skillsCount"], 12)
+            self.assertTrue((with_skills_vault / ".agents/skills/brain-start/SKILL.md").is_file())
+            self.assertTrue((with_skills_vault / ".agents/second-brain-manifest.json").is_file())
+            self.assertTrue((with_skills_vault / "AGENTS.md").is_file())
+            self.assertTrue((with_skills_vault / "CLAUDE.md").is_file())
+            # Repeat install_skills is idempotent (0 filesChanged).
+            repeat = sk_srv.call_tool("vault_check", {"action": "install_skills"})
+            self.assertFalse(repeat["isError"], repeat)
+            self.assertEqual(repeat["structuredContent"]["filesChanged"], 0)
+            # Read-only tools succeed for reads and reject writes.
+            self.assertFalse(sk_srv.call_tool("inbox_read", {"action": "new"})["isError"])
+            self.assertTrue(sk_srv.call_tool("inbox_read", {"action": "capture_text", "text": "x"})["isError"])
+            self.assertFalse(sk_srv.call_tool("people_read", {"action": "owner_context"})["isError"])
+            self.assertTrue(sk_srv.call_tool("people_read", {"action": "owner_context", "owner": "x", "revision": "r"})["isError"])
+            self.assertFalse(sk_srv.call_tool("plan_read", {"action": "list"})["isError"])
+            self.assertTrue(sk_srv.call_tool("plan_read", {"action": "task_scenario", "id": "x", "revision": "r"})["isError"])
+            self.assertFalse(sk_srv.call_tool("okr_read", {"action": "list"})["isError"])
+            self.assertTrue(sk_srv.call_tool("okr_read", {"action": "create_kr"})["isError"])
+            self.assertFalse(sk_srv.call_tool("report_read", {"action": "templates"})["isError"])
+            self.assertTrue(sk_srv.call_tool("report_read", {"action": "templates", "body": "x"})["isError"])
+            self.assertFalse(sk_srv.call_tool("vault_inspect", {"action": "check"})["isError"])
+            self.assertTrue(sk_srv.call_tool("vault_inspect", {"action": "check", "snapshot": "new"})["isError"])
+            self.assertFalse(sk_srv.call_tool("vault_inspect", {"action": "migrate_state_preview"})["isError"])
+        finally:
+            sk_srv.close()
 
         # 2. vault_check(action="verify_citations") verifies both path+line+quote and id+line+ref citations.
         dir_rec = storage.read_record(storage.create(self.root, "direction", "Platform", "Core platform"))

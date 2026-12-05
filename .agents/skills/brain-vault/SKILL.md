@@ -3,18 +3,18 @@ name: brain-vault
 description: Проверить целостность второго мозга, связи карточек и оригиналы после разбора Inbox или по требованию. Обновить сводки и истории, подготовить хранилище, открыть или перезапустить веб-оболочку, пересобрать поисковый индекс.
 ---
 
-Если подключён MCP-сервер `second-brain`, вызывай его инструменты напрямую. К CLI (`second-brain --vault "$VAULT" ...`, из `.runtime` — `python3 -m second_brain --vault .. ...`) переходи только когда MCP недоступен.
+Если подключён MCP-сервер `second-brain`, вызывай его инструменты напрямую (для чистой диагностики без записи используй `vault_inspect`). К CLI (`second-brain --vault "$VAULT" ...`) переходи только когда MCP недоступен.
 
 | Задача | Инструмент MCP / CLI и назначение |
 |---|---|
-| «Проверь второй мозг» | `vault_check(action="check", snapshot="new", limit=5)` проверит карточки, правила направлений, квитанции и оригиналы. [Как прочитать замечания](#проверить-хранилище) |
-| Пакетно проверить цитаты | `vault_check(action="verify_citations", citations=[...])` за один вызов проверит до 20 ссылок (`{path, line, quote?}` или `{id, line, ref}`) на актуальность строк и совпадение цитат. |
+| «Проверь второй мозг» | `vault_inspect(action="check", limit=5)` (read-only без записи снимка) или `vault_check(action="check", snapshot="new", limit=5)` (с сохранением снимка для «Требует внимания»). [Как прочитать замечания](#проверить-хранилище) |
+| Пакетно проверить цитаты | `vault_inspect(action="verify_citations", citations=[...])` (read-only; также доступно в `vault_check`) за один вызов проверит до 20 ссылок (`{path, line, quote?}` или `{id, line, ref}`) на актуальность строк и совпадение цитат. |
 | «Обнови все сводки и истории» | `vault_check(action="refresh_all")` за один проход сверит карточки ваулта и вернёт счётчики по типам. [Как прочитать результат](#обнови-все-сводки-и-истории) |
 | Архивировать историю проектов | Составь [предпросмотр по кварталам](../brain-record/SKILL.md#квартальный-архив-проекта) через `project_updates(action="archive_history", ...)` и примени согласованный перенос. |
 | Открыть или перезапустить веб-оболочку | `open_web(view="overview", lang="ru"\|"en", open_browser=true, restart=false\|true)` запустит, переиспользует или перезапустит локальный сервер и откроет его в системном браузере (в настольном Codex при необходимости открой URL через `open_in_codex`, иначе передай ссылку). Не делегируй открытие локальной веб-оболочки встроенному `browser`/webview-субагенту и не ищи порты через shell (`ps`/`lsof`/`curl`/`grep`). Если обновился Python-код `second-brain`, попроси пользователя перезапустить MCP-сервер в клиенте, чтобы подхватились новые модули. CLI (когда MCP недоступен): `work --port 0` (по умолчанию 8766). |
-| Восстановить поисковый индекс | `vault_check(action="rebuild")` пересоберёт индекс FTS5 из Markdown (CLI: `rebuild`). Обычный поиск сам подхватывает новые, изменённые, перемещённые и удалённые файлы. |
-| Вынести служебное состояние в JSON | `vault_check(action="migrate_state", apply=false, strip_markdown=false)` покажет предпросмотр переноса старых HTML-комментариев в `Settings/State/` (с `apply=true` перенесёт, со `strip_markdown=true` безопасно очистит перенесённые комментарии без сдвига цитат; CLI: `migrate-state [--apply] [--strip-markdown]`). |
-| Начать с пустого хранилища | `vault_check(action="init", language="ru"\|"en")` создаст папки и стартовые страницы (CLI: `second-brain --vault "$VAULT" init --lang ru\|en`). |
+| Восстановить поисковый индекс | `vault_check(action="rebuild")` пересоберёт единый индекс FTS5 (`search.sqlite3`) из Markdown (CLI: `rebuild`). Обычный поиск сам подхватывает новые, изменённые, перемещённые и удалённые файлы. |
+| Вынести служебное состояние в JSON | `vault_inspect(action="migrate_state_preview")` покажет предпросмотр переноса старых HTML-комментариев в `Settings/State/`; `vault_check(action="migrate_state", apply=true, strip_markdown=true)` перенесёт и безопасно очистит комментарии (CLI: `migrate-state [--apply] [--strip-markdown]`). |
+| Начать с пустого хранилища / поставить навыки | `vault_check(action="init", language="ru"\|"en", with_skills=true)` создаст папки, стартовые страницы и установит навыки; для обновления навыков в существующем хранилище используй `vault_check(action="install_skills")` (CLI: `second-brain --vault "$VAULT" init --lang ru\|en --with-skills` или `install-skills`). |
 
 Язык веб-оболочки переключается параметром `lang` в `open_web` (`--lang` в `init` и `work`) или ссылкой **English / Русский** в шапке. Цитируй записи на языке оригинала.
 

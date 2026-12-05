@@ -2,7 +2,10 @@ import {uiText} from "./workspace-language.js";
 import { batchViews } from "./batch.js";
 import { capturePanel } from "./capture.js";
 import { teamViews } from "./teams.js";
+import { showToast } from "./toast.js";
 import { checkSummary, issueLocation } from "./vault-check.js";
+
+const OCR_EXT = /\.(?:png|jpe?g|webp|heic|heif|tiff?|bmp|gif|pdf)$/i;
 
 const kinds = {role: uiText("Роль"), fact: uiText("Факт"), observation: uiText("Наблюдение")};
 const access = {personal: uiText("Личное"), shared: uiText("Для общего поиска")};
@@ -37,8 +40,8 @@ export function intakeViews(helpers) {
       return;
     }
     const mode = params.get("view");
-    if (mode === "triage" || mode === "rules") {
-      await batch.page(view, vault, mode, params);
+    if (mode === "triage" || mode === "questions" || mode === "rules") {
+      await batch.page(view, vault, mode === "questions" ? "triage" : mode, params);
       return;
     }
     view.append(pageHead(vault, uiText("Входящие")));
@@ -67,8 +70,27 @@ export function intakeViews(helpers) {
           const copy = node("div", "record-main");
           copy.append(node("strong", "row-title", item.path.split("/").pop()), node("span", "record-path", item.path));
           const status = item.remainingQueued ? uiText("Остальные строки ждут Codex") : item.processed ? uiText("Оригинал сохранён") : uiText("Ожидает разбора");
-          row.append(node("span", "type-icon " + (item.attachment ? "type-attachment" : "type-note"), item.attachment ? "◇" : "↳"), copy,
-            node("span", "record-side", item.attachment ? uiText("Вложение · ") + status : status));
+          const side = node("span", "record-side", item.attachment ? uiText("Вложение · ") + status : status);
+          if (item.attachment && OCR_EXT.test(item.path)) {
+            const ocrBtn = button(uiText("Распознать текст (OCR)"), "intake-action", async event => {
+              event.preventDefault();
+              event.stopPropagation();
+              if (ocrBtn.disabled) return;
+              ocrBtn.disabled = true;
+              ocrBtn.textContent = uiText("Распознаём текст…");
+              try {
+                await api("inbox/ocr", {path: item.path}, binding);
+                showToast(uiText("Текст распознан и сохранён в Inbox"), {kind: "ok"});
+                await refresh();
+              } catch (error) {
+                ocrBtn.disabled = false;
+                ocrBtn.textContent = uiText("Распознать текст (OCR)");
+                showToast(error.message, {kind: "error"});
+              }
+            });
+            side.append(" ", ocrBtn);
+          }
+          row.append(node("span", "type-icon " + (item.attachment ? "type-attachment" : "type-note"), item.attachment ? "◇" : "↳"), copy, side);
           list.append(row);
         }
         if (!items.length) list.append(node("p", "muted", uiText("Здесь появятся сохранённые материалы.")));

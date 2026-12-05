@@ -368,14 +368,14 @@ def _render_prompt_text(name, args, *, is_en):
         limit = args.get("limit", "5")
         if is_en:
             return (
-                f"Review up to {limit} new items in Inbox using inbox_manage(action='new', limit={limit}) "
-                "and inbox_manage(action='rules'). Read previews via inbox_manage(action='read'), preserve original attribution, "
-                "and ask the owner before resolving uncertain items or moving records."
+                f"Review up to {limit} new items in Inbox using inbox_read(action='new', limit={limit}) "
+                "and inbox_read(action='rules'). Read previews via inbox_read(action='read'), preserve original attribution, "
+                "and ask the owner before resolving uncertain items or applying changes with inbox_manage."
             )
         return (
-            f"Разбери до {limit} новых материалов во входящих: вызови inbox_manage(action='new', limit={limit}) "
-            "и проверь правила направлений через inbox_manage(action='rules'). Читай превью через inbox_manage(action='read'), "
-            "сохраняй привязку к оригиналам, а спорные пункты выноси на уточнение владельцу."
+            f"Разбери до {limit} новых материалов во входящих: вызови inbox_read(action='new', limit={limit}) "
+            "и проверь правила направлений через inbox_read(action='rules'). Читай превью через inbox_read(action='read'), "
+            "сохраняй привязку к оригиналам, а спорные пункты выноси на уточнение владельцу перед записью через inbox_manage."
         )
 
     if name == "weekly-review":
@@ -390,13 +390,13 @@ def _render_prompt_text(name, args, *, is_en):
         if is_en:
             return (
                 f"Prepare a weekly review of the closed plan{scope}. "
-                "Find the closed plan with plan_gantt(action='list') if needed, then call "
-                "report_manage(action='weekly_review', ...). Group outcomes by direction and cite the exact source path and line for every conclusion."
+                "Find the closed plan with plan_read(action='list') if needed, then preview with "
+                "report_read(action='weekly_review', ...). Group outcomes by direction and cite the exact source path and line for every conclusion."
             )
         return (
             f"Подготовь недельный обзор закрытого плана{scope}. "
-            "Если ID плана не задан, найди закрытый план через plan_gantt(action='list'), затем вызови "
-            "report_manage(action='weekly_review', ...). Сгруппируй итоги по направлениям и приведи путь и строку источника для каждого вывода."
+            "Если ID плана не задан, найди закрытый план через plan_read(action='list'), затем сделай предпросмотр через "
+            "report_read(action='weekly_review', ...). Сгруппируй итоги по направлениям и приведи путь и строку источника для каждого вывода."
         )
 
     if name == "prepare-report":
@@ -406,17 +406,17 @@ def _render_prompt_text(name, args, *, is_en):
             period_note = f" Cover period: {period}." if period else ""
             return (
                 f"Draft a report for '{topic}'.{period_note} "
-                "First check existing series and templates via report_manage(action='series') and "
-                "report_manage(action='templates'), inspect the previous issue via report_manage(action='list'/'show'), "
+                "First check existing series and templates via report_read(action='series') and "
+                "report_read(action='templates'), inspect the previous issue via report_read(action='list'/'show'), "
                 "gather grounded facts via vault_search and read_lines (use batch items when checking multiple files), "
-                "and verify every citation before saving a draft."
+                "and verify every citation with vault_inspect(action='verify_citations') before saving a draft."
             )
         period_note = f" Период событий: {period}." if period else ""
         return (
             f"Подготовь черновик отчёта по теме/серии «{topic}».{period_note} "
-            "Сначала найди серию и действующий шаблон через report_manage(action='series') и report_manage(action='templates'), "
-            "сверь прошлый выпуск через report_manage(action='list'/'show'), собери подтверждённые факты через vault_search "
-            "и read_lines (пакетно через items при проверке нескольких файлов) и проверь все ссылки на источники перед сохранением черновика."
+            "Сначала найди серию и действующий шаблон через report_read(action='series') и report_read(action='templates'), "
+            "сверь прошлый выпуск через report_read(action='list'/'show'), собери подтверждённые факты через vault_search "
+            "и read_lines (пакетно через items при проверке нескольких файлов) и проверь все ссылки через vault_inspect(action='verify_citations') перед сохранением черновика."
         )
 
     if name == "project-status":
@@ -425,14 +425,14 @@ def _render_prompt_text(name, args, *, is_en):
             return (
                 f"Provide the current status of project '{project}'. "
                 "Locate the project card via record_get(type='project', match=...), read its brief and fieldSources via "
-                "record_get(id=..., brief=true), inspect recent events with project_updates(action='read', id=..., limit=5), "
-                "and check linked timeline tasks via plan_gantt(action='project_gantt', id=...). Cite paths and line numbers; state explicitly if a due date or status is unset."
+                "record_get(id=..., brief=true), inspect recent events with plan_read(action='project_updates', id=..., limit=5), "
+                "and check linked timeline tasks via plan_read(action='project_gantt', id=...). Cite paths and line numbers; state explicitly if a due date or status is unset."
             )
         return (
             f"Покажи текущий статус проекта «{project}». "
             "Найди карточку через record_get(type='project', match=...), прочитай «Коротко» и fieldSources через "
-            "record_get(id=..., brief=true), последние события через project_updates(action='read', id=..., limit=5) "
-            "и связанные задачи/вехи через plan_gantt(action='project_gantt', id=...). Приведи пути и строки источников; если срок или статус не задан — отметь это явно."
+            "record_get(id=..., brief=true), последние события через plan_read(action='project_updates', id=..., limit=5) "
+            "и связанные задачи/вехи через plan_read(action='project_gantt', id=...). Приведи пути и строки источников; если срок или статус не задан — отметь это явно."
         )
 
     # check-vault

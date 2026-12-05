@@ -8,7 +8,7 @@ import re
 from urllib.parse import unquote
 import uuid
 
-from . import okr_core, okr_readiness, plan_core, plan_transaction, plan_tree_core, state_store, storage
+from . import okr_core, okr_readiness, plan_core, plan_transaction, plan_tree_core, search_index, state_store, storage
 from .cycle_snapshots import CYCLE_SEAL, closed_metadata, frozen_rows
 from .plan_core import (
     FOLDERS,
@@ -38,7 +38,12 @@ class Planning:
         pending = plan_transaction.previous_versions(self.root) if kind == "task" else {}
         seen = set()
         fields = TASK_SCALARS if kind == "task" else (CYCLE_SEAL,)
-        for path in storage.iter_markdown_paths(self.root, folders=(FOLDERS[kind],)):
+        paths = None
+        if identifiers is not None and not pending and on_error is None and not include_duplicates:
+            paths = search_index.catalogue_paths(self.root, kind, FOLDERS[kind], identifiers)
+        if paths is None:
+            paths = storage.iter_markdown_paths(self.root, folders=(FOLDERS[kind],))
+        for path in paths:
             try:
                 if identifiers is not None and path not in pending:
                     # Every header participates in the ID check; only selected bodies supply revisions.

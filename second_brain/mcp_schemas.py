@@ -13,8 +13,18 @@ SUPPORTED_PROTOCOL_VERSIONS = ("2025-03-26", "2024-11-05")
 SERVER_INSTRUCTIONS = (
     "Use the second-brain MCP tools directly for vault search, reading lines "
     "(including batch read_lines via items=[...]), cards, inbox, people, plans, "
-    "tasks, OKRs, reports, and integrity checks. Use vault_overview(mode='attention') "
-    "for a single-call morning summary and MCP server status. "
+    "tasks, OKRs, reports, and integrity checks. "
+    "Prefer read-only tools (vault_overview, vault_search, read_lines, record_get, "
+    "inbox_read, people_read, plan_read, okr_read, report_read, vault_inspect) whenever "
+    "inspecting or analyzing data; call *_manage, record_write, or record_lifecycle only "
+    "when actually modifying the vault. "
+    "Prefer vault_search(mode='search') (unified FTS5 across all 13 scopes with section "
+    "heading context) followed by read_lines or record_get over the deprecated regex mode='ask'. "
+    "Use vault_overview(mode='attention') for a single-call morning summary and MCP server status. "
+    "Core vault invariants: never invent dates, progress, authorship, or citations; verify "
+    "quoted source lines with read_lines or vault_inspect(action='verify_citations'); always "
+    "read the current revision before writes; keep People/ personal observations private "
+    "unless the owner explicitly asks for personal context. "
     "To open or restart the local Web UI in the system browser, call "
     "open_web(open_browser=true) or open_web(restart=true, open_browser=true) "
     "instead of shell commands or an embedded webview browser. "
@@ -51,6 +61,12 @@ _TOOL_ANNOTATIONS = {
     "vault_search": _READ_ONLY_ANNOTATIONS,
     "read_lines": _READ_ONLY_ANNOTATIONS,
     "record_get": _READ_ONLY_ANNOTATIONS,
+    "inbox_read": _READ_ONLY_ANNOTATIONS,
+    "people_read": _READ_ONLY_ANNOTATIONS,
+    "plan_read": _READ_ONLY_ANNOTATIONS,
+    "okr_read": _READ_ONLY_ANNOTATIONS,
+    "report_read": _READ_ONLY_ANNOTATIONS,
+    "vault_inspect": _READ_ONLY_ANNOTATIONS,
     "record_write": _WRITE_ANNOTATIONS,
     "record_lifecycle": _DESTRUCTIVE_ANNOTATIONS,
     "inbox_manage": _WRITE_ANNOTATIONS,
@@ -316,7 +332,8 @@ def _tool_definitions():
         {
             "name": "inbox_manage",
             "description": (
-                "Capture text or files into Inbox, inspect pending items/originals/triage/rules, "
+                "Capture text or files into Inbox (optionally running local OCR/PDF extraction via ocr=true), "
+                "extract text from Inbox/Originals images or PDFs (action='extract_text'), inspect pending items/originals/triage/rules, "
                 "process meetings or batch decisions, resolve questions, save direction rules, or archive processed items."
             ),
             "inputSchema": {
@@ -327,6 +344,7 @@ def _tool_definitions():
                         "enum": [
                             "capture_text",
                             "capture_file",
+                            "extract_text",
                             "list",
                             "new",
                             "read",
@@ -344,6 +362,9 @@ def _tool_definitions():
                     "title": {"type": "string"},
                     "file_path": {"type": "string"},
                     "path": {"type": "string"},
+                    "ocr": {"type": "boolean", "default": False},
+                    "force": {"type": "boolean", "default": False},
+                    "max_pages": {"type": "integer", "minimum": 1, "maximum": 200},
                     "id": {"type": "string"},
                     "source_id": {"type": "string"},
                     "clarification": {"type": "string"},
@@ -688,20 +709,223 @@ def _tool_definitions():
             "description": (
                 "Verify vault integrity, batch-verify citations (action='verify_citations'), "
                 "refresh summaries and histories, rebuild search indexes, migrate legacy Markdown "
-                "comment state to Settings/State/, or initialize an empty vault folder (action='init')."
+                "comment state to Settings/State/, initialize a vault (action='init', optional with_skills=true), "
+                "or install/update bundled skills (action='install_skills')."
             ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["check", "refresh_all", "rebuild", "migrate_state", "init", "verify_citations"],
+                        "enum": [
+                            "check",
+                            "refresh_all",
+                            "rebuild",
+                            "migrate_state",
+                            "init",
+                            "install_skills",
+                            "verify_citations",
+                        ],
                         "default": "check",
                     },
                     "snapshot": {"type": "string"},
                     "apply": {"type": "boolean", "default": False},
                     "strip_markdown": {"type": "boolean", "default": False},
+                    "with_skills": {"type": "boolean", "default": False},
+                    "force": {"type": "boolean", "default": False},
                     "language": {"type": "string", "enum": ["ru", "en"]},
+                    "citations": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 20,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "id": {"type": "string"},
+                                "ref": {"type": "string"},
+                                "section": {"type": "string"},
+                                "archivePlan": {"type": "string"},
+                                "path": {"type": "string"},
+                                "line": {"type": "integer", "minimum": 1},
+                                "quote": {"type": "string"},
+                            },
+                            "required": ["line"],
+                        },
+                    },
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "offset": {"type": "integer", "minimum": 0},
+                },
+            },
+        },
+        {
+            "name": "inbox_read",
+            "description": "Read-only inspection of Inbox items, pending queue, original excerpts, owner triage questions, and direction routing rules.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["list", "new", "read", "original", "triage", "rules"],
+                    },
+                    "path": {"type": "string"},
+                    "source_id": {"type": "string"},
+                    "id": {"type": "string"},
+                    "direction": {"type": "string"},
+                    "remaining": {"type": "boolean", "default": False},
+                    "start": {"type": "integer", "minimum": 1},
+                    "column": {"type": "integer", "minimum": 1},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "offset": {"type": "integer", "minimum": 0},
+                },
+                "required": ["action"],
+            },
+        },
+        {
+            "name": "people_read",
+            "description": "Read-only inspection of people cards, shared/personal facts, teams, fact evidence, and owner/team context.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["list", "show", "teams", "team_show", "owner_context", "evidence"],
+                    },
+                    "id": {"type": "string"},
+                    "fact_id": {"type": "string"},
+                    "match": {"type": "string"},
+                    "direction": {"type": "string"},
+                    "personal": {"type": "boolean", "default": False},
+                    "history": {"type": "boolean", "default": False},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                    "offset": {"type": "integer", "minimum": 0},
+                },
+                "required": ["action"],
+            },
+        },
+        {
+            "name": "plan_read",
+            "description": (
+                "Read-only inspection of plans, Gantt views, project Gantt, plan tree/activity/history, "
+                "pending Gantt feedback, tasks, readiness summaries, forecast scenario previews, and project updates."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": [
+                            "list",
+                            "view",
+                            "project_gantt",
+                            "feedback",
+                            "tree",
+                            "project_history",
+                            "activity",
+                            "task_list",
+                            "task_show",
+                            "task_scenario",
+                            "task_readiness",
+                            "project_updates",
+                        ],
+                    },
+                    "id": {"type": "string"},
+                    "plan_id": {"type": "string"},
+                    "project_id": {"type": "string"},
+                    "task_id": {"type": "string"},
+                    "kind": {"type": "string"},
+                    "view": {"type": "string", "enum": ["projects", "plans", "unassigned"], "default": "projects"},
+                    "direction": {"type": "string"},
+                    "pending": {"type": "boolean", "default": False},
+                    "history": {"type": "boolean", "default": False},
+                    "manual": {"type": "boolean", "default": False},
+                    "changes": {"type": "boolean", "default": False},
+                    "work_events": {"type": "boolean", "default": False},
+                    "include_archived": {"type": "boolean", "default": True},
+                    "forecast": {"type": "string"},
+                    "review_on": {"type": "string"},
+                    "candidates": {"type": "boolean", "default": False},
+                    "match": {"type": "string"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "offset": {"type": "integer", "minimum": 0},
+                },
+                "required": ["action"],
+            },
+        },
+        {
+            "name": "okr_read",
+            "description": "Read-only inspection of OKR boards, objectives, key results, criteria, and weighted OKR progress.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["board", "list", "show", "progress", "criterion_show"],
+                    },
+                    "id": {"type": "string"},
+                    "plan_id": {"type": "string"},
+                    "result_id": {"type": "string"},
+                    "criterion_id": {"type": "string"},
+                    "direction": {"type": "string"},
+                    "view": {"type": "string", "enum": ["objectives", "results", "tasks", "gaps"]},
+                    "section": {"type": "string", "enum": ["tasks", "history", "criteria", "projects"]},
+                    "history": {"type": "string", "enum": ["measurements", "baselines", "targets"]},
+                    "match": {"type": "string"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "offset": {"type": "integer", "minimum": 0},
+                },
+                "required": ["action"],
+            },
+        },
+        {
+            "name": "report_read",
+            "description": "Read-only inspection of report issues, verified report sources, templates, recurring series, and weekly review previews.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["list", "show", "source", "templates", "series", "weekly_review"],
+                    },
+                    "id": {"type": "string"},
+                    "index": {"type": "integer", "minimum": 0},
+                    "plan_id": {"type": "string"},
+                    "series_id": {"type": "string"},
+                    "template_id": {"type": "string"},
+                    "version": {"type": "integer", "minimum": 1},
+                    "status": {"type": "string", "enum": ["draft", "final", "posted"]},
+                    "origin": {"type": "string", "enum": ["builtin", "custom"]},
+                    "start": {"type": "string"},
+                    "end": {"type": "string"},
+                    "due_on": {"type": "string"},
+                    "brief": {"type": "boolean", "default": False},
+                    "timezone": {"type": "string", "default": "UTC"},
+                    "previous": {"type": "string"},
+                    "warnings_only": {"type": "boolean", "default": False},
+                    "language": {"type": "string", "enum": ["ru", "en"]},
+                    "match": {"type": "string"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "offset": {"type": "integer", "minimum": 0},
+                },
+                "required": ["action"],
+            },
+        },
+        {
+            "name": "vault_inspect",
+            "description": (
+                "Read-only vault diagnostics: integrity checks (action='check'), batch citation verification "
+                "(action='verify_citations'), incoming card reference lookup (action='find_references'), "
+                "and non-destructive state migration preview (action='migrate_state_preview')."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["check", "verify_citations", "find_references", "migrate_state_preview"],
+                        "default": "check",
+                    },
+                    "id": {"type": "string"},
+                    "snapshot": {"type": "string"},
                     "citations": {
                         "type": "array",
                         "minItems": 1,

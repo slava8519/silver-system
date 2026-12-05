@@ -43,7 +43,12 @@ export function buildAttentionModel(data) {
   }
   const upcoming = (data.upcoming || []).map(item => ({
     ...item,
-    href: "#plan/" + encodeURIComponent(item.planId) + "?task=" + encodeURIComponent(item.id),
+    href: item.planId
+      ? "#plan/" + encodeURIComponent(item.planId) + "?task=" + encodeURIComponent(item.id)
+      : item.projectId
+        ? "#project-gantt/" + encodeURIComponent(item.projectId) + "?task=" + encodeURIComponent(item.id)
+        : "/source/" + encodeURIComponent(item.id) + "?kind=task",
+    external: !item.planId && !item.projectId,
     badge: item.state === "overdue" ? uiText("Просрочено")
       : item.state === "delay" ? uiText("Сдвиг")
       : item.kind === "milestone" ? uiText("Веха") : uiText("Скоро"),
@@ -91,6 +96,10 @@ export function renderOverviewAttention({node, link}, api) {
         for (const task of model.upcoming) {
           const li = node("li", "attention-item");
           const row = link("", task.href, "attention-link");
+          if (task.external) {
+            row.target = "_blank";
+            row.rel = "noopener";
+          }
           const top = node("div", "attention-link-top");
           top.append(
             node("span", "attention-badge is-" + task.state, task.badge),

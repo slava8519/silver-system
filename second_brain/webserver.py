@@ -13,7 +13,7 @@ import sqlite3
 import threading
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import attention, brief, check_snapshots, okr_web, report_web, state_store, storage, web_language, work_control
+from . import attention, brief, check_snapshots, extract_text, okr_web, report_web, state_store, storage, web_language, work_control
 from .batch import Batch
 from .capture import Capture, CaptureTooLarge, MAX_FILE_BYTES, MAX_TEXT_BYTES
 from .citations import _line_ref
@@ -235,6 +235,24 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/inbox/process":
                 self._send(200, Inbox(self.server.vault.root).process(data))
                 return
+            if path == "/api/inbox/ocr":
+                if data.keys() - {"path", "force", "maxPages"}:
+                    raise ValueError("Для распознавания укажите путь к изображению или PDF во входящих.")
+                force = data.get("force", False)
+                if type(force) is not bool:
+                    raise ValueError("Параметр force должен быть логическим.")
+                max_pages = data.get("maxPages", extract_text.DEFAULT_MAX_PAGES)
+                self._send(
+                    200,
+                    extract_text.extract_inbox_text(
+                        self.server.vault.root,
+                        data.get("path"),
+                        force=force,
+                        max_pages=max_pages,
+                        language=self.language,
+                    ),
+                )
+                return
             if path == "/api/inbox/resolve":
                 self._send(200, Batch(self.server.vault.root).resolve(data.get("id"), data.get("clarification"),
                                                                      revision=data.get("revision")))
@@ -385,25 +403,34 @@ class Handler(BaseHTTPRequestHandler):
         if not query:
             return {"query": "", "items": [], "vaultName": root.name, "root": str(root)}
         items = unified_search(root, query, limit=limit, scopes=scopes)
-        planning_svc = None
+        task_ids = {item["id"] for item in items if item.get("type") == "task" and item.get("id")}
+        task_plans = {}
+        task_projects = {}
+        if task_ids:
+            try:
+                planning_svc = Planning(root)
+                for summary, members in planning_svc.active_memberships():
+                    for member_id in members:
+                        if member_id in task_ids and member_id not in task_plans:
+                            task_plans[member_id] = summary
+                unplanned = task_ids - task_plans.keys()
+                if unplanned:
+                    for _, _, rec, _ in planning_svc._entries("task", unplanned):
+                        if rec.get("project"):
+                            task_projects[rec["id"]] = rec["project"]
+            except (OSError, ValueError, KeyError):
+                pass
         enriched = []
         for item in items:
             entry = dict(item)
             if entry.get("type") == "task" and entry.get("id"):
-                if planning_svc is None:
-                    planning_svc = Planning(root)
-                try:
-                    plans = planning_svc.plans_for_task(entry["id"])
-                    chosen = next((p for p in plans if p.get("status") != "closed"), None) or (plans[0] if plans else None)
-                    if chosen:
-                        entry["planId"] = chosen["id"]
-                        entry["planTitle"] = chosen.get("title") or ""
-                    else:
-                        task = planning_svc.task(entry["id"])
-                        if task.get("project"):
-                            entry["projectId"] = task["project"]
-                except (OSError, ValueError, KeyError):
-                    pass
+                tid = entry["id"]
+                chosen = task_plans.get(tid)
+                if chosen:
+                    entry["planId"] = chosen["id"]
+                    entry["planTitle"] = chosen.get("title") or ""
+                elif tid in task_projects:
+                    entry["projectId"] = task_projects[tid]
             enriched.append(entry)
         return {"query": query, "items": enriched, "vaultName": root.name, "root": str(root)}
 

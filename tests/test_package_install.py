@@ -346,6 +346,17 @@ class PackageInstallTests(unittest.TestCase):
         self.command()
         self.assertEqual((self.vault / REF).read_bytes(), b"updated")
 
+    def test_install_falls_back_when_hardlinks_are_not_supported(self):
+        import errno
+
+        def refuse_link(src, dst):
+            raise OSError(errno.ENOTSUP, "Operation not supported")
+
+        with mock.patch.object(os, "link", side_effect=refuse_link):
+            result = install.install(self.package, self.vault)
+        self.assertGreater(result["filesChanged"], 0)
+        self.assertEqual((self.vault / SKILL).read_bytes(), b"official skill\n")
+
 
 if __name__ == "__main__":
     unittest.main()

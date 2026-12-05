@@ -35,7 +35,9 @@ def _docs_dir():
 
 
 DOCS = _docs_dir()
-PAGES = {"guide", "gantt", "vault-check", "demo-scenarios", "concept", "entities-and-folders"}
+PAGES = {"guide", "gantt", "vault-check", "concept", "entities-and-folders", "quick-capture"}
+SINGLE_LANG_PAGES = {"macos-setup"}
+_ALL_PAGES = PAGES | SINGLE_LANG_PAGES
 REPOSITORY = "https://github.com/slava8519/silver-system/blob/main/"
 INLINE = re.compile(r"`([^`]+)`|\[([^\]\n]+)\]\(([^\s()]+)\)|\*\*([^*]+)\*\*|\*([^*]+)\*")
 HEADING = re.compile(r"^(#{1,6}) (.+)$")
@@ -44,8 +46,12 @@ HEADING = re.compile(r"^(#{1,6}) (.+)$")
 def _link(raw, language):
     url = urlsplit(raw)
     if url.scheme in ("https", "http"):
-        if url.scheme == "http" and url.netloc in ("127.0.0.1:8765", "127.0.0.1:8766") and url.path == "/about.html":
-            return "/about.html?lang=" + language + ("#" + url.fragment if url.fragment else "")
+        if url.scheme == "http" and re.fullmatch(r"(?:127\.0\.0\.1|localhost):\d+", url.netloc):
+            frag = "#" + url.fragment if url.fragment else ""
+            if url.path == "/about.html":
+                return "/about.html?lang=" + language + frag
+            if url.path in ("", "/"):
+                return "/" + frag
         return raw
     if url.scheme or url.netloc:
         return None
@@ -55,10 +61,12 @@ def _link(raw, language):
     stem = Path(path).stem
     target_lang = "en" if stem.endswith(".en") else "ru"
     page = stem.removesuffix(".en")
-    if path.startswith("docs/") and page in PAGES and path.endswith(".md"):
-        href = "/guide?" + urlencode({"page": page, "lang": target_lang})
+    if path.startswith("docs/") and page in _ALL_PAGES and path.endswith(".md"):
+        if page in SINGLE_LANG_PAGES:
+            href = "/guide?" + urlencode({"page": page, "lang": language})
+        else:
+            href = "/guide?" + urlencode({"page": page, "lang": target_lang})
     else:
-        # Installed guides link back out of .runtime/ to the vault's skills.
         path = path.removeprefix("../") if path.startswith("../.agents/") else path
         if path.startswith(("/", "../")):
             return None
@@ -86,7 +94,10 @@ def _inline(line, language):
 
 
 def _read(page, language):
-    name = DOCS / (page + (".en.md" if language == "en" else ".md"))
+    if page in SINGLE_LANG_PAGES:
+        name = DOCS / (page + ".md")
+    else:
+        name = DOCS / (page + (".en.md" if language == "en" else ".md"))
     lines = name.read_text(encoding="utf-8").splitlines()
     if lines[:1] == ["---"] and "---" in lines[1:]:
         lines = lines[lines.index("---", 1) + 1:]
@@ -173,12 +184,12 @@ def _blocks(lines, headings, others, language):
 
 
 def handbook(page, language, request_path):
-    if page not in PAGES:
+    if page not in _ALL_PAGES:
         raise FileNotFoundError()
     en = language == "en"
     lines = _read(page, language)
     headings = _headings(lines)
-    alternate = _headings(_read(page, "ru" if en else "en"))
+    alternate = [] if page in SINGLE_LANG_PAGES else _headings(_read(page, "ru" if en else "en"))
     title = next((line[2:] for line in lines if line.startswith("# ")), page)
     contents = _blocks(lines, headings, alternate, language)
     switch = switch_link(request_path, language)

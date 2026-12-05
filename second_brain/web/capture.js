@@ -1,4 +1,7 @@
 import {uiText} from "./workspace-language.js";
+import {showToast} from "./toast.js";
+
+const OCR_EXT = /\.(?:png|jpe?g|webp|heic|heif|tiff?|bmp|gif|pdf)$/i;
 // A paste on the open Inbox can start at the page, a field, or the file picker.
 document.addEventListener("paste", event => {
   const composer = document.querySelector(".inbox-capture");
@@ -45,6 +48,24 @@ export function capturePanel({node, button, section, labelled, notice, api}, onS
   function receipt(saved) {
     const line = node("p", "capture-receipt");
     line.append(saved.alreadyProcessed ? uiText("Уже разобрано · ") : uiText("Сохранено · "), node("code", "", saved.path));
+    if (saved.path && OCR_EXT.test(saved.path)) {
+      const ocrBtn = button(uiText("Распознать текст (OCR)"), "intake-action", async () => {
+        if (ocrBtn.disabled) return;
+        ocrBtn.disabled = true;
+        ocrBtn.textContent = uiText("Распознаём текст…");
+        try {
+          const out = await api("inbox/ocr", {path: saved.path});
+          ocrBtn.replaceWith(node("span", "capture-help", " · " + uiText("Текст: ") + out.path));
+          showToast(uiText("Текст распознан и сохранён в Inbox"), {kind: "ok"});
+          if (grid.isConnected) await onSaved();
+        } catch (error) {
+          ocrBtn.disabled = false;
+          ocrBtn.textContent = uiText("Распознать текст (OCR)");
+          showToast(error.message, {kind: "error"});
+        }
+      });
+      line.append(" ", ocrBtn);
+    }
     return line;
   }
 

@@ -1,4 +1,9 @@
-"""Select source lines by subject, record names and explicitly recorded decisions."""
+"""Legacy regex-based Q&A matcher for CLI `ask` compatibility.
+
+Deprecated for AI/MCP workflows: prefer `search.unified_search` (single unified
+SQLite FTS5 index with section heading context) paired with `read_lines` and
+citation verification. Kept frozen for backwards compatibility with `second-brain ask`.
+"""
 
 import re
 import unicodedata

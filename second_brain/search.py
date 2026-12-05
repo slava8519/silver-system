@@ -12,7 +12,7 @@ from . import search_index, search_sections, storage
 from .search_index import rebuild
 from .search_sections import source_lines as _source_lines, visible_body_lines
 from .storage import KINDS
-from .text_utils import _ENDINGS, _STOP_WORDS, _WORD, _normalize, word_stems
+from .text_utils import _ENDINGS, _STOP_WORDS, _WORD, _normalize, search_stems, word_stems
 
 
 UNIFIED_SCOPES = (
@@ -51,12 +51,12 @@ _MAX_READ_LINES = 120
 _MAX_READ_BYTES = 16 * 1024 * 1024
 
 
-def _match_query(query):
+def _match_query(query, *, joiner=" OR "):
     if len(query) > 1000:
         raise ValueError("Сократите запрос до 1000 символов.")
-    terms = dict.fromkeys(word_stems(query))
+    terms = list(dict.fromkeys(search_stems(query)))
     # Only alphanumeric tokens enter MATCH. Its operators are ordinary text here.
-    return " OR ".join(f'"{term}"*' for term in terms)
+    return joiner.join(f'"{term}"*' for term in terms)
 
 
 def refresh_index(root: Path):
@@ -76,7 +76,7 @@ def _results(db, expression, limit, record_id, name, history):
             FROM fragments JOIN lines l ON l.key=fragments.rowid JOIN documents d ON d.key=l.document
             WHERE fragments MATCH ? AND l.history=? AND d.type IN ('direction','project','note','person','project_history')
                   AND (? IS NULL OR d.id = ? OR d.project_id = ?)
-                  AND rank MATCH 'bm25(4,7,1)'
+                  AND rank MATCH 'bm25(4,7,3,1)'
         )
         SELECT path, id, title, line AS start, line AS end, text FROM candidates WHERE position = 1
         ORDER BY exact_brief DESC, score, path LIMIT ?
@@ -185,7 +185,7 @@ def _unified_results(db, expression, limit, doc_types, direction, name, history_
             WHERE fragments MATCH ?
               AND {history_clause}
               AND d.type IN ({placeholders})
-              AND rank MATCH 'bm25(4,7,1)'
+              AND rank MATCH 'bm25(4,7,3,1)'
         ),
         filtered AS (
             SELECT path, id, type, title, resolved_direction, line, text, raw_rank, exact_brief,
@@ -240,9 +240,11 @@ def unified_search(root: Path, query: str, *, limit: int = 10, scopes=None,
             raise ValueError(f"Неизвестная область поиска: {', '.join(map(str, unknown))}.")
         if not selected_scopes:
             return []
-    expression = _match_query(query)
-    if not expression:
+    or_expr = _match_query(query, joiner=" OR ")
+    if not or_expr:
         return []
+    and_expr = _match_query(query, joiner=" AND ")
+    multi_term = and_expr != or_expr
     if selected_scopes is None:
         doc_types = tuple(t for scope in UNIFIED_SCOPES for t in _SCOPE_TYPES[scope])
     else:
@@ -255,13 +257,32 @@ def unified_search(root: Path, query: str, *, limit: int = 10, scopes=None,
         history_clause = "l.history = 0"
     root = Path(root).expanduser().resolve()
     name = "\x1f" + " ".join(word_stems(query)) + "\x1f"
+
+    def run_query(db):
+        if not multi_term:
+            return _unified_results(db, or_expr, limit, doc_types, direction, name, history_clause)
+        strict_hits = _unified_results(db, and_expr, limit, doc_types, direction, name, history_clause)
+        for hit in strict_hits:
+            hit["score"] = round(hit["score"] + 50.0, 6)
+        if len(strict_hits) >= limit:
+            return strict_hits[:limit]
+        seen_paths = {hit["path"] for hit in strict_hits}
+        fallback = _unified_results(db, or_expr, limit + len(seen_paths), doc_types, direction, name, history_clause)
+        for hit in fallback:
+            if hit["path"] not in seen_paths:
+                seen_paths.add(hit["path"])
+                strict_hits.append(hit)
+                if len(strict_hits) >= limit:
+                    break
+        return strict_hits
+
     try:
         with search_index.unified_current(root) as (db, _):
-            return _unified_results(db, expression, limit, doc_types, direction, name, history_clause)
+            return run_query(db)
     except sqlite3.DatabaseError:
         search_index.unified_rebuild(root)
     with search_index.unified_current(root) as (db, _):
-        return _unified_results(db, expression, limit, doc_types, direction, name, history_clause)
+        return run_query(db)
 
 
 def _validate_read_path(path):

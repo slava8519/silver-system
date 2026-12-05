@@ -1,7 +1,8 @@
 """Install or update Second Brain vault skills and starter structure (Python 3.9+)."""
 
 import argparse
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
+import errno
 import hashlib
 import importlib.util
 import json
@@ -216,13 +217,16 @@ def initialize_template(staging, language):
     template = staging / "vault"
     cli = shutil.which("second-brain")
     if cli:
-        subprocess.run([cli, "--vault", str(template), "init", "--lang", language],
-                       cwd=staging, check=True, stdout=subprocess.DEVNULL)
-        return template
+        run = subprocess.run([cli, "--vault", str(template), "init", "--lang", language],
+                             cwd=staging, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if run.returncode == 0:
+            return template
     if importlib.util.find_spec("second_brain") is not None:
-        subprocess.run([sys.executable, "-B", "-m", "second_brain", "--vault", str(template),
-                        "init", "--lang", language], cwd=staging, check=True, stdout=subprocess.DEVNULL)
-        return template
+        run = subprocess.run([sys.executable, "-B", "-m", "second_brain", "--vault", str(template),
+                              "init", "--lang", language], cwd=staging,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if run.returncode == 0:
+            return template
     template.mkdir(parents=True, exist_ok=True)
     for folder in STARTER_FOLDERS:
         (template / folder).mkdir(parents=True, exist_ok=True)
@@ -352,6 +356,42 @@ class Plan:
             line.strip() in (b"@AGENTS.md", b"@./AGENTS.md") for line in text.splitlines()), first_install)
 
 
+_LINK_FALLBACK_ERRNOS = frozenset(
+    code for name in ("EPERM", "ENOTSUP", "EOPNOTSUPP", "EXDEV", "EMLINK")
+    if (code := getattr(errno, name, None)) is not None
+)
+
+
+def _link_exclusive(tmp, path, value):
+    """Link tmp to path exclusively, falling back to O_CREAT|O_EXCL on cloud/exFAT drives."""
+    try:
+        os.link(tmp, path)
+    except FileExistsError:
+        raise
+    except OSError as error:
+        if error.errno not in _LINK_FALLBACK_ERRNOS:
+            raise
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(path, flags, 0o644)
+        try:
+            stream = os.fdopen(fd, "wb")
+        except BaseException:
+            with suppress(OSError):
+                os.close(fd)
+            with suppress(OSError):
+                os.unlink(path)
+            raise
+        try:
+            with stream:
+                stream.write(value)
+                stream.flush()
+                os.fsync(stream.fileno())
+        except BaseException:
+            with suppress(OSError):
+                os.unlink(path)
+            raise
+
+
 def replace(path, expected, value):
     if content(path) != expected:
         raise InstallError(f"Файл изменился во время установки: {path}")
@@ -366,7 +406,7 @@ def replace(path, expected, value):
             stream.flush()
             os.fsync(stream.fileno())
         if expected is None:
-            os.link(tmp, path)  # Never overwrite a concurrently created file.
+            _link_exclusive(tmp, path, value)  # Never overwrite a concurrently created file.
         else:
             tmp.chmod(stat.S_IMODE(path.stat().st_mode))
             if content(path) != expected:
