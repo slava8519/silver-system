@@ -113,7 +113,8 @@ class ProjectUpdatesTests(unittest.TestCase):
         saved = page["brief"]["sources"][0]
         previous = saved["section"].split(".")[0]
         self.assertNotEqual(previous, saved["section"])
-        self.path.write_text(self.path.read_text().replace(saved["section"], previous))
+        s_path = state_store.state_path(self.root, "project", self.id)
+        s_path.write_text(s_path.read_text().replace(saved["section"], previous))
         self.note.write_text(self.note.read_text().replace("## Осмотр", "## Решение"))
         current = updates.read_updates(self.root, self.id)
         old = current["brief"]["sources"][0]
@@ -151,7 +152,7 @@ class ProjectUpdatesTests(unittest.TestCase):
         self.assertEqual(same["events"][0]["date"], "2026-11-26")
         self.assertEqual(self.path.read_text().splitlines()[detail["brief"]["line"]-1], "Проверка готова.")
         self.save("brief", "Готово к сдаче.")
-        rows, hidden = updates.projection(storage.read_record(self.path))
+        rows, hidden = updates.projection(storage.read_record(self.path), root=self.root)
         self.assertEqual({r["text"] for r in rows}, {"Готово к сдаче.", "Закончена проверка."})
         lines = self.path.read_text().splitlines()
         self.assertNotIn(updates._HISTORY_TITLE, lines)
@@ -167,8 +168,16 @@ class ProjectUpdatesTests(unittest.TestCase):
         def apply_inbox(quote, date, summary):
             source = dict(self.source, quote=quote)
             record = storage.read_record(self.path)
-            body, state = updates.inbox_update(self.root, self.path, record, source=source,
-                                              date=date, text=quote, summary=summary)
+            body, state, brief_change, entries_state = updates.prepare_inbox_update(
+                self.root, self.path, record, source=source, date=date, text=quote, summary=summary
+            )
+            state_updates = {}
+            if entries_state is not None:
+                state_updates["entries"] = entries_state
+            if brief_change is not None:
+                state_updates["briefHistory"] = updates.next_brief_history(self.root, record, brief_change)
+            if state_updates:
+                state_store.write_domains(self.root, "project", self.id, state_updates)
             storage.edit(self.root, self.id, record["revision"], {"body": body})
             return state
 
@@ -280,8 +289,8 @@ class ProjectUpdatesTests(unittest.TestCase):
         self.save("brief", "Тайная фраза, оказавшаяся в повреждённом блоке.")
         lines = self.path.read_text().splitlines(keepends=True)
         heading = next(n for n, line in enumerate(lines) if line.strip() == "## Коротко")
-        marker = next(n for n in range(heading+1, len(lines)) if lines[n].startswith(updates._ENTRY))
-        lines[marker] = updates._ENTRY + "{сломано} -->\n"
+        marker = next(n for n in range(heading+1, len(lines)) if lines[n].startswith(updates._COMPACT_ENTRY))
+        lines[marker] = updates._COMPACT_ENTRY + "broken_id -->\n"
         self.path.write_text("".join(lines))
         read = updates.read_updates(self.root, self.id)
         self.assertIsNone(read["brief"])

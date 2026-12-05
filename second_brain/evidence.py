@@ -121,9 +121,9 @@ def verify_source_line(root, item, *, records=None, allow_originals=False, bind_
                   else storage.read_record(path, include_raw=True))
         if records is not None:
             records[path] = record
-    if record["type"] not in ("note", "project", "project_history"):
-        raise ValueError("Укажите строку заметки или проекта.")
-    if (record["type"] == "project" and number >= record["body_start"] and item.get("id") == record["id"]
+    if record["type"] not in ("note", "project", "direction", *archive_reader.ARCHIVE_TYPES):
+        raise ValueError("Укажите строку заметки, проекта или направления.")
+    if (record["type"] in ("project", "direction") and number >= record["body_start"] and item.get("id") == record["id"]
             and item.get("ref") and archive_reader.latest_plan(record) != item.get("archivePlan")):
         record, fragment = citations.open_card_citation(root, item)
         number = fragment["start"]
@@ -131,13 +131,13 @@ def verify_source_line(root, item, *, records=None, allow_originals=False, bind_
     elif number < record["body_start"]:
         fragment = next((s for _, s in citations._state_sources(root, path, record) if s["start"] == number), None)
         if not fragment:
-            raise ValueError("В шапке проекта доступны статус, срок, следующий шаг и владелец.")
+            raise ValueError("В шапке карточки доступны статус, срок, следующий шаг и владелец.")
     else:
         fragment = citations.source_fragment(root, path, record, number, cited_ref=item.get("ref"),
                                              bind_section=bind_section or "section" in item)
     line_text = next(row["text"] for row in fragment["lines"] if row["n"] == number)
     source, line_text = _verified(item, record["id"], fragment["ref"], line_text)
-    if record["type"] != "project_history" and "section" in item and (
+    if record["type"] not in archive_reader.ARCHIVE_TYPES and "section" in item and (
             not isinstance(item["section"], str) or not same_section(item["section"], fragment.get("section", ""))):
         raise storage.ConflictError("Раздел источника изменился. Перечитайте основание.")
     if "section" in fragment:
@@ -260,7 +260,7 @@ def resolve_source(root, reference, *, records=None, allow_originals=False, bind
             raise storage.ConflictError("Цитата в исходной записи изменилась.")
         resolved = {**ref, "path": fragment["path"], "id": record["id"], "line": fragment["start"],
                     "href": fragment["href"]}
-        if record["type"] == "project_history":
+        if record["type"] in archive_reader.ARCHIVE_TYPES:
             resolved.pop("section", None)
         elif bind_section and fragment.get("section"):
             resolved["section"] = fragment["section"]

@@ -142,13 +142,13 @@ _INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
 
 
 def _archive_references(root, path, data):
-    if b"ProjectHistory/" not in data:
+    if b"ProjectHistory/" not in data and b"DirectionHistory/" not in data:
         return
     lines = data.decode("utf-8", errors="replace").splitlines()
     protected, _ = fenced_lines(lines, comments=True)
     seen = set()
     for i, line in enumerate(lines):
-        if i in protected or "ProjectHistory/" not in line:
+        if i in protected or ("ProjectHistory/" not in line and "DirectionHistory/" not in line):
             continue
         for match in _ARCHIVE_LINK.finditer(_INLINE_CODE.sub("", line)):
             wiki = match[3]
@@ -239,22 +239,19 @@ def _body_links(root, record, path, report, declared_archives):
         members, _ = teams._links(lines, teams._ROSTER, ("person",))
         for identifier, index in members.values():
             yield identifier, "person", base + index
-    elif kind == "direction":
-        present_applied, raw_applied = state_store.get_domain(root, "direction", record["id"], "appliedInboxEvents")
+    elif kind in ("direction", "project"):
+        project_updates._layout(record, strict=True, root=root)
+        present_entries, raw_entries = state_store.get_domain(root, kind, record["id"], "entries")
+        if present_entries:
+            project_updates.validate_entries(raw_entries)
+        if kind == "project":
+            present_refresh, raw_refresh = state_store.get_domain(root, "project", record["id"], "refreshState")
+            if present_refresh:
+                refresh_projects._validate_state(raw_refresh)
+        present_applied, raw_applied = state_store.get_domain(root, kind, record["id"], "appliedInboxEvents")
         if present_applied:
             routing.validate_applied_inbox_events(raw_applied)
-        present_brief, raw_brief = state_store.get_domain(root, "direction", record["id"], "briefHistory")
-        if present_brief:
-            project_updates.validate_brief_history(raw_brief)
-    elif kind == "project":
-        project_updates._layout(record, strict=True)
-        present_refresh, raw_refresh = state_store.get_domain(root, "project", record["id"], "refreshState")
-        if present_refresh:
-            refresh_projects._validate_state(raw_refresh)
-        present_applied, raw_applied = state_store.get_domain(root, "project", record["id"], "appliedInboxEvents")
-        if present_applied:
-            routing.validate_applied_inbox_events(raw_applied)
-        present_brief, raw_brief = state_store.get_domain(root, "project", record["id"], "briefHistory")
+        present_brief, raw_brief = state_store.get_domain(root, kind, record["id"], "briefHistory")
         if present_brief:
             project_updates.validate_brief_history(raw_brief)
         for relative_archive in archive_reader.pointers(record):
@@ -264,9 +261,10 @@ def _body_links(root, record, path, report, declared_archives):
                 project_updates._layout(archived, strict=True)
             except (ValueError, OSError) as error:
                 report.add("project.archive", path, 0, f"Не удалось проверить архив {relative_archive}: {error}")
-        start, due = (storage._iso_date(record.get(k)) for k in ("project_start", "due"))
-        if start and due and start > due:
-            report.add("record.date", path, record["field_lines"]["due"], "Согласованный срок раньше начала проекта.")
+        if kind == "project":
+            start, due = (storage._iso_date(record.get(k)) for k in ("project_start", "due"))
+            if start and due and start > due:
+                report.add("record.date", path, record["field_lines"]["due"], "Согласованный срок раньше начала проекта.")
     elif kind == "key_result":
         rows, _ = okr._ledger(record, root=root)
         source_lines = [(0 if i is None else base + i, row["source"]) for i, row in rows]

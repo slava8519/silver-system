@@ -34,7 +34,7 @@ export function recordDocument(record, markdown, ui, {omitTitle, nativeLink, rep
     }
     const shortName = wiki && /^[^/#]+(?:#|$)/.test(href);
     if (shortName && target.attachment) target.path = target.path.split("/").pop();
-    const cardFolder = /^(?:Directions|Notes|Projects|Archive\/ProjectHistory)\//.test(target.path);
+    const cardFolder = /^(?:Directions|Notes|Projects|Archive\/(?:ProjectHistory|DirectionHistory))\//.test(target.path);
     let url;
     if (!target.attachment && (cardFolder || shortName)) {
       const query = new URLSearchParams();

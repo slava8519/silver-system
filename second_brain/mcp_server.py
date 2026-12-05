@@ -609,6 +609,8 @@ class SecondBrainMCPServer:
             }
             if "project_fields" in args and args["project_fields"] is not None:
                 data["project_fields"] = args["project_fields"]
+            if "direction_fields" in args and args["direction_fields"] is not None:
+                data["direction_fields"] = args["direction_fields"]
             if "person_visibilities" in args and args["person_visibilities"] is not None:
                 data["person_visibilities"] = args["person_visibilities"]
             revision = _optional_str(args, "revision")
@@ -747,6 +749,19 @@ class SecondBrainMCPServer:
                 date=_optional_str(args, "date"),
                 accepted_manual_revision=_optional_str(args, "accepted_manual_revision"),
             )
+        elif action == "close_desk":
+            result = project_updates.close_desk(
+                self.root,
+                project_id,
+                revision=_require_str(args, "revision"),
+                entry_id=_optional_str(args, "entry_id"),
+                text=_optional_str(args, "text"),
+                actor=_optional_str(args, "actor") or "ai",
+                resolution=_optional_str(args, "resolution"),
+                date=_optional_str(args, "date"),
+                sources=args.get("sources"),
+                record_event=_optional_bool(args, "record_event", True),
+            )
         elif action == "archive_history":
             return history_archive.rotate(
                 self.root,
@@ -754,11 +769,12 @@ class SecondBrainMCPServer:
                 as_of=_optional_str(args, "as_of"),
                 apply=_optional_str(args, "apply"),
                 reviewed_links=args.get("reviewed_links"),
+                auto_archive=_optional_bool(args, "auto_archive", False),
             )
         else:
             raise ValueError(f"Unsupported project_updates action '{action}'.")
 
-        for row in [result["brief"], *result["events"]]:
+        for row in [result["brief"], *result.get("desk", ()), *result["events"]]:
             if row:
                 brief.clip_fields(row, ("text",))
         return result

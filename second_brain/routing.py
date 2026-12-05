@@ -20,9 +20,11 @@ _LEGACY_EVENT_RE = re.compile(
 _LEGACY_CHANGE_RE = re.compile(rb"^# inbox-change ([a-f0-9]{64}) ([a-f0-9]{64}) ([a-f0-9]{64})$")
 
 
-_RULE_FIELDS = ("direction", "project_fields", "person_visibilities")
+_RULE_FIELDS = ("direction", "project_fields", "direction_fields", "person_visibilities")
 _PROJECT_PERMISSIONS = (*storage.STATE_FIELDS, "event", "summary")
 _DEFAULT_PROJECT_FIELDS = ("event", "summary")
+_DIRECTION_PERMISSIONS = ("event", "summary", "desk", "next_step")
+_DEFAULT_DIRECTION_FIELDS = ("event", "summary", "desk")
 _DEFAULT_INSTRUCTIONS = ("Для однозначно названного проекта сохраняй подтверждённые общедоступные события. "
                          "Обновляй «Коротко», когда новый факт меняет положение проекта.")
 _UNSET = object()
@@ -87,6 +89,13 @@ def _project_permissions(values):
     fields = _permissions(values, _PROJECT_PERMISSIONS)
     if "summary" in fields and "event" not in fields:
         raise ValueError("Для «Коротко по событиям проекта» (summary) включите «События проекта» (event).")
+    return fields
+
+
+def _direction_permissions(values):
+    fields = _permissions(values, _DIRECTION_PERMISSIONS)
+    if "summary" in fields and "event" not in fields:
+        raise ValueError("Для «Коротко по событиям направления» (summary) включите «События направления» (event).")
     return fields
 
 
@@ -259,6 +268,8 @@ def _rule_parts(data):
         raise ValueError("В правиле нужны direction и person_visibilities.")
     fields.setdefault("project_fields", list(_DEFAULT_PROJECT_FIELDS))
     fields["project_fields"] = _project_permissions(fields["project_fields"])
+    fields.setdefault("direction_fields", list(_DEFAULT_DIRECTION_FIELDS))
+    fields["direction_fields"] = _direction_permissions(fields["direction_fields"])
     fields["person_visibilities"] = _permissions(fields["person_visibilities"], VISIBILITY)
     fields["instructions"] = _instructions(b"".join(lines[end + 1:]).decode("utf-8"))
     return fields, b"".join(lines[:end + 1]), numbers
@@ -285,7 +296,7 @@ class Routing:
         direction = record["id"]
         path = self._rule_path(direction)
         row = {"direction": direction, "title": record["title"], "aliases": record["aliases"],
-               "instructions": "", "project_fields": [], "person_visibilities": [],
+               "instructions": "", "project_fields": [], "direction_fields": [], "person_visibilities": [],
                "revision": None, "path": None}
         if path.exists():
             data = path.read_bytes()
@@ -299,7 +310,11 @@ class Routing:
             except ValueError as error:
                 row["error"] = str(error)
         else:
-            row.update(instructions=_DEFAULT_INSTRUCTIONS, project_fields=list(_DEFAULT_PROJECT_FIELDS))
+            row.update(
+                instructions=_DEFAULT_INSTRUCTIONS,
+                project_fields=list(_DEFAULT_PROJECT_FIELDS),
+                direction_fields=list(_DEFAULT_DIRECTION_FIELDS),
+            )
         return row
 
     def rules(self):
@@ -308,12 +323,13 @@ class Routing:
 
     def save_rule(self, data):
         required = {"direction", "instructions"}
-        allowed = required | {"project_fields", "person_visibilities", "expected_revision"}
+        allowed = required | {"project_fields", "direction_fields", "person_visibilities", "expected_revision"}
         if not isinstance(data, dict) or not required.issubset(data) or data.keys() - allowed:
             raise ValueError("Укажите направление и инструкцию разбора. Разрешения передаются списками.")
         return self.set_rule(**data)
 
-    def set_rule(self, direction, instructions, project_fields=_UNSET, person_visibilities=_UNSET, expected_revision=None):
+    def set_rule(self, direction, instructions, project_fields=_UNSET, person_visibilities=_UNSET,
+                 expected_revision=None, *, direction_fields=_UNSET):
         content = _instructions(instructions)
         with storage._write_lock(self.root):
             record = self._direction(direction)
@@ -323,13 +339,18 @@ class Routing:
             if expected_revision != (_hash(before) if before is not None else None):
                 raise storage.ConflictError("Правила направления изменились. Перечитайте их.")
             if before is None:
-                previous = {"project_fields": list(_DEFAULT_PROJECT_FIELDS), "person_visibilities": []}
+                previous = {
+                    "project_fields": list(_DEFAULT_PROJECT_FIELDS),
+                    "direction_fields": list(_DEFAULT_DIRECTION_FIELDS),
+                    "person_visibilities": [],
+                }
             else:
                 previous, header, numbers = _rule_parts(before)
                 if previous["direction"] != direction:
                     raise storage.ConflictError("Сверьте владельца файла правила в Markdown.")
             permissions = {
                 "project_fields": previous["project_fields"] if project_fields is _UNSET else _project_permissions(project_fields),
+                "direction_fields": previous["direction_fields"] if direction_fields is _UNSET else _direction_permissions(direction_fields),
                 "person_visibilities": previous["person_visibilities"] if person_visibilities is _UNSET
                                        else _permissions(person_visibilities, VISIBILITY),
             }
@@ -406,20 +427,148 @@ class Routing:
             raise storage.ConflictError("Проект изменился. Перечитайте карточку и сверьте решение.")
         excerpt = {"id": source["id"], "path": original["path"], "line": line, "quote": quote}
         allow_summary = "summary" in rule["project_fields"]
-        body, state, brief_change = project_updates.prepare_inbox_update(
+        body, state, brief_change, entries_state = project_updates.prepare_inbox_update(
             self.root, path, record, source=excerpt, date=date, text=text,
             summary=summary if allow_summary else None,
         )
         if summary and not allow_summary:
             state = "not_permitted"
-        extra_state = None
+        extra_state = {}
+        if entries_state is not None:
+            extra_state["entries"] = entries_state
         if brief_change is not None:
-            extra_state = {"briefHistory": project_updates.next_brief_history(self.root, record, brief_change)}
+            extra_state["briefHistory"] = project_updates.next_brief_history(self.root, record, brief_change)
         stored = _save_marked_state(
             self.root, path, record, before, header + body.encode("utf-8"),
-            "event", event_key, signature, summary_status=state, extra_state=extra_state,
+            "event", event_key, signature, summary_status=state, extra_state=extra_state or None,
         )
         return {**result, "summaryStatus": state, **stored}
+
+    def apply_direction_event_locked(self, action, source):
+        """Store a reviewed public event or desk item directly on a direction card."""
+        from . import project_updates
+        from .evidence import require_event_date
+
+        kind = action.get("kind")
+        if kind not in ("direction_event", "direction_desk"):
+            raise ValueError("Укажите действие direction_event или direction_desk.")
+        direction_id, line, quote = action["direction"], action["line"], action["quote"]
+        if action.get("visibility", "shared") != "shared":
+            raise ValueError("События и пункты «На столе» направления доступны в общем поиске. Выберите общую цитату.")
+        original = Inbox(self.root).evidence(source["id"], line)
+        if not _single_line(quote) or quote not in original["text"]:
+            raise ValueError("Цитата события не совпадает со строкой оригинала.")
+        date = action.get("date")
+        if date is not None:
+            require_event_date(date, [{"quote": quote}])
+        path = storage.find_record(self.root, direction_id)
+        before = path.read_bytes()
+        record, header = storage._parse_record(path, before)
+        if record["id"] != direction_id or record["type"] != "direction":
+            raise ValueError("Укажите ID направления.")
+        state_store.apply_revision(self.root, record)
+        is_desk = kind == "direction_desk"
+        text = action.get("text") or quote
+        summary = None if is_desk else action.get("summary")
+        event_key = _hash(json.dumps([source["id"], line, quote, direction_id, kind]).encode())
+        prefix = f"# inbox-event {event_key} ".encode()
+        signature = _hash(json.dumps([direction_id, kind, date, text, summary]).encode())
+        result = {"eventId": event_key, "path": path.relative_to(self.root).as_posix()}
+        expected = action["expected_revision"]
+        replay = _replayed(self.root, record, before, header, "event", event_key, prefix, signature, expected, event=True)
+        if replay:
+            return {**result, **replay}
+        rule = self._policy(action)
+        if is_desk:
+            if "desk" not in rule["direction_fields"]:
+                raise ValueError("Правило направления не разрешает добавлять пункты «На столе».")
+        elif "event" not in rule["direction_fields"]:
+            raise ValueError("Правило направления не разрешает сохранять события направления.")
+        if record["revision"] != expected:
+            raise storage.ConflictError("Направление изменилось. Перечитайте карточку и сверьте решение.")
+        excerpt = {"id": source["id"], "path": original["path"], "line": line, "quote": quote}
+        if is_desk:
+            body, state, brief_change, entries_state = project_updates.prepare_inbox_update(
+                self.root, path, record, source=excerpt, date=date, desk=text,
+            )
+        else:
+            allow_summary = "summary" in rule["direction_fields"]
+            body, state, brief_change, entries_state = project_updates.prepare_inbox_update(
+                self.root, path, record, source=excerpt, date=date, text=text,
+                summary=summary if allow_summary else None,
+            )
+            if summary and not allow_summary:
+                state = "not_permitted"
+        extra_state = {}
+        if entries_state is not None:
+            extra_state["entries"] = entries_state
+        if brief_change is not None:
+            extra_state["briefHistory"] = project_updates.next_brief_history(self.root, record, brief_change)
+        stored = _save_marked_state(
+            self.root, path, record, before, header + body.encode("utf-8"),
+            "event", event_key, signature, summary_status=state, extra_state=extra_state or None,
+        )
+        return {**result, "summaryStatus": state, **stored}
+
+    def apply_direction_locked(self, action, source, *, clarification=None):
+        """Update next_step on a direction card under the vault write lock."""
+        from .project_updates import append_field_change
+        field = action.get("field")
+        if field != "next_step" or action.get("visibility", "shared") != "shared":
+            raise ValueError("Для направления из Inbox можно обновлять только общедоступное поле next_step.")
+        direction_id, value = action.get("direction"), action.get("value")
+        quote, line = action.get("quote"), action.get("line")
+        if not _single_line(direction_id) or not _single_line(value) or not _single_line(quote) or value not in quote:
+            raise ValueError("Значение поля направления должно дословно входить в цитату.")
+        if type(line) is not int or line < 1:
+            raise ValueError("Укажите номер строки оригинала.")
+        source_id = source["id"] if isinstance(source, dict) else source
+        evidence = Inbox(self.root).evidence(source_id, line)
+        if quote not in evidence["text"]:
+            raise ValueError("Цитата не совпадает со строкой оригинала.")
+        path = storage.find_record(self.root, direction_id)
+        before = path.read_bytes()
+        record, header = storage._parse_record(path, before)
+        if record["id"] != direction_id or record["type"] != "direction":
+            raise ValueError("Укажите ID направления.")
+        state_store.apply_revision(self.root, record)
+        key = _hash(json.dumps([source_id, line, direction_id, "direction", field]).encode())
+        prefix = f"# inbox-change {key} ".encode()
+        signature = _hash(value.encode())
+        result = {"direction": direction_id, "field": field, "value": value,
+                  "path": path.relative_to(self.root).as_posix(),
+                  "line": line, "source": {"id": source_id, "path": evidence["path"]}}
+        replay = _replayed(
+            self.root, record, before, header, "change", key, prefix, signature, action.get("expected_revision")
+        )
+        if replay:
+            return {**result, **replay}
+        needs_confirmation = _check_field_excerpt(value, quote, evidence["text"], field)
+        if needs_confirmation:
+            short_reply = re.compile(r"^\s*(?:да|yes)\s*[,—–:-]\s*(?:(?:статус|срок|следующий шаг)"
+                                     r"(?: проекта| направления)?\s*[:—–-]?\s*)?" + re.escape(value) + r"\s*[.!]?\s*$", re.I)
+            confirmed = next((s[0] for s in _SENTENCES.finditer(clarification or "")
+                              if (_CONFIRMATION.match(s[0]) or short_reply.fullmatch(s[0])) and value in s[0]), None)
+            if not confirmed or _check_field_excerpt(value, confirmed, confirmed, field):
+                raise ValueError("Строка не подтверждает текущее значение. Уточните его у владельца.")
+        rule = self._policy(action)
+        if field not in rule["direction_fields"]:
+            raise ValueError("Правило направления не разрешает запись в «Следующий шаг» направления.")
+        if record["revision"] != action.get("expected_revision"):
+            raise storage.ConflictError("Направление изменилось. Перечитайте карточку и сверьте решение.")
+        old = storage.editable_scalar(record, header, field)
+        header = storage._patch_header(header, record, {} if old == value else {field: value})
+        newline = storage.header_newline(header)
+        original = self.root / evidence["path"]
+        link = _link(f"Источник, строка {line}", original, path.parent)
+        old_text = f" (прежде — {_label(old)})" if old and old != value else ""
+        entry = f"- {_LABELS[field]} — {_label(value)}{old_text}. {link}"
+        if needs_confirmation:
+            entry += " · " + _link("Подтверждение владельца", Inbox(self.root)._receipt(source_id), path.parent)
+        if not header.endswith((b"\r", b"\n")):
+            header += newline.encode()
+        content = header + append_field_change(record["body"], entry, newline).encode()
+        return {**result, **_save_marked_state(self.root, path, record, before, content, "change", key, signature)}
 
     def apply_project_locked(self, action, source, *, clarification=None):
         """Caller holds the vault write lock, including while checking the rule revision."""

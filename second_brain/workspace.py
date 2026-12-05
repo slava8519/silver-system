@@ -91,14 +91,14 @@ class Workspace:
         state_store.apply_revision(self.root, record)
         result = self._summary(path, record)
         result["revision"] = record["revision"]
-        if record["type"] == "project":
+        if record["type"] in ("project", "direction"):
             if (not current and type(line) is int and line > 0 and isinstance(revision, str) and revision != record["revision"]
                     and re.fullmatch("[0-9a-f]{64}", revision)):
-                from .archive_reader import revision_line
+                from .archive_reader import ARCHIVE_TYPES, revision_line
                 target = revision_line(self.root, path, record, revision, line)
                 if target:
                     _, owner, number = target
-                    if owner["type"] == "project_history":
+                    if owner["type"] in ARCHIVE_TYPES:
                         return {**owner, "type": "markdown", "resolvedLine": number}
                     result["resolvedLine"] = number
             from . import project_updates
@@ -106,12 +106,15 @@ class Workspace:
                 updates = project_updates.read_record_updates(self.root, path, record, limit=3, include_archived=not current)
             except (OSError, ValueError) as error:
                 # The card and its revision remain readable even if its history needs repair.
-                updates = {"brief": None, "events": [], "total": 0, "warnings": [str(error)]}
-            result["projectUpdates"] = {key: updates[key] for key in ("brief", "events", "total", "warnings", "archives")
-                                        if key in updates}
+                updates = {"brief": None, "desk": [], "deskTotal": 0, "events": [], "total": 0, "warnings": [str(error)]}
+            result["projectUpdates"] = {
+                key: updates[key]
+                for key in ("brief", "desk", "deskTotal", "events", "total", "warnings", "archives")
+                if key in updates
+            }
             if current:
                 return result
-            entries, hidden = project_updates.projection(record)
+            entries, hidden = project_updates.projection(record, root=self.root)
             if entries or hidden:
                 covered = set(hidden)
                 for entry in entries:
@@ -131,7 +134,7 @@ class Workspace:
         """Open a card or ordinary Markdown note reached from a link in a reading view."""
         parts = relative.split("/") if isinstance(relative, str) else []
         name_only = len(parts) == 1 and short
-        archive = len(parts) == 4 and parts[:2] == ["Archive", "ProjectHistory"]
+        archive = len(parts) == 4 and parts[:2] in (["Archive", "ProjectHistory"], ["Archive", "DirectionHistory"])
         path_allowed = len(parts) >= 2 and (parts[0] in storage.KINDS.values() or parts[0] in ("Plans", "Reports"))
         if (not (name_only or path_allowed or archive)
                 or not parts[-1].lower().endswith(".md")

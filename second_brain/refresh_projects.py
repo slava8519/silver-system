@@ -130,7 +130,7 @@ def _decisions(record, path, root):
     archive_plan = None
     if record["type"] == "project":
         archive_plan = archive_reader.latest_plan(record)
-        _, rows, hidden = updates._layout(record, strict=True)
+        _, rows, hidden = updates._layout(record, strict=True, root=root)
         managed.update(hidden)
         for row, _, _ in rows:
             managed.update(range(row["line"], row["end"] + 1))
@@ -272,12 +272,14 @@ def _apply_card(root, path, expected_revision, permissions, receipt_rows, notes,
     state, migrate_state = _refresh_state(root, header, record)
     card_changed = False
 
-    def save(body, *, brief_change=None):
+    def save(body, *, brief_change=None, entries_state=None):
         nonlocal before, record, header, card_changed
         newline = storage.header_newline(header)
         updated = header if header.endswith((b"\r", b"\n")) else header + newline.encode()
         after = updated + body.encode("utf-8")
         state_updates = {"refreshState": state}
+        if entries_state is not None:
+            state_updates["entries"] = entries_state
         if brief_change is not None:
             state_updates["briefHistory"] = updates.next_brief_history(root, record, brief_change)
         s_path, s_before, s_after = state_store.prepare_domains(root, "project", record["id"], state_updates)
@@ -285,7 +287,7 @@ def _apply_card(root, path, expected_revision, permissions, receipt_rows, notes,
         parsed = new_header = None
         if after != before:
             parsed, new_header = storage._parse_record(path, after)
-            updates._layout(parsed, strict=True)
+            updates._layout(parsed, strict=True, root=root, state_entries=entries_state)
             tx_changes.append((path, before, after))
             if s_before != s_after:
                 tx_changes.append((s_path, s_before, s_after, path))
@@ -303,8 +305,11 @@ def _apply_card(root, path, expected_revision, permissions, receipt_rows, notes,
 
     if migrate_state:
         lines = record["body"].splitlines(keepends=True)
-        updates._update_source_labels(root, path, record, lines, {}, storage.header_newline(header))
-        save("".join(lines))
+        entries_state = updates._load_entries_state(root, record)
+        state_changed = updates._update_source_labels(
+            root, path, record, lines, {}, storage.header_newline(header), entries_state=entries_state
+        )
+        save("".join(lines), entries_state=(entries_state if state_changed else None))
 
     for item in candidates:
         source = item["source"]
@@ -331,7 +336,7 @@ def _apply_card(root, path, expected_revision, permissions, receipt_rows, notes,
             counts["issues"].append({"path": path.relative_to(root).as_posix(),
                                     "reason": f"Основание {source['path']} · {source['line']}: {error}"})
             continue
-        _, entries, _ = updates._layout(record)
+        _, entries, _ = updates._layout(record, root=root)
         event_rows = [entry for entry, _, _ in entries if entry["field"] == "event"]
         event_rows.extend(updates.archived_events(root, path, record))
         if any((any(_key(s) == _key(verified) for s in e["sources"])
@@ -339,18 +344,20 @@ def _apply_card(root, path, expected_revision, permissions, receipt_rows, notes,
                for e in event_rows):
             continue
         try:
-            body, _ = updates.inbox_update(root, path, record, source=verified, date=item["date"], text=item["text"])
+            body, _, _, entries_state = updates.prepare_inbox_update(
+                root, path, record, source=verified, date=item["date"], text=item["text"]
+            )
         except ValueError as error:
             counts["issues"].append({"path": source["path"], "reason": f"Строка {source['line']}: {error}"})
             continue
         if body != record["body"]:
             state["events"].append(marker)
-            save(body)
+            save(body, entries_state=entries_state)
             counts["eventsAdded"] += 1
 
     if "summary" not in permissions:
         return
-    _, entries, hidden = updates._layout(record)
+    _, entries, hidden = updates._layout(record, root=root)
     current = updates._current(entries)
     deleted = not current and updates.has_brief_history(
         root, record, lines=record["body"].splitlines(), hidden=hidden
@@ -377,12 +384,12 @@ def _apply_card(root, path, expected_revision, permissions, receipt_rows, notes,
         summary_date = event["date"]
         text = next((r["summary"] for r in reviewed if r.get("summary") and any(
             all(r["source"][k] == s[k] for k in ("id", "line", "quote")) for s in sources)), event["text"])
-    body, status, brief_change = updates._apply_changes(
+    body, status, brief_change, entries_state = updates._apply_changes(
         root, path, record, actor="ai", sources=sources, date=summary_date, summary=text
     )
     if status == "updated":
         state["brief"] = _hash(text)
-        save(body, brief_change=brief_change)
+        save(body, brief_change=brief_change, entries_state=entries_state)
         counts["summariesUpdated"] += 1
 
 

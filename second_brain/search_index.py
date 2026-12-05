@@ -16,7 +16,7 @@ from .people import People
 from .text_utils import _normalize, word_stems
 
 
-_VERSION = 14  # Unified single SQLite catalogue + section heading context in FTS5.
+_VERSION = 15  # Stream cards (project + direction), desk tags, and Archive/DirectionHistory/.
 MAX_PLAIN_BYTES = 2 * 1024 * 1024
 _MD_ONLY = frozenset({".md"})
 _TEXT_EXTENSIONS = frozenset({".md", ".txt"})
@@ -95,14 +95,15 @@ def _manifest(root, *, include_extended=False):
 
 
 def _archive_paths(root):
-    directory = storage._inside(root, archive_reader.BASE)
-    if directory.is_dir():
-        for owner in sorted(directory.iterdir()):
-            if owner.name.startswith(".") or owner.is_symlink() or not owner.is_dir():
-                continue
-            for path in sorted(owner.iterdir()):
-                if archive_reader.archive_path(path.relative_to(root)) and not path.is_symlink() and path.is_file():
-                    yield path
+    for base in archive_reader.ARCHIVE_BASES:
+        directory = storage._inside(root, base)
+        if directory.is_dir():
+            for owner in sorted(directory.iterdir()):
+                if owner.name.startswith(".") or owner.is_symlink() or not owner.is_dir():
+                    continue
+                for path in sorted(owner.iterdir()):
+                    if archive_reader.archive_path(path.relative_to(root)) and not path.is_symlink() and path.is_file():
+                        yield path
 
 
 def _database(root, filename="search.sqlite3"):
@@ -239,7 +240,7 @@ def _heading_context(body_lines, start_line, *, doc_title=None):
     return mapping
 
 
-def _lines(path, record, facts=(), *, private_lines=None):
+def _lines(path, record, facts=(), *, private_lines=None, root=None):
     _source_lines = search_sections.source_lines
     kind_type = record["type"]
     if kind_type == "person":
@@ -270,7 +271,8 @@ def _lines(path, record, facts=(), *, private_lines=None):
         for number, text, kind in _card_body_lines(record):
             yield number, text, hmap.get(number, ""), "", False, None, kind, None, False
         return
-    projected, hidden = project_layout.projection(record) if kind_type == "project" else ([], set())
+    is_stream = kind_type in ("project", "direction")
+    projected, hidden = project_layout.projection(record, root=root) if is_stream else ([], set())
     fields = {entry["line"]: entry for entry in projected}
     hmap = _heading_context(record["body"].splitlines(), record["body_start"], doc_title=record.get("title"))
     if kind_type == "project":
@@ -279,12 +281,18 @@ def _lines(path, record, facts=(), *, private_lines=None):
             if record.get(key):
                 number = record["field_lines"][key]
                 yield number, raw[number-1], "", "", False, None, "field", None, False
-    for number, line, history in _source_lines(path, record, hidden):
+    elif kind_type == "direction" and record.get("next_step"):
+        raw = record["raw"].splitlines()
+        number = record["field_lines"]["next_step"]
+        yield number, raw[number-1], "", "", False, None, "field", None, False
+    for number, line, history in _source_lines(path, record, hidden, root=root):
         entry = fields.get(number)
         brief = bool(entry and entry["field"] == "brief")
         suffix = ""
         if brief:
             suffix = " коротко сводка"
+        elif entry and entry["field"] == "desk":
+            suffix = " на столе актуально " + (entry.get("date") or "")
         elif entry:
             suffix = " событие история " + (entry.get("date") or "")
         kind = "title" if number < record["body_start"] else None
@@ -304,18 +312,20 @@ def _read_managed(path, kinds, optional_scalars):
 def _load_record(db, root, path, relative, archive_owners, skipped, *, include_extended=False):
     parts = Path(relative).parts
     top = parts[0]
-    if parts[:2] == ("Archive", "ProjectHistory"):
-        project_id = unquote(path.parent.name)
-        if project_id not in archive_owners:
-            parents = list(db.execute("SELECT path FROM documents WHERE type='project' AND id=?", (project_id,)))
+    if parts[:2] in (("Archive", "ProjectHistory"), ("Archive", "DirectionHistory")):
+        owner_kind = "project" if parts[1] == "ProjectHistory" else "direction"
+        owner_id = unquote(path.parent.name)
+        cache_key = (owner_kind, owner_id)
+        if cache_key not in archive_owners:
+            parents = list(db.execute("SELECT path FROM documents WHERE type=? AND id=?", (owner_kind, owner_id)))
             if len(parents) > 1:
-                raise ValueError("Один ID архива относится к нескольким проектам.")
+                raise ValueError("Один ID архива относится к нескольким карточкам.")
             owner = None
             if parents:
                 owner_path = storage._inside(root, parents[0]["path"])
                 owner = (owner_path, storage.read_record(owner_path))
-            archive_owners[project_id] = owner
-        owner = archive_owners[project_id]
+            archive_owners[cache_key] = owner
+        owner = archive_owners[cache_key]
         try:
             return (archive_reader.read_path(root, path, owner=owner) if owner is not None else None), ()
         except FileNotFoundError:
@@ -380,7 +390,7 @@ def _index_file(db, root, relative, stamp, archive_owners, *, include_extended=F
         aliases = record["aliases"]
         names = "\x1f" + "\x1f".join(" ".join(word_stems(n)) for n in [record["title"], *aliases]) + "\x1f"
         archive_signature = None
-        if record["type"] == "project":
+        if record["type"] in ("project", "direction"):
             manifest = {name: marker["sha256"] for name, marker in archive_reader.pointers(record).items()}
             archive_signature = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
         db.execute("""UPDATE documents SET id=?,type=?,title=?,aliases=?,alias_terms=?,direction=?,
@@ -393,7 +403,7 @@ def _index_file(db, root, relative, stamp, archive_owners, *, include_extended=F
             masked_lines = private_sources.get(record["revision"])
         db.executemany("""INSERT INTO lines(document,line,text,heading,terms_suffix,brief,fact_id,kind,direction,history)
                           VALUES (?,?,?,?,?,?,?,?,?,?)""",
-                       ((key, *line) for line in _lines(path, record, facts, private_lines=masked_lines)))
+                       ((key, *line) for line in _lines(path, record, facts, private_lines=masked_lines, root=root)))
         db.execute("""INSERT INTO fragments(rowid,title_terms,alias_terms,heading_terms,body_terms)
                       SELECT rowid,title_terms,alias_terms,heading_terms,body_terms FROM fragment_terms
                       WHERE rowid IN (SELECT key FROM lines WHERE document=?)""", (key,))
@@ -420,15 +430,15 @@ def _update_documents(db, root, files, previous, changed, *, include_extended=Fa
 
 
 def _owner_states(db):
-    return {row[0]: tuple(row[1:]) for row in db.execute(
-        "SELECT id,path,title,aliases,direction,archive_signature FROM documents WHERE type='project' ORDER BY path")}
+    return {(row[0], row[1]): tuple(row[2:]) for row in db.execute(
+        "SELECT type,id,path,title,aliases,direction,archive_signature FROM documents WHERE type IN ('project','direction') ORDER BY path")}
 
 
 def _sync(db, root, files, signature, *, include_extended=False):
     previous = {row["path"]: row for row in db.execute("SELECT key,path,stamp,type FROM documents")}
     names = files.keys() | previous.keys()
     changed = {name for name in names if name not in previous or files.get(name) != previous[name]["stamp"]}
-    archives = {name for name in names if name.startswith("Archive/ProjectHistory/")}
+    archives = {name for name in names if name.startswith(("Archive/ProjectHistory/", "Archive/DirectionHistory/"))}
     person_changed = any(
         name.startswith("People/") or (name in previous and previous[name]["type"] == "person")
         for name in changed
@@ -446,10 +456,15 @@ def _sync(db, root, files, signature, *, include_extended=False):
     _update_documents(db, root, files, previous, changed - archives,
                       include_extended=include_extended, private_sources=private_sources)
     if archives:
-        # Routine edits of a project's active journal leave its cold parts indexed.
+        # Routine edits of a card's active journal leave its cold parts indexed.
         owners_after = _owner_states(db)
-        affected = {p for p in owners_before.keys() | owners_after.keys() if owners_before.get(p) != owners_after.get(p)}
-        changed_archives = {name for name in archives if name in changed or unquote(Path(name).parent.name) in affected}
+        affected = {k for k in owners_before.keys() | owners_after.keys() if owners_before.get(k) != owners_after.get(k)}
+        changed_archives = {
+            name for name in archives
+            if name in changed
+            or ("project" if name.startswith("Archive/ProjectHistory/") else "direction",
+                unquote(Path(name).parent.name)) in affected
+        }
         _update_documents(db, root, files, previous, changed_archives, include_extended=include_extended)
     if db.execute("""SELECT 1 FROM documents WHERE type='person' GROUP BY id HAVING count(*)>1""").fetchone():
         raise ValueError("Один ID человека найден в нескольких карточках.")

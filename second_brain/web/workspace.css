@@ -98,6 +98,13 @@ input[type=checkbox] { accent-color: var(--forest); }
 .project-brief-text { font-size: 17px; line-height: 1.5; }
 .project-event-list { list-style: none; padding: 0; margin: 0 0 8px; }
 .project-event-list li { padding: 5px 0 9px 13px; border-left: 2px solid var(--work-stroke); }
+.stream-desk-list { list-style: none; padding: 0; margin: 0 0 10px; display: grid; gap: 8px; }
+.stream-desk-item { padding: 6px 0 6px 12px; border-left: 2px solid var(--work-accent, var(--work-stroke)); }
+.stream-desk-row { display: flex; gap: 10px; justify-content: space-between; align-items: baseline; flex-wrap: wrap; }
+.stream-desk-content { flex: 1 1 12rem; min-width: 0; }
+.stream-desk-actions { display: flex; gap: 10px; align-items: baseline; font-size: 13px; flex-shrink: 0; }
+.stream-desk-form { display: flex; gap: 8px; align-items: stretch; margin-top: 8px; }
+.stream-desk-form input { flex: 1 1 auto; min-width: 0; }
 .project-event-date,.project-source { font-size: 13px; color: var(--muted); }
 .project-source { margin-block: 3px; }
 .project-source summary { cursor: pointer; }

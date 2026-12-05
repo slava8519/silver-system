@@ -82,9 +82,12 @@ def record(detail):
                                             "status", "due", "nextStep")}
     if detail["type"] == "project":
         result["projectStart"] = detail["projectStart"]
+    if detail["type"] in ("project", "direction") and "projectUpdates" in detail:
         updates = detail["projectUpdates"]
         result["projectUpdates"] = {
             "brief": project_entry(updates["brief"]) if updates["brief"] else None,
+            "desk": [project_entry(item) for item in updates.get("desk", ())],
+            "deskTotal": updates.get("deskTotal", 0),
             "events": [project_entry(event) for event in updates["events"]],
             "total": updates["total"],
         }
@@ -102,7 +105,7 @@ def record(detail):
 
 
 def project_entry(entry):
-    result = {key: entry[key] for key in ("text", "date", "line", "author") if entry.get(key) is not None}
+    result = {key: entry[key] for key in ("text", "date", "line", "author", "entryId") if entry.get(key) is not None}
     if entry["end"] != entry["line"]:
         result["end"] = entry["end"]
     clip_fields(result, ("text",))

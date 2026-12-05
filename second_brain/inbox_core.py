@@ -32,8 +32,12 @@ _DECISION_FIELDS = {
     "person": ("direction", "fact_kind", "visibility"),
     "project": ("direction", "project", "field", "expected_revision", "value"),
     "project_event": ("direction", "project", "expected_revision"),
+    "direction": ("direction", "field", "expected_revision", "value"),
+    "direction_event": ("direction", "expected_revision"),
+    "direction_desk": ("direction", "expected_revision"),
 }
 _PROJECT_ACTIONS = ("project", "project_event")
+_DIRECTION_ACTIONS = ("direction", "direction_event", "direction_desk")
 
 
 def _digest(data):
@@ -187,9 +191,12 @@ def _journal(previous, digest):
                 if result["kind"] in _PROJECT_ACTIONS and not all(isinstance(result[k], str) for k in
                         ("project", "initial_revision", "chain_revision", "path", "revision")):
                     raise ValueError()
-                if result["kind"] == "project" and not all(isinstance(result[k], str) for k in ("field", "value")):
+                if result["kind"] in _DIRECTION_ACTIONS and not all(isinstance(result[k], str) for k in
+                        ("direction", "initial_revision", "chain_revision", "path", "revision")):
                     raise ValueError()
-                if result["kind"] == "project_event" and not isinstance(result["eventId"], str):
+                if result["kind"] in ("project", "direction") and not all(isinstance(result[k], str) for k in ("field", "value")):
+                    raise ValueError()
+                if result["kind"] in ("project_event", "direction_event", "direction_desk") and not isinstance(result["eventId"], str):
                     raise ValueError()
                 if result["kind"] == "transcript" and result["path"] != f"Inbox/Transcripts/{digest}.md":
                     raise ValueError()

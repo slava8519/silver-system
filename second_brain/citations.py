@@ -22,17 +22,23 @@ def _source_link(record, number, ref, archive_plan=None, *, section=None):
 
 
 def _state_sources(root, path, record):
-    """Expose just the YAML line of each public project state field."""
-    if record["type"] != "project":
+    """Expose just the YAML line of each public project or direction state field."""
+    if record["type"] == "project":
+        fields = storage.PROJECT_EVIDENCE_FIELDS
+        tag = "project-field"
+    elif record["type"] == "direction":
+        fields = ("next_step",)
+        tag = "direction-field"
+    else:
         return
     raw = record["raw"].splitlines()
-    for field in storage.PROJECT_EVIDENCE_FIELDS:
+    for field in fields:
         if not record.get(field):
             continue
         number = record["field_lines"][field]
         line = raw[number - 1]
         # A cleared field must never reattach to matching prose in the body.
-        ref = _line_ref(f"project-field\0{field}\0{line}")
+        ref = _line_ref(f"{tag}\0{field}\0{line}")
         yield field, {"path": path.relative_to(root).as_posix(), "start": number, "end": number,
                       "lines": [{"n": number, "text": line}], "ref": ref, "href": _source_link(record, number, ref)}
 
@@ -44,8 +50,10 @@ def source_fragment(root, path, record, number, *, linked=True, visible=None, ci
     index = number - first
     if not 0 <= index < len(lines):
         raise storage.ConflictError("Строка источника изменилась. Повторите вопрос.")
-    if visible is None and record["type"] in ("project", "project_history"):
-        visible = dict(visible_body_lines(record))
+    is_stream = record["type"] in ("project", "direction")
+    is_archive = record["type"] in archive_reader.ARCHIVE_TYPES
+    if visible is None and (is_stream or is_archive):
+        visible = dict(visible_body_lines(record, root=root))
     if visible is not None and number not in visible:
         raise storage.ConflictError("Строка источника изменилась. Повторите вопрос.")
     context = range(max(0, index - 2), min(len(lines), index + 3))
@@ -57,14 +65,14 @@ def source_fragment(root, path, record, number, *, linked=True, visible=None, ci
         next(row for row in source["lines"] if row["n"] == number)["text"] = cited_text
     if linked:
         ref = cited_ref if cited_text is not None else _line_ref(lines[index])
-        plan = archive_reader.latest_plan(record) if record["type"] == "project" else None
+        plan = archive_reader.latest_plan(record) if is_stream else None
         section = None
-        if bind_section and record["type"] in ("project", "note"):
+        if bind_section and (is_stream or record["type"] == "note"):
             section = section_fingerprint(section_index(lines, start=0), index + 1,
-                                          unique=lines.count(lines[index]) == 1, project=record["type"] == "project")
+                                          unique=lines.count(lines[index]) == 1, project=is_stream)
             source["section"] = section
         source.update(ref=ref, href=_source_link(record, number, ref, plan, section=section))
-        if record["type"] == "project_history":
+        if is_archive:
             source["id"] = record["id"]
         if plan:
             source["archivePlan"] = plan
@@ -76,7 +84,7 @@ def source_fragment(root, path, record, number, *, linked=True, visible=None, ci
 
 
 def open_card_citation(root, data, *, direction_ids=None):
-    """Resolve a project, note, or project_history citation after renames or rotations."""
+    """Resolve a project, direction, note, or history-archive citation after renames or rotations."""
     record_id, number, ref = data.get("id"), data.get("line"), data.get("ref")
     plan = data.get("archivePlan")
     section = data.get("section")
@@ -92,19 +100,21 @@ def open_card_citation(root, data, *, direction_ids=None):
     else:
         path = storage.find_record(root, record_id)
         record = storage.read_record(path, include_raw=True)
-        allowed = record["type"] in ("project", "note") and (
-            direction_ids is None or record["direction"] in direction_ids
+        allowed = record["type"] in ("project", "direction", "note") and (
+            direction_ids is None
+            or (record["id"] if record["type"] == "direction" else record["direction"]) in direction_ids
         )
     if record["id"] != record_id or not allowed:
         raise ValueError("Запись находится за пределами выбранной области поиска.")
     for _, source in _state_sources(root, path, record):
         if source["ref"] == ref:
             return record, source
-    available = dict(visible_body_lines(record))
+    available = dict(visible_body_lines(record, root=root))
     lines = record["body"].splitlines()
     first = record["body_start"]
-    sections = section_index(lines, start=0) if record["type"] in ("project", "note") else None
-    prior_rotation = record["type"] == "project" and archive_reader.latest_plan(record) != plan
+    is_stream = record["type"] in ("project", "direction")
+    sections = section_index(lines, start=0) if (is_stream or record["type"] == "note") else None
+    prior_rotation = is_stream and archive_reader.latest_plan(record) != plan
     if sections is not None and section is None and not prior_rotation:
         if len(sections.numbers) > 1 and not first <= number < first + len(lines):
             raise storage.ConflictError("Не удалось подтвердить исходный раздел ссылки.")
@@ -117,7 +127,7 @@ def open_card_citation(root, data, *, direction_ids=None):
         if sections is None or section is None:
             return True
         current = section_fingerprint(sections, n - first + 1, unique="." in section and lines.count(line) == 1,
-                                      project=record["type"] == "project")
+                                      project=is_stream)
         return same_section(section, current)
 
     original = archive_reader.original_citation(record, number, ref)
@@ -125,7 +135,7 @@ def open_card_citation(root, data, *, direction_ids=None):
         candidates = [n for n in available if matches(n)]
         if prior_rotation:
             path, record, number = archive_reader.citation_line(root, path, record, number, ref, candidates, plan)
-            if record["type"] == "project_history":
+            if record["type"] in archive_reader.ARCHIVE_TYPES:
                 available = archive_reader.visible_lines(record)
         elif len(candidates) == 1:
             number = candidates[0]

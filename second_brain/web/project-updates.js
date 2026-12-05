@@ -6,8 +6,9 @@ import {recordDocument} from "./record-document.js";
 
 export function projectUpdatesPanel(ui, project, afterSave) {
   const {node, button, notice} = ui;
+  const isDir = project.type === "direction";
   const panel = node("section", "project-updates");
-  panel.setAttribute("aria-label", uiText("Состояние и события проекта"));
+  panel.setAttribute("aria-label", isDir ? uiText("Состояние и события направления") : uiText("Состояние и события проекта"));
   const current = project.projectUpdates;
   for (const warning of current.warnings || []) panel.append(notice(warning));
   const brief = node("section", "project-brief");
@@ -19,7 +20,8 @@ export function projectUpdatesPanel(ui, project, afterSave) {
   }
   brief.append(header);
   if (!current.brief?.text) brief.append(node("p", "muted", current.warnings?.length
-    ? uiText("Сводка недоступна.") : uiText("Сводка проекта пока не записана.")));
+    ? uiText("Сводка недоступна.")
+    : isDir ? uiText("Сводка направления пока не записана.") : uiText("Сводка проекта пока не записана.")));
   else {
     brief.append(recordDocument(project, current.brief.text, ui));
     const byline = current.brief.acceptedByOwner ? uiText("ИИ · принято владельцем")
@@ -27,8 +29,99 @@ export function projectUpdatesPanel(ui, project, afterSave) {
     brief.append(node("small", "muted", byline));
     appendSources(ui, brief, current.brief);
   }
-  panel.append(brief, projectEvents(ui, project));
+  panel.append(brief);
+  if (isDir || current.desk?.length) {
+    panel.append(streamDeskPanel(ui, project, afterSave));
+  }
+  panel.append(projectEvents(ui, project));
   return panel;
+}
+
+function streamDeskPanel(ui, card, afterSave) {
+  const {node, button, notice, api} = ui;
+  const current = card.projectUpdates;
+  const items = current.desk || [];
+  const section = node("section", "stream-desk");
+  section.append(node("h2", "work-heading", uiText("На столе")));
+  const messages = node("div");
+  messages.setAttribute("aria-live", "polite");
+  if (!items.length) {
+    section.append(node("p", "muted", uiText("На столе пока пусто.")));
+  } else {
+    const list = node("ul", "stream-desk-list");
+    for (const item of items) {
+      const li = node("li", "stream-desk-item");
+      const row = node("div", "stream-desk-row");
+      const content = node("div", "stream-desk-content");
+      if (item.date) {
+        const stamp = node("time", "project-event-date", dateText(item.date));
+        stamp.dateTime = item.date;
+        content.append(stamp);
+      }
+      content.append(recordDocument(card, item.text, ui));
+      row.append(content);
+      if (afterSave) {
+        const tools = node("div", "stream-desk-actions");
+        const runClose = async (recordEvent, trigger) => {
+          trigger.disabled = true;
+          messages.replaceChildren();
+          try {
+            const payload = {action: "close", id: card.id, revision: card.revision, recordEvent};
+            if (item.entryId) payload.entryId = item.entryId;
+            else payload.text = item.text;
+            await api("stream/desk", payload);
+            if (section.isConnected) await afterSave();
+          } catch (error) {
+            if (section.isConnected) {
+              messages.append(notice(error.message));
+              trigger.disabled = false;
+            }
+          }
+        };
+        const done = button(uiText("Закрыть"), "text-link", () => runClose(true, done));
+        done.title = uiText("Убрать со стола и записать в события");
+        const drop = button(uiText("Убрать"), "text-link", () => runClose(false, drop));
+        drop.title = uiText("Убрать со стола без записи в события");
+        tools.append(done, drop);
+        row.append(tools);
+      }
+      li.append(row);
+      appendSources(ui, li, item);
+      list.append(li);
+    }
+    section.append(list);
+  }
+  if (afterSave) {
+    const form = node("form", "stream-desk-form");
+    const input = node("input");
+    input.type = "text";
+    input.maxLength = 2400;
+    input.required = true;
+    input.placeholder = uiText("Добавить пункт «На столе»…");
+    input.setAttribute("aria-label", uiText("Новый пункт «На столе»"));
+    const submit = node("button", "button button-secondary", uiText("Добавить"));
+    submit.type = "submit";
+    form.append(input, submit);
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      const text = input.value.trim();
+      if (!text || submit.disabled) return;
+      submit.disabled = true;
+      messages.replaceChildren();
+      try {
+        await api("stream/desk", {action: "add", id: card.id, revision: card.revision, text});
+        if (section.isConnected) await afterSave();
+      } catch (error) {
+        if (section.isConnected) {
+          messages.append(notice(error.message));
+          submit.disabled = false;
+        }
+      }
+    });
+    section.append(form);
+  }
+  section.append(messages);
+  return section;
 }
 
 function appendSources({node, link}, parent, entry) {
@@ -104,11 +197,12 @@ export function projectEvents(ui, project, includeArchived = false) {
   }
   if (current.archives?.length) {
     const archives = node("section", "project-archives");
-    archives.append(node("h3", "", uiText("Архив по кварталам")));
+    const isDir = project.type === "direction";
+    archives.append(node("h3", "", isDir ? uiText("Архив по месяцам") : uiText("Архив по кварталам")));
     const list = node("ul");
     for (const archive of current.archives) {
       const item = node("li");
-      const open = link(archive.quarter, "#record?" + new URLSearchParams({path:archive.path}), "text-link");
+      const open = link(archive.period || archive.quarter, "#record?" + new URLSearchParams({path:archive.path}), "text-link");
       open.title = archive.path;
       item.append(open);
       list.append(item);
@@ -138,7 +232,7 @@ export function projectArchiveControl({node, button, notice, api, counted}, proj
       if (plan.archives.length) {
         const list = node("ul");
         for (const archive of plan.archives) {
-          list.append(node("li", "", archive.quarter + " · " + counted(archive.entries, [uiText("запись"), uiText("записи"), uiText("записей")])));
+          list.append(node("li", "", (archive.period || archive.quarter) + " · " + counted(archive.entries, [uiText("запись"), uiText("записи"), uiText("записей")])));
         }
         result.append(list);
       }
@@ -185,11 +279,14 @@ function briefEditor(ui, project, trigger, afterSave) {
   save.type = "submit";
   const actions = node("div", "work-tools");
   actions.append(save, button(uiText("Отменить"), "button button-secondary", () => dialog.requestClose()));
-  form.append(markdownEditor(ui, input, {label:uiText("Коротко о проекте · одна фраза до 2400 символов"), inlineOnly:true,
-    render:value => recordDocument(project, value, ui)}),
+  const isDir = project.type === "direction";
+  form.append(markdownEditor(ui, input, {
+    label: isDir ? uiText("Коротко о направлении · одна фраза до 2400 символов") : uiText("Коротко о проекте · одна фраза до 2400 символов"),
+    inlineOnly:true, render:value => recordDocument(project, value, ui)}),
     actions, messages);
-  const dialog = openEditorDialog({title:uiText("Редактировать сводку проекта"), context:project.title, trigger,
-    content:form, initialFocus:input, isBusy:() => save.disabled});
+  const dialog = openEditorDialog({
+    title: isDir ? uiText("Редактировать сводку направления") : uiText("Редактировать сводку проекта"),
+    context:project.title, trigger, content:form, initialFocus:input, isBusy:() => save.disabled});
   let revision = project.revision;
   form.addEventListener("submit", async event => {
     event.preventDefault();

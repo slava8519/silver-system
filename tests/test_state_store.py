@@ -266,7 +266,7 @@ class StateStoreTests(unittest.TestCase):
             "weights": 3, "measurements": 0, "criteriaEvents": 0,
             "readiness": 1, "scheduleHistory": 0, "dueHistory": 0, "dependencyHistory": 0,
             "wordingHistory": 0, "ganttHistory": 1, "refreshState": 0,
-            "appliedInboxEvents": 0, "briefHistory": 0,
+            "appliedInboxEvents": 0, "briefHistory": 0, "entries": 0,
         })
         self.assertFalse(state_store.has_state(self.root, "plan", plan["id"]))
 
@@ -387,13 +387,17 @@ class StateStoreTests(unittest.TestCase):
         crit_events = state_store.read_state(self.root, "key_result", kr["id"])["criteriaEvents"]
         wording_entry = state_store.read_state(self.root, "objective", goal["id"])["wordingHistory"][0]
         proj_change = state_store.read_state(self.root, "plan", plan["id"])["projectChanges"][0]
-        refresh_st = state_store.read_state(self.root, "project", proj["id"])["refreshState"]
+        proj_state = state_store.read_state(self.root, "project", proj["id"])
+        refresh_st = proj_state["refreshState"]
+        proj_entries = proj_state.get("entries")
 
         for k, eid in (
             ("task", task1["id"]), ("task", task2["id"]), ("key_result", kr["id"]),
             ("objective", goal["id"]), ("plan", plan["id"]), ("project", proj["id"]),
         ):
             state_store.delete_state(self.root, k, eid)
+        if proj_entries:
+            state_store.write_domains(self.root, "project", proj["id"], {"entries": proj_entries})
 
         t1_path = self.root / task1["path"]
         t1_path.write_text(

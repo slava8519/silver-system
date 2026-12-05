@@ -11,16 +11,16 @@ def add_commands(commands):
     show.add_argument("id")
     show.add_argument("--limit", type=brief.result_limit, default=brief.DEFAULT_LIMIT)
     show.add_argument("--offset", type=brief.offset, default=0)
-    archive = commands.add_parser("project-history-archive", help="проверить и архивировать историю проекта по кварталам")
+    archive = commands.add_parser("project-history-archive", help="проверить и архивировать историю проекта или направления")
     archive.add_argument("id")
     archive.add_argument("--as-of", metavar="YYYY-MM-DD", help="дата отсчёта возраста записей")
     archive.add_argument("--reviewed-links", type=Path, metavar="JSON",
                          help="проверенные адреса и граница источника для указанной ревизии карточки")
     archive.add_argument("--apply", metavar="РЕВИЗИЯ", help="применить проверенный предпросмотр")
-    edit = commands.add_parser("project-update", help="сохранить сводку проекта или отдельное событие с основанием")
+    edit = commands.add_parser("project-update", help="сохранить сводку, пункт «На столе» или событие с основанием")
     edit.add_argument("id")
     edit.add_argument("--revision", required=True)
-    edit.add_argument("--field", choices=("brief", "event"), required=True)
+    edit.add_argument("--field", choices=("brief", "desk", "event"), required=True)
     edit.add_argument("--text", required=True)
     edit.add_argument("--date")
     edit.add_argument("--source", action="append", required=True, help="путь к источнику, повторите для каждого основания")
@@ -44,7 +44,7 @@ def run(root, args):
         result = project_updates.write_update(root, args.id, field=args.field, revision=args.revision,
                                               text=args.text, date=args.date, sources=sources,
                                               accepted_manual_revision=args.accept_manual)
-    for row in [result["brief"], *result["events"]]:
+    for row in [result["brief"], *result.get("desk", ()), *result["events"]]:
         if row:
             brief.clip_fields(row, ("text",))
     return result

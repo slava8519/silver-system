@@ -18,7 +18,7 @@ SERVER_INSTRUCTIONS = (
     "inbox_read, people_read, plan_read, okr_read, report_read, vault_inspect) whenever "
     "inspecting or analyzing data; call *_manage, record_write, or record_lifecycle only "
     "when actually modifying the vault. "
-    "Use vault_search (unified FTS5 across all 13 scopes with section heading context, "
+    "Use vault_search (unified FTS5 across all 14 scopes with section heading context, "
     "optional direction/directions filter, and optional with_owner_context) followed by "
     "read_lines or record_get to answer questions with verified line citations. "
     "Use vault_overview(mode='attention') for a single-call morning summary and MCP server status. "
@@ -385,6 +385,10 @@ def _tool_definitions():
                         "type": "array",
                         "items": {"type": "string", "enum": ["status", "due", "next_step", "event", "summary"]},
                     },
+                    "direction_fields": {
+                        "type": "array",
+                        "items": {"type": "string", "enum": ["event", "summary", "desk", "next_step"]},
+                    },
                     "person_visibilities": {
                         "type": "array",
                         "items": {"type": "string", "enum": ["shared", "personal"]},
@@ -445,18 +449,24 @@ def _tool_definitions():
         },
         {
             "name": "project_updates",
-            "description": "Read or write source-backed project briefs and events, or rotate quarterly project history.",
+            "description": (
+                "Read or write source-backed briefs, desk items («На столе»), and events for projects and directions, "
+                "close desk items, or rotate history archives (quarterly for projects, monthly for directions)."
+            ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["read", "write", "archive_history"]},
+                    "action": {"type": "string", "enum": ["read", "write", "close_desk", "archive_history"]},
                     "id": {"type": "string"},
                     "revision": {"type": "string"},
-                    "field": {"type": "string", "enum": ["brief", "event"]},
+                    "field": {"type": "string", "enum": ["brief", "desk", "event"]},
                     "text": {"type": "string"},
                     "date": {"type": "string"},
                     "actor": {"type": "string", "enum": ["ai", "manual"], "default": "ai"},
                     "accepted_manual_revision": {"type": "string"},
+                    "entry_id": {"type": "string"},
+                    "resolution": {"type": "string"},
+                    "record_event": {"type": "boolean", "default": True},
                     "sources": {
                         "type": "array",
                         "items": {
@@ -472,6 +482,7 @@ def _tool_definitions():
                     "include_archived": {"type": "boolean", "default": True},
                     "as_of": {"type": "string"},
                     "apply": {"type": "string"},
+                    "auto_archive": {"type": "boolean", "default": False},
                     "reviewed_links": {"type": ["object", "array"]},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 20},
                     "offset": {"type": "integer", "minimum": 0},

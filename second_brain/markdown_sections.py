@@ -261,7 +261,7 @@ def section_fingerprint(index, number, *, unique=False, project=False):
         return primary
     slot = bisect_right(index.numbers, number) - 1
     selected = index.numbers[slot]
-    managed = {"Коротко", "Последнее", "История сводки проекта"} if project else set()
+    managed = {"Коротко", "На столе", "Последнее", "История сводки проекта"} if project else set()
     outline = []
     for line in index.numbers[1:]:
         path = index.locations[line][0].split("\n")

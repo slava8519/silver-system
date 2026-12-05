@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -47,6 +48,7 @@ _ALL_DOMAINS = (
     "refreshState",
     "appliedInboxEvents",
     "briefHistory",
+    "entries",
 )
 
 _MANAGED_HEADINGS = {
@@ -429,6 +431,62 @@ def _extract_legacy_domains(kind: str, rel: str, header: bytes, record: dict, ex
     return updates, counts
 
 
+def _convert_legacy_entries(
+    record: dict,
+    body: str,
+    existing_entries: dict | None,
+    newline: str,
+) -> tuple[str, dict | None, int, int | None]:
+    """Convert untouched legacy <!-- brain-project-entry --> blocks into compact entries."""
+    if project_updates._ENTRY not in body:
+        return body, None, 0, None
+    _, rows, _ = project_updates._layout(
+        {**record, "body": body}, strict=False, state_entries=existing_entries
+    )
+    body_lines = body.splitlines(keepends=True)
+    convertible = []
+    for entry, begin, end in rows:
+        if entry.get("compact") or entry["updated"] is None:
+            continue
+        if begin >= len(body_lines) or not body_lines[begin].startswith(project_updates._ENTRY):
+            continue
+        raw_meta = body_lines[begin].rstrip("\r\n")
+        if not raw_meta.endswith(" -->"):
+            continue
+        meta = json.loads(raw_meta[len(project_updates._ENTRY):-4])
+        convertible.append((entry, begin, end, meta))
+    if not convertible:
+        return body, None, 0, None
+    merged_entries = dict(existing_entries or {})
+    first_begin = min(begin for _, begin, _, _ in convertible)
+    for entry, begin, end, meta in reversed(convertible):
+        prefix = {"brief": "br", "desk": "dk", "event": "ev"}[entry["field"]]
+        seed = json.dumps([entry["field"], entry["updated"], meta["digest"], begin], ensure_ascii=False).encode("utf-8")
+        eid = f"{prefix}_{hashlib.sha256(seed).hexdigest()[:12]}"
+        counter = 1
+        while eid in merged_entries:
+            eid = f"{prefix}_{hashlib.sha256(seed + str(counter).encode()).hexdigest()[:12]}"
+            counter += 1
+        compact_meta = {
+            "field": meta["field"],
+            "author": meta["author"],
+            "updated": meta["updated"],
+            "date": meta.get("date"),
+            "sources": meta.get("sources", []),
+            "footer": meta.get("footer", ""),
+            "digest": meta["digest"],
+        }
+        if meta.get("acceptedByOwner"):
+            compact_meta["acceptedByOwner"] = True
+        merged_entries[eid] = compact_meta
+        visible_line = ("- " + entry["text"]) if entry["field"] == "desk" else entry["text"]
+        block = [project_updates._COMPACT_ENTRY + eid + " -->", visible_line]
+        if compact_meta["footer"]:
+            block.append(compact_meta["footer"])
+        body_lines[begin:end] = [row + newline for row in block]
+    return "".join(body_lines), merged_entries, len(convertible), first_begin
+
+
 def migrate_state(root: Path, *, apply: bool = False, strip_markdown: bool = False) -> dict:
     """Migrate legacy HTML-comment metadata into Settings/State/ JSON files.
 
@@ -467,7 +525,8 @@ def migrate_state(root: Path, *, apply: bool = False, strip_markdown: bool = Fal
 
             if strip_markdown:
                 available_domains = (set(existing.keys()) | set(updates.keys())) & set(_ALL_DOMAINS)
-                if available_domains or (kind == "key_result" and okr._HISTORY_START in record["body"]):
+                has_legacy_entries = kind in ("project", "direction") and project_updates._ENTRY in record["body"]
+                if available_domains or has_legacy_entries or (kind == "key_result" and okr._HISTORY_START in record["body"]):
                     newline = storage.header_newline(header)
                     max_cited = cited_max.get(rel, 0)
 
@@ -501,17 +560,40 @@ def migrate_state(root: Path, *, apply: bool = False, strip_markdown: bool = Fal
                             new_body = cand_body
                             body_removed = cand_body_removed
 
+                    if has_legacy_entries and project_updates._ENTRY in new_body:
+                        compacted_body, merged_entries, converted_count, first_legacy_idx = _convert_legacy_entries(
+                            record, new_body, existing.get("entries"), newline
+                        )
+                        if converted_count > 0 and merged_entries is not None:
+                            first_file_line = record["body_start"] + (first_legacy_idx or 0)
+                            if max_cited and first_file_line <= max_cited:
+                                strip_skipped.append({
+                                    "path": rel, "reason": "cited_line", "markers": converted_count,
+                                    "firstRemovedLine": first_file_line, "maxCitedLine": max_cited,
+                                })
+                            else:
+                                new_body = compacted_body
+                                body_removed += converted_count
+                                domain_markers["entries"] += converted_count
+                                if not updates:
+                                    migrated_entities += 1
+                                    updates = {"entries": merged_entries}
+                                    counts = {"entries": converted_count}
+                                    state_writes.append((kind, record["id"], path, updates, counts))
+                                else:
+                                    updates["entries"] = merged_entries
+                                    counts["entries"] = converted_count
+
                     total_removed = header_removed + body_removed
                     if total_removed > 0:
                         new_raw = new_header + new_body.encode("utf-8")
                         if new_raw != raw:
                             if kind == "key_result":
                                 okr._parse_key_result(path, new_raw)
-                            elif kind == "project":
-                                parsed, _ = storage._parse_record(path, new_raw, kinds=("project",))
-                                project_updates._layout(parsed, strict=True)
-                            elif kind == "direction":
-                                storage._parse_record(path, new_raw, kinds=("direction",))
+                            elif kind in ("project", "direction"):
+                                parsed, _ = storage._parse_record(path, new_raw, kinds=(kind,))
+                                effective_entries = updates.get("entries", existing.get("entries"))
+                                project_updates._layout(parsed, strict=True, root=root, state_entries=effective_entries)
                             else:
                                 opt = (
                                     planning.TASK_SCALARS if kind == "task"

@@ -39,7 +39,7 @@ from .project_activity import ProjectActivity
 from .project_feedback import ProjectFeedback
 from .project_gantt import ProjectGantt
 from .project_membership import ProjectMembership
-from .project_updates import read_updates, write_update
+from .project_updates import close_desk, read_updates, write_update
 from .query import WorkspaceQuery
 from .relation_map import RelationMap
 from .reports import read_issue_source
@@ -224,11 +224,33 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == "/api/project-brief":
                 if data.keys() != {"id", "text", "revision"}:
-                    raise ValueError("Укажите проект, текст сводки и прочитанную версию.")
+                    raise ValueError("Укажите карточку, текст сводки и прочитанную версию.")
                 result = write_update(self.server.vault.root, data["id"], field="brief", text=data["text"],
                                       revision=data["revision"], actor="manual")
                 self._send(200, result)
                 return
+            if path == "/api/stream/desk":
+                action = data.get("action")
+                if action == "add":
+                    if not {"action", "id", "text", "revision"} <= data.keys() or data.keys() - {"action", "id", "text", "revision", "date"}:
+                        raise ValueError("Для добавления пункта «На столе» укажите id, text и revision.")
+                    result = write_update(self.server.vault.root, data["id"], field="desk", text=data["text"],
+                                          revision=data["revision"], date=data.get("date"), actor="manual")
+                    self._send(200, result)
+                    return
+                if action == "close":
+                    allowed = {"action", "id", "revision", "entryId", "text", "resolution", "date", "recordEvent"}
+                    if not {"action", "id", "revision"} <= data.keys() or data.keys() - allowed:
+                        raise ValueError("Для закрытия пункта «На столе» укажите id, revision и entryId или text.")
+                    result = close_desk(
+                        self.server.vault.root, data["id"], revision=data["revision"],
+                        entry_id=data.get("entryId"), text=data.get("text"), actor="manual",
+                        resolution=data.get("resolution"), date=data.get("date"),
+                        record_event=data.get("recordEvent", True),
+                    )
+                    self._send(200, result)
+                    return
+                raise ValueError("Для /api/stream/desk укажите action: add или close.")
             if path == "/api/inbox/process":
                 self._send(200, Inbox(self.server.vault.root).process(data))
                 return

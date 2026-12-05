@@ -274,6 +274,14 @@ def _protected_body_lines(lines: list[str], *, skip_history: bool = True) -> set
             if stripped == closer:
                 closer = None
             continue
+        if stripped.startswith("<!-- brain-entry: ") and stripped.endswith(" -->"):
+            protected.add(index)
+            if index + 1 < len(lines) and lines[index + 1].strip():
+                protected.add(index + 1)
+                if (index + 2 < len(lines) and lines[index + 2].strip()
+                        and not lines[index + 2].lstrip().startswith(("#", "<!--", "- "))):
+                    protected.add(index + 2)
+            continue
         for start, end in blocks:
             if stripped.startswith(start) if start.endswith(" ") else stripped == start:
                 protected.add(index)
@@ -625,6 +633,13 @@ def _scan_file_references(
                     if isinstance(refs, list) and any(isinstance(s, dict) and s.get("id") == record_id for s in refs):
                         reasons.append("source citation")
                         break
+            compact_entries = state_data.get("entries")
+            if isinstance(compact_entries, dict):
+                for entry in compact_entries.values():
+                    refs = entry.get("sources") if isinstance(entry, dict) else None
+                    if isinstance(refs, list) and any(isinstance(s, dict) and s.get("id") == record_id for s in refs):
+                        reasons.append("source citation")
+                        break
 
     if not reasons:
         return None
@@ -874,6 +889,15 @@ def rename_record(
                     for entry in brief_entries:
                         prev = entry.get("before") if isinstance(entry, dict) else None
                         refs = prev.get("sources") if isinstance(prev, dict) else None
+                        if isinstance(refs, list):
+                            for src in refs:
+                                if isinstance(src, dict) and src.get("path") == old_rel:
+                                    src["path"] = new_rel
+                                    s_changed = True
+                compact_entries = s_data.get("entries")
+                if isinstance(compact_entries, dict):
+                    for entry in compact_entries.values():
+                        refs = entry.get("sources") if isinstance(entry, dict) else None
                         if isinstance(refs, list):
                             for src in refs:
                                 if isinstance(src, dict) and src.get("path") == old_rel:

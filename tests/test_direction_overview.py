@@ -25,7 +25,7 @@ class DirectionOverviewTests(unittest.TestCase):
             line = note.read_text().splitlines().index(quote) + 1
             project_updates.write_update(self.root, project, field="event", text=text, date=day,
                                          sources=[{"path": str(note.relative_to(self.root)), "line": line, "quote": quote}],
-                                         revision=storage.read_record(card)["revision"])
+                                         revision=project_updates.read_updates(self.root, project)["revision"])
         row = self.row(area)
         self.assertEqual(row["latest"]["text"], evening)
         self.assertEqual([item["text"] for item in row["sameDay"]], [morning])

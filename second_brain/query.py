@@ -56,7 +56,7 @@ class ProjectEntrySources:
             origin = self.records[path]
             if origin["type"] == "note":
                 if path not in self.visible_notes:
-                    self.visible_notes[path] = dict(visible_body_lines(origin))
+                    self.visible_notes[path] = dict(visible_body_lines(origin, root=self.root))
                 available = source["quote"] in self.visible_notes[path].get(resolved["line"], "")
             else:
                 available = self.accepts_line(origin, resolved["line"])
@@ -80,8 +80,8 @@ class ProjectEntrySources:
         key = record["id"]
         if key not in self.rows:
             rows = {}
-            if project_layout._ENTRY in record["body"]:
-                for entry in project_layout.projection(record)[0]:
+            if project_layout._ENTRY in record["body"] or project_layout._COMPACT_ENTRY in record["body"]:
+                for entry in project_layout.projection(record, root=self.root)[0]:
                     if not entry["manual"]:
                         for n in range(entry["line"], entry["end"] + 1):
                             rows[n] = entry

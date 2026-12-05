@@ -1,4 +1,4 @@
-"""Read only quarterly history parts linked and authenticated by their owning project."""
+"""Read immutable quarterly project and monthly direction history parts linked by their owner card."""
 
 from collections import Counter
 from hashlib import sha256
@@ -12,9 +12,22 @@ from .markdown_sections import fenced_lines
 
 
 BASE = Path("Archive/ProjectHistory")
-_PART = re.compile(r"[0-9]{4}-Q[1-4]-[0-9a-f]{64}\.md\Z")
+DIRECTION_BASE = Path("Archive/DirectionHistory")
+ARCHIVE_BASES = (BASE, DIRECTION_BASE)
+ARCHIVE_TYPES = ("project_history", "direction_history")
+_QUARTER_PART = re.compile(r"[0-9]{4}-Q[1-4]-[0-9a-f]{64}\.md\Z")
+_MONTH_PART = re.compile(r"[0-9]{4}-(?:0[1-9]|1[0-2])-[0-9a-f]{64}\.md\Z")
+_PART = _QUARTER_PART
 POINTER = "<!-- brain-history-archive: "
 ORIGIN = "<!-- brain-history-origin: "
+
+
+def base_for(owner_type):
+    return DIRECTION_BASE if owner_type == "direction" else BASE
+
+
+def part_pattern_for(owner_type):
+    return _MONTH_PART if owner_type == "direction" else _QUARTER_PART
 
 
 def content_revision(raw):
@@ -29,19 +42,28 @@ def owner_folder(identifier):
     return "%2E" + encoded[1:] if encoded.startswith(".") else encoded
 
 
-def archive_path(relative):
+def archive_kind(relative):
     path = Path(relative)
-    return (len(path.parts) == 4 and path.parent.parent == BASE and
-            owner_folder(unquote(path.parent.name)) == path.parent.name
-            and _PART.fullmatch(path.name) is not None)
+    if len(path.parts) != 4 or owner_folder(unquote(path.parent.name)) != path.parent.name:
+        return None
+    if path.parent.parent == BASE and _QUARTER_PART.fullmatch(path.name) is not None:
+        return "project_history"
+    if path.parent.parent == DIRECTION_BASE and _MONTH_PART.fullmatch(path.name) is not None:
+        return "direction_history"
+    return None
 
 
-def pointers(project):
-    if POINTER not in project["body"]:
+def archive_path(relative):
+    return archive_kind(relative) is not None
+
+
+def pointers(owner):
+    if POINTER not in owner["body"]:
         return {}
     result = {}
     counts = Counter()
-    lines = project["body"].splitlines()
+    expected_base = base_for(owner.get("type", "project"))
+    lines = owner["body"].splitlines()
     code, _ = fenced_lines(lines)
     for i, line in enumerate(lines):
         if i in code or not line.startswith(POINTER):
@@ -51,8 +73,10 @@ def pointers(project):
                 raise ValueError
             item = json.loads(line[len(POINTER):-4])
             relative = item["path"]
-            if (not isinstance(relative, str) or not archive_path(relative) or Path(relative).as_posix() != relative
-                    or Path(relative).parent.name != owner_folder(project["id"]) or relative in result
+            rel_path = Path(relative) if isinstance(relative, str) else None
+            if (not isinstance(relative, str) or not archive_path(relative) or rel_path.as_posix() != relative
+                    or rel_path.parent.parent != expected_base
+                    or rel_path.parent.name != owner_folder(owner["id"]) or relative in result
                     or not re.fullmatch("[0-9a-f]{64}", item["sha256"])
                     or not re.fullmatch("[0-9a-f]{64}", item["plan"])
                     or any(type(item[k]) is not int or item[k] < 1 for k in ("parts", "entries"))):
@@ -60,7 +84,7 @@ def pointers(project):
             result[relative] = item
             counts[item["plan"]] += 1
         except (ValueError, KeyError, TypeError) as exc:
-            raise storage.ConflictError("Проверьте ссылку на квартальный архив в карточке проекта.") from exc
+            raise storage.ConflictError("Проверьте ссылку на архив истории в карточке.") from exc
     if any(counts[item["plan"]] != item["parts"] for item in result.values()):
         raise storage.ConflictError("В карточке сохранилась только часть ссылок на архив.")
     return result
@@ -104,6 +128,8 @@ def _read(root, owner_path, owner, relative, pointer):
         part = Path(relative)
         if origin["id"] != owner["id"] or origin["revision"] != part.stem[8:]:
             raise ValueError
+        if "entries" in origin:
+            project_layout.validate_entries(origin["entries"])
         original = original_lines(lines, origin)
         occupied = set()
         for span in origin["ranges"]:
@@ -115,47 +141,53 @@ def _read(root, owner_path, owner, relative, pointer):
                 raise ValueError
             occupied.update(segment)
     except (IndexError, KeyError, TypeError, ValueError) as exc:
-        raise storage.ConflictError(f"Не удалось подтвердить содержимое квартального архива: {relative}") from exc
-    return {"id": f"history:{owner['id']}:{part.stem}", "type": "project_history",
+        raise storage.ConflictError(f"Не удалось подтвердить содержимое архива истории: {relative}") from exc
+    kind = archive_kind(relative) or "project_history"
+    return {"id": f"history:{owner['id']}:{part.stem}", "type": kind,
             "title": f"{owner['title']} · {part.name[:7]}", "aliases": [owner["title"], *owner["aliases"]],
-            "project_id": owner["id"], "direction": owner.get("direction"), "revision": digest,
-            "path": relative, "originPath": owner_path.relative_to(root).as_posix(), "archiveOrigin": origin,
-            "raw": text, "body": "".join(lines[1:]), "body_start": 2, "field_lines": {}}
+            "project_id": owner["id"] if kind == "project_history" else None,
+            "owner_id": owner["id"], "owner_type": owner["type"],
+            "direction": owner["id"] if kind == "direction_history" else owner.get("direction"),
+            "revision": digest, "path": relative, "originPath": owner_path.relative_to(root).as_posix(),
+            "archiveOrigin": origin, "raw": text, "body": "".join(lines[1:]), "body_start": 2, "field_lines": {}}
 
 
 def read_path(root, path, *, owner=None):
     root = Path(root).resolve()
     path = Path(path)
     relative = (path.relative_to(root) if path.is_absolute() else path).as_posix()
-    if not archive_path(relative):
-        raise ValueError("Укажите квартальный архив проекта.")
+    kind = archive_kind(relative)
+    if kind is None:
+        raise ValueError("Укажите архив истории проекта или направления.")
     if owner is None:
         owner_path = storage.find_record(root, unquote(Path(relative).parent.name))
         owner = (owner_path, storage.read_record(owner_path))
-    owner_path, project = owner
-    if project["type"] == "project" and not any(part.startswith(".") for part in owner_path.relative_to(root).parts):
-        pointer = pointers(project).get(relative)
+    owner_path, card = owner
+    expected_owner_type = "direction" if kind == "direction_history" else "project"
+    if card["type"] == expected_owner_type and not any(part.startswith(".") for part in owner_path.relative_to(root).parts):
+        pointer = pointers(card).get(relative)
         if pointer is not None:
-            return _read(root, owner_path, project, relative, pointer)
-    raise FileNotFoundError("Ссылка на квартальный архив отсутствует в проекте.")
+            return _read(root, owner_path, card, relative, pointer)
+    raise FileNotFoundError("Ссылка на архив истории отсутствует в карточке.")
 
 
 def is_archive_id(identifier):
     if not identifier.startswith("history:"):
         return False
     owner, _, stem = identifier[len("history:"):].rpartition(":")
-    return bool(owner and _PART.fullmatch(stem + ".md"))
+    return bool(owner and (_QUARTER_PART.fullmatch(stem + ".md") or _MONTH_PART.fullmatch(stem + ".md")))
 
 
 def by_id(root, identifier):
-    project_id, stem = identifier[len("history:"):].rsplit(":", 1)
-    return read_path(root, BASE / owner_folder(project_id) / (stem + ".md"))
+    owner_id, stem = identifier[len("history:"):].rsplit(":", 1)
+    base = DIRECTION_BASE if _MONTH_PART.fullmatch(stem + ".md") else BASE
+    return read_path(root, base / owner_folder(owner_id) / (stem + ".md"))
 
 
-def parts(root, path, project, *, warnings=None):
-    for relative, pointer in pointers(project).items():
+def parts(root, path, owner, *, warnings=None):
+    for relative, pointer in pointers(owner).items():
         try:
-            archived = _read(root, path, project, relative, pointer)
+            archived = _read(root, path, owner, relative, pointer)
         except (OSError, ValueError):
             if warnings is None:
                 raise
@@ -165,7 +197,8 @@ def parts(root, path, project, *, warnings=None):
 
 
 def visible_lines(record):
-    _, hidden = project_layout.projection(record)
+    state_entries = record.get("archiveOrigin", {}).get("entries")
+    _, hidden = project_layout.projection(record, state_entries=state_entries)
     lines = record["body"].splitlines()
     first = record["body_start"]
     result = {}
@@ -222,7 +255,7 @@ def citation_line(root, path, project, number, ref, candidates, archive_plan=Non
         if sha256(text.rstrip("\r\n").encode()).hexdigest() == ref:
             if record is project and n in candidates:
                 return path, project, n
-            if record["type"] == "project_history" and n in visible_lines(record):
+            if record["type"] in ARCHIVE_TYPES and n in visible_lines(record):
                 return root / record["path"], record, n
         raise storage.ConflictError("Строка источника изменилась. Задайте вопрос ещё раз.")
     possible = []

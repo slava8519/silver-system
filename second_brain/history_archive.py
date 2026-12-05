@@ -1,4 +1,4 @@
-"""Move cold, dated project history into immutable quarterly Markdown files."""
+"""Move cold, dated project (quarterly) and direction (monthly) history into immutable Markdown files."""
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 import re
 
-from . import archive_reader, evidence, project_updates, storage
+from . import archive_reader, evidence, project_updates, state_store, storage
 from .archive_reader import ORIGIN, POINTER, original_lines
 from .markdown_sections import fenced_lines, headings
 
@@ -110,11 +110,11 @@ def _legacy_entries(lines, code, heading_at, start, stop, section):
             end -= 1
         if day and not (heading and begin+1 < end and
                         lines[begin+1].startswith("[Открыть запись в архиве](") and
-                        "Archive/ProjectHistory/" in lines[begin+1]):
+                        ("Archive/ProjectHistory/" in lines[begin+1] or "Archive/DirectionHistory/" in lines[begin+1])):
             yield Entry(section, begin, end, day, linked_block=begin in linked_items)
 
 
-def _entries(record, lines):
+def _entries(record, lines, *, root=None, state_entries=None):
     plain = [line.rstrip("\r\n") for line in lines]
     code, _ = fenced_lines(plain, comments=True)
     heading_at = headings(plain, start=record["body_start"]-1)
@@ -131,7 +131,7 @@ def _entries(record, lines):
             native_section = (body, end)
     if native_section is None:
         return
-    _, rows, _ = project_updates._layout(record)
+    _, rows, _ = project_updates._layout(record, root=root, state_entries=state_entries)
     for row, begin, stop in rows:
         if row["field"] != "event" or not row["date"]:
             continue
@@ -139,12 +139,19 @@ def _entries(record, lines):
         finish = stop + record["body_start"] - 1
         if not (native_section[0] <= start < finish <= native_section[1]):
             continue
-        if not plain[start].startswith(project_updates._ENTRY):
-            continue
-        meta = json.loads(plain[start][len(project_updates._ENTRY):-4])
-        # Hand-edited managed blocks remain in the working card.
-        if not row["updated"] or row["updated"] != meta.get("updated"):
-            continue
+        if row.get("compact") and row.get("entryId"):
+            if not plain[start].startswith(project_updates._COMPACT_ENTRY):
+                continue
+            meta = (state_entries or {}).get(row["entryId"])
+            if not meta or not row["updated"] or row["updated"] != meta.get("updated"):
+                continue
+        else:
+            if not plain[start].startswith(project_updates._ENTRY):
+                continue
+            meta = json.loads(plain[start][len(project_updates._ENTRY):-4])
+            # Hand-edited managed blocks remain in the working card.
+            if not row["updated"] or row["updated"] != meta.get("updated"):
+                continue
         after = finish
         while after < native_section[1] and not plain[after].strip():
             after += 1
@@ -204,24 +211,54 @@ def _portable(root, text, cache):
     return not re.search(r"\[|\]\(|\b(?:href|src)\s*=|^[ \t]*!include\b", remaining, re.I | re.M)
 
 
-def _render_entry(root, source, parent, entry, raw, cache):
+def _render_entry(root, source, parent, entry, raw, cache, *, state_entries=None):
     if entry.linked_block:
-        return None
+        return None, None
     if entry.native is None:
-        return list(raw) if _portable(root, "".join(raw), cache) else None
+        return (list(raw), None) if _portable(root, "".join(raw), cache) else (None, None)
     row = entry.native
     if not _portable(root, row["text"], cache):
-        return None
+        return None, None
+    if row.get("compact") and row.get("entryId"):
+        entry_id = row["entryId"]
+        meta = dict((state_entries or {}).get(entry_id) or {})
+        if not meta:
+            return None, None
+        footer = meta.get("footer", "")
+        if not row["sources"]:
+            return list(raw), (entry_id, meta)
+        try:
+            references = [evidence.resolve_source(root, item, records=cache, allow_originals=True)
+                          for item in row["sources"]]
+        except (ValueError, OSError):
+            return None, None
+
+        def source_footer(refs, base):
+            links = [storage.markdown_link(f"Источник, строка {ref['line']}", root / ref["path"], base)
+                     for ref in refs]
+            return " · ".join(filter(None, [row["date"], *links]))
+
+        if footer != source_footer(row["sources"], source.parent) or len(raw) < 3 or footer != raw[-1].rstrip("\r\n"):
+            return None, None
+        new_footer = source_footer(references, parent)
+        meta.update(
+            sources=references,
+            footer=new_footer,
+            digest=project_updates._digest(row["text"] + "\0" + new_footer),
+        )
+        rendered = list(raw)
+        rendered[-1] = new_footer + raw[-1][len(footer):]
+        return rendered, (entry_id, meta)
     old_header = raw[0].rstrip("\r\n")
     meta = json.loads(old_header[len(project_updates._ENTRY):-4])
     footer = meta.get("footer", "")
     if not row["sources"]:
-        return list(raw)
+        return list(raw), None
     try:
         references = [evidence.resolve_source(root, item, records=cache, allow_originals=True)
                       for item in row["sources"]]
     except (ValueError, OSError):
-        return None
+        return None, None
 
     def source_footer(refs, base):
         links = [storage.markdown_link(f"Источник, строка {ref['line']}", root / ref["path"], base)
@@ -229,13 +266,13 @@ def _render_entry(root, source, parent, entry, raw, cache):
         return " · ".join(filter(None, [row["date"], *links]))
 
     if footer != source_footer(row["sources"], source.parent) or footer != raw[-2].rstrip("\r\n"):
-        return None
+        return None, None
     new_footer = source_footer(references, parent)
     meta.update(footer=new_footer, digest=project_updates._digest(row["text"] + "\0" + new_footer))
     rendered = list(raw)
     rendered[0] = project_updates._ENTRY + storage.comment_json(meta) + " -->" + raw[0][len(old_header):]
     rendered[-2] = new_footer + raw[-2][len(footer):]
-    return rendered
+    return rendered, None
 
 
 def _archive(path, record, relative, entries, lines, lineage):
@@ -243,12 +280,15 @@ def _archive(path, record, relative, entries, lines, lineage):
     output = ["", f"# {record['title']} · {path.name[:7]}{newline}"]
     old_lines = {}
     spans = []
+    frozen_entries = {}
     for section in (*_LEGACY, _NATIVE):
-        selected = [(entry, rendered) for entry, rendered in entries if entry.section == section]
+        selected = [(entry, rendered, frozen) for entry, rendered, frozen in entries if entry.section == section]
         if not selected:
             continue
         output += [newline, f"## {section}{newline}"]
-        for entry, rendered in selected:
+        for entry, rendered, frozen in selected:
+            if frozen is not None:
+                frozen_entries[frozen[0]] = frozen[1]
             output.append(newline)
             raw = lines[entry.start:entry.stop]
             # Isolate navigation anchors from the original byte spans. Old links
@@ -273,6 +313,8 @@ def _archive(path, record, relative, entries, lines, lineage):
             output.append(project_updates._SECTION_END + newline)
     meta = {"id": record["id"], "path": relative, "revision": record["revision"],
             "ranges": spans, "originalLines": old_lines}
+    if frozen_entries:
+        meta["entries"] = frozen_entries
     if lineage is not None:
         meta.update(lineage)
     output[0] = ORIGIN + storage.comment_json(meta) + " -->" + newline
@@ -292,16 +334,21 @@ def _verify(data, record, source_lines):
             raise storage.ConflictError("Строки архива отличаются от исходной карточки.")
 
 
-def _receipt(root, previous, folder):
+def _receipt(root, previous, folder, owner_type):
     archives = []
+    pattern = archive_reader.part_pattern_for(owner_type)
     for item in previous:
         rel = Path(item["path"])
-        if rel.parent != folder or not re.fullmatch(r"[0-9]{4}-Q[1-4]-[0-9a-f]{64}\.md", rel.name):
+        if rel.parent != folder or not pattern.fullmatch(rel.name):
             raise storage.ConflictError("Некорректный путь подтверждённого архива.")
         path = storage._inside(root, rel)
         if not path.is_file() or _hash(path.read_bytes()) != item["sha256"]:
             raise storage.ConflictError("Подтверждённый архив истории изменился.")
-        archives.append({"path": rel.as_posix(), "quarter": rel.name[:7], "entries": item["entries"]})
+        bucket = rel.name[:7]
+        row = {"path": rel.as_posix(), "quarter": bucket, "entries": item["entries"]}
+        if owner_type == "direction":
+            row["period"] = bucket
+        archives.append(row)
     if len(previous) != previous[0]["parts"] or len({a["path"] for a in archives}) != len(archives):
         raise storage.ConflictError("В карточке сохранилась только часть ссылок на архив.")
     return archives
@@ -354,10 +401,17 @@ def _reviewed_entries(root, source, record, lines, entries, review):
     return replacement
 
 
-def rotate(root, project_id, *, as_of=None, keep_days=60, min_kept=5, apply=None, reviewed_links=None):
-    """Preview one project or publish exactly the preview revision under an exclusive lock."""
-    if type(keep_days) is not int or keep_days < 0 or type(min_kept) is not int or min_kept < 0:
-        raise ValueError("Возраст и число сохраняемых записей должны быть неотрицательными целыми.")
+def rotate(root, card_id, *, as_of=None, keep_days=None, min_kept=5, max_live=None,
+           apply=None, reviewed_links=None, auto_archive=False):
+    """Preview one project/direction or publish exactly the preview revision under an exclusive lock."""
+    if keep_days is not None and (type(keep_days) is not int or keep_days < 0):
+        raise ValueError("Возраст записей должен быть неотрицательным целым.")
+    if type(min_kept) is not int or min_kept < 0:
+        raise ValueError("Число сохраняемых записей должно быть неотрицательным целым.")
+    if max_live is not None and (type(max_live) is not int or max_live < 0):
+        raise ValueError("Лимит живых записей должен быть неотрицательным целым.")
+    if type(auto_archive) is not bool:
+        raise ValueError("Параметр auto_archive должен быть логическим.")
     if apply is not None and (not isinstance(apply, str) or not re.fullmatch(r"[0-9a-f]{64}", apply)):
         raise ValueError("Для применения укажите ревизию предпросмотра.")
     if isinstance(as_of, str):
@@ -368,80 +422,100 @@ def rotate(root, project_id, *, as_of=None, keep_days=60, min_kept=5, apply=None
     if type(day) is not date:
         raise ValueError("Укажите дату проверки в формате ГГГГ-ММ-ДД.")
     root = Path(root).resolve()
-    with storage._vault_lock(root, write=apply is not None):
-        source, original, record, _ = project_updates._project(root, project_id)
+    writing = apply is not None or auto_archive
+    with storage._vault_lock(root, write=writing):
+        source, original, record, _ = project_updates._stream_card(root, card_id)
+        is_direction = record["type"] == "direction"
+        eff_keep_days = (14 if is_direction else 60) if keep_days is None else keep_days
+        eff_max_live = (12 if is_direction else None) if max_live is None else max_live
         relative = source.relative_to(root).as_posix()
-        folder = archive_reader.BASE / archive_reader.owner_folder(project_id)
+        folder = archive_reader.base_for(record["type"]) / archive_reader.owner_folder(card_id)
         lines = original.decode().splitlines(keepends=True)
         active = archive_reader.pointers(record)
         for rel in active:
-            # Also reject a new rotation if an older referenced quarter was edited or lost.
+            # Also reject a new rotation if an older referenced part was edited or lost.
             archive_reader.read_path(root, rel, owner=(source, record))
         previous = [item for item in active.values() if apply and item.get("plan") == apply]
-        result = {"id": project_id, "path": relative, "asOf": day.isoformat(), "applied": False,
-                  "archives": [], "moved": 0, "skippedLinks": 0}
+        result = {"id": card_id, "type": record["type"], "path": relative, "asOf": day.isoformat(),
+                  "applied": False, "archives": [], "moved": 0, "skippedLinks": 0}
         if previous:
-            archives = _receipt(root, previous, folder)
+            archives = _receipt(root, previous, folder, record["type"])
             return {**result, "applied": True, "alreadyApplied": True, "revision": apply,
                     "moved": sum(item["entries"] for item in archives), "archives": archives}
 
+        entries_state = project_updates._load_entries_state(root, record)
         sections = defaultdict(list)
-        candidates = list(_entries(record, lines))
+        candidates = list(_entries(record, lines, root=root, state_entries=entries_state))
         replacement = None
         if reviewed_links is not None:
             replacement = _reviewed_entries(root, source, record, lines, candidates, reviewed_links)
         for entry in candidates:
             sections[entry.section].append(entry)
-        quarters = defaultdict(list)
+        buckets = defaultdict(list)
+        archived_compact_ids = set()
         cache = {}
         parent = storage._inside(root, folder)
         for entries in sections.values():
             dated = sorted(entries, key=lambda item: item.day, reverse=True)
-            for entry in dated[min_kept:]:
-                if (day - entry.day).days <= keep_days:
+            for idx, entry in enumerate(dated):
+                if idx < min_kept:
+                    continue
+                too_old = (day - entry.day).days > eff_keep_days
+                over_cap = eff_max_live is not None and idx >= eff_max_live
+                if not (too_old or over_cap):
                     continue
                 raw = lines[entry.start:entry.stop]
                 if replacement and entry.start < replacement[0] <= entry.stop:
                     number, old, new = replacement
                     index = number - entry.start - 1
                     raw[index] = _WIKI.sub(lambda m: new if m[0] == old else m[0], raw[index])
-                rendered = _render_entry(root, source, parent, entry, raw, cache)
+                rendered, frozen = _render_entry(root, source, parent, entry, raw, cache, state_entries=entries_state)
                 if rendered is None:
                     result["skippedLinks"] += 1
                     continue
-                quarter = f"{entry.day.year:04d}-Q{(entry.day.month-1)//3+1}"
-                quarters[quarter].append((entry, rendered))
-        for quarter, entries in sorted(quarters.items()):
+                if frozen is not None:
+                    archived_compact_ids.add(frozen[0])
+                bucket = (f"{entry.day.year:04d}-{entry.day.month:02d}" if is_direction
+                          else f"{entry.day.year:04d}-Q{(entry.day.month-1)//3+1}")
+                buckets[bucket].append((entry, rendered, frozen))
+        for bucket, entries in sorted(buckets.items()):
             entries.sort(key=lambda item: item[0].start)
-            rel = folder / f"{quarter}-{record['revision']}.md"
-            result["archives"].append({"path": rel.as_posix(), "quarter": quarter, "entries": len(entries)})
+            rel = folder / f"{bucket}-{record['revision']}.md"
+            row = {"path": rel.as_posix(), "quarter": bucket, "entries": len(entries)}
+            if is_direction:
+                row["period"] = bucket
+            result["archives"].append(row)
             result["moved"] += len(entries)
         archives = []
-        if quarters:
-            body, pointer_at, retained = _project_layout(root, source, lines, quarters, result["archives"])
+        if buckets:
+            body, pointer_at, retained = _project_layout(root, source, lines, buckets, result["archives"])
             lineage = {"retained": retained, "beforeContent": archive_reader.content_revision("".join(lines)),
                        "afterContent": archive_reader.content_revision("".join(body))}
             for item in result["archives"]:
                 rel = Path(item["path"])
-                data = _archive(rel, record, relative, quarters[item["quarter"]], lines, lineage)
+                data = _archive(rel, record, relative, buckets[item["quarter"]], lines, lineage)
                 _verify(data, record, lines)
                 archives.append((rel, data))
-                lineage = None  # One shared map per original project revision.
-        verdict = [record["revision"], relative, day.isoformat(), keep_days, min_kept,
+                lineage = None  # One shared map per original card revision.
+        verdict = [record["revision"], relative, day.isoformat(), eff_keep_days, min_kept,
                    [(rel.as_posix(), _hash(data)) for rel, data in archives]]
+        if eff_max_live is not None:
+            verdict.append(eff_max_live)
         token = _hash(storage.comment_json(verdict).encode())
         result["revision"] = token
-        if apply is None:
+        if apply is None and not auto_archive:
             return result
-        if token != apply:
+        if apply is not None and token != apply:
             raise storage.ConflictError("План архивации изменился. Получите новый предпросмотр.")
         if archives:
-            _publish(root, source, record, original, lines, archives, result, body, pointer_at)
+            _publish(root, source, record, original, lines, archives, result, body, pointer_at,
+                     entries_state=entries_state, archived_compact_ids=archived_compact_ids)
         return {**result, "applied": True}
 
 
-def _publish(root, source, record, original, lines, archives, result, body, pointer_at):
-    # Archives are inert until the project points at them. An interrupted publisher
+def _publish(root, source, record, original, lines, archives, result, body, pointer_at, *,
+             entries_state=None, archived_compact_ids=()):
+    # Archives are inert until the card points at them. An interrupted publisher
     # can reuse exactly matching archives, while working bytes stay authoritative.
     newline = "\r\n" if lines[0].endswith("\r\n") else "\n"
     pointers = []
@@ -464,15 +538,21 @@ def _publish(root, source, record, original, lines, archives, result, body, poin
                      POINTER + storage.comment_json(pointer) + " -->" + newline]
 
     body[pointer_at:pointer_at+len(pointers)] = pointers
-    storage.replace_bytes(source, original, "".join(body).encode())
+    after_md = "".join(body).encode()
+    if archived_compact_ids and entries_state is not None:
+        pruned = {k: v for k, v in entries_state.items() if k not in archived_compact_ids}
+        s_path, s_before, s_after = state_store.prepare_domains(root, record["type"], record["id"], {"entries": pruned})
+        storage.publish_transaction(root, [(source, original, after_md), (s_path, s_before, s_after, source)])
+    else:
+        storage.replace_bytes(source, original, after_md)
 
 
 def _project_layout(root, source, lines, quarters, archives):
-    """Build the exact working file, reserving slots for its signed quarter pointers."""
+    """Build the exact working file, reserving slots for its signed archive pointers."""
     newline = "\r\n" if lines[0].endswith("\r\n") else "\n"
     remaining = list(enumerate(lines, 1))
     destinations = {item["quarter"]: root / item["path"] for item in archives}
-    moved = [(entry, destinations[quarter]) for quarter, entries in quarters.items() for entry, _ in entries]
+    moved = [(entry, destinations[quarter]) for quarter, entries in quarters.items() for entry, _, _ in entries]
     for entry, dest in sorted(moved, key=lambda item: item[0].start, reverse=True):
         if entry.footer_line:
             at = entry.footer_line - 1

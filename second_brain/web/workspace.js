@@ -332,6 +332,7 @@ import { showVaultCheck } from "./vault-check.js";
     }
     if (record.type !== "markdown") actions.push(link(uiText("Показать связи"), "#map?" + new URLSearchParams({id}), "text-link"), edit);
     if (record.type === "markdown" && record.project_id) actions.push(link(uiText("К проекту"), recordURL(record.project_id), "text-link"));
+    else if (record.type === "markdown" && record.direction) actions.push(link(uiText("К направлению"), recordURL(record.direction), "text-link"));
     if (record.type === "project") actions.unshift(link(uiText("Гант проекта"), "#project-gantt/" + encodeURIComponent(id), "button button-primary"));
     const header = pageHead((typeNames[record.type] || "Markdown") + " · " + record.vaultName, record.title, ...actions);
     header.classList.add("record-head");
@@ -345,9 +346,11 @@ import { showVaultCheck } from "./vault-check.js";
       meta.append(areaLine);
     }
     if (record.aliases?.length) meta.append(node("p","muted",uiText("Другие названия · ") + record.aliases.join(", ")));
-    if (record.type === "project") {
-      meta.append(full ? link(uiText("К сводке проекта"), recordURL(id), "text-link") :
-        link(uiText("Полный текст и история"), recordURL(id, {view:"full"}), "text-link"));
+    const isStream = record.type === "project" || record.type === "direction";
+    if (isStream) {
+      meta.append(full
+        ? link(record.type === "direction" ? uiText("К рабочему столу") : uiText("К сводке проекта"), recordURL(id), "text-link")
+        : link(uiText("Полный текст и история"), recordURL(id, {view:"full"}), "text-link"));
       const ui = {node, button, link, notice, api, labelled, counted};
       if (!full) {
         panel.append(projectUpdatesPanel(ui, record, () => go(recordURL(id))));
@@ -358,10 +361,20 @@ import { showVaultCheck } from "./vault-check.js";
           projectEvents(ui, record, true));
         panel.append(history, projectArchiveControl(ui, record, render));
       }
-      panel.append(recordFacts(record));
+      if (record.type === "project") {
+        panel.append(recordFacts(record));
+      } else if (record.nextStep) {
+        const facts = node("dl", "record-facts");
+        const wrap = node("div");
+        const dd = node("dd");
+        dd.append(fieldValue(record, "nextStep"));
+        wrap.append(node("dt", "", fields.nextStep), dd);
+        facts.append(wrap);
+        panel.append(facts);
+      }
     }
     main.append(panel);
-    if (record.type !== "project" || full) {
+    if (!isStream || full) {
       showRecordText(record, params, panel, meta);
     }
     if (openEditor && edit.isConnected) await openCardEditor();
@@ -493,8 +506,13 @@ import { showVaultCheck } from "./vault-check.js";
     }
     properties.append(meta);
     function syncType() {
-      area.parentElement.hidden = type.value === "direction";
-      meta.hidden = type.value !== "project";
+      const isDir = type.value === "direction";
+      const isProj = type.value === "project";
+      area.parentElement.hidden = isDir;
+      meta.hidden = !isProj && !isDir;
+      for (const key of Object.keys(fields)) {
+        controls[key].parentElement.hidden = isDir && key !== "nextStep";
+      }
     }
     type.addEventListener("change",syncType);
     syncType();
@@ -520,6 +538,7 @@ import { showVaultCheck } from "./vault-check.js";
         const payload = {title:values.title.trim(), body:values.body, aliases:values.aliases.split("\n").map(v => v.trim()).filter(Boolean),
           direction:type.value === "direction" ? null : values.direction || null};
         if (type.value === "project") for (const key of Object.keys(fields)) payload[key] = values[key].trim() || null;
+        else if (type.value === "direction") payload.nextStep = values.nextStep.trim() || null;
         if (record) {
           for (const key of Object.keys(payload)) if (values[key] === baseline[key]) delete payload[key];
           return api("records/edit", {...payload, id, revision});

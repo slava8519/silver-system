@@ -67,13 +67,28 @@ def _project_field_refs(root, relative, lines):
     return {source["start"]: source["ref"] for _, source in _state_sources(root, path, record)}
 
 
+def _is_stream_card(root, relative, lines):
+    """Return True if the Markdown frontmatter declares a project or direction card."""
+    if not lines or lines[0] != "---":
+        return False
+    end = next((n for n in range(1, len(lines)) if lines[n] in ("---", "...")), None)
+    if end is None:
+        return False
+    header = "\n".join(lines[:end + 1]) + "\n"
+    try:
+        storage._parse_record(root / relative, header.encode(), kinds=("project", "direction"))
+        return True
+    except ValueError:
+        return False
+
+
 def _supports_quote(root, path, lines, number, quote, *, archived=None):
-    """A visible quotation from generated project prose also depends on its primary evidence."""
+    """A visible quotation from generated project or direction prose also depends on its primary evidence."""
     if PurePosixPath(path).suffix.lower() != ".md":
         return True
     if not quote_is_visible(lines, number, quote):
         return False
-    if not any(line.startswith(project_updates._ENTRY) for line in lines):
+    if not any(line.startswith((project_updates._ENTRY, project_updates._COMPACT_ENTRY)) for line in lines):
         return True
     if archived is not None:
         record = archived
@@ -81,7 +96,7 @@ def _supports_quote(root, path, lines, number, quote, *, archived=None):
         record = archive_reader.read_path(root, path)
     else:
         try:
-            record, _ = storage._parse_record(root / path, "\n".join(lines).encode(), kinds=("project",))
+            record, _ = storage._parse_record(root / path, "\n".join(lines).encode(), kinds=("project", "direction"))
         except storage.UnmanagedMarkdown:
             return True
     return ProjectEntrySources(root, require_originals=True).accepts_line(record, number)
@@ -122,10 +137,10 @@ def verify(root, provided):
         number = item.get("line")
         if (type(number) is int and number > 0 and item.get("id") and item.get("ref") and item.get("quote")
                 and any(s.startswith(archive_reader.POINTER) for s in lines)
-                and _project_field_refs(root, relative, lines) is not None):
-            project = storage.read_record(root / relative)
-            if (item["id"] == project["id"] and number >= project["body_start"]
-                    and item.get("archivePlan") != archive_reader.latest_plan(project)):
+                and _is_stream_card(root, relative, lines)):
+            stream_card = storage.read_record(root / relative)
+            if (item["id"] == stream_card["id"] and number >= stream_card["body_start"]
+                    and item.get("archivePlan") != archive_reader.latest_plan(stream_card)):
                 checked = resolve(root, item, "")
                 if not checked["available"]:
                     raise storage.ConflictError("Строка источника изменилась. Перечитайте основание.")
@@ -142,7 +157,7 @@ def verify(root, provided):
         if archive_reader.archive_path(relative):
             archived = archive_reader.read_path(root, relative)
             if number not in archive_reader.visible_lines(archived):
-                raise ValueError("Укажите строку записи в квартальном архиве.")
+                raise ValueError("Укажите строку записи в архиве истории.")
             identity = archived["id"]
             original_text = archive_reader.original_citation(archived, number, item.get("ref"))
             if original_text is not None:
@@ -168,10 +183,10 @@ def verify(root, provided):
             raise storage.ConflictError("Строка источника изменилась. Перечитайте основание.")
         source = {"path": relative, "line": number, "quote": quote, "ref": ref}
         if (identity and scope != "field" and any(s.startswith(archive_reader.POINTER) for s in lines)
-                and _project_field_refs(root, relative, lines) is not None):
-            project = storage.read_record(root / relative)
-            if number >= project["body_start"]:
-                plan = archive_reader.latest_plan(project)
+                and _is_stream_card(root, relative, lines)):
+            stream_card = storage.read_record(root / relative)
+            if number >= stream_card["body_start"]:
+                plan = archive_reader.latest_plan(stream_card)
                 if plan:
                     source["archivePlan"] = plan
         if not original and scope != "field" and not archive_reader.archive_path(relative):
@@ -276,17 +291,17 @@ def resolve(root, saved, href, *, context=False, originals=None):
             return _line_ref(text) == saved["ref"]
 
         number = saved["line"]
-        project = None
-        if fields is not None and scope != "field" and saved.get("id") and any(
-                s.startswith(archive_reader.POINTER) for s in lines):
-            project = storage.read_record(root / path, include_raw=True)
-        prior_rotation = (project is not None and number >= project["body_start"]
-                          and archive_reader.latest_plan(project) != saved.get("archivePlan"))
+        stream_card = None
+        if scope != "field" and saved.get("id") and any(
+                s.startswith(archive_reader.POINTER) for s in lines) and _is_stream_card(root, path, lines):
+            stream_card = storage.read_record(root / path, include_raw=True)
+        prior_rotation = (stream_card is not None and number >= stream_card["body_start"]
+                          and archive_reader.latest_plan(stream_card) != saved.get("archivePlan"))
         if prior_rotation:
-            matches = [n for n in range(project["body_start"], len(lines) + 1) if matches_line(n)]
+            matches = [n for n in range(stream_card["body_start"], len(lines) + 1) if matches_line(n)]
             selected, selected_record, number = archive_reader.citation_line(
-                root, root / path, project, number, saved["ref"], matches, saved.get("archivePlan"))
-            if selected_record["type"] == "project_history":
+                root, root / path, stream_card, number, saved["ref"], matches, saved.get("archivePlan"))
+            if selected_record["type"] in archive_reader.ARCHIVE_TYPES:
                 visible = archive_reader.visible_lines(selected_record)
                 original = archive_reader.original_citation(selected_record, number, saved["ref"])
                 if original is not None:

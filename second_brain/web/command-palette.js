@@ -13,6 +13,7 @@ const TYPE_LABELS = () => ({
   inbox: uiText("Входящие"),
   original: uiText("Оригинал"),
   project_history: uiText("Архив проекта"),
+  direction_history: uiText("Архив направления"),
   markdown: "Markdown"
 });
 

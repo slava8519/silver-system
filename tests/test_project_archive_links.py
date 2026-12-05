@@ -64,11 +64,10 @@ class ArchivedProjectLinksTests(unittest.TestCase):
         self.assertEqual(other.read_bytes(), before)
 
     def test_native_events_keep_history_paging_and_are_idempotent_after_a_move(self):
-        latest = self.record
+        latest = project_updates.read_updates(self.root, self.record["id"])
         for day, text in [("2024-01-01", "Решили проверить дренаж"), ("2026-11-26", "Принесли воду")]:
-            project_updates.write_update(self.root, latest["id"], field="event", text=text,
-                                         actor="manual", revision=latest["revision"], date=day)
-            latest = storage.read_record(self.project)
+            latest = project_updates.write_update(self.root, latest["id"], field="event", text=text,
+                                                  actor="manual", revision=latest["revision"], date=day)
         self.move()
         current = project_updates.read_updates(self.root, latest["id"], include_archived=False)
         self.assertEqual([e["text"] for e in current["events"]], ["Принесли воду"])

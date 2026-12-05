@@ -25,11 +25,12 @@ function directionCard(ui, area) {
   const counts = [];
   if (area.projectCount) counts.push(counted(area.projectCount, [uiText("проект"), uiText("проекта"), uiText("проектов")]));
   if (area.taskCount) counts.push(counted(area.taskCount, [uiText("работа"), uiText("работы"), uiText("работ")]));
+  if (area.deskCount) counts.push(area.deskCount + uiText(" на столе"));
   if (counts.length) header.append(node("span", "direction-counts", counts.join(" · ")));
   card.append(header);
 
   const briefs = area.briefs;
-  if (!briefs.length && !area.latest && !area.hasUndated) {
+  if (!briefs.length && !area.latest && !area.hasUndated && !area.deskCount) {
     card.append(node("p", "direction-empty", uiText("Сводка и события пока не записаны.")));
     return card;
   }

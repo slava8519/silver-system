@@ -29,6 +29,7 @@ UNIFIED_SCOPES = (
     "inbox",
     "original",
     "project_history",
+    "direction_history",
 )
 _SCOPE_TYPES = {
     "direction": ("direction",),
@@ -44,6 +45,7 @@ _SCOPE_TYPES = {
     "inbox": ("inbox",),
     "original": ("original",),
     "project_history": ("project_history",),
+    "direction_history": ("direction_history",),
 }
 _READ_MD_FOLDERS = frozenset({*KINDS.values(), "Tasks", "Plans", "Reports"})
 _READ_TEXT_EXTENSIONS = frozenset({".md", ".txt"})
@@ -74,13 +76,13 @@ def _results(db, expression, limit, record_id, name, history):
                    row_number() OVER (PARTITION BY d.key ORDER BY
                        (l.brief AND instr(d.brief_names, ?) > 0) DESC, rank, l.line) AS position
             FROM fragments JOIN lines l ON l.key=fragments.rowid JOIN documents d ON d.key=l.document
-            WHERE fragments MATCH ? AND l.history=? AND d.type IN ('direction','project','note','person','project_history')
-                  AND (? IS NULL OR d.id = ? OR d.project_id = ?)
+            WHERE fragments MATCH ? AND l.history=? AND d.type IN ('direction','project','note','person','project_history','direction_history')
+                  AND (? IS NULL OR d.id = ? OR d.project_id = ? OR (d.type = 'direction_history' AND d.direction = ?))
                   AND rank MATCH 'bm25(4,7,3,1)'
         )
         SELECT path, id, title, line AS start, line AS end, text FROM candidates WHERE position = 1
         ORDER BY exact_brief DESC, score, path LIMIT ?
-    """, (name, name, expression, history, record_id, record_id, record_id, limit))
+    """, (name, name, expression, history, record_id, record_id, record_id, record_id, limit))
     return [dict(row) for row in rows]
 
 
@@ -267,10 +269,11 @@ def unified_search(root: Path, query: str, *, limit: int = 10, scopes=None,
         doc_types = tuple(t for scope in UNIFIED_SCOPES for t in _SCOPE_TYPES[scope])
     else:
         doc_types = tuple(dict.fromkeys(t for scope in selected_scopes for t in _SCOPE_TYPES[scope]))
+    history_scopes = {"project_history", "direction_history"}
     if history:
         history_clause = "l.history = 1"
-    elif selected_scopes is not None and "project_history" in selected_scopes and set(selected_scopes) != set(UNIFIED_SCOPES):
-        history_clause = "(l.history = 0 OR d.type = 'project_history')"
+    elif selected_scopes is not None and (set(selected_scopes) & history_scopes) and set(selected_scopes) != set(UNIFIED_SCOPES):
+        history_clause = "(l.history = 0 OR d.type IN ('project_history', 'direction_history'))"
     else:
         history_clause = "l.history = 0"
     root = Path(root).expanduser().resolve()

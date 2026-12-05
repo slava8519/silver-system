@@ -269,8 +269,11 @@ class RefreshProjectsTests(unittest.TestCase):
                 self.assertNotIn("<!-- brain-project-refresh:", raw)
                 if legacy:
                     from second_brain import state_store
-                    state = state_store.read_state(self.root, "project", key)["refreshState"]
+                    saved_state = state_store.read_state(self.root, "project", key)
+                    state = saved_state["refreshState"]
                     state_store.delete_state(self.root, "project", key)
+                    if "entries" in saved_state:
+                        state_store.write_domains(self.root, "project", key, {"entries": saved_state["entries"]})
                     marks = ["# project-refresh-event " + k for k in state["events"]]
                     marks.append("# project-refresh-brief " + state["brief"])
                     raw = raw.replace("schema_version: 1", "schema_version: 1"
@@ -280,7 +283,8 @@ class RefreshProjectsTests(unittest.TestCase):
                     self.assertEqual((result["changed"], result["eventsAdded"], result["summariesUpdated"]), (1, 0, 0))
                 rows = path.read_text().splitlines(keepends=True)
                 index = next(i for i, line in enumerate(rows) if line.strip() == "«" + removed + "»")
-                del rows[index - 1:rows.index("<!-- /brain-project-entry -->\n", index) + 1]
+                stop = index + 2 if index + 1 < len(rows) and rows[index + 1].strip() else index + 1
+                del rows[index - 1:stop]
                 raw = "".join(rows).replace("«" + edited + "»\n", "Владелец уточнил решение.\n")
                 raw = re.sub(r"^# project-refresh-.*\n|  # project-refresh-(?:event|brief) [a-f0-9]{64}", "", raw, flags=re.M)
                 path.write_text(raw)
@@ -296,6 +300,7 @@ class RefreshProjectsTests(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), before)
 
     def test_later_local_decisions_keep_source_labels_and_refresh_in_one_pass(self):
+        from second_brain import state_store
         key, path = self.card("Палитра", "Решили заказать обложку.", status="Готов")
         self.run_refresh()
         decisions = ["2026-11-19. Решили заказать оттиск.", "2026-11-20. Решили заказать переплёт."]
@@ -304,13 +309,14 @@ class RefreshProjectsTests(unittest.TestCase):
         self.assertEqual((report["eventsAdded"], report["issues"]), (2, []))
         lines = path.read_text().splitlines()
         page = project_updates.read_updates(self.root, key)
+        entries_state = state_store.read_state(self.root, "project", key)["entries"]
         for event in page["events"]:
             source, = event["sources"]
             original = lines.index(source["quote"]) + 1
-            meta = json.loads(lines[event["line"] - 2].partition(": ")[2][:-4])
+            meta = entries_state[event["entryId"]]
             self.assertTrue(source["available"])
             self.assertEqual((source["line"], meta["sources"][0]["line"]), (original, original))
-            self.assertIn(f"[Источник, строка {original}]", lines[event["line"] + 1])
+            self.assertIn(f"[Источник, строка {original}]", lines[event["line"]])
         before = path.read_bytes()
         self.assertEqual(self.run_refresh()["changed"], 0)
         self.assertEqual(path.read_bytes(), before)
@@ -321,8 +327,11 @@ class RefreshProjectsTests(unittest.TestCase):
         from second_brain import state_store
         raw = path.read_text()
         self.assertNotIn("<!-- brain-project-refresh:", raw)
-        state = state_store.read_state(self.root, "project", key)["refreshState"]
+        saved_state = state_store.read_state(self.root, "project", key)
+        state = saved_state["refreshState"]
         state_store.delete_state(self.root, "project", key)
+        if "entries" in saved_state:
+            state_store.write_domains(self.root, "project", key, {"entries": saved_state["entries"]})
         marks = ["# project-refresh-event " + k for k in state["events"]] + ["# project-refresh-brief " + state["brief"]]
         # A previous release wrote its marker in YAML and an edit moved the cited passage.
         path.write_text(raw.replace("schema_version: 1", "schema_version: 1  " + "  ".join(marks))
@@ -332,51 +341,53 @@ class RefreshProjectsTests(unittest.TestCase):
         lines = path.read_text().splitlines()
         row, = project_updates.read_updates(self.root, key)["events"]
         number = lines.index("Решили утвердить макет.") + 1
-        meta = json.loads(lines[row["line"] - 2].partition(": ")[2][:-4])
+        meta = state_store.read_state(self.root, "project", key)["entries"][row["entryId"]]
         self.assertEqual(meta["sources"][0]["line"], number)
-        self.assertIn(f"[Источник, строка {number}]", lines[row["line"] + 1])
+        self.assertIn(f"[Источник, строка {number}]", lines[row["line"]])
 
     def test_self_citation_after_rotation_and_rename_uses_the_retained_line_and_current_archive_plan(self):
+        from second_brain import state_store
         quote = "Согласование получено."
         key, path = self.card("Обложка", "## Журнал\n- 2024-01-10 — обсудили макет\n  Подробности встречи.\n"
             "  Решение зафиксировано.\n\n## Последнее\n<!-- /brain-project-section -->\n\n## Решения\n" + quote)
         source = {"path": path.relative_to(self.root).as_posix(), "line": path.read_text().splitlines().index(quote) + 1,
                   "quote": quote}
         project_updates.write_update(self.root, key, field="event", text="Подготовка завершена.", sources=[source],
-                                     revision=storage.read_record(path)["revision"])
+                                     revision=project_updates.read_updates(self.root, key)["revision"])
         options = dict(as_of="2026-11-28", min_kept=0)
         plan = history_archive.rotate(self.root, key, **options)
         self.assertEqual(plan["moved"], 1)
         history_archive.rotate(self.root, key, apply=plan["revision"], **options)
         path = path.rename(path.with_name("Готовая обложка.md"))
         page = project_updates.write_update(self.root, key, field="event", text="Проверено владельцем.", actor="manual",
-                                            revision=storage.read_record(path)["revision"])
+                                            revision=project_updates.read_updates(self.root, key)["revision"])
         event = next(e for e in page["events"] if e["text"] == "Подготовка завершена.")
         lines = path.read_text().splitlines()
-        stored, = json.loads(lines[event["line"] - 2].partition(": ")[2][:-4])["sources"]
+        stored, = state_store.read_state(self.root, "project", key)["entries"][event["entryId"]]["sources"]
         number = lines.index(quote) + 1
         self.assertEqual((stored["archivePlan"], stored["path"], stored["line"]),
                          (plan["revision"], path.relative_to(self.root).as_posix(), number))
-        self.assertIn(storage.markdown_link(f"Источник, строка {number}", path, path.parent), lines[event["line"] + 1])
+        self.assertIn(storage.markdown_link(f"Источник, строка {number}", path, path.parent), lines[event["line"]])
         current, = event["sources"]
         self.assertEqual((current["available"], current["line"], current["quote"]), (True, number, quote))
 
     def test_edit_does_not_relabel_a_revoked_source_with_the_same_words_in_another_section(self):
+        from second_brain import state_store
         quote = "Согласование получено."
         key, path = self.card("Обложка", "## Последнее\n<!-- /brain-project-section -->\n\n"
                               "## Первый этап\n" + quote + "\n## Другой этап\n" + quote)
         source = {"path": path.relative_to(self.root).as_posix(), "line": path.read_text().splitlines().index(quote) + 1,
                   "quote": quote}
         page = project_updates.write_update(self.root, key, field="event", text="Первый этап завершён.", sources=[source],
-                                            revision=storage.read_record(path)["revision"])
+                                            revision=project_updates.read_updates(self.root, key)["revision"])
         original, = page["events"]
-        saved = path.read_text().splitlines()[original["line"] - 2]
+        saved_meta = dict(state_store.read_state(self.root, "project", key)["entries"][original["entryId"]])
         path.write_text(path.read_text().replace("## Первый этап", "## Третий этап"))
         page = project_updates.write_update(self.root, key, field="event", text="Новая запись.", actor="manual",
-                                            revision=storage.read_record(path)["revision"])
+                                            revision=project_updates.read_updates(self.root, key)["revision"])
         updated = next(e for e in page["events"] if e["text"] == original["text"])
         self.assertFalse(updated["sources"][0]["available"])
-        self.assertEqual(path.read_text().splitlines()[updated["line"] - 2], saved)
+        self.assertEqual(state_store.read_state(self.root, "project", key)["entries"][updated["entryId"]], saved_meta)
 
     def test_bad_date_in_linked_note_leaves_other_decisions_and_summary_available(self):
         key, path = self.card("Поставка", status="Готов")

@@ -15,7 +15,7 @@ This proposal from 21 November 2026 describes the structure of a new user vault.
 |---|---|---|
 | Unprocessed item | `Inbox/` | Material waiting for review. |
 | Processed Inbox item | `Archive/Inbox/` | The file under its familiar name after processing. Citations point to the verified original in `Sources/Originals/`. |
-| Area | `Directions/` | An ongoing area of activity, its scope, interests, agreements, and relationships. |
+| Area | `Directions/` | An ongoing area of activity and primary workspace: summary (**Коротко**), live desk items (**На столе**, mixing managed entries and manual Obsidian bullets), recent events (**Последнее**) with monthly rolling archives in `Archive/DirectionHistory/`, optional `next_step`, and relationships. |
 | Knowledge, idea, or decision | `Notes/` | A piece of information worth keeping on its own, whether or not it relates to a task or project. |
 | Person | `People/` | One person’s roles across contexts, interactions, and observations. |
 | Group of people | `People/Groups/` | A team, family, or other group with its own ID and links to each member’s canonical person card. |
@@ -32,7 +32,7 @@ This proposal from 21 November 2026 describes the structure of a new user vault.
 | Arrival date | `Sources/Arrivals/` | The first recorded date the material arrived, its Inbox path, and its SHA-256 digest. The arrival date for older material may be unknown. |
 | Archive | `Archive/` | Material set aside for safekeeping. A closed plan’s snapshot stays in its original file in `Plans/`. |
 | Formats and rules | `Settings/` | Personal settings, templates, and enabled features. |
-| Structured state | `Settings/State/` | Canonical JSON files for card structured state: plan hierarchy, row exclusions, and project-choice logs; OKR edge weights, measurements, criteria events, and wording history; task readiness, schedule, due-date, and dependency histories; Gantt edit logs; project refresh state; applied Inbox event markers; and brief change history (replacing hidden HTML and YAML comments in Markdown). |
+| Structured state | `Settings/State/` | Canonical JSON files for card structured state: plan hierarchy, row exclusions, and project-choice logs; OKR edge weights, measurements, criteria events, and wording history; task readiness, schedule, due-date, and dependency histories; Gantt edit logs; project refresh state; applied Inbox event markers; brief change history; and compact stream entry metadata (`entries` for summaries, desk items, and events on both projects and areas, replacing inline HTML/YAML comments in Markdown). |
 
 The vault root contains `Home.md` and `Start-Here.md`. The names are readable, and the code uses stable keys and paths from settings. You can put the vault in any folder you choose.
 

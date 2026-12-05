@@ -10,6 +10,7 @@ import stat
 from . import inbox, inbox_archive, inbox_core, people, storage
 from .inbox_core import (
     _DECISION_FIELDS,
+    _DIRECTION_ACTIONS,
     _FIRST,
     _MARKER,
     _PROJECT_ACTIONS,
@@ -191,14 +192,18 @@ class Batch:
                     identity = people.selected_id(action.get("person"), digest)
                     destination = (kind, identity, action["direction"], action["fact_kind"], action["line"], action["quote"])
                     value = action["visibility"]
-                elif kind == "project_event":
+                elif kind in ("project_event", "direction_event", "direction_desk"):
+                    if kind == "direction_desk" and action.get("summary") is not None:
+                        raise ValueError("Для пункта «На столе» сводка summary не указывается.")
                     for field in ("text", "date", "summary"):
                         if action.get(field) is not None and not people._single_line(action[field]):
                             raise ValueError("Текст события, его дата и сводка должны занимать по одной строке.")
-                    destination = (kind, action["project"], action["line"], action["quote"])
+                    target = action["project"] if kind == "project_event" else action["direction"]
+                    destination = (kind, target, action["line"], action["quote"])
                     value = (action.get("text") or action["quote"], action.get("date"), action.get("summary"))
                 else:
-                    destination = (kind, action["project"], action["field"])
+                    target = action["project"] if kind == "project" else action["direction"]
+                    destination = (kind, target, action["field"])
                     value = action["value"]
                 choices.setdefault(destination, set()).add(value)
             destinations.append(destination)
@@ -211,7 +216,10 @@ class Batch:
             if conflict not in disputed:
                 reasons = {"person": "Какую видимость назначить этому факту?",
                            "project": "Для одного поля предложены разные значения. Какое решение действует?",
-                           "project_event": "Для одного фрагмента предложены разные записи события. Какую сохранить?"}
+                           "project_event": "Для одного фрагмента предложены разные записи события. Какую сохранить?",
+                           "direction": "Для одного поля направления предложены разные значения. Какое решение действует?",
+                           "direction_event": "Для одного фрагмента предложены разные записи события направления. Какую сохранить?",
+                           "direction_desk": "Для одного фрагмента предложены разные пункты «На столе». Какой сохранить?"}
                 reason = reasons[action["kind"]]
                 reviewed.append({"kind": "triage", "line": action["line"], "quote": action["quote"], "reason": reason})
                 disputed.add(conflict)
@@ -266,9 +274,15 @@ class Batch:
         if remaining and max(remaining) > len(lines):
             raise storage.ConflictError("Квитанция указывает на отсутствующую строку оригинала.")
         covered = set()
-        for action in actions:
+        normalized = []
+        for raw_action in actions:
+            action = raw_action
+            if (isinstance(action, dict) and action.get("kind") == "project_event"
+                    and "project" in action and action.get("project") is None and action.get("direction")):
+                action = {k: v for k, v in action.items() if k != "project"}
+                action["kind"] = "direction_event"
             if not isinstance(action, dict) or action.get("kind") not in (*_DECISION_FIELDS, "triage", "context"):
-                raise ValueError("Укажите вид действия: person, project, project_event, triage или context.")
+                raise ValueError("Укажите вид действия: person, project, project_event, direction, direction_event, direction_desk, triage или context.")
             number, quote = action.get("line"), action.get("quote")
             if (type(number) is not int or not 1 <= number <= len(lines) or not people._single_line(quote)
                     or quote not in lines[number - 1]):
@@ -280,7 +294,8 @@ class Batch:
             if action["kind"] == "triage" and not people._single_line(action.get("reason")):
                 raise ValueError("Для вопроса владельцу нужна причина.")
             covered.add(number)
-        reviewed = Batch._review_conflicts(actions, digest)
+            normalized.append(action)
+        reviewed = Batch._review_conflicts(normalized, digest)
         if question:
             if not actions:
                 raise ValueError("Укажите действие для уточнённого фрагмента.")
@@ -323,6 +338,24 @@ class Batch:
                 saved = self.routing.apply_project_event_locked(effective, source)
                 detail = {"eventId": saved["eventId"], "summaryStatus": saved["summaryStatus"]}
             return {"project": project, "path": saved["path"], **detail, "revision": saved["revision"],
+                    "chain_revision": saved["chain_revision"], "initial_revision": initial}
+        if kind in _DIRECTION_ACTIONS:
+            initial = action.get("expected_revision")
+            direction = action.get("direction")
+            if not isinstance(initial, str) or not isinstance(direction, str):
+                raise ValueError("Нужны ID направления и прочитанная версия карточки.")
+            key = ("direction", direction, initial)
+            effective = {**action, "expected_revision": chained.get(key, initial)}
+            if kind == "direction":
+                saved = self.routing.apply_direction_locked(
+                    effective, source,
+                    clarification=question.get("clarification") if question else None,
+                )
+                detail = {"field": action["field"], "value": action["value"]}
+            else:
+                saved = self.routing.apply_direction_event_locked(effective, source)
+                detail = {"eventId": saved["eventId"], "summaryStatus": saved["summaryStatus"]}
+            return {"direction": direction, "path": saved["path"], **detail, "revision": saved["revision"],
                     "chain_revision": saved["chain_revision"], "initial_revision": initial}
         if kind == "person":
             return self._person(action, source, incoming, raw, bool(question))
@@ -429,6 +462,10 @@ class Batch:
                         link = inbox._link("Проект", self.root / result["path"], receipt.parent)
                         field = result.get("field", "событие")
                         label = f'- {link} · {field} · строка {result["line"]} — {inbox._label(result["quote"])}'
+                    elif result["kind"] in _DIRECTION_ACTIONS:
+                        link = inbox._link("Направление", self.root / result["path"], receipt.parent)
+                        field = result.get("field") or ("на столе" if result["kind"] == "direction_desk" else "событие")
+                        label = f'- {link} · {field} · строка {result["line"]} — {inbox._label(result["quote"])}'
                     elif result["kind"] == "transcript":
                         label = inbox._link("Расшифровка для разбора", self.root / result["path"], receipt.parent)
                     self._append(receipt, digest, {"op": "step", "job": name, "index": index,
@@ -436,5 +473,7 @@ class Batch:
                     job["steps"][index] = result
                 if result["kind"] in _PROJECT_ACTIONS:
                     chained[(result["project"], result["initial_revision"])] = result["chain_revision"]
+                elif result["kind"] in _DIRECTION_ACTIONS:
+                    chained[("direction", result["direction"], result["initial_revision"])] = result["chain_revision"]
             self._append(receipt, digest, {"op": "end", "job": name}, "Разбор завершён.")
             return self._result(job, source, result_path)

@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import check_snapshots, okr_core, plan_scope_rules, storage
+from . import check_snapshots, okr_core, plan_scope_rules, project_layout, storage
 from .batch import Batch
 from .cycle_snapshots import closed_metadata, frozen_rows
 from .gantt_feedback import GanttFeedback
@@ -153,6 +153,30 @@ def overview_attention(root, *, upcoming_limit=5):
     except (OSError, ValueError):
         pass
 
+    directions_need_archive = 0
+    archive_direction_id = None
+    try:
+        cutoff_iso = (today - timedelta(days=14)).isoformat()
+        with storage._vault_lock(vault_root, write=False):
+            for _, rec in storage.iter_records(vault_root):
+                if rec["type"] != "direction":
+                    continue
+                try:
+                    _, entries, _ = project_layout._layout(rec, root=vault_root)
+                except ValueError:
+                    continue
+                dated = sorted(
+                    (entry["date"] for entry, _, _ in entries
+                     if entry["field"] == "event" and entry.get("date") and entry.get("updated") is not None),
+                    reverse=True,
+                )
+                if len(dated) > 5 and (len(dated) > 12 or any(day < cutoff_iso for day in dated[5:])):
+                    directions_need_archive += 1
+                    if archive_direction_id is None:
+                        archive_direction_id = rec["id"]
+    except (OSError, ValueError):
+        pass
+
     upcoming_candidates.sort(key=lambda item: (item[0], item[1], item[2]))
     limit = max(1, min(int(upcoming_limit), 20))
     return {
@@ -166,5 +190,7 @@ def overview_attention(root, *, upcoming_limit=5):
         "delayCount": delay_count,
         "soonCount": soon_count,
         "upcoming": [item[3] for item in upcoming_candidates[:limit]],
+        "directionsNeedArchive": directions_need_archive,
+        "archiveDirectionId": archive_direction_id,
         "lastCheck": check_snapshots.latest(vault_root),
     }

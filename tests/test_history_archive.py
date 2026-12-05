@@ -152,7 +152,7 @@ class HistoryArchiveTests(unittest.TestCase):
         meta = json.loads(raw[0][len(archive.ORIGIN):].split(" -->")[0])
         span, = meta["ranges"]
         self.assertEqual(span["section"], "Последнее")
-        self.assertEqual(len(meta["originalLines"]), 2)
+        self.assertEqual(len(meta["originalLines"]), 1)
         roll = archive.original_lines(raw, meta)
         archive_body = "".join(roll[span["archiveStart"]-1:span["archiveStart"] + span["end"]-span["start"]])
         full = original.decode().splitlines(keepends=True)
@@ -309,7 +309,7 @@ class HistoryArchiveTests(unittest.TestCase):
                 self.project.write_bytes(base)
                 project_updates.write_update(self.root, self.id, field="event", text="Завершено.",
                                              actor="manual", date="2021-02-26",
-                                             revision=storage.read_record(self.project)["revision"])
+                                             revision=project_updates.read_updates(self.root, self.id)["revision"])
                 raw = self.project.read_text().replace("## Последнее\n", "## Последнее\n\n"+sep+"\n")
                 self.project.write_text(raw)
                 self.assertEqual(self.rotate(min_kept=0)["moved"], 0)

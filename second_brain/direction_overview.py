@@ -127,15 +127,46 @@ def _resolved(root, refs, fallback, cache, scope):
 
 
 class _Direction:
-    def __init__(self, root, record, path, source_areas):
+    def __init__(self, root, record, path, source_areas, cache):
         self.source_areas = source_areas
         self.card = _card(record, path, root)
         self.own = None
         self.description = None
+        self.desk = []
         self.choices = {}
         self.events = {}
         self.projects = self.tasks = 0
+        covered = set()
+        try:
+            _, entries, _ = project_updates._layout(record, root=root)
+        except ValueError:
+            entries = []
+        for row, begin, stop in entries:
+            is_managed = bool(row.get("compact") or row["updated"] is not None or row["sources"])
+            if is_managed or row["field"] == "desk":
+                covered.update(range(record["body_start"] + begin, record["body_start"] + stop))
+        current = project_updates._current(entries)
+        if current and current["text"] and (current.get("compact") or current["updated"] is not None or current["sources"]):
+            entry = _item(current["text"], self.card, record, current["line"], "brief")
+            entry["source"] = _resolved(root, current["sources"], entry["source"], cache, self)
+            if entry["source"]:
+                self.own = entry
+        for item_row, _, _ in entries:
+            if item_row["field"] == "desk":
+                entry = _item(item_row["text"], self.card, record, item_row["line"], "desk")
+                entry["source"] = _resolved(root, item_row["sources"], entry["source"], cache, self)
+                if entry["source"] and entry["text"]:
+                    self.desk.append({
+                        "text": entry["text"], "date": item_row.get("date"),
+                        "record": entry["record"], "source": entry["source"],
+                    })
+            elif item_row["field"] == "event" and (item_row.get("compact") or item_row["updated"] is not None or item_row["sources"]):
+                entry = _item(item_row["text"], self.card, record, item_row["line"], "event")
+                entry["source"] = _resolved(root, item_row["sources"], entry["source"], cache, self)
+                self.event(entry, item_row["date"], dated_prose=item_row["updated"] is None and not item_row["sources"])
         for kind, text, line in _manual(record):
+            if line in covered:
+                continue
             entry = _item(text, self.card, record, line, kind)
             if kind == "brief" and self.own is None:
                 self.own = entry
@@ -177,8 +208,9 @@ class _Direction:
         latest = events[0] if events and (events[0]["date"] or len(events) == 1) else None
         same_day = [event for event in events[1:] if latest and latest["date"] and event["date"] == latest["date"]]
         return {**{k: self.card[k] for k in ("id", "title", "path")}, "projectCount": self.projects,
-                "taskCount": self.tasks, "briefs": briefs, "briefTotal": brief_total, "latest": latest,
-                "sameDay": same_day[:4], "sameDayTotal": len(same_day),
+                "taskCount": self.tasks, "briefs": briefs, "briefTotal": brief_total,
+                "desk": self.desk[:5], "deskCount": len(self.desk),
+                "latest": latest, "sameDay": same_day[:4], "sameDayTotal": len(same_day),
                 "hasUndated": any(e["date"] is None for e in events)}
 
 
@@ -195,7 +227,7 @@ def _project(root, scope, path, record, cache):
     card = _card(record, path, root)
     closed = _is_closed_project_status(record.get("status"))
     scope.projects += 1
-    _, entries, _ = project_updates._layout(record)
+    _, entries, _ = project_updates._layout(record, root=root)
     current = project_updates._current(entries)
     if current and current["text"]:
         entry = _item(current["text"], card, record, current["line"], "brief")
@@ -255,12 +287,13 @@ def direction_overview(root, *, limit=5, offset=0, direction=None):
         if direction is not None and not areas:
             raise ValueError("Направление не найдено или его ID неоднозначен.")
         source_areas = {r["id"]: r.get("direction") for _, r in records if ids[r["id"]] == 1}
+        cache = {}
         scopes = {
-            r["id"]: _Direction(root, state_store.apply_revision(root, r), path, source_areas)
+            r["id"]: _Direction(root, state_store.apply_revision(root, r), path, source_areas, cache)
             for path, r in areas[offset:offset + limit]
         }
         if scopes:
-            cache, project_areas, closed_projects = {}, {}, set()
+            project_areas, closed_projects = {}, set()
             for path, record in records:
                 if ids[record["id"]] != 1:
                     continue

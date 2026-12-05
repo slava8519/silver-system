@@ -30,6 +30,15 @@ export function buildAttentionModel(data) {
       href: data.feedbackPlanId ? "#plan/" + encodeURIComponent(data.feedbackPlanId) : "#activity?view=plans"
     });
   }
+  if ((data.directionsNeedArchive || 0) > 0) {
+    signals.push({
+      kind: "direction_archive",
+      tone: "info",
+      count: data.directionsNeedArchive,
+      label: uiText("История направлений к архивации"),
+      href: data.archiveDirectionId ? "#record/" + encodeURIComponent(data.archiveDirectionId) + "?view=full" : "#records?type=direction"
+    });
+  }
   if (data.lastCheck) {
     const issues = Number(data.lastCheck.issuesTotal || 0);
     signals.push({
@@ -56,7 +65,8 @@ export function buildAttentionModel(data) {
       ? dateText(item.due) + " → " + dateText(item.forecast)
       : item.due ? dateText(item.due) : ""
   }));
-  const calm = data.inboxNew === 0 && data.inboxQuestions === 0 && data.ganttFeedback === 0 && upcoming.length === 0;
+  const calm = data.inboxNew === 0 && data.inboxQuestions === 0 && data.ganttFeedback === 0
+    && !(data.directionsNeedArchive > 0) && upcoming.length === 0;
   return {signals, upcoming, calm};
 }
 

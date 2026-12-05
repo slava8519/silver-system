@@ -3,6 +3,10 @@ const projectFields = {
   status: uiText("Статус"), due: uiText("Срок"), next_step: uiText("Следующий шаг"),
   event: uiText("События проекта"), summary: uiText("Коротко по событиям проекта")
 };
+const directionFields = {
+  event: uiText("События направления"), summary: uiText("Коротко по событиям направления"),
+  desk: uiText("Пункты «На столе»"), next_step: uiText("Следующий шаг")
+};
 const personScopes = {shared: uiText("Для общего поиска"), personal: uiText("Личные сведения")};
 const titles = {triage: uiText("Вопросы владельцу"), rules: uiText("Правила направлений")};
 const pageSize = 10;
@@ -21,6 +25,7 @@ export function batchViews({node, link, button, section, labelled, notice, api, 
     const values = node("dl", "batch-policy");
     for (const [label, keys, names, empty] of [
       [uiText("Проект"), rule.project_fields, projectFields, uiText("Обновления отключены")],
+      [uiText("Направление"), rule.direction_fields || [], directionFields, uiText("Обновления отключены")],
       [uiText("Карточки людей"), rule.person_visibilities, personScopes, uiText("Запись отключена")]
     ]) {
       const row = node("div");
@@ -70,12 +75,21 @@ export function batchViews({node, link, button, section, labelled, notice, api, 
     eventCheck.addEventListener("change", () => {
       if (!eventCheck.checked) summaryCheck.checked = false;
     });
+    const dirFields = group(uiText("Что можно записать в направление"), "direction_fields", directionFields, rule.direction_fields || []);
+    const dirEventCheck = dirFields.querySelector('input[value="event"]');
+    const dirSummaryCheck = dirFields.querySelector('input[value="summary"]');
+    dirSummaryCheck.addEventListener("change", () => {
+      if (dirSummaryCheck.checked) dirEventCheck.checked = true;
+    });
+    dirEventCheck.addEventListener("change", () => {
+      if (!dirEventCheck.checked) dirSummaryCheck.checked = false;
+    });
     const scopes = group(uiText("Что можно сохранить о людях"), "person_visibilities", personScopes, rule.person_visibilities);
     const save = node("button", "button button-primary", uiText("Сохранить правило"));
     save.type = "submit";
     const feedback = node("div", "editor-feedback");
     feedback.setAttribute("aria-live", "polite");
-    form.append(labelled(uiText("Как распознать и разобрать материал"), instructions), fields, scopes, feedback, save);
+    form.append(labelled(uiText("Как распознать и разобрать материал"), instructions), fields, dirFields, scopes, feedback, save);
     details.append(toggle, form);
     card.append(details);
     if (saved) {
@@ -92,7 +106,8 @@ export function batchViews({node, link, button, section, labelled, notice, api, 
       feedback.replaceChildren();
       try {
         const result = await api("inbox/rule", {direction:rule.direction, instructions:instructions.value.trim(),
-          project_fields:data.getAll("project_fields"), person_visibilities:data.getAll("person_visibilities"), expected_revision:revision});
+          project_fields:data.getAll("project_fields"), direction_fields:data.getAll("direction_fields"),
+          person_visibilities:data.getAll("person_visibilities"), expected_revision:revision});
         const updated = ruleCard(result, pageOffset, true);
         card.replaceWith(updated);
         updated.querySelector("summary").focus();

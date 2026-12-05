@@ -309,6 +309,16 @@ test("attention dashboard builds urgent signals, upcoming tasks, and calm state"
   assert.equal(calm.calm, true);
   assert.equal(calm.signals[0].valueText, "ОК");
 
+  const dirArchive = buildAttentionModel({
+    inboxNew: 0, inboxQuestions: 0, ganttFeedback: 0, directionsNeedArchive: 2, archiveDirectionId: "dir-it",
+    upcoming: [], lastCheck: null
+  });
+  assert.equal(dirArchive.calm, false);
+  assert.equal(dirArchive.signals.length, 1);
+  assert.equal(dirArchive.signals[0].kind, "direction_archive");
+  assert.equal(dirArchive.signals[0].href, "#record/dir-it?view=full");
+  assert.equal(searchResultRoute({type: "direction_history", path: "Archive/DirectionHistory/dir-it/2026-11-a.md", start: 4}).kindLabel, "Архив направления");
+
   const ui = makeUI({});
   const panel = renderOverviewAttention(ui, async () => ({
     inboxNew: 1, inboxQuestions: 0, ganttFeedback: 0, upcoming: [], primaryPlanId: "p-main", lastCheck: null
