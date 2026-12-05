@@ -686,20 +686,40 @@ def _tool_definitions():
         {
             "name": "vault_check",
             "description": (
-                "Verify vault integrity and citations, refresh summaries and histories, "
-                "rebuild search indexes, or migrate legacy Markdown comment state to Settings/State/."
+                "Verify vault integrity, batch-verify citations (action='verify_citations'), "
+                "refresh summaries and histories, rebuild search indexes, migrate legacy Markdown "
+                "comment state to Settings/State/, or initialize an empty vault folder (action='init')."
             ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["check", "refresh_all", "rebuild", "migrate_state"],
+                        "enum": ["check", "refresh_all", "rebuild", "migrate_state", "init", "verify_citations"],
                         "default": "check",
                     },
                     "snapshot": {"type": "string"},
                     "apply": {"type": "boolean", "default": False},
                     "strip_markdown": {"type": "boolean", "default": False},
+                    "language": {"type": "string", "enum": ["ru", "en"]},
+                    "citations": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 20,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "id": {"type": "string"},
+                                "ref": {"type": "string"},
+                                "section": {"type": "string"},
+                                "archivePlan": {"type": "string"},
+                                "path": {"type": "string"},
+                                "line": {"type": "integer", "minimum": 1},
+                                "quote": {"type": "string"},
+                            },
+                            "required": ["line"],
+                        },
+                    },
                     "limit": {"type": "integer", "minimum": 1, "maximum": 20},
                     "offset": {"type": "integer", "minimum": 0},
                 },

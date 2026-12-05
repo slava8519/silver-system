@@ -905,7 +905,130 @@ class SecondBrainMCPServer:
                 apply=_optional_bool(args, "apply", False),
                 strip_markdown=_optional_bool(args, "strip_markdown", False),
             )
+        if action == "init":
+            lang = _optional_str(args, "language")
+            if lang is not None and lang not in web_language.LANGUAGES:
+                raise ValueError("Parameter 'language' must be 'ru' or 'en'.")
+            storage.initialize(self.root, language=lang or self.lang)
+            return {
+                "vault": str(self.root),
+                "initialized": True,
+                "language": storage.vault_language(self.root),
+            }
+        if action == "verify_citations":
+            return self._verify_citations(args.get("citations"))
         raise ValueError(f"Unsupported vault_check action '{action}'.")
+
+    def _verify_citations(self, citations):
+        if not isinstance(citations, list) or not 1 <= len(citations) <= 20:
+            raise ValueError("Parameter 'citations' must be a list of 1 to 20 citation objects.")
+        lang = self._effective_lang()
+        reader = None
+        results = []
+        verified = 0
+        failed = 0
+        for index, raw in enumerate(citations):
+            if not isinstance(raw, dict):
+                failed += 1
+                results.append({"index": index, "available": False, "error": "Citation entry must be an object."})
+                continue
+            has_card = raw.get("id") is not None or raw.get("ref") is not None
+            has_path = raw.get("path") is not None
+            if has_card and has_path:
+                failed += 1
+                results.append({
+                    "index": index,
+                    "available": False,
+                    "error": "Provide either ('id', 'line', 'ref') or ('path', 'line', optional 'quote'), not both.",
+                })
+                continue
+            if has_card:
+                if reader is None:
+                    reader = vault_query.WorkspaceQuery(self.root)
+                try:
+                    record, source = reader.open_citation(raw)
+                    item = {
+                        "index": index,
+                        "available": True,
+                        "kind": "card",
+                        "id": record["id"],
+                        "title": record["title"],
+                        "path": source["path"],
+                        "start": source["start"],
+                        "end": source.get("end", source["start"]),
+                        "lines": source["lines"],
+                    }
+                    if "evidence" in source:
+                        item["evidence"] = source["evidence"]
+                    verified += 1
+                    results.append(item)
+                except (ValueError, FileNotFoundError, OSError, UnicodeError) as exc:
+                    failed += 1
+                    results.append({
+                        "index": index,
+                        "available": False,
+                        "kind": "card",
+                        "id": raw.get("id"),
+                        "line": raw.get("line"),
+                        "error": _format_error(exc, lang),
+                    })
+                continue
+            if has_path:
+                try:
+                    rel_path = _require_str(raw, "path")
+                    line = _int_param(raw, "line", required=True, minimum=1)
+                    quote_text = _optional_str(raw, "quote")
+                    excerpt = search.read_lines(self.root, rel_path, line, line)
+                    actual = excerpt["text"]
+                    item = {
+                        "index": index,
+                        "available": True,
+                        "kind": "path",
+                        "path": excerpt["path"],
+                        "line": excerpt["start"],
+                        "text": actual,
+                    }
+                    if quote_text is not None:
+                        q_norm = " ".join(quote_text.split())
+                        a_norm = " ".join(actual.split())
+                        matched = bool(q_norm) and (quote_text in actual or q_norm in a_norm)
+                        item["quoteMatched"] = matched
+                        if not matched:
+                            item["available"] = False
+                            item["error"] = (
+                                "Saved quotation does not match the current line text."
+                                if lang == "en"
+                                else "Сохранённая цитата не совпадает с текущим текстом строки."
+                            )
+                    if item["available"]:
+                        verified += 1
+                    else:
+                        failed += 1
+                    results.append(item)
+                except (ValueError, FileNotFoundError, OSError, UnicodeError) as exc:
+                    failed += 1
+                    results.append({
+                        "index": index,
+                        "available": False,
+                        "kind": "path",
+                        "path": raw.get("path"),
+                        "line": raw.get("line"),
+                        "error": _format_error(exc, lang),
+                    })
+                continue
+            failed += 1
+            results.append({
+                "index": index,
+                "available": False,
+                "error": "Citation must specify either ('id', 'line', 'ref') or ('path', 'line').",
+            })
+        return {
+            "items": results,
+            "total": len(results),
+            "verified": verified,
+            "failed": failed,
+            "allVerified": failed == 0,
+        }
 
     def _tool_open_web(self, args):
         view = _optional_str(args, "view") or "overview"

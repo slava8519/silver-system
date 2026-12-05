@@ -1942,6 +1942,106 @@ class MCPServerTests(unittest.TestCase):
             proc.stdout.close()
             proc.stderr.close()
 
+    def test_vault_check_init_and_verify_citations(self):
+        # 1. vault_check(action="init") initializes an empty folder without CLI.
+        empty_vault = Path(self._tmp.name).resolve() / "EmptyVault"
+        empty_vault.mkdir()
+        init_srv = mcp_server.SecondBrainMCPServer(empty_vault, lang="ru")
+        try:
+            res = init_srv.call_tool("vault_check", {"action": "init", "language": "en"})
+            self.assertFalse(res["isError"], res)
+            payload = res["structuredContent"]
+            self.assertTrue(payload["initialized"])
+            self.assertEqual(payload["language"], "en")
+            self.assertTrue((empty_vault / "Directions").is_dir())
+            self.assertTrue((empty_vault / "Home.md").is_file())
+        finally:
+            init_srv.close()
+
+        # 2. vault_check(action="verify_citations") verifies both path+line+quote and id+line+ref citations.
+        dir_rec = storage.read_record(storage.create(self.root, "direction", "Platform", "Core platform"))
+        note_path = storage.create(
+            self.root,
+            "note",
+            "SLA Policy",
+            "Latency target is under 120ms.\nFailover completes in 30 seconds.",
+            direction=dir_rec["id"],
+        )
+        note_rec = storage.read_record(note_path)
+        note_rel = note_path.relative_to(self.root).as_posix()
+        lines = note_path.read_text(encoding="utf-8").splitlines()
+        latency_line = next(i for i, text in enumerate(lines, 1) if "120ms" in text)
+        failover_line = next(i for i, text in enumerate(lines, 1) if "30 seconds" in text)
+
+        from second_brain.citations import _line_ref
+        valid_ref = _line_ref(lines[latency_line - 1])
+        stale_ref = "0" * 64
+
+        srv = mcp_server.SecondBrainMCPServer(self.root, lang="en")
+        try:
+            person = srv.call_tool("people_manage", {"action": "create", "kind": "person", "name": "Cara"})["structuredContent"]
+            verify = srv.call_tool(
+                "vault_check",
+                {
+                    "action": "verify_citations",
+                    "citations": [
+                        {"path": note_rel, "line": latency_line, "quote": "under 120ms"},
+                        {"path": note_rel, "line": failover_line, "quote": "wrong quote text"},
+                        {"id": note_rec["id"], "line": latency_line, "ref": valid_ref},
+                        {"id": note_rec["id"], "line": latency_line, "ref": stale_ref},
+                        {"path": person["path"], "line": 1, "quote": "Cara"},
+                    ],
+                },
+            )
+            self.assertFalse(verify["isError"], verify)
+            data = verify["structuredContent"]
+            self.assertEqual(data["total"], 5)
+            self.assertEqual(data["verified"], 2)
+            self.assertEqual(data["failed"], 3)
+            self.assertFalse(data["allVerified"])
+
+            # Item 0: path + line + matching quote
+            self.assertTrue(data["items"][0]["available"])
+            self.assertTrue(data["items"][0]["quoteMatched"])
+            # Item 1: path + line + mismatched quote
+            self.assertFalse(data["items"][1]["available"])
+            self.assertFalse(data["items"][1]["quoteMatched"])
+            # Item 2: card id + line + valid SHA-256 line ref
+            self.assertTrue(data["items"][2]["available"])
+            self.assertEqual(data["items"][2]["id"], note_rec["id"])
+            self.assertTrue(data["items"][2]["lines"])
+            # Item 3: card id + stale ref fails gracefully
+            self.assertFalse(data["items"][3]["available"])
+            self.assertIn("error", data["items"][3])
+            # Item 4: unconfirmed People card header line blocked by privacy boundary
+            self.assertFalse(data["items"][4]["available"])
+
+            # Clean all-verified check
+            ok_only = srv.call_tool(
+                "vault_check",
+                {
+                    "action": "verify_citations",
+                    "citations": [
+                        {"path": note_rel, "line": latency_line, "quote": "under 120ms"},
+                        {"id": note_rec["id"], "line": latency_line, "ref": valid_ref},
+                    ],
+                },
+            )["structuredContent"]
+            self.assertTrue(ok_only["allVerified"])
+            self.assertEqual(ok_only["verified"], 2)
+            self.assertEqual(ok_only["failed"], 0)
+
+            # Reject empty or >20 citations
+            self.assertTrue(srv.call_tool("vault_check", {"action": "verify_citations", "citations": []})["isError"])
+            self.assertTrue(
+                srv.call_tool(
+                    "vault_check",
+                    {"action": "verify_citations", "citations": [{"path": note_rel, "line": 1}] * 21},
+                )["isError"]
+            )
+        finally:
+            srv.close()
+
 
 if __name__ == "__main__":
     unittest.main()
