@@ -54,6 +54,7 @@ class HistorySearchTests(unittest.TestCase):
         self.assertEqual(search.search(self.root, "помандер")[0]["path"], note.relative_to(self.root).as_posix())
 
     def test_old_summary_is_citable_only_as_history_and_cache_upgrades(self):
+        from second_brain import state_store
         from second_brain.citations import _line_ref
         path = storage.create(self.root, "project", "Склад")
         card = storage.read_record(path)
@@ -65,8 +66,22 @@ class HistorySearchTests(unittest.TestCase):
         project_updates.write_update(self.root, card["id"], field="brief", text="Выбран опал.",
                                      revision=first["revision"], actor="manual")
         self.assertFalse(search.search(self.root, "циркон"))
-        hit, = search.search(self.root, "циркон", history=True)
-        self.assertEqual(hit["text"], "Выбран циркон.")
+        self.assertNotIn("## История сводки проекта", path.read_text(encoding="utf-8"))
+        saved_hist = state_store.read_state(self.root, "project", card["id"])["briefHistory"]
+        self.assertEqual(saved_hist[-1]["before"]["text"], "Выбран циркон.")
+        self.assertEqual(saved_hist[-1]["after"], "Выбран опал.")
+        # Legacy Markdown brief-change comments remain searchable only as history and citable.
+        legacy_change = {"before": {"text": "Выбран агат.", "author": "manual", "sources": [], "date": None},
+                         "after": "Выбран опал.", "actor": "manual", "updated": "2026-11-20T10:00:00+00:00"}
+        path.write_text(
+            path.read_text(encoding="utf-8")
+            + "\n## История сводки проекта\n"
+            + project_updates._HISTORY + storage.comment_json(legacy_change) + " -->\n",
+            encoding="utf-8",
+        )
+        self.assertFalse(search.search(self.root, "агат"))
+        hit, = search.search(self.root, "агат", history=True)
+        self.assertEqual(hit["text"], "Выбран агат.")
         raw_line = search.fragment(self.root, hit["path"], hit["start"], hit["end"])
         self.assertIn(hit["text"], raw_line)
         _, opened = self.reader.open_citation({"id": card["id"], "line": hit["start"], "ref": _line_ref(raw_line)})

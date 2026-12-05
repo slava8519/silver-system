@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from urllib.parse import parse_qs, urlsplit
 
-from second_brain import project_updates, storage
+from second_brain import project_updates, state_store, storage
 from second_brain.direction_overview import direction_overview
 from second_brain.gantt import Gantt
 from second_brain.planning import Planning
@@ -140,8 +140,10 @@ class DirectionOverviewTests(unittest.TestCase):
         original_path = self.root / "Sources" / "Originals" / (identifier + ".txt")
         original_path.write_bytes(original)
         ref = {"path": original_path.relative_to(self.root).as_posix(), "line": 2, "quote": "2026-11-10 Акт подписан."}
-        project_updates.write_update(self.root, pid, field="event", text="Акт подписан.", sources=[ref],
-                                     date="2026-11-10", revision=storage.read_record(project)["revision"])
+        project_updates.write_update(
+            self.root, pid, field="event", text="Акт подписан.", sources=[ref],
+            date="2026-11-10", revision=state_store.apply_revision(self.root, storage.read_record(project))["revision"],
+        )
         row = self.row(a)
         raw = json.dumps(row, ensure_ascii=False)
         for token in ("Секретный", "Не для коллег", "Личная беседа", "/original/", "Только для себя"):
@@ -182,3 +184,20 @@ class DirectionOverviewTests(unittest.TestCase):
         for kwargs in ({"limit": 0}, {"limit": True}, {"limit": 21}, {"offset": -1}, {"direction": "missing"}):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 direction_overview(self.root, **kwargs)
+
+    def test_active_projects_outrank_closed_projects_in_direction_fallback_briefs(self):
+        area, _ = self.create("direction", "Тестирование на проде")
+        closed_a, _ = self.create("project", "А · ЕКЦ", "## Коротко\nПроект закрыт.", direction=area, status="done")
+        closed_b, _ = self.create("project", "Б · Интеграция", "## Коротко\nСдано в архив.", direction=area, status="✅ завершён")
+        active_c, _ = self.create("project", "Я · Стресс-тесты", "## Коротко\nИдёт прогон прода.", direction=area, status="active")
+
+        row = self.row(area)
+        self.assertEqual(row["briefs"][0]["record"]["id"], active_c)
+        self.assertEqual(row["briefs"][0]["text"], "Идёт прогон прода.")
+        self.assertEqual(row["briefs"][1]["record"]["id"], closed_a)
+
+        only_closed, _ = self.create("direction", "Закрытое направление")
+        done_only, _ = self.create("project", "Завершённый релиз", "## Коротко\nИтоги зафиксированы.",
+                                   direction=only_closed, status="done")
+        done_row = self.row(only_closed)
+        self.assertEqual([item["record"]["id"] for item in done_row["briefs"]], [done_only])

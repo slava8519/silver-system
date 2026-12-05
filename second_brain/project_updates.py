@@ -5,7 +5,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
-from . import archive_reader, evidence, project_layout, storage
+from . import archive_reader, evidence, project_layout, state_store, storage
 from .markdown_sections import FENCE, fenced_lines, prose_lines
 from .plan_core import validate_due
 from .project_layout import (
@@ -23,6 +23,74 @@ from .project_layout import (
     _sections,
     projection,
 )
+
+
+def validate_brief_history(entries):
+    if not isinstance(entries, list):
+        raise ValueError("Проверьте историю сводки в структурированном состоянии.")
+    result = []
+    for item in entries:
+        if (not isinstance(item, dict)
+                or not isinstance(item.get("after"), str)
+                or item.get("actor") not in ("ai", "manual")
+                or not isinstance(item.get("updated"), str)):
+            raise ValueError("Проверьте запись истории сводки в структурированном состоянии.")
+        previous = item.get("before")
+        if previous is not None:
+            if (not isinstance(previous, dict)
+                    or not isinstance(previous.get("text"), str)
+                    or previous.get("author") not in ("ai", "manual")
+                    or not isinstance(previous.get("sources"), list)):
+                raise ValueError("Проверьте прежнюю версию в истории сводки.")
+        if "acceptedByOwner" in item and type(item["acceptedByOwner"]) is not bool:
+            raise ValueError("Проверьте отметку согласия владельца в истории сводки.")
+        if "acceptedManualRevision" in item and not isinstance(item["acceptedManualRevision"], str):
+            raise ValueError("Проверьте ревизию согласования в истории сводки.")
+        result.append(item)
+    return result
+
+
+def legacy_brief_history(record, *, lines=None, hidden=None):
+    if lines is None:
+        lines = record["body"].splitlines()
+    if hidden is None:
+        _, _, hidden = _layout(record)
+    entries = []
+    for i, line in enumerate(lines):
+        if not line.startswith(_HISTORY) or record["body_start"] + i not in hidden:
+            continue
+        if not line.endswith(" -->"):
+            raise ValueError(f"Проверьте разметку истории сводки в строке {record['body_start'] + i}.")
+        try:
+            change = json.loads(line[len(_HISTORY):-4])
+        except ValueError as error:
+            raise ValueError(f"Проверьте разметку истории сводки в строке {record['body_start'] + i}.") from error
+        entries.append(change)
+    return validate_brief_history(entries) if entries else []
+
+
+def brief_history(root, record, *, lines=None, hidden=None):
+    present, raw = state_store.get_domain(root, record.get("type", ""), record.get("id"), "briefHistory")
+    if present:
+        return validate_brief_history(raw)
+    return legacy_brief_history(record, lines=lines, hidden=hidden)
+
+
+def has_brief_history(root, record, *, lines=None, hidden=None):
+    present, raw = state_store.get_domain(root, record.get("type", ""), record.get("id"), "briefHistory")
+    if present:
+        return bool(validate_brief_history(raw))
+    if lines is None:
+        lines = record["body"].splitlines()
+    if hidden is None:
+        _, _, hidden = _layout(record)
+    return any(s.startswith(_HISTORY) and record["body_start"] + i in hidden for i, s in enumerate(lines))
+
+
+def next_brief_history(root, record, change):
+    existing = list(brief_history(root, record))
+    existing.append(change)
+    return existing
 
 
 def _source(root, item, *, resolve=False):
@@ -116,6 +184,7 @@ def read_record_updates(root, path, record, limit=5, offset=0, *, start=None, en
                 sources.append({**unavailable, "available": False})
         return {**entry, "sources": sources}
 
+    state_store.apply_revision(root, record)
     return {**({"archives": archives} if archives else {}),
             "id": record["id"], "path": path.relative_to(root).as_posix(), "revision": record["revision"],
             "brief": resolved(summary) if summary and summary["text"] else None,
@@ -129,6 +198,7 @@ def _project(root, identifier):
     record, header = storage._parse_record(path, before)
     if record["type"] != "project" or record["id"] != identifier:
         raise ValueError("Укажите ID существующего проекта.")
+    state_store.apply_revision(root, record)
     return path, before, record, header
 
 
@@ -200,8 +270,8 @@ def _update_source_labels(root, path, record, lines, moved, newline):
             lines[end-2] = footer + newline
 
 
-def _apply(root, path, record, *, actor, sources, date=None, text=None, summary=None,
-           inbox=False, accepted=False):
+def _apply_changes(root, path, record, *, actor, sources, date=None, text=None, summary=None,
+                   inbox=False, accepted=False):
     if actor not in ("ai", "manual") or (text is None and summary is None):
         raise ValueError("Укажите событие или сводку и автора записи.")
     sources = _sources(root, sources, actor)
@@ -223,6 +293,7 @@ def _apply(root, path, record, *, actor, sources, date=None, text=None, summary=
     body = record["body"]
     newline = "\r\n" if "\r\n" in body or (not body and storage.header_newline(path.read_bytes()) == "\r\n") else "\n"
     lines = body.splitlines(keepends=True)
+    plain_lines = body.splitlines()
     current = _current(entries)
     events = [entry for entry, _, _ in entries if entry["field"] == "event"]
     events.extend(archived_events(root, path, record))
@@ -231,8 +302,7 @@ def _apply(root, path, record, *, actor, sources, date=None, text=None, summary=
     changes = {}
     if summary is not None:
         summary = _text(summary)
-        protected = (current["manual"] if current else any(
-            s.startswith(_HISTORY) and record["body_start"] + i in hidden for i, s in enumerate(lines)))
+        protected = (current["manual"] if current else has_brief_history(root, record, lines=plain_lines, hidden=hidden))
         ambiguous = "brief" in sections and sections["brief"] is None
         newest = max((e["date"] for e in events if e["date"]), default=None)
         if accepted and not protected:
@@ -253,7 +323,7 @@ def _apply(root, path, record, *, actor, sources, date=None, text=None, summary=
         if not any(_same(root, entry, text, actor, date, sources) for entry in events):
             changes["event"] = text
     if not changes:
-        return body, status
+        return body, status, None
 
     # Edit existing sections from bottom to top so the parsed line offsets stay valid.
     origins = list(range(record["body_start"], record["body_start"] + len(lines)))
@@ -287,15 +357,12 @@ def _apply(root, path, record, *, actor, sources, date=None, text=None, summary=
         else:
             pos = sections[field] + 1
             replace(pos, pos, [newline, *block])
+    brief_change = None
     if "brief" in changes:
         previous = None if not current else {k: current[k] for k in ("text", "author", "sources", "date")}
-        change = {"before": previous, "after": summary, "actor": actor, "updated": stamp}
+        brief_change = {"before": previous, "after": summary, "actor": actor, "updated": stamp}
         if accepted:
-            change.update(acceptedByOwner=True, acceptedManualRevision=record["revision"])
-        if not any(s == _HISTORY_TITLE and record["body_start"]+i in hidden
-                   for i, s in enumerate(body.splitlines())):
-            missing.extend([newline, _HISTORY_TITLE + newline])
-        missing.append(_HISTORY + storage.comment_json(change) + " -->" + newline)
+            brief_change.update(acceptedByOwner=True, acceptedManualRevision=record["revision"])
     if missing:
         _, append_at = fenced_lines(lines, comments=True)
         if append_at and not lines[append_at-1].endswith(("\n", "\r")):
@@ -304,13 +371,26 @@ def _apply(root, path, record, *, actor, sources, date=None, text=None, summary=
     first = record["body_start"]
     moved = {old: first + i for i, old in enumerate(origins) if old is not None and old != first + i}
     _update_source_labels(root, path, record, lines, moved, newline)
-    return "".join(lines), status
+    return "".join(lines), status, brief_change
+
+
+def _apply(root, path, record, *, actor, sources, date=None, text=None, summary=None,
+           inbox=False, accepted=False):
+    body, status, _ = _apply_changes(root, path, record, actor=actor, sources=sources, date=date,
+                                     text=text, summary=summary, inbox=inbox, accepted=accepted)
+    return body, status
+
+
+def prepare_inbox_update(root, path, record, *, source, date=None, text=None, summary=None):
+    """Prepare both body changes and structured briefHistory update under the importer's lock."""
+    return _apply_changes(root, path, record, actor="ai", sources=[source], date=date, text=text,
+                          summary=summary, inbox=True)
 
 
 def inbox_update(root, path, record, *, source, date=None, text=None, summary=None):
     """Prepare both changes as one body under the importer's revision and write lock."""
-    return _apply(root, path, record, actor="ai", sources=[source], date=date, text=text,
-                  summary=summary, inbox=True)
+    body, status, _ = prepare_inbox_update(root, path, record, source=source, date=date, text=text, summary=summary)
+    return body, status
 
 
 def write_update(root, project_id, *, field, text, revision, actor="ai", sources=None, date=None,
@@ -324,9 +404,11 @@ def write_update(root, project_id, *, field, text, revision, actor="ai", sources
         if accepted and (field != "brief" or actor != "ai" or accepted_manual_revision != revision
                          or record["revision"] != revision):
             raise storage.ConflictError("Согласие владельца должно относиться к актуальной версии ручной сводки.")
-        body, _ = _apply(root, path, record, actor=actor, sources=[] if sources is None else sources,
-                         date=date, accepted=accepted, **{"summary" if field == "brief" else "text": text})
-        if body == record["body"]:
+        body, _, brief_change = _apply_changes(
+            root, path, record, actor=actor, sources=[] if sources is None else sources,
+            date=date, accepted=accepted, **{"summary" if field == "brief" else "text": text},
+        )
+        if body == record["body"] and brief_change is None:
             return read_record_updates(root, path, record)
         if record["revision"] != revision:
             raise storage.ConflictError("Проект изменился. Перечитайте карточку и сверьте правку.")
@@ -335,5 +417,14 @@ def write_update(root, project_id, *, field, text, revision, actor="ai", sources
         after = header + body.encode()
         saved, _ = storage._parse_record(path, after)
         _layout(saved, strict=True)
-        storage.replace_bytes(path, before, after)
+        if brief_change is not None:
+            history_entries = next_brief_history(root, record, brief_change)
+            s_path, s_before, s_after = state_store.prepare_domains(
+                root, record["type"], record["id"], {"briefHistory": history_entries}
+            )
+            storage.publish_transaction(root, [(path, before, after), (s_path, s_before, s_after, path)])
+            state_store.apply_revision(root, saved, state_bytes=s_after)
+        else:
+            storage.replace_bytes(path, before, after)
+            state_store.apply_revision(root, saved)
         return read_record_updates(root, path, saved)

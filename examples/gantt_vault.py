@@ -7,7 +7,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from examples.planning_vault import generate as generate_plans
-from second_brain import storage
+from second_brain import state_store, storage
 from second_brain.batch import Batch
 from second_brain.capture import Capture
 from second_brain.gantt import Gantt
@@ -169,7 +169,8 @@ def _project_updates(root):
         source = batch.inbox.preview(saved["path"])
         line = next(row["n"] for row in source["lines"] if row["text"] == source_line)
         action = {"kind": "project_event", "project": project["id"], "direction": project["direction"],
-                  "rule_revision": rule["revision"], "expected_revision": storage.read_record(path)["revision"],
+                  "rule_revision": rule["revision"],
+                  "expected_revision": state_store.apply_revision(root, storage.read_record(path))["revision"],
                   "line": line, "quote": source_line, "date": date, "text": quote, "summary": summary}
         title_context = {"kind": "context", "line": 1, "quote": f"# {title}"}
         result = batch.apply({"path": saved["path"], "revision": source["revision"], "actions": [title_context, action]})

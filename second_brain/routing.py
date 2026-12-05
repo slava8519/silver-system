@@ -5,10 +5,19 @@ import json
 from pathlib import Path
 import re
 
-from . import storage
+from . import state_store, storage
 from .inbox import Inbox, KINDS, VISIBILITY
 from .storage import markdown_label as _label, markdown_link as _link, replace_bytes as _replace
 from .people import _single_line
+
+
+_HEX64 = re.compile(r"[0-9a-f]{64}")
+_INBOX_SUMMARY_STATUSES = frozenset(("updated", "unchanged", "manual_preserved", "older_event", "not_permitted"))
+_LEGACY_EVENT_RE = re.compile(
+    rb"^# inbox-event ([a-f0-9]{64}) ([a-f0-9]{64}) ([a-f0-9]{64}) "
+    rb"(updated|unchanged|manual_preserved|older_event|not_permitted)$"
+)
+_LEGACY_CHANGE_RE = re.compile(rb"^# inbox-change ([a-f0-9]{64}) ([a-f0-9]{64}) ([a-f0-9]{64})$")
 
 
 _RULE_FIELDS = ("direction", "project_fields", "person_visibilities")
@@ -87,7 +96,98 @@ def _instructions(text):
     return text.strip()
 
 
-def _replayed(before, header, prefix, signature, expected_revision, *, event=False):
+def validate_applied_inbox_events(data):
+    if not isinstance(data, dict):
+        raise ValueError("Проверьте отметки разбора Inbox в структурированном состоянии.")
+    result = {}
+    for entry_id, entry in data.items():
+        if not isinstance(entry_id, str) or not isinstance(entry, dict):
+            raise ValueError("Проверьте запись отметки разбора Inbox в структурированном состоянии.")
+        kind = entry.get("kind")
+        key = entry.get("key")
+        signature = entry.get("signature")
+        md_hash = entry.get("mdHash")
+        if (kind not in ("event", "change")
+                or not isinstance(key, str) or not _HEX64.fullmatch(key)
+                or entry_id != f"{kind}:{key}"
+                or not isinstance(signature, str) or not _HEX64.fullmatch(signature)
+                or not isinstance(md_hash, str) or not _HEX64.fullmatch(md_hash)):
+            raise ValueError("Проверьте поля отметки разбора Inbox в структурированном состоянии.")
+        if "stateHash" in entry and (not isinstance(entry["stateHash"], str) or not _HEX64.fullmatch(entry["stateHash"])):
+            raise ValueError("Проверьте контрольную сумму состояния в отметке разбора Inbox.")
+        if kind == "event":
+            if entry.get("summaryStatus") not in _INBOX_SUMMARY_STATUSES:
+                raise ValueError("Проверьте статус сводки в отметке события Inbox.")
+        elif "summaryStatus" in entry:
+            raise ValueError("Лишнее поле summaryStatus в отметке поля Inbox.")
+        result[entry_id] = entry
+    return result
+
+
+def legacy_applied_inbox_events(header: bytes) -> dict:
+    entries = {}
+    for line in header.splitlines():
+        raw = line.rstrip(b"\r\n")
+        match = _LEGACY_EVENT_RE.fullmatch(raw)
+        if match:
+            key = match[1].decode("ascii")
+            entries[f"event:{key}"] = {
+                "kind": "event",
+                "key": key,
+                "signature": match[2].decode("ascii"),
+                "mdHash": match[3].decode("ascii"),
+                "summaryStatus": match[4].decode("ascii"),
+            }
+            continue
+        match = _LEGACY_CHANGE_RE.fullmatch(raw)
+        if match:
+            key = match[1].decode("ascii")
+            entries[f"change:{key}"] = {
+                "kind": "change",
+                "key": key,
+                "signature": match[2].decode("ascii"),
+                "mdHash": match[3].decode("ascii"),
+            }
+    return entries
+
+
+def _state_without_entry(kind, entity_id, data, entry_id):
+    cleaned = dict(data)
+    applied = dict(cleaned.get("appliedInboxEvents") or {})
+    applied.pop(entry_id, None)
+    if applied:
+        cleaned["appliedInboxEvents"] = applied
+    else:
+        cleaned.pop("appliedInboxEvents", None)
+    return _hash(state_store.serialize(kind, entity_id, cleaned))
+
+
+def _replayed(root, record, before, header, kind_tag, key, prefix, signature, expected_revision, *, event=False):
+    entry_id = f"{kind_tag}:{key}"
+    raw_state = state_store.read_bytes(root, record["type"], record["id"])
+    state_data = None
+    if raw_state is not None:
+        s_path = state_store.state_path(root, record["type"], record["id"])
+        state_data = state_store.parse_state(
+            root, s_path, raw_state, expected_kind=record["type"], expected_id=record["id"]
+        )
+    applied = (state_data or {}).get("appliedInboxEvents")
+    if isinstance(applied, dict) and entry_id in applied:
+        validate_applied_inbox_events({entry_id: applied[entry_id]})
+        entry = applied[entry_id]
+        if entry["signature"] != signature:
+            raise storage.ConflictError("В истории уже сохранено другое решение для этого фрагмента.")
+        untouched = _hash(before) == entry["mdHash"]
+        if untouched and "stateHash" in entry:
+            untouched = _state_without_entry(record["type"], record["id"], state_data, entry_id) == entry["stateHash"]
+        revision = state_store.effective_revision(
+            root, record["type"], record["id"], _hash(before), state_bytes=raw_state
+        )
+        result = {"revision": revision, "chain_revision": revision if untouched else expected_revision, "replayed": True}
+        if event:
+            result["summaryStatus"] = entry["summaryStatus"]
+        return result
+
     markers = [m for m in header.splitlines(keepends=True) if m.startswith(prefix)]
     if not markers:
         return None
@@ -99,23 +199,42 @@ def _replayed(before, header, prefix, signature, expected_revision, *, event=Fal
         raise storage.ConflictError("В истории уже сохранено другое решение для этого фрагмента.")
     # Advance the next field's revision only if no other edits followed this write.
     untouched = _hash(before.replace(markers[0], b"", 1)) == match[2].decode()
-    revision = _hash(before)
+    revision = state_store.effective_revision(
+        root, record["type"], record["id"], _hash(before), state_bytes=raw_state
+    )
     result = {"revision": revision, "chain_revision": revision if untouched else expected_revision, "replayed": True}
     if event:
         result["summaryStatus"] = match[3].decode("ascii")
     return result
 
 
-def _save_marked(path, before, content, header, prefix, signature, summary_status=None):
-    newline = storage.header_newline(header).encode()
-    position = len(header) - len(header.splitlines(keepends=True)[-1])
-    marker = prefix + f"{signature} {_hash(content)}".encode()
-    if summary_status:
-        marker += b" " + summary_status.encode("ascii")
-    marker += newline
-    after = content[:position] + marker + content[position:]
-    _replace(path, before, after)
-    revision = _hash(after)
+def _save_marked_state(root, path, record, before, content, kind_tag, key, signature, *,
+                       summary_status=None, extra_state=None):
+    existing = state_store.read_state(root, record["type"], record["id"]) or {}
+    applied = dict(existing.get("appliedInboxEvents") or {})
+    entry_id = f"{kind_tag}:{key}"
+    merged = {**existing, **(extra_state or {}), "appliedInboxEvents": applied}
+    state_hash = _state_without_entry(record["type"], record["id"], merged, entry_id)
+    entry = {
+        "kind": kind_tag,
+        "key": key,
+        "signature": signature,
+        "mdHash": _hash(content),
+        "stateHash": state_hash,
+    }
+    if summary_status is not None:
+        entry["summaryStatus"] = summary_status
+    applied[entry_id] = entry
+    updates = {**(extra_state or {}), "appliedInboxEvents": applied}
+    s_path, s_before, s_after = state_store.prepare_domains(root, record["type"], record["id"], updates)
+    changes = []
+    if content != before:
+        changes.append((path, before, content))
+        changes.append((s_path, s_before, s_after, path))
+    else:
+        changes.append((s_path, s_before, s_after))
+    storage.publish_transaction(root, changes)
+    revision = state_store.effective_revision(root, record["type"], record["id"], _hash(content), state_bytes=s_after)
     return {"revision": revision, "chain_revision": revision, "replayed": False}
 
 
@@ -267,6 +386,7 @@ class Routing:
         record, header = storage._parse_record(path, before)
         if record["id"] != project_id or record["type"] != "project":
             raise ValueError("Укажите ID проекта.")
+        state_store.apply_revision(self.root, record)
         text = action.get("text") or quote
         summary = action.get("summary")
         event_key = _hash(json.dumps([source["id"], line, quote, project_id]).encode())
@@ -274,7 +394,7 @@ class Routing:
         signature = _hash(json.dumps([action["direction"], date, text, summary]).encode())
         result = {"eventId": event_key, "path": path.relative_to(self.root).as_posix()}
         expected = action["expected_revision"]
-        replay = _replayed(before, header, prefix, signature, expected, event=True)
+        replay = _replayed(self.root, record, before, header, "event", event_key, prefix, signature, expected, event=True)
         if replay:
             return {**result, **replay}
         rule = self._policy(action)
@@ -286,11 +406,19 @@ class Routing:
             raise storage.ConflictError("Проект изменился. Перечитайте карточку и сверьте решение.")
         excerpt = {"id": source["id"], "path": original["path"], "line": line, "quote": quote}
         allow_summary = "summary" in rule["project_fields"]
-        body, state = project_updates.inbox_update(self.root, path, record, source=excerpt, date=date, text=text,
-                                                   summary=summary if allow_summary else None)
+        body, state, brief_change = project_updates.prepare_inbox_update(
+            self.root, path, record, source=excerpt, date=date, text=text,
+            summary=summary if allow_summary else None,
+        )
         if summary and not allow_summary:
             state = "not_permitted"
-        stored = _save_marked(path, before, header + body.encode("utf-8"), header, prefix, signature, state)
+        extra_state = None
+        if brief_change is not None:
+            extra_state = {"briefHistory": project_updates.next_brief_history(self.root, record, brief_change)}
+        stored = _save_marked_state(
+            self.root, path, record, before, header + body.encode("utf-8"),
+            "event", event_key, signature, summary_status=state, extra_state=extra_state,
+        )
         return {**result, "summaryStatus": state, **stored}
 
     def apply_project_locked(self, action, source, *, clarification=None):
@@ -314,14 +442,15 @@ class Routing:
         record, header = storage._parse_record(path, before)
         if record["id"] != project_id or record["type"] != "project":
             raise ValueError("Укажите ID проекта.")
+        state_store.apply_revision(self.root, record)
         key = _hash(json.dumps([source_id, line, action.get("direction"), project_id, field]).encode())
         prefix = f"# inbox-change {key} ".encode()
         signature = _hash(value.encode())
         result = {"project": project_id, "field": field, "value": value, "path": path.relative_to(self.root).as_posix(),
                   "line": line, "source": {"id": source_id, "path": evidence["path"]}}
-        # Keeping bookkeeping in the YAML header leaves only human-readable
-        # changes in project search and source excerpts.
-        replay = _replayed(before, header, prefix, signature, action.get("expected_revision"))
+        replay = _replayed(
+            self.root, record, before, header, "change", key, prefix, signature, action.get("expected_revision")
+        )
         if replay:
             return {**result, **replay}
         needs_confirmation = _check_field_excerpt(value, quote, evidence["text"], field)
@@ -353,4 +482,4 @@ class Routing:
         if not header.endswith((b"\r", b"\n")):
             header += newline.encode()
         content = header + append_field_change(record["body"], entry, newline).encode()
-        return {**result, **_save_marked(path, before, content, header, prefix, signature)}
+        return {**result, **_save_marked_state(self.root, path, record, before, content, "change", key, signature)}

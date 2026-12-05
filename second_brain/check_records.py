@@ -10,7 +10,7 @@ from urllib.parse import unquote, urlsplit
 
 from . import archive_reader, cycles, dependencies, evidence, gantt, okr, okr_criteria, okr_editing, okr_links
 from . import okr_progress, people, plan_dates, plan_scope, plan_tree, planning, project_feedback, project_membership
-from . import project_updates, refresh_projects, reports, state_store, storage, teams
+from . import project_updates, refresh_projects, reports, routing, state_store, storage, teams
 from .gantt_group_cards import GROUP_FIELDS, GROUP_FOLDER
 from .markdown_sections import fenced_lines
 from .schedule import schedule_history
@@ -239,11 +239,24 @@ def _body_links(root, record, path, report, declared_archives):
         members, _ = teams._links(lines, teams._ROSTER, ("person",))
         for identifier, index in members.values():
             yield identifier, "person", base + index
+    elif kind == "direction":
+        present_applied, raw_applied = state_store.get_domain(root, "direction", record["id"], "appliedInboxEvents")
+        if present_applied:
+            routing.validate_applied_inbox_events(raw_applied)
+        present_brief, raw_brief = state_store.get_domain(root, "direction", record["id"], "briefHistory")
+        if present_brief:
+            project_updates.validate_brief_history(raw_brief)
     elif kind == "project":
         project_updates._layout(record, strict=True)
         present_refresh, raw_refresh = state_store.get_domain(root, "project", record["id"], "refreshState")
         if present_refresh:
             refresh_projects._validate_state(raw_refresh)
+        present_applied, raw_applied = state_store.get_domain(root, "project", record["id"], "appliedInboxEvents")
+        if present_applied:
+            routing.validate_applied_inbox_events(raw_applied)
+        present_brief, raw_brief = state_store.get_domain(root, "project", record["id"], "briefHistory")
+        if present_brief:
+            project_updates.validate_brief_history(raw_brief)
         for relative_archive in archive_reader.pointers(record):
             declared_archives.add(relative_archive)
             try:

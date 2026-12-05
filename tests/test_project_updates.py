@@ -3,7 +3,7 @@ import json
 import tempfile
 import unittest
 
-from second_brain import evidence, project_updates as updates, reports, storage
+from second_brain import evidence, project_updates as updates, reports, state_store, storage
 from second_brain.__main__ import command_line, run
 from second_brain.query import WorkspaceQuery
 
@@ -22,7 +22,8 @@ class ProjectUpdatesTests(unittest.TestCase):
         self.source["line"] = self.note.read_text().splitlines().index(self.quote) + 1
 
     def save(self, field, text, **kwargs):
-        fields = {"sources": [self.source], "revision": storage.read_record(self.path)["revision"]}
+        current = state_store.apply_revision(self.root, storage.read_record(self.path))
+        fields = {"sources": [self.source], "revision": current["revision"]}
         return updates.write_update(self.root, self.id, field=field, text=text, **{**fields, **kwargs})
 
     def test_project_sources_keep_their_heading_when_the_same_quote_occurs_twice(self):
@@ -133,8 +134,8 @@ class ProjectUpdatesTests(unittest.TestCase):
         self.assertEqual(retained, current["brief"]["sources"][1])
         self.assertTrue(renewed["available"])
         self.assertEqual(renewed["quote"], self.quote)
-        changes = [json.loads(line[len(updates._HISTORY):-4]) for line in self.path.read_text().splitlines()
-                   if line.startswith(updates._HISTORY)]
+        changes = updates.brief_history(self.root, storage.read_record(self.path))
+        self.assertNotIn(updates._HISTORY, self.path.read_text())
         self.assertEqual(changes[-1]["before"]["sources"][0]["section"], previous)
         self.assertEqual(changes[-1]["before"]["sources"][1]["id"], retained["id"])
         self.assertEqual(changes[-1]["before"]["author"], current["brief"]["author"])
@@ -153,7 +154,9 @@ class ProjectUpdatesTests(unittest.TestCase):
         rows, hidden = updates.projection(storage.read_record(self.path))
         self.assertEqual({r["text"] for r in rows}, {"Готово к сдаче.", "Закончена проверка."})
         lines = self.path.read_text().splitlines()
-        self.assertTrue(any("Проверка готова." in lines[n-1] for n in hidden))
+        self.assertNotIn(updates._HISTORY_TITLE, lines)
+        history_rows = updates.brief_history(self.root, storage.read_record(self.path))
+        self.assertTrue(any((item.get("before") or {}).get("text") == "Проверка готова." for item in history_rows))
         self.assertIn("Решение владельца.", lines)
         with self.assertRaises(ValueError):
             self.save("event", "Неверная дата", date="2026-11-25")
@@ -244,7 +247,8 @@ class ProjectUpdatesTests(unittest.TestCase):
         detail = self.save("brief", "Итог по источнику.")
         self.assertEqual(detail["brief"]["text"], "Итог по источнику.")
         self.assertTrue(self.path.read_text().endswith(tail))
-        self.assertIn("## История сводки проекта", self.path.read_text().split(tail)[0])
+        self.assertNotIn("## История сводки проекта", self.path.read_text().split(tail)[0])
+        self.assertEqual(updates.brief_history(self.root, storage.read_record(self.path))[-1]["after"], "Итог по источнику.")
 
     def test_explicit_acceptance_and_no_self_reference(self):
         manual = self.save("brief", "Вариант владельца.", actor="manual", sources=[])
@@ -259,8 +263,8 @@ class ProjectUpdatesTests(unittest.TestCase):
                       sources=[{"path": accepted["path"], "line": accepted["brief"]["line"],
                                 "quote": "Принято владельцем."}])
         self.assertEqual(accepted, updates.read_updates(self.root, self.id))
-        approved = self.path.read_text()
-        self.assertIn('"acceptedManualRevision":"' + manual['revision'], approved)
+        brief_state = state_store.read_state(self.root, "project", self.id)["briefHistory"]
+        self.assertEqual(brief_state[-1]["acceptedManualRevision"], manual["revision"])
 
     def test_stale_identical_event_retry_and_short_cli(self):
         event = self.save("event", self.quote, date="2026-11-26")

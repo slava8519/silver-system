@@ -48,6 +48,7 @@ from . import (
     search_index,
     skills_install,
     state_migrate,
+    state_store,
     storage,
     teams,
     vault_check as vault_check_mod,
@@ -359,6 +360,7 @@ class SecondBrainMCPServer:
                 return brief.record(workspace.Workspace(self.root).get_record(record_id, current=True))
             path = storage.find_record(self.root, record_id)
             record = storage.read_record(path)
+            state_store.apply_revision(self.root, record)
             if record["type"] == "project":
                 record["projectStart"] = record.get("project_start")
             return {**record, "path": path.relative_to(self.root).as_posix()}

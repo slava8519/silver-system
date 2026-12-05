@@ -617,6 +617,14 @@ def _scan_file_references(
                                 break
                         if found_hist:
                             break
+            brief_entries = state_data.get("briefHistory")
+            if isinstance(brief_entries, list):
+                for entry in brief_entries:
+                    prev = entry.get("before") if isinstance(entry, dict) else None
+                    refs = prev.get("sources") if isinstance(prev, dict) else None
+                    if isinstance(refs, list) and any(isinstance(s, dict) and s.get("id") == record_id for s in refs):
+                        reasons.append("source citation")
+                        break
 
     if not reasons:
         return None
@@ -861,6 +869,16 @@ def rename_record(
                                         if isinstance(src, dict) and src.get("path") == old_rel:
                                             src["path"] = new_rel
                                             s_changed = True
+                brief_entries = s_data.get("briefHistory")
+                if isinstance(brief_entries, list):
+                    for entry in brief_entries:
+                        prev = entry.get("before") if isinstance(entry, dict) else None
+                        refs = prev.get("sources") if isinstance(prev, dict) else None
+                        if isinstance(refs, list):
+                            for src in refs:
+                                if isinstance(src, dict) and src.get("path") == old_rel:
+                                    src["path"] = new_rel
+                                    s_changed = True
                 if s_changed:
                     s_after = state_store.serialize(s_kind, s_data["id"], s_data)
                     pending_link_updates.append((s_path, s_before, s_after))

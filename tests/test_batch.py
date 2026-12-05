@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from second_brain import storage
+from second_brain import state_store, storage
 from second_brain.batch import Batch
 from second_brain.inbox import Inbox
 from second_brain.people import People
@@ -79,7 +79,7 @@ class BatchTests(unittest.TestCase):
             with self.subTest(source=source, excerpt=excerpt):
                 item = self.incoming(f"статус-{number}.txt", source + f" Запись {number}.")
                 original = path.read_bytes()
-                self.project = storage.read_record(path)
+                self.project = state_store.apply_revision(self.root, storage.read_record(path))
                 action = self.project_action("status", value, 1, excerpt)
                 result = self.batch.apply(self.plan(item, action))
                 self.assertEqual(bool(result["applied"]), applied)
@@ -165,7 +165,9 @@ class BatchTests(unittest.TestCase):
                 ("2026-05-22", "Запись передана.", "Запись передана.", "manual_preserved")):
             quote = f"{date}. {fact}"
             item = self.incoming(date + ".md", quote)
-            self.project = storage.read_record(storage.find_record(self.root, project_id))
+            self.project = state_store.apply_revision(
+                self.root, storage.read_record(storage.find_record(self.root, project_id))
+            )
             result = self.batch.apply(self.plan(item, self.event_action(1, quote, date=date, summary=summary)))
             self.assertEqual(result["applied"][0]["summaryStatus"], expected_state)
             updates = read_updates(self.root, project_id)

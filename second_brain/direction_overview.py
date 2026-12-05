@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 from urllib.parse import quote
 
-from . import gantt, project_updates, storage
+from . import gantt, project_updates, state_store, storage
 from .markdown_sections import fenced_lines, headings
 from .planning import Planning, validate_due
 from .query import _line_ref
@@ -16,6 +16,15 @@ _DATE_PREFIX = re.compile(r"^(\d{4}-\d{2}-\d{2}|\d{2}\.\d{2}\.\d{4})(?:\s*[·:�
 _BULLET = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)")
 _MD_LINK = re.compile(r"\[([^\]\n]+)\]\((?:<[^>]*>|[^)]+)\)")
 _WIKI = re.compile(r"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]")
+_CLOSED_PROJECT_STATUS = re.compile(
+    r"^(?:[\W_]*)(?:done|completed|closed|archived|cancelled|canceled|"
+    r"заверш[её]н[аоы]?|закрыт[аоы]?|выполнен[аоы]?|сдан[аоы]?|отмен[её]н[аоы]?|в\s+архиве)(?:\b|$)",
+    re.I,
+)
+
+
+def _is_closed_project_status(value):
+    return isinstance(value, str) and bool(_CLOSED_PROJECT_STATUS.match(value.strip()))
 
 
 def _short(value, limit=220):
@@ -137,10 +146,10 @@ class _Direction:
         if self.own is None:
             self.own = _state(record, self.card)
 
-    def offer(self, group, priority, entry):
+    def offer(self, group, priority, entry, *, closed=False):
         if not entry or not entry["text"]:
             return
-        rank = (priority, entry["record"]["title"].casefold(), entry["record"]["id"])
+        rank = (int(bool(closed)), priority, entry["record"]["title"].casefold(), entry["record"]["id"])
         if group not in self.choices or rank < self.choices[group][0]:
             self.choices[group] = rank, entry
 
@@ -182,7 +191,9 @@ def _state(record, card):
 
 
 def _project(root, scope, path, record, cache):
+    state_store.apply_revision(root, record)
     card = _card(record, path, root)
+    closed = _is_closed_project_status(record.get("status"))
     scope.projects += 1
     _, entries, _ = project_updates._layout(record)
     current = project_updates._current(entries)
@@ -190,8 +201,8 @@ def _project(root, scope, path, record, cache):
         entry = _item(current["text"], card, record, current["line"], "brief")
         entry["source"] = _resolved(root, current["sources"], entry["source"], cache, scope)
         if entry["source"]:
-            scope.offer(card["id"], 0, entry)
-    scope.offer(card["id"], 2, _state(record, card))
+            scope.offer(card["id"], 0, entry, closed=closed)
+    scope.offer(card["id"], 2, _state(record, card), closed=closed)
     for event, _, _ in entries:
         if event["field"] == "event":
             entry = _item(event["text"], card, record, event["line"], "event")
@@ -199,8 +210,9 @@ def _project(root, scope, path, record, cache):
             scope.event(entry, event["date"], dated_prose=event["updated"] is None and not event["sources"])
 
 
-def _work(root, scope, path, record, group, cache):
+def _work(root, scope, path, record, group, cache, *, closed_project=False):
     card = _card(record, path, root, "milestone" if record.get("task_kind") == "milestone" else "task")
+    closed = closed_project or bool(record.get("completed"))
     scope.tasks += 1
     lines = record["body"].splitlines(keepends=True)
     for field in ("brief", "latest"):
@@ -215,8 +227,8 @@ def _work(root, scope, path, record, group, cache):
             if field == "latest":
                 scope.event(entry, saved.get("date"), dated_prose=saved["id"].startswith("markdown-"))
             elif entry["source"]:
-                scope.offer(group, 1, entry)
-    scope.offer(group, 3, _state(record, card))
+                scope.offer(group, 1, entry, closed=closed)
+    scope.offer(group, 3, _state(record, card), closed=closed)
     if record.get("completed"):
         try:
             day = validate_due(record["completed"])
@@ -243,15 +255,20 @@ def direction_overview(root, *, limit=5, offset=0, direction=None):
         if direction is not None and not areas:
             raise ValueError("Направление не найдено или его ID неоднозначен.")
         source_areas = {r["id"]: r.get("direction") for _, r in records if ids[r["id"]] == 1}
-        scopes = {r["id"]: _Direction(root, r, path, source_areas) for path, r in areas[offset:offset + limit]}
+        scopes = {
+            r["id"]: _Direction(root, state_store.apply_revision(root, r), path, source_areas)
+            for path, r in areas[offset:offset + limit]
+        }
         if scopes:
-            cache, project_areas = {}, {}
+            cache, project_areas, closed_projects = {}, {}, set()
             for path, record in records:
                 if ids[record["id"]] != 1:
                     continue
                 area = record.get("direction")
                 if record["type"] == "project":
                     project_areas[record["id"]] = area
+                    if _is_closed_project_status(record.get("status")):
+                        closed_projects.add(record["id"])
                     if area in scopes:
                         _project(root, scopes[area], path, record, cache)
                 elif record["type"] == "note" and area in scopes:
@@ -267,5 +284,5 @@ def direction_overview(root, *, limit=5, offset=0, direction=None):
                 if area in scopes:
                     group = project if project_areas.get(project) == area else record["id"]
                     record["source_lines"] = data.decode("utf-8").splitlines()
-                    _work(root, scopes[area], path, record, group, cache)
+                    _work(root, scopes[area], path, record, group, cache, closed_project=project in closed_projects)
         return {"items": [s.output() for s in scopes.values()], "total": len(areas), "truncated": offset + limit < len(areas)}

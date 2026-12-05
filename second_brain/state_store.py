@@ -3,9 +3,9 @@
 Replaces hidden HTML-comment JSON payloads inside Markdown cards for all pure
 machine-managed domains (plan hierarchy, scope exclusions, plan project choices,
 OKR edge weights, OKR measurements, OKR criteria events, wording history, task
-readiness readings, schedule/due/dependency histories, Gantt audit history, and
-project refresh markers) while keeping Markdown cards clean, Git-friendly, and
-cloud-sync safe.
+readiness readings, schedule/due/dependency histories, Gantt audit history,
+project refresh markers, applied Inbox markers, and brief change history) while
+keeping Markdown cards clean, Git-friendly, and cloud-sync safe.
 
 One-way dependency: state_store -> storage (no circular imports).
 """
@@ -32,8 +32,11 @@ BUCKETS = {
     "objective": "objectives",
     "gantt_group": "gantt_groups",
     "project": "projects",
+    "direction": "directions",
 }
-REVISION_KINDS = frozenset(("plan", "key_result", "task", "objective", "gantt_group"))
+REVISION_KINDS = frozenset((
+    "plan", "key_result", "task", "objective", "gantt_group", "project", "direction",
+))
 BUCKET_TO_KIND = {bucket: kind for kind, bucket in BUCKETS.items()}
 
 _SAFE_ID = re.compile(r"[A-Za-z0-9._-]{1,120}")

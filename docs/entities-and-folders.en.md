@@ -1,7 +1,7 @@
 ---
 type: doc
 schema_version: 1
-updated: 2026-12-04
+updated: 2026-12-05
 status: proposed
 ---
 
@@ -32,7 +32,7 @@ This proposal from 21 November 2026 describes the structure of a new user vault.
 | Arrival date | `Sources/Arrivals/` | The first recorded date the material arrived, its Inbox path, and its SHA-256 digest. The arrival date for older material may be unknown. |
 | Archive | `Archive/` | Material set aside for safekeeping. A closed plan’s snapshot stays in its original file in `Plans/`. |
 | Formats and rules | `Settings/` | Personal settings, templates, and enabled features. |
-| Structured state | `Settings/State/` | Canonical JSON files for card structured state: plan hierarchy, row exclusions, and project-choice logs; OKR edge weights, measurements, criteria events, and wording history; task readiness, schedule, due-date, and dependency histories; Gantt edit logs; and project refresh state (replacing hidden HTML comments in Markdown). |
+| Structured state | `Settings/State/` | Canonical JSON files for card structured state: plan hierarchy, row exclusions, and project-choice logs; OKR edge weights, measurements, criteria events, and wording history; task readiness, schedule, due-date, and dependency histories; Gantt edit logs; project refresh state; applied Inbox event markers; and brief change history (replacing hidden HTML and YAML comments in Markdown). |
 
 The vault root contains `Home.md` and `Start-Here.md`. The names are readable, and the code uses stable keys and paths from settings. You can put the vault in any folder you choose.
 

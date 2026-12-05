@@ -4,9 +4,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from second_brain import history_archive, project_updates, storage
+from second_brain import history_archive, project_updates, state_store, storage
 from second_brain.batch import Batch
 from second_brain.refresh_projects import refresh_projects
+from second_brain.workspace import Workspace
 
 
 class RefreshProjectsTests(unittest.TestCase):
@@ -63,7 +64,7 @@ class RefreshProjectsTests(unittest.TestCase):
         before = path.read_bytes()
         self.assertEqual(self.run_refresh()["changed"], 0)
         self.assertEqual(path.read_bytes(), before)
-        storage.edit(self.root, key, shown["revision"], {"status": "Отправлен"})
+        Workspace(self.root).edit_record({"id": key, "revision": shown["revision"], "status": "Отправлен"})
         self.assertEqual(self.run_refresh()["summariesUpdated"], 1)
         self.assertIn("Отправлен", project_updates.read_updates(self.root, key)["brief"]["text"])
 
@@ -139,11 +140,11 @@ class RefreshProjectsTests(unittest.TestCase):
         self.assertEqual(event["sources"][0]["path"], changed.relative_to(self.root).as_posix())
         # Reordering the generated sections is independent of the original decision.
         text = changed.read_text()
+        self.assertNotIn("## История сводки проекта", text)
         brief = text.index("## Коротко")
         events = text.index("## Последнее")
-        history = text.index("## История сводки проекта")
         left, right = sorted((brief, events))
-        changed.write_text(text[:left] + text[right:history] + text[left:right] + text[history:])
+        changed.write_text(text[:left] + text[right:] + text[left:right])
         for _ in range(2):
             self.assertEqual(self.run_refresh()["changed"], 0)
             source = project_updates.read_updates(self.root, key)["events"][0]["sources"][0]
@@ -158,7 +159,8 @@ class RefreshProjectsTests(unittest.TestCase):
             (self.root / "Inbox" / (date + ".md")).write_text(quote)
             item, = self.batch.pending()
             action = {"kind": "project_event", "direction": self.area, "project": key, "quote": quote, "line": 1,
-                      "rule_revision": rule["revision"], "expected_revision": storage.read_record(path)["revision"],
+                      "rule_revision": rule["revision"],
+                      "expected_revision": state_store.apply_revision(self.root, storage.read_record(path))["revision"],
                       "date": date, "text": fact, **extra}
             self.batch.apply({"path": item["path"], "revision": item["revision"], "actions": [action]})
         incoming("2026-11-20", "Заказан пробный оттиск.", summary="Ожидаем пробный оттиск.")

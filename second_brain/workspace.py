@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import unicodedata
 
-from . import storage
+from . import state_store, storage
 
 
 # Public API spelling and the corresponding user-editable YAML fields.
@@ -88,6 +88,7 @@ class Workspace:
             record["raw"] = data.decode("utf-8")
         if expected_id is not None and record["id"] != expected_id:
             raise storage.ConflictError("По этому пути теперь другая запись. Обновите карточку.")
+        state_store.apply_revision(self.root, record)
         result = self._summary(path, record)
         result["revision"] = record["revision"]
         if record["type"] == "project":
@@ -197,5 +198,14 @@ class Workspace:
         changes = {field: data[name] for name, field in FIELDS.items() if name in data}
         if "body" in data:
             changes["body"] = data["body"]
-        path, content = storage.edit(self.root, record_id, revision, changes, preserve_newlines=True, with_content=True)
+        with storage._write_lock(self.root):
+            path = storage.find_record(self.root, record_id)
+            raw = path.read_bytes()
+            current, _ = storage._parse_record(path, raw)
+            state_store.apply_revision(self.root, current)
+            if current["id"] != record_id or current["revision"] != revision:
+                raise storage.ConflictError(f"Файл изменился. Перечитайте запись: {path}")
+            path, content = storage.edit(
+                self.root, record_id, current["md_revision"], changes, preserve_newlines=True, with_content=True
+            )
         return self._detail(path, record_id, data=content)

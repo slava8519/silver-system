@@ -175,6 +175,41 @@ class TransactionTests(unittest.TestCase):
         self.assertEqual(write_call.args[1], ("u32", fs_ops._WIN_LOCKFILE_EXCLUSIVE_LOCK))
         fake_kernel32.UnlockFileEx.assert_called_once()
 
+    def test_project_brief_and_routing_roll_back_markdown_on_state_failure(self):
+        import hashlib
+        from second_brain import project_updates
+        from second_brain.routing import Routing
+
+        proj_before = self.project_path.read_bytes()
+        state_path = state_store.state_path(self.root, "project", self.project["id"])
+
+        with self._fail_on(lambda p: p == state_path):
+            with self.assertRaises(OSError):
+                project_updates.write_update(
+                    self.root, self.project["id"], field="brief", text="Краткий итог.",
+                    actor="manual", revision=self.project["revision"],
+                )
+        self.assertEqual(self.project_path.read_bytes(), proj_before)
+        self.assertFalse(state_path.exists())
+        self.assertFalse((self.root / storage._PENDING_JOURNAL).exists())
+
+        rt = Routing(self.root)
+        rule = rt.set_rule(self.area, "Вести статусы.", ["status"], [])
+        raw = "Статус проекта готов.\n".encode("utf-8")
+        digest = hashlib.sha256(raw).hexdigest()
+        (self.root / "Sources/Originals" / f"{digest}.md").write_bytes(raw)
+        action = {
+            "kind": "project", "direction": self.area, "rule_revision": rule["revision"],
+            "project": self.project["id"], "field": "status", "value": "готов",
+            "quote": "Статус проекта готов.", "line": 1, "expected_revision": self.project["revision"],
+        }
+        with self._fail_on(lambda p: p == state_path):
+            with self.assertRaises(OSError):
+                rt.apply_project(action, digest)
+        self.assertEqual(self.project_path.read_bytes(), proj_before)
+        self.assertFalse(state_path.exists())
+        self.assertFalse((self.root / storage._PENDING_JOURNAL).exists())
+
 
 if __name__ == "__main__":
     unittest.main()

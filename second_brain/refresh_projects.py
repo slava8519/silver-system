@@ -108,6 +108,7 @@ def _receipts(root, issues):
                         continue
                     item = {"source": source, "text": action.get("text") or action["quote"],
                             "date": action.get("date"), "inboxMarker": "# inbox-event " + key + " ",
+                            "inboxEventKey": key,
                             "summary": action.get("summary") if result.get("summaryStatus") == "updated" else None}
                 else:
                     field, value = result["field"], result["value"]
@@ -118,7 +119,8 @@ def _receipts(root, issues):
                     source["quote"] = value
                     key = _hash(json.dumps([digest, action["line"], action.get("direction"), result["project"], field]))
                     item = {"source": source, "text": f"{_LABELS[field]} — {value}", "date": None,
-                            "fieldMarker": f"# inbox-change {key} {_hash(value)} "}
+                            "fieldMarker": f"# inbox-change {key} {_hash(value)} ",
+                            "fieldChangeKey": key, "fieldChangeSig": _hash(value)}
                 grouped[result["project"]].append({**item, "direction": action.get("direction"), "kind": kind})
     return grouped
 
@@ -246,9 +248,12 @@ def _key(source):
 def _apply_card(root, path, expected_revision, permissions, receipt_rows, notes, counts):
     before = path.read_bytes()
     record, header = storage._parse_record(path, before)
+    state_store.apply_revision(root, record)
     first_revision = record["revision"]
     if first_revision != expected_revision:
         raise storage.ConflictError("Проект изменился после чтения. Повторите обновление.")
+    present_applied, raw_applied = state_store.get_domain(root, "project", record["id"], "appliedInboxEvents")
+    applied_inbox = raw_applied if present_applied and isinstance(raw_applied, dict) else {}
     rows = [row for row in receipt_rows if row["direction"] == record.get("direction")]
     # Existing reviewed events cover legacy field changes from the same source fragment.
     reviewed = [r for r in rows if r["kind"] == "project_event"]
@@ -267,17 +272,30 @@ def _apply_card(root, path, expected_revision, permissions, receipt_rows, notes,
     state, migrate_state = _refresh_state(root, header, record)
     card_changed = False
 
-    def save(body):
+    def save(body, *, brief_change=None):
         nonlocal before, record, header, card_changed
         newline = storage.header_newline(header)
         updated = header if header.endswith((b"\r", b"\n")) else header + newline.encode()
         after = updated + body.encode("utf-8")
+        state_updates = {"refreshState": state}
+        if brief_change is not None:
+            state_updates["briefHistory"] = updates.next_brief_history(root, record, brief_change)
+        s_path, s_before, s_after = state_store.prepare_domains(root, "project", record["id"], state_updates)
+        tx_changes = []
+        parsed = new_header = None
         if after != before:
             parsed, new_header = storage._parse_record(path, after)
             updates._layout(parsed, strict=True)
-            storage.replace_bytes(path, before, after)
+            tx_changes.append((path, before, after))
+            if s_before != s_after:
+                tx_changes.append((s_path, s_before, s_after, path))
+        elif s_before != s_after:
+            tx_changes.append((s_path, s_before, s_after))
+        if tx_changes:
+            storage.publish_transaction(root, tx_changes)
+        if parsed is not None:
             before, record, header = after, parsed, new_header
-        state_store.write_domain(root, "project", record["id"], "refreshState", state)
+        state_store.apply_revision(root, record, state_bytes=s_after)
         if not card_changed:
             card_changed = True
             counts["changed"] += 1
@@ -291,10 +309,20 @@ def _apply_card(root, path, expected_revision, permissions, receipt_rows, notes,
     for item in candidates:
         source = item["source"]
         marker = _hash(json.dumps(item.get("stableKey") or _key(source), ensure_ascii=False))
-        if marker in state["events"] or (item.get("inboxMarker") and item["inboxMarker"].encode() in header):
+        event_already = (
+            (item.get("inboxEventKey") and f"event:{item['inboxEventKey']}" in applied_inbox)
+            or (item.get("inboxMarker") and item["inboxMarker"].encode() in header)
+        )
+        if marker in state["events"] or event_already:
             continue
-        if item.get("fieldMarker") and item["fieldMarker"].encode() not in header:
-            continue
+        if item.get("fieldMarker") or item.get("fieldChangeKey"):
+            change_entry = applied_inbox.get(f"change:{item['fieldChangeKey']}") if item.get("fieldChangeKey") else None
+            field_applied = (
+                (isinstance(change_entry, dict) and change_entry.get("signature") == item.get("fieldChangeSig"))
+                or (item.get("fieldMarker") and item["fieldMarker"].encode() in header)
+            )
+            if not field_applied:
+                continue
         try:
             if source["id"] == record["id"]:
                 source = evidence.resolve_source(root, source)
@@ -324,8 +352,9 @@ def _apply_card(root, path, expected_revision, permissions, receipt_rows, notes,
         return
     _, entries, hidden = updates._layout(record)
     current = updates._current(entries)
-    deleted = not current and any(s.startswith(updates._HISTORY) and record["body_start"] + i in hidden
-                                  for i, s in enumerate(record["body"].splitlines()))
+    deleted = not current and updates.has_brief_history(
+        root, record, lines=record["body"].splitlines(), hidden=hidden
+    )
     if deleted or (current and current["manual"]):
         counts["manualPreserved"] += 1
         return
@@ -348,10 +377,12 @@ def _apply_card(root, path, expected_revision, permissions, receipt_rows, notes,
         summary_date = event["date"]
         text = next((r["summary"] for r in reviewed if r.get("summary") and any(
             all(r["source"][k] == s[k] for k in ("id", "line", "quote")) for s in sources)), event["text"])
-    body, status = updates._apply(root, path, record, actor="ai", sources=sources, date=summary_date, summary=text)
+    body, status, brief_change = updates._apply_changes(
+        root, path, record, actor="ai", sources=sources, date=summary_date, summary=text
+    )
     if status == "updated":
         state["brief"] = _hash(text)
-        save(body)
+        save(body, brief_change=brief_change)
         counts["summariesUpdated"] += 1
 
 
@@ -369,6 +400,7 @@ def refresh_projects(root):
             record, _ = storage._parse_record(path, storage.read_header(path))
             if record["type"] == "project":
                 record = storage.read_record(path)
+                state_store.apply_revision(root, record)
                 counts["examined"] += 1
                 projects[record["id"]].append((path, record.get("direction"), record["revision"]))
             elif record["type"] == "note":

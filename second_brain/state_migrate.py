@@ -23,6 +23,7 @@ from . import (
     project_feedback,
     project_updates,
     refresh_projects,
+    routing,
     schedule,
     state_store,
     storage,
@@ -44,6 +45,8 @@ _ALL_DOMAINS = (
     "wordingHistory",
     "ganttHistory",
     "refreshState",
+    "appliedInboxEvents",
+    "briefHistory",
 )
 
 _MANAGED_HEADINGS = {
@@ -59,6 +62,7 @@ _MANAGED_HEADINGS = {
     "dependencyHistory": "## История связей",
     "wordingHistory": "## История формулировок",
     "ganttHistory": "## История Ганта",
+    "briefHistory": project_updates._HISTORY_TITLE,
 }
 
 _WRAPPED_BLOCKS = {
@@ -203,6 +207,9 @@ def _strip_domains_from_body(
         elif refresh_idx is not None and index == refresh_idx:
             remove_indices.add(index)
             removed_markers += 1
+        elif "briefHistory" in domains and index not in fenced_plain and line.startswith(project_updates._HISTORY):
+            remove_indices.add(index)
+            removed_markers += 1
 
     # Remove wrapper marker pairs whose interior is now empty (including empty legacy okr-measurements).
     wrapper_domains: set[str] = set()
@@ -254,6 +261,25 @@ def _strip_domains_from_body(
     return result, effective_removed, first_removed
 
 
+def _strip_inbox_markers_from_header(header: bytes) -> tuple[bytes, int, int | None]:
+    """Remove migrated # inbox-event and # inbox-change comment lines from YAML frontmatter."""
+    lines = header.splitlines(keepends=True)
+    kept = []
+    removed = 0
+    first_removed = None
+    for index, raw in enumerate(lines, 1):
+        stripped = raw.rstrip(b"\r\n")
+        if routing._LEGACY_EVENT_RE.fullmatch(stripped) or routing._LEGACY_CHANGE_RE.fullmatch(stripped):
+            removed += 1
+            if first_removed is None:
+                first_removed = index
+            continue
+        kept.append(raw)
+    if not removed:
+        return header, 0, None
+    return b"".join(kept), removed, first_removed
+
+
 def _iter_candidates(root: Path):
     """Yield (kind, path, raw_bytes, record, header) for all active stateful cards."""
     plan_svc = planning.Planning(root)
@@ -288,13 +314,14 @@ def _iter_candidates(root: Path):
             continue
         yield "gantt_group", path, raw, record, header
 
-    for path in storage.iter_markdown_paths(root, folders=(storage.KINDS["project"],)):
-        raw = path.read_bytes()
-        try:
-            record, header = storage._parse_record(path, raw, kinds=("project",))
-        except storage.UnmanagedMarkdown:
-            continue
-        yield "project", path, raw, record, header
+    for kind in ("project", "direction"):
+        for path in storage.iter_markdown_paths(root, folders=(storage.KINDS[kind],)):
+            raw = path.read_bytes()
+            try:
+                record, header = storage._parse_record(path, raw, kinds=(kind,))
+            except storage.UnmanagedMarkdown:
+                continue
+            yield kind, path, raw, record, header
 
 
 def _extract_legacy_domains(kind: str, rel: str, header: bytes, record: dict, existing_state: dict) -> tuple[dict, dict[str, int]]:
@@ -387,6 +414,18 @@ def _extract_legacy_domains(kind: str, rel: str, header: bytes, record: dict, ex
                 updates["refreshState"] = state
                 counts["refreshState"] = 1
 
+    if kind in ("project", "direction"):
+        if "appliedInboxEvents" not in existing_state:
+            inbox_events = routing.legacy_applied_inbox_events(header)
+            if inbox_events:
+                updates["appliedInboxEvents"] = inbox_events
+                counts["appliedInboxEvents"] = len(inbox_events)
+        if "briefHistory" not in existing_state and project_updates._HISTORY in body:
+            brief_entries = project_updates.legacy_brief_history(record)
+            if brief_entries:
+                updates["briefHistory"] = brief_entries
+                counts["briefHistory"] = len(brief_entries)
+
     return updates, counts
 
 
@@ -430,24 +469,49 @@ def migrate_state(root: Path, *, apply: bool = False, strip_markdown: bool = Fal
                 available_domains = (set(existing.keys()) | set(updates.keys())) & set(_ALL_DOMAINS)
                 if available_domains or (kind == "key_result" and okr._HISTORY_START in record["body"]):
                     newline = storage.header_newline(header)
-                    new_body, removed, first_removed = _strip_domains_from_body(
+                    max_cited = cited_max.get(rel, 0)
+
+                    new_header = header
+                    header_removed = 0
+                    if kind in ("project", "direction") and "appliedInboxEvents" in available_domains:
+                        cand_header, cand_removed, first_header_line = _strip_inbox_markers_from_header(header)
+                        if cand_removed > 0 and cand_header != header:
+                            if max_cited and first_header_line is not None and first_header_line <= max_cited:
+                                strip_skipped.append({
+                                    "path": rel, "reason": "cited_line", "markers": cand_removed,
+                                    "firstRemovedLine": first_header_line, "maxCitedLine": max_cited,
+                                })
+                            else:
+                                new_header = cand_header
+                                header_removed = cand_removed
+
+                    new_body = record["body"]
+                    body_removed = 0
+                    cand_body, cand_body_removed, first_removed = _strip_domains_from_body(
                         record["body"], available_domains, newline, kind=kind
                     )
-                    if removed > 0 and new_body != record["body"]:
+                    if cand_body_removed > 0 and cand_body != record["body"]:
                         first_file_line = record["body_start"] + (first_removed or 0)
-                        max_cited = cited_max.get(rel, 0)
                         if max_cited and first_file_line <= max_cited:
                             strip_skipped.append({
-                                "path": rel, "reason": "cited_line", "markers": removed,
+                                "path": rel, "reason": "cited_line", "markers": cand_body_removed,
                                 "firstRemovedLine": first_file_line, "maxCitedLine": max_cited,
                             })
                         else:
-                            new_raw = header + new_body.encode("utf-8")
+                            new_body = cand_body
+                            body_removed = cand_body_removed
+
+                    total_removed = header_removed + body_removed
+                    if total_removed > 0:
+                        new_raw = new_header + new_body.encode("utf-8")
+                        if new_raw != raw:
                             if kind == "key_result":
                                 okr._parse_key_result(path, new_raw)
                             elif kind == "project":
                                 parsed, _ = storage._parse_record(path, new_raw, kinds=("project",))
                                 project_updates._layout(parsed, strict=True)
+                            elif kind == "direction":
+                                storage._parse_record(path, new_raw, kinds=("direction",))
                             else:
                                 opt = (
                                     planning.TASK_SCALARS if kind == "task"
@@ -456,9 +520,9 @@ def migrate_state(root: Path, *, apply: bool = False, strip_markdown: bool = Fal
                                     else gantt_group_cards.GROUP_FIELDS
                                 )
                                 storage._parse_record(path, new_raw, kinds=(kind,), optional_scalars=opt)
-                            strip_ops.append((rel, path, raw, new_raw, removed))
+                            strip_ops.append((rel, path, raw, new_raw, total_removed))
                             stripped_files += 1
-                            stripped_markers += removed
+                            stripped_markers += total_removed
 
         if apply:
             for kind, entity_id, _, updates, _ in state_writes:

@@ -266,6 +266,7 @@ class StateStoreTests(unittest.TestCase):
             "weights": 3, "measurements": 0, "criteriaEvents": 0,
             "readiness": 1, "scheduleHistory": 0, "dueHistory": 0, "dependencyHistory": 0,
             "wordingHistory": 0, "ganttHistory": 1, "refreshState": 0,
+            "appliedInboxEvents": 0, "briefHistory": 0,
         })
         self.assertFalse(state_store.has_state(self.root, "plan", plan["id"]))
 
@@ -495,6 +496,148 @@ class StateStoreTests(unittest.TestCase):
         # Idempotent on second migration run
         second = state_migrate.migrate_state(self.root, apply=True, strip_markdown=True)
         self.assertEqual((second["stateFilesWritten"], second["markdownFilesStripped"]), (0, 0))
+
+    def test_stage1_inbox_markers_and_brief_history_in_state_with_composite_revisions_and_migration(self):
+        import hashlib
+        from second_brain import batch, project_updates, routing, workspace
+
+        area_path = storage.create(self.root, "direction", "Парфюмерия")
+        area = storage.read_record(area_path)
+        proj_path = storage.create(self.root, "project", "Зимняя капсула", "Базовая заметка.\n", direction=area["id"])
+        proj = storage.read_record(proj_path)
+        note_path = storage.create(self.root, "note", "Дегустация", "2026-12-01 Выбран ветивер для базы.\n", direction=area["id"])
+        note = storage.read_record(note_path)
+
+        # 1. Brief updates write briefHistory to Settings/State/projects/<id>.json, not Markdown
+        src = {"path": note_path.relative_to(self.root).as_posix(), "line": note["body_start"], "quote": "2026-12-01 Выбран ветивер для базы."}
+        first_brief = project_updates.write_update(
+            self.root, proj["id"], field="brief", text="Ветивер утверждён.", sources=[src], revision=proj["revision"]
+        )
+        second_brief = project_updates.write_update(
+            self.root, proj["id"], field="brief", text="Ветивер и кедр утверждены.", sources=[src], revision=first_brief["revision"]
+        )
+        self.assertNotIn("## История сводки проекта", proj_path.read_text(encoding="utf-8"))
+        self.assertNotIn("<!-- brain-project-brief-change:", proj_path.read_text(encoding="utf-8"))
+        st = state_store.read_state(self.root, "project", proj["id"])
+        self.assertEqual(len(st["briefHistory"]), 2)
+        self.assertEqual(st["briefHistory"][-1]["before"]["text"], "Ветивер утверждён.")
+
+        # 2. Composite revision works cleanly through Workspace & MCP record_get/record_write
+        ws = workspace.Workspace(self.root)
+        detail = ws.get_record(proj["id"])
+        self.assertEqual(detail["revision"], second_brief["revision"])
+        self.assertNotEqual(detail["revision"], storage.read_record(proj_path)["revision"])
+        server = mcp_server.SecondBrainMCPServer(self.root)
+        mcp_rec = server.call_tool("record_get", {"id": proj["id"]})["structuredContent"]
+        self.assertEqual(mcp_rec["revision"], detail["revision"])
+        edited = server.call_tool("record_write", {
+            "action": "edit", "id": proj["id"], "revision": mcp_rec["revision"], "status": "в работе"
+        })["structuredContent"]
+        self.assertNotEqual(edited["revision"], mcp_rec["revision"])
+
+        # 3. Inbox apply writes appliedInboxEvents to Settings/State/ with zero YAML header markers and zero line shift
+        base_line_before = proj_path.read_text(encoding="utf-8").splitlines().index("Базовая заметка.") + 1
+        rt = routing.Routing(self.root)
+        rule = rt.set_rule(area["id"], "Вести события и статусы.", ["status", "event", "summary"], [])
+        raw_inbox = "2026-12-02 Статус готов. Закуплены сэмплы ветивера.\n"
+        (self.root / "Inbox" / "проба.md").write_text(raw_inbox, encoding="utf-8")
+        bt = batch.Batch(self.root)
+        item, = bt.pending()
+        res = bt.apply({
+            "path": item["path"], "revision": item["revision"],
+            "actions": [
+                {"kind": "project", "direction": area["id"], "project": proj["id"], "field": "status",
+                 "value": "готов", "line": 1, "quote": "Статус готов.", "expected_revision": edited["revision"],
+                 "rule_revision": rule["revision"]},
+                {"kind": "project_event", "direction": area["id"], "project": proj["id"], "line": 1,
+                 "quote": "2026-12-02 Статус готов. Закуплены сэмплы ветивера.", "date": "2026-12-02",
+                 "text": "Закуплены сэмплы ветивера.", "summary": "Сэмплы ветивера закуплены.",
+                 "expected_revision": edited["revision"], "rule_revision": rule["revision"]},
+            ],
+        })
+        self.assertEqual(res["triage"], [])
+        self.assertEqual(len(res["applied"]), 2)
+        proj_text = proj_path.read_text(encoding="utf-8")
+        self.assertNotIn("# inbox-event", proj_text)
+        self.assertNotIn("# inbox-change", proj_text)
+        self.assertEqual(proj_text.splitlines().index("Базовая заметка.") + 1, base_line_before)
+        st = state_store.read_state(self.root, "project", proj["id"])
+        self.assertEqual(len(st["appliedInboxEvents"]), 2)
+        self.assertEqual(len(st["briefHistory"]), 3)
+        self.assertEqual(vault_check.check_vault(self.root)["issues"]["total"], 0)
+
+        # 4. Lifecycle rename updates source.path inside briefHistory as well
+        renamed_note = lifecycle.rename_record(self.root, note["id"], note["revision"], "Дегустация финал")
+        self.assertIn(state_store.relative_path(self.root, "project", proj["id"]), renamed_note["updatedLinks"])
+        st_after_rename = state_store.read_state(self.root, "project", proj["id"])
+        self.assertEqual(st_after_rename["briefHistory"][1]["before"]["sources"][0]["path"], renamed_note["to"])
+
+        # 5. Legacy fallback & migration + strip_markdown (plus citation-safe header skip)
+        leg_path = storage.create(self.root, "project", "Наследие", "Строка в теле.\n", direction=area["id"])
+        leg = storage.read_record(leg_path)
+        leg_key = hashlib.sha256(b"legacy-key").hexdigest()
+        leg_sig = hashlib.sha256(b"legacy-sig").hexdigest()
+        leg_md_hash = hashlib.sha256(leg_path.read_bytes()).hexdigest()
+        leg_change = {"before": {"text": "Старая сводка.", "author": "manual", "sources": [], "date": None},
+                      "after": "Новая сводка.", "actor": "manual", "updated": "2026-11-25T10:00:00+00:00"}
+        leg_raw = leg_path.read_text(encoding="utf-8").replace(
+            "---\nСтрока в теле.",
+            f"# inbox-event {leg_key} {leg_sig} {leg_md_hash} updated\n---\nСтрока в теле.",
+            1,
+        ) + "\n## История сводки проекта\n" + project_updates._HISTORY + storage.comment_json(leg_change) + " -->\n"
+        leg_path.write_text(leg_raw, encoding="utf-8")
+
+        dry = state_migrate.migrate_state(self.root, apply=False, strip_markdown=True)
+        self.assertEqual(dry["markersByDomain"]["appliedInboxEvents"], 1)
+        self.assertEqual(dry["markersByDomain"]["briefHistory"], 1)
+        applied = state_migrate.migrate_state(self.root, apply=True, strip_markdown=True)
+        self.assertEqual(applied["stripSkipped"], [])
+        cleaned = leg_path.read_text(encoding="utf-8")
+        self.assertNotIn("# inbox-event", cleaned)
+        self.assertNotIn("## История сводки проекта", cleaned)
+        self.assertNotIn("<!-- brain-project-brief-change:", cleaned)
+        leg_state = state_store.read_state(self.root, "project", leg["id"])
+        self.assertIn(f"event:{leg_key}", leg_state["appliedInboxEvents"])
+        self.assertEqual(leg_state["briefHistory"][0]["after"], "Новая сводка.")
+        self.assertEqual(vault_check.check_vault(self.root)["issues"]["total"], 0)
+
+        # 5b. Citation-safe stripping: a YAML # inbox-event above a cited line is migrated to JSON, NOT stripped!
+        cited_path = storage.create(self.root, "project", "Цитируемый", "Важное решение.\n", direction=area["id"])
+        cited_rec = storage.read_record(cited_path)
+        cited_rel = cited_path.relative_to(self.root).as_posix()
+        c_key = hashlib.sha256(b"cited-key").hexdigest()
+        c_sig = hashlib.sha256(b"cited-sig").hexdigest()
+        c_md = hashlib.sha256(cited_path.read_bytes()).hexdigest()
+        cited_path.write_text(
+            cited_path.read_text(encoding="utf-8").replace(
+                "---\nВажное решение.",
+                f"# inbox-event {c_key} {c_sig} {c_md} updated\n---\nВажное решение.",
+                1,
+            ),
+            encoding="utf-8",
+        )
+        cited_line = cited_path.read_text(encoding="utf-8").splitlines().index("Важное решение.") + 1
+        # Add an external citation pointing to cited_line
+        other_path = storage.create(self.root, "project", "Ссылающийся", direction=area["id"])
+        other_rec = storage.read_record(other_path)
+        project_updates.write_update(
+            self.root, other_rec["id"], field="event", text="Ссылка на решение.",
+            sources=[{"path": cited_rel, "line": cited_line, "quote": "Важное решение."}],
+            revision=other_rec["revision"],
+        )
+        mig_cited = state_migrate.migrate_state(self.root, apply=True, strip_markdown=True)
+        self.assertTrue(any(s["path"] == cited_rel and s["reason"] == "cited_line" for s in mig_cited["stripSkipped"]))
+        self.assertIn(f"# inbox-event {c_key}", cited_path.read_text(encoding="utf-8"))
+        self.assertIn(f"event:{c_key}", state_store.read_state(self.root, "project", cited_rec["id"])["appliedInboxEvents"])
+        self.assertEqual(vault_check.check_vault(self.root)["issues"]["total"], 0)
+
+        # 6. Direction bucket also participates in state_store, composite revision, and vault_check
+        state_store.write_domain(self.root, "direction", area["id"], "briefHistory", [leg_change])
+        area_detail = ws.get_record(area["id"])
+        self.assertNotEqual(area_detail["revision"], storage.read_record(area_path)["revision"])
+        area_edited = ws.edit_record({"id": area["id"], "revision": area_detail["revision"], "aliases": ["Ароматы"]})
+        self.assertEqual(area_edited["aliases"], ["Ароматы"])
+        self.assertEqual(vault_check.check_vault(self.root)["issues"]["total"], 0)
 
 
 if __name__ == "__main__":

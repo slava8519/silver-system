@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import threading
 import unittest
 
-from second_brain import storage
+from second_brain import state_store, storage
 from second_brain.query import WorkspaceQuery
 from second_brain.routing import Routing
 from second_brain.webserver import server
@@ -108,10 +108,11 @@ class DirectionRoutingTests(unittest.TestCase):
         self.project.write_bytes(old.replace(b"\n", b"\r\n"))
         action = {**self.action, "expected_revision": storage.read_record(self.project)["revision"]}
         first = self.routing.apply_project(action, {"id": self.source, "path": str(self.original)})
-        current = storage.read_record(self.project)
+        current = state_store.apply_revision(self.root, storage.read_record(self.project))
         self.assertEqual(current["status"], "сушка")
         self.assertEqual(current["revision"], first["revision"])
         self.assertEqual(first["chain_revision"], current["revision"])
+        self.assertNotIn(b"# inbox-change", self.project.read_bytes())
         self.assertIn("прежде — планирование", current["body"])
         self.assertIn("Формы подготовлены.", current["body"])
         self.assertIn("[Источник, строка 1](../Sources/Originals/" + self.source + ".md)", current["body"])
