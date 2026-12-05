@@ -25,7 +25,7 @@ export function localNote(cardPath, href, {wiki = false} = {}) {
     }
   }
   const filename = parts.at(-1) || "";
-  // A dotted title such as “QA-Radio 08.06.26” can still be an extensionless note.
+  // A dotted title such as “Weekly Digest 08.06.26” can still be an extensionless note.
   const attachment = /\.(?:pdf|png|jpe?g|gif|bmp|webp|avif|svg|tiff?|heic|mp[34]|m4[av]|mov|ogg|ogv|webm|wav|flac)$/i.test(filename)
     || (parts[0] === "Sources" && parts[1] === "Attachments" && /\.[^.]+$/.test(filename));
   if (attachment && !/\.md$/i.test(filename)) return {path:parts.join("/"), subpath, attachment:true};

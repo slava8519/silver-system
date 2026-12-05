@@ -257,7 +257,7 @@ _PROMPT_SPECS = (
         "desc_ru": "Собрать черновик разового или регулярного отчёта по шаблону серии с проверкой источников и прошлого выпуска.",
         "desc_en": "Draft a one-off or recurring report using its series template, previous issue, and verified sources.",
         "arguments": [
-            {"name": "series_or_topic", "desc_ru": "Название серии (например, QA-Radio) или тема отчёта.", "desc_en": "Report series name or topic.", "required": True},
+            {"name": "series_or_topic", "desc_ru": "Название серии (например, Weekly Digest) или тема отчёта.", "desc_en": "Report series name or topic.", "required": True},
             {"name": "period", "desc_ru": "Необязательный период событий (например, 2026-11-23..2026-11-29).", "desc_en": "Optional event period.", "required": False},
         ],
     },

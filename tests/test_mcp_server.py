@@ -1964,8 +1964,8 @@ class MCPServerTests(unittest.TestCase):
             self.assertIn("vault_overview(mode='attention')", mb["messages"][0]["content"]["text"])
             self.assertIn("Product", mb["messages"][0]["content"]["text"])
 
-            pr = _rpc(proc, 19, "prompts/get", {"name": "prepare-report", "arguments": {"series_or_topic": "QA-Radio"}})["result"]
-            self.assertIn("QA-Radio", pr["messages"][0]["content"]["text"])
+            pr = _rpc(proc, 19, "prompts/get", {"name": "prepare-report", "arguments": {"series_or_topic": "Weekly Digest"}})["result"]
+            self.assertIn("Weekly Digest", pr["messages"][0]["content"]["text"])
 
             missing_arg = _rpc(proc, 20, "prompts/get", {"name": "project-status", "arguments": {}})
             self.assertEqual(missing_arg["error"]["code"], -32602)

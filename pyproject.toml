@@ -4,11 +4,45 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "second-brain"
-version = "0.1.0"
-description = "Local Markdown-based second brain with SQLite FTS5 search, planning, Gantt, and web dashboard."
+version = "0.2.0"
+description = "Local-first Markdown second brain with SQLite FTS5 search, MCP server, directions workspace, Gantt/OKR planning, and web dashboard."
 readme = "README.md"
+license = {file = "LICENSE"}
+authors = [{name = "slava8519"}]
 requires-python = ">=3.9"
 dependencies = []
+keywords = [
+    "second-brain",
+    "markdown",
+    "obsidian",
+    "mcp",
+    "sqlite",
+    "fts5",
+    "gantt",
+    "okr",
+    "local-first",
+    "knowledge-base",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Office/Business :: Scheduling",
+    "Topic :: Text Processing :: Markup :: Markdown",
+]
+
+[project.urls]
+Homepage = "https://github.com/slava8519/silver-system"
+Repository = "https://github.com/slava8519/silver-system"
+Issues = "https://github.com/slava8519/silver-system/issues"
 
 [project.scripts]
 second-brain = "second_brain.__main__:main"

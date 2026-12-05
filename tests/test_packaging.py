@@ -33,6 +33,7 @@ def _find_uv():
 def _stage_source_copy(dest):
     shutil.copy2(ROOT / "pyproject.toml", dest / "pyproject.toml")
     shutil.copy2(ROOT / "README.md", dest / "README.md")
+    shutil.copy2(ROOT / "LICENSE", dest / "LICENSE")
     shutil.copytree(
         ROOT / "second_brain",
         dest / "second_brain",
@@ -145,8 +146,10 @@ class PackagingTests(unittest.TestCase):
                 top_level_name = next(n for n in names if n.endswith(".dist-info/top_level.txt"))
                 metadata = Parser().parsestr(archive.read(metadata_name).decode("utf-8"))
                 self.assertEqual(metadata["Name"], "second-brain")
+                self.assertEqual(metadata["Version"], "0.2.0")
                 self.assertEqual(metadata["Requires-Python"], ">=3.9")
                 self.assertEqual(metadata.get_all("Requires-Dist"), None)
+                self.assertTrue(any(n.endswith(".dist-info/LICENSE") or n.endswith(".dist-info/licenses/LICENSE") for n in names))
                 self.assertIn(
                     "second-brain = second_brain.__main__:main",
                     archive.read(entry_points_name).decode("utf-8"),

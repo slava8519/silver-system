@@ -1,6 +1,10 @@
 # Second Brain
 
-Second Brain keeps your notes, project decisions, and plans in a local folder of Markdown files called a *vault*. Ask Codex a question and follow the answer back to the exact line you wrote. Open the same file in Obsidian to edit it.
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-blue.svg)](pyproject.toml)
+[![Zero runtime dependencies](https://img.shields.io/badge/Dependencies-Zero-brightgreen.svg)](pyproject.toml)
+
+Second Brain is a local-first Markdown knowledge base, planning workspace, and MCP server (`second-brain-mcp`). It keeps your notes, directions, projects, people, plans, OKRs, and reports in an ordinary folder of Markdown files called a *vault*. Ask an AI client (Codex, Claude Code, Antigravity, or a local LLM) a question and follow every claim back to the exact line you wrote. Open the same files in Obsidian or the built-in local web dashboard.
 
 > **Where is the spare thermometer?**
 >
@@ -8,9 +12,18 @@ Second Brain keeps your notes, project decisions, and plans in a local folder of
 >
 > The citation takes you to that sentence in `Notes/Household supplies.md`.
 
-[Install the package](#install-the-package) · [Install skills into a vault](#install-from-zip) · [Save your first note](#save-a-note-and-find-it-again) · [Update a vault](#update-an-existing-vault)
+[Install the package](#install-the-package) · [Key capabilities](#key-capabilities) · [Install skills into a vault](#install-from-zip) · [Save your first note](#save-a-note-and-find-it-again) · [Update a vault](#update-an-existing-vault) · [License](#license)
 
 **Before you start.** You need Python 3.9 or later with SQLite FTS5. The web dashboard and user guide are available in English and Russian. Choose **English** or **Русский** in the header to switch. Your notes and source quotations stay in their original language. [macOS & MCP setup](docs/macos-setup.md) · [English user guide](docs/guide.en.md) · [Русский справочник](docs/guide.md)
+
+## Key capabilities
+
+- **Local-first, zero dependencies:** Pure Python stdlib + SQLite FTS5 (`search.sqlite3`) and plain Markdown files with machine state isolated in `Settings/State/*.json`.
+- **Directions as live workspaces:** Compact `<!-- brain-entry -->` cards with a hybrid `## На столе` desk (AI-tracked items alongside manual Obsidian bullets), monthly rolling archives (`Archive/DirectionHistory/`), and one-step promotion to projects (`promote_to_project`).
+- **Dual Gantt & OKR planning:** Formal plan/OKR Gantt (`#plan/<id>`) paired with an automatic virtual **Off-plan Projects Gantt** (`#offplan-gantt`) for spontaneous projects outside main OKR reporting, plus proactive suggestions to promote work to projects or attach extra initiatives to existing Key Results (`work_suggestions`).
+- **21 MCP tools (`second-brain-mcp`):** Strict read-only (`inbox_read`, `people_read`, `plan_read`, `okr_read`, `report_read`, `vault_inspect`) and write tools, MCP resources and prompts, person privacy isolation (`personal=false` by default), and exact line-level citations.
+- **Local-LLM Friendly Inbox triage:** Two-step windowed protocol (`inbox_read(action="prepare_chunk")` → `inbox_manage(action="apply_chunk")`) using compact `D/P/U/K` aliases and `line` + soft `anchor` coordinates (30–50 line windows with context overlap) so smaller/on-prem models process long transcripts without copying UUIDs, SHA-256 hashes, or verbatim quotes.
+- **macOS local OCR & quick capture:** Native Apple Vision + PDFKit text extraction for screenshots and PDFs with zero external Python packages.
 
 <a name="одним-сообщением-в-codex-или-claude-code"></a>
 
@@ -118,3 +131,12 @@ If your installation predates this skill, provide the vault path and `.agents/sk
 | The dashboard port is busy | Start `work --port 0` to pick a free port automatically, or set a distinct `--web-port` per vault in your MCP config. |
 
 To build the vault skills ZIP yourself, run `python3 tools/build_package.py` from the repository root. It writes `dist/second-brain.zip`. [Roadmap](ROADMAP.md#порядок-поставок) · [Project tests](docs/guide.en.md#project-tests)
+
+## Contributing & Security
+
+- Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for architecture rules, synthetic test conventions, and the pull request checklist.
+- For security model details and private vulnerability reporting, see [SECURITY.md](SECURITY.md).
+
+## License
+
+Released under the [MIT License](LICENSE). Copyright (c) 2026 slava8519.
