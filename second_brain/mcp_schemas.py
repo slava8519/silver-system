@@ -10,6 +10,15 @@ from . import inbox_activity, search, storage, web_language
 SERVER_NAME = "second-brain"
 SERVER_VERSION = "0.1.0"
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-03-26", "2024-11-05")
+SERVER_INSTRUCTIONS = (
+    "Use the second-brain MCP tools directly for vault search, reading lines, "
+    "cards, inbox, people, plans, tasks, OKRs, reports, and integrity checks. "
+    "To open or restart the local Web UI in the system browser, call "
+    "open_web(open_browser=true) or open_web(restart=true, open_browser=true) "
+    "instead of shell commands or an embedded webview browser. "
+    "If second-brain Python code was updated on disk, tell the user to restart "
+    "the MCP server in the client so new modules are loaded."
+)
 _WEB_VIEWS = (
     "overview",
     "inbox",
@@ -636,8 +645,9 @@ def _tool_definitions():
         {
             "name": "open_web",
             "description": (
-                "Start or reuse the local Second Brain Web UI HTTP server in the background and return a URL "
-                "for the requested view (including Gantt presentation mode via present=true)."
+                "Start, reuse, or restart (restart=true) the local Second Brain Web UI HTTP server "
+                "in the background and return a URL for the requested view (including Gantt presentation "
+                "mode via present=true). Pass open_browser=true to open it in the system browser."
             ),
             "inputSchema": {
                 "type": "object",
@@ -647,6 +657,7 @@ def _tool_definitions():
                     "present": {"type": "boolean", "default": False},
                     "lang": {"type": "string", "enum": ["ru", "en"]},
                     "open_browser": {"type": "boolean", "default": False},
+                    "restart": {"type": "boolean", "default": False},
                 },
             },
         },

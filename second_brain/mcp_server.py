@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import redirect_stdout
+import errno
 import json
 import os
 from pathlib import Path
@@ -51,6 +52,7 @@ from . import (
     workspace,
 )
 from .mcp_schemas import (
+    SERVER_INSTRUCTIONS,
     SERVER_NAME,
     SERVER_VERSION,
     SUPPORTED_PROTOCOL_VERSIONS,
@@ -92,18 +94,38 @@ class SecondBrainMCPServer:
     def _effective_lang(self):
         return self.lang or storage.vault_language(self.root)
 
-    def _ensure_web_server(self, lang=None):
+    def _ensure_web_server(self, lang=None, *, restart=False):
+        restarted = False
+        port_fallback = False
         with self._web_lock:
-            if self._httpd is None or (self._web_thread is not None and not self._web_thread.is_alive()):
-                self._httpd, self._web_thread = webserver.start_background(
-                    self.root,
-                    port=self.web_port,
-                    mode="work",
-                    language=lang or self.lang,
-                )
+            if self._httpd is not None and (restart or (self._web_thread is not None and not self._web_thread.is_alive())):
+                was_running = self._web_thread is None or self._web_thread.is_alive()
+                httpd, thread = self._httpd, self._web_thread
+                self._httpd, self._web_thread = None, None
+                webserver.stop_background(httpd, thread)
+                restarted = bool(restart and was_running)
+            if self._httpd is None:
+                try:
+                    self._httpd, self._web_thread = webserver.start_background(
+                        self.root,
+                        port=self.web_port,
+                        mode="work",
+                        language=lang or self.lang,
+                    )
+                except OSError as exc:
+                    if self.web_port != 0 and exc.errno == errno.EADDRINUSE:
+                        self._httpd, self._web_thread = webserver.start_background(
+                            self.root,
+                            port=0,
+                            mode="work",
+                            language=lang or self.lang,
+                        )
+                        port_fallback = True
+                    else:
+                        raise
             port = self._httpd.server_port
         origin = f"http://127.0.0.1:{port}"
-        return origin, port
+        return origin, port, restarted, port_fallback
 
     def _web_hash(self, view, record_id, present):
         if view not in _WEB_VIEWS:
@@ -830,9 +852,10 @@ class SecondBrainMCPServer:
         if lang is not None and lang not in web_language.LANGUAGES:
             raise ValueError("Parameter 'lang' must be 'ru' or 'en'.")
         open_browser = _optional_bool(args, "open_browser", False)
+        restart = _optional_bool(args, "restart", False)
 
         fragment = self._web_hash(view, record_id, present)
-        origin, port = self._ensure_web_server(lang=lang)
+        origin, port, restarted, port_fallback = self._ensure_web_server(lang=lang, restart=restart)
         query = f"?lang={lang}" if lang is not None else ""
         url = f"{origin}/{query}{fragment}"
         if open_browser:
@@ -844,7 +867,18 @@ class SecondBrainMCPServer:
                 )
             else:
                 webbrowser.open(url)
-        return {"url": url, "origin": origin, "port": port, "running": True}
+        payload = {"url": url, "origin": origin, "port": port, "running": True}
+        if restarted:
+            payload["restarted"] = True
+        if port_fallback:
+            payload["requestedPort"] = self.web_port
+            payload["portFallback"] = True
+            payload["warning"] = (
+                f"Port {self.web_port} is already in use by another process; started on port {port}."
+                if self._effective_lang() == "en"
+                else f"Порт {self.web_port} занят другим процессом; веб-оболочка запущена на порту {port}."
+            )
+        return payload
 
     def call_tool(self, name, arguments):
         handlers = {
@@ -921,6 +955,7 @@ class SecondBrainMCPServer:
                 "protocolVersion": protocol,
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
+                "instructions": SERVER_INSTRUCTIONS,
             }
             return {"jsonrpc": "2.0", "id": req_id, "result": result}
 

@@ -100,6 +100,7 @@ class MCPServerTests(unittest.TestCase):
             self.assertEqual(init_res["result"]["protocolVersion"], "2025-03-26")
             self.assertEqual(init_res["result"]["serverInfo"]["name"], "second-brain")
             self.assertEqual(init_res["result"]["capabilities"], {"tools": {"listChanged": False}})
+            self.assertIn("open_web", init_res["result"]["instructions"])
 
             # Notification must NOT produce a response line.
             _notify(proc, "notifications/initialized")
@@ -1599,6 +1600,63 @@ class MCPServerTests(unittest.TestCase):
                 proc.wait(timeout=5)
             proc.stdout.close()
             proc.stderr.close()
+
+    def test_open_web_restart_and_port_fallback(self):
+        import socket
+
+        # Reserve a free port, release it, then bind MCP web server to that exact port.
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind(("127.0.0.1", 0))
+            fixed_port = probe.getsockname()[1]
+
+        srv = mcp_server.SecondBrainMCPServer(self.root, lang="ru", web_port=fixed_port)
+        try:
+            first = srv.call_tool("open_web", {"view": "overview"})
+            self.assertFalse(first["isError"], first)
+            info1 = first["structuredContent"]
+            self.assertEqual(info1["port"], fixed_port)
+            self.assertNotIn("restarted", info1)
+            self.assertNotIn("portFallback", info1)
+            first_httpd = srv._httpd
+
+            # Reuse without restart keeps the same httpd instance.
+            reused = srv.call_tool("open_web", {"view": "inbox"})
+            self.assertFalse(reused["isError"], reused)
+            self.assertIs(srv._httpd, first_httpd)
+            self.assertNotIn("restarted", reused["structuredContent"])
+
+            # Restart replaces the background httpd while keeping the configured port.
+            restarted = srv.call_tool("open_web", {"view": "overview", "restart": True})
+            self.assertFalse(restarted["isError"], restarted)
+            info2 = restarted["structuredContent"]
+            self.assertTrue(info2["restarted"])
+            self.assertEqual(info2["port"], fixed_port)
+            self.assertIsNot(srv._httpd, first_httpd)
+            with closing(urllib.request.urlopen(info2["url"], timeout=5)) as resp:
+                self.assertEqual(resp.status, 200)
+        finally:
+            srv.close()
+
+        # When the configured port is already occupied by another process, fall back to an ephemeral port.
+        blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        blocker.bind(("127.0.0.1", 0))
+        blocker.listen(1)
+        busy_port = blocker.getsockname()[1]
+        srv2 = mcp_server.SecondBrainMCPServer(self.root, lang="ru", web_port=busy_port)
+        try:
+            fallback = srv2.call_tool("open_web", {"view": "overview"})
+            self.assertFalse(fallback["isError"], fallback)
+            info = fallback["structuredContent"]
+            self.assertTrue(info["running"])
+            self.assertTrue(info["portFallback"])
+            self.assertEqual(info["requestedPort"], busy_port)
+            self.assertNotEqual(info["port"], busy_port)
+            self.assertIn(str(busy_port), info["warning"])
+            with closing(urllib.request.urlopen(info["url"], timeout=5)) as resp:
+                self.assertEqual(resp.status, 200)
+        finally:
+            srv2.close()
+            blocker.close()
 
 
 if __name__ == "__main__":
