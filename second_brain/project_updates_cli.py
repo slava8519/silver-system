@@ -7,8 +7,10 @@ from . import brief, project_updates
 
 
 def add_commands(commands):
-    show = commands.add_parser("project-updates", help="показать сводку проекта и страницу событий")
+    show = commands.add_parser("project-updates", help="показать сводку проекта или направления и страницу событий")
     show.add_argument("id")
+    show.add_argument("--start", metavar="YYYY-MM-DD", help="начальная дата событий включительно")
+    show.add_argument("--end", metavar="YYYY-MM-DD", help="конечная дата событий включительно")
     show.add_argument("--limit", type=brief.result_limit, default=brief.DEFAULT_LIMIT)
     show.add_argument("--offset", type=brief.offset, default=0)
     archive = commands.add_parser("project-history-archive", help="проверить и архивировать историю проекта или направления")
@@ -35,7 +37,9 @@ def run(root, args):
         review = json.loads(args.reviewed_links.read_text(encoding="utf-8")) if args.reviewed_links else None
         return rotate(root, args.id, as_of=args.as_of, apply=args.apply, reviewed_links=review)
     if args.command == "project-updates":
-        result = project_updates.read_updates(root, args.id, args.limit, args.offset)
+        result = project_updates.read_updates(
+            root, args.id, args.limit, args.offset, start=args.start, end=args.end
+        )
     else:
         if not len(args.source) == len(args.line) == len(args.quote):
             raise ValueError("Для каждого основания укажите полный набор --source, --line и --quote в одном порядке.")

@@ -7,7 +7,7 @@ from pathlib import PurePosixPath
 from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from . import state_store, storage
+from . import project_updates, state_store, storage
 from .citations import _line_ref
 from .evidence import resolve_source, verify_sources
 from .gantt_core import _changes_for, _entries, _source_keys
@@ -249,6 +249,64 @@ def _events(row, current, cutoff, start, end, snapshot, root, warnings):
            "text": f'Подтверждено завершение работы «{common["title"]}».', "sources": completion_sources}
 
 
+def _stream_card_events(root, direction_ids, cutoff, start, end, seen_events, warnings):
+    """Collect independently sourced direction and project events recorded before cycle closure."""
+    if not direction_ids:
+        return []
+    directions = {}
+    cards = []
+    for path, record in storage.iter_records(root, direction_ids=direction_ids):
+        if record["type"] == "direction" and record["id"] in direction_ids:
+            directions[record["id"]] = record["title"]
+            cards.append((path, record, record["id"]))
+        elif record["type"] == "project" and record.get("direction") in direction_ids:
+            cards.append((path, record, record["direction"]))
+    results = []
+    for path, record, dir_id in cards:
+        dir_title = directions.get(dir_id)
+        try:
+            _, entries, _ = project_updates._layout(record, root=root)
+        except ValueError:
+            continue
+        raw_events = [entry for entry, _, _ in entries if entry["field"] == "event" and entry["text"]]
+        raw_events.extend(project_updates.archived_events(root, path, record, start=start, end=end))
+        for event in raw_events:
+            day = event.get("date")
+            if not day or not start <= day <= end:
+                continue
+            if not event.get("sources"):
+                continue
+            if _recorded(event.get("updated"), cutoff, unchanged=False) is not True:
+                continue
+            dedup_key = (dir_id, day, event["text"])
+            if dedup_key in seen_events:
+                continue
+            try:
+                sources = _sources(root, event["sources"])
+            except (ValueError, OSError):
+                warnings.append({
+                    "text": f'«{record["title"]}», {day} — исходная строка события требует сверки.',
+                    "sources": [{"kind": "source", "path": path.relative_to(root).as_posix(),
+                                 "line": event["line"], "href": f"/#record/{quote(record['id'], safe='')}?line={event['line']}"}],
+                })
+                continue
+            seen_events.add(dedup_key)
+            results.append({
+                "kind": "event",
+                "taskId": None,
+                "recordId": record["id"],
+                "recordType": record["type"],
+                "title": record["title"],
+                "directionId": dir_id,
+                "directionTitle": dir_title,
+                "date": day,
+                "text": event["text"],
+                "sources": sources,
+            })
+    results.sort(key=lambda item: (item["date"], item["recordType"] != "direction", item["title"].casefold()))
+    return results
+
+
 def build_weekly_evidence(root, plan_id, *, start=None, end=None, timezone_name="UTC"):
     """Use the frozen dates for state, event dates for inclusion, and close time as the knowledge cutoff."""
     planning = Planning(root)
@@ -267,7 +325,11 @@ def build_weekly_evidence(root, plan_id, *, start=None, end=None, timezone_name=
             warnings.append({"text": f"В {len(legacy_rows)} строках снимка не сохранена ревизия работы. "
                                      "Для этих строк показаны только сведения, зафиксированные в снимке.",
                              "sources": source})
+        seen_events = set()
+        plan_directions = set()
         for row in plan["items"]:
+            if row.get("direction"):
+                plan_directions.add(row["direction"])
             snapshot = _snapshot_fact(plan, row)
             facts.append(snapshot)
             notes = []
@@ -275,8 +337,12 @@ def build_weekly_evidence(root, plan_id, *, start=None, end=None, timezone_name=
             if identifier in problems and identifier not in records:
                 notes.append(f'«{snapshot["title"]}» — карточка событий недоступна: {problems[identifier]}')
             else:
-                facts.extend(_events(row, records.get(identifier), cutoff, start, end, snapshot, planning.root, notes))
+                task_events = list(_events(row, records.get(identifier), cutoff, start, end, snapshot, planning.root, notes))
+                for ev in task_events:
+                    seen_events.add((ev.get("directionId"), ev.get("date"), ev.get("text")))
+                facts.extend(task_events)
             for note in dict.fromkeys(notes):
                 warnings.append({"text": note, "sources": [dict(snapshot["sources"][0])]})
+        facts.extend(_stream_card_events(planning.root, plan_directions, cutoff, start, end, seen_events, warnings))
         return {"planId": plan_id, "planTitle": plan["title"], "planPath": plan["path"], "closedAt": plan["closedAt"],
                 "start": start, "end": end, "timezone": timezone_name, "facts": facts, "warnings": warnings}

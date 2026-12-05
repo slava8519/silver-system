@@ -8,6 +8,7 @@ from . import (
     brief,
     cycles,
     dependencies,
+    direction_analytics,
     gantt,
     gantt_feedback,
     gantt_group_cards,
@@ -155,6 +156,16 @@ def tool_plan_gantt(root, args):
             "limit": limit,
             "offset": offset,
         }
+    if action == "unpackaged_activity":
+        return direction_analytics.unpackaged_activity(
+            root,
+            start=_require_str(args, "start"),
+            end=_require_str(args, "end"),
+            direction=_optional_str(args, "direction"),
+            plan_id=_optional_str(args, "plan_id") or _optional_str(args, "id"),
+            limit=limit,
+            offset=offset,
+        )
     raise ValueError(f"Unsupported plan_gantt action '{action}'.")
 
 def tool_task_manage(root, args):
@@ -624,5 +635,15 @@ def tool_okr_manage(root, args):
             source=source,
             baseline=_optional_bool(args, "baseline", False),
             revision=_require_str(args, "revision"),
+        )
+    if action == "unpackaged_activity":
+        return direction_analytics.unpackaged_activity(
+            root,
+            start=_require_str(args, "start"),
+            end=_require_str(args, "end"),
+            direction=_optional_str(args, "direction"),
+            plan_id=_optional_str(args, "plan_id") or _optional_str(args, "id"),
+            limit=limit,
+            offset=offset,
         )
     raise ValueError(f"Unsupported okr_manage action '{action}'.")

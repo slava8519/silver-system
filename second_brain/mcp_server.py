@@ -24,6 +24,7 @@ from . import (
     batch,
     brief,
     capture,
+    direction_analytics,
     direction_overview,
     extract_text,
     history_archive,
@@ -495,6 +496,26 @@ class SecondBrainMCPServer:
                 _require_str(args, "merge_revision"),
                 dry_run=dry_run,
             )
+        if action == "promote_to_project":
+            title = _optional_str(args, "title") or _optional_str(args, "new_title")
+            if not title:
+                raise ValueError("Parameter 'title' is required for promote_to_project.")
+            return lifecycle.promote_to_project(
+                self.root,
+                _require_str(args, "id"),
+                _require_str(args, "revision"),
+                title,
+                entry_ids=args.get("entry_ids"),
+                desk_texts=args.get("desk_texts"),
+                summary=_optional_str(args, "summary"),
+                status=_optional_str(args, "status"),
+                due=_optional_str(args, "due"),
+                project_start=_optional_str(args, "project_start"),
+                next_step=_optional_str(args, "next_step"),
+                close_desk_items=_optional_bool(args, "close_desk_items", True),
+                dry_run=dry_run,
+                request_id=_optional_str(args, "request_id"),
+            )
         raise ValueError(f"Unsupported record_lifecycle action '{action}'.")
 
     def _tool_inbox_manage(self, args):
@@ -721,6 +742,16 @@ class SecondBrainMCPServer:
                 }
                 return brief.owner_context(receipt)
             return brief.owner_context(service.context(limit=limit, offset=offset))
+        if action == "review_packet":
+            limit = _int_param(args, "limit", 20, minimum=1, maximum=50)
+            return direction_analytics.person_review_packet(
+                self.root,
+                _require_str(args, "id"),
+                start=_optional_str(args, "start"),
+                end=_optional_str(args, "end"),
+                personal=_optional_bool(args, "personal", False),
+                limit=limit,
+            )
         raise ValueError(f"Unsupported people_manage action '{action}'.")
 
     def _tool_project_updates(self, args):
@@ -735,6 +766,8 @@ class SecondBrainMCPServer:
                 project_id,
                 limit=limit,
                 offset=offset,
+                start=_optional_str(args, "start"),
+                end=_optional_str(args, "end"),
                 include_archived=include_archived,
             )
         elif action == "write":
@@ -909,6 +942,18 @@ class SecondBrainMCPServer:
                 limit=limit_wr,
                 offset=offset,
             )
+        if action == "period_events":
+            return direction_analytics.period_events(
+                self.root,
+                start=_require_str(args, "start"),
+                end=_require_str(args, "end"),
+                direction=_optional_str(args, "direction"),
+                include_directions=_optional_bool(args, "include_directions", True),
+                include_projects=_optional_bool(args, "include_projects", True),
+                include_desk=_optional_bool(args, "include_desk", False),
+                limit=limit,
+                offset=offset,
+            )
         raise ValueError(f"Unsupported report_manage action '{action}'.")
 
     def _tool_vault_check(self, args):
@@ -972,7 +1017,7 @@ class SecondBrainMCPServer:
 
     def _tool_people_read(self, args):
         action = _require_str(args, "action")
-        allowed = {"list", "show", "teams", "team_show", "owner_context", "evidence"}
+        allowed = {"list", "show", "teams", "team_show", "owner_context", "evidence", "review_packet"}
         if action not in allowed:
             raise ValueError(f"Action '{action}' is not read-only; use people_manage for writes.")
         if action == "owner_context" and ({"owner", "team", "revision"} & args.keys()):
@@ -981,7 +1026,7 @@ class SecondBrainMCPServer:
 
     def _tool_plan_read(self, args):
         action = _require_str(args, "action")
-        plan_actions = {"list", "view", "project_gantt", "feedback", "tree", "project_history", "activity"}
+        plan_actions = {"list", "view", "project_gantt", "feedback", "tree", "project_history", "activity", "unpackaged_activity"}
         if action in plan_actions:
             return self._tool_plan_gantt(args)
         if action == "task_list":
@@ -1003,14 +1048,14 @@ class SecondBrainMCPServer:
 
     def _tool_okr_read(self, args):
         action = _require_str(args, "action")
-        allowed = {"board", "list", "show", "progress", "criterion_show"}
+        allowed = {"board", "list", "show", "progress", "criterion_show", "unpackaged_activity"}
         if action not in allowed:
             raise ValueError(f"Action '{action}' is not read-only; use okr_manage for writes.")
         return self._tool_okr_manage(args)
 
     def _tool_report_read(self, args):
         action = _require_str(args, "action")
-        allowed = {"list", "show", "source", "templates", "series", "weekly_review"}
+        allowed = {"list", "show", "source", "templates", "series", "weekly_review", "period_events"}
         if action not in allowed:
             raise ValueError(f"Action '{action}' is not read-only; use report_manage for writes.")
         if action == "templates" and args.get("body") is not None:

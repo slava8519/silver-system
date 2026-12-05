@@ -1,8 +1,9 @@
 """Page through saved readiness and evidence signals for the tasks of one plan."""
 
-from . import brief, storage
+from . import brief, project_layout, storage
 from .cycles import closed_metadata, frozen_rows
 from .gantt import _row_fields
+from .gantt_core import _changes_for
 from .gantt_feedback import pending_task
 from .okr_progress import current_readiness
 from .planning import Planning
@@ -27,7 +28,42 @@ def _summary(task, reading):
     return row
 
 
-def _active_row(root, path, record, sources, day):
+def _direction_event_index(root, direction_ids):
+    """Map each direction ID to its live dated sourced events (newest first)."""
+    index = {}
+    if not direction_ids:
+        return index
+    for path, record in storage.iter_records(root, direction_ids=direction_ids):
+        if record["type"] != "direction" or record["id"] not in direction_ids:
+            continue
+        try:
+            _, entries, _ = project_layout._layout(record, root=root)
+        except ValueError:
+            continue
+        rel = path.relative_to(root).as_posix()
+        events = [
+            (entry["date"], entry["line"], entry["text"], rel)
+            for entry, _, _ in entries
+            if entry["field"] == "event" and entry.get("date") and entry.get("sources")
+        ]
+        events.sort(key=lambda item: item[0], reverse=True)
+        index[record["id"]] = events
+    return index
+
+
+def _last_review_day(root, record):
+    """Latest ISO date recorded in the task's Gantt history, if any."""
+    changes = _changes_for(record, record["body"].splitlines(keepends=True), root=root)
+    dates = [
+        str(change.get("updated") or "")[:10]
+        for change in changes
+        if isinstance(change, dict) and len(str(change.get("updated") or "")) >= 10
+    ]
+    valid = [d for d in dates if storage._iso_date(d) is not None]
+    return max(valid) if valid else None
+
+
+def _active_row(root, path, record, sources, day, *, direction_events=None):
     reading = current_readiness(root, record, sources=sources)
     row = _summary(record, reading)
     fields = _row_fields(record, all_entries=True, with_lines=True, root=root)
@@ -47,6 +83,23 @@ def _active_row(root, path, record, sources, day):
                 row["eventDate"] = event["date"]
                 row["eventLine"] = event["line"]
                 break
+    if not record.get("project") and not record.get("completed") and record.get("direction") and direction_events:
+        dir_evs = direction_events.get(record["direction"]) or ()
+        if dir_evs:
+            cutoff = reading["date"] if reading else _last_review_day(root, record)
+            limit_day = day.isoformat() if day else None
+            fresh = next(
+                (ev for ev in dir_evs
+                 if (cutoff is None or ev[0] > cutoff) and (limit_day is None or ev[0] <= limit_day)),
+                None,
+            )
+            if fresh is not None:
+                flags.append("laterDirectionEvent")
+                row["directionEventDate"] = fresh[0]
+                row["directionEventLine"] = fresh[1]
+                row["directionEventText"] = fresh[2]
+                row["directionEventPath"] = fresh[3]
+                brief.clip_fields(row, ("directionEventText",))
     if day and not record.get("completed"):
         forecast = storage._iso_date(record.get("forecast"))
         start = storage._iso_date(record.get("start"))
@@ -66,11 +119,17 @@ def _active_rows(planning, identifiers, day):
     if not wanted:
         return
     selected = {record["id"]: (path, record) for path, _, record, _ in planning._read_entries("task", wanted)}
+    direct_directions = {
+        record["direction"]
+        for _, record in selected.values()
+        if not record.get("project") and not record.get("completed") and record.get("direction")
+    }
+    dir_events = _direction_event_index(planning.root, direct_directions)
     sources = {}
     for identifier in identifiers:
         entry = selected.get(identifier)
         if entry:
-            yield _active_row(planning.root, *entry, sources, day)
+            yield _active_row(planning.root, *entry, sources, day, direction_events=dir_events)
         else:
             yield {"id": identifier, "title": None, "value": None, "missing": True, "reviewFlags": ["missingTask"]}
 

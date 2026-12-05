@@ -163,8 +163,30 @@ def append_field_change(body, entry, newline):
     return "".join(lines)
 
 
-def archived_events(root, path, record, *, warnings=None):
+def _archive_period_overlaps(filename, start, end):
+    if not start and not end:
+        return True
+    prefix = filename[:7]
+    if len(prefix) == 7 and prefix[4] == "-":
+        year = prefix[:4]
+        if year.isdigit():
+            if prefix[5] == "Q" and prefix[6] in "1234":
+                quarter = int(prefix[6])
+                p_start = f"{year}-{(quarter - 1) * 3 + 1:02d}-01"
+                p_end = f"{year}-{quarter * 3:02d}-31"
+            elif prefix[5:7].isdigit():
+                p_start = f"{prefix}-01"
+                p_end = f"{prefix}-31"
+            else:
+                return True
+            return (not start or p_end >= start) and (not end or p_start <= end)
+    return True
+
+
+def archived_events(root, path, record, *, warnings=None, start=None, end=None):
     for archived_path, part in archive_reader.parts(root, path, record, warnings=warnings):
+        if not _archive_period_overlaps(archived_path.name, start, end):
+            continue
         relative = archived_path.relative_to(root).as_posix()
         entries, _ = projection(part, root=root)
         for entry in entries:
@@ -176,6 +198,10 @@ def read_record_updates(root, path, record, limit=5, offset=0, *, start=None, en
                         accept_entry=None):
     if type(limit) is not int or not 1 <= limit <= 20 or type(offset) is not int or offset < 0:
         raise ValueError("Укажите размер страницы от 1 до 20 и неотрицательное смещение.")
+    start = validate_due(start)
+    end = validate_due(end)
+    if start and end and start > end:
+        raise ValueError("Дата начала периода позже даты окончания.")
     warnings = []
     _, entries, _ = _layout(record, warnings=warnings, root=root)
     summary = _current(entries)
@@ -187,7 +213,7 @@ def read_record_updates(root, path, record, limit=5, offset=0, *, start=None, en
     else:
         archives = [{"path": rel, "quarter": Path(rel).name[:7]} for rel in archive_reader.pointers(record)]
     if include_archived and archives:
-        events.extend(archived_events(root, path, record, warnings=warnings))
+        events.extend(archived_events(root, path, record, warnings=warnings, start=start, end=end))
     if start or end:
         events = [event for event in events if event["date"] and (not start or start <= event["date"])
                   and (not end or event["date"] <= end)]
@@ -241,11 +267,12 @@ def _project(root, identifier):
     return _stream_card(root, identifier)
 
 
-def read_updates(root, card_id, limit=5, offset=0, *, include_archived=True):
+def read_updates(root, card_id, limit=5, offset=0, *, start=None, end=None, include_archived=True):
     root = Path(root).resolve()
     with storage._vault_lock(root, write=False):
         path, _, record, _ = _stream_card(root, card_id)
-        return read_record_updates(root, path, record, limit, offset, include_archived=include_archived)
+        return read_record_updates(root, path, record, limit, offset, start=start, end=end,
+                                   include_archived=include_archived)
 
 
 def _text(value):

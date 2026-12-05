@@ -345,8 +345,12 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, rotate(self.server.vault.root, params.get("id"), as_of=params.get("asOf")))
             return
         elif path == "/api/project-updates":
-            result = read_updates(self.server.vault.root, params.get("id"),
-                                  include_archived=params.get("includeArchived") != "0", limit=int(params.get("limit", 5)), offset=int(params.get("offset", 0)))
+            result = read_updates(
+                self.server.vault.root, params.get("id"),
+                start=params.get("start"), end=params.get("end"),
+                include_archived=params.get("includeArchived") != "0",
+                limit=int(params.get("limit", 5)), offset=int(params.get("offset", 0)),
+            )
             self._send(200, result)
             return
         elif path == "/api/record":

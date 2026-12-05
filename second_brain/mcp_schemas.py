@@ -309,23 +309,36 @@ def _tool_definitions():
         },
         {
             "name": "record_lifecycle",
-            "description": "Find incoming references, safely archive, delete, rename cards, or merge duplicate people.",
+            "description": (
+                "Find incoming references, safely archive, delete, rename cards, merge duplicate people, "
+                "or promote selected direction desk/event items into a new project (action='promote_to_project')."
+            ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["find_references", "archive", "delete", "rename", "merge_people"],
+                        "enum": ["find_references", "archive", "delete", "rename", "merge_people", "promote_to_project"],
                     },
                     "id": {"type": "string"},
                     "revision": {"type": "string"},
                     "new_title": {"type": "string"},
+                    "title": {"type": "string"},
                     "force": {"type": "boolean", "default": False},
                     "dry_run": {"type": "boolean", "default": False},
                     "keep_id": {"type": "string"},
                     "merge_id": {"type": "string"},
                     "keep_revision": {"type": "string"},
                     "merge_revision": {"type": "string"},
+                    "entry_ids": {"type": "array", "items": {"type": "string"}},
+                    "desk_texts": {"type": "array", "items": {"type": "string"}},
+                    "summary": {"type": "string"},
+                    "status": {"type": "string"},
+                    "due": {"type": "string"},
+                    "project_start": {"type": "string"},
+                    "next_step": {"type": "string"},
+                    "close_desk_items": {"type": "boolean", "default": True},
+                    "request_id": {"type": "string"},
                 },
                 "required": ["action"],
             },
@@ -424,6 +437,7 @@ def _tool_definitions():
                             "owner_context",
                             "evidence",
                             "correct",
+                            "review_packet",
                         ],
                     },
                     "id": {"type": "string"},
@@ -439,6 +453,8 @@ def _tool_definitions():
                     "team": {"type": ["string", "null"]},
                     "revision": {"type": "string"},
                     "request_id": {"type": "string"},
+                    "start": {"type": "string"},
+                    "end": {"type": "string"},
                     "personal": {"type": "boolean", "default": False},
                     "history": {"type": "boolean", "default": False},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 100},
@@ -480,6 +496,8 @@ def _tool_definitions():
                         },
                     },
                     "include_archived": {"type": "boolean", "default": True},
+                    "start": {"type": "string"},
+                    "end": {"type": "string"},
                     "as_of": {"type": "string"},
                     "apply": {"type": "string"},
                     "auto_archive": {"type": "boolean", "default": False},
@@ -516,6 +534,7 @@ def _tool_definitions():
                             "set_scope",
                             "project_history",
                             "activity",
+                            "unpackaged_activity",
                         ],
                     },
                     "id": {"type": "string"},
@@ -532,6 +551,8 @@ def _tool_definitions():
                     "pending": {"type": "boolean", "default": False},
                     "view": {"type": "string", "enum": ["projects", "plans", "unassigned"], "default": "projects"},
                     "direction": {"type": "string"},
+                    "start": {"type": "string"},
+                    "end": {"type": "string"},
                     "revision": {"type": "string"},
                     "token": {"type": "string"},
                     "actor": {"type": "string", "enum": ["ai", "manual"], "default": "ai"},
@@ -631,6 +652,7 @@ def _tool_definitions():
                             "criterion_add",
                             "criterion_target",
                             "criterion_measure",
+                            "unpackaged_activity",
                         ],
                     },
                     "id": {"type": "string"},
@@ -642,6 +664,8 @@ def _tool_definitions():
                     "project_id": {"type": "string"},
                     "criterion_id": {"type": "string"},
                     "direction": {"type": "string"},
+                    "start": {"type": "string"},
+                    "end": {"type": "string"},
                     "title": {"type": "string"},
                     "objective": {"type": "string"},
                     "kind": {"type": "string"},
@@ -676,12 +700,16 @@ def _tool_definitions():
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["list", "show", "source", "save", "edit", "finalize", "templates", "series", "weekly_review"],
+                        "enum": ["list", "show", "source", "save", "edit", "finalize", "templates", "series", "weekly_review", "period_events"],
                     },
                     "id": {"type": "string"},
                     "index": {"type": "integer", "minimum": 0},
                     "plan_id": {"type": "string"},
                     "series_id": {"type": "string"},
+                    "direction": {"type": "string"},
+                    "include_directions": {"type": "boolean", "default": True},
+                    "include_projects": {"type": "boolean", "default": True},
+                    "include_desk": {"type": "boolean", "default": False},
                     "template_id": {"type": "string"},
                     "template_version": {"type": "integer", "minimum": 1},
                     "template_revision": {"type": "string"},
@@ -794,18 +822,23 @@ def _tool_definitions():
         },
         {
             "name": "people_read",
-            "description": "Read-only inspection of people cards, shared/personal facts, teams, fact evidence, and owner/team context.",
+            "description": (
+                "Read-only inspection of people cards, shared/personal facts, teams, fact evidence, "
+                "owner/team context, and consolidated person review packets (action='review_packet')."
+            ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["list", "show", "teams", "team_show", "owner_context", "evidence"],
+                        "enum": ["list", "show", "teams", "team_show", "owner_context", "evidence", "review_packet"],
                     },
                     "id": {"type": "string"},
                     "fact_id": {"type": "string"},
                     "match": {"type": "string"},
                     "direction": {"type": "string"},
+                    "start": {"type": "string"},
+                    "end": {"type": "string"},
                     "personal": {"type": "boolean", "default": False},
                     "history": {"type": "boolean", "default": False},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 100},
@@ -818,7 +851,8 @@ def _tool_definitions():
             "name": "plan_read",
             "description": (
                 "Read-only inspection of plans, Gantt views, project Gantt, plan tree/activity/history, "
-                "pending Gantt feedback, tasks, readiness summaries, forecast scenario previews, and project updates."
+                "unpackaged direction activity outside OKRs, pending Gantt feedback, tasks, readiness summaries, "
+                "forecast scenario previews, and project/direction updates."
             ),
             "inputSchema": {
                 "type": "object",
@@ -833,6 +867,7 @@ def _tool_definitions():
                             "tree",
                             "project_history",
                             "activity",
+                            "unpackaged_activity",
                             "task_list",
                             "task_show",
                             "task_scenario",
@@ -847,6 +882,8 @@ def _tool_definitions():
                     "kind": {"type": "string"},
                     "view": {"type": "string", "enum": ["projects", "plans", "unassigned"], "default": "projects"},
                     "direction": {"type": "string"},
+                    "start": {"type": "string"},
+                    "end": {"type": "string"},
                     "pending": {"type": "boolean", "default": False},
                     "history": {"type": "boolean", "default": False},
                     "manual": {"type": "boolean", "default": False},
@@ -865,19 +902,24 @@ def _tool_definitions():
         },
         {
             "name": "okr_read",
-            "description": "Read-only inspection of OKR boards, objectives, key results, criteria, and weighted OKR progress.",
+            "description": (
+                "Read-only inspection of OKR boards, objectives, key results, criteria, weighted OKR progress, "
+                "and unpackaged activity outside OKR key results (action='unpackaged_activity')."
+            ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["board", "list", "show", "progress", "criterion_show"],
+                        "enum": ["board", "list", "show", "progress", "criterion_show", "unpackaged_activity"],
                     },
                     "id": {"type": "string"},
                     "plan_id": {"type": "string"},
                     "result_id": {"type": "string"},
                     "criterion_id": {"type": "string"},
                     "direction": {"type": "string"},
+                    "start": {"type": "string"},
+                    "end": {"type": "string"},
                     "view": {"type": "string", "enum": ["objectives", "results", "tasks", "gaps"]},
                     "section": {"type": "string", "enum": ["tasks", "history", "criteria", "projects"]},
                     "history": {"type": "string", "enum": ["measurements", "baselines", "targets"]},
@@ -890,18 +932,25 @@ def _tool_definitions():
         },
         {
             "name": "report_read",
-            "description": "Read-only inspection of report issues, verified report sources, templates, recurring series, and weekly review previews.",
+            "description": (
+                "Read-only inspection of report issues, verified report sources, templates, recurring series, "
+                "weekly review previews, and direction/project period event digests (action='period_events')."
+            ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["list", "show", "source", "templates", "series", "weekly_review"],
+                        "enum": ["list", "show", "source", "templates", "series", "weekly_review", "period_events"],
                     },
                     "id": {"type": "string"},
                     "index": {"type": "integer", "minimum": 0},
                     "plan_id": {"type": "string"},
                     "series_id": {"type": "string"},
+                    "direction": {"type": "string"},
+                    "include_directions": {"type": "boolean", "default": True},
+                    "include_projects": {"type": "boolean", "default": True},
+                    "include_desk": {"type": "boolean", "default": False},
                     "template_id": {"type": "string"},
                     "version": {"type": "integer", "minimum": 1},
                     "status": {"type": "string", "enum": ["draft", "final", "posted"]},

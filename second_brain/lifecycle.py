@@ -10,9 +10,10 @@ import os
 from pathlib import Path
 import posixpath
 import re
+import uuid
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
-from . import batch, cycles, okr, okr_progress, people, plan_scope, plan_transaction, plan_tree, planning, state_store, storage, teams
+from . import batch, cycles, evidence, okr, okr_progress, people, plan_scope, plan_transaction, plan_tree, planning, project_updates, state_store, storage, teams
 from .gantt_group_cards import GROUP_FIELDS
 from .markdown_sections import fenced_lines
 
@@ -1374,3 +1375,226 @@ def merge_people(
         ]
         plan_transaction.publish(root, tx_ops)
         return result
+
+
+def promote_to_project(
+    root: Path,
+    direction_id: str,
+    revision: str,
+    title: str,
+    *,
+    entry_ids: list[str] | None = None,
+    desk_texts: list[str] | None = None,
+    summary: str | None = None,
+    status: str | None = None,
+    due: str | None = None,
+    project_start: str | None = None,
+    next_step: str | None = None,
+    close_desk_items: bool = True,
+    dry_run: bool = False,
+    request_id: str | None = None,
+) -> dict:
+    """Create a project card under a direction from selected desk items and/or events with source verification."""
+    root = _vault_root(root)
+    direction_id = _validate_single_line(direction_id, "ID направления")
+    revision = _validate_revision(revision)
+    title = _validate_title(title)
+    _validate_bool(close_desk_items, "close_desk_items")
+    _validate_bool(dry_run, "dry_run")
+    if entry_ids is not None and (not isinstance(entry_ids, list) or not all(isinstance(v, str) and v.strip() for v in entry_ids)):
+        raise ValueError("Параметр entry_ids должен быть списком непустых ID записей.")
+    if desk_texts is not None and (not isinstance(desk_texts, list) or not all(isinstance(v, str) and v.strip() for v in desk_texts)):
+        raise ValueError("Параметр desk_texts должен быть списком непустых формулировок «На столе».")
+    if summary is not None:
+        summary = project_updates._text(summary)
+    storage._validate_project_dates("project", {}, {
+        **({"project_start": project_start} if project_start is not None else {}),
+        **({"due": due} if due is not None else {}),
+    })
+
+    if request_id is not None and (not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 128):
+        raise ValueError("Некорректный идентификатор запроса.")
+
+    lock = storage._vault_lock(root, write=False) if dry_run else storage._write_lock(root)
+    with lock:
+        if request_id is not None:
+            candidate_id = str(uuid.uuid5(uuid.NAMESPACE_URL, "second-brain/create/" + request_id))
+            try:
+                storage.find_record(root, candidate_id)
+            except FileNotFoundError:
+                pass
+            else:
+                raise storage.ConflictError("Идентификатор запроса уже использован для другой записи.")
+        dir_path, _, dir_record, _ = _locate_managed_card(root, direction_id)
+        if dir_record["type"] != "direction":
+            raise ValueError("Для выделения проекта укажите ID существующего направления.")
+        if dir_record["revision"] != revision:
+            raise storage.ConflictError(f"Направление изменилось. Перечитайте запись: {dir_path}")
+
+        _, live_rows, _ = project_updates._layout(dir_record, strict=True, root=root)
+        live_entries = [row for row, _, _ in live_rows]
+        live_by_id = {row["entryId"]: row for row in live_entries if row.get("entryId")}
+        archived_by_id = None
+
+        selected_desk: list[dict] = []
+        selected_events: list[dict] = []
+        seen_keys: set[tuple] = set()
+
+        def _register(entry: dict, *, from_live: bool):
+            key = ("id", entry["entryId"]) if entry.get("entryId") else ("text", entry["field"], entry["text"], entry.get("line"))
+            if key in seen_keys:
+                return
+            seen_keys.add(key)
+            item = {**entry, "_from_live": from_live}
+            if entry["field"] == "desk":
+                selected_desk.append(item)
+            elif entry["field"] == "event":
+                selected_events.append(item)
+
+        for eid in (entry_ids or []):
+            eid = eid.strip()
+            found = live_by_id.get(eid)
+            if found is not None:
+                _register(found, from_live=True)
+                continue
+            if archived_by_id is None:
+                archived_by_id = {
+                    ev["entryId"]: ev
+                    for ev in project_updates.archived_events(root, dir_path, dir_record)
+                    if ev.get("entryId")
+                }
+            archived = archived_by_id.get(eid)
+            if archived is None:
+                raise FileNotFoundError(f"Запись {eid} не найдена в направлении.")
+            _register(archived, from_live=False)
+
+        live_desk = [row for row in live_entries if row["field"] == "desk"]
+        for raw_text in (desk_texts or []):
+            needle = raw_text.strip()
+            found = next((row for row in live_desk if row["text"] == needle), None)
+            if found is None:
+                raise FileNotFoundError(f"Пункт «{needle}» не найден в разделе «На столе».")
+            _register(found, from_live=True)
+
+        warnings: list[str] = []
+
+        def _verify_entry_sources(entry: dict) -> list[dict]:
+            verified = []
+            for src in entry.get("sources") or []:
+                try:
+                    resolved = project_updates._source(root, src, resolve=True)
+                    verified.append({"path": resolved["path"], "line": resolved["line"], "quote": resolved["quote"]})
+                except (OSError, ValueError) as error:
+                    warnings.append(f"Источник {src.get('path', '?')}:{src.get('line', '?')} недоступен: {error}")
+            return verified
+
+        prepared_desk = [(entry, _verify_entry_sources(entry)) for entry in selected_desk]
+        prepared_events = [(entry, _verify_entry_sources(entry)) for entry in selected_events]
+        # Preserve chronological order when copying events onto the new project (oldest written first so newest lands on top).
+        prepared_events.sort(key=lambda pair: (pair[0].get("date") or "", pair[0].get("line") or 0))
+
+        preview = {
+            "action": "promote_to_project",
+            "dryRun": dry_run,
+            "directionId": direction_id,
+            "directionTitle": dir_record["title"],
+            "title": title,
+            "selectedDesk": [
+                {"entryId": e.get("entryId"), "text": e["text"], "date": e.get("date"), "verifiedSources": len(srcs)}
+                for e, srcs in prepared_desk
+            ],
+            "selectedEvents": [
+                {"entryId": e.get("entryId"), "text": e["text"], "date": e.get("date"), "verifiedSources": len(srcs)}
+                for e, srcs in prepared_events
+            ],
+            "closeDeskItems": close_desk_items,
+            **({"warnings": warnings} if warnings else {}),
+        }
+        if dry_run:
+            return preview
+
+        proj_path = storage.create(
+            root, "project", title, body="", direction=direction_id,
+            status=status, due=due, project_start=project_start, next_step=next_step,
+            request_id=request_id,
+        )
+        proj_rec = storage.read_record(proj_path)
+        proj_id = proj_rec["id"]
+        proj_state = project_updates.read_updates(root, proj_id)
+        proj_rev = proj_state["revision"]
+
+        if summary is not None:
+            proj_state = project_updates.write_update(
+                root, proj_id, field="brief", text=summary, actor="manual", revision=proj_rev,
+            )
+            proj_rev = proj_state["revision"]
+
+        def _can_use_ai(entry: dict, verified_sources: list[dict]) -> bool:
+            if entry.get("manual") or not verified_sources:
+                return False
+            day = entry.get("date")
+            if day and evidence.dated_quote(day, verified_sources) is None:
+                return False
+            return True
+
+        migrated_desk = 0
+        for entry, verified_sources in prepared_desk:
+            use_ai = _can_use_ai(entry, verified_sources)
+            proj_state = project_updates.write_update(
+                root, proj_id, field="desk", text=entry["text"], date=entry.get("date"),
+                actor="ai" if use_ai else "manual",
+                sources=verified_sources,
+                revision=proj_rev,
+            )
+            proj_rev = proj_state["revision"]
+            migrated_desk += 1
+
+        migrated_events = 0
+        for entry, verified_sources in prepared_events:
+            use_ai = _can_use_ai(entry, verified_sources)
+            proj_state = project_updates.write_update(
+                root, proj_id, field="event", text=entry["text"], date=entry.get("date"),
+                actor="ai" if use_ai else "manual",
+                sources=verified_sources,
+                revision=proj_rev,
+            )
+            proj_rev = proj_state["revision"]
+            migrated_events += 1
+
+        dir_rev = dir_record["revision"]
+        closed_desk = 0
+        if close_desk_items:
+            for entry, _ in prepared_desk:
+                if not entry.get("_from_live"):
+                    continue
+                closed = project_updates.close_desk(
+                    root, direction_id, revision=dir_rev,
+                    entry_id=entry.get("entryId"),
+                    text=None if entry.get("entryId") else entry["text"],
+                    actor="manual", record_event=False,
+                )
+                dir_rev = closed["revision"]
+                closed_desk += 1
+
+        proj_link = storage.markdown_link(title, proj_path, dir_path.parent)
+        dir_updated = project_updates.write_update(
+            root, direction_id, field="event",
+            text=f"Выделен проект {proj_link}.",
+            actor="manual", revision=dir_rev,
+        )
+        return {
+            "action": "promote_to_project",
+            "dryRun": False,
+            "directionId": direction_id,
+            "directionRevision": dir_updated["revision"],
+            "project": {
+                "id": proj_id,
+                "title": title,
+                "path": proj_path.relative_to(root).as_posix(),
+                "revision": proj_rev,
+            },
+            "migratedDeskCount": migrated_desk,
+            "migratedEventCount": migrated_events,
+            "closedDeskCount": closed_desk,
+            **({"warnings": warnings} if warnings else {}),
+        }
