@@ -96,18 +96,12 @@ class CaptureInterfaces(unittest.TestCase):
         self.cli("inbox-apply", content=json.dumps({"path": path, "revision": text_rev, "actions": []}).encode())
         with self.serving() as request:
             target = "/attachment/" + revision
-            status, page, _ = request("GET", "/original/" + text_rev + "?start=3", raw=True)
+            status, page, headers = request("GET", "/original/" + text_rev + "?start=3", raw=True)
             self.assertEqual(status, 200)
             self.assertIn(target, page.decode())
+            self.assertNotIn(b"/obsidian-workspace.js", page)
+            self.assertEqual(headers["X-Frame-Options"], "DENY")
             status, body, headers = request("GET", target, raw=True)
             self.assertEqual((status, body), (200, raw))
             self.assertEqual(headers.get_content_type(), "application/octet-stream")
             self.assertTrue(headers["Content-Disposition"].startswith("attachment;"))
-            identity = request("GET", "/api/planning-vault")[1]
-            context = "embed=workspace&binding=" + identity["binding"]
-            status, original, headers = request("GET", "/original/" + text_rev + "?start=3&" + context, raw=True)
-            self.assertEqual(status, 200)
-            self.assertIn(b"/obsidian-workspace.js", original)
-            self.assertEqual(headers["Content-Security-Policy"], "frame-ancestors app://obsidian.md")
-            self.assertEqual(request("GET", target + "?" + context, raw=True)[:2], (200, raw))
-            self.assertEqual(request("GET", target + "?embed=workspace&binding=wrong", raw=True)[0], 409)

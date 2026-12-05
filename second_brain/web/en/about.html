@@ -9,7 +9,6 @@
   <link rel="stylesheet" href="/app.css">
   <link rel="stylesheet" href="/about.css">
   <link rel="stylesheet" href="/about-map.css">
-  <script type="module" src="/obsidian-workspace.js"></script>
 </head>
 <body class="about-page">
   <a class="skip-link" href="#guide">Skip to the guide</a>
@@ -180,12 +179,12 @@
               <div><dt>Direct edit in Obsidian</dt><dd>Note editor → Markdown file. The next operation reads the revised text.</dd></div>
             </dl>
           </figure>
-          <h3>Questions and requests in Codex</h3>
-          <p>Name the vault and ask a question in your own words. Codex selects the appropriate instructions in <code>.agents/skills/</code> and runs <code>python3 -m second_brain --vault …</code>. Commands return structured data with paths, IDs and line numbers. The model uses that evidence to compose its answer. The CLI also works when the web server is stopped.</p>
-          <h3>Capture, navigation and editing in the browser</h3>
-          <p>The <code>work</code> command starts a local HTTP server on <code>127.0.0.1</code> for the selected folder. Interface controls call the operations under <code>/api/</code>. Choosing “My team,” for example, saves the owner setting for Codex to read. The guided demo has a separate question field for its fictional records.</p>
-          <h3>Markdown and the dashboard in Obsidian</h3>
-          <p>Open the folder as an Obsidian vault, follow Markdown links and edit files directly. The Second Brain ribbon action in Obsidian Desktop opens this vault’s dashboard in a tab. The plugin checks the vault path and starts the server when needed. The tab controls let you open the current section in a browser and stop the server.</p>
+          <h3>Questions and requests via MCP and CLI</h3>
+          <p>Ask a question in your own words. Your AI assistant selects the matching instructions in <code>.agents/skills/</code> and calls the <code>second-brain</code> MCP tools (or falls back to the <code>second-brain --vault …</code> CLI). Tools return structured data with paths, IDs and line numbers. The model uses that evidence to compose its answer. MCP and CLI work even when the web server is stopped.</p>
+          <h3>Capture, navigation, Gantt and editing in the browser</h3>
+          <p>The <code>work</code> command (or the <code>open_web</code> MCP tool) starts a local HTTP server on <code>127.0.0.1</code> for the selected folder. Interface controls call the operations under <code>/api/</code> — for example choosing “My team,” editing cards, or sharing a Gantt chart in presentation mode.</p>
+          <h3>Direct Markdown editing in Obsidian</h3>
+          <p>Open the folder as an Obsidian vault, follow Markdown links and edit files directly. From the web dashboard and Gantt inspector, <code>obsidian://</code> links jump straight to the underlying note in Obsidian Desktop.</p>
         </section>
 
         <section id="answers">

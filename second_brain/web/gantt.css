@@ -1,7 +1,5 @@
 .planning-main { max-width: 1540px; padding-inline: clamp(16px,3.8vw,64px); }
 .planning-view { min-width: 0; }
-.gantt-embed .masthead { display: none; }
-.gantt-embed .planning-main { padding: 15px clamp(12px,2.2vw,34px) 25px; }
 .gantt-screen {
   height: 100vh; height: 100dvh; overflow: hidden;
   display: grid; grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr);

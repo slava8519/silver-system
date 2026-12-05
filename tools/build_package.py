@@ -1,4 +1,4 @@
-"""Build the standalone Second Brain installation ZIP from the current source tree."""
+"""Build the Second Brain vault skills installation ZIP from the current source tree."""
 
 import argparse
 import hashlib
@@ -14,51 +14,9 @@ from zipfile import ZIP_STORED, ZipFile, ZipInfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PLUGIN = "plugins/obsidian-gantt"
-PLUGIN_FILES = ("main.js", "manifest.json", "server.js", "styles.css")
 
 # The release inventory also works in a downloaded source ZIP, without Git.
-# Add new public files here; drafts in the same directories stay out of releases.
-RUNTIME_FILES = {
-    "": "README.md ROADMAP.md",
-    "docs": """concept.md concept.en.md demo-scenarios.md demo-scenarios.en.md entities-and-folders.md entities-and-folders.en.md
-        gantt.md gantt.en.md guide.md guide.en.md macos-setup.md vault-check.md vault-check.en.md""",
-    "docs/images": "guided-demo-source.png",
-    "examples": """
-        gantt_vault.py inbox_vault.py meeting.md okr_review_vault.py okr_vault.py
-        planning_vault.py project_activity_vault.py report_vault.py scenarios.json working_vault.py
-    """,
-    "second_brain": """
-        __init__.py __main__.py archive_reader.py history_archive.py batch.py brief.py capture.py check_records.py check_snapshots.py
-        check_sources.py citations.py cycle_snapshots.py cycles.py dependencies.py direction_overview.py
-        evidence.py fs_ops.py gantt.py gantt_brief_format.py gantt_core.py gantt_feedback.py gantt_group_cards.py
-        gantt_groups.py inbox.py inbox_activity.py inbox_archive.py inbox_core.py intake_cli.py lifecycle.py markdown_sections.py mcp_planning.py mcp_schemas.py mcp_server.py okr.py
-        okr_cli.py okr_core.py okr_criteria.py okr_editing.py okr_links.py okr_progress.py okr_progress_cli.py okr_readiness.py okr_web.py
-        people.py plan_core.py plan_dates.py plan_readiness.py plan_scope.py plan_scope_rules.py plan_transaction.py plan_tree.py plan_tree_core.py planning.py planning_cli.py
-        project_activity.py project_activity_cli.py project_feedback.py project_gantt.py project_layout.py
-        project_membership.py project_updates.py project_updates_cli.py query.py questions.py
-        refresh.py refresh_people.py refresh_planning.py refresh_projects.py relation_map.py
-        relation_map_cli.py report_cli.py report_defaults.py report_sources.py report_web.py
-        reports.py routing.py schedule.py search.py search_index.py search_sections.py state_migrate.py state_store.py storage.py teams.py teams_cli.py text_utils.py vault_check.py
-        guide_web.py web_language.py web-messages.en.json webserver.py weekly_evidence.py weekly_report.py work_control.py workspace.py
-    """,
-    "second_brain/web": """
-        about-map.css about.css about.html activity-help.css activity-help.js app.css
-        batch.js capture.js direction-states.js document-form.js editor-dialog.js editor.css
-        markdown-editor.js markdown-format.js gantt-axis.js gantt-cycle.js
-        gantt-dependencies.js gantt-detail-text.js gantt-detail.js gantt-inspector.css gantt-layers.css
-        gantt-layers.js gantt-okr-detail.js gantt-okr-forms.js gantt-okr-source.js gantt-okr-tracking.js
-        gantt-okr-values.js gantt-okr.js gantt-rows.js gantt-tree.js gantt-work-events.js gantt.css
-        gantt.js gantt-scope.js inbox-activity.js intake.js note-links.js obsidian-workspace.js overview-commands.js
-        overview-folders.js overview.css project-activity.js project-participation.js project-updates.js record-document.js
-        relation-map-help.js relation-map.css relation-map.js report-document.js report-forms.js
-        report-template-changes.js reports.css reports.js teams.js vault-check.js workspace.css
-        workspace.html workspace.js workspace-navigation.js workspace-language.js workspace-messages-en.js
-        guide.css language-switch.js
-    """,
-    "second_brain/web/en": "workspace.html about.html",
-    PLUGIN: "README.md " + " ".join(PLUGIN_FILES),
-}
+# Add new public skill files here; drafts in the same directories stay out of releases.
 SKILLS = {
     "brain-ask": "",
     "brain-chat-intake": "",
@@ -76,10 +34,15 @@ SKILLS = {
     "brain-vault": "",
     "brain-weekly-review": "",
 }
-QUICK_START = """# Установка «Второго мозга»
+QUICK_START = """# Установка навыков и стартового хранилища «Второго мозга»
 
-For English instructions, open [Install from ZIP](payload/.runtime/README.md#install-from-zip).
-Use `python3 install.py "../MyVault" --lang en` for English starter pages and dashboard.
+For English setup instructions, see `docs/macos-setup.md` and `README.md` in the `second-brain` package.
+Use `python3 install.py "../MyVault" --lang en` for English starter pages and dashboard language.
+
+Программа «Второй мозг» (`second-brain` и `second-brain-mcp`) устанавливается один раз как обычный
+Python-пакет (например, `uv tool install .`, `pipx install .` или `pip install .`) и больше не копируется
+в папку `.runtime/` внутри хранилища. Этот архив устанавливает или обновляет навыки агентов
+(`.agents/skills/brain-*`) и стартовую структуру хранилища.
 
 Распакуйте ZIP целиком и откройте терминал в папке с `install.py`.
 Понадобится Python 3.9 или новее с SQLite FTS5. Выберите папку для своего хранилища.
@@ -87,27 +50,24 @@ Use `python3 install.py "../MyVault" --lang en` for English starter pages and da
 На macOS и Linux выполните `python3 install.py "/путь/к/MyVault"`.
 На Windows выполните `py -3 install.py "C:\\путь\\к\\MyVault"`.
 Для английских стартовых страниц добавьте `--lang en`, для русских — `--lang ru`.
-В шапке админки и справочника можно переключиться между English и Русский.
+В шапке веб-оболочки и справочника можно переключиться между English и Русский.
 
 Перед обновлением сделайте полную копию папки хранилища, включая скрытые каталоги.
-Храните её отдельно и проверьте установку на второй копии. Перед установкой в рабочую
-папку остановите её админку. Если установщик запросит `--backup-dir`, укажите новый
-каталог вне хранилища для копий заменяемых компонентов программы.
-Список параметров доступен через `install.py --help`
-с тем же Python. После установки откройте выбранную папку в Codex или Obsidian
-и начните с `Home.md`. Чтобы открыть админку, перейдите в `.runtime` этого хранилища,
-выполните `python3 -m second_brain --vault .. work --port 0` и откройте адрес из вывода.
-В Windows используйте `py -3` вместо `python3`.
+Храните её отдельно и проверьте установку на второй копии. При обновлении прежней
+установки с `.runtime/` установщик бережно удалит неизменённые устаревшие файлы программы
+и плагина Obsidian, сохранив ваши заметки и локальные правки. Если установщик запросит
+`--backup-dir`, укажите новый каталог вне хранилища для копий заменяемых файлов.
+Список параметров доступен через `install.py --help` с тем же Python.
+
+После установки подключите MCP-сервер `second-brain` (`second-brain --vault "/путь/к/MyVault" mcp`)
+или запускайте локальную веб-оболочку командой `second-brain --vault "/путь/к/MyVault" work --port 0`,
+откройте папку хранилища в своём ИИ-клиенте или Obsidian и начните с `Home.md`.
 """
 
 
 def inventory():
-    """Map each source to its canonical installed location for Markdown links."""
+    """Map each source skill file to its canonical installed location in a vault."""
     result = {}
-    for folder, names in RUNTIME_FILES.items():
-        for name in names.split():
-            source = posixpath.join(folder, name)
-            result[source] = ".runtime/" + source
     for skill, extra in SKILLS.items():
         for name in ["SKILL.md", *extra.split()]:
             source = posixpath.join(".agents/skills", skill, name)
@@ -143,6 +103,8 @@ def installed_markdown(data, source, locations):
             return match[0]
         relative = unquote(parts.path)
         original = posixpath.normpath(posixpath.join(posixpath.dirname(source), relative))
+        if original in ("README.md", "ROADMAP.md") or original.split("/")[0] == "docs":
+            return f"{match['label']} (в документации пакета, `{original}`)"
         if original == "AGENTS.md" or original.split("/")[0] in ("tests", "tools"):
             return f"{match['label']} (в исходниках, `{original}`)"
         if original not in locations:
@@ -188,11 +150,6 @@ def build_package(root, output):
         files[dest] = digest
         if data != raw:
             source_files[dest] = hashlib.sha256(raw).hexdigest()
-    for name in PLUGIN_FILES:
-        source = ".runtime/" + PLUGIN + "/" + name
-        dest = ".obsidian/" + PLUGIN + "/" + name
-        archive["payload/" + dest] = archive["payload/" + source]
-        files[dest] = files[source]
     manifest = dict(schema_version=1, files=files, source_files=source_files)
     archive["manifest.json"] = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()
 
@@ -213,7 +170,7 @@ def build_package(root, output):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Собрать установочный ZIP «Второго мозга».")
+    parser = argparse.ArgumentParser(description="Собрать установочный ZIP навыков «Второго мозга».")
     parser.add_argument("--output", type=Path, default=ROOT / "dist/second-brain.zip", help="путь к готовому ZIP")
     args = parser.parse_args()
     try:

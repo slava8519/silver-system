@@ -2,7 +2,7 @@
 
 [Русский](gantt.md) · English
 
-Open **Projects and Gantt → Plans → Plan Gantt** in the dashboard, or run the **Open Gantt** command in Obsidian Desktop. Both views let you select a row, open its source and edit its card. The plugin starts the server if needed. **Open in browser** keeps the current section and selected Gantt row. [Connect the plugin](../plugins/obsidian-gantt/README.md)
+Open **Projects and Gantt → Plans → Plan Gantt** in the browser dashboard (`second-brain --vault ... work` or the `open_web` MCP tool). Select any row to inspect its source (with `obsidian://` links for Obsidian Desktop), switch to presentation mode, or edit its card directly. [Open a working vault](guide.en.md#open-a-working-vault)
 
 In **Projects and Gantt**, the **Plans** filter shows plans and periods. **Open Gantt** applies this filter. Search the catalog by plan name, choose an area or create a plan. In the chart, select **About the plan** beside its name to switch plans, inspect participating projects and links, refresh the data or close the cycle. The equivalent project action is **About the project**.
 

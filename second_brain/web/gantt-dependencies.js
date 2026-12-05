@@ -1,7 +1,7 @@
 import {uiText} from "./workspace-language.js";
 import {openEditorDialog} from "./editor-dialog.js";
 import {dateText} from "./gantt-axis.js";
-import {planSourceLink} from "./obsidian-workspace.js";
+import {planSourceLink} from "./note-links.js";
 
 export function newWorkForm(ui, plan, trigger, finish) {
   const {node, option, labelled, button, notice, api} = ui;

@@ -1,12 +1,14 @@
-"""Install the verified contents of an extracted Second Brain package (Python 3.9+)."""
+"""Install or update Second Brain vault skills and starter structure (Python 3.9+)."""
 
 import argparse
 from contextlib import closing, contextmanager
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sqlite3
 import stat
 import subprocess
@@ -15,12 +17,45 @@ import tempfile
 import unicodedata
 
 
-BASE = ".runtime/package-manifest.json"
-PLUGIN = ".obsidian/plugins/obsidian-gantt/"
-PLUGIN_FILES = {"main.js", "server.js", "styles.css", "manifest.json"}
+BASE = ".agents/second-brain-manifest.json"
+LEGACY_BASE = ".runtime/package-manifest.json"
+LEGACY_PLUGIN = ".obsidian/plugins/obsidian-gantt/"
+LEGACY_PLUGIN_FILES = {"main.js", "server.js", "styles.css", "manifest.json"}
 SKILLS = ".agents/skills/"
 LEGACY = ".runtime/" + SKILLS
 HEX = re.compile(r"[0-9a-f]{64}\Z")
+
+STARTER_FOLDERS = (
+    "Inbox", "Directions", "Notes", "Projects", "People", "Plans", "Tasks", "Reports",
+    "Sources/Originals", "Sources/Processed", "Archive", "Settings/Formats", "Settings/Templates",
+)
+START_PAGES = {
+    "Home.md": (
+        "# Мой второй мозг\n\n[Первый шаг](Start-Here.md)\n\n"
+        "[Направления](Directions/) · [Заметки](Notes/) · [Проекты](Projects/)\n"
+    ),
+    "Start-Here.md": (
+        "# С чего начать\n\n"
+        "Выберите постоянную область своей жизни или работы и попросите ИИ "
+        "создать направление. Сохраните одно наблюдение своими словами. "
+        "Можно добавить другое название, по которому вы его вспомните.\n\n"
+        "Откройте новый чат и попросите найти наблюдение со ссылкой на строки "
+        "в файле. Следующее направление можно добавить тем же способом.\n"
+    ),
+}
+ENGLISH_START_PAGES = {
+    "Home.md": (
+        "# My Second Brain\n\n[First steps](Start-Here.md)\n\n"
+        "[Areas](Directions/) · [Notes](Notes/) · [Projects](Projects/)\n"
+    ),
+    "Start-Here.md": (
+        "# Getting started\n\nChoose an ongoing area of your life or work and ask your "
+        "assistant to create it. Save one observation in your own words. You can add "
+        "an alias you might use to find it again.\n\nOpen a new chat in this vault. Ask "
+        "about your observation and follow the citation to the line in your Markdown file.\n"
+    ),
+}
+LANGUAGE_FILE = "Settings/interface-language.txt"
 
 
 class InstallError(ValueError):
@@ -44,9 +79,14 @@ def relative(name):
 
 def managed(name):
     parts = relative(name).split("/")
-    if name.startswith(PLUGIN) and name[len(PLUGIN):] in PLUGIN_FILES:
+    return name.startswith(SKILLS) and len(parts) >= 4 and parts[2].startswith("brain-")
+
+
+def legacy_managed(name):
+    parts = relative(name).split("/")
+    if managed(name):
         return True
-    if name.startswith(SKILLS) and len(parts) >= 4 and parts[2].startswith("brain-"):
+    if name.startswith(LEGACY_PLUGIN) and name[len(LEGACY_PLUGIN):] in LEGACY_PLUGIN_FILES:
         return True
     return (name in (".runtime/README.md", ".runtime/ROADMAP.md") or
             (len(parts) >= 3 and parts[0] == ".runtime" and parts[1] in ("second_brain", "docs", "examples", "plugins")))
@@ -91,15 +131,16 @@ def unique_keys(pairs):
     return result
 
 
-def manifest(raw):
+def manifest(raw, *, allow_legacy=False):
     doc = json.loads(raw, object_pairs_hook=unique_keys)
     if not isinstance(doc, dict) or type(doc.get("schema_version")) is not int or doc["schema_version"] != 1:
         raise InstallError("Неизвестная версия манифеста.")
     files = doc.get("files")
     if not isinstance(files, dict) or not files:
         raise InstallError("В манифесте нет управляемых файлов.")
+    allowed = legacy_managed if allow_legacy else managed
     for name, value in files.items():
-        if not managed(name) or not isinstance(value, str) or not HEX.fullmatch(value):
+        if not allowed(name) or not isinstance(value, str) or not HEX.fullmatch(value):
             raise InstallError(f"Неожиданное назначение или SHA-256 в манифесте: {name}")
     sources = doc.get("source_files", {})
     if (not isinstance(sources, dict) or not sources.keys() <= files.keys()
@@ -138,9 +179,8 @@ def read_payload(package):
         if digest(value) != expected:
             raise InstallError(f"Содержимое не соответствует manifest.json: {name}")
         files[name] = value
-    required = {PLUGIN + name for name in PLUGIN_FILES} | {".runtime/second_brain/__main__.py"}
-    if required - files.keys():
-        raise InstallError("В манифесте отсутствуют обязательные файлы: " + ", ".join(sorted(required - files.keys())))
+    if not any(len(name.split("/")) == 4 and name.endswith("/SKILL.md") for name in files):
+        raise InstallError("В манифесте отсутствуют обязательные файлы навыков (SKILL.md).")
     return data, files
 
 
@@ -172,20 +212,26 @@ def raise_error(error):
     raise error
 
 
-def initialize_template(staging, payload, language):
-    # Run only manifest-verified runtime bytes, separate from the owner's installed code.
-    runtime = staging / "program"
-    for name, value in payload.items():
-        if name.startswith(".runtime/second_brain/"):
-            path = runtime / name[len(".runtime/"):]
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(value)
+def initialize_template(staging, language):
     template = staging / "vault"
-    launcher = "import runpy,sys;sys.path.insert(0,sys.argv.pop(1));runpy.run_module('second_brain',run_name='__main__')"
-    subprocess.run([sys.executable, "-I", "-B", "-c", launcher, str(runtime), "--vault", str(template),
-                    "init", "--lang", language], cwd=staging, check=True, stdout=subprocess.DEVNULL)
-    with (template / "Start-Here.md").open("a", encoding="utf-8") as starter:
-        starter.write("\n[English user guide](.runtime/docs/guide.en.md) · [Русский справочник](.runtime/docs/guide.md)\n")
+    cli = shutil.which("second-brain")
+    if cli:
+        subprocess.run([cli, "--vault", str(template), "init", "--lang", language],
+                       cwd=staging, check=True, stdout=subprocess.DEVNULL)
+        return template
+    if importlib.util.find_spec("second_brain") is not None:
+        subprocess.run([sys.executable, "-B", "-m", "second_brain", "--vault", str(template),
+                        "init", "--lang", language], cwd=staging, check=True, stdout=subprocess.DEVNULL)
+        return template
+    template.mkdir(parents=True, exist_ok=True)
+    for folder in STARTER_FOLDERS:
+        (template / folder).mkdir(parents=True, exist_ok=True)
+    pages = dict(ENGLISH_START_PAGES if language == "en" else START_PAGES)
+    pages[LANGUAGE_FILE] = language + "\n"
+    for filename, text in pages.items():
+        path = template / filename
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
     return template
 
 
@@ -279,26 +325,31 @@ class Plan:
                 self.directories.add(name)
             else:
                 self.default(name, path.read_bytes())
-    def configure(self, python, first_install, language):
+
+    def configure(self, first_install, language):
         instructions = (
             "# Второй мозг\n\nРабочее хранилище — папка с этим файлом. Выбирай навыки из "
             "`.agents/skills/` и читай соответствующий `SKILL.md`. Если к хранилищу подключён "
-            "MCP-сервер `second-brain`, используй его инструменты напрямую. Иначе переходи к "
-            "резервному CLI (`second-brain --vault .`, `./brain` или из рабочего каталога "
-            f"`.runtime` через Python `{python}` с аргументами `-m second_brain --vault ..`). "
+            "MCP-сервер `second-brain`, используй его инструменты напрямую. Иначе используй "
+            "установленный CLI `second-brain --vault .` (или `python3 -m second_brain --vault .`). "
             "Пути записей отсчитывай от корня хранилища.\n")
         if language == "en":
             instructions = (
                 "# Second Brain\n\nThis folder is the working vault. Choose a skill in `.agents/skills/` "
                 "and read its `SKILL.md`. When the `second-brain` MCP server is connected for this vault, "
-                "use its MCP tools directly. Otherwise fall back to CLI (`second-brain --vault .`, `./brain`, "
-                f"or run from `.runtime` with Python `{python}` and the arguments `-m second_brain --vault ..`). "
+                "use its MCP tools directly. Otherwise fall back to the installed CLI "
+                "`second-brain --vault .` (or `python3 -m second_brain --vault .`). "
                 "Resolve record paths from the vault root.\n")
-        self.instruction("AGENTS.md", instructions.encode("utf-8"),
-            lambda text: b".agents/skills" in text and (b".runtime" in text or b"./brain" in text), first_install)
+        self.instruction(
+            "AGENTS.md",
+            instructions.encode("utf-8"),
+            lambda text: b".agents/skills" in text and (
+                b"second-brain" in text or b"second_brain" in text or b"./brain" in text or b".runtime" in text
+            ),
+            first_install,
+        )
         self.instruction("CLAUDE.md", b"@AGENTS.md\n", lambda text: any(
             line.strip() in (b"@AGENTS.md", b"@./AGENTS.md") for line in text.splitlines()), first_install)
-        self.default(PLUGIN + "data.json", json_bytes({"programDir": str(self.root / ".runtime"), "python": python}))
 
 
 def replace(path, expected, value):
@@ -341,9 +392,11 @@ def commit(plan):
                 path.mkdir()
                 created.append(path)
         # The previous manifest owns upstream retirements. Publish the new baseline
-        # after those, but before discarding the last evidence of a legacy override.
-        order = sorted(plan.changes, key=lambda k: (k.startswith(LEGACY), k == BASE, plan.changes[k][1] is None,
-                                                   k.startswith(".runtime/"), k))
+        # after those, before removing any legacy manifest or legacy skill copy.
+        order = sorted(
+            plan.changes,
+            key=lambda k: (k.startswith(LEGACY), k == LEGACY_BASE, k == BASE, plan.changes[k][1] is None, k),
+        )
         for name in order:
             before, after = plan.changes[name]
             path = inside(plan.root, name)
@@ -384,7 +437,8 @@ def write_backup(backup, plan, data):
             raise InstallError("Исходные версии расходятся с прежней резервной копией.")
         originals = saved
     for name, sha in originals.items():
-        if not (managed(name) or name.startswith(LEGACY) and len(relative(name)[len(LEGACY):].split("/")) >= 2
+        if not (legacy_managed(name) or name == LEGACY_BASE
+                or name.startswith(LEGACY) and len(relative(name)[len(LEGACY):].split("/")) >= 2
                 or name.startswith(SKILLS) and len(relative(name)[len(SKILLS):].split("/")) >= 2):
             raise InstallError(f"Неожиданный путь в резервной копии: {name}")
         path = inside(backup, name)
@@ -425,6 +479,21 @@ def install_lock(root):
         os.close(fd)
 
 
+def _retired_directories(root, changes, legacy_directories):
+    directories = set(legacy_directories)
+    plugin_root = LEGACY_PLUGIN.rstrip("/")
+    for name, (_, after) in changes.items():
+        if after is not None:
+            continue
+        if name.startswith(".runtime/"):
+            for parent in Path(name).parents:
+                if parent != Path(".") and (parent == Path(".runtime") or parent.parts[0] == ".runtime"):
+                    directories.add(root / parent)
+        elif name.startswith(LEGACY_PLUGIN):
+            directories.add(root / plugin_root)
+    return directories
+
+
 def install(package, destination, backup_dir=None, should_install=None, *, language="ru"):
     if language not in ("ru", "en"):
         raise InstallError("Choose English (en) or Russian (ru).")
@@ -450,18 +519,32 @@ def install(package, destination, backup_dir=None, should_install=None, *, langu
             return {"vault": str(root), "filesChanged": 0, "backup": None}
         stage = Path(temporary)
         previous_raw = content(inside(root, BASE))
-        previous = manifest(previous_raw) if previous_raw is not None else None
+        legacy_base_raw = content(inside(root, LEGACY_BASE))
+        if previous_raw is not None:
+            previous = manifest(previous_raw)
+        elif legacy_base_raw is not None:
+            previous = manifest(legacy_base_raw, allow_legacy=True)
+        else:
+            previous = None
         legacy, legacy_directories = migration_files(root)
         portable_paths(files.keys() | (previous or {}).get("files", {}).keys() | legacy.keys())
         plan = Plan(root)
         plan.program(data, files, previous, legacy, bool(backup))
         if plan.conflicts:
             raise InstallError("Установка требует сверки:\n" + "\n".join(plan.conflicts))
-        first_install = previous is None and not inside(root, ".runtime/second_brain/__main__.py").is_file()
+        has_installed = (
+            any(inside(root, name).is_file() for name in files)
+            or inside(root, ".runtime/second_brain/__main__.py").is_file()
+        )
+        first_install = previous is None and not has_installed
         if first_install:
-            plan.seed(initialize_template(stage, files, language))
+            plan.seed(initialize_template(stage, language))
         if previous is None:
-            plan.configure(sys.executable, first_install, language)
+            plan.configure(first_install, language)
+        if legacy_base_raw is not None:
+            plan.file(LEGACY_BASE, legacy_base_raw, None)
+            if backup:
+                plan.backup[LEGACY_BASE] = legacy_base_raw
         plan.file(BASE, previous_raw, json_bytes(data))
         if backup and (plan.backup or inside(backup, "backup-manifest.json").exists()):
             write_backup(backup, plan, data)
@@ -473,8 +556,9 @@ def install(package, destination, backup_dir=None, should_install=None, *, langu
             plan.root.rename(root)
         else:
             commit(plan)
-        # Only remove directories emptied by this migration.
-        for parent in sorted(legacy_directories, key=lambda p: len(p.parts), reverse=True):
+        # Only remove directories emptied by this migration or retirement.
+        cleanup_dirs = _retired_directories(root, plan.changes, legacy_directories)
+        for parent in sorted(cleanup_dirs, key=lambda p: len(p.parts), reverse=True):
             path = inside(root, parent.relative_to(root).as_posix())
             if path.is_dir() and not any(path.iterdir()):
                 path.rmdir()
@@ -487,7 +571,7 @@ def main():
     parser.add_argument("vault", type=Path, help="vault folder / путь к хранилищу")
     parser.add_argument("--lang", choices=("ru", "en"), default="ru",
                         help="language for a new vault / язык нового хранилища (ru, en)")
-    parser.add_argument("--backup-dir", type=Path, help="back up replaced program files outside the vault / "
+    parser.add_argument("--backup-dir", type=Path, help="back up replaced files outside the vault / "
                         "сохранить заменяемые файлы прежней установки вне хранилища")
     args = parser.parse_args()
     try:

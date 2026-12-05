@@ -1,9 +1,0 @@
-{
-  "id": "obsidian-gantt",
-  "name": "Второй мозг",
-  "version": "0.2.0",
-  "minAppVersion": "1.7.2",
-  "description": "Открывает админку текущего хранилища во вкладке Obsidian и управляет локальным сервером.",
-  "author": "Second Brain",
-  "isDesktopOnly": true
-}

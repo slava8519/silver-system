@@ -1,7 +1,6 @@
 import {uiLocale, uiText} from "./workspace-language.js";
 import {openEditorDialog} from "./editor-dialog.js";
 import {markdownEditor} from "./markdown-editor.js";
-import {openObsidianSource} from "./obsidian-workspace.js";
 import {resultURL} from "./gantt-okr-values.js";
 import {recordedSpan} from "./gantt-rows.js";
 import {workEvents} from "./gantt-work-events.js";
@@ -21,17 +20,7 @@ function authorText(entry) {
 export function cardLinks(ui, root) {
   return function markdownLink(name, path, source, line, subpath) {
     const href = "obsidian://open?path=" + encodeURIComponent(root + "/" + path + (subpath || ""));
-    const a = ui.link(name, href, "text-link");
-    if (ui.embedded && window.parent !== window) a.addEventListener("click", async event => {
-      event.preventDefault();
-      try {
-        const ref = source ? await ui.api("citation", {
-          id: source.id, line: source.line, ref: source.ref, ...(source.archivePlan && {archivePlan:source.archivePlan})
-        }) : {path, start: line};
-        openObsidianSource(ref.path, ref.start, subpath);
-      } catch (error) { a.after(ui.notice(error.message)); }
-    });
-    return a;
+    return ui.link(name, href, "text-link");
   };
 }
 
@@ -43,8 +32,6 @@ export function evidenceLink(ui, root, source, label) {
     if (!match || source.id !== match[1] || !Number.isSafeInteger(source.line) || source.line < 1) return null;
     href = `/original/${source.id}?start=${source.line}`;
     label = uiText("Открыть оригинал");
-  } else if (ui.embedded) {
-    return cardLinks(ui, root)(label || uiText("Открыть строку в Obsidian ↗"), source.path, source);
   } else {
     if (!source.href) return null;
     let url;
@@ -53,8 +40,8 @@ export function evidenceLink(ui, root, source, label) {
     href = url.href;
   }
   const a = ui.link(label || uiText("Проверить источник ↗"), href, "text-link");
-  // The Obsidian iframe can navigate to the verified original but cannot open a popup.
-  if (!ui.embedded) { a.target = "_blank"; a.rel = "noopener"; }
+  a.target = "_blank";
+  a.rel = "noopener";
   return a;
 }
 
@@ -89,7 +76,7 @@ export function rowInspector(ui, settings) {
   const prose = (text, style, journalEntry) => inspectorText(ui, style, text, task.textPath || task.path, markdownLink, journalEntry);
   const cardActions = node("div", "work-tools");
   if (task.path && task.stored !== false) cardActions.append(markdownLink(readOnly ? uiText("Открыть снимок в Obsidian ↗") : uiText("Открыть карточку в Obsidian ↗"), task.path));
-  if (!ui.compact && !readOnly && group?.kind !== "group") cardActions.append(link(uiText("Показать связи"), "#map?" + new URLSearchParams({id:task.id}), "text-link"));
+  if (!readOnly && group?.kind !== "group") cardActions.append(link(uiText("Показать связи"), "#map?" + new URLSearchParams({id:task.id}), "text-link"));
 
   function byline(entry) {
     const parts = [authorText(entry)];

@@ -219,19 +219,17 @@ test("card reader formats a note and opens headings, named wiki links and origin
 });
 
 
-test("reports preserve source routes in the bound iframe and open Markdown references in the reader", () => {
+test("reports open source routes in a new tab and open Markdown references in the reader", () => {
   globalThis.document = {createElement: name => new Element(name)};
   const issue = {path:"Reports/Weekly/Issue.md", vaultName:"Демо"};
   const link = (label, href) => Object.assign(new Element("a"), {textContent:label, href});
   const body = "[цитата](/report-source/123?index=1) [Гант](/#plan/period) [заметка](../../Notes/Proof.md#Итог) [[Proof]]";
-  for (const embedded of [false, true]) {
-    const doc = recordDocument(issue, body, {link, embedded}, {reportLinks:true});
-    const [source, gantt, note, short] = doc.elements("p")[0].elements("a");
-    assert.equal(source.href, "/report-source/123?index=1");
-    assert.equal(gantt.href, "/#plan/period");
-    assert.equal(source.target, embedded ? undefined : "_blank");
-    assert.equal(gantt.target, source.target);
-    assert.equal(new URLSearchParams(note.href.split("?")[1]).get("section"), "Итог");
-    assert.equal(new URLSearchParams(short.href.split("?")[1]).get("path"), "Proof.md");
-  }
+  const doc = recordDocument(issue, body, {link}, {reportLinks:true});
+  const [source, gantt, note, short] = doc.elements("p")[0].elements("a");
+  assert.equal(source.href, "/report-source/123?index=1");
+  assert.equal(gantt.href, "/#plan/period");
+  assert.equal(source.target, "_blank");
+  assert.equal(gantt.target, "_blank");
+  assert.equal(new URLSearchParams(note.href.split("?")[1]).get("section"), "Итог");
+  assert.equal(new URLSearchParams(short.href.split("?")[1]).get("path"), "Proof.md");
 });

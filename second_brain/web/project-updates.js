@@ -3,7 +3,6 @@ import {openEditorDialog} from "./editor-dialog.js";
 import {markdownEditor} from "./markdown-editor.js";
 import {dateText} from "./gantt-axis.js";
 import {recordDocument} from "./record-document.js";
-import {openObsidianSource} from "./obsidian-workspace.js";
 
 export function projectUpdatesPanel(ui, project, afterSave) {
   const {node, button, notice} = ui;
@@ -70,8 +69,7 @@ export function projectEvents(ui, project, includeArchived = false) {
       appendSources(ui, li, row);
       if (row.archiveId) {
         const label = uiText("Архив · строка ") + row.line;
-        li.append(ui.compact ? button(label, "text-link", () => openObsidianSource(row.path, row.line)) :
-          link(label, "#record?" + new URLSearchParams({path:row.path, line:row.line}), "text-link"));
+        li.append(link(label, "#record?" + new URLSearchParams({path:row.path, line:row.line}), "text-link"));
       }
       events.append(li);
     }
@@ -110,8 +108,7 @@ export function projectEvents(ui, project, includeArchived = false) {
     const list = node("ul");
     for (const archive of current.archives) {
       const item = node("li");
-      const open = ui.compact ? button(archive.quarter, "text-link", () => openObsidianSource(archive.path)) :
-        link(archive.quarter, "#record?" + new URLSearchParams({path:archive.path}), "text-link");
+      const open = link(archive.quarter, "#record?" + new URLSearchParams({path:archive.path}), "text-link");
       open.title = archive.path;
       item.append(open);
       list.append(item);

@@ -17,7 +17,7 @@ description: Проверить целостность второго мозга
 
 Язык веб-оболочки переключается параметром `lang` в `open_web` (`--lang` в `init` и `work`) или ссылкой **English / Русский** в шапке. Цитируй записи на языке оригинала.
 
-В настольном Obsidian значок **Второй мозг** запускает веб-оболочку текущего хранилища, **Открыть в браузере** открывает текущий раздел, а **Остановить админку** выключает экземпляр (инструкция в `.runtime/plugins/obsidian-gantt/README.md` или `plugins/obsidian-gantt/README.md`). При выключенной оболочке используй MCP или CLI. Для тренировочных копий вне рабочего хранилища в исходниках есть генераторы `examples/working_vault.py`, `examples/inbox_vault.py`, `examples/planning_vault.py` и `examples/gantt_vault.py`.
+Веб-оболочка открывается в браузере через MCP `open_web(...)` или CLI `second-brain --vault "$VAULT" work --port 0`; при выключенной оболочке все операции чтения и записи доступны через MCP и CLI. Заметки можно одновременно открывать и править в Obsidian. Для тренировочных копий вне рабочего хранилища в исходниках есть генераторы `examples/working_vault.py`, `examples/inbox_vault.py`, `examples/planning_vault.py` и `examples/gantt_vault.py`.
 
 ## Проверить хранилище
 

@@ -1,5 +1,4 @@
 import {uiLocale, uiText} from "./workspace-language.js";
-import {openObsidianSource} from "./obsidian-workspace.js";
 const pageSize = 5;
 const typeNames = {direction: uiText("Направление"), project: uiText("Проект"), note: uiText("Заметка"), task: uiText("Задача"), plan: uiText("План")};
 const countForms = {
@@ -67,7 +66,7 @@ export function relationCardURL(card, root) {
   return markdown();
 }
 
-export async function mountRelationMap(view, {api, params, node, link, button, pageHead, counted, embedded}) {
+export async function mountRelationMap(view, {api, params, node, link, button, pageHead, counted}) {
   let state = new URLSearchParams(params);
   let serial = 0;
   let timer;
@@ -318,10 +317,6 @@ export async function mountRelationMap(view, {api, params, node, link, button, p
     const href = relationCardURL(card, result.root);
     const markdown = href.startsWith("obsidian:");
     const open = link(markdown ? uiText("Открыть карточку в Obsidian ↗") : uiText("Открыть карточку"), href, "text-link rm-open");
-    if (embedded && markdown) open.addEventListener("click", event => {
-      event.preventDefault();
-      openObsidianSource(card.path);
-    });
     heading.append(text, open);
     content.append(heading);
     if (!result.groups.length && card.status !== "unavailable") content.append(node("p", "muted",

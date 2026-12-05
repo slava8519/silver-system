@@ -44,9 +44,9 @@ Skills are Markdown files with names and descriptions. Connect `.agents/skills/`
 
 ## Open a working vault
 
-From the installed vault’s `.runtime` folder run `python3 -m second_brain --vault .. work --port 0` (on Windows, `py -3 -m second_brain --vault .. work --port 0`). Open the URL printed in the terminal. [Install from the repository](../README.md#install-with-codex-or-claude-code)
+Run `second-brain --vault "/path/to/MyVault" work --port 0` (or ask your AI assistant via the `open_web` MCP tool; from a source checkout, run `python3 -m second_brain --vault "/path/to/MyVault" work --port 0`) and open the URL printed in the terminal. [macOS & MCP setup](macos-setup.md) · [README](../README.md#install-the-package)
 
-In Obsidian Desktop, select **Second Brain** on the ribbon to launch the current vault’s dashboard in a tab. **Open in browser** opens the same section in your default browser. To stop the server, use the tab’s **… → Stop dashboard** action. [Plugin connection and settings](../plugins/obsidian-gantt/README.md)
+You can open and edit the same Markdown files in Obsidian Desktop at any time — `obsidian://` links in the web dashboard jump directly to the underlying note.
 
 You need Python 3.9+ with SQLite FTS5. For the workshop example, run `python3 examples/working_vault.py local/WorkshopVault` if the directory does not yet exist. Its Obsidian home page is `local/WorkshopVault/Home.md`. Start the dashboard from the source checkout.
 
@@ -113,7 +113,7 @@ Select **Проверить восстановление базы** and choose *
 
 In the plan list open **План недели** and choose **About the plan → Close cycle…**. After confirmation, ask Codex to create **План следующей недели** and include the existing task **Проверить восстановление базы**. If the new plan’s forecast changes, the closed Gantt chart keeps the date recorded at closure. [Closing a cycle](gantt.en.md#close-a-cycle)
 
-[Example plans in three areas](http://127.0.0.1:8768/#activity?view=plans) · [Try the Маяк example](gantt.en.md#practice-walkthrough) · [Obsidian plugin](../plugins/obsidian-gantt/README.md)
+[Example plans in three areas](http://127.0.0.1:8768/#activity?view=plans) · [Try the Маяк example](gantt.en.md#practice-walkthrough) · [macOS & MCP setup](macos-setup.md)
 
 ## Reports and templates
 
@@ -169,7 +169,7 @@ Ask Codex, **“In GanttLab, write a review for 16–22 November from the closed
 
 Each statement in **Events of the week** links to a dated entry or confirmed completion. **At closure** shows what was known about each task when the plan closed. A Gantt link selects the relevant row. A Source link opens its evidence, and Markdown links open the records in Obsidian. Set the title and grouping of future issues in `Settings/Formats/Weekly.md`. [Weekly review skill and commands](../.agents/skills/brain-weekly-review/SKILL.md)
 
-**Snapshot · line N** opens the exact task row in a closed plan. Select the link in the dashboard while reading the issue. In Obsidian the desktop plugin handles links without a Gantt server URL. **Plan file · Cycle outcome** goes to the start of that section.
+**Snapshot · line N** opens the exact task row in a closed plan directly in the web dashboard while reading the issue. **Plan file · Cycle outcome** goes to the start of that section.
 
 ## Project activity
 
@@ -251,7 +251,7 @@ After processing, the file moves to `Archive/Inbox/` with its original name and 
 
 ## Save the outcome of an AI conversation
 
-At the end of a conversation with a connected vault, ask **“Save this to Inbox.”** For part of a long discussion specify a topic or message, such as **“Save only the comparison of samples A and B and my decision to assess them again.”** In the vault project invoke `$brain-chat-intake` explicitly, or use `$second-brain:brain-chat-intake` from another Codex chat with the configured plugin. [Skill instructions](../.agents/skills/brain-chat-intake/SKILL.md) · [Set up the plugin](../README.md#codex-plugin)
+At the end of a conversation with a connected vault, ask **“Save this to Inbox.”** For part of a long discussion specify a topic or message, such as **“Save only the comparison of samples A and B and my decision to assess them again.”** With the MCP server connected or inside the vault folder, you can also invoke `$brain-chat-intake` explicitly. [Skill instructions](../.agents/skills/brain-chat-intake/SKILL.md) · [MCP setup](macos-setup.md)
 
 Inbox receives one Markdown note identifying who observed, proposed or decided what. Your statement that sample B retained a dry woody note after an hour is an observation. An AI suggestion to compare samples tomorrow remains a suggestion. If you then say you will compare them on blotters tomorrow, your statement supports a next step. The response links to the file. Later ask **“Process all new items”** to distribute confirmed material to cards.
 

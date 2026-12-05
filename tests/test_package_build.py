@@ -12,7 +12,8 @@ import unittest
 from urllib.parse import unquote, urlsplit
 from zipfile import ZipFile
 
-from tools import build_package
+from second_brain import storage
+from tools import build_package, install
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,11 +24,10 @@ class PackageBuildTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / "source"
-            for name in [*build_package.inventory(), "tools/install.py"]:
+            for name in [*build_package.inventory(), "tools/install.py", "second_brain/__main__.py"]:
                 path = source / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / name, path)
-            shutil.copytree(ROOT / "plugins/second-brain", source / "plugins/second-brain")
             output = root / "package.zip"
             build_package.build_package(source, output)
             extracted = root / "package"
@@ -35,6 +35,9 @@ class PackageBuildTests(unittest.TestCase):
                 package.extractall(extracted)
             vault = root / "Vault"
             subprocess.run([sys.executable, str(extracted / "install.py"), str(vault)], capture_output=True, check=True)
+            self.assertFalse((vault / ".runtime").exists())
+            self.assertFalse((vault / ".obsidian").exists())
+            self.assertTrue((vault / install.BASE).is_file())
             compare = vault / ".agents/skills/brain-update/scripts/compare.py"
             for options in ([], ["--base", str(source)]):
                 result = subprocess.run([sys.executable, str(compare), "--vault", str(vault), "--target", str(source),
@@ -43,6 +46,9 @@ class PackageBuildTests(unittest.TestCase):
                 self.assertEqual((report["installation"], report["differenceCount"], report["items"]), ("recognized", 0, []))
 
     def test_build_from_unversioned_sources_is_reproducible_and_excludes_local_files(self):
+        self.assertEqual(install.STARTER_FOLDERS, storage.FOLDERS)
+        self.assertEqual(install.START_PAGES, storage.START_PAGES)
+        self.assertEqual(install.ENGLISH_START_PAGES, storage.ENGLISH_START_PAGES)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "source"
             for source in [*build_package.inventory(), "tools/install.py", "tools/build_package.py"]:
@@ -52,7 +58,7 @@ class PackageBuildTests(unittest.TestCase):
             for scratch in ("private/mapping.md", "local/work.md", ".git/config", "docs/notes.md",
                             "second_brain/debug.py", "second_brain/web/scratch.js",
                             ".agents/skills/brain-private/SKILL.md", ".agents/skills/brain-ask/tmp.md",
-                            "plugins/obsidian-gantt/data.json", ".obsidian/workspace.json"):
+                            ".obsidian/workspace.json"):
                 path = root / scratch
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("UNPUBLISHED")
@@ -60,7 +66,7 @@ class PackageBuildTests(unittest.TestCase):
             subprocess.run(command, cwd=root, check=True, capture_output=True)
             first = root / "dist/second-brain.zip"
             destination = Path(temporary) / "elsewhere/ready.zip"
-            os.utime(root / "docs/guide.md", (1_000_000_000, 1_000_000_000))
+            os.utime(root / ".agents/skills/brain-start/SKILL.md", (1_000_000_000, 1_000_000_000))
             subprocess.run([*command, "--output", str(destination)], cwd=root, check=True, capture_output=True)
             self.assertEqual(destination.read_bytes(), first.read_bytes())
 
@@ -79,29 +85,12 @@ class PackageBuildTests(unittest.TestCase):
                         data = package.read("payload/" + path)
                         self.assertEqual(hashlib.sha256(data).hexdigest(), digest)
                         self.assertNotEqual(data, b"UNPUBLISHED")
-                        self.assertNotIn(".runtime/.agents", path)
-                self.assertIn(".runtime/second_brain/web/note-links.js", files)
-                self.assertIn(".runtime/second_brain/web/record-document.js", files)
-                for removed in (
-                    ".runtime/second_brain/demo.py",
-                    ".runtime/second_brain/demo_cleanup.py",
-                    ".runtime/second_brain/examples.py",
-                    ".runtime/second_brain/legacy_examples.py",
-                    ".runtime/second_brain/web/index.html",
-                    ".runtime/second_brain/web/en/index.html",
-                    ".runtime/second_brain/web/app.js",
-                    ".runtime/second_brain/web/demo-language.js",
-                    ".runtime/second_brain/web/demo-cleanup.js",
-                ):
-                    self.assertNotIn(removed, files)
+                        self.assertTrue(path.startswith(".agents/skills/brain-"))
+                        self.assertFalse(path.startswith(".runtime/"))
+                        self.assertFalse(path.startswith(".obsidian/"))
+                self.assertIn(".agents/skills/brain-start/SKILL.md", files)
                 self.assertIn(".agents/skills/brain-chat-intake/SKILL.md", files)
                 self.assertIn(".agents/skills/brain-update/scripts/compare.py", files)
-                plugin = "plugins/obsidian-gantt/"
-                active = {path for path in files if path.startswith(".obsidian/")}
-                self.assertEqual(active, {".obsidian/" + plugin + name for name in
-                                         ("manifest.json", "main.js", "server.js", "styles.css")})
-                for path in active:
-                    self.assertEqual(files[path], files[path.replace(".obsidian/", ".runtime/", 1)])
 
     def test_installed_links_and_source_hashes(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -126,19 +115,21 @@ class PackageBuildTests(unittest.TestCase):
                         target = posixpath.normpath(posixpath.join(posixpath.dirname(dest), unquote(link.path)))
                         with self.subTest(document=dest, link=url):
                             self.assertTrue(target in paths or any(name.startswith(target + "/") for name in paths))
-                guide = package.read("payload/.runtime/docs/guide.md").decode()
-                self.assertIn("(../../.agents/skills/brain-ask/SKILL.md)", guide)
-                self.assertIn("(../README.md)", guide)
-                self.assertNotIn("](../tests/)", guide)
-                plugin = package.read("payload/.runtime/plugins/obsidian-gantt/README.md").decode()
-                self.assertIn("(../../../.agents/skills/brain-vault/SKILL.md)", plugin)
+                start_skill = package.read("payload/.agents/skills/brain-start/SKILL.md").decode()
+                self.assertIn("(в документации пакета, `docs/macos-setup.md`)", start_skill)
+                self.assertNotIn("../../../docs/macos-setup.md", start_skill)
+                okr_ref = package.read("payload/.agents/skills/brain-plan/references/okr-progress.md").decode()
+                self.assertIn("(в документации пакета, `docs/guide.md`)", okr_ref)
+                self.assertNotIn("../../../../docs/guide.md", okr_ref)
 
-    def test_active_skill_can_link_back_into_runtime(self):
+    def test_active_skill_docs_links_rewrite_to_package_docs_text(self):
         paths = build_package.inventory()
         source = ".agents/skills/brain-start/SKILL.md"
         sample = b"[Guide](../../../docs/guide.md#one)\n```markdown\n[example](foo)\n```\n"
-        self.assertEqual(build_package.installed_markdown(sample, source, paths),
-                         sample.replace(b"../../../docs/", b"../../../.runtime/docs/"))
+        self.assertEqual(
+            build_package.installed_markdown(sample, source, paths),
+            "Guide (в документации пакета, `docs/guide.md`)\n```markdown\n[example](foo)\n```\n".encode("utf-8"),
+        )
 
     def test_required_source_symlink_is_rejected_before_a_previous_zip_is_replaced(self):
         with tempfile.TemporaryDirectory() as temporary:

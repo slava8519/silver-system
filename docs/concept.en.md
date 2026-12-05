@@ -175,7 +175,7 @@ The demo opens a separate vault. It shows how one person can return to a technic
 
 ### Manage a working vault
 
-Open an existing vault’s dashboard with the **Second Brain** button in desktop Obsidian or the `work` command in a terminal. The Obsidian tab lets the owner open the current section in the system browser and stop the local server. [Obsidian setup](guide.en.md#open-a-working-vault) · [Plugin instructions](../plugins/obsidian-gantt/README.md)
+Open an existing vault’s dashboard in a browser with the `second-brain --vault ... work` command or the `open_web` MCP tool. Edit the underlying Markdown notes directly in Obsidian at any time and follow `obsidian://` links from the dashboard back to the source file. [Working vault setup](guide.en.md#open-a-working-vault) · [macOS & MCP setup](macos-setup.md)
 
 In WorkshopVault, select **Городская типография** (City Print Shop), open its two projects and put the meeting minutes in Inbox. Ask Codex what was decided about the projects. The `ask` command returns excerpts with source lines and works with the dashboard closed. A new read picks up edits made in Obsidian. Before changing a card, the dashboard and CLI check the file version they originally read. [Working vault instructions](guide.en.md#open-a-working-vault) · [Workshop data](../examples/working_vault.py)
 

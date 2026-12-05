@@ -2,7 +2,7 @@ import {uiLocale, uiText} from "./workspace-language.js";
 import {openEditorDialog} from "./editor-dialog.js";
 import {dateLabels, dateText, dayOf, isoDay} from "./gantt-axis.js";
 import {cardLinks} from "./gantt-detail.js";
-import {planSourceLink} from "./obsidian-workspace.js";
+import {planSourceLink} from "./note-links.js";
 import {readinessText} from "./gantt-detail-text.js";
 import {planScopeLabel} from "./gantt-scope.js";
 import {evidence} from "./gantt-okr-source.js";

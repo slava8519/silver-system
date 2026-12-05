@@ -246,9 +246,7 @@ export function planningView(ui) {
         if (!value) continue;
         const rendered = key !== "status" && dayOf(value) !== null ? dateText(value) : value;
         const text = label + " · " + rendered;
-        const field = plan.project.stateSources[key];
-        const item = ui.compact ? cardLinks(ui, root)(text, plan.path, null, field?.line)
-          : link(text, "#record/" + encodeURIComponent(id) + "?" + new URLSearchParams({field: key}), "text-link");
+        const item = link(text, "#record/" + encodeURIComponent(id) + "?" + new URLSearchParams({field: key}), "text-link");
         projectFacts.append(item);
       }
       projectFacts.hidden = !projectFacts.childElementCount;
@@ -263,11 +261,10 @@ export function planningView(ui) {
     const navigation = node("div", "work-tools gantt-navigation");
     if (projectView) {
       showProjectFacts();
-      const card = ui.compact ? cardLinks(ui, root)(uiText("Карточка проекта ↗"), plan.path)
-        : link(uiText("Карточка проекта"), "#record/" + encodeURIComponent(id), "text-link");
+      const card = link(uiText("Карточка проекта"), "#record/" + encodeURIComponent(id), "text-link");
       navigation.append(link(uiText("← Проекты и Гант"), "#activity", "back-link"), card);
     } else navigation.append(link(uiText("← Все планы"), "#activity?view=plans", "back-link"), okrLink(ui, planId));
-    if (!ui.compact) navigation.append(link(uiText("Показать связи"), "#map?" + new URLSearchParams({id}), "text-link"));
+    navigation.append(link(uiText("Показать связи"), "#map?" + new URLSearchParams({id}), "text-link"));
     context.append(node("span", "gantt-vault-name", vault), actions, navigation);
     if (projectView) context.append(projectFacts, projectUpdates);
     if (!projectView) {

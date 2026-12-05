@@ -1,7 +1,7 @@
 import {boardURL} from "./gantt-okr-values.js";
 
 // A bookmark has no in-app predecessor. Return to the nearest enclosing view.
-export function parentView(hash, compact = false) {
+export function parentView(hash) {
   const [route, query] = hash.slice(1).split("?");
   const [page, id] = route.split("/");
   const params = new URLSearchParams(query);
@@ -9,7 +9,7 @@ export function parentView(hash, compact = false) {
     case "record":
       return id && query ? "#record/" + id : "#records";
     case "edit": return "#record/" + id;
-    case "new": return compact ? "#activity" : "#records";
+    case "new": return "#records";
     case "person": return "#people";
     case "people":
       if (params.has("team")) return "#people?view=teams";
@@ -30,13 +30,13 @@ export function parentView(hash, compact = false) {
     case "map-help": return "#map" + (query ? "?" + query : "");
     case "map": return query ? "#map" : "#overview";
     case "activity-help": return "#activity" + (query ? "?" + query : "");
-    case "activity": return compact ? null : "#overview";
+    case "activity": return "#overview";
     case "overview": case "": return null;
     default: return "#overview";
   }
 }
 
-export function workspaceBack(anchor, compact) {
+export function workspaceBack(anchor) {
   let replacing = false;
   function previousView() {
     // Navigation entries identify the actual predecessor after Back, Forward and reload.
@@ -48,7 +48,7 @@ export function workspaceBack(anchor, compact) {
     return previous.hash || "#overview";
   }
   function update() {
-    const target = previousView() || parentView(location.hash, compact);
+    const target = previousView() || parentView(location.hash);
     anchor.hidden = !target;
     if (target) anchor.setAttribute("href", target);
   }

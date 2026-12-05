@@ -1,5 +1,4 @@
 import {english, uiText} from "./workspace-language.js";
-import { openObsidianSource, workspaceLink } from "./obsidian-workspace.js";
 import { workspaceBack } from "./workspace-navigation.js";
 import { intakeViews } from "./intake.js";
 import { planningView } from "./gantt.js";
@@ -40,13 +39,7 @@ import { showVaultCheck } from "./vault-check.js";
       sectionPicker.focus();
     }
   });
-  const query = new URLSearchParams(location.search);
-  const compact = query.get("embed") === "1";
-  const fullWorkspace = query.get("embed") === "workspace";
-  const embedded = compact || fullWorkspace;
-  document.body.classList.toggle("gantt-embed", compact);
-  document.body.classList.toggle("workspace-embed", fullWorkspace);
-  const updateBack = workspaceBack(document.getElementById("workspace-back"), compact);
+  const updateBack = workspaceBack(document.getElementById("workspace-back"));
   const typeNames = { direction: uiText("Направление"), project: uiText("Проект"), note: uiText("Заметка") };
   const sections = { overview: uiText("Обзор хранилища"), records: uiText("Карточки") };
   const fields = { status: uiText("Статус"), projectStart: uiText("Согласованное начало"), due: uiText("Срок"), nextStep: uiText("Следующий шаг") };
@@ -61,7 +54,7 @@ import { showVaultCheck } from "./vault-check.js";
 
   function link(text, href, className = "") {
     const a = node("a", className, text);
-    a.href = fullWorkspace ? workspaceLink(href, location.href) : href;
+    a.href = href;
     return a;
   }
 
@@ -110,7 +103,7 @@ import { showVaultCheck } from "./vault-check.js";
     try {
       const file = payload instanceof Blob;
       const headers = {"X-Brain-Language": document.documentElement.lang || "ru"};
-      if (embedded || vaultBinding) headers["X-Brain-Vault"] = embedded ? query.get("binding") || "" : vaultBinding;
+      if (vaultBinding) headers["X-Brain-Vault"] = vaultBinding;
       response = await fetch("/api/" + path, payload === undefined ? {cache: "no-store", headers} : {
         method: "POST", headers: {...headers, "Content-Type": file ? "application/octet-stream" : "application/json"},
         body: file ? payload : JSON.stringify(payload)
@@ -157,8 +150,8 @@ import { showVaultCheck } from "./vault-check.js";
   }
 
   const intake = intakeViews({node, link, button, option, section, labelled, notice, api, go, counted, pageHead, recordURL});
-  const planning = planningView({node, link, button, option, labelled, notice, api, go, counted, pageHead, embedded, compact});
-  const reports = reportsView({node, link, button, option, labelled, notice, api, go, counted, pageHead, embedded, refreshAfterEdit});
+  const planning = planningView({node, link, button, option, labelled, notice, api, go, counted, pageHead});
+  const reports = reportsView({node, link, button, option, labelled, notice, api, go, counted, pageHead, refreshAfterEdit});
 
   async function refreshAfterEdit(saved) {
     const current = location.hash;
@@ -329,7 +322,7 @@ import { showVaultCheck } from "./vault-check.js";
     if (record.type === "project") {
       meta.append(full ? link(uiText("К сводке проекта"), recordURL(id), "text-link") :
         link(uiText("Полный текст и история"), recordURL(id, {view:"full"}), "text-link"));
-      const ui = {node, button, link, notice, api, labelled, counted, embedded};
+      const ui = {node, button, link, notice, api, labelled, counted};
       if (!full) {
         panel.append(projectUpdatesPanel(ui, record, () => go(recordURL(id))));
       } else {
@@ -342,9 +335,7 @@ import { showVaultCheck } from "./vault-check.js";
       panel.append(recordFacts(record));
     }
     main.append(panel);
-    if (record.type === "project" && !full) {
-      if (fullWorkspace) meta.append(button(uiText("Открыть в Obsidian ↗"), "intake-action", () => openObsidianSource(record.path)));
-    } else {
+    if (record.type !== "project" || full) {
       showRecordText(record, params, panel, meta);
     }
     if (openEditor && edit.isConnected) await openCardEditor();
@@ -391,8 +382,6 @@ import { showVaultCheck } from "./vault-check.js";
         ? requestedLine : null);
     if (outdated) panel.append(notice(uiText("Карточка изменилась после открытия обзора. Сверьте новую версию.")),
       link(uiText("Вернуться к обзору"), "#overview", "text-link"));
-    if (fullWorkspace) meta.append(button(uiText("Открыть в Obsidian ↗"), "intake-action",
-      () => openObsidianSource(record.path, selectedLine)));
     if (selectedField && !selectedLine) panel.append(node("p","muted",uiText("Поле сейчас не задано.")));
     const sourceBox = node("details","record-source");
     sourceBox.open = Boolean(selectedLine) || params.get("source") === "1";
@@ -418,7 +407,7 @@ import { showVaultCheck } from "./vault-check.js";
     sourceBox.append(lines);
     meta.append(sourceBox);
     if (record.body?.trim()) {
-      const body = recordDocument(record, record.body, {link, embedded}, {omitTitle:record.title});
+      const body = recordDocument(record, record.body, {link}, {omitTitle:record.title});
       body.hidden = sourceBox.open;
       sourceBox.addEventListener("toggle", () => { body.hidden = sourceBox.open; });
       panel.append(body);
@@ -446,14 +435,14 @@ import { showVaultCheck } from "./vault-check.js";
       form.append(details);
       properties.addEventListener("invalid", () => { details.open = true; }, true);
     } else {
-      main.replaceChildren(pageHead(context.name, compact ? uiText("Создать проект") : uiText("Новая карточка")), form);
+      main.replaceChildren(pageHead(context.name, uiText("Новая карточка")), form);
       form.append(properties);
     }
     const type = node("select");
     for (const [k,v] of Object.entries(typeNames)) type.append(option(k,v));
     type.value = record?.type || kind || "note";
     if (!type.value) type.value = "note";
-    type.disabled = Boolean(id) || compact;
+    type.disabled = Boolean(id);
     properties.append(labelled(uiText("Тип карточки"), type));
     const controls = {};
     function input(key, caption, tag = "input", parent = properties) {
@@ -487,7 +476,7 @@ import { showVaultCheck } from "./vault-check.js";
     body.name = "body";
     controls.body = body;
     form.append(markdownEditor({node, button}, body, {label:uiText("Текст карточки"), render:text =>
-      recordDocument(record || {}, text, {link, embedded})}));
+      recordDocument(record || {}, text, {link})}));
     function valuesOf(item) {
       return Object.fromEntries(Object.keys(controls).map(key => {
         const value = key === "aliases" ? item.aliases?.join("\n") : item[key];
@@ -500,7 +489,7 @@ import { showVaultCheck } from "./vault-check.js";
     documentForm({node, button, notice}, {form, fields:controls, original:record, valuesOf,
       read:record && read,
       dialog:record && {title:uiText("Редактировать карточку"), context:record.title, initialFocus:body, trigger},
-      cancel:!record && link(uiText("Отменить"), compact ? "#activity" : "#records", "button button-secondary"),
+      cancel:!record && link(uiText("Отменить"), "#records", "button button-secondary"),
       save(values, baseline, revision) {
         const payload = {title:values.title.trim(), body:values.body, aliases:values.aliases.split("\n").map(v => v.trim()).filter(Boolean),
           direction:type.value === "direction" ? null : values.direction || null};
@@ -515,7 +504,7 @@ import { showVaultCheck } from "./vault-check.js";
         sentSignature = signature;
         return api("records/create", {...payload, requestId});
       },
-      onSaved:saved => record ? refreshAfterEdit(saved) : go(compact ? "#project-gantt/" + encodeURIComponent(saved.id) : recordURL(saved.id))
+      onSaved:saved => record ? refreshAfterEdit(saved) : go(recordURL(saved.id))
     });
   }
 
@@ -526,7 +515,6 @@ import { showVaultCheck } from "./vault-check.js";
       if (!filters.has("view")) filters.set("view", "plans");
       history.replaceState(history.state, "", "#activity?" + filters);
     }
-    if (compact && !/^#(?:plan\/|project-gantt\/|activity(?:-help)?(?:$|\?)|okr(?:$|[/?])|new\/project(?:$|\?))/.test(location.hash)) history.replaceState(history.state, "", "#activity?view=plans");
     if (location.hash.split("?")[0] === "#ask") history.replaceState(history.state, "", "#overview");
     const raw = location.hash.slice(1) || "overview";
     const split = raw.indexOf("?");
@@ -552,7 +540,7 @@ import { showVaultCheck } from "./vault-check.js";
         const view = node("div");
         main.replaceChildren(view);
         await showVaultCheck(view, params, {node, link, button, section, api, pageHead, counted,
-          openSource: fullWorkspace ? openObsidianSource : null, rerun: () => go("#check"),
+          openSource: null, rerun: () => go("#check"),
           pin: url => { if (version === pageVersion && location.hash === "#" + raw) history.replaceState(history.state, "", url); }});
       } else if (page === "reports") {
         const view = node("div", "reports-view");
@@ -563,7 +551,7 @@ import { showVaultCheck } from "./vault-check.js";
       } else if (page === "map") {
         const view = node("div", "relation-map");
         main.replaceChildren(view);
-        await mountRelationMap(view, {api, params, node, link, button, pageHead, counted, embedded});
+        await mountRelationMap(view, {api, params, node, link, button, pageHead, counted});
       } else if (page === "activity-help") {
         main.replaceChildren(activityHelp(params));
       } else if (page === "record" && (recordId || params.has("path"))) {
@@ -605,7 +593,7 @@ import { showVaultCheck } from "./vault-check.js";
     } catch (error) {
       if (version === pageVersion) {
         main.replaceChildren(notice(error.message),button(uiText("Повторить"), "button button-secondary", render));
-        if (!compact && page !== "check") main.append(link(uiText("Проверить хранилище"), "#check", "button button-secondary"));
+        if (page !== "check") main.append(link(uiText("Проверить хранилище"), "#check", "button button-secondary"));
       }
     } finally {
       if (version === pageVersion) main.removeAttribute("aria-busy");

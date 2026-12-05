@@ -11,7 +11,6 @@ import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / ".agents/skills/brain-update/scripts/compare.py"
 SKILL = ".agents/skills/brain-ask/SKILL.md"
-PLUGIN = "plugins/obsidian-gantt"
 PRIVATE = "Синтетический личный факт о кедровой пробе"
 
 
@@ -44,7 +43,6 @@ class SkillUpdateCompareTests(unittest.TestCase):
         self.base = self.root / "Previous release"
         self.target = self.root / "Candidate release"
         self.runtime = self.vault / ".runtime"
-        self.plugin = self.vault / ".obsidian" / PLUGIN
         for name, content in {
             "README.md": "Program manual",
             "ROADMAP.md": "Roadmap",
@@ -53,10 +51,6 @@ class SkillUpdateCompareTests(unittest.TestCase):
             "second_brain/records.py": "# previous implementation\n",
             "examples/scenarios.json": "[]",
             SKILL: "Previous skill instructions",
-            f"{PLUGIN}/manifest.json": '{"id":"obsidian-gantt","version":"0.2.0"}',
-            f"{PLUGIN}/main.js": "// previous plugin",
-            f"{PLUGIN}/server.js": "// previous launcher",
-            f"{PLUGIN}/styles.css": "/* previous style */",
         }.items():
             write(self.base, name, content)
         shutil.copytree(self.base, self.target)
@@ -143,17 +137,26 @@ class SkillUpdateCompareTests(unittest.TestCase):
         write(self.target, SKILL, "New skill instructions")
         self.assertEqual(self.changes(self.compare())[("skills", SKILL)], ("conflict", "review"))
 
-    def test_only_installed_plugin_files_are_compared(self):
-        write(self.target, f"{PLUGIN}/main.js", "// candidate")
-        before_install = self.compare()
-        self.assertFalse(any(item["component"] == "plugin" for item in before_install["items"]))
-        shutil.copytree(self.base / PLUGIN, self.plugin)
-        write(self.vault, ".obsidian/community-plugins.json", "[]")
-        write(self.plugin, "data.json", json.dumps({"setting": PRIVATE}, ensure_ascii=False))
-        write(self.target, f"{PLUGIN}/data.json", "Candidate must not replace settings")
-        changes = self.changes(self.compare("--limit", "100"))
-        self.assertEqual(changes[("plugin", f".obsidian/{PLUGIN}/main.js")], ("upstream", "replace"))
-        self.assertNotIn(("plugin", f".obsidian/{PLUGIN}/data.json"), changes)
+    def test_skills_only_installation_with_manifest_is_recognized_and_handles_rewritten_links(self):
+        shutil.rmtree(self.runtime)
+        source = (self.base / SKILL).read_bytes()
+        installed = write(self.vault, SKILL, source.decode() + " (packaged doc ref)")
+        manifest = {
+            "schema_version": 1,
+            "files": {SKILL: sha256(installed.read_bytes()).hexdigest()},
+            "source_files": {SKILL: sha256(source).hexdigest()},
+        }
+        write(self.vault, ".agents/second-brain-manifest.json", json.dumps(manifest))
+        for known in (True, False):
+            report = self.compare(with_base=known)
+            self.assertEqual((report["installation"], report["differenceCount"]), ("recognized", 0))
+            self.assertEqual(report["components"], {"runtime": "missing", "skills": "present"})
+        write(self.target, SKILL, "Updated skill instructions")
+        self.assertEqual(self.changes(self.compare()), {("skills", SKILL): ("upstream", "replace")})
+        shutil.rmtree(self.vault / ".agents/skills")
+        partial = self.compare()
+        self.assertEqual((partial["installation"], partial["components"]["skills"]), ("partial", "missing"))
+        self.assertEqual(self.changes(partial), {("skills", SKILL): ("conflict", "review")})
 
     def test_no_base_does_not_attribute_differences_and_ignores_owner_files(self):
         write(self.vault, SKILL, PRIVATE)

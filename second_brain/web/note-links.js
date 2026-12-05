@@ -33,3 +33,11 @@ export function localNote(cardPath, href, {wiki = false} = {}) {
   return /\.md$/i.test(parts.at(-1) || "") ? {path: parts.join("/"), subpath} : null;
 }
 
+export function planSourceLink(ui, label, kind, id, member) {
+  const params = new URLSearchParams({kind, member});
+  const a = ui.link(label, "/source/" + encodeURIComponent(id) + "?" + params + "#cited-line", "text-link");
+  a.target = "_blank";
+  a.rel = "noopener";
+  return a;
+}
+

@@ -4,7 +4,7 @@ import {dateText} from "../second_brain/web/gantt-axis.js";
 import {taskInspector} from "../second_brain/web/gantt-detail.js";
 import {snapshotInspector} from "../second_brain/web/gantt-cycle.js";
 import {evidence} from "../second_brain/web/gantt-okr-source.js";
-import {planSourceLink, workspaceLink} from "../second_brain/web/obsidian-workspace.js";
+import {planSourceLink} from "../second_brain/web/note-links.js";
 
 class Element {
   constructor(tag, cls, text) { this.tag = tag; this.className = cls; this.children = text ? [text] : []; }
@@ -40,22 +40,13 @@ test("English structured brief fields stay readable in the original language of 
   assert.match(panel.textContent, /checked Протокол/);
 });
 
-test("native Gantt source actions resolve the current line before opening Markdown", async () => {
-  const messages = [], lookups = [];
-  globalThis.window = {parent:{postMessage:(message, origin) => messages.push([message, origin])}};
-  try {
-    for (const kind of ["snapshot", "dependency"]) {
-      const options = {...ui, embedded:true, api:async query => {
-        lookups.push(query); return {path:"Plans/Чтение.md", start:42};
-      }};
-      const source = planSourceLink(options, "Строка 39", kind, "owner", "member");
-      await source.click({preventDefault() {}});
-      assert.equal(lookups.at(-1), "plan/row-source?id=owner&kind=" + kind + "&member=member");
-      assert.deepEqual(messages.at(-1), [{type:"second-brain-open-source", path:"Plans/Чтение.md", line:42,
-        ...(kind === "snapshot" ? {snapshot:true} : {})},
-        "app://obsidian.md"]);
-    }
-  } finally { delete globalThis.window; }
+test("Gantt source actions link directly to the verified source route", () => {
+  for (const kind of ["snapshot", "dependency"]) {
+    const source = planSourceLink(ui, "Строка 39", kind, "owner", "member");
+    assert.equal(source.href, `/source/owner?kind=${kind}&member=member#cited-line`);
+    assert.equal(source.target, "_blank");
+    assert.equal(source.rel, "noopener");
+  }
 });
 const readiness = {value:"0", date:"2026-11-03", kind:"estimate", reason:"Проверка ещё впереди."};
 function render(extra = {}, options = {}) {
@@ -118,17 +109,6 @@ test("task summary and events show labels with safe targets and preserve the Obs
   assert.ok(!panel.textContent.includes("%D0"));
   assert.ok(panel.textContent.includes("<img src=x>"));
   assert.ok(![...panel.all()].some(n => n.tag === "img"));
-  const sent = [];
-  globalThis.window = {parent:{postMessage:(message, origin) => sent.push({message, origin})}};
-  try {
-    const full = render({brief}, {embedded:true});
-    assert.equal([...full.all()].find(n => n.textContent === "План A" && n.tag === "a").href, entry.href);
-    const embedded = render({brief}, {embedded:true, compact:true});
-    await [...embedded.all()].find(n => n.textContent === "План A" && n.tag === "a").click({preventDefault() {}});
-    assert.deepEqual(sent, [{origin:"app://obsidian.md", message:{
-      type:"second-brain-open-source", path:"Notes/План A.md", line:null, subpath:"#Этап"
-    }}]);
-  } finally { delete globalThis.window; }
 });
 
 test("selected task separates readiness from completion and an old snapshot never reads live readiness", () => {
@@ -143,54 +123,38 @@ test("selected task separates readiness from completion and an old snapshot neve
     .includes("Готовность при закрытии32,5% · Факт · " + dateText(readiness.date)));
 });
 
-test("task, KR and closed plan open the cited Inbox original in the browser and the bound Obsidian frame", () => {
+test("task, KR and closed plan open the cited Inbox original in a new browser tab", () => {
   const id = "af".repeat(32), base = "http://127.0.0.1:8766";
   const quote = "Первый комплект проверен.";
-  globalThis.window = {parent: {}};
-  try {
-    for (const ext of ["txt", "md"]) for (const embedded of [false, true]) {
-      const page = base + (embedded ? "/?embed=workspace&binding=test" : "/");
-      const options = {...ui, embedded, link:(label, href) => ui.link(label, workspaceLink(href, page))};
-      const source = {path:`Sources/Originals/${id}.${ext}`, id, line:4, quote, ref:"dd".repeat(32)};
-      const state = {...readiness, source};
-      const panels = [render({readiness:state}, options), evidence(options,root,source),
-        snapshotInspector(options,{plan, row:{...row, readiness:state}, root})];
-      for (const panel of panels) {
-        assert.ok(panel.textContent.includes(quote));
-        const a = [...panel.all()].find(n => n.tag === "a" && n.textContent === "Открыть оригинал");
-        const url = new URL(a.href, page);
-        assert.equal(url.origin, base);
-        assert.equal(url.pathname, "/original/" + id);
-        assert.equal(url.searchParams.get("start"), "4");
-        assert.equal(url.searchParams.get("binding"), embedded ? "test" : null);
-        assert.equal(a.target, embedded ? undefined : "_blank");
-        assert.equal(a.click, undefined);
-      }
-      for (const broken of [{unavailable:true}, {id:"another-id"}, {line:0}]) {
-        const panel = evidence(options, root, {...source, ...broken, href:"https://other.example/"});
-        assert.ok(panel.textContent.includes(quote));
-        assert.ok(![...panel.all()].some(n => n.tag === "a"));
-      }
+  for (const ext of ["txt", "md"]) {
+    const source = {path:`Sources/Originals/${id}.${ext}`, id, line:4, quote, ref:"dd".repeat(32)};
+    const state = {...readiness, source};
+    const panels = [render({readiness:state}, ui), evidence(ui, root, source),
+      snapshotInspector(ui, {plan, row:{...row, readiness:state}, root})];
+    for (const panel of panels) {
+      assert.ok(panel.textContent.includes(quote));
+      const a = [...panel.all()].find(n => n.tag === "a" && n.textContent === "Открыть оригинал");
+      const url = new URL(a.href, base);
+      assert.equal(url.origin, base);
+      assert.equal(url.pathname, "/original/" + id);
+      assert.equal(url.searchParams.get("start"), "4");
+      assert.equal(a.target, "_blank");
+      assert.equal(a.rel, "noopener");
+      assert.equal(a.click, undefined);
     }
-  } finally { delete globalThis.window; }
+    for (const broken of [{unavailable:true}, {id:"another-id"}, {line:0}]) {
+      const panel = evidence(ui, root, {...source, ...broken, href:"https://other.example/"});
+      assert.ok(panel.textContent.includes(quote));
+      assert.ok(![...panel.all()].some(n => n.tag === "a"));
+    }
+  }
 });
 
-test("native Markdown evidence still opens its verified line in Obsidian and its document URL in the browser", async () => {
+test("native Markdown evidence opens its verified document URL in the browser", () => {
   const source = {path:"Notes/Report.md", id:"note-1", line:8, ref:"dd".repeat(32), quote:"Проверено.",
     href:"/source/note-1?line=8#cited-line"};
-  const messages = [];
-  globalThis.window = {parent:{postMessage:(message, origin) => messages.push({message, origin})}};
   globalThis.location = new URL("http://127.0.0.1:8766/");
   try {
-    for (const scope of [{}, {archivePlan:"ab".repeat(32)}]) {
-      const panel = evidence({...ui, embedded:true, api:async (action,args) => {
-        assert.equal(action,"citation");
-        assert.deepEqual(args,{id:source.id, line:source.line, ref:source.ref, ...scope});
-        return {path:source.path, start:11};
-      }}, root,{...source,...scope});
-      await [...panel.all()].find(n => n.tag === "a").click({preventDefault() {}});
-      assert.deepEqual(messages.pop(),{origin:"app://obsidian.md", message:{type:"second-brain-open-source",path:source.path,line:11}});
-    }
     const a = [...evidence(ui,root,source).all()].find(n => n.tag === "a");
     assert.equal(a.href,location.origin + source.href);
     assert.equal(a.target,"_blank");

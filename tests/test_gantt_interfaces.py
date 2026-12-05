@@ -208,15 +208,13 @@ class GanttInterfaces(unittest.TestCase):
                                     "sources": event["sources"]})
         self.assertEqual(self.cli("gantt-feedback")["items"], [])
 
-    def test_vault_binding_embed_and_mutation_guards(self):
+    def test_vault_binding_frame_protection_and_mutation_guards(self):
         identity = self.request("/api/planning-vault")[1]
         token = hashlib.sha256(str(self.root.resolve()).encode()).hexdigest()
         self.assertEqual(identity["binding"], token)
-        self.assertEqual(self.request("/?embed=1")[0], 409)
-        status, _, headers = self.request("/?embed=1&binding=" + token)
-        self.assertEqual(status, 200)
-        self.assertEqual(headers.get("Content-Security-Policy"), "frame-ancestors app://obsidian.md")
+        self.assertNotIn("workspaceEmbed", identity)
         self.assertEqual(self.request("/")[2].get("X-Frame-Options"), "DENY")
+        self.assertEqual(self.request("/?embed=workspace&binding=" + token)[2].get("X-Frame-Options"), "DENY")
         self.assertEqual(self.request("/api/plan/task/edit", {}, extra={"X-Brain-Vault": "other"})[0], 409)
         self.assertEqual(self.request("/api/plans", extra={"Origin": "https://example.org"})[0], 403)
         self.assertEqual(self.request("/api/plan/task/edit", {"actor": "ai"})[0], 400)
@@ -225,26 +223,21 @@ class GanttInterfaces(unittest.TestCase):
         self.assertEqual(self.request("/api/plan/due/preview", {"id": task["id"], "due": "2026-11-01"})[0], 400)
         self.assertEqual(self.request("/api/plan/due/preview", {"id": task["id"], "due": None})[0], 200)
 
-    def test_full_workspace_embed_pages_and_inbox_share_the_vault_binding(self):
+    def test_pages_always_deny_framing_and_inbox_enforces_vault_binding(self):
         identity = self.request("/api/planning-vault")[1]
-        self.assertTrue(identity["workspaceEmbed"])
         binding = identity["binding"]
-        query = "embed=workspace&binding=" + binding
         task = next(t for t in self.planning.tasks() if t["title"] == "Проверить восстановление базы")
         href = Gantt(self.root).detail(task["id"])["latest"][0]["sources"][0]["href"].split("#")[0]
         for page, expected in (("/", 200), ("/about.html", 200), (href, 200), ("/source/missing", 404),
                                ("/evidence/missing/missing", 404)):
             with self.subTest(page=page):
-                url = page + ("&" if "?" in page else "?") + query
-                status, html, headers = self.request(url)
+                status, html, headers = self.request(page)
                 self.assertEqual(status, expected)
-                self.assertEqual(headers.get("Content-Security-Policy"), "frame-ancestors app://obsidian.md")
-                if page.startswith(("/source/", "/evidence/")):
-                    self.assertIn("/obsidian-workspace.js", html)
-                self.assertEqual(self.request(url.replace(binding, "other"))[0], 409)
-                self.assertEqual(self.request(page)[2].get("X-Frame-Options"), "DENY")
-        self.assertEqual(self.request("/workspace.html?" + query)[2].get("X-Frame-Options"), "DENY")
-        content = {"title": "Работа", "text": "Из Obsidian"}
+                self.assertEqual(headers.get("X-Frame-Options"), "DENY")
+                self.assertIsNone(headers.get("Content-Security-Policy"))
+                if isinstance(html, str):
+                    self.assertNotIn("/obsidian-workspace.js", html)
+        content = {"title": "Работа", "text": "Из браузера"}
         self.assertEqual(self.request("/api/inbox/text", content, extra={"X-Brain-Vault": "wrong"})[0], 409)
         self.assertEqual(self.request("/api/inbox/text", content, extra={"X-Brain-Vault": binding})[0], 201)
 

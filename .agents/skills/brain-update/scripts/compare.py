@@ -10,10 +10,9 @@ import stat
 import sys
 
 
-RUNTIME_PARTS = ("second_brain", "examples", "docs", "plugins/obsidian-gantt", "README.md", "ROADMAP.md")
+RUNTIME_PARTS = ("second_brain", "examples", "docs", "README.md", "ROADMAP.md")
 SKILLS = Path(".agents/skills")
-PLUGIN_DIR = ".obsidian/plugins/obsidian-gantt"
-PLUGIN_FILES = ("main.js", "manifest.json", "server.js", "styles.css")
+SKILLS_MANIFEST = Path(".agents/second-brain-manifest.json")
 STATUSES = ("identical", "upstream", "local", "conflict", "unknown", "unsafe")
 
 
@@ -87,9 +86,8 @@ def ignore(name):
     return name in {".git", "__pycache__", ".DS_Store"} or name.endswith((".pyc", ".pyo"))
 
 
-def packaged_markdown(program):
-    """Map packaged Markdown bytes to their source bytes using the installed receipt."""
-    path = member(program, "package-manifest.json")
+def packaged_markdown(path):
+    """Map packaged Markdown bytes to their source bytes using an installed manifest."""
     if kind(path) == "missing":
         return {}
     if kind(path) != "file":
@@ -137,8 +135,6 @@ class Comparison:
                     if kind(path) == "directory":
                         names.update(entry.name for entry in path.iterdir() if not ignore(entry.name)
                                      and (not skill_catalog or entry.name.startswith("brain-")))
-                if relative == Path("plugins/obsidian-gantt"):
-                    names.discard("data.json")
                 for name in sorted(names):
                     self.walk(component, display / name, roots, relative / name)
                 return
@@ -186,14 +182,14 @@ class Comparison:
                 self.record("runtime", prefix, "unsafe", "review")
         runtime_type = kind(program)
         installation = "unrecognized"
-        components = {"runtime": "missing", "skills": "missing", "plugin": "missing"}
+        components = {"runtime": "missing", "skills": "missing"}
         missing_parts = []
         if runtime_type == "directory":
             if any(source is not None and program.samefile(source) for source in (args.target, args.base)):
                 raise ValueError("Для сравнения нужна копия исходников отдельно от установленной программы.")
             components["runtime"] = "present"
             try:
-                self.packaged = packaged_markdown(program)
+                self.packaged.update(packaged_markdown(member(program, "package-manifest.json")))
             except (OSError, ValueError):
                 self.record("runtime", prefix / "package-manifest.json", "unsafe", "review")
             for part in RUNTIME_PARTS:
@@ -227,6 +223,19 @@ class Comparison:
         elif program is None:
             components["runtime"] = "unsafe"
 
+        skills_manifest_present = False
+        try:
+            skills_manifest_path = member(vault, SKILLS_MANIFEST)
+            skills_manifest_kind = kind(skills_manifest_path)
+            if skills_manifest_kind == "file":
+                self.packaged.update(packaged_markdown(skills_manifest_path))
+                skills_manifest_present = True
+            elif skills_manifest_kind != "missing":
+                raise ValueError("Недоступен манифест установленных навыков.")
+        except (OSError, ValueError):
+            components["skills"] = "unsafe"
+            self.record("skills", SKILLS_MANIFEST, "unsafe", "review")
+
         skills = SKILLS
         try:
             sources = [member(root, skills) for root in (args.target, args.base)]
@@ -242,7 +251,10 @@ class Comparison:
             has_active = any(kind(member(active, name)) != "missing" for name in names)
             if has_active:
                 components["skills"] = "present"
-            canonical = runtime_type == "directory" and program in (vault, vault / ".runtime")
+            skills_only = args.program_dir is None and runtime_type == "missing" and skills_manifest_present
+            if skills_only:
+                installation = "recognized"
+            canonical = (runtime_type == "directory" and program in (vault, vault / ".runtime")) or skills_only
             if names and canonical and not has_active:
                 installation = "partial"
             if has_active or canonical:
@@ -251,19 +263,6 @@ class Comparison:
         except (OSError, ValueError):
             components["skills"] = "unsafe"
             self.record("skills", skills, "unsafe", "review")
-
-        try:
-            plugin = member(vault, PLUGIN_DIR)
-            if kind(plugin) == "directory":
-                components["plugin"] = "present"
-                sources = [member(root, "plugins/obsidian-gantt") for root in (args.target, args.base)]
-                for name in sorted(PLUGIN_FILES):
-                    self.walk("plugin", Path(PLUGIN_DIR) / name, (plugin, *sources), Path(name))
-            elif kind(plugin) != "missing":
-                raise ValueError("Недоступен каталог плагина.")
-        except (OSError, ValueError):
-            components["plugin"] = "unsafe"
-            self.record("plugin", Path(PLUGIN_DIR), "unsafe", "review")
 
         return dict(installation=installation, components=components, missingRuntimeParts=missing_parts,
                     baseKnown=args.base is not None, totals=dict(self.counts), differenceCount=self.differences,

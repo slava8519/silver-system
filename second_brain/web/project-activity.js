@@ -120,7 +120,6 @@ export async function activityCatalog(ui, view, defaultScope = "all") {
 
   const workCount = n => counted(n,[uiText("работа"),uiText("работы"),uiText("работ")]);
   function cardLink(item) {
-    if (ui.compact) return cardLinks(ui,data.root)(uiText("Карточка"),item.path);
     return link(uiText("Карточка"),"#record/" + encodeURIComponent(item.id),"text-link");
   }
   function facts(...parts) {

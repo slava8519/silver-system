@@ -69,12 +69,11 @@ class Handler(BaseHTTPRequestHandler):
         return english if self.language == "en" else russian
 
     def _source_document(self, title, content, back, label):
-        bridge = '<script type="module" src="/obsidian-workspace.js"></script>' if self.workspace_embed else ""
         brand = self._text("Второй мозг", "Second Brain")
         switch = web_language.switch_link(self.path, self.language)
         return f"""<!doctype html>
 <html lang="{self.language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{escape(title)} · {brand}</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/app.css">{bridge}
+<title>{escape(title)} · {brand}</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/app.css">
 <script type="module" src="/language-switch.js"></script></head>
 <body><main><p><a class="back-link" href="{escape(back, quote=True)}">← {escape(label)}</a> · {switch}</p>
 <article class="panel"><h1 class="panel-heading">{escape(title)}</h1>{content}</article></main></body></html>""".encode()
@@ -109,12 +108,6 @@ class Handler(BaseHTTPRequestHandler):
               cache_control="no-store", etag=None):
         if self.language == "en" and isinstance(data, dict):
             data = web_language.english_response(getattr(self, "api_path", ""), data)
-        if getattr(self, "embedded_page", False) and isinstance(data, dict) and "error" in data:
-            # Stale document links still offer navigation inside the Obsidian tab.
-            data = self._source_document(self._text("Не удалось открыть страницу", "Could not open this page"),
-                                         f"<p>{escape(data['error'])}</p>", "/#overview",
-                                         self._text("Обзор хранилища", "Vault overview"))
-            content_type = "text/html; charset=utf-8"
         if not isinstance(data, bytes):
             data = json.dumps(data, ensure_ascii=False).encode()
         self.send_response(status)
@@ -130,10 +123,7 @@ class Handler(BaseHTTPRequestHandler):
         if etag is not None:
             self.send_header("ETag", etag)
         self.send_header("X-Content-Type-Options", "nosniff")
-        if getattr(self, "embedded_page", False) and content_type.startswith("text/html"):
-            self.send_header("Content-Security-Policy", "frame-ancestors app://obsidian.md")
-        else:
-            self.send_header("X-Frame-Options", "DENY")
+        self.send_header("X-Frame-Options", "DENY")
         self.end_headers()
         self.wfile.write(data)
 
@@ -165,15 +155,9 @@ class Handler(BaseHTTPRequestHandler):
         document = path in ("/", "/about.html", "/guide") or path.startswith(("/source/", "/evidence/", "/original/", "/report-source/"))
         self.language = web_language.request_language(self.headers, params, self.server.vault_binding, self.server.language)
         self.save_language = not post and document and params.get("lang") in web_language.LANGUAGES
-        frame_mode = params.get("embed")
-        self.workspace_embed = not post and frame_mode == "workspace" and (document or path.startswith("/attachment/"))
-        compact = not post and path == "/" and frame_mode == "1"
-        self.embedded_page = False
         binding = self.headers.get("X-Brain-Vault")
-        if ((self.workspace_embed or compact) and params.get("binding") != self.server.vault_binding
-                or (binding is not None and binding != self.server.vault_binding)):
-            raise storage.ConflictError("На этом порту открыто другое хранилище. Проверьте подключение в Obsidian.")
-        self.embedded_page = compact or (self.workspace_embed and document)
+        if binding is not None and binding != self.server.vault_binding:
+            raise storage.ConflictError("На этом порту открыто другое хранилище. Обновите страницу.")
         if post:
             capture_text = path == "/api/inbox/text"
             if path == "/api/inbox/file":
@@ -466,8 +450,7 @@ class Handler(BaseHTTPRequestHandler):
         root = self.server.vault.root
         identifier = data.get("id")
         if not post and path == "/api/planning-vault":
-            result = {"root": str(root), "name": root.name, "binding": self.server.vault_binding,
-                      "workspaceEmbed": self.server.work_mode}
+            result = {"root": str(root), "name": root.name, "binding": self.server.vault_binding}
             if self.server.work_control:
                 result["workControl"] = self.server.work_control
         elif not post and path == "/api/plans":

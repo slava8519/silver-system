@@ -203,7 +203,7 @@ async function boardPage(ui, view, planId, planURL) {
       if (options.directions.length) manage.append(objectiveEditor(ui, plan.id, options.directions, saved => created(saved, uiText("Цель создана."))));
       else {
         const empty = node("p","gantt-context",uiText("Для первой цели нужно направление. "));
-        empty.append(ui.compact ? uiText("Создайте его в рабочей админке или через Codex.") : link(uiText("Создать направление"), "#new/direction","text-link"));
+        empty.append(link(uiText("Создать направление"), "#new/direction","text-link"));
         manage.append(empty);
       }
       if (objectives.length) manage.append(resultEditor(ui, objectives, options.tasks, saved => created(saved, uiText("Ключевой результат создан."))));

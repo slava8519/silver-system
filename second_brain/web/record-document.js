@@ -1,7 +1,6 @@
 import {uiText} from "./workspace-language.js";
 import {reportDocument} from "./report-document.js";
-import {localNote} from "./note-links.js";
-import {openObsidianSource, planSourceLink} from "./obsidian-workspace.js";
+import {localNote, planSourceLink} from "./note-links.js";
 
 export function recordDocument(record, markdown, ui, {omitTitle, nativeLink, reportLinks = false, legacySnapshotLinks} = {}) {
   function fileLink(label, href, wiki = false) {
@@ -13,10 +12,8 @@ export function recordDocument(record, markdown, ui, {omitTitle, nativeLink, rep
     if (!wiki && (/^https?:\/\//i.test(href) ||
         (reportLinks && /^\/(?:#|source\/|report-source\/|evidence\/|original\/)/.test(href)))) {
       const a = ui.link(label, href, "text-link");
-      if (!ui.embedded || !href.startsWith("/")) {
-        a.target = "_blank";
-        a.rel = "noopener noreferrer";
-      }
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
       return a;
     }
     if (!record.path) return label;
@@ -39,7 +36,7 @@ export function recordDocument(record, markdown, ui, {omitTitle, nativeLink, rep
     if (shortName && target.attachment) target.path = target.path.split("/").pop();
     const cardFolder = /^(?:Directions|Notes|Projects|Archive\/ProjectHistory)\//.test(target.path);
     let url;
-    if (!ui.compact && !target.attachment && (cardFolder || shortName)) {
+    if (!target.attachment && (cardFolder || shortName)) {
       const query = new URLSearchParams();
       if (target.subpath) query.set("section", target.subpath.slice(1));
       if (!shortName && target.path === record.path && record.id && record.type !== "markdown") {
@@ -61,10 +58,6 @@ export function recordDocument(record, markdown, ui, {omitTitle, nativeLink, rep
     }
     const a = ui.link(label, url, "text-link");
     a.title = target.path + (target.subpath || "");
-    if (ui.embedded && url.startsWith("obsidian:")) a.addEventListener("click", event => {
-      event.preventDefault();
-      openObsidianSource(target.path, null, target.subpath);
-    });
     return a;
   }
   const doc = reportDocument(markdown, fileLink, {wikiLink:(label, href) => fileLink(label, href, true), omitTitle});

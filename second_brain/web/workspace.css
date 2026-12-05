@@ -12,9 +12,6 @@
 }
 .workspace-back span { font-size: 17px; line-height: 1; }
 .workspace-back:is(:hover,:focus-visible) { background: #e8efe2; border-color: var(--work-moss); }
-.gantt-embed .masthead:has(.workspace-back:not([hidden])) { display: block; }
-.gantt-embed .masthead-inner > :not(.workspace-back) { display: none; }
-.gantt-embed .masthead .masthead-inner { min-height: 36px; }
 .skip-link:focus { z-index: 7; }
 .masthead .masthead-inner {
   position: relative; display: flex; align-items: center; gap: clamp(14px,2vw,32px);
@@ -264,8 +261,6 @@ summary.folder-row:is(:hover,:focus-visible) { background: #edf2e6; }
   .team-item { grid-template-columns: minmax(0,1fr); }
   .team-item > :nth-child(2) { justify-self: start; }
 }
-.workspace-embed .masthead :is(.wordmark, .local-status) { display: none; }
-.workspace-embed .masthead .masthead-inner { min-height: 36px; }
 @media (max-width: 1260px) {
   .masthead .local-status { display: none; }
 }
@@ -298,5 +293,4 @@ summary.folder-row:is(:hover,:focus-visible) { background: #edf2e6; }
   .masthead .masthead-utilities { gap: 7px; }
   .section-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
-body.gantt-present .masthead,
-body.gantt-present.gantt-embed .masthead:has(.workspace-back:not([hidden])) { display: none; }
+body.gantt-present .masthead { display: none; }

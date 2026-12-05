@@ -186,6 +186,6 @@ def handbook(page, language, request_path):
     return f"""<!doctype html><html lang="{language}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>{escape(title)}</title>
 <link rel="icon" href="data:,"><link rel="stylesheet" href="/app.css"><link rel="stylesheet" href="/guide.css">
-<script type="module" src="/obsidian-workspace.js"></script><script type="module" src="/language-switch.js"></script>
+<script type="module" src="/language-switch.js"></script>
 </head><body><main class="handbook"><header><a href="/?lang={language}">← {back}</a>{switch}</header>
 <article>{contents}</article></main></body></html>"""
