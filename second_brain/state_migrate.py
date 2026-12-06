@@ -1,4 +1,4 @@
-"""Migrate legacy Markdown HTML-comment state into canonical Settings/State/ JSON files."""
+"""Migrate legacy Markdown HTML-comment state into canonical Settings/State/ and Archive/State/ JSON files."""
 
 from __future__ import annotations
 
@@ -11,7 +11,9 @@ from pathlib import Path
 import re
 
 from . import (
+    archive_reader,
     citations,
+    cycle_snapshots,
     cycles,
     dependencies,
     gantt,
@@ -20,6 +22,7 @@ from . import (
     okr_criteria,
     okr_editing,
     okr_progress,
+    people,
     plan_dates,
     plan_scope,
     plan_tree,
@@ -27,10 +30,14 @@ from . import (
     project_feedback,
     project_updates,
     refresh_projects,
+    report_sources,
+    reports,
     routing,
     schedule,
+    state_migrate_clean,
     state_store,
     storage,
+    teams,
 )
 from .markdown_sections import fenced_lines, has_marker, same_section, section_fingerprint, section_index
 
@@ -52,6 +59,13 @@ _ALL_DOMAINS = (
     "appliedInboxEvents",
     "briefHistory",
     "entries",
+    "linkSections",
+    "ganttEntries",
+    "personFacts",
+    "reportSources",
+    "closedSnapshots",
+    "receipts",
+    "historyArchives",
 )
 
 _MANAGED_HEADINGS = {
@@ -78,8 +92,9 @@ _WRAPPED_BLOCKS = {
 
 _JSON_COMMENT_RE = re.compile(
     r"<!--\s*(?:okr-source|okr-criterion|task-readiness|brain-schedule|brain-project-entry|"
-    r"brain-gantt|report-source|brain-fact|second-brain)[^:]*:\s*(\{.*\})\s*-->"
+    r"brain-gantt|report-source|brain-fact|second-brain)[^:{]*?(?::|\s+)\s*(\{.*\})\s*-->"
 )
+_DIGEST_STEM = re.compile(r"[0-9a-f]{64}\Z")
 
 
 def _record_citations(obj, cited: dict[str, int]):
@@ -142,19 +157,21 @@ def _external_markdown_cited_max(root: Path, *, overrides: dict[str, bytes] | No
     return cited
 
 
-def _collect_state_citation_dicts(obj, out: list[dict]):
+def _collect_state_citation_dicts(obj, out: list[dict], *, skip_keys: frozenset[str] = frozenset({"closedSnapshot"})):
     if isinstance(obj, dict):
         path_val = obj.get("path")
         line_val = obj.get("line")
         if isinstance(path_val, str) and path_val and type(line_val) is int and line_val >= 1:
             out.append(obj)
-        for value in obj.values():
+        for key, value in obj.items():
+            if key in skip_keys:
+                continue
             if isinstance(value, (dict, list)):
-                _collect_state_citation_dicts(value, out)
+                _collect_state_citation_dicts(value, out, skip_keys=skip_keys)
     elif isinstance(obj, list):
         for item in obj:
             if isinstance(item, (dict, list)):
-                _collect_state_citation_dicts(item, out)
+                _collect_state_citation_dicts(item, out, skip_keys=skip_keys)
 
 
 def _cited_max_lines(root: Path) -> dict[str, int]:
@@ -177,6 +194,19 @@ def _parse_validated_card(path: Path, raw: bytes, kind: str, *, root: Path, effe
         record, _ = storage._parse_record(path, raw, kinds=(kind,))
         project_updates._layout(record, strict=True, root=root, state_entries=effective_entries)
         return record
+    if kind == "person":
+        record, _ = storage._parse_record(path, raw, kinds=("person",))
+        return record
+    if kind == "team":
+        record, _ = storage._parse_record(path, raw, kinds=("team",))
+        return record
+    if kind == "owner":
+        return {"id": "profile", "type": "owner", "body": raw.decode("utf-8"), "body_start": 1}
+    if kind == "report_issue":
+        record, _ = storage._parse_record(
+            path, raw, kinds=("report_issue",), optional_scalars=storage.REPORT_ISSUE_FIELDS
+        )
+        return record
     opt = (
         planning.TASK_SCALARS if kind == "task"
         else (cycles.CYCLE_SEAL,) if kind == "plan"
@@ -197,9 +227,8 @@ def _plan_citation_rebinds(
 ) -> list[tuple[tuple[str, str], dict, int]] | None:
     """Compute SHA-256 verified line rebinds for Settings/State/ citations pointing to path.
 
-    Returns a list of (state_key, citation_dict, new_line) if every affected citation
-    rebinds cleanly with an exact ref+quote(+section) match, or None if any citation
-    cannot be safely verified.
+    Supports normal card citations (citations._line_ref + section) AND report_sources
+    citations (scope='field' and sectionRef/sectionSlot).
     """
     if not state_refs:
         return []
@@ -221,6 +250,12 @@ def _plan_citation_rebinds(
     if new_record["type"] in ("project", "direction"):
         for _, frag in citations._state_sources(root, path, new_raw_record):
             header_refs[frag["ref"]] = (frag["start"], frag["lines"][0]["text"])
+    report_field_refs: dict[int, str] | None = None
+    if new_record["type"] in ("project", "direction"):
+        report_field_refs = report_sources._project_field_refs(
+            root, path.relative_to(root).as_posix(), new_lines
+        )
+    report_sections = report_sources._section_index(new_lines)
 
     body_refs: dict[str, list[int]] = {}
     for offset, text in enumerate(new_body_lines):
@@ -238,29 +273,40 @@ def _plan_citation_rebinds(
 
         target_line: int | None = None
         mapped = old_to_new.get(old_line)
-        if mapped is not None:
-            if mapped < new_body_start:
-                hdr = header_refs.get(ref)
-                if hdr and hdr[0] == mapped and quote in hdr[1]:
+        if src.get("scope") == "field":
+            if report_field_refs is not None:
+                if mapped is not None and report_field_refs.get(mapped) == ref and quote in new_lines[mapped - 1]:
                     target_line = mapped
-            elif mapped <= len(new_lines):
-                cand_text = new_lines[mapped - 1]
-                if citations._line_ref(cand_text) == ref and quote in cand_text:
-                    target_line = mapped
+                else:
+                    matches = [n for n, fref in report_field_refs.items() if fref == ref and quote in new_lines[n - 1]]
+                    if len(matches) == 1:
+                        target_line = matches[0]
+        else:
+            if mapped is not None:
+                if mapped < new_body_start:
+                    hdr = header_refs.get(ref)
+                    if hdr and hdr[0] == mapped and quote in hdr[1]:
+                        target_line = mapped
+                    elif mapped <= len(new_lines) and citations._line_ref(new_lines[mapped - 1]) == ref and quote in new_lines[mapped - 1]:
+                        target_line = mapped
+                elif mapped <= len(new_lines):
+                    cand_text = new_lines[mapped - 1]
+                    if citations._line_ref(cand_text) == ref and quote in cand_text:
+                        target_line = mapped
 
-        if target_line is None:
-            hdr = header_refs.get(ref)
-            if hdr and quote in hdr[1]:
-                target_line = hdr[0]
-            else:
-                matches = [
-                    n for n in body_refs.get(ref, ())
-                    if quote in new_lines[n - 1]
-                ]
-                if len(matches) == 1:
-                    target_line = matches[0]
-                elif len(matches) > 1:
-                    return None
+            if target_line is None:
+                hdr = header_refs.get(ref)
+                if hdr and quote in hdr[1]:
+                    target_line = hdr[0]
+                else:
+                    matches = [
+                        n for n in body_refs.get(ref, ())
+                        if quote in new_lines[n - 1]
+                    ]
+                    if len(matches) == 1:
+                        target_line = matches[0]
+                    elif len(matches) > 1:
+                        return None
 
         if target_line is None:
             return None
@@ -268,6 +314,11 @@ def _plan_citation_rebinds(
         if "section" in src and target_line >= new_body_start:
             new_sec = section_fingerprint(new_sections, target_line - new_body_start)
             if not isinstance(src["section"], str) or not same_section(src["section"], new_sec):
+                return None
+
+        if "sectionRef" in src and src.get("scope") != "field":
+            sec_str, slot = report_sources._section_at(report_sections, target_line)
+            if report_sources._line_ref(sec_str) != src["sectionRef"] or src.get("sectionSlot", slot) != slot:
                 return None
 
         if target_line != old_line:
@@ -393,7 +444,6 @@ def _strip_domains_from_body(
     first_removed = min(all_removed_original)
 
     final_lines = [line for idx, line in enumerate(kept_texts) if idx not in heading_removes]
-    # Trim excess consecutive blank lines at EOF down to single trailing newline.
     while len(final_lines) >= 2 and not final_lines[-1].strip() and not final_lines[-2].strip():
         final_lines.pop()
     result = "".join(final_lines)
@@ -423,13 +473,11 @@ def _strip_inbox_markers_from_header(header: bytes) -> tuple[bytes, int, int | N
 
 
 def _iter_candidates(root: Path):
-    """Yield (kind, path, raw_bytes, record, header) for all active stateful cards."""
+    """Yield (kind, path, raw_bytes, record, header) for all stateful cards (active + closed)."""
     plan_svc = planning.Planning(root)
     okr_svc = okr.KeyResults(root)
 
     for path, raw, record, header in plan_svc._read_entries("plan"):
-        if cycles.closed_metadata(record) is not None:
-            continue
         yield "plan", path, raw, record, header
 
     for path, raw, record, header in okr_svc._entries():
@@ -464,6 +512,67 @@ def _iter_candidates(root: Path):
             except storage.UnmanagedMarkdown:
                 continue
             yield kind, path, raw, record, header
+
+    for path in people.People(root).paths():
+        raw = path.read_bytes()
+        try:
+            record, header = storage._parse_record(path, raw, kinds=("person",))
+        except storage.UnmanagedMarkdown:
+            continue
+        yield "person", path, raw, record, header
+
+    for path in storage.iter_markdown_paths(root, folders=("People/Groups",)):
+        raw = path.read_bytes()
+        try:
+            record, header = storage._parse_record(path, raw, kinds=("team",))
+        except storage.UnmanagedMarkdown:
+            continue
+        yield "team", path, raw, record, header
+
+    owner_file = root / teams._PROFILE
+    if owner_file.is_file() and not owner_file.is_symlink():
+        raw = owner_file.read_bytes()
+        record = {"id": "profile", "type": "owner", "body": raw.decode("utf-8"), "body_start": 1}
+        yield "owner", owner_file, raw, record, b""
+
+
+def _iter_report_candidates(root: Path):
+    for path in storage.iter_markdown_paths(root, folders=("Reports",)):
+        raw = path.read_bytes()
+        try:
+            record, header = storage._parse_record(
+                path, raw, kinds=("report_issue",), optional_scalars=storage.REPORT_ISSUE_FIELDS
+            )
+        except storage.UnmanagedMarkdown:
+            continue
+        yield path, raw, record, header
+
+
+def _iter_receipt_candidates(root: Path):
+    folder = root / "Sources/Processed"
+    if not folder.is_dir() or folder.is_symlink():
+        return
+    for path in sorted(folder.iterdir()):
+        if path.name.startswith(".") or path.is_symlink() or not path.is_file():
+            continue
+        if path.suffix.lower() != ".md" or not _DIGEST_STEM.fullmatch(path.stem):
+            continue
+        yield path, path.stem, path.read_bytes()
+
+
+def _iter_archived_tasks(root: Path):
+    folder = root / "Archive/Tasks"
+    if not folder.is_dir() or folder.is_symlink():
+        return
+    for path in storage.iter_markdown_paths(root, folders=("Archive/Tasks",)):
+        raw = path.read_bytes()
+        try:
+            record, header = storage._parse_record(
+                path, raw, kinds=("task",), optional_scalars=planning.TASK_SCALARS
+            )
+        except storage.UnmanagedMarkdown:
+            continue
+        yield path, raw, record, header
 
 
 def _extract_legacy_domains(kind: str, rel: str, header: bytes, record: dict, existing_state: dict) -> tuple[dict, dict[str, int]]:
@@ -571,72 +680,6 @@ def _extract_legacy_domains(kind: str, rel: str, header: bytes, record: dict, ex
     return updates, counts
 
 
-def _convert_legacy_entries(
-    record: dict,
-    body: str,
-    existing_entries: dict | None,
-    newline: str,
-) -> tuple[str, dict | None, int, int | None]:
-    """Convert untouched legacy <!-- brain-project-entry --> blocks into compact entries."""
-    if project_updates._ENTRY not in body:
-        return body, None, 0, None
-    _, rows, _ = project_updates._layout(
-        {**record, "body": body}, strict=False, state_entries=existing_entries
-    )
-    body_lines = body.splitlines(keepends=True)
-    convertible = []
-    for entry, begin, end in rows:
-        if entry.get("compact") or entry["updated"] is None:
-            continue
-        if not entry.get("text") or "\n" in entry["text"]:
-            continue
-        if begin >= len(body_lines) or not body_lines[begin].startswith(project_updates._ENTRY):
-            continue
-        raw_meta = body_lines[begin].rstrip("\r\n")
-        if not raw_meta.endswith(" -->"):
-            continue
-        meta = json.loads(raw_meta[len(project_updates._ENTRY):-4])
-        slice_stripped = [row.rstrip("\r\n") for row in body_lines[begin:end]]
-        if project_updates._LINKS not in slice_stripped or project_updates._END not in slice_stripped:
-            continue
-        refs_rel = slice_stripped.index(project_updates._LINKS)
-        end_rel = slice_stripped.index(project_updates._END, refs_rel + 1)
-        actual_footer = "\n".join(slice_stripped[refs_rel + 1:end_rel])
-        if "\n" in actual_footer:
-            continue
-        convertible.append((entry, begin, end, meta, actual_footer))
-    if not convertible:
-        return body, None, 0, None
-    merged_entries = dict(existing_entries or {})
-    first_begin = min(begin for _, begin, _, _, _ in convertible)
-    for entry, begin, end, meta, actual_footer in reversed(convertible):
-        prefix = {"brief": "br", "desk": "dk", "event": "ev"}[entry["field"]]
-        seed = json.dumps([entry["field"], entry["updated"], meta["digest"], begin], ensure_ascii=False).encode("utf-8")
-        eid = f"{prefix}_{hashlib.sha256(seed).hexdigest()[:12]}"
-        counter = 1
-        while eid in merged_entries:
-            eid = f"{prefix}_{hashlib.sha256(seed + str(counter).encode()).hexdigest()[:12]}"
-            counter += 1
-        compact_meta = {
-            "field": entry["field"],
-            "author": meta["author"],
-            "updated": meta["updated"],
-            "date": meta.get("date"),
-            "sources": meta.get("sources", []),
-            "footer": actual_footer,
-            "digest": meta["digest"],
-        }
-        if meta.get("acceptedByOwner"):
-            compact_meta["acceptedByOwner"] = True
-        merged_entries[eid] = compact_meta
-        visible_line = ("- " + entry["text"]) if entry["field"] == "desk" else entry["text"]
-        block = [project_updates._COMPACT_ENTRY + eid + " -->", visible_line]
-        if actual_footer:
-            block.append(actual_footer)
-        body_lines[begin:end] = [row + newline for row in block]
-    return "".join(body_lines), merged_entries, len(convertible), first_begin
-
-
 def _evaluate_strip_candidate(
     root: Path,
     kind: str,
@@ -652,15 +695,16 @@ def _evaluate_strip_candidate(
     *,
     rebind_citations: bool,
     state_refs: list[dict],
-) -> tuple[bytes, int, dict | None, int, list[dict], dict[tuple[str, int, str], int]]:
-    """Compute strippable bytes for one card against current citation blockers.
+) -> tuple[bytes, int, dict, dict[str, int], list[dict], dict[tuple[str, int, str], int]]:
+    """Compute pure-CommonMark stripped bytes + newly extracted state updates for one card.
 
-    Returns (new_raw, total_removed, merged_entries_or_None, converted_entries_count,
-             skipped_items, rebind_map_for_this_file).
+    Returns (new_raw, total_removed, extra_state_updates, domain_counts, skipped_items, rebind_map).
     """
-    newline = storage.header_newline(header)
+    newline = storage.header_newline(header if header else raw)
     max_blocked = blocked_max.get(rel, 0)
     skipped: list[dict] = []
+    extra_updates: dict = {}
+    extra_counts: dict[str, int] = {}
 
     def _try_rebind(cand_raw: bytes, first_line: int, eff_entries) -> tuple[bool, dict[tuple[str, int, str], int]]:
         if not rebind_citations:
@@ -704,64 +748,157 @@ def _evaluate_strip_candidate(
 
     new_body = record["body"]
     body_removed = 0
-    cand_body, cand_body_removed, first_removed = _strip_domains_from_body(
-        record["body"], available_domains, newline, kind=kind
-    )
-    if cand_body_removed > 0 and cand_body != record["body"]:
-        first_file_line = record["body_start"] + (first_removed or 0)
+
+    def _apply_step(cand_body: str, cand_removed: int, first_idx: int | None) -> bool:
+        nonlocal new_body, body_removed, first_applied_line
+        if cand_removed <= 0 or cand_body == new_body:
+            return False
+        first_file_line = record["body_start"] + (first_idx or 0)
         if max_blocked and first_file_line <= max_blocked:
             skipped.append({
-                "path": rel, "reason": "cited_line", "markers": cand_body_removed,
+                "path": rel, "reason": "cited_line", "markers": cand_removed,
                 "firstRemovedLine": first_file_line, "maxCitedLine": max_blocked,
             })
-        else:
-            new_body = cand_body
-            body_removed = cand_body_removed
-            if first_applied_line is None or first_file_line < first_applied_line:
-                first_applied_line = first_file_line
+            return False
+        new_body = cand_body
+        body_removed += cand_removed
+        if first_applied_line is None or first_file_line < first_applied_line:
+            first_applied_line = first_file_line
+        return True
 
-    merged_entries: dict | None = None
-    converted_entries = 0
-    has_legacy_entries = kind in ("project", "direction") and project_updates._ENTRY in new_body
-    if has_legacy_entries:
-        compacted_body, cand_entries, cand_converted, first_legacy_idx = _convert_legacy_entries(
-            record, new_body, existing.get("entries"), newline
+    # Step A: existing structured history/weight/readiness domains
+    cand_body, cand_body_removed, first_removed = _strip_domains_from_body(
+        new_body, available_domains, newline, kind=kind
+    )
+    _apply_step(cand_body, cand_body_removed, first_removed)
+
+    # Step B: Projects/ & Directions/ pure-CommonMark entries + historyArchives pointers
+    merged_entries = updates.get("entries", existing.get("entries"))
+    if kind in ("project", "direction"):
+        if state_migrate_clean.has_project_entry_markers(new_body):
+            c_body, c_entries, c_rem, c_idx = state_migrate_clean.strip_project_or_direction_entries(
+                root, path, record, new_body, merged_entries, newline
+            )
+            if _apply_step(c_body, c_rem, c_idx):
+                if c_entries is not None:
+                    merged_entries = c_entries
+                    extra_updates["entries"] = c_entries
+                extra_counts["entries"] = extra_counts.get("entries", 0) + c_rem
+        if archive_reader.POINTER in new_body:
+            c_body, c_ptrs, c_rem, c_idx = state_migrate_clean.extract_and_strip_history_pointers(
+                root, record, new_body, updates.get("historyArchives", existing.get("historyArchives")), newline
+            )
+            if _apply_step(c_body, c_rem, c_idx):
+                if c_ptrs is not None:
+                    extra_updates["historyArchives"] = c_ptrs
+                extra_counts["historyArchives"] = extra_counts.get("historyArchives", 0) + c_rem
+
+    # Step C: Gantt entries (Plans/, Objectives/, KeyResults/, Tasks/, GanttGroups/)
+    if kind in ("plan", "objective", "key_result", "task", "gantt_group"):
+        if state_migrate_clean.has_gantt_entry_markers(new_body):
+            c_body, c_gantt, c_rem, c_idx = state_migrate_clean.extract_and_strip_gantt_entries(
+                root, path, kind, record, new_body,
+                updates.get("ganttEntries", existing.get("ganttEntries")), newline,
+            )
+            if _apply_step(c_body, c_rem, c_idx):
+                if c_gantt is not None:
+                    extra_updates["ganttEntries"] = c_gantt
+                extra_counts["ganttEntries"] = extra_counts.get("ganttEntries", 0) + c_rem
+
+    # Step D: Group B link sections (Plans/, Plans/OKR/, Tasks/, People/Groups/, Settings/Owner.md)
+    if kind in ("plan", "key_result", "task", "team", "owner"):
+        if state_migrate_clean.has_link_section_markers(kind, new_body):
+            combined_existing = {**existing, **updates, **extra_updates}
+            c_body, c_link_upd, c_rem, c_idx = state_migrate_clean.extract_and_strip_link_sections(
+                root, path, kind, record, new_body, combined_existing, newline
+            )
+            if _apply_step(c_body, c_rem, c_idx):
+                extra_updates.update(c_link_upd)
+                extra_counts["linkSections"] = extra_counts.get("linkSections", 0) + c_rem
+
+    # Step E: Closed plan snapshots
+    if kind == "plan" and state_migrate_clean.has_closed_plan_markers(new_body):
+        combined_existing = {**existing, **updates, **extra_updates}
+        c_body, c_snap_upd, c_rem, c_idx = state_migrate_clean.extract_and_strip_closed_plan(
+            root, path, record, new_body, combined_existing, newline
         )
-        if cand_converted > 0 and cand_entries is not None:
-            first_file_line = record["body_start"] + (first_legacy_idx or 0)
-            if max_blocked and first_file_line <= max_blocked:
-                skipped.append({
-                    "path": rel, "reason": "cited_line", "markers": cand_converted,
-                    "firstRemovedLine": first_file_line, "maxCitedLine": max_blocked,
-                })
-            else:
-                new_body = compacted_body
-                body_removed += cand_converted
-                merged_entries = cand_entries
-                converted_entries = cand_converted
-                if first_applied_line is None or first_file_line < first_applied_line:
-                    first_applied_line = first_file_line
+        if _apply_step(c_body, c_rem, c_idx):
+            extra_updates.update(c_snap_upd)
+            extra_counts["closedSnapshots"] = extra_counts.get("closedSnapshots", 0) + c_rem
+
+    # Step F: People/ cards
+    if kind == "person" and state_migrate_clean.has_person_fact_markers(new_body):
+        combined_existing = {**existing, **updates, **extra_updates}
+        c_body, c_facts, c_rem, c_idx = state_migrate_clean.extract_and_strip_person(
+            root, path, record, new_body, combined_existing, newline
+        )
+        if _apply_step(c_body, c_rem, c_idx):
+            if c_facts is not None:
+                extra_updates["facts"] = c_facts
+            extra_counts["personFacts"] = extra_counts.get("personFacts", 0) + c_rem
 
     total_removed = header_removed + body_removed
     if total_removed <= 0:
-        return raw, 0, None, 0, skipped, {}
+        return raw, 0, {}, {}, skipped, {}
 
     new_raw = new_header + new_body.encode("utf-8")
     if new_raw == raw:
-        return raw, 0, None, 0, skipped, {}
+        return raw, 0, {}, {}, skipped, {}
 
-    eff_entries = merged_entries if merged_entries is not None else updates.get("entries", existing.get("entries"))
-    ok, rmap = _try_rebind(new_raw, first_applied_line or 1, eff_entries)
+    ok, rmap = _try_rebind(new_raw, first_applied_line or 1, merged_entries)
     if not ok:
         max_state_line = max((s["line"] for s in state_refs), default=0)
         skipped.append({
             "path": rel, "reason": "cited_line", "markers": total_removed,
             "firstRemovedLine": first_applied_line or 1, "maxCitedLine": max(max_blocked, max_state_line),
         })
-        return raw, 0, None, 0, skipped, {}
+        return raw, 0, {}, {}, skipped, {}
 
-    _parse_validated_card(path, new_raw, kind, root=root, effective_entries=eff_entries)
-    return new_raw, total_removed, merged_entries, converted_entries, skipped, rmap
+    _parse_validated_card(path, new_raw, kind, root=root, effective_entries=merged_entries)
+    return new_raw, total_removed, extra_updates, extra_counts, skipped, rmap
+
+
+def _upsert_state_cache(
+    state_cache: dict[tuple[str, str], list],
+    root: Path,
+    kind: str,
+    entity_id: str,
+    updates: dict,
+):
+    if not updates:
+        return
+    key = (kind, entity_id)
+    cached = state_cache.get(key)
+    if cached is None:
+        s_path = state_store.state_path(root, kind, entity_id)
+        payload = {"schema_version": state_store.SCHEMA_VERSION, "kind": kind, "id": entity_id, **updates}
+        state_cache[key] = [s_path, None, payload, True]
+    else:
+        for k, v in updates.items():
+            if cached[2].get(k) != v:
+                cached[2][k] = v
+                cached[3] = True
+
+
+def _is_strip_eligible(kind: str, record: dict, available_domains: set[str]) -> bool:
+    body = record["body"]
+    if available_domains:
+        return True
+    if kind == "key_result" and okr._HISTORY_START in body:
+        return True
+    if kind in ("project", "direction") and (
+        state_migrate_clean.has_project_entry_markers(body) or archive_reader.POINTER in body
+    ):
+        return True
+    if kind in ("plan", "objective", "key_result", "task", "gantt_group") and state_migrate_clean.has_gantt_entry_markers(body):
+        return True
+    if kind in ("plan", "key_result", "task", "team", "owner") and state_migrate_clean.has_link_section_markers(kind, body):
+        return True
+    if kind == "plan" and state_migrate_clean.has_closed_plan_markers(body):
+        return True
+    if kind == "person" and state_migrate_clean.has_person_fact_markers(body):
+        return True
+    return False
 
 
 def migrate_state(
@@ -771,15 +908,14 @@ def migrate_state(
     strip_markdown: bool = False,
     rebind_citations: bool = True,
 ) -> dict:
-    """Migrate legacy HTML-comment metadata into Settings/State/ JSON files.
+    """Migrate all legacy HTML-comment metadata into Settings/State/ and Archive/State/ JSON files.
 
     - apply=False: dry-run preview without modifying any files.
-    - apply=True: writes canonical JSON files under Settings/State/ idempotently.
-    - strip_markdown=True (with apply=True): removes migrated comment rows, empty
-      managed wrappers, and empty managed sections from Markdown.
-    - rebind_citations=True (default): when strip_markdown shifts lines cited only
-      inside managed Settings/State/ files, atomically rebinds those line numbers
-      with SHA-256 ref verification instead of skipping the file.
+    - apply=True: writes canonical JSON files under Settings/State/ (and Archive/State/) idempotently.
+    - strip_markdown=True (with apply=True): removes all migrated engine HTML comments from
+      active & archived Markdown files so the vault is 100% pure CommonMark.
+    - rebind_citations=True (default): atomically rebinds line numbers inside Settings/State/
+      (including Reports/ sources + v2 finalized_hash re-seal) when stripping shifts cited lines.
     """
     if type(apply) is not bool or type(strip_markdown) is not bool or type(rebind_citations) is not bool:
         raise ValueError("Параметры apply, strip_markdown и rebind_citations должны быть логическими значениями.")
@@ -789,7 +925,6 @@ def migrate_state(
 
     lock = storage._write_lock(root) if apply else storage._vault_lock(root, write=False)
     with lock:
-        # Preload existing Settings/State/ JSON files so extraction and citation rebinds share one view.
         state_cache: dict[tuple[str, str], list] = {}
         for s_kind, s_path in state_store.iter_state_files(root):
             try:
@@ -802,25 +937,147 @@ def migrate_state(
         candidates: list[tuple[str, Path, str, bytes, dict, bytes, dict, dict]] = []
         domain_markers: dict[str, int] = dict.fromkeys(_ALL_DOMAINS, 0)
         migrated_keys: set[tuple[str, str]] = set()
+        archive_state_writes: list[tuple[Path, bytes | None, bytes]] = []
 
+        # 1. Core + Group B + People + Closed Plans candidates
         for kind, path, raw, record, header in _iter_candidates(root):
             rel = path.relative_to(root).as_posix()
             key = (kind, record["id"])
             cached = state_cache.get(key)
             existing = cached[2] if cached is not None else {}
             updates, counts = _extract_legacy_domains(kind, rel, header, record, existing)
+            # When strip_markdown=False, still extract clean-domain state for dry-run / state-only mode.
+            if not strip_markdown:
+                newline = storage.header_newline(header if header else raw)
+                if kind in ("project", "direction") and archive_reader.POINTER in record["body"] and "historyArchives" not in existing:
+                    _, ptrs, ptr_cnt, _ = state_migrate_clean.extract_and_strip_history_pointers(
+                        root, record, record["body"], None, newline
+                    )
+                    if ptrs is not None and ptr_cnt:
+                        updates["historyArchives"] = ptrs
+                        counts["historyArchives"] = ptr_cnt
+                if kind in ("plan", "objective", "key_result", "task", "gantt_group") and state_migrate_clean.has_gantt_entry_markers(record["body"]) and "ganttEntries" not in existing:
+                    _, g_entries, g_cnt, _ = state_migrate_clean.extract_and_strip_gantt_entries(
+                        root, path, kind, record, record["body"], None, newline
+                    )
+                    if g_entries is not None and g_cnt:
+                        updates["ganttEntries"] = g_entries
+                        counts["ganttEntries"] = g_cnt
+                if kind in ("plan", "key_result", "task", "team", "owner") and state_migrate_clean.has_link_section_markers(kind, record["body"]):
+                    _, l_upd, l_cnt, _ = state_migrate_clean.extract_and_strip_link_sections(
+                        root, path, kind, record, record["body"], {**existing, **updates}, newline
+                    )
+                    new_l = {k: v for k, v in l_upd.items() if k not in existing}
+                    if new_l and l_cnt:
+                        updates.update(new_l)
+                        counts["linkSections"] = l_cnt
+                if kind == "plan" and state_migrate_clean.has_closed_plan_markers(record["body"]) and "closedSnapshot" not in existing:
+                    _, s_upd, s_cnt, _ = state_migrate_clean.extract_and_strip_closed_plan(
+                        root, path, record, record["body"], {**existing, **updates}, newline
+                    )
+                    if s_upd and s_cnt:
+                        updates.update(s_upd)
+                        counts["closedSnapshots"] = s_cnt
+                if kind == "person" and state_migrate_clean.has_person_fact_markers(record["body"]) and "facts" not in existing:
+                    _, p_facts, p_cnt, _ = state_migrate_clean.extract_and_strip_person(
+                        root, path, record, record["body"], {**existing, **updates}, newline
+                    )
+                    if p_facts is not None and p_cnt:
+                        updates["facts"] = p_facts
+                        counts["personFacts"] = p_cnt
             if updates:
                 migrated_keys.add(key)
                 for domain, count in counts.items():
                     domain_markers[domain] += count
-                if cached is None:
-                    s_path = state_store.state_path(root, kind, record["id"])
-                    payload = {"schema_version": state_store.SCHEMA_VERSION, "kind": kind, "id": record["id"], **updates}
-                    state_cache[key] = [s_path, None, payload, True]
-                else:
-                    cached[2].update(updates)
-                    cached[3] = True
+                _upsert_state_cache(state_cache, root, kind, record["id"], updates)
             candidates.append((kind, path, rel, raw, record, header, existing, updates))
+
+        # 2. Reports/ candidates (extract sources into state_cache upfront so they participate in citation rebinding!)
+        report_candidates: list[tuple[Path, str, bytes, dict, bytes, list[dict], bool, int]] = []
+        clean_final_reports: dict[str, tuple[Path, bytes, dict, bytes]] = {}
+        for path, raw, record, header in _iter_report_candidates(root):
+            rel = path.relative_to(root).as_posix()
+            rid = record["id"]
+            if state_migrate_clean.has_report_markers(record["body"]):
+                saved_sources, was_verified, marker_cnt = state_migrate_clean.inspect_legacy_report(root, record)
+                key = ("report_issue", rid)
+                cached = state_cache.get(key)
+                if cached is None or "sources" not in cached[2] or cached[2].get("sources") != saved_sources:
+                    _upsert_state_cache(state_cache, root, "report_issue", rid, {"sources": copy.deepcopy(saved_sources)})
+                migrated_keys.add(key)
+                domain_markers["reportSources"] += marker_cnt
+                report_candidates.append((path, rel, raw, record, header, saved_sources, was_verified, marker_cnt))
+            elif (
+                record.get("editorial_status") == "final"
+                and reports._approval_state(record, root=root) == "verified"
+            ):
+                clean_final_reports[rid] = (path, raw, record, header)
+
+        # 3. Sources/Processed/ receipt candidates
+        receipt_ops: list[tuple[str, Path, bytes, bytes, int]] = []
+        for path, digest, raw in _iter_receipt_candidates(root):
+            key = ("receipt", digest)
+            cached = state_cache.get(key)
+            existing = cached[2] if cached is not None else {}
+            res = state_migrate_clean.extract_and_strip_receipt(root, digest, raw, existing)
+            if res is None:
+                continue
+            new_raw, r_updates, r_cnt = res
+            if r_updates:
+                _upsert_state_cache(state_cache, root, "receipt", digest, r_updates)
+            migrated_keys.add(key)
+            domain_markers["receipts"] += r_cnt
+            if strip_markdown and new_raw != raw:
+                receipt_ops.append((path.relative_to(root).as_posix(), path, raw, new_raw, r_cnt))
+
+        # 4. Archived tasks (Archive/Tasks/**/*.md -> Archive/State/tasks/<id>.json)
+        archived_task_ops: list[tuple[str, Path, bytes, bytes, int]] = []
+        for path, raw, record, header in _iter_archived_tasks(root):
+            rel = path.relative_to(root).as_posix()
+            tid = record["id"]
+            existing_arc = state_store.read_archive_state(root, "task", tid) or {}
+            t_updates, t_counts = _extract_legacy_domains("task", rel, header, record, existing_arc)
+            newline = storage.header_newline(header)
+            cur_body = record["body"]
+            removed_total = 0
+            avail = set(existing_arc.keys()) | set(t_updates.keys())
+            if strip_markdown and avail:
+                c_body, c_rem, _ = _strip_domains_from_body(cur_body, avail, newline, kind="task")
+                if c_rem > 0:
+                    cur_body = c_body
+                    removed_total += c_rem
+            if state_migrate_clean.has_gantt_entry_markers(cur_body):
+                c_body, g_entries, g_cnt, _ = state_migrate_clean.extract_and_strip_gantt_entries(
+                    root, path, "task", record, cur_body, existing_arc.get("ganttEntries"), newline
+                )
+                if g_cnt > 0:
+                    if g_entries is not None:
+                        t_updates["ganttEntries"] = g_entries
+                    t_counts["ganttEntries"] = t_counts.get("ganttEntries", 0) + g_cnt
+                    if strip_markdown:
+                        cur_body = c_body
+                        removed_total += g_cnt
+            if state_migrate_clean.has_link_section_markers("task", cur_body):
+                c_body, l_upd, l_cnt, _ = state_migrate_clean.extract_and_strip_link_sections(
+                    root, path, "task", record, cur_body, {**existing_arc, **t_updates}, newline
+                )
+                if l_cnt > 0:
+                    t_updates.update(l_upd)
+                    t_counts["linkSections"] = t_counts.get("linkSections", 0) + l_cnt
+                    if strip_markdown:
+                        cur_body = c_body
+                        removed_total += l_cnt
+            if t_updates:
+                migrated_keys.add(("archived_task", tid))
+                for d, c in t_counts.items():
+                    domain_markers[d] += c
+                a_path, a_before, a_after = state_store.prepare_archive_state(root, "task", tid, t_updates)
+                if a_after != a_before:
+                    archive_state_writes.append((a_path, a_before, a_after))
+            if strip_markdown and removed_total > 0:
+                new_raw = header + cur_body.encode("utf-8")
+                if new_raw != raw:
+                    archived_task_ops.append((rel, path, raw, new_raw, removed_total))
 
         strip_ops: list[tuple[str, Path, bytes, bytes, int]] = []
         strip_skipped: list[dict] = []
@@ -828,11 +1085,46 @@ def migrate_state(
         stripped_markers = 0
         citations_rebound = 0
 
+        # 5. Pre-plan History archives (Archive/ProjectHistory/ & Archive/DirectionHistory/)
+        #    We commit an owner's archive-history migrations ONLY if that owner card is not skipped!
+        planned_archive_by_owner: dict[tuple[str, str], tuple[list, list, dict, list[dict], int]] = {}
         if strip_markdown:
-            # Build list of all Settings/State/ citation dicts grouped by target relative path.
+            for kind, path, rel, raw, record, header, existing, updates in candidates:
+                if kind not in ("project", "direction"):
+                    continue
+                ptrs = archive_reader.pointers(record, root=root)
+                if not ptrs:
+                    continue
+                owner_arc_ops = []
+                owner_arc_states = []
+                owner_rebinds = {}
+                updated_ptr_map: dict[str, dict] = {}
+                owner_arc_markers = 0
+                for arc_rel, ptr in ptrs.items():
+                    arc_res = state_migrate_clean.migrate_one_archive_history(root, path, record, arc_rel, ptr)
+                    if arc_res is None:
+                        continue
+                    old_md, new_md, new_ptr, arc_st, old_to_new, m_cnt = arc_res
+                    owner_arc_ops.append((arc_rel, storage._inside(root, arc_rel), old_md, new_md, m_cnt))
+                    if arc_st["after"] != arc_st["before"]:
+                        owner_arc_states.append((arc_st["path"], arc_st["before"], arc_st["after"]))
+                    updated_ptr_map[arc_rel] = new_ptr
+                    owner_rebinds[arc_rel] = (old_md, new_md, old_to_new, new_ptr)
+                    owner_arc_markers += m_cnt
+                if updated_ptr_map:
+                    final_ptr_list = [updated_ptr_map.get(r, p) for r, p in ptrs.items()]
+                    planned_archive_by_owner[(kind, record["id"])] = (
+                        owner_arc_ops, owner_arc_states, owner_rebinds, final_ptr_list, owner_arc_markers
+                    )
+
+        if strip_markdown:
+            # Build list of all Settings/State/ citation dicts grouped by target relative path
+            # (excluding receipt journals whose step.line refers to Sources/Originals/, and closedSnapshot).
             state_refs_by_target: dict[str, list[dict]] = {}
             state_cited_max: dict[str, int] = {}
-            for _, _, payload, _ in state_cache.values():
+            for (s_kind, _), (_, _, payload, _) in state_cache.items():
+                if s_kind == "receipt":
+                    continue
                 refs: list[dict] = []
                 _collect_state_citation_dicts(payload, refs)
                 for ref in refs:
@@ -844,14 +1136,25 @@ def migrate_state(
             # Prepare eligible strip candidates.
             eligible = []
             for kind, path, rel, raw, record, header, existing, updates in candidates:
-                available_domains = (set(existing.keys()) | set(updates.keys())) & set(_ALL_DOMAINS)
-                has_legacy_entries = kind in ("project", "direction") and project_updates._ENTRY in record["body"]
-                if available_domains or has_legacy_entries or (kind == "key_result" and okr._HISTORY_START in record["body"]):
-                    eligible.append((kind, path, rel, raw, record, header, existing, updates, available_domains))
+                cached = state_cache.get((kind, record["id"]))
+                eff_existing = cached[2] if cached is not None else existing
+                available_domains = (set(eff_existing.keys()) | set(updates.keys())) & set(_ALL_DOMAINS)
+                if _is_strip_eligible(kind, record, available_domains):
+                    eligible.append((kind, path, rel, raw, record, header, eff_existing, updates, available_domains))
 
-            # Fixed-point convergence: strip optimistically first so stripped legacy comments
-            # do not falsely block other cards, then re-verify against remaining Markdown comments.
+            # Seed optimistic overrides with ALL stripped Markdown files so migrated legacy
+            # comments (Reports/, Sources/Processed/, Archive/*, Tasks/, Plans/, etc.) do not falsely block other cards!
             proposed_overrides: dict[str, bytes] = {}
+            for path, rel, raw, record, header, saved_sources, was_verified, _ in report_candidates:
+                opt_rep, _ = state_migrate_clean.render_clean_report(
+                    root, path, record, header, saved_sources, was_verified
+                )
+                proposed_overrides[rel] = opt_rep
+            for rel, _, _, new_raw, _ in (*receipt_ops, *archived_task_ops):
+                proposed_overrides[rel] = new_raw
+            for owner_arc_ops, _, _, _, _ in planned_archive_by_owner.values():
+                for rel, _, _, new_raw, _ in owner_arc_ops:
+                    proposed_overrides[rel] = new_raw
             for kind, path, rel, raw, record, header, existing, updates, available_domains in eligible:
                 opt_raw, opt_removed, _, _, _, _ = _evaluate_strip_candidate(
                     root, kind, path, rel, raw, record, header, existing, updates, available_domains,
@@ -872,7 +1175,7 @@ def migrate_state(
                 final_results = []
                 for item in eligible:
                     kind, path, rel, raw, record, header, existing, updates, available_domains = item
-                    new_raw, total_removed, merged_entries, converted_entries, skipped, rmap = _evaluate_strip_candidate(
+                    new_raw, total_removed, extra_upd, extra_cnts, skipped, rmap = _evaluate_strip_candidate(
                         root, kind, path, rel, raw, record, header, existing, updates, available_domains,
                         blocked_max,
                         rebind_citations=rebind_citations,
@@ -886,59 +1189,123 @@ def migrate_state(
                         if rel in proposed_overrides:
                             del proposed_overrides[rel]
                             changed_overrides = True
-                    final_results.append((item, new_raw, total_removed, merged_entries, converted_entries, skipped, rmap))
+                    final_results.append((item, new_raw, total_removed, extra_upd, extra_cnts, skipped, rmap))
 
                 if not changed_overrides:
                     break
 
             combined_rebind_map: dict[tuple[str, int, str], int] = {}
-            for item, new_raw, total_removed, merged_entries, converted_entries, skipped, rmap in final_results:
+            skipped_paths: set[str] = set()
+            for item, new_raw, total_removed, extra_upd, extra_cnts, skipped, rmap in final_results:
                 kind, path, rel, raw, record, header, existing, updates, _ = item
                 strip_skipped.extend(skipped)
+                if skipped:
+                    skipped_paths.add(rel)
                 if total_removed > 0 and new_raw != raw:
                     strip_ops.append((rel, path, raw, new_raw, total_removed))
                     stripped_files += 1
                     stripped_markers += total_removed
                     combined_rebind_map.update(rmap)
-                    if merged_entries is not None and converted_entries > 0:
+                    if extra_upd:
                         key = (kind, record["id"])
                         migrated_keys.add(key)
-                        domain_markers["entries"] += converted_entries
-                        cached = state_cache.get(key)
-                        if cached is None:
-                            s_path = state_store.state_path(root, kind, record["id"])
-                            payload = {
-                                "schema_version": state_store.SCHEMA_VERSION,
-                                "kind": kind,
-                                "id": record["id"],
-                                "entries": merged_entries,
-                            }
-                            state_cache[key] = [s_path, None, payload, True]
-                        else:
-                            cached[2]["entries"] = merged_entries
-                            cached[3] = True
+                        _upsert_state_cache(state_cache, root, kind, record["id"], extra_upd)
+                    for d, c in extra_cnts.items():
+                        domain_markers[d] += c
 
+            # Now commit planned history-archive migrations ONLY for owners whose card was NOT skipped!
+            archive_history_ops: list[tuple[str, Path, bytes, bytes, int]] = []
+            archive_history_rebinds: dict[str, tuple[bytes, bytes, dict[int, int], dict]] = {}
+            owner_paths_by_key = {(k, r["id"]): rel for k, _, rel, _, r, _, _, _ in candidates if k in ("project", "direction")}
+            for owner_key, (o_ops, o_states, o_rebinds, final_ptr_list, o_markers) in planned_archive_by_owner.items():
+                if owner_paths_by_key.get(owner_key) in skipped_paths:
+                    continue
+                archive_history_ops.extend(o_ops)
+                archive_state_writes.extend(o_states)
+                archive_history_rebinds.update(o_rebinds)
+                _upsert_state_cache(state_cache, root, owner_key[0], owner_key[1], {"historyArchives": final_ptr_list})
+                for arc_rel in o_rebinds:
+                    migrated_keys.add(("archive_history", arc_rel))
+                domain_markers["historyArchives"] += o_markers
+
+            # Include verified archive-history line shifts in combined_rebind_map!
+            if rebind_citations and archive_history_rebinds:
+                for arc_rel, (_, new_md, old_to_new, _) in archive_history_rebinds.items():
+                    arc_refs = state_refs_by_target.get(arc_rel, [])
+                    for src in arc_refs:
+                        old_ln = src["line"]
+                        new_ln = old_to_new.get(old_ln)
+                        if new_ln is not None and new_ln != old_ln:
+                            combined_rebind_map[(arc_rel, old_ln, src.get("ref"))] = new_ln
+
+            # Add receipts, archived tasks, and history archives to strip_ops
+            for op in (*receipt_ops, *archived_task_ops, *archive_history_ops):
+                strip_ops.append(op)
+                stripped_files += 1
+                stripped_markers += op[4]
+
+            # Apply citation rebinds across ALL Settings/State/ files (excluding receipt journals)
+            rebound_report_ids: set[str] = set()
             if combined_rebind_map:
-                for key, entry in state_cache.items():
+                for (s_kind, s_id), entry in state_cache.items():
+                    if s_kind == "receipt":
+                        continue
                     refs = []
                     _collect_state_citation_dicts(entry[2], refs)
                     for ref in refs:
-                        r_key = (ref["path"], ref["line"], ref.get("ref"))
+                        old_ln = ref["line"]
+                        r_key = (ref["path"], old_ln, ref.get("ref"))
                         new_line = combined_rebind_map.get(r_key)
-                        if new_line is not None and new_line != ref["line"]:
+                        if new_line is not None and new_line != old_ln:
                             ref["line"] = new_line
+                            if isinstance(ref.get("href"), str) and f"line={old_ln}&" in ref["href"]:
+                                ref["href"] = ref["href"].replace(f"line={old_ln}&", f"line={new_line}&", 1)
                             entry[3] = True
                             citations_rebound += 1
+                            if s_kind == "report_issue":
+                                rebound_report_ids.add(s_id)
+
+            # Render final clean Reports/*.md AFTER rebinds so visible links & v2 finalized_hash are 100% consistent!
+            handled_reports: set[str] = set()
+            for path, rel, raw, record, header, _, was_verified, _ in report_candidates:
+                rid = record["id"]
+                handled_reports.add(rid)
+                final_sources = state_cache[("report_issue", rid)][2].get("sources", [])
+                new_rep_raw, rep_removed = state_migrate_clean.render_clean_report(
+                    root, path, record, header, final_sources, was_verified
+                )
+                if new_rep_raw != raw:
+                    strip_ops.append((rel, path, raw, new_rep_raw, rep_removed))
+                    stripped_files += 1
+                    stripped_markers += rep_removed
+
+            # Re-seal any already-clean verified-final report whose State sources were rebound!
+            for rid in sorted(rebound_report_ids - handled_reports):
+                info = clean_final_reports.get(rid)
+                if info is None:
+                    continue
+                path, raw, record, header = info
+                final_sources = state_cache[("report_issue", rid)][2].get("sources", [])
+                new_rep_raw, _ = state_migrate_clean.render_clean_report(
+                    root, path, record, header, final_sources, True
+                )
+                if new_rep_raw != raw:
+                    strip_ops.append((path.relative_to(root).as_posix(), path, raw, new_rep_raw, 0))
 
         dirty_states = [(k, v) for k, v in state_cache.items() if v[3]]
-        if apply and (dirty_states or strip_ops):
+        total_state_writes = len(dirty_states) + len(archive_state_writes)
+        if apply and (dirty_states or archive_state_writes or strip_ops):
             tx_changes = []
             for (s_kind, s_id), (s_path, before_bytes, payload, _) in dirty_states:
                 after_bytes = state_store.serialize(s_kind, s_id, payload)
                 if after_bytes != before_bytes:
                     tx_changes.append((s_path, before_bytes, after_bytes))
+            for a_path, a_before, a_after in archive_state_writes:
+                if a_after != a_before:
+                    tx_changes.append((a_path, a_before, a_after))
             for _, path, before, after, _ in strip_ops:
-                tx_changes.append((path, before, after))
+                if after != before:
+                    tx_changes.append((path, before, after))
             if tx_changes:
                 storage.publish_transaction(root, tx_changes)
 
@@ -946,8 +1313,8 @@ def migrate_state(
             "apply": apply,
             "stripMarkdown": strip_markdown,
             "rebindCitations": rebind_citations,
-            "stateFilesToWrite": len(dirty_states),
-            "stateFilesWritten": len(dirty_states) if apply else 0,
+            "stateFilesToWrite": total_state_writes,
+            "stateFilesWritten": total_state_writes if apply else 0,
             "entitiesMigrated": len(migrated_keys),
             "markersByDomain": domain_markers,
             "totalMarkers": sum(domain_markers.values()),

@@ -316,7 +316,7 @@ def _layout(record, *, strict=False, warnings=None, root=None, state_entries=Non
             if field == "desk" or (field == "event" and bullet):
                 if bullet:
                     while (i + 1 < len(lines) and i + 1 not in code and lines[i + 1].strip()
-                           and lines[i + 1].startswith(("  ", "\t"))
+                           and (lines[i + 1].startswith(("  ", "\t")) or _is_footer_line(visible[i + 1]))
                            and not lines[i + 1].startswith(stop_prefixes)):
                         i += 1
                         if _is_footer_line(visible[i]):

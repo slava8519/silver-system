@@ -234,19 +234,15 @@ def frozen_rows(plan, meta, *, root=None):
         if _digest([meta, rows]) != plan[CYCLE_SEAL]:
             raise ValueError
         lines = body.splitlines()
-        # Locate the snapshot section heading and table deterministically.
-        cycle_idx = next((i for i in range(len(lines) - 1, -1, -1) if lines[i] == _CYCLE_HEADING), None)
-        if cycle_idx is None:
-            raise ValueError
-        section_lines = lines[cycle_idx:]
-        table_rel = next(
-            (i for i in range(len(section_lines) - 1)
-             if section_lines[i] == _TABLE and section_lines[i + 1] == _DIVIDER),
+        # Locate the snapshot table deterministically (imported closed plans may use custom headings above the table).
+        table_idx = next(
+            (i for i in range(len(lines) - 2, -1, -1)
+             if lines[i] == _TABLE and lines[i + 1] == _DIVIDER),
             None,
         )
-        if table_rel is None:
+        if table_idx is None:
             raise ValueError
-        row_start_idx = cycle_idx + table_rel + 2
+        row_start_idx = table_idx + 2
         numbers = []
         for offset, row in enumerate(rows):
             idx = row_start_idx + offset
@@ -263,8 +259,8 @@ def frozen_rows(plan, meta, *, root=None):
         for expected in (_project_lines(meta, legacy=False), _okr_lines(meta, rows, legacy=False)):
             if expected:
                 trimmed = expected[:-1] if expected[-1] == "" else expected
-                start = section_lines.index(trimmed[0])
-                if section_lines[start:start + len(trimmed)] != trimmed:
+                start = lines.index(trimmed[0])
+                if lines[start:start + len(trimmed)] != trimmed:
                     raise ValueError
     except (ValueError, TypeError, KeyError, AttributeError, storage.ConflictError) as error:
         raise storage.ConflictError("Содержимое снимка изменилось. Проверьте закрытый план в Markdown.") from error

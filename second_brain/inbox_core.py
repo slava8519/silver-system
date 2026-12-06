@@ -273,16 +273,17 @@ def _replay_journal_events(event_rows, digest):
 
 def _journal(previous, digest, *, root=None):
     """Rebuild jobs and questions from legacy Markdown comments and/or Settings/State/receipts/."""
-    event_rows = []
+    legacy_rows = []
     if previous and _MARKER.encode() in previous:
         try:
             for row in previous.splitlines():
                 if not row.startswith(_MARKER.encode()):
                     continue
                 event = people._markup(row.decode("utf-8"), _MARKER)
-                event_rows.append((event, row))
+                legacy_rows.append((event, row))
         except (ValueError, UnicodeDecodeError) as error:
             raise storage.ConflictError("Повреждены служебные строки разбора. Сверьте файл разбора в Obsidian.") from error
+    state_rows = []
     state_data = load_receipt_state(root, digest)
     if state_data is not None and "events" in state_data:
         raw_events = state_data["events"]
@@ -291,7 +292,14 @@ def _journal(previous, digest, *, root=None):
         for event in raw_events:
             if not isinstance(event, dict):
                 raise storage.ConflictError("Повреждены служебные строки разбора. Сверьте файл разбора в Obsidian.")
-            event_rows.append((event, people._marker(_MARKER, event).encode("utf-8")))
+            state_rows.append((event, people._marker(_MARKER, event).encode("utf-8")))
+    if legacy_rows and state_rows and len(state_rows) >= len(legacy_rows):
+        if [ev for ev, _ in state_rows[:len(legacy_rows)]] == [ev for ev, _ in legacy_rows]:
+            event_rows = state_rows
+        else:
+            event_rows = [*legacy_rows, *state_rows]
+    else:
+        event_rows = [*legacy_rows, *state_rows]
     if not event_rows:
         return {}, {}
     return _replay_journal_events(event_rows, digest)

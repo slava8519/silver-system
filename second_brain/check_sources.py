@@ -212,8 +212,11 @@ def _check_receipt(root, receipt, original, report):
                    "Нарушена последовательность или структура служебных строк разбора.")
         return
     requested = defaultdict(list)
-    parsed_events = [(number, people._markup(row, inbox_core._MARKER)) for number, row in markers]
-    parsed_events.extend((1, ev) for ev in state_events)
+    legacy_events = [(number, people._markup(row, inbox_core._MARKER)) for number, row in markers]
+    if legacy_events and state_events and len(state_events) >= len(legacy_events) and state_events[:len(legacy_events)] == [ev for _, ev in legacy_events]:
+        parsed_events = [*legacy_events, *((1, ev) for ev in state_events[len(legacy_events):])]
+    else:
+        parsed_events = [*legacy_events, *((1, ev) for ev in state_events)]
     for number, event in parsed_events:
         if event["op"] == "step":
             step = event["result"]

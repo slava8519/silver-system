@@ -267,6 +267,8 @@ class StateStoreTests(unittest.TestCase):
             "readiness": 1, "scheduleHistory": 0, "dueHistory": 0, "dependencyHistory": 0,
             "wordingHistory": 0, "ganttHistory": 1, "refreshState": 0,
             "appliedInboxEvents": 0, "briefHistory": 0, "entries": 0,
+            "linkSections": 0, "ganttEntries": 0, "personFacts": 0,
+            "reportSources": 0, "closedSnapshots": 0, "receipts": 0, "historyArchives": 0,
         })
         self.assertFalse(state_store.has_state(self.root, "plan", plan["id"]))
 
