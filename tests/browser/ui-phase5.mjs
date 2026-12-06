@@ -122,9 +122,11 @@ try {
   const inspectorCheck = await evalValue(`(() => {
     const ws = document.querySelector('.gantt-workspace');
     const intro = document.querySelector('.gantt-intro');
+    const toolbar = document.querySelector('.gantt-toolbar');
     const stage = document.querySelector('.gantt-stage');
     const detail = document.querySelector('.gantt-detail-place');
     const introRect = intro.getBoundingClientRect();
+    const toolbarRect = toolbar.getBoundingClientRect();
     const stageRect = stage.getBoundingClientRect();
     const detailRect = detail.getBoundingClientRect();
     return {
@@ -134,6 +136,11 @@ try {
       wsDisplay: getComputedStyle(ws).display,
       introScrollHeight: intro.scrollHeight,
       introClientHeight: intro.clientHeight,
+      toolbarHeight: toolbarRect.height,
+      toolbarOverflowX: toolbar.scrollWidth > toolbar.clientWidth + 1,
+      hasTitlePicker: Boolean(document.querySelector('.gantt-title-picker .gantt-plan-chooser')),
+      hasTimeGroup: Boolean(document.querySelector('.gantt-toolbar .gantt-time-group')),
+      hasDockInPicker: document.querySelectorAll('.gantt-layer-picker [data-control="inspector-dock"]').length === 2,
       gapIntroToStage: Math.abs(stageRect.top - introRect.bottom),
       gapIntroToDetail: Math.abs(detailRect.top - introRect.bottom)
     };
@@ -143,8 +150,34 @@ try {
   assert.equal(inspectorCheck.hasSideLayout, true);
   assert.equal(inspectorCheck.wsDisplay, "grid");
   assert.ok(inspectorCheck.introScrollHeight <= inspectorCheck.introClientHeight + 1, "Side-panel Gantt intro must not clip its own heading: " + JSON.stringify(inspectorCheck));
+  assert.ok(inspectorCheck.toolbarHeight <= 44, "Gantt toolbar must fit cleanly in a single row: " + JSON.stringify(inspectorCheck));
+  assert.equal(inspectorCheck.toolbarOverflowX, false, "Gantt toolbar must not overflow horizontally at 1440px: " + JSON.stringify(inspectorCheck));
+  assert.equal(inspectorCheck.hasTitlePicker, true);
+  assert.equal(inspectorCheck.hasTimeGroup, true);
+  assert.equal(inspectorCheck.hasDockInPicker, true);
   assert.ok(inspectorCheck.gapIntroToStage <= 1, "Side-panel Gantt intro must sit flush above stage: " + JSON.stringify(inspectorCheck));
   assert.ok(inspectorCheck.gapIntroToDetail <= 1, "Side-panel Gantt intro must sit flush above side inspector: " + JSON.stringify(inspectorCheck));
+
+  // Presentation mode must also keep the toolbar strictly 1 row with no wrapping or zig-zag.
+  await evalValue(`document.querySelector('[data-control="present"]').click()`);
+  await waitFor("document.body.classList.contains('gantt-present')", "enter presentation mode");
+  const presentCheck = await evalValue(`(() => {
+    const toolbar = document.querySelector('.gantt-toolbar');
+    const intro = document.querySelector('.gantt-intro');
+    const stage = document.querySelector('.gantt-stage');
+    return {
+      toolbarHeight: toolbar.getBoundingClientRect().height,
+      toolbarOverflowX: toolbar.scrollWidth > toolbar.clientWidth + 1,
+      gapIntroToStage: Math.abs(stage.getBoundingClientRect().top - intro.getBoundingClientRect().bottom),
+      printVisible: getComputedStyle(document.querySelector('[data-control="print"]')).display !== 'none'
+    };
+  })()`);
+  assert.ok(presentCheck.toolbarHeight <= 44, "Presentation Gantt toolbar must stay strictly single-row: " + JSON.stringify(presentCheck));
+  assert.equal(presentCheck.toolbarOverflowX, false, "Presentation Gantt toolbar must fit cleanly at 1440px: " + JSON.stringify(presentCheck));
+  assert.ok(presentCheck.gapIntroToStage <= 1, JSON.stringify(presentCheck));
+  assert.equal(presentCheck.printVisible, true);
+  await evalValue(`document.querySelector('[data-control="present"]').click()`);
+  await waitFor("!document.body.classList.contains('gantt-present')", "exit presentation mode");
 
   // Expanding plan context ("О плане") and showing an error in .gantt-status must also fit without self-clipping or dead gaps.
   const expandedCheck = await evalValue(`(() => {

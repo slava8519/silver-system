@@ -306,6 +306,8 @@ function createHarness({initialHref = "http://127.0.0.1:8765/#plan/q1", clipboar
         if (p === '[data-control="copy-link"]') return el.dataset.control === "copy-link";
         if (p === '[data-control="inspector-dock"]') return el.dataset.control === "inspector-dock";
         if (p === '[data-control="print"]') return el.dataset.control === "print";
+        if (p === '[data-control="group"]') return el.dataset.control === "group";
+        if (p === '[data-control="display"]') return el.dataset.control === "display";
         if (p === "h2") return el.tagName === "H2";
         if (p === "th") return el.tagName === "TH";
         if (p === "svg") return el.tagName === "SVG";
@@ -480,8 +482,9 @@ test("opening plan Gantt with present=1 activates presentation mode, preserves s
     await h.open(h.view, "q1", "t1", "plan");
     assert.equal(h.doc.body.classList.contains("gantt-present"), true);
     const presentBtn = h.view.querySelector('[data-control="present"]');
-    assert.equal(presentBtn.textContent, "Выйти из режима показа");
+    assert.equal(presentBtn.getAttribute("aria-label"), "Выйти из режима показа");
     assert.equal(presentBtn.getAttribute("aria-pressed"), "true");
+    assert.ok(presentBtn.textContent.includes("Выйти"));
     assert.equal(h.view.querySelectorAll(".gantt-grip").length, 0);
     assert.equal(h.view.querySelectorAll(".gantt-percent-edit").length, 0);
     assert.equal(h.view.querySelector(".gantt-parent-editor"), null);
@@ -489,7 +492,7 @@ test("opening plan Gantt with present=1 activates presentation mode, preserves s
     assert.ok(h.view.querySelector(".gantt-inspector"));
 
     const chooser = h.view.querySelector(".gantt-plan-chooser");
-    assert.equal(chooser.parentElement.classList.contains("gantt-heading"), true);
+    assert.equal(chooser.parentElement.classList.contains("gantt-title-picker"), true);
 
     await h.view.querySelector('[data-control="copy-link"]').click();
     await Promise.resolve();
@@ -514,9 +517,10 @@ test("opening plan Gantt with present=1 activates presentation mode, preserves s
     h.win.dispatchEvent({type: "keydown", key: "Escape", defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }});
     assert.equal(h.doc.body.classList.contains("gantt-present"), false);
     assert.equal(h.getHash(), "#plan/q1?okr=kr1");
-    assert.equal(h.view.querySelector('[data-control="present"]').textContent, "Режим показа");
+    assert.equal(h.view.querySelector('[data-control="present"]').getAttribute("aria-label"), "Режим показа");
+    assert.equal(h.view.querySelector('[data-control="present"]').textContent, "Показ");
     assert.equal(h.view.querySelector('[data-control="present"]').getAttribute("aria-pressed"), "false");
-    assert.equal(chooser.parentElement.classList.contains("gantt-plan-actions"), true);
+    assert.equal(chooser.parentElement.classList.contains("gantt-title-picker"), true);
     assert.ok(h.view.querySelectorAll(".gantt-grip").length > 0);
     assert.ok(h.view.querySelectorAll(".gantt-percent-edit").length > 0);
   } finally {
@@ -540,7 +544,7 @@ test("project Gantt supports presentation mode toggle, list mode, manual copy fa
     const listBtn = [...h.view.querySelector(".gantt-mode-switch").children].find(b => b.dataset.control === "list");
     listBtn.click();
     assert.ok(h.view.querySelector('[data-control="copy-link"]'));
-    assert.equal(h.view.querySelector('[data-control="present"]').textContent, "Выйти из режима показа");
+    assert.equal(h.view.querySelector('[data-control="present"]').getAttribute("aria-label"), "Выйти из режима показа");
 
     // When clipboard & execCommand are blocked, shows manual input and announces fallback prompt.
     await h.view.querySelector('[data-control="copy-link"]').click();
@@ -648,12 +652,25 @@ test("column resizer keyboard/reset, inspector dock toggle, KPI pills, and print
     // Side drawer defaults to enabled and has-detail is active when a task is selected.
     assert.equal(h.view.classList.contains("gantt-layout-side"), true);
     assert.equal(h.view.classList.contains("has-detail"), true);
-    const dockBtn = h.view.querySelector('[data-control="inspector-dock"]');
-    assert.equal(dockBtn.textContent, "Панель сбоку");
-    dockBtn.click();
+    const dockBtns = h.view.querySelectorAll('[data-control="inspector-dock"]');
+    const sideDockBtn = dockBtns.find(b => b.dataset.dock === "side");
+    const bottomDockBtn = dockBtns.find(b => b.dataset.dock === "bottom");
+    assert.equal(sideDockBtn.getAttribute("aria-pressed"), "true");
+    assert.equal(bottomDockBtn.getAttribute("aria-pressed"), "false");
+    bottomDockBtn.click();
     assert.equal(h.view.classList.contains("gantt-layout-side"), false);
-    assert.equal(dockBtn.textContent, "Панель снизу");
+    assert.equal(sideDockBtn.getAttribute("aria-pressed"), "false");
+    assert.equal(bottomDockBtn.getAttribute("aria-pressed"), "true");
     assert.equal(store.get("second-brain:gantt-inspector-dock"), "bottom");
+
+    // Grouping radios inside Display popover update view and mark Display trigger customized.
+    const displayBtn = h.view.querySelector('[data-control="display"]');
+    assert.equal(displayBtn.classList.contains("is-customized"), false);
+    const dirRadio = h.view.querySelectorAll('[data-control="group"]').find(r => r.dataset.groupValue === "direction");
+    assert.ok(dirRadio);
+    dirRadio.checked = true;
+    dirRadio.dispatchEvent({type: "change", defaultPrevented: false, preventDefault() {}});
+    assert.equal(displayBtn.classList.contains("is-customized"), true);
 
     // Presentation KPI bar renders progress + completion pills.
     const kpiPills = h.view.querySelectorAll(".gantt-kpi-pill");

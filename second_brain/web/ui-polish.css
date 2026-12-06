@@ -302,10 +302,22 @@ summary.folder-row:is(:hover, :focus-visible),
 :root[data-theme="dark"] .gantt-plan-actions select,
 :root[data-theme="dark"] .gantt-toolbar select,
 :root[data-theme="dark"] .gantt-tool,
-:root[data-theme="dark"] .gantt-share-input,
-:root[data-theme="dark"] body.gantt-present .gantt-heading .gantt-plan-chooser {
+:root[data-theme="dark"] .gantt-time-group,
+:root[data-theme="dark"] .gantt-share-input {
   background: var(--card); border-color: var(--border-strong); color: var(--ink);
 }
+:root[data-theme="dark"] .gantt-tool-ghost { background: transparent; border-color: transparent; color: var(--muted); }
+:root[data-theme="dark"] .gantt-tool-ghost:hover { background: var(--surface-hover); border-color: transparent; color: var(--ink); }
+:root[data-theme="dark"] .gantt-tool-accent { background: var(--surface-active); border-color: var(--ok-border); color: var(--forest); }
+:root[data-theme="dark"] .gantt-tool-accent:hover { background: var(--surface-hover); border-color: var(--work-moss); }
+:root[data-theme="dark"] .gantt-tree-depth[aria-pressed="true"] { background: var(--surface-active); border-color: var(--work-moss); color: var(--forest); }
+:root[data-theme="dark"] .gantt-time-group > :is(select, button) { background: transparent; border-color: transparent; color: var(--ink); }
+:root[data-theme="dark"] .gantt-time-group > :is(select, button) + :is(select, button) { border-left-color: var(--work-stroke); }
+:root[data-theme="dark"] .gantt-time-group > :is(select, button):hover { background: var(--surface-hover); }
+:root[data-theme="dark"] body.gantt-present .gantt-present-toggle { background: #233b2c; border-color: #3a6448; color: #eef5ef; }
+:root[data-theme="dark"] body.gantt-present .gantt-present-toggle:hover { background: #2d4a38; border-color: #4c7f5c; }
+:root[data-theme="dark"] .gantt-total { background: var(--surface-tint); border-color: var(--work-stroke); color: var(--forest); }
+:root[data-theme="dark"] .gantt-dock-option[aria-pressed="true"] { background: #233b2c; color: #eef5ef; }
 :root[data-theme="dark"] .gantt-mode-switch { background: var(--surface-tint); }
 :root[data-theme="dark"] .gantt-mode-switch button { color: var(--muted); }
 :root[data-theme="dark"] .gantt-grid { --gantt-grid-line: #232d27; --gantt-month-line: #344339; }
@@ -344,7 +356,6 @@ summary.folder-row:is(:hover, :focus-visible),
 :root[data-theme="dark"] .gantt-ticks span,
 :root[data-theme="dark"] .gantt-fold small,
 :root[data-theme="dark"] .gantt-legend-item,
-:root[data-theme="dark"] .gantt-total,
 :root[data-theme="dark"] .gantt-tree-kind,
 :root[data-theme="dark"] .gantt-tree-unlinked,
 :root[data-theme="dark"] .gantt-overview-count,
@@ -502,7 +513,19 @@ summary.folder-row:is(:hover, :focus-visible),
   :root:not([data-theme="light"]) .gantt-plan-actions select,
   :root:not([data-theme="light"]) .gantt-toolbar select,
   :root:not([data-theme="light"]) .gantt-tool,
+  :root:not([data-theme="light"]) .gantt-time-group,
   :root:not([data-theme="light"]) .gantt-share-input { background: var(--card); border-color: var(--border-strong); color: var(--ink); }
+  :root:not([data-theme="light"]) .gantt-tool-ghost { background: transparent; border-color: transparent; color: var(--muted); }
+  :root:not([data-theme="light"]) .gantt-tool-ghost:hover { background: var(--surface-hover); border-color: transparent; color: var(--ink); }
+  :root:not([data-theme="light"]) .gantt-tool-accent { background: var(--surface-active); border-color: var(--ok-border); color: var(--forest); }
+  :root:not([data-theme="light"]) .gantt-tool-accent:hover { background: var(--surface-hover); border-color: var(--work-moss); }
+  :root:not([data-theme="light"]) .gantt-tree-depth[aria-pressed="true"] { background: var(--surface-active); border-color: var(--work-moss); color: var(--forest); }
+  :root:not([data-theme="light"]) .gantt-time-group > :is(select, button) { background: transparent; border-color: transparent; color: var(--ink); }
+  :root:not([data-theme="light"]) .gantt-time-group > :is(select, button) + :is(select, button) { border-left-color: var(--work-stroke); }
+  :root:not([data-theme="light"]) .gantt-time-group > :is(select, button):hover { background: var(--surface-hover); }
+  :root:not([data-theme="light"]) body.gantt-present .gantt-present-toggle { background: #233b2c; border-color: #3a6448; color: #eef5ef; }
+  :root:not([data-theme="light"]) .gantt-total { background: var(--surface-tint); border-color: var(--work-stroke); color: var(--forest); }
+  :root:not([data-theme="light"]) .gantt-dock-option[aria-pressed="true"] { background: #233b2c; color: #eef5ef; }
   :root:not([data-theme="light"]) .gantt-grid { --gantt-grid-line: #232d27; --gantt-month-line: #344339; }
   :root:not([data-theme="light"]) .gantt-board table thead th { background: var(--surface-subtle); color: var(--muted); }
   :root:not([data-theme="light"]) .gantt-grid tr > :first-child,

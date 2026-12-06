@@ -48,17 +48,17 @@ try {
       boardHeight: board.getBoundingClientRect().height,
       hasGrip: document.querySelectorAll(".gantt-grip").length > 0,
       hasEditButtons: document.querySelectorAll(".gantt-date-actions, .gantt-readiness-edit, .gantt-add-milestone").length > 0,
-      presentText: document.querySelector('[data-control="present"]').textContent
+      presentLabel: document.querySelector('[data-control="present"]').getAttribute("aria-label")
     };
   })()`);
   assert.equal(normalLayout.mastheadDisplay, "block");
   assert.ok(normalLayout.mastheadHeight > 30);
   assert.equal(normalLayout.hasGrip, true);
   assert.equal(normalLayout.hasEditButtons, true);
-  assert.equal(normalLayout.presentText, "Режим показа");
+  assert.equal(normalLayout.presentLabel, "Режим показа");
 
   await evaluate('document.querySelector("[data-control=present]").click()');
-  await until('document.body.classList.contains("gantt-present") && document.querySelector("[data-control=present]")?.textContent === "Выйти из режима показа"');
+  await until('document.body.classList.contains("gantt-present") && document.querySelector("[data-control=present]")?.getAttribute("aria-label") === "Выйти из режима показа"');
 
   const presentLayout = await evaluate(`(() => {
     const visible = sel => {
@@ -151,7 +151,7 @@ try {
 
   // 5. Direct navigation to #project-gantt/<id>?present=1, then leave to #overview restores masthead.
   await command("Page.navigate", {url: `${baseUrl}#project-gantt/${encodeURIComponent(data.project)}?present=1`});
-  await until('document.body.classList.contains("gantt-present") && document.querySelector("[data-control=present]")?.textContent === "Выйти из режима показа"');
+  await until('document.body.classList.contains("gantt-present") && document.querySelector("[data-control=present]")?.getAttribute("aria-label") === "Выйти из режима показа"');
   await command("Page.navigate", {url: `${baseUrl}#overview`});
   await until('document.querySelector(".overview-layout")');
   assert.equal(await evaluate('document.body.classList.contains("gantt-present")'), false);
@@ -160,8 +160,8 @@ try {
   // 6. English UI mode & mobile width check.
   await command("Page.navigate", {url: `${baseUrl}?lang=en#plan/${encodeURIComponent(data.plan)}?present=1`});
   await until('document.documentElement.lang === "en" && document.body.classList.contains("gantt-present")');
-  assert.equal(await evaluate('document.querySelector("[data-control=present]").textContent'), "Exit presentation mode");
-  assert.equal(await evaluate('document.querySelector("[data-control=copy-link]").textContent'), "Copy link");
+  assert.equal(await evaluate('document.querySelector("[data-control=present]").getAttribute("aria-label")'), "Exit presentation mode");
+  assert.equal(await evaluate('document.querySelector("[data-control=copy-link]").getAttribute("aria-label")'), "Copy link");
   await command("Emulation.setDeviceMetricsOverride", {width: 390, height: 750, deviceScaleFactor: 1, mobile: false});
   assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true, "Mobile presentation mode fits without horizontal overflow");
 

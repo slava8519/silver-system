@@ -8,7 +8,7 @@ import {archiveStamp, closedDay, closedStamp, cyclePreview, snapshotInspector} f
 
 import {branchDates, initialFolds, kindPrefix, revealTask, treeRows} from "./gantt-tree.js";
 import {okrLink, openOKR} from "./gantt-okr.js";
-import {layerPicker, positionPicker, readLayers} from "./gantt-layers.js";
+import {iconSvg, isDefaultLayers, layerPicker, positionPicker, readLayers} from "./gantt-layers.js";
 import {describeRow, recordedSpan, selectionParams} from "./gantt-rows.js";
 import {planScopeButton, planScopeLabel} from "./gantt-scope.js";
 import {activityCatalog} from "./project-activity.js";
@@ -175,7 +175,8 @@ export function planningView(ui) {
     let today = archive?.date ? dayOf(archive.date) : closed ? closedDay(plan.closedAt) : todayDay();
     const hasStatusDay = !closed || !!archive?.date || (!archive && !!plan.closedAt);
     const cursorLabel = archive?.label || (closed ? uiText("Закрытие") : uiText("Сегодня"));
-    let grouping = projectView ? "none" : (plan.objectives?.length || plan.items.some(row => row.parentId)) ? "tree" : "direction";
+    const defaultGrouping = projectView ? "none" : (plan.objectives?.length || plan.items.some(row => row.parentId)) ? "tree" : "direction";
+    let grouping = defaultGrouping;
     if (describeRow(plan, selected)?.kind === "group" && selected !== "group/outside") grouping = selected.split("/")[1];
     const fit = () => fitWindow(plan.items, today, plan.project);
     let period = fit(), mode = "chart", refreshVersion = 0;
@@ -191,8 +192,34 @@ export function planningView(ui) {
       view.classList.toggle("gantt-layout-side", inspectorDock === "side");
     }
     applyLayoutPrefs();
-    const [layerButton, layerPanel] = layerPicker(node, layers, cursorLabel, projectView, applyLayers);
-    const narrowToolbar = window.matchMedia("(max-width: 1024px), (max-height: 590px)");
+    function hasVisibleSelection() {
+      return [...stage.querySelectorAll("[data-selection]")].some(control => control.dataset.selection === selected);
+    }
+    const isDisplayCustomized = () => (!projectView && grouping !== defaultGrouping) || (mode === "chart" && !isDefaultLayers(layers));
+    const [layerButton, layerPanel, syncPicker] = layerPicker(node, layers, cursorLabel, projectView, applyLayers, {
+      grouping: !projectView ? {
+        hasTree: Boolean(plan.tree?.length),
+        value: grouping,
+        onChange: next => {
+          if (editorDialogOpen()) { syncPicker({grouping}); return; }
+          updateChart(() => { grouping = next; });
+          if (describeRow(plan, selected) && !hasVisibleSelection()) choose(null);
+        }
+      } : null,
+      dock: {
+        value: inspectorDock,
+        onChange: next => {
+          if (inspectorDock === next) return;
+          inspectorDock = next;
+          writeStored(INSPECTOR_DOCK_STORAGE_KEY, inspectorDock);
+          applyLayoutPrefs();
+          syncPicker({dock: inspectorDock});
+          fitTickLabels();
+          drawLinks();
+          if (layerPanel.matches(":popover-open")) positionPicker(layerButton, layerPanel);
+        }
+      }
+    });
     window.addEventListener("resize", arrangePicker, {signal: life.signal});
     let fitTickLabels = () => {};
     const sizing = new ResizeObserver(() => { fitTickLabels(); drawLinks(); });
@@ -218,7 +245,6 @@ export function planningView(ui) {
         if (chooser.value === "__offplan__") go("#offplan-gantt");
         else go(urlFor(chooser.value, null, "", false, presenting));
       });
-      actions.append(chooser);
     }
     const refreshButton = button(uiText("Обновить"), "button button-secondary", () => {
       if (!editorDialogOpen()) refresh(uiText("Данные обновлены.")).catch(report);
@@ -231,17 +257,67 @@ export function planningView(ui) {
     const total = node("span", "gantt-total");
     const presentKpi = node("div", "gantt-present-kpi");
     presentKpi.setAttribute("aria-label", uiText("Сводка плана"));
-    titleLine.append(heading, total, presentKpi);
+    if (chooser) {
+      const titlePicker = node("div", "gantt-title-picker");
+      titlePicker.append(heading, chooser);
+      titleLine.append(titlePicker, total, presentKpi);
+    } else {
+      titleLine.append(heading, total, presentKpi);
+    }
     const context = node("div", "gantt-plan-context");
     context.id = "gantt-plan-context";
     context.hidden = query.get("projects") !== "1" || projectView;
-    const disclosure = button(projectView ? uiText("О проекте") : uiText("О плане"), "gantt-tool gantt-context-toggle", () => {
+    const copyLinkButton = button("", "gantt-tool gantt-tool-ghost gantt-icon-btn gantt-copy-link", async () => {
+      const shareUrl = ganttShareURL(location.href, chartURL(selected, scope, presenting));
+      clearShareManual();
+      const result = await copyText(shareUrl, {focusTarget: copyLinkButton});
+      if (!view.isConnected) return;
+      if (result.ok) {
+        const copiedMsg = uiText("Ссылка скопирована.");
+        feedback.textContent = copiedMsg;
+        showToast(copiedMsg, {kind: "ok"});
+        return;
+      }
+      const manualField = node("input", "gantt-share-input");
+      manualField.type = "text";
+      manualField.readOnly = true;
+      manualField.value = shareUrl;
+      manualField.setAttribute("aria-label", uiText("Ссылка для ручного копирования"));
+      shareManual.append(manualField);
+      shareManual.hidden = false;
+      manualField.focus();
+      manualField.select();
+      feedback.textContent = uiText("Скопируйте выделенную ссылку.");
+    });
+    copyLinkButton.dataset.control = "copy-link";
+    copyLinkButton.setAttribute("aria-label", uiText("Скопировать ссылку"));
+    copyLinkButton.title = uiText("Скопировать ссылку");
+    copyLinkButton.append(iconSvg([
+      "M6.5 9.5l3-3",
+      "M8.5 4.5l1.1-1.1a2.5 2.5 0 0 1 3.5 3.5L12 8",
+      "M7.5 11.5l-1.1 1.1a2.5 2.5 0 0 1-3.5-3.5L4 8"
+    ], 15));
+    const printButton = button("", "gantt-tool gantt-tool-ghost gantt-print-button", () => {
+      globalThis.window?.print?.();
+    });
+    printButton.dataset.control = "print";
+    printButton.setAttribute("aria-label", uiText("Печать / PDF"));
+    printButton.title = uiText("Печать / PDF");
+    printButton.append(
+      iconSvg(["M4.5 6V2.5h7V6", "M4.5 11H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-1.5", "M4.5 9.5h7v4h-7z"], 14),
+      node("span", "", "PDF")
+    );
+    const presentButton = button("", "gantt-tool gantt-tool-ghost gantt-present-toggle", () => setPresenting(!presenting, {focus: true}));
+    presentButton.dataset.control = "present";
+    const disclosure = button(projectView ? uiText("О проекте") : uiText("О плане"), "gantt-tool gantt-tool-ghost gantt-context-toggle", () => {
       context.hidden = !context.hidden;
       disclosure.setAttribute("aria-expanded", String(!context.hidden));
     });
     disclosure.setAttribute("aria-controls", context.id);
     disclosure.setAttribute("aria-expanded", String(!context.hidden));
-    connector.append(titleLine, disclosure);
+    const headActions = node("div", "gantt-head-actions");
+    headActions.append(copyLinkButton, printButton, presentButton, disclosure);
+    connector.append(titleLine, headActions);
     const projectFacts = node("p", "gantt-project-facts");
     const projectUpdates = node("details", "gantt-project-updates");
     function showProjectFacts() {
@@ -281,9 +357,21 @@ export function planningView(ui) {
     function syncPresentation() {
       if (!view.isConnected) return;
       document.body?.classList?.toggle("gantt-present", presenting);
-      if (chooser) {
-        if (presenting) connector.append(chooser);
-        else actions.prepend(chooser);
+      presentButton.className = presenting
+        ? "gantt-tool gantt-present-toggle is-active"
+        : "gantt-tool gantt-tool-ghost gantt-present-toggle";
+      presentButton.setAttribute("aria-pressed", String(presenting));
+      if (presenting) {
+        presentButton.setAttribute("aria-label", uiText("Выйти из режима показа"));
+        presentButton.title = uiText("Выйти из режима показа") + " (Esc)";
+        presentButton.replaceChildren(node("span", "", uiText("Выйти")), node("kbd", "gantt-kbd", "Esc"));
+      } else {
+        presentButton.setAttribute("aria-label", uiText("Режим показа"));
+        presentButton.title = uiText("Режим показа");
+        presentButton.replaceChildren(
+          iconSvg(["M2 3.5h12v7.5H2z", "M5.5 13.5h5", "M8 11v2.5"], 14),
+          node("span", "", uiText("Показ"))
+        );
       }
     }
     syncPresentation();
@@ -307,7 +395,7 @@ export function planningView(ui) {
       arrangePicker();
       fitTickLabels();
       drawLinks();
-      if (focus) stage.querySelector('[data-control="present"]')?.focus({preventScroll: true});
+      if (focus) presentButton.focus({preventScroll: true});
     }
     function isTypingTarget(target) {
       if (!target) return false;
@@ -562,24 +650,13 @@ export function planningView(ui) {
       const legend = stage.querySelector(".gantt-legend");
       if (legend && !legend.querySelector(".gantt-legend-item:not([hidden])")) legend.hidden = true;
       stage.classList.toggle("gantt-show-notes", layers.has("notes"));
+      syncPicker({customized: isDisplayCustomized()});
       fitTickLabels();
       markSelection();
     }
     function arrangePicker() {
-      const toolbar = layerButton.parentElement;
+      const toolbar = layerButton.closest?.(".gantt-toolbar") || layerButton.parentElement;
       if (!toolbar?.isConnected) return;
-      const after = toolbar.querySelector(narrowToolbar.matches ? ".gantt-mode-switch" : ".gantt-toolbar-end");
-      if (after.nextElementSibling !== layerButton) {
-        const focused = document.activeElement, open = layerPanel.matches(":popover-open");
-        after.after(layerButton);
-        if (open || focused === layerButton) {
-          const rect = layerButton.getBoundingClientRect(), bounds = toolbar.getBoundingClientRect();
-          if (rect.left < bounds.left) toolbar.scrollLeft += rect.left - bounds.left;
-          else if (rect.right > bounds.right) toolbar.scrollLeft += rect.right - bounds.right;
-          if (open && !layerPanel.matches(":popover-open")) layerPanel.showPopover();
-          focused.focus({preventScroll: true});
-        }
-      }
       if (layerPanel.matches(":popover-open")) {
         const trigger = layerButton.getBoundingClientRect(), bounds = toolbar.getBoundingClientRect();
         if (trigger.right <= bounds.left || trigger.left >= bounds.right) layerPanel.hidePopover();
@@ -607,6 +684,7 @@ export function planningView(ui) {
       const pickerOpen = layerPanel.matches(":popover-open");
       const pickerFocus = layerPanel.contains(document.activeElement) || document.activeElement === layerButton ? document.activeElement : null;
       const controls = node("div", "gantt-toolbar");
+      const mainTools = node("div", "gantt-toolbar-main");
       const views = node("div", "gantt-mode-switch");
       views.setAttribute("role", "group"); views.setAttribute("aria-label", projectView ? uiText("Представление проекта") : uiText("Представление плана"));
       for (const [value, title] of [["chart", uiText("Гант")], ["list", uiText("Таблица")]]) {
@@ -614,34 +692,7 @@ export function planningView(ui) {
         b.dataset.control = value; b.setAttribute("aria-pressed", String(mode === value));
         views.append(b);
       }
-      controls.append(views);
-      const group = node("select");
-      if (plan.tree?.length) group.append(option("tree", uiText("Дерево плана")));
-      for (const [value, title] of [["direction", uiText("По направлениям")], ["project", uiText("По проектам")], ["none", uiText("Без группировки")]]) group.append(option(value, title));
-      group.setAttribute("aria-label", uiText("Группировка задач"));
-      group.dataset.control = "group"; group.value = grouping;
-      group.addEventListener("change", () => {
-        if (editorDialogOpen()) { group.value = grouping; return; }
-        updateChart(() => { grouping = group.value; }, "group");
-        if (describeRow(plan, selected) && !hasVisibleSelection()) choose(null);
-      });
-      function hasVisibleSelection() {
-        return [...stage.querySelectorAll("[data-selection]")].some(control => control.dataset.selection === selected);
-      }
-      if (!projectView) controls.append(group);
-      if (grouping === "tree") {
-        const treeKeys = plan.tree.filter(entry => entry.kind === "result" || entry.kind === "outside").map(entry => entry.key);
-        if (treeKeys.length) {
-          const collapsed = treeKeys.every(key => folded.has(key));
-          const toggle = button(collapsed ? uiText("Раскрыть работы") : uiText("Свернуть до КР"), "gantt-tool", () =>
-            updateChart(() => {
-              if (collapsed) folded.clear();
-              else for (const key of treeKeys) folded.add(key);
-            }, "tree-depth"));
-          toggle.dataset.control = "tree-depth";
-          controls.append(toggle);
-        }
-      }
+      mainTools.append(views);
       scopeRows = plan.items;
       if (plan.objectives?.length) {
         const filter = node("select", "gantt-okr-filter");
@@ -676,20 +727,40 @@ export function planningView(ui) {
           if (selected && !(describeRow(plan, selected) ? hasVisibleSelection() : scopeRows.some(row => row.id === selected))) choose(null);
           else if (!selected) drawInspector();
         });
-        controls.append(filter);
+        mainTools.append(filter);
       } else scope = "";
-      const addWork = button(projectView ? uiText("+ Работа") : uiText("+ Веха"), "gantt-tool", () => {
+      if (grouping === "tree") {
+        const treeKeys = plan.tree.filter(entry => entry.kind === "result" || entry.kind === "outside").map(entry => entry.key);
+        if (treeKeys.length) {
+          const collapsed = treeKeys.every(key => folded.has(key));
+          const depthLabel = collapsed ? uiText("Раскрыть работы") : uiText("Свернуть до КР");
+          const toggle = button("", "gantt-tool gantt-icon-btn gantt-tree-depth", () =>
+            updateChart(() => {
+              if (collapsed) folded.clear();
+              else for (const key of treeKeys) folded.add(key);
+            }, "tree-depth"));
+          toggle.dataset.control = "tree-depth";
+          toggle.setAttribute("aria-label", depthLabel);
+          toggle.setAttribute("aria-pressed", String(collapsed));
+          toggle.title = depthLabel;
+          toggle.append(iconSvg(collapsed
+            ? ["M5 6.5L8 3.5l3 3", "M5 9.5L8 12.5l3-3"]
+            : ["M5 3.5L8 6.5l3-3", "M5 12.5L8 9.5l3 3"], 15));
+          mainTools.append(toggle);
+        }
+      }
+      const addWork = button(projectView ? uiText("+ Работа") : uiText("+ Веха"), "gantt-tool gantt-tool-accent gantt-add-milestone", () => {
         if (savedRefresh || editorDialogOpen() || presenting) return;
         newWorkForm(ui, plan, addWork, item => {
           setSelected(item.id);
           return refreshAfterEdit(projectView ? uiText("Работа добавлена в проект.") : uiText("Веха добавлена в план."));
         });
       });
-      addWork.classList.add("gantt-add-milestone");
       addWork.setAttribute("aria-label", projectView ? uiText("Добавить работу в проект") : uiText("Добавить веху"));
-      if (!closed) controls.append(addWork);
+      if (!closed) mainTools.append(addWork);
+      const endTools = node("div", "gantt-toolbar-end");
       if (mode === "chart") {
-        const calendarTools = node("div", "gantt-toolbar-end");
+        const timeGroup = node("div", "gantt-time-group");
         const zoom = node("select");
         for (const [value, title] of [["fit", projectView ? uiText("Весь проект") : uiText("Весь план")], ["14", uiText("Две недели")], ["42", uiText("Шесть недель")], ["91", uiText("Квартал")], ["year", uiText("Год")]]) zoom.append(option(value, title));
         zoom.dataset.control = "window"; zoom.setAttribute("aria-label", uiText("Окно шкалы"));
@@ -703,7 +774,7 @@ export function planningView(ui) {
           }
         }, "window"));
         const travel = (title, label, id, fn) => {
-          const b = button(title, "gantt-tool", () => updateChart(fn, id));
+          const b = button(title, "", () => updateChart(fn, id));
           b.setAttribute("aria-label", label); b.title = label; b.dataset.control = id; return b;
         };
         const shift = direction => {
@@ -712,69 +783,20 @@ export function planningView(ui) {
           const size = period.zoom ? period.size : 14;
           period = {start: period.start + direction * size, size, zoom: String(size)};
         };
-        calendarTools.append(zoom,
+        timeGroup.append(zoom,
           travel("‹", uiText("Предыдущее окно"), "prev", () => shift(-1)),
           travel(cursorLabel, archive ? uiText("Показать дату архивной записи") : closed ? uiText("Показать дату закрытия") : uiText("Показать сегодня"), "today", () => {
             if (period.zoom === "year") { period = calendarYear(today); return; }
             const size = period.zoom ? period.size : 14;
             period = {start: today - Math.floor(size / 2), size, zoom: String(size)};
           }), travel("›", uiText("Следующее окно"), "next", () => shift(1)));
-        controls.append(calendarTools, layerButton, layerPanel);
-        controls.addEventListener("scroll", arrangePicker);
+        endTools.append(timeGroup);
       }
-      const shareTools = node("div", "gantt-share-tools");
-      const copyLinkButton = button(uiText("Скопировать ссылку"), "gantt-tool gantt-copy-link", async () => {
-        const shareUrl = ganttShareURL(location.href, chartURL(selected, scope, presenting));
-        clearShareManual();
-        const result = await copyText(shareUrl, {focusTarget: copyLinkButton});
-        if (!view.isConnected) return;
-        if (result.ok) {
-          const copiedMsg = uiText("Ссылка скопирована.");
-          feedback.textContent = copiedMsg;
-          showToast(copiedMsg, {kind: "ok"});
-          return;
-        }
-        const manualField = node("input", "gantt-share-input");
-        manualField.type = "text";
-        manualField.readOnly = true;
-        manualField.value = shareUrl;
-        manualField.setAttribute("aria-label", uiText("Ссылка для ручного копирования"));
-        shareManual.append(manualField);
-        shareManual.hidden = false;
-        manualField.focus();
-        manualField.select();
-        feedback.textContent = uiText("Скопируйте выделенную ссылку.");
-      });
-      copyLinkButton.dataset.control = "copy-link";
-      const presentButton = button(
-        presenting ? uiText("Выйти из режима показа") : uiText("Режим показа"),
-        presenting ? "gantt-tool gantt-present-toggle is-active" : "gantt-tool gantt-present-toggle",
-        () => setPresenting(!presenting, {focus: true})
-      );
-      presentButton.dataset.control = "present";
-      presentButton.setAttribute("aria-pressed", String(presenting));
-      const dockButton = button(
-        inspectorDock === "side" ? uiText("Панель сбоку") : uiText("Панель снизу"),
-        "gantt-tool gantt-dock-toggle",
-        () => {
-          inspectorDock = inspectorDock === "side" ? "bottom" : "side";
-          writeStored(INSPECTOR_DOCK_STORAGE_KEY, inspectorDock);
-          applyLayoutPrefs();
-          dockButton.textContent = inspectorDock === "side" ? uiText("Панель сбоку") : uiText("Панель снизу");
-          dockButton.setAttribute("aria-pressed", String(inspectorDock === "side"));
-          fitTickLabels();
-          drawLinks();
-        }
-      );
-      dockButton.dataset.control = "inspector-dock";
-      dockButton.setAttribute("aria-pressed", String(inspectorDock === "side"));
-      dockButton.title = uiText("Положение панели подробностей");
-      const printButton = button(uiText("Печать / PDF"), "gantt-tool gantt-print-button", () => {
-        globalThis.window?.print?.();
-      });
-      printButton.dataset.control = "print";
-      shareTools.append(dockButton, copyLinkButton, printButton, presentButton);
-      controls.append(shareTools);
+      layerButton.classList.toggle("gantt-display-dock-only", projectView && mode !== "chart");
+      syncPicker({grouping, dock: inspectorDock, mode, customized: isDisplayCustomized()});
+      endTools.append(layerButton, layerPanel);
+      controls.append(mainTools, endTools);
+      controls.addEventListener("scroll", arrangePicker);
       const board = node("div", period.zoom ? "gantt-board" : "gantt-board gantt-fit");
       board.tabIndex = 0;
       board.setAttribute("role", "region"); board.setAttribute("aria-label", projectView ? uiText("Работы проекта") : uiText("Задачи плана"));
@@ -1260,7 +1282,11 @@ export function planningView(ui) {
         }
       }
       const kpi = presentationMetrics(plan, scopeRows, statusDay);
-      total.textContent = kpi.progress === null ? "" : uiText("Готовность плана · ") + (kpi.hasEstimates ? "≈" : "") + progressText(kpi.progress);
+      const readinessValue = kpi.progress === null ? "" : (kpi.hasEstimates ? "≈" : "") + progressText(kpi.progress);
+      total.textContent = readinessValue;
+      total.title = readinessValue ? uiText("Готовность плана") + " · " + readinessValue : "";
+      if (total.title) total.setAttribute("aria-label", total.title);
+      else total.removeAttribute?.("aria-label");
       presentKpi.replaceChildren();
       const kpiPill = (kind, label, value) => {
         const pill = node("span", "gantt-kpi-pill is-" + kind);
@@ -1285,7 +1311,7 @@ export function planningView(ui) {
       stage.replaceChildren(controls, board, legend);
       arrangePicker();
       controls.scrollLeft = toolbarLeft;
-      if (mode === "chart" && pickerOpen && !layerPanel.matches(":popover-open")) layerPanel.showPopover();
+      if (pickerOpen && layerPanel.isConnected && !layerPanel.matches(":popover-open")) layerPanel.showPopover();
       if (pickerFocus?.isConnected) pickerFocus.focus({preventScroll: true});
       applyLayers();
       board.scrollTop = scrollTop;
