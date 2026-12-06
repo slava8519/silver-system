@@ -13,7 +13,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from second_brain import inbox, storage
+from second_brain import inbox, state_store, storage
 from second_brain.batch import Batch
 from second_brain.vault_check import check_after_intake, check_vault
 from second_brain.webserver import server
@@ -179,11 +179,12 @@ class VaultCheckInterfaces(unittest.TestCase):
         saved = self.request("/api/inbox/process", {**item, "person": {"new": True, "name": "Ирина"},
             "facts": [{"kind": "fact", "direction": direction, "visibility": "personal", "line": 1,
                        "text": "Личная строка."}], "remaining": "queue"})
-        path = self.root / saved["processedPath"]
-        initial = path.read_text()
-        for broken in ('"lines":[200]', '"lines":"?"'):
+        state_file = state_store.state_path(self.root, "receipt", item["revision"])
+        initial = json.loads(state_file.read_text())
+        for broken in ([200], "?"):
             with self.subTest(broken=broken):
-                path.write_text(initial.replace('"lines":[2]', broken))
+                tampered = {**initial, "remaining": {**initial["remaining"], "lines": broken}}
+                state_file.write_text(json.dumps(tampered, ensure_ascii=False))
                 for check in (check_after_intake(self.root, item["revision"]), self.cli("check", status=1)):
                     self.assertEqual(check["status"], "issues")
                     problem, = check["issues"]["items"]

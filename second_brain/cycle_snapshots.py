@@ -3,15 +3,18 @@
 from datetime import datetime
 import hashlib
 import json
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 import re
 
-from . import storage
+from . import state_store, storage
 
 
 _META = "<!-- brain-cycle: "
 _ROW = " <!-- brain-cycle-row: "
 _END = "<!-- /brain-cycle -->"
+_CYCLE_HEADING = "## Итог цикла"
+_PROJECTS_HEADING = "### Проекты, включённые в план на момент закрытия"
+_OKR_HEADING = "### Цели и ключевые результаты на момент закрытия"
 _DATES = ("start", "due", "forecast", "completed")
 _TABLE = "| Работа | Тип | Начало | Согласованный срок | Прогноз | Факт завершения | Карточка |"
 _DIVIDER = "|---|---|---|---|---|---|---|"
@@ -23,25 +26,67 @@ def _digest(data):
                                      separators=(",", ":")).encode()).hexdigest()
 
 
-def closed_metadata(plan):
+def _infer_root(plan, root=None):
+    if root is not None:
+        return Path(root).resolve()
+    raw_path = plan.get("_path") if isinstance(plan, dict) else None
+    if raw_path:
+        cpath = Path(raw_path).resolve()
+        for parent in cpath.parents:
+            if parent.name == "Plans":
+                return parent.parent
+    return None
+
+
+def _load_state_snapshot(plan, *, root=None):
+    override = plan.get("_closed_snapshot") if isinstance(plan, dict) else None
+    if isinstance(override, dict):
+        return override
+    resolved = _infer_root(plan, root)
+    if resolved is None or not isinstance(plan, dict) or not plan.get("id"):
+        return None
+    present, raw = state_store.get_domain(resolved, "plan", plan["id"], "closedSnapshot")
+    if present and isinstance(raw, dict):
+        return raw
+    return None
+
+
+def _validate_meta(plan, meta):
+    if (not isinstance(meta, dict)
+            or meta.get("version") != 1 or meta.get("id") != plan["id"]
+            or not isinstance(meta.get("title"), str)
+            or not isinstance(meta.get("revision"), str)
+            or not re.fullmatch("[0-9a-f]{64}", meta["revision"])
+            or not re.fullmatch("[0-9a-f]{64}", plan.get(CYCLE_SEAL, ""))):
+        raise ValueError("Invalid closed snapshot metadata")
+    if datetime.fromisoformat(meta["closedAt"]).tzinfo is None:
+        raise ValueError("closedAt must be timezone-aware")
+    return meta
+
+
+def closed_metadata(plan, *, root=None):
     """Older plans have neither a seal in YAML nor a reserved snapshot block."""
     body = plan["body"]
     if CYCLE_SEAL not in plan["field_lines"] and _META not in body and _END not in body:
         return None
-    headers = [line for line in body.splitlines() if line.startswith(_META)]
+    # Legacy mode: embedded <!-- brain-cycle: {...} --> comment in Markdown.
+    if _META in body or _END in body:
+        headers = [line for line in body.splitlines() if line.startswith(_META)]
+        try:
+            if len(headers) != 1 or not headers[0].endswith(" -->"):
+                raise ValueError
+            meta = json.loads(headers[0][len(_META):-4])
+            return _validate_meta(plan, meta)
+        except (ValueError, TypeError, KeyError) as error:
+            raise storage.ConflictError("Проверьте отметку закрытия в файле плана.") from error
+    # Pure CommonMark mode: read closedSnapshot from Settings/State/plans/<id>.json.
     try:
-        if len(headers) != 1 or not headers[0].endswith(" -->"):
+        snap = _load_state_snapshot(plan, root=root)
+        if not isinstance(snap, dict) or not isinstance(snap.get("rows"), list):
             raise ValueError
-        meta = json.loads(headers[0][len(_META):-4])
-        if (meta["version"] != 1 or meta["id"] != plan["id"] or not isinstance(meta["title"], str)
-                or not re.fullmatch("[0-9a-f]{64}", meta["revision"])
-                or not re.fullmatch("[0-9a-f]{64}", plan.get(CYCLE_SEAL, ""))):
-            raise ValueError
-        if datetime.fromisoformat(meta["closedAt"]).tzinfo is None:
-            raise ValueError
-    except (ValueError, TypeError, KeyError) as error:
+        return _validate_meta(plan, snap.get("meta"))
+    except (ValueError, TypeError, KeyError, storage.ConflictError) as error:
         raise storage.ConflictError("Проверьте отметку закрытия в файле плана.") from error
-    return meta
 
 
 def _cells(row):
@@ -52,21 +97,23 @@ def _cells(row):
     return "| " + " | ".join([title, kind, *(row[k] or "—" for k in _DATES)]) + " | "
 
 
-def _project_lines(meta):
+def _project_lines(meta, *, legacy=False):
     projects = meta.get("includedProjects", [])
     if not projects:
         return []
-    return ["<!-- brain-cycle-projects -->", "### Проекты, включённые в план на момент закрытия", "",
-            *["- " + storage.markdown_label(p["title"] or p["id"]) for p in projects],
-            "<!-- /brain-cycle-projects -->", ""]
+    body = [_PROJECTS_HEADING, "",
+            *["- " + storage.markdown_label(p["title"] or p["id"]) for p in projects], ""]
+    if legacy:
+        return ["<!-- brain-cycle-projects -->", *body[:-1], "<!-- /brain-cycle-projects -->", ""]
+    return body
 
 
-def _okr_lines(meta, rows):
+def _okr_lines(meta, rows, *, legacy=False):
     structure = meta.get("okr")
     if not structure or not structure["objectives"]:
         return []
     tasks = {row["id"]: row for row in rows}
-    lines = ["<!-- brain-cycle-okr -->", "### Цели и ключевые результаты на момент закрытия", ""]
+    lines = ["<!-- brain-cycle-okr -->", _OKR_HEADING, ""] if legacy else [_OKR_HEADING, ""]
 
     def progress_text(entry):
         progress = entry.get("progress")
@@ -135,40 +182,90 @@ def _okr_lines(meta, rows):
                     label += " · готовность " + task["readiness"]["value"] + "%"
                 lines.append(label)
         lines.append("")
-    return [*lines, "<!-- /brain-cycle-okr -->", ""]
+    if legacy:
+        return [*lines, "<!-- /brain-cycle-okr -->", ""]
+    return lines
 
 
-def frozen_rows(plan, meta):
+def frozen_rows(plan, meta, *, root=None):
     """Return original values with their *current* evidence line in the snapshot."""
-    rows, numbers = [], []
-    try:
-        opened = ended = False
-        for number, line in enumerate(plan["body"].splitlines(), plan["body_start"]):
-            if line.startswith(_META):
-                opened = True
-            elif line == _END:
-                if not opened or ended:
+    body = plan["body"]
+    # Legacy mode: embedded <!-- brain-cycle --> / <!-- brain-cycle-row --> / <!-- /brain-cycle -->.
+    if _META in body or _END in body:
+        rows, numbers = [], []
+        try:
+            opened = ended = False
+            for number, line in enumerate(body.splitlines(), plan["body_start"]):
+                if line.startswith(_META):
+                    opened = True
+                elif line == _END:
+                    if not opened or ended:
+                        raise ValueError
+                    ended = True
+                elif opened and not ended and _ROW in line:
+                    visible, encoded = line.rsplit(_ROW, 1)
+                    if not encoded.endswith(" --> |"):
+                        raise ValueError
+                    row = json.loads(encoded[:-6])
+                    if not visible.startswith(_cells(row)):
+                        raise ValueError
+                    rows.append(row)
+                    numbers.append(number)
+                elif opened and not ended and line.strip() and line not in (_TABLE, _DIVIDER):
                     raise ValueError
-                ended = True
-            elif opened and not ended and _ROW in line:
-                visible, encoded = line.rsplit(_ROW, 1)
-                if not encoded.endswith(" --> |"):
-                    raise ValueError
-                row = json.loads(encoded[:-6])
-                if not visible.startswith(_cells(row)):
-                    raise ValueError
-                rows.append(row)
-                numbers.append(number)
-            elif opened and not ended and line.strip() and line not in (_TABLE, _DIVIDER):
+            if not ended or _digest([meta, rows]) != plan[CYCLE_SEAL]:
                 raise ValueError
-        if not ended or _digest([meta, rows]) != plan[CYCLE_SEAL]:
+            for expected in (_project_lines(meta, legacy=True), _okr_lines(meta, rows, legacy=True)):
+                if expected:
+                    lines = body.splitlines()
+                    start = lines.index(expected[0])
+                    if lines[start:start + len(expected) - 1] != expected[:-1]:
+                        raise ValueError
+        except (ValueError, TypeError, KeyError, AttributeError) as error:
+            raise storage.ConflictError("Содержимое снимка изменилось. Проверьте закрытый план в Markdown.") from error
+        return [{**row, "snapshotLine": n} for row, n in zip(rows, numbers)]
+
+    # Pure CommonMark mode: verify seal against Settings/State/plans/<id>.json AND rendered Markdown lines.
+    try:
+        snap = _load_state_snapshot(plan, root=root)
+        if not isinstance(snap, dict) or not isinstance(snap.get("rows"), list):
             raise ValueError
-        for expected in (_project_lines(meta), _okr_lines(meta, rows)):
+        rows = snap["rows"]
+        if _digest([meta, rows]) != plan[CYCLE_SEAL]:
+            raise ValueError
+        lines = body.splitlines()
+        # Locate the snapshot section heading and table deterministically.
+        cycle_idx = next((i for i in range(len(lines) - 1, -1, -1) if lines[i] == _CYCLE_HEADING), None)
+        if cycle_idx is None:
+            raise ValueError
+        section_lines = lines[cycle_idx:]
+        table_rel = next(
+            (i for i in range(len(section_lines) - 1)
+             if section_lines[i] == _TABLE and section_lines[i + 1] == _DIVIDER),
+            None,
+        )
+        if table_rel is None:
+            raise ValueError
+        row_start_idx = cycle_idx + table_rel + 2
+        numbers = []
+        for offset, row in enumerate(rows):
+            idx = row_start_idx + offset
+            if idx >= len(lines):
+                raise ValueError
+            line = lines[idx]
+            if not line.startswith(_cells(row)) or not line.endswith(" |"):
+                raise ValueError
+            numbers.append(plan["body_start"] + idx)
+        # Ensure no unexpected extra table row was appended after the sealed rows.
+        after_idx = row_start_idx + len(rows)
+        if after_idx < len(lines) and lines[after_idx].startswith("| "):
+            raise ValueError
+        for expected in (_project_lines(meta, legacy=False), _okr_lines(meta, rows, legacy=False)):
             if expected:
-                lines = plan["body"].splitlines()
-                start = lines.index(expected[0])
-                if lines[start:start + len(expected) - 1] != expected[:-1]:
+                trimmed = expected[:-1] if expected[-1] == "" else expected
+                start = section_lines.index(trimmed[0])
+                if section_lines[start:start + len(trimmed)] != trimmed:
                     raise ValueError
-    except (ValueError, TypeError, KeyError, AttributeError) as error:
+    except (ValueError, TypeError, KeyError, AttributeError, storage.ConflictError) as error:
         raise storage.ConflictError("Содержимое снимка изменилось. Проверьте закрытый план в Markdown.") from error
     return [{**row, "snapshotLine": n} for row, n in zip(rows, numbers)]

@@ -232,9 +232,9 @@ def read_record_updates(root, path, record, limit=5, offset=0, *, start=None, en
     events = [entry for entry, _, _ in entries if entry["field"] == "event" and entry["text"]]
     if record["type"] == "direction":
         archives = [{"path": rel, "period": Path(rel).name[:7], "quarter": Path(rel).name[:7]}
-                    for rel in archive_reader.pointers(record)]
+                    for rel in archive_reader.pointers(record, root=root)]
     else:
-        archives = [{"path": rel, "quarter": Path(rel).name[:7]} for rel in archive_reader.pointers(record)]
+        archives = [{"path": rel, "quarter": Path(rel).name[:7]} for rel in archive_reader.pointers(record, root=root)]
     if include_archived and archives:
         events.extend(archived_events(root, path, record, warnings=warnings, start=start, end=end))
     if start or end:

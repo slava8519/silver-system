@@ -58,7 +58,10 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(closed["status"], "closed")
         self.assertEqual(datetime.fromisoformat(closed["closedAt"]).utcoffset(), timedelta(0))
         after = self.files()
-        self.assertEqual([p for p in before if before[p] != after[p]], [self.plan_file])
+        from second_brain import state_store
+        plan_state = state_store.state_path(self.root, "plan", self.week["id"])
+        self.assertEqual({p for p in before if before[p] != after[p]}, {self.plan_file, plan_state})
+        self.assertNotIn(b"<!--", after[self.plan_file])
         self.assertEqual(set(before), set(after))
         self.assertIn("Запись владельца".encode(), after[self.plan_file])
         self.assertNotIn(b"\n", after[self.plan_file].replace(b"\r\n", b""))

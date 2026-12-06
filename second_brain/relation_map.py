@@ -47,8 +47,8 @@ def _plan_links(record, closed, *, root=None):
                 "title": row.get("title"), "kind": row.get("kind"), "missing": row.get("missing", False)}
         projects = closed.get("includedProjects", [])
         if projects:
-            if "<!-- brain-cycle-projects -->" in lines:
-                first = start + lines.index("<!-- brain-cycle-projects -->") + 3
+            if "### Проекты, включённые в план на момент закрытия" in lines:
+                first = start + lines.index("### Проекты, включённые в план на момент закрытия") + 2
             elif "### Проекты, включённые в план на момент закрытия" in lines:
                 first = start + lines.index("### Проекты, включённые в план на момент закрытия") + 2
             else:
@@ -154,9 +154,10 @@ class _Catalog:
             card["title"] = closed["title"]
             if record["title"] != closed["title"]:
                 lines = record["body"].splitlines()
-                meta_line = next(i for i, value in enumerate(lines) if value.startswith(_META))
+                meta_line = next((i for i, value in enumerate(lines) if value.startswith(_META)), len(lines))
                 visible = "План — " + storage.markdown_label(closed["title"])
-                index = next((i for i in range(meta_line - 1, -1, -1) if lines[i] == visible), meta_line)
+                fallback = meta_line if meta_line < len(lines) else 0
+                index = next((i for i in range(meta_line - 1, -1, -1) if lines[i] == visible), fallback)
                 card["source"] = {**source, "line": record["body_start"] + index}
         for target, kind, line, snapshot in links:
             if snapshot is not None:

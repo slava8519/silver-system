@@ -2,7 +2,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from second_brain import archive_reader, evidence, history_archive, project_updates, query, report_sources, search, storage
+from second_brain import archive_reader, evidence, history_archive, project_updates, query, report_sources, search, state_store, storage
 from second_brain.vault_check import check_vault
 
 
@@ -173,8 +173,7 @@ class ArchivedProjectLinksTests(unittest.TestCase):
         note.write_text(f"# Основания\n\n```md\n{example}\n```\n`{example}`\n{link}\n")
         self.assertEqual(check_vault(self.root)["status"], "ok")
 
-        lines = self.project.read_text().splitlines(keepends=True)
-        self.project.write_text("".join(line for line in lines if not line.startswith(history_archive.POINTER)))
+        state_store.write_domain(self.root, "project", self.record["id"], "historyArchives", [])
         with self.assertRaises(FileNotFoundError):
             archive_reader.read_path(self.root, archive)
         result = check_vault(self.root)

@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from examples.project_activity_vault import generate
-from second_brain import cycles, okr_web, storage
+from second_brain import cycles, okr_web, state_store, storage
 from second_brain.__main__ import command_line, run
 from second_brain.okr import KeyResults
 from second_brain.project_activity import ProjectActivity
@@ -145,11 +145,11 @@ class ProjectActivityTests(unittest.TestCase):
         service.close(period, service.preview(period)["revision"])
         path, raw, record, header = self.planning._find("plan", period)
         meta = cycles.closed_metadata(record)
-        original = storage.comment_json(meta)
         rows = [{k: v for k, v in row.items() if k != "snapshotLine"} for row in cycles.frozen_rows(record, meta)]
         meta.pop("okr")
         new_header = storage._patch_header(header, record, {cycles.CYCLE_SEAL: cycles._digest([meta, rows])})
-        path.write_bytes(new_header + record["body"].replace(original, storage.comment_json(meta)).encode())
+        path.write_bytes(new_header + record["body"].encode())
+        state_store.write_domain(self.root, "plan", period, "closedSnapshot", {"meta": meta, "rows": rows})
         task_path = self.root / task["path"]
         task_path.write_text(task_path.read_text().replace(before, after).replace("2026-10-09", "2027-02-07"))
         snapshot = path.read_bytes()

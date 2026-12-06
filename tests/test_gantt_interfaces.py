@@ -71,7 +71,7 @@ class GanttInterfaces(unittest.TestCase):
                 path = self.root / old["path"]
                 lines = path.read_text().splitlines(keepends=True)
                 # Move the whole managed section without changing one of its rows.
-                marker = "<!-- brain-cycle:" if kind == "snapshot" else "## Предшественники"
+                marker = "## Итог цикла" if kind == "snapshot" else "## Предшественники"
                 index = next(i for i, text in enumerate(lines) if text.startswith(marker))
                 lines.insert(index, "Проверка владельца.\n")
                 path.write_text("".join(lines))
@@ -82,7 +82,7 @@ class GanttInterfaces(unittest.TestCase):
                 status, page, _ = self.request(href)
                 self.assertEqual(status, 200)
                 self.assertIn('id="cited-line"><span class="line-number">' + str(resolved["start"]), page)
-                self.assertIn(member["id"] if kind == "snapshot" else member["title"], page)
+                self.assertIn(member["title"], page)
                 if kind == "dependency":
                     links.link(b["id"], a["id"], remove=True)
                     self.assertEqual(self.request(href)[0], 404)

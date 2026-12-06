@@ -175,8 +175,8 @@ def _select_target(root: Path, path: str | None):
 
     receipt_path = inbox_svc._receipt(digest)
     previous = inbox_svc._receipt_bytes(receipt_path, digest)
-    jobs, questions = inbox_core._journal(previous, digest)
-    remainder = inbox_core.manual_remainder(previous)
+    jobs, questions = inbox_core._journal(previous, digest, root=root)
+    remainder = inbox_core.manual_remainder(previous, root=root, digest=digest)
     if inbox_core._FIRST in jobs:
         return {
             "status": "complete" if jobs[inbox_core._FIRST]["done"] and not questions else "resume",

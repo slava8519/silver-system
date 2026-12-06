@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import stat
 
-from . import inbox_archive, inbox_core, people, storage
+from . import inbox_archive, inbox_core, people, state_store, storage
 from .inbox_core import (
     EXTENSIONS,
     KINDS,
@@ -127,7 +127,7 @@ class Inbox:
         if not receipt.is_file():
             return {"processed": False}
         try:
-            queued = manual_remainder(receipt.read_bytes())
+            queued = manual_remainder(receipt.read_bytes(), root=self.root, digest=digest)
         except (ValueError, OSError):
             queued = None  # The owner can still open the incoming text; integrity checks explain the receipt.
         return {"processed": True, **({"remainingQueued": True} if queued else {})}
@@ -201,16 +201,21 @@ class Inbox:
             if not storage.frontmatter_start(stream.readline()):
                 raise storage.ConflictError("У существующего разбора изменилась шапка.")
             ids = []
+            inbox_paths = []
             for raw in stream:
                 line = raw.rstrip(b"\r\n")
                 if line == b"---":
                     break
                 if line.startswith(b"source_id:"):
                     ids.append(storage._scalar(line.partition(b":")[2].decode("utf-8")))
+                elif line.startswith(b"inbox_path:"):
+                    inbox_paths.append(storage._scalar(line.partition(b":")[2].decode("utf-8")))
             else:
                 raise storage.ConflictError("У существующего разбора изменилась шапка.")
         if ids != [source_id]:
             raise storage.ConflictError("Существующий разбор указывает на другой источник.")
+        if len(inbox_paths) > 1 or (inbox_paths and not inbox_core._stored_path(inbox_paths[0], "Inbox")):
+            raise storage.ConflictError("У существующего разбора указан некорректный путь входящего.")
         return data
 
     def _save_receipt(self, path, previous, incoming, source, person, facts, directions, old_queue, new_queue):
@@ -223,37 +228,38 @@ class Inbox:
                        f"---\n\n# Разбор входящего\n\n{link_original}\n\n## Подтверждённые фрагменты\n")
         else:
             initial = previous.decode("utf-8")
-        # Each marker belongs to the original extraction; later corrections live on the person.
-        existing = set(initial.splitlines())
-        participant = _receipt_marker("person", person["id"])
-        rows = [] if participant in existing else [participant]
+        known_participants, known_facts = inbox_core.receipt_participants_and_facts(self.root, previous, source["id"])
+        next_participants = list(dict.fromkeys([*sorted(known_participants), person["id"]]))
+        next_facts = list(dict.fromkeys(sorted(known_facts)))
+        rows = []
         for fact in facts:
-            marker = _receipt_marker("fact", people.fact_id(person["id"], source["id"], fact))
-            if marker in existing:
+            fid = people.fact_id(person["id"], source["id"], fact)
+            if fid in known_facts:
                 continue
+            next_facts.append(fid)
             name_link = _link(person["name"], self.root / person["path"], base)
             direction = _link(*directions[fact["direction"]], base)
             row = (f'- {name_link} · {KINDS[fact["kind"]]} · {direction} · {VISIBILITY[fact["visibility"]]}'
                    f' · строка {fact["line"]} — {_label(fact["text"])}')
-            rows.extend([marker, row])
-        if old_queue != new_queue:
-            if old_queue:
-                initial = without_remainder(initial)
-            if new_queue:
-                rows.append(people._marker(_REMAINDER, new_queue))
-        if not rows and previous is not None and old_queue == new_queue:
+            rows.append(row)
+        if old_queue != new_queue and old_queue and _REMAINDER in initial:
+            initial = without_remainder(initial)
+        state_updates = {"participants": next_participants, "facts": next_facts, "remaining": new_queue}
+        s_path, s_before, s_after = state_store.prepare_domains(self.root, "receipt", source["id"], state_updates)
+        md_changed = bool(rows) or previous is None or (old_queue != new_queue and _REMAINDER in (previous.decode("utf-8") if previous else ""))
+        state_changed = s_after != s_before
+        if not md_changed and not state_changed:
             return
-        newline = storage.header_newline(previous or b"")
-        prefix = initial if initial.endswith(("\n", "\r")) else initial + newline
-        content = (prefix + newline + newline.join(rows) + newline).encode("utf-8")
-        with storage._staged(path, content) as staged:
-            if previous is None:
-                os.link(staged, path)
-            else:
-                if path.is_symlink() or path.read_bytes() != previous:
-                    raise storage.ConflictError("Разбор изменился во время записи. Повторите обработку.")
-                staged.chmod(stat.S_IMODE(path.stat().st_mode))
-                os.replace(staged, path)
+        tx = []
+        if md_changed:
+            newline = storage.header_newline(previous or b"")
+            prefix = initial if initial.endswith(("\n", "\r")) else initial + newline
+            suffix = (newline + newline.join(rows) + newline) if rows else ""
+            content = (prefix + suffix).encode("utf-8")
+            tx.append((path, previous, content))
+        if state_changed:
+            tx.append((s_path, s_before, s_after, path if md_changed else None))
+        storage.publish_transaction(self.root, tx)
 
     def process(self, data):
         required = {"path", "revision", "person", "facts"}
@@ -289,7 +295,7 @@ class Inbox:
             raise storage.ConflictError("Содержимое сохранённого оригинала изменилось.")
         receipt = self._receipt(digest)
         previous = self._receipt_bytes(receipt, digest)
-        old_queue = manual_remainder(previous)
+        old_queue = manual_remainder(previous, root=self.root, digest=digest)
         new_queue = old_queue
         if remaining == "finish":
             new_queue = None
@@ -300,12 +306,12 @@ class Inbox:
             new_queue = {"path": label, "lines": sorted(candidates)} if candidates else None
         service = people.People(self.root)
         person_id = people.selected_id(choice, digest)
-        completed = set(previous.decode("utf-8").splitlines()) if previous else set()
+        known_participants, known_facts = inbox_core.receipt_participants_and_facts(self.root, previous, digest)
         proposed = (people.fact_id(person_id, digest, fact) for fact in facts)
-        confirmed = {key for key in proposed if _receipt_marker("fact", key) in completed}
+        confirmed = {key for key in proposed if key in known_facts}
         # Older receipts contain only fact IDs. A matching fact still proves the
         # person once existed, including when the original choice was "create".
-        known_person = _receipt_marker("person", person_id) in completed or bool(confirmed)
+        known_person = person_id in known_participants or bool(confirmed)
         try:
             person = service.resolve({"id": person_id} if known_person else choice, digest)
         except FileNotFoundError as error:
@@ -327,7 +333,7 @@ class Inbox:
             path, lines = self.original_text(source_id)
             if type(start) is not int or start < 1 or type(limit) is not int or not 1 <= limit <= 80:
                 raise ValueError("Укажите положительный номер строки и размер страницы от 1 до 80.")
-            queue = manual_remainder(self._receipt_bytes(self._receipt(source_id), source_id))
+            queue = manual_remainder(self._receipt_bytes(self._receipt(source_id), source_id), root=self.root, digest=source_id)
             if queue is None:
                 raise storage.ConflictError("У этого материала нет оставшихся строк для разбора.")
             numbers = [n for n in queue["lines"] if n >= start]

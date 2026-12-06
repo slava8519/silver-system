@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 from urllib.parse import quote, unquote
 
-from . import project_layout, storage
+from . import project_layout, state_store, storage
 from .markdown_sections import fenced_lines
 
 
@@ -57,34 +57,64 @@ def archive_path(relative):
     return archive_kind(relative) is not None
 
 
-def pointers(owner):
-    if POINTER not in owner["body"]:
-        return {}
+def archive_state_key(relative):
+    """Deterministic collision-free Archive/State/history/ key for an archive file path."""
+    return sha256(Path(relative).as_posix().encode("utf-8")).hexdigest()
+
+
+def _validate_pointer_item(owner, item, expected_base, result, counts, *, allow_identical_dup=False):
+    if not isinstance(item, dict):
+        raise ValueError
+    relative = item["path"]
+    rel_path = Path(relative) if isinstance(relative, str) else None
+    if (not isinstance(relative, str) or not archive_path(relative) or rel_path.as_posix() != relative
+            or rel_path.parent.parent != expected_base
+            or rel_path.parent.name != owner_folder(owner["id"])
+            or not re.fullmatch("[0-9a-f]{64}", item["sha256"])
+            or not re.fullmatch("[0-9a-f]{64}", item["plan"])
+            or any(type(item[k]) is not int or item[k] < 1 for k in ("parts", "entries"))):
+        raise ValueError
+    if "originSha256" in item and (not isinstance(item["originSha256"], str)
+                                   or not re.fullmatch("[0-9a-f]{64}", item["originSha256"])):
+        raise ValueError
+    if relative in result:
+        if allow_identical_dup and result[relative] == item:
+            return
+        raise ValueError
+    result[relative] = item
+    counts[item["plan"]] += 1
+
+
+def pointers(owner, *, root=None):
     result = {}
     counts = Counter()
-    expected_base = base_for(owner.get("type", "project"))
-    lines = owner["body"].splitlines()
-    code, _ = fenced_lines(lines)
-    for i, line in enumerate(lines):
-        if i in code or not line.startswith(POINTER):
-            continue
-        try:
-            if not line.endswith(" -->"):
-                raise ValueError
-            item = json.loads(line[len(POINTER):-4])
-            relative = item["path"]
-            rel_path = Path(relative) if isinstance(relative, str) else None
-            if (not isinstance(relative, str) or not archive_path(relative) or rel_path.as_posix() != relative
-                    or rel_path.parent.parent != expected_base
-                    or rel_path.parent.name != owner_folder(owner["id"]) or relative in result
-                    or not re.fullmatch("[0-9a-f]{64}", item["sha256"])
-                    or not re.fullmatch("[0-9a-f]{64}", item["plan"])
-                    or any(type(item[k]) is not int or item[k] < 1 for k in ("parts", "entries"))):
-                raise ValueError
-            result[relative] = item
-            counts[item["plan"]] += 1
-        except (ValueError, KeyError, TypeError) as exc:
-            raise storage.ConflictError("Проверьте ссылку на архив истории в карточке.") from exc
+    owner_type = owner.get("type", "project")
+    expected_base = base_for(owner_type)
+    if root is not None and owner_type in ("project", "direction") and owner.get("id"):
+        present, raw_list = state_store.get_domain(Path(root), owner_type, owner["id"], "historyArchives")
+        if present:
+            try:
+                if not isinstance(raw_list, list):
+                    raise ValueError
+                for item in raw_list:
+                    _validate_pointer_item(owner, item, expected_base, result, counts)
+            except (ValueError, KeyError, TypeError) as exc:
+                raise storage.ConflictError("Проверьте ссылку на архив истории в карточке.") from exc
+    if POINTER in owner["body"]:
+        lines = owner["body"].splitlines()
+        code, _ = fenced_lines(lines)
+        for i, line in enumerate(lines):
+            if i in code or not line.startswith(POINTER):
+                continue
+            try:
+                if not line.endswith(" -->"):
+                    raise ValueError
+                item = json.loads(line[len(POINTER):-4])
+                _validate_pointer_item(owner, item, expected_base, result, counts, allow_identical_dup=True)
+            except (ValueError, KeyError, TypeError) as exc:
+                raise storage.ConflictError("Проверьте ссылку на архив истории в карточке.") from exc
+    if not result:
+        return {}
     if any(counts[item["plan"]] != item["parts"] for item in result.values()):
         raise storage.ConflictError("В карточке сохранилась только часть ссылок на архив.")
     return result
@@ -122,9 +152,30 @@ def _read(root, owner_path, owner, relative, pointer):
         if digest != pointer["sha256"] or not lines:
             raise ValueError
         header = lines[0].rstrip("\r\n")
-        if not header.startswith(ORIGIN) or not header.endswith(" -->"):
-            raise ValueError
-        origin = json.loads(header[len(ORIGIN):-4])
+        if header.startswith(ORIGIN):
+            if not header.endswith(" -->"):
+                raise ValueError
+            origin = json.loads(header[len(ORIGIN):-4])
+            body = "".join(lines[1:])
+            body_start = 2
+        else:
+            origin_sha = pointer.get("originSha256")
+            if not isinstance(origin_sha, str) or not re.fullmatch("[0-9a-f]{64}", origin_sha):
+                raise ValueError
+            state_key = archive_state_key(relative)
+            arc_state_file = state_store.archive_state_path(root, "history", state_key)
+            if not arc_state_file.exists() or arc_state_file.is_symlink() or not arc_state_file.is_file():
+                raise ValueError
+            arc_raw = state_store._pending_version(Path(root), arc_state_file, arc_state_file.read_bytes())
+            if arc_raw is None or sha256(arc_raw).hexdigest() != origin_sha:
+                raise ValueError
+            state_doc = state_store.read_archive_state(root, "history", state_key)
+            if (not isinstance(state_doc, dict) or state_doc.get("archivePath") != relative
+                    or not isinstance(state_doc.get("origin"), dict)):
+                raise ValueError
+            origin = state_doc["origin"]
+            body = text
+            body_start = 1
         part = Path(relative)
         if origin["id"] != owner["id"] or origin["revision"] != part.stem[8:]:
             raise ValueError
@@ -140,7 +191,7 @@ def _read(root, owner_path, owner, relative, pointer):
             if occupied.intersection(segment) or sha256("".join(original[at-1:at+b-a]).encode()).hexdigest() != span["sha256"]:
                 raise ValueError
             occupied.update(segment)
-    except (IndexError, KeyError, TypeError, ValueError) as exc:
+    except (IndexError, KeyError, TypeError, ValueError, OSError) as exc:
         raise storage.ConflictError(f"Не удалось подтвердить содержимое архива истории: {relative}") from exc
     kind = archive_kind(relative) or "project_history"
     return {"id": f"history:{owner['id']}:{part.stem}", "type": kind,
@@ -149,7 +200,7 @@ def _read(root, owner_path, owner, relative, pointer):
             "owner_id": owner["id"], "owner_type": owner["type"],
             "direction": owner["id"] if kind == "direction_history" else owner.get("direction"),
             "revision": digest, "path": relative, "originPath": owner_path.relative_to(root).as_posix(),
-            "archiveOrigin": origin, "raw": text, "body": "".join(lines[1:]), "body_start": 2, "field_lines": {}}
+            "archiveOrigin": origin, "raw": text, "body": body, "body_start": body_start, "field_lines": {}}
 
 
 def read_path(root, path, *, owner=None):
@@ -165,7 +216,7 @@ def read_path(root, path, *, owner=None):
     owner_path, card = owner
     expected_owner_type = "direction" if kind == "direction_history" else "project"
     if card["type"] == expected_owner_type and not any(part.startswith(".") for part in owner_path.relative_to(root).parts):
-        pointer = pointers(card).get(relative)
+        pointer = pointers(card, root=root).get(relative)
         if pointer is not None:
             return _read(root, owner_path, card, relative, pointer)
     raise FileNotFoundError("Ссылка на архив истории отсутствует в карточке.")
@@ -185,7 +236,7 @@ def by_id(root, identifier):
 
 
 def parts(root, path, owner, *, warnings=None):
-    for relative, pointer in pointers(owner).items():
+    for relative, pointer in pointers(owner, root=root).items():
         try:
             archived = _read(root, path, owner, relative, pointer)
         except (OSError, ValueError):
@@ -210,9 +261,9 @@ def visible_lines(record):
     return result
 
 
-def latest_plan(project):
+def latest_plan(project, *, root=None):
     """New rotations insert their pointers before the previously published parts."""
-    first = next(iter(pointers(project).values()), {})
+    first = next(iter(pointers(project, root=root).values()), {})
     return first.get("plan")
 
 
@@ -235,7 +286,7 @@ def _retained_line(span, number, candidates, raw):
 def citation_line(root, path, project, number, ref, candidates, archive_plan=None):
     """Follow old coordinates through rotations, including unchanged duplicate sentences."""
     groups = {}
-    for relative, pointer in pointers(project).items():
+    for relative, pointer in pointers(project, root=root).items():
         groups.setdefault(pointer["plan"], []).append((relative, pointer))
     if archive_plan and archive_plan not in groups:
         raise storage.ConflictError("Не удалось подтвердить версию истории для ссылки.")
@@ -339,7 +390,7 @@ def _retained_start(lines, span, intact):
 def revision_line(root, path, project, revision, number):
     """Reconstruct the cited source coordinate, keeping its actual present-day location."""
     groups = {}
-    for relative, pointer in pointers(project).items():
+    for relative, pointer in pointers(project, root=root).items():
         groups.setdefault(Path(relative).stem[8:], []).append((relative, pointer))
     if revision not in groups:
         return None

@@ -90,23 +90,30 @@ class Cycles:
             lines = ["", "## Итог цикла", "", "План — " + storage.markdown_label(plan["title"]), "",
                      "Момент закрытия (UTC) — " + closed_at, "",
                      *_project_lines(meta), *_okr_lines(meta, rows),
-                     _META + storage.comment_json(meta) + " -->", "", _TABLE, _DIVIDER]
+                     _TABLE, _DIVIDER]
             for row in rows:
                 link = (storage.markdown_link("Открыть", self.planning.root / row["path"], path.parent)
                         if row["path"] else "—")
-                encoded = storage.comment_json(row).replace("|", "\\u007c")
-                lines.append(_cells(row) + link + _ROW + encoded + " --> |")
-            lines.extend([_END, ""])
+                lines.append(_cells(row) + link + " |")
+            lines.append("")
             body = plan["body"]
             if body and not body.endswith(("\n", "\r")):
                 body += newline
             header = storage._patch_header(header, plan, {CYCLE_SEAL: _digest([meta, rows])})
             saved = header + (body + newline.join(lines)).encode()
             record, _ = storage._parse_record(path, saved, kinds=("plan",), optional_scalars=(CYCLE_SEAL,))
-            state_store.apply_revision(self.planning.root, record)
+            snapshot_payload = {"meta": meta, "rows": rows}
+            record["_closed_snapshot"] = snapshot_payload
+            s_path, s_before, s_after = state_store.prepare_domains(
+                self.planning.root, "plan", plan_id, {"closedSnapshot": snapshot_payload}
+            )
+            state_store.apply_revision(self.planning.root, record, state_bytes=s_after)
             result = self.planning._view(path, record)
             # Native Markdown editors do not take the CLI lock. Recheck the other
-            # files once the snapshot is ready; replace_bytes guards the plan itself.
+            # files once the snapshot is ready; publish_transaction guards the plan itself.
             self._confirmed(entry, revision)
-            storage.replace_bytes(path, original, saved)
+            tx = [(path, original, saved)]
+            if s_after != s_before:
+                tx.append((s_path, s_before, s_after, path))
+            storage.publish_transaction(self.planning.root, tx)
             return {**result, "revision": revision, "replayed": False}

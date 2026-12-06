@@ -1,10 +1,11 @@
 import hashlib
+import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from second_brain import storage
+from second_brain import state_store, storage
 from second_brain.batch import Batch
 from second_brain.check_sources import check_sources
 from second_brain.inbox import Inbox
@@ -118,11 +119,14 @@ class CheckSourcesTests(unittest.TestCase):
                                           [action])
         self.assertEqual(self.run_check(digest)[0].issues, [])
         original = receipt.read_text()
-        receipt.write_text(original.replace(quoted, "Несуществующая цитата"))
+        state_file = state_store.state_path(self.root, "receipt", digest)
+        original_state = state_file.read_text()
+        state_file.write_text(original_state.replace(quoted, "Несуществующая цитата"))
         report, _ = self.run_check(digest)
         self.assertEqual([issue[0] for issue in report.issues], ["receipt_quote"])
         self.assertNotIn(secret, repr(report.issues))
         self.assertNotIn("Несуществующая цитата", repr(report.issues))
+        state_file.write_text(original_state)
         receipt.write_text(original.replace("schema_version: 1", "schema_version: 9"))
         issue, = self.run_check(digest)[0].issues
         self.assertEqual(issue[:3], ("receipt_header", receipt, 3))
@@ -136,11 +140,13 @@ class CheckSourcesTests(unittest.TestCase):
 
     def test_unfinished_batch_reports_begin_line_and_resumes_to_a_completed_question(self):
         digest, _, receipt = self.process("Дом.md", b"unassigned line")
-        rows = receipt.read_text().splitlines(keepends=True)
-        begin = next(i + 1 for i, row in enumerate(rows) if row.startswith('<!-- inbox-batch: {"op":"begin"'))
-        receipt.write_text("".join(rows[:begin]))
+        state_file = state_store.state_path(self.root, "receipt", digest)
+        state = json.loads(state_file.read_text())
+        begin_event = next(ev for ev in state["events"] if ev["op"] == "begin")
+        state["events"] = [begin_event]
+        state_file.write_text(json.dumps(state, ensure_ascii=False))
         issue, = self.run_check()[0].issues
-        self.assertEqual(issue[:3], ("receipt_unfinished", receipt, begin))
+        self.assertEqual(issue[:3], ("receipt_unfinished", receipt, 1))
         pending, = self.batch.pending()
         self.assertEqual(pending["status"], "resume")
         result = self.batch.apply({"path": pending["path"], "revision": digest, "actions": []})
@@ -174,8 +180,10 @@ class CheckSourcesTests(unittest.TestCase):
         report, _ = self.run_check()
         self.assertEqual(report.issues, [])
         self.assertCountEqual([d[0] for d in report.destinations], ["person", "fact"])
-        receipt.write_text("".join(s for s in receipt.read_text().splitlines(keepends=True)
-                                   if not s.startswith("<!-- person-id: ")))
+        state_file = state_store.state_path(self.root, "receipt", digest)
+        fact_ids = json.loads(state_file.read_text())["facts"]
+        state_file.unlink()
+        receipt.write_text(receipt.read_text() + "".join(f"<!-- fact-id: {fid} -->\n" for fid in fact_ids))
         report, _ = self.run_check()
         self.assertEqual(report.issues, [])
         self.assertEqual([d[0] for d in report.destinations], ["fact"])

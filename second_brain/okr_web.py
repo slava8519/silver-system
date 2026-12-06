@@ -33,7 +33,7 @@ def source_page(root, action, data):
     record = storage.read_record(path, include_raw=True)
     if record["type"] not in ("project", "note"):
         raise ValueError("Выберите заметку или проект с подтверждением.")
-    plan = archive_reader.latest_plan(record) if record["type"] == "project" else None
+    plan = archive_reader.latest_plan(record, root=root) if record["type"] == "project" else None
     def candidates():
         for _, fragment in query._state_sources(root, path, record):
             yield fragment["start"], fragment["lines"][0]["text"], fragment["ref"]

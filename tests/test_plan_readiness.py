@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from second_brain import okr_progress_cli, storage
+from second_brain import okr_progress_cli, state_store, storage
 from second_brain.cycles import Cycles
 from second_brain.gantt import Gantt
 from second_brain.gantt_feedback import GanttFeedback
@@ -117,7 +117,9 @@ class PlanReadinessTests(unittest.TestCase):
         self.assertTrue(page["historical"])
         self.assertEqual(page["items"][0]["value"], "50")
         snapshot = (self.root / page["snapshotPath"]).read_text().splitlines()[page["items"][0]["snapshotLine"] - 1]
-        self.assertIn(task["id"], snapshot)
+        self.assertIn("Отъезд", snapshot)
+        self.assertNotIn("<!--", snapshot)
+        self.assertEqual(state_store.read_state(self.root, "plan", self.plan)["closedSnapshot"]["rows"][0]["id"], task["id"])
         with self.assertRaisesRegex(ValueError, "активного"):
             self.page("--review-on", "2026-11-28", "--candidates")
 

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from second_brain import history_archive as archive, project_updates, storage
+from second_brain import history_archive as archive, project_updates, state_store, storage
 
 
 class HistoryArchiveTests(unittest.TestCase):
@@ -74,7 +74,8 @@ class HistoryArchiveTests(unittest.TestCase):
         expected = original.decode().splitlines(keepends=True)
         for item in result["archives"]:
             data = (self.root/item["path"]).read_bytes()
-            meta = json.loads(data.decode().splitlines()[0][len(archive.ORIGIN):-4])
+            self.assertNotIn(b"<!--", data)
+            meta = archive.archive_reader.read_path(self.root, item["path"])["archiveOrigin"]
             lines = archive.original_lines(data.decode().splitlines(keepends=True), meta)
             for span in meta["ranges"]:
                 first, n = span["archiveStart"]-1, span["end"]-span["start"]+1
@@ -147,9 +148,11 @@ class HistoryArchiveTests(unittest.TestCase):
         self.rotate(min_kept=0, apply=result["revision"])
         section = self.root/result["archives"][0]["path"]
         output = section.read_text()
+        self.assertNotIn("<!--", output)
         self.assertIn(storage.markdown_link(f"Источник, строка {line}", note, section.parent), output)
         raw = section.read_bytes().decode().splitlines(keepends=True)
-        meta = json.loads(raw[0][len(archive.ORIGIN):].split(" -->")[0])
+        archived_record = archive.archive_reader.read_path(self.root, result["archives"][0]["path"])
+        meta = archived_record["archiveOrigin"]
         span, = meta["ranges"]
         self.assertEqual(span["section"], "Последнее")
         self.assertEqual(len(meta["originalLines"]), 1)
@@ -158,7 +161,7 @@ class HistoryArchiveTests(unittest.TestCase):
         full = original.decode().splitlines(keepends=True)
         self.assertEqual(archive_body, "".join(full[span["start"]-1:span["end"]]))
         self.assertEqual(hashlib.sha256(archive_body.encode()).hexdigest(), span["sha256"])
-        row, = project_updates.projection({"body":output,"body_start":1})[0]
+        row, = project_updates.projection(archived_record)[0]
         self.assertEqual((row["text"], row["author"], row["date"], row["sources"][0]["line"]),
                          ("Результат приняли.", "ai", "2025-01-17", line))
 
@@ -223,8 +226,10 @@ class HistoryArchiveTests(unittest.TestCase):
         self.assertEqual(len(plan["archives"]), 2)
         self.rotate(min_kept=0, apply=plan["revision"])
         lost = plan["archives"][0]["path"]
-        self.project.write_text("".join(line for line in self.project.read_text().splitlines(keepends=True)
-                                        if lost not in line))
+        state_file = state_store.state_path(self.root, "project", self.id)
+        state = json.loads(state_file.read_text())
+        state["historyArchives"] = [item for item in state["historyArchives"] if item["path"] != lost]
+        state_file.write_text(json.dumps(state, ensure_ascii=False))
         damaged = self.project.read_bytes()
         with self.assertRaisesRegex(storage.ConflictError, "часть ссылок"):
             self.rotate(min_kept=0)
@@ -348,7 +353,7 @@ class HistoryArchiveTests(unittest.TestCase):
             self.assertEqual((self.project.parent / unquote(target[1])).resolve(), archived)
             at = raw.index(anchor)
             self.assertEqual(raw[at-2], title_line)
-            origin = json.loads(raw[0][len(archive.ORIGIN):-4])
+            origin = archive.archive_reader.read_path(self.root, plan["archives"][0]["path"])["archiveOrigin"]
             span = next(item for item in origin["ranges"] if item["start"] <= number <= item["end"])
             self.assertEqual(raw[span["archiveStart"] + number - span["start"] - 1], title_line)
         self.assertEqual(self.rotate(min_kept=0)["moved"], 0)

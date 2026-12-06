@@ -246,7 +246,7 @@ def _body_links(root, record, path, report, declared_archives):
                 _check_sources(root, path, ((0, res_entry["source"]),),
                                report, prefix="resolution", subject="закрытия задачи", allow_originals=True)
     elif kind == "report_issue":
-        reports.issue_content(record)
+        reports.issue_content(record, root=root)
     elif kind == "person":
         for fact in people._parse_facts(record, root=root).values():
             report.fact_source(path, fact)
@@ -283,7 +283,7 @@ def _body_links(root, record, path, report, declared_archives):
         present_brief, raw_brief = state_store.get_domain(root, kind, record["id"], "briefHistory")
         if present_brief:
             project_updates.validate_brief_history(raw_brief)
-        for relative_archive in archive_reader.pointers(record):
+        for relative_archive in archive_reader.pointers(record, root=root):
             declared_archives.add(relative_archive)
             try:
                 archived = archive_reader.read_path(root, relative_archive, owner=(path, record))

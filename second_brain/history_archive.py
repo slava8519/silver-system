@@ -285,7 +285,7 @@ def _render_entry(root, source, parent, entry, raw, cache, *, state_entries=None
 
 def _archive(path, record, relative, entries, lines, lineage):
     newline = "\r\n" if lines[0].endswith("\r\n") else "\n"
-    output = ["", f"# {record['title']} · {path.name[:7]}{newline}"]
+    output = [f"# {record['title']} · {path.name[:7]}{newline}"]
     old_lines = {}
     spans = []
     frozen_entries = {}
@@ -317,21 +317,17 @@ def _archive(path, record, relative, entries, lines, lineage):
                 if end in anchors:
                     output.extend([newline, f"^sb-history-{entry.start+anchors[end]+1}" + newline, newline])
                 begin = end
-        if section == _NATIVE:
-            output.append(project_updates._SECTION_END + newline)
     meta = {"id": record["id"], "path": relative, "revision": record["revision"],
             "ranges": spans, "originalLines": old_lines}
     if frozen_entries:
         meta["entries"] = frozen_entries
     if lineage is not None:
         meta.update(lineage)
-    output[0] = ORIGIN + storage.comment_json(meta) + " -->" + newline
-    return "".join(output).encode()
+    return "".join(output).encode(), meta
 
 
-def _verify(data, record, source_lines):
+def _verify(data, meta, record, source_lines):
     archived = data.decode().splitlines(keepends=True)
-    meta = json.loads(archived[0].rstrip("\r\n")[len(ORIGIN):-4])
     if (meta["id"], meta["revision"]) != (record["id"], record["revision"]):
         raise storage.ConflictError("Архив относится к другой версии карточки.")
     original = original_lines(archived, meta)
@@ -352,6 +348,10 @@ def _receipt(root, previous, folder, owner_type):
         path = storage._inside(root, rel)
         if not path.is_file() or _hash(path.read_bytes()) != item["sha256"]:
             raise storage.ConflictError("Подтверждённый архив истории изменился.")
+        if "originSha256" in item:
+            arc_state = state_store.archive_state_path(root, "history", archive_reader.archive_state_key(rel.as_posix()))
+            if not arc_state.is_file() or _hash(arc_state.read_bytes()) != item["originSha256"]:
+                raise storage.ConflictError("Метаданные подтверждённого архива истории изменились.")
         bucket = rel.name[:7]
         row = {"path": rel.as_posix(), "quarter": bucket, "entries": item["entries"]}
         if owner_type == "direction":
@@ -439,7 +439,7 @@ def rotate(root, card_id, *, as_of=None, keep_days=None, min_kept=5, max_live=No
         relative = source.relative_to(root).as_posix()
         folder = archive_reader.base_for(record["type"]) / archive_reader.owner_folder(card_id)
         lines = original.decode().splitlines(keepends=True)
-        active = archive_reader.pointers(record)
+        active = archive_reader.pointers(record, root=root)
         for rel in active:
             # Also reject a new rotation if an older referenced part was edited or lost.
             archive_reader.read_path(root, rel, owner=(source, record))
@@ -495,18 +495,24 @@ def rotate(root, card_id, *, as_of=None, keep_days=None, min_kept=5, max_live=No
             result["archives"].append(row)
             result["moved"] += len(entries)
         archives = []
+        body = None
         if buckets:
-            body, pointer_at, retained = _project_layout(root, source, lines, buckets, result["archives"])
+            body, retained = _project_layout(root, source, lines, buckets, result["archives"])
             lineage = {"retained": retained, "beforeContent": archive_reader.content_revision("".join(lines)),
                        "afterContent": archive_reader.content_revision("".join(body))}
             for item in result["archives"]:
                 rel = Path(item["path"])
-                data = _archive(rel, record, relative, buckets[item["quarter"]], lines, lineage)
-                _verify(data, record, lines)
-                archives.append((rel, data))
+                data, meta = _archive(rel, record, relative, buckets[item["quarter"]], lines, lineage)
+                _verify(data, meta, record, lines)
+                state_key = archive_reader.archive_state_key(rel.as_posix())
+                arc_state_path, _, arc_state_after = state_store.prepare_archive_state(
+                    root, "history", state_key, {"archivePath": rel.as_posix(), "origin": meta}
+                )
+                archives.append((rel, data, meta, arc_state_path, arc_state_after))
                 lineage = None  # One shared map per original card revision.
         verdict = [record["revision"], relative, day.isoformat(), eff_keep_days, min_kept,
-                   [(rel.as_posix(), _hash(data)) for rel, data in archives]]
+                   [(rel.as_posix(), _hash(data), _hash(arc_state_after))
+                    for rel, data, _, _, arc_state_after in archives]]
         if eff_max_live is not None:
             verdict.append(eff_max_live)
         token = _hash(storage.comment_json(verdict).encode())
@@ -516,22 +522,23 @@ def rotate(root, card_id, *, as_of=None, keep_days=None, min_kept=5, max_live=No
         if apply is not None and token != apply:
             raise storage.ConflictError("План архивации изменился. Получите новый предпросмотр.")
         if archives:
-            _publish(root, source, record, original, lines, archives, result, body, pointer_at,
+            _publish(root, source, record, original, lines, archives, result, body,
                      entries_state=entries_state, archived_compact_ids=archived_compact_ids)
         return {**result, "applied": True}
 
 
-def _publish(root, source, record, original, lines, archives, result, body, pointer_at, *,
+def _publish(root, source, record, original, lines, archives, result, body, *,
              entries_state=None, archived_compact_ids=()):
-    # Archives are inert until the card points at them. An interrupted publisher
-    # can reuse exactly matching archives, while working bytes stay authoritative.
-    newline = "\r\n" if lines[0].endswith("\r\n") else "\n"
-    pointers = []
-    for rel, data in archives:
+    # Archives and their Archive/State/history/ files are inert until the owner card's
+    # state points at them. An interrupted publisher reuses exact matches.
+    new_pointers = []
+    for rel, data, _, arc_state_path, arc_state_after in archives:
         target = storage._inside(root, rel)
         if target.exists() and (not target.is_file() or target.read_bytes() != data):
             raise storage.ConflictError(f"Архив {rel} уже существует с другим содержимым.")
-    for item, (rel, data) in zip(result["archives"], archives):
+        if arc_state_path.exists() and (not arc_state_path.is_file() or arc_state_path.read_bytes() != arc_state_after):
+            raise storage.ConflictError(f"Метаданные архива {rel} уже существуют с другим содержимым.")
+    for item, (rel, data, meta, arc_state_path, arc_state_after) in zip(result["archives"], archives):
         target = storage._inside(root, rel)
         target.parent.mkdir(parents=True, exist_ok=True)
         if not target.exists():
@@ -539,24 +546,33 @@ def _publish(root, source, record, original, lines, archives, result, body, poin
         stored = target.read_bytes()
         if stored != data:
             raise storage.ConflictError(f"Архив {rel} уже существует с другим содержимым.")
-        _verify(stored, record, lines)
-        pointer = {"path": rel.as_posix(), "sha256": _hash(data), "plan": result["revision"],
-                   "entries": item["entries"], "parts": len(archives)}
-        pointers += [storage.markdown_link(item["quarter"], target, source.parent) + newline,
-                     POINTER + storage.comment_json(pointer) + " -->" + newline]
+        _verify(stored, meta, record, lines)
+        arc_state_path.parent.mkdir(parents=True, exist_ok=True)
+        if not arc_state_path.exists():
+            storage.replace_bytes(arc_state_path, None, arc_state_after)
+        if arc_state_path.read_bytes() != arc_state_after:
+            raise storage.ConflictError(f"Метаданные архива {rel} уже существуют с другим содержимым.")
+        new_pointers.append({
+            "path": rel.as_posix(),
+            "sha256": _hash(data),
+            "originSha256": _hash(arc_state_after),
+            "plan": result["revision"],
+            "entries": item["entries"],
+            "parts": len(archives),
+        })
 
-    body[pointer_at:pointer_at+len(pointers)] = pointers
-    after_md = "".join(body).encode()
+    present_hist, existing_hist = state_store.get_domain(root, record["type"], record["id"], "historyArchives")
+    prior_pointers = list(existing_hist) if present_hist and isinstance(existing_hist, list) else []
+    updates = {"historyArchives": [*new_pointers, *prior_pointers]}
     if archived_compact_ids and entries_state is not None:
-        pruned = {k: v for k, v in entries_state.items() if k not in archived_compact_ids}
-        s_path, s_before, s_after = state_store.prepare_domains(root, record["type"], record["id"], {"entries": pruned})
-        storage.publish_transaction(root, [(source, original, after_md), (s_path, s_before, s_after, source)])
-    else:
-        storage.replace_bytes(source, original, after_md)
+        updates["entries"] = {k: v for k, v in entries_state.items() if k not in archived_compact_ids}
+    s_path, s_before, s_after = state_store.prepare_domains(root, record["type"], record["id"], updates)
+    after_md = "".join(body).encode()
+    storage.publish_transaction(root, [(source, original, after_md), (s_path, s_before, s_after, source)])
 
 
 def _project_layout(root, source, lines, quarters, archives):
-    """Build the exact working file, reserving slots for its signed archive pointers."""
+    """Build the clean working file with Markdown archive links and retained line maps."""
     newline = "\r\n" if lines[0].endswith("\r\n") else "\n"
     remaining = list(enumerate(lines, 1))
     destinations = {item["quarter"]: root / item["path"] for item in archives}
@@ -594,7 +610,7 @@ def _project_layout(root, source, lines, quarters, archives):
     pointer_lines = []
     for item in archives:
         link = storage.markdown_link(item["quarter"], root / item["path"], source.parent)
-        pointer_lines.extend([(None, link + newline), (None, POINTER + newline)])
+        pointer_lines.append((None, link + newline))
     remaining[append_at:append_at] = pointer_lines
 
     retained = []
@@ -608,4 +624,4 @@ def _project_layout(root, source, lines, quarters, archives):
             retained.append({"start": original, "end": original, "currentStart": position})
     for span in retained:
         span["sha256"] = _hash("".join(lines[span["start"]-1:span["end"]]).encode())
-    return [text for _, text in remaining], append_at, retained
+    return [text for _, text in remaining], retained

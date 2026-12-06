@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from second_brain import history_archive, project_updates, search, search_index, storage
+from second_brain import history_archive, project_updates, search, search_index, state_store, storage
 from second_brain.query import WorkspaceQuery
 
 
@@ -141,5 +141,5 @@ class HistorySearchTests(unittest.TestCase):
         current = storage.read_record(path)
         storage.edit(self.root, card["id"], current["revision"], {"title": "Картотека", "aliases": ["Нувоит"]})
         self.assertTrue(any(row["path"] == archived for row in search.search(self.root, "нувоит", history=True)))
-        path.write_text(path.read_text().replace("<!-- brain-history-archive: ", "<!-- former-archive: "))
+        state_store.write_domain(self.root, "project", card["id"], "historyArchives", [])
         self.assertFalse(search.search(self.root, "кианит", history=True))

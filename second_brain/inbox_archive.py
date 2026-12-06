@@ -17,9 +17,9 @@ def completed_original(service, digest, check=None):
     root = _vault_root(service)
     receipt = inbox_core.receipt_path(root, digest)
     raw = inbox_core.receipt_bytes(receipt, digest)
-    if raw is None or inbox_core.manual_remainder(raw):
+    if raw is None or inbox_core.manual_remainder(raw, root=root, digest=digest):
         return None
-    jobs, questions = inbox_core._journal(raw, digest)
+    jobs, questions = inbox_core._journal(raw, digest, root=root)
     if questions or any(not job["done"] for job in jobs.values()) or inbox_core.window_remaining(jobs):
         return None
     checked = check if check is not None else check_sources.check_after_intake(root, digest)

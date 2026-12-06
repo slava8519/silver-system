@@ -124,7 +124,7 @@ def verify_source_line(root, item, *, records=None, allow_originals=False, bind_
     if record["type"] not in ("note", "project", "direction", *archive_reader.ARCHIVE_TYPES):
         raise ValueError("Укажите строку заметки, проекта или направления.")
     if (record["type"] in ("project", "direction") and number >= record["body_start"] and item.get("id") == record["id"]
-            and item.get("ref") and archive_reader.latest_plan(record) != item.get("archivePlan")):
+            and item.get("ref") and archive_reader.latest_plan(record, root=root) != item.get("archivePlan")):
         record, fragment = citations.open_card_citation(root, item)
         number = fragment["start"]
         item = {**item, "path": fragment["path"], "line": number, "id": record["id"]}

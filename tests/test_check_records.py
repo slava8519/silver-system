@@ -106,7 +106,8 @@ class RecordCheckTests(unittest.TestCase):
         self.assertIn("[Сдать образец]", missing[1].read_text().splitlines()[missing[2] - 1])
         self.assertIn("task", missing[3])
         snapshot = self.root / old["path"]
-        snapshot.write_bytes(snapshot.read_bytes().replace(b'<!-- brain-cycle: {', b'<!-- brain-cycle: {"broken":1,'))
+        self.assertNotIn("<!--", snapshot.read_text())
+        snapshot.write_text(snapshot.read_text().replace("| Сдать образец |", "| Подменено |"))
         self.assertIn(("record.structure", snapshot), {(c, p) for c, p, _, _ in self.scan()[1].issues})
 
     def test_team_members_and_owner_use_explicit_ids_and_leave_history_alone(self):
@@ -198,15 +199,22 @@ class RecordCheckTests(unittest.TestCase):
         path.write_bytes(text.replace("\n", "\r\n").encode())
         self.assertEqual(check_vault(self.root)["status"], "ok")
         self.assertEqual(reports.get_issue(self.root, issue["id"])["body"], issue["body"])
-        source_line = next(line for line in text.splitlines() if line.startswith(reports._SOURCE))
+        # Verify legacy report-evidence / report-source corruption still reports the exact error line without leaking secrets.
+        legacy_source = reports._SOURCE + '{"path":"Home.md","line":1,"ref":"' + ("0" * 64) + '","quote":"ok"} -->'
+        legacy_body = (
+            f"\n{reports._FOOTER}\n\nШаблон выпуска — [Свободный отчёт · v1](../Settings/Templates/Reports/free-report/v1.md)\n\n"
+            f"## Основания выпуска\n\n- «ok» · [Home.md · строка 1](../Home.md)\n{legacy_source}\n\n{reports._END}\n"
+        )
+        head = text[:text.index("Шаблон выпуска — ")].rstrip("\r\n")
+        legacy_text = head + "\n" + legacy_body
         secret = "приватный фрагмент"
-        cases = [(text.replace(reports._END, ""), reports._FOOTER),
-                 (text.replace(source_line, reports._SOURCE + secret + " -->"), source_line),
-                 (text.replace(source_line, source_line[:-4]), source_line)]
+        cases = [(legacy_text.replace(reports._END, ""), reports._FOOTER),
+                 (legacy_text.replace(legacy_source, reports._SOURCE + secret + " -->"), legacy_source),
+                 (legacy_text.replace(legacy_source, legacy_source[:-4]), legacy_source)]
         for invalid, original in cases:
             with self.subTest(original=original):
                 path.write_text(invalid)
-                line = text.splitlines().index(original) + 1
+                line = legacy_text.splitlines().index(original) + 1
                 with self.assertRaisesRegex(ValueError, f"строка {line}"):
                     reports.get_issue(self.root, issue["id"])
                 result = check_vault(self.root)

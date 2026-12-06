@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import stat
 
-from . import inbox, inbox_archive, inbox_core, people, storage
+from . import inbox, inbox_archive, inbox_core, people, state_store, storage
 from .inbox_core import (
     _DECISION_FIELDS,
     _DIRECTION_ACTIONS,
@@ -39,8 +39,8 @@ class Batch:
             if re.fullmatch("[0-9a-f]{64}", path.stem):
                 try:
                     raw = self.inbox._receipt_bytes(self.inbox._receipt(path.stem), path.stem)
-                    jobs, questions = _journal(raw, path.stem)
-                    remainder = inbox.manual_remainder(raw)
+                    jobs, questions = _journal(raw, path.stem, root=self.root)
+                    remainder = inbox.manual_remainder(raw, root=self.root, digest=path.stem)
                     win_rem = inbox_core.window_remaining(jobs)
                     if remainder or win_rem or questions or any(not job["done"] for job in jobs.values()):
                         archived = self.inbox._original(path.stem)
@@ -136,6 +136,10 @@ class Batch:
 
     def _append(self, path, digest, event, label=""):
         previous = self.inbox._receipt_bytes(path, digest)
+        retiring_remainder = (
+            event["op"] == "begin"
+            and (event["job"] == _FIRST or inbox_core.parse_window_job(event["job"]) is not None)
+        )
         if previous is None:
             if event["op"] != "begin":
                 raise storage.ConflictError("Разбор удалён во время записи.")
@@ -145,26 +149,28 @@ class Batch:
                     f'source_id: "{digest}"\ninbox_path: {relative}\n---\n\n# Разбор входящего\n\n{original}\n')
         else:
             text = previous.decode("utf-8")
-            if (event["op"] == "begin"
-                    and (event["job"] == _FIRST or inbox_core.parse_window_job(event["job"]) is not None)
-                    and inbox._REMAINDER in text):
+            if retiring_remainder and inbox._REMAINDER in text:
                 # Publish the batch job and retire the manual selection in the same receipt write.
                 text = inbox.without_remainder(text)
-        newline = storage.header_newline(previous or b"")
-        rows = [people._marker(_MARKER, event)]
-        if label:
-            rows.append(label)
-        if not text.endswith(("\n", "\r")):
-            text += newline
-        content = (text + newline + newline.join(rows) + newline).encode("utf-8")
-        with storage._staged(path, content) as staged:
-            if previous is None:
-                os.link(staged, path)
-            else:
-                if path.is_symlink() or path.read_bytes() != previous:
-                    raise storage.ConflictError("Разбор изменился во время записи.")
-                staged.chmod(stat.S_IMODE(path.stat().st_mode))
-                os.replace(staged, path)
+        existing_state = inbox_core.load_receipt_state(self.root, digest) or {}
+        events = list(existing_state.get("events", [])) if isinstance(existing_state.get("events"), list) else []
+        events.append(event)
+        domains = {"events": events}
+        if retiring_remainder and existing_state.get("remaining") is not None:
+            domains["remaining"] = None
+        s_path, s_before, s_after = state_store.prepare_domains(self.root, "receipt", digest, domains)
+        md_changed = previous is None or bool(label) or (retiring_remainder and inbox._REMAINDER in (previous.decode("utf-8") if previous else ""))
+        tx = []
+        if md_changed:
+            newline = storage.header_newline(previous or b"")
+            if not text.endswith(("\n", "\r")):
+                text += newline
+            suffix = (newline + label + newline) if label else ""
+            content = (text + suffix).encode("utf-8")
+            tx.append((path, previous, content))
+        if s_after != s_before:
+            tx.append((s_path, s_before, s_after, path if md_changed else None))
+        storage.publish_transaction(self.root, tx)
 
     def resolve(self, identifier, clarification, *, revision=None):
         digest = _identity(identifier)
@@ -172,7 +178,7 @@ class Batch:
             raise ValueError("Введите уточнение для этого фрагмента в одной строке.")
         path = self.inbox._receipt(digest)
         with storage._write_lock(self.root):
-            jobs, questions = _journal(self.inbox._receipt_bytes(path, digest), digest)
+            jobs, questions = _journal(self.inbox._receipt_bytes(path, digest), digest, root=self.root)
             item = questions.get(identifier)
             if not item:
                 raise FileNotFoundError("Открытый вопрос не найден.")
@@ -438,8 +444,8 @@ class Batch:
         receipt = self.inbox._receipt(digest)
         with storage._write_lock(self.root):
             previous = self.inbox._receipt_bytes(receipt, digest)
-            jobs, questions = _journal(previous, digest)
-            remainder = inbox.manual_remainder(previous)
+            jobs, questions = _journal(previous, digest, root=self.root)
+            remainder = inbox.manual_remainder(previous, root=self.root, digest=digest)
             if previous and not jobs and not remainder:
                 raise storage.ConflictError("Этот источник уже разобран вручную.")
             raw = None

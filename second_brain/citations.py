@@ -65,7 +65,7 @@ def source_fragment(root, path, record, number, *, linked=True, visible=None, ci
         next(row for row in source["lines"] if row["n"] == number)["text"] = cited_text
     if linked:
         ref = cited_ref if cited_text is not None else _line_ref(lines[index])
-        plan = archive_reader.latest_plan(record) if is_stream else None
+        plan = archive_reader.latest_plan(record, root=root) if is_stream else None
         section = None
         if bind_section and (is_stream or record["type"] == "note"):
             section = section_fingerprint(section_index(lines, start=0), index + 1,
@@ -114,7 +114,7 @@ def open_card_citation(root, data, *, direction_ids=None):
     first = record["body_start"]
     is_stream = record["type"] in ("project", "direction")
     sections = section_index(lines, start=0) if (is_stream or record["type"] == "note") else None
-    prior_rotation = is_stream and archive_reader.latest_plan(record) != plan
+    prior_rotation = is_stream and archive_reader.latest_plan(record, root=root) != plan
     if sections is not None and section is None and not prior_rotation:
         if len(sections.numbers) > 1 and not first <= number < first + len(lines):
             raise storage.ConflictError("Не удалось подтвердить исходный раздел ссылки.")

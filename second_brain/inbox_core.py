@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import stat
 
-from . import people, storage
+from . import people, state_store, storage
 
 
 EXTENSIONS = {".md", ".txt"}
@@ -173,16 +173,24 @@ def window_remaining(jobs):
     return latest
 
 
-def _journal(previous, digest):
-    """Rebuild jobs and questions without trusting edited receipt metadata or paths."""
+def load_receipt_state(root, digest):
+    if root is None or not digest:
+        return None
+    data = state_store.read_state(Path(root), "receipt", digest)
+    if data is None:
+        return None
+    if not isinstance(data, dict):
+        raise storage.ConflictError("Повреждён файл состояния разбора.")
+    return data
+
+
+def _replay_journal_events(event_rows, digest):
+    """Validate and replay (event_dict, raw_bytes_for_revision) pairs into (jobs, questions)."""
     jobs, questions = {}, {}
-    if not previous or _MARKER.encode() not in previous:
-        return jobs, questions
     try:
-        for row in previous.splitlines():
-            if not row.startswith(_MARKER.encode()):
-                continue
-            event = people._markup(row.decode("utf-8"), _MARKER)
+        for event, rev_bytes in event_rows:
+            if not isinstance(event, dict):
+                raise ValueError()
             op = event["op"]
             if op == "begin":
                 name, path, source = event["job"], event["path"], event["source_path"]
@@ -255,7 +263,7 @@ def _journal(previous, digest):
                             or event["previous"] != item["clarification_revision"]))):
                     raise ValueError()
                 item.update(status="ready", clarification=event["clarification"],
-                            clarification_revision=_digest(row), corrected=op == "correct")
+                            clarification_revision=_digest(rev_bytes), corrected=op == "correct")
             else:
                 raise ValueError()
     except (ValueError, TypeError, KeyError, IndexError) as error:
@@ -263,25 +271,83 @@ def _journal(previous, digest):
     return jobs, questions
 
 
-def manual_remainder(raw):
-    """Read the optional line selection; older manual receipts are complete."""
-    if not raw or _REMAINDER.encode() not in raw:
-        return None
-    markers = [row.decode() for row in raw.splitlines() if row.startswith(_REMAINDER.encode())]
-    if not markers:
-        return None
-    try:
-        marker, = markers
-        state = people._markup(marker, _REMAINDER)
-        if (any(row.startswith(_MARKER.encode()) for row in raw.splitlines())
-                or not _stored_path(state["path"], "Inbox") or Path(state["path"]).suffix.lower() not in EXTENSIONS
-                or not isinstance(state["lines"], list) or not state["lines"]
-                or any(type(n) is not int or n < 1 for n in state["lines"])
-                or sorted(set(state["lines"])) != state["lines"]):
-            raise ValueError
-    except (KeyError, TypeError, ValueError) as error:
-        raise storage.ConflictError("Проверьте отметку оставшихся строк в квитанции разбора.") from error
+def _journal(previous, digest, *, root=None):
+    """Rebuild jobs and questions from legacy Markdown comments and/or Settings/State/receipts/."""
+    event_rows = []
+    if previous and _MARKER.encode() in previous:
+        try:
+            for row in previous.splitlines():
+                if not row.startswith(_MARKER.encode()):
+                    continue
+                event = people._markup(row.decode("utf-8"), _MARKER)
+                event_rows.append((event, row))
+        except (ValueError, UnicodeDecodeError) as error:
+            raise storage.ConflictError("Повреждены служебные строки разбора. Сверьте файл разбора в Obsidian.") from error
+    state_data = load_receipt_state(root, digest)
+    if state_data is not None and "events" in state_data:
+        raw_events = state_data["events"]
+        if not isinstance(raw_events, list):
+            raise storage.ConflictError("Повреждены служебные строки разбора. Сверьте файл разбора в Obsidian.")
+        for event in raw_events:
+            if not isinstance(event, dict):
+                raise storage.ConflictError("Повреждены служебные строки разбора. Сверьте файл разбора в Obsidian.")
+            event_rows.append((event, people._marker(_MARKER, event).encode("utf-8")))
+    if not event_rows:
+        return {}, {}
+    return _replay_journal_events(event_rows, digest)
+
+
+def _validate_remainder(state, *, has_batch):
+    if (has_batch or not isinstance(state, dict)
+            or not _stored_path(state.get("path"), "Inbox")
+            or Path(state["path"]).suffix.lower() not in EXTENSIONS
+            or not isinstance(state.get("lines"), list) or not state["lines"]
+            or any(type(n) is not int or n < 1 for n in state["lines"])
+            or sorted(set(state["lines"])) != state["lines"]):
+        raise ValueError("Invalid remainder state")
     return state
+
+
+def manual_remainder(raw, *, root=None, digest=None):
+    """Read the optional line selection from legacy marker OR Settings/State/receipts/."""
+    if raw and _REMAINDER.encode() in raw:
+        markers = [row.decode() for row in raw.splitlines() if row.startswith(_REMAINDER.encode())]
+        if markers:
+            try:
+                marker, = markers
+                state = people._markup(marker, _REMAINDER)
+                has_batch = any(row.startswith(_MARKER.encode()) for row in raw.splitlines())
+                return _validate_remainder(state, has_batch=has_batch)
+            except (KeyError, TypeError, ValueError) as error:
+                raise storage.ConflictError("Проверьте отметку оставшихся строк в квитанции разбора.") from error
+    if root is not None and digest:
+        state_data = load_receipt_state(root, digest)
+        if state_data is not None and state_data.get("remaining") is not None:
+            has_batch = bool(state_data.get("events")) or bool(raw and _MARKER.encode() in raw)
+            try:
+                return _validate_remainder(state_data["remaining"], has_batch=has_batch)
+            except (KeyError, TypeError, ValueError) as error:
+                raise storage.ConflictError("Проверьте отметку оставшихся строк в квитанции разбора.") from error
+    return None
+
+
+def receipt_participants_and_facts(root, previous, digest):
+    """Return (participant_ids, fact_ids) from Settings/State/receipts/ + legacy receipt markers."""
+    participants = set()
+    facts = set()
+    if previous:
+        for line in previous.decode("utf-8", errors="replace").splitlines():
+            if line.startswith("<!-- person-id: ") and line.endswith(" -->"):
+                participants.add(line[len("<!-- person-id: "):-4].strip())
+            elif line.startswith("<!-- fact-id: ") and line.endswith(" -->"):
+                facts.add(line[len("<!-- fact-id: "):-4].strip())
+    state_data = load_receipt_state(root, digest)
+    if state_data is not None:
+        if isinstance(state_data.get("participants"), list):
+            participants.update(x for x in state_data["participants"] if isinstance(x, str) and x)
+        if isinstance(state_data.get("facts"), list):
+            facts.update(x for x in state_data["facts"] if isinstance(x, str) and x)
+    return participants, facts
 
 
 def without_remainder(text):

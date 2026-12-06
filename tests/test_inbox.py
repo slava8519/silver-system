@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from second_brain import storage
+from second_brain import state_store, storage
 from second_brain.inbox import Inbox
 from second_brain.people import People
 
@@ -142,7 +142,9 @@ class InboxTests(unittest.TestCase):
         self.assertEqual(second["source"], first["source"])
         self.assertEqual(second["processedPath"], first["processedPath"])
         self.assertTrue(receipt.read_bytes().startswith(before))
-        self.assertEqual(receipt.read_text().count("<!-- fact-id: "), 4)
+        self.assertNotIn("<!--", receipt.read_text())
+        receipt_state = state_store.read_state(self.root, "receipt", first["source"]["id"])
+        self.assertEqual(len(receipt_state["facts"]), 4)
         self.assertEqual(len(self.people.detail(first["personId"], personal=True)["facts"]), 3)
 
     def test_manual_markdown_edit_survives_reprocessing_and_keeps_source(self):
@@ -199,7 +201,9 @@ class InboxTests(unittest.TestCase):
         self.assertNotEqual(completed["personId"], saved["personId"])
         self.assertEqual(len(list((self.root / "People").glob("*.md"))), 1)
         self.assertFalse(card.exists())
-        self.assertEqual(receipt.read_text().count("<!-- fact-id: "), 2)
+        self.assertNotIn("<!--", receipt.read_text())
+        receipt_state = state_store.read_state(self.root, "receipt", saved["source"]["id"])
+        self.assertEqual(len(receipt_state["facts"]), 2)
 
     def test_legacy_receipt_recognizes_previous_participant_by_confirmed_fact(self):
         saved = self.inbox.process(self.request)

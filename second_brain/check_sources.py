@@ -152,38 +152,69 @@ def _check_receipt(root, receipt, original, report):
         report.add("receipt_header", receipt, bad_line, "Сверьте шапку разбора и ID источника с именем файла.")
         return
     try:
-        remainder = inbox_core.manual_remainder(raw)
+        remainder = inbox_core.manual_remainder(raw, root=root, digest=receipt.stem)
         if remainder and original:
-            location = next(i for i, line in enumerate(lines, 1) if line.startswith(inbox_core._REMAINDER))
+            location = next((i for i, line in enumerate(lines, 1) if line.startswith(inbox_core._REMAINDER)), 1)
             # The marker is sorted. Existence of its last line covers all previous coordinates.
             check_quotes(original, {remainder["lines"][-1]: [("", receipt, location)]}, report, "receipt_remaining")
     except ValueError:
         location = next((i for i, line in enumerate(lines, 1) if line.startswith(inbox_core._REMAINDER)), 1)
         report.add("receipt_remaining", receipt, location, "Проверьте отметку оставшихся строк ручного разбора.")
     markers = []
-    has_fact = False
+    md_has_fact = False
     for number, row in enumerate(lines, 1):
         destination = _DESTINATION.fullmatch(row)
         if destination:
             report.destination(receipt, number, destination[1], unquote(destination[2]))
             if destination[1] == "fact":
-                has_fact = True
+                md_has_fact = True
         elif row.startswith(inbox_core._MARKER):
             markers.append((number, row))
-    if not markers:
-        if not has_fact:
-            report.add("receipt_empty", receipt, 1,
-                       "В разборе отсутствуют метки фактов и журнал обработки. Сверьте квитанцию с оригиналом.")
+
+    state_data = None
+    try:
+        state_data = inbox_core.load_receipt_state(root, receipt.stem)
+    except storage.ConflictError:
+        report.add("receipt_journal", receipt, 1, "Повреждён файл состояния разбора.")
+        return
+
+    state_events = []
+    state_has_fact = False
+    if state_data is not None:
+        for pid in (state_data.get("participants") or ()):
+            if isinstance(pid, str) and pid:
+                report.destination(receipt, 1, "person", pid)
+        for fid in (state_data.get("facts") or ()):
+            if isinstance(fid, str) and fid:
+                report.destination(receipt, 1, "fact", fid)
+                state_has_fact = True
+        if isinstance(state_data.get("events"), list):
+            state_events = list(state_data["events"])
+
+    body_start = next((i for i, row in enumerate(lines[1:], 2) if row == "---"), len(lines))
+    has_body_prose = any(
+        row.strip() and not row.startswith("<!-- ")
+        for row in lines[body_start:]
+    )
+    if (not markers and not md_has_fact and not has_body_prose) or (
+        not markers and not state_events and not md_has_fact and not state_has_fact
+    ):
+        report.add("receipt_empty", receipt, 1,
+                   "В разборе отсутствуют метки фактов и журнал обработки. Сверьте квитанцию с оригиналом.")
+        return
+    if not markers and not state_events:
         return
     try:
-        jobs, _ = inbox_core._journal(raw, receipt.stem)
+        jobs, _ = inbox_core._journal(raw, receipt.stem, root=root)
     except (ValueError, RecursionError):
-        report.add("receipt_journal", receipt, _broken_event(markers, receipt.stem),
+        loc = _broken_event(markers, receipt.stem) if markers else 1
+        report.add("receipt_journal", receipt, loc,
                    "Нарушена последовательность или структура служебных строк разбора.")
         return
     requested = defaultdict(list)
-    for number, row in markers:
-        event = people._markup(row, inbox_core._MARKER)
+    parsed_events = [(number, people._markup(row, inbox_core._MARKER)) for number, row in markers]
+    parsed_events.extend((1, ev) for ev in state_events)
+    for number, event in parsed_events:
         if event["op"] == "step":
             step = event["result"]
             kind = step["kind"]

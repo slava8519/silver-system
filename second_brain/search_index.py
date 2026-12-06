@@ -10,13 +10,13 @@ from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from urllib.parse import unquote
 
-from . import archive_reader, cycle_snapshots, okr_core, plan_core, project_layout, search_sections, storage
+from . import archive_reader, cycle_snapshots, okr_core, plan_core, project_layout, search_sections, state_store, storage
 from .markdown_sections import headings as markdown_headings, prose_lines
 from .people import People
 from .text_utils import _normalize, word_stems
 
 
-_VERSION = 15  # Stream cards (project + direction), desk tags, and Archive/DirectionHistory/.
+_VERSION = 16  # Stream cards, Archive/DirectionHistory/, and Settings/State + Archive/State stamps.
 MAX_PLAIN_BYTES = 2 * 1024 * 1024
 _MD_ONLY = frozenset({".md"})
 _TEXT_EXTENSIONS = frozenset({".md", ".txt"})
@@ -83,15 +83,53 @@ def _vault_paths(root, *, include_extended=False):
     yield from _archive_paths(root)
 
 
+def _state_stamps(root):
+    state_map = {}
+    for kind, path in state_store.iter_state_files(root):
+        try:
+            state_map[(kind, path.name)] = _stamp(path)
+        except OSError:
+            continue
+    arc_map = {}
+    for _, path in state_store.iter_archive_state_files(root, "history"):
+        try:
+            arc_map[path.name] = _stamp(path)
+        except OSError:
+            continue
+    return state_map, arc_map
+
+
+def _combined_stamp(base_stamp, state_map, doc_type, doc_id):
+    if doc_type in state_store.BUCKETS and isinstance(doc_id, str) and doc_id:
+        try:
+            fname = state_store.filename_for(doc_id)
+        except ValueError:
+            return base_stamp
+        st = state_map.get((doc_type, fname))
+        if st:
+            return f"{base_stamp}|{st}"
+    return base_stamp
+
+
 def _manifest(root, *, include_extended=False):
     digest = hashlib.sha256()
+    state_map, arc_map = _state_stamps(root)
     files = {}
     for path in _vault_paths(root, include_extended=include_extended):
         relative = path.relative_to(root).as_posix()
-        stamp = _stamp(path)
+        md_stamp = _stamp(path)
+        if archive_reader.archive_path(relative):
+            arc_st = arc_map.get(state_store.filename_for(archive_reader.archive_state_key(relative)))
+            stamp = f"{md_stamp}|{arc_st}" if arc_st else md_stamp
+        else:
+            stamp = md_stamp
         files[relative] = stamp
         digest.update(os.fsencode(relative) + b"\0" + stamp.encode() + b"\0")
-    return files, digest.hexdigest()
+    for (kind, name), st in sorted(state_map.items()):
+        digest.update(b"state\0" + kind.encode() + b"\0" + os.fsencode(name) + b"\0" + st.encode() + b"\0")
+    for name, st in sorted(arc_map.items()):
+        digest.update(b"arcstate\0" + os.fsencode(name) + b"\0" + st.encode() + b"\0")
+    return files, state_map, digest.hexdigest()
 
 
 def _archive_paths(root):
@@ -379,19 +417,24 @@ def _private_source_lines(root):
     return masked
 
 
-def _index_file(db, root, relative, stamp, archive_owners, *, include_extended=False, private_sources=None):
+def _index_file(db, root, relative, stamp, archive_owners, state_map, *, include_extended=False, private_sources=None):
     path = storage._inside(root, relative)
+    md_stamp = stamp.split("|", 1)[0]
     skipped = []
     record, facts = _load_record(db, root, path, relative, archive_owners, skipped,
                                  include_extended=include_extended)
-    row = db.execute("INSERT INTO documents(path,stamp,person_warning) VALUES (?,?,?)", (relative, stamp, bool(skipped)))
+    stored_stamp = _combined_stamp(stamp, state_map, record["type"], record["id"]) if record is not None else stamp
+    row = db.execute("INSERT INTO documents(path,stamp,person_warning) VALUES (?,?,?)", (relative, stored_stamp, bool(skipped)))
     if record is not None:
         key = row.lastrowid
         aliases = record["aliases"]
         names = "\x1f" + "\x1f".join(" ".join(word_stems(n)) for n in [record["title"], *aliases]) + "\x1f"
         archive_signature = None
         if record["type"] in ("project", "direction"):
-            manifest = {name: marker["sha256"] for name, marker in archive_reader.pointers(record).items()}
+            manifest = {
+                name: [marker["sha256"], marker.get("originSha256")]
+                for name, marker in archive_reader.pointers(record, root=root).items()
+            }
             archive_signature = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
         db.execute("""UPDATE documents SET id=?,type=?,title=?,aliases=?,alias_terms=?,direction=?,
                       revision=?,brief_names=?,project_id=?,archive_signature=? WHERE key=?""",
@@ -407,11 +450,11 @@ def _index_file(db, root, relative, stamp, archive_owners, *, include_extended=F
         db.execute("""INSERT INTO fragments(rowid,title_terms,alias_terms,heading_terms,body_terms)
                       SELECT rowid,title_terms,alias_terms,heading_terms,body_terms FROM fragment_terms
                       WHERE rowid IN (SELECT key FROM lines WHERE document=?)""", (key,))
-    if _stamp(path) != stamp:
+    if _stamp(path) != md_stamp:
         raise storage.ConflictError("Карточка изменилась во время индексирования. Повторите запрос.")
 
 
-def _update_documents(db, root, files, previous, changed, *, include_extended=False, private_sources=None):
+def _update_documents(db, root, files, previous, changed, state_map, *, include_extended=False, private_sources=None):
     # Delete using the original indexed terms before replacing the source rows.
     for relative in changed & previous.keys():
         key = previous[relative]["key"]
@@ -425,7 +468,7 @@ def _update_documents(db, root, files, previous, changed, *, include_extended=Fa
         if relative in changed:
             if private_sources is None and (relative.startswith("Inbox/") or relative.startswith("Sources/Originals/")):
                 private_sources = _private_source_lines(root)
-            _index_file(db, root, relative, stamp, archive_owners,
+            _index_file(db, root, relative, stamp, archive_owners, state_map,
                         include_extended=include_extended, private_sources=private_sources)
 
 
@@ -434,10 +477,18 @@ def _owner_states(db):
         "SELECT type,id,path,title,aliases,direction,archive_signature FROM documents WHERE type IN ('project','direction') ORDER BY path")}
 
 
-def _sync(db, root, files, signature, *, include_extended=False):
-    previous = {row["path"]: row for row in db.execute("SELECT key,path,stamp,type FROM documents")}
+def _sync(db, root, files, state_map, signature, *, include_extended=False):
+    previous = {row["path"]: row for row in db.execute("SELECT key,path,stamp,type,id FROM documents")}
     names = files.keys() | previous.keys()
-    changed = {name for name in names if name not in previous or files.get(name) != previous[name]["stamp"]}
+    changed = set()
+    for name in names:
+        if name not in previous or name not in files:
+            changed.add(name)
+            continue
+        prev = previous[name]
+        cur = _combined_stamp(files[name], state_map, prev["type"], prev["id"])
+        if cur != prev["stamp"]:
+            changed.add(name)
     archives = {name for name in names if name.startswith(("Archive/ProjectHistory/", "Archive/DirectionHistory/"))}
     person_changed = any(
         name.startswith("People/") or (name in previous and previous[name]["type"] == "person")
@@ -453,7 +504,7 @@ def _sync(db, root, files, signature, *, include_extended=False):
             if name.startswith("Inbox/") or name.startswith("Sources/Originals/")
         }
     owners_before = _owner_states(db) if archives else {}
-    _update_documents(db, root, files, previous, changed - archives,
+    _update_documents(db, root, files, previous, changed - archives, state_map,
                       include_extended=include_extended, private_sources=private_sources)
     if archives:
         # Routine edits of a card's active journal leave its cold parts indexed.
@@ -465,7 +516,7 @@ def _sync(db, root, files, signature, *, include_extended=False):
             or ("project" if name.startswith("Archive/ProjectHistory/") else "direction",
                 unquote(Path(name).parent.name)) in affected
         }
-        _update_documents(db, root, files, previous, changed_archives, include_extended=include_extended)
+        _update_documents(db, root, files, previous, changed_archives, state_map, include_extended=include_extended)
     if db.execute("""SELECT 1 FROM documents WHERE type='person' GROUP BY id HAVING count(*)>1""").fetchone():
         raise ValueError("Один ID человека найден в нескольких карточках.")
     if removed_person_facts:
@@ -476,7 +527,7 @@ def _sync(db, root, files, signature, *, include_extended=False):
     db.execute("INSERT INTO metadata VALUES (?)", (signature,))
 
 
-def _replace(root, database, files, signature, *, include_extended=False):
+def _replace(root, database, files, state_map, signature, *, include_extended=False):
     fd, name = tempfile.mkstemp(dir=database.parent, suffix=".sqlite3")
     os.close(fd)
     temporary = Path(name)
@@ -484,7 +535,7 @@ def _replace(root, database, files, signature, *, include_extended=False):
         with _connect(temporary) as db, db:
             db.executescript(_SCHEMA)
             db.execute(f"PRAGMA user_version={_VERSION}")
-            _sync(db, root, files, signature, include_extended=include_extended)
+            _sync(db, root, files, state_map, signature, include_extended=include_extended)
         os.replace(temporary, database)
     finally:
         temporary.unlink(missing_ok=True)
@@ -493,7 +544,7 @@ def _replace(root, database, files, signature, *, include_extended=False):
 def _update(root, database, *, force=False, include_extended=False):
     database.parent.mkdir(exist_ok=True)
     with storage._vault_lock(database.parent, write=True):
-        files, signature = _manifest(root, include_extended=include_extended)
+        files, state_map, signature = _manifest(root, include_extended=include_extended)
         if not force and database.is_file():
             try:
                 with _connect(database) as db, db:
@@ -503,12 +554,12 @@ def _update(root, database, *, force=False, include_extended=False):
                         return False
                     if stored is not None:
                         db.execute("PRAGMA secure_delete=ON")
-                        _sync(db, root, files, signature, include_extended=include_extended)
+                        _sync(db, root, files, state_map, signature, include_extended=include_extended)
                         return True
             except sqlite3.DatabaseError as error:
                 if isinstance(error, sqlite3.OperationalError) and "locked" in str(error).lower():
                     raise
-        _replace(root, database, files, signature, include_extended=include_extended)
+        _replace(root, database, files, state_map, signature, include_extended=include_extended)
         return True
 
 
@@ -532,7 +583,7 @@ def unified_rebuild(root):
 @contextmanager
 def _current(root, database, *, allow_sync=True, include_extended=True):
     if database.is_file():
-        _, signature = _manifest(root, include_extended=include_extended)
+        _, _, signature = _manifest(root, include_extended=include_extended)
         with _connect(database, read_only=True) as db:
             db.execute("BEGIN")
             try:

@@ -274,11 +274,22 @@ def _points_to(root: Path, norm: str, target_rel: str, target_path: Path | None)
 def _protected_body_lines(lines: list[str], *, skip_history: bool = True) -> set[int]:
     protected, _ = fenced_lines(lines, comments=False)
     closer = None
+    in_cycle_section = False
     blocks = _SEALED_BLOCKS if skip_history else _SEALED_BLOCKS[:-1]
     for index, line in enumerate(lines):
         if index in protected:
             continue
         stripped = line.rstrip("\r\n")
+        if in_cycle_section:
+            if stripped.startswith(("# ", "## ")):
+                in_cycle_section = False
+            else:
+                protected.add(index)
+                continue
+        if stripped == "## Итог цикла":
+            protected.add(index)
+            in_cycle_section = True
+            continue
         if closer is not None:
             protected.add(index)
             if stripped == closer:
@@ -1461,24 +1472,71 @@ def _prepare_receipt_updates(
     merge_path: Path,
     merge_id: str,
     fact_id_map: dict[str, str],
-) -> tuple[list[tuple[Path, bytes, bytes]], list[str]]:
-    """Prepare Sources/Processed edits updating person/fact IDs to keep_id."""
+) -> tuple[list[tuple], list[str]]:
+    """Prepare Sources/Processed + Settings/State/receipts/ edits updating person/fact IDs to keep_id."""
     keep_rel = keep_path.relative_to(root).as_posix()
     merge_rel = merge_path.relative_to(root).as_posix()
-    updates: list[tuple[Path, bytes, bytes]] = []
+    updates: list[tuple] = []
     updated_paths: list[str] = []
     for r_path in _iter_md_files(root, ("Sources/Processed",)):
         r_before = r_path.read_bytes()
+        r_changed = False
         try:
             r_after, r_changed = _rewrite_receipt_for_merge(
                 r_before, root, r_path, keep_id, merge_id,
                 keep_rel, merge_rel, merge_path, keep_path, fact_id_map,
             )
         except (ValueError, UnicodeDecodeError):
-            continue
+            r_after = r_before
         if r_changed:
             updates.append((r_path, r_before, r_after))
             updated_paths.append(r_path.relative_to(root).as_posix())
+        # Also update companion Settings/State/receipts/<digest>.json if present.
+        digest = r_path.stem
+        if re.fullmatch(r"[0-9a-f]{64}", digest):
+            s_path = state_store.state_path(root, "receipt", digest)
+            if s_path.is_file() and not s_path.is_symlink():
+                try:
+                    s_before = s_path.read_bytes()
+                    s_data = state_store.parse_state(root, s_path, s_before, expected_kind="receipt")
+                except (OSError, storage.ConflictError):
+                    continue
+                s_changed = False
+                if isinstance(s_data.get("participants"), list) and merge_id in s_data["participants"]:
+                    s_data["participants"] = list(dict.fromkeys(
+                        keep_id if p == merge_id else p for p in s_data["participants"]
+                    ))
+                    s_changed = True
+                if isinstance(s_data.get("facts"), list) and any(f in fact_id_map for f in s_data["facts"]):
+                    s_data["facts"] = list(dict.fromkeys(
+                        fact_id_map.get(f, f) for f in s_data["facts"]
+                    ))
+                    s_changed = True
+                if isinstance(s_data.get("events"), list):
+                    for ev in s_data["events"]:
+                        if not isinstance(ev, dict):
+                            continue
+                        if ev.get("op") == "step" and isinstance(ev.get("result"), dict):
+                            res = ev["result"]
+                            if res.get("kind") == "person":
+                                if res.get("person") == merge_id:
+                                    res["person"] = keep_id
+                                    s_changed = True
+                                if res.get("path") == merge_rel:
+                                    res["path"] = keep_rel
+                                    s_changed = True
+                        elif ev.get("op") == "begin" and isinstance(ev.get("actions"), list):
+                            for act in ev["actions"]:
+                                if isinstance(act, dict) and act.get("kind") == "person":
+                                    p_choice = act.get("person")
+                                    if isinstance(p_choice, dict) and p_choice.get("id") == merge_id:
+                                        p_choice["id"] = keep_id
+                                        s_changed = True
+                if s_changed:
+                    s_after = state_store.serialize("receipt", digest, s_data)
+                    updates.append((s_path, s_before, s_after, r_path if r_changed else None))
+                    if r_path.relative_to(root).as_posix() not in updated_paths:
+                        updated_paths.append(r_path.relative_to(root).as_posix())
     return updates, updated_paths
 
 

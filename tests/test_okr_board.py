@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from second_brain import cycles, storage
+from second_brain import cycles, state_store, storage
 from second_brain.okr import KeyResults
 from second_brain.plan_dates import Deadlines
 from second_brain.planning import Planning
@@ -262,7 +262,9 @@ class OkrBoardTests(unittest.TestCase):
         with self.assertRaises(storage.ConflictError):
             self.goal()
         saved = self.root / self.q4["path"]
-        self.assertIn("Получено 11 мин.", saved.read_text())
+        self.assertNotIn("<!--", saved.read_text())
+        snap_state = state_store.read_state(self.root, "plan", pid)["closedSnapshot"]
+        self.assertIn("Получено 11 мин.", json.dumps(snap_state, ensure_ascii=False))
         saved.write_text(saved.read_text().replace("ориентир 5 мин", "ориентир 9 мин", 1))
         with self.assertRaisesRegex(storage.ConflictError, "снимка"):
             self.kr.board(pid)
@@ -272,10 +274,10 @@ class OkrBoardTests(unittest.TestCase):
         self.cycles.close(pid, self.cycles.preview(pid)["revision"])
         path, raw, record, header = self.plan._find("plan", pid)
         old_meta = cycles.closed_metadata(record)
-        original = storage.comment_json(old_meta)
         old_meta.pop("okr")
         old_header = storage._patch_header(header, record, {cycles.CYCLE_SEAL: cycles._digest([old_meta, []])})
-        path.write_bytes(old_header + record["body"].replace(original, storage.comment_json(old_meta)).encode())
+        path.write_bytes(old_header + record["body"].encode())
+        state_store.write_domain(self.root, "plan", pid, "closedSnapshot", {"meta": old_meta, "rows": []})
         before = path.read_bytes()
         board = self.kr.board(pid)
         self.assertTrue(board["historical"])

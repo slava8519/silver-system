@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from second_brain import history_archive, storage
+from second_brain import history_archive, state_store, storage
 from second_brain.workspace import Workspace
 
 
@@ -48,7 +48,7 @@ class WorkspaceTests(unittest.TestCase):
         (self.root / relative).rename(self.root.parent / "Отложенный архив.md")
         revision = self.space.get_record(key, current=True)["revision"]
         saved = self.space.edit_record({"id": key, "revision": revision, "status": "Утверждено"})
-        self.assertEqual(saved["revision"], storage.read_record(path)["revision"])
+        self.assertEqual(saved["revision"], state_store.apply_revision(self.root, storage.read_record(path))["revision"])
         self.assertEqual(saved["status"], "Утверждено")
         self.assertIn(relative, " ".join(saved["projectUpdates"]["warnings"]))
         self.assertEqual(saved, self.space.get_record(key))

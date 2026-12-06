@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from second_brain import cycles, storage
+from second_brain import cycles, state_store, storage
 from second_brain.cycles import Cycles
 from second_brain.gantt import Gantt
 from second_brain.planning import Planning
@@ -75,15 +75,13 @@ class WeeklyEvidenceTests(unittest.TestCase):
         self.event('2026-11-23T12:00:00+00:00', event_date='2026-11-20')
         path = self.root / self.plan['path']
         text = path.read_text()
-        row_line = next(line for line in text.splitlines() if cycles._ROW in line)
-        visible, encoded = row_line.rsplit(cycles._ROW, 1)
-        row = json.loads(encoded[:-6])
-        meta_line = next(line for line in text.splitlines() if line.startswith(cycles._META))
-        meta = json.loads(meta_line[len(cycles._META):-4])
+        snap = state_store.read_state(self.root, "plan", self.plan["id"])["closedSnapshot"]
+        meta = snap["meta"]
+        row = dict(snap["rows"][0])
         before = cycles._digest([meta, [row]])
         del row['revision']
-        legacy = text.replace(before, cycles._digest([meta, [row]])).replace(
-            row_line, visible + cycles._ROW + storage.comment_json(row) + " --> |")
+        state_store.write_domain(self.root, "plan", self.plan["id"], "closedSnapshot", {"meta": meta, "rows": [row]})
+        legacy = text.replace(before, cycles._digest([meta, [row]]))
         path.write_text(legacy)
         result = self.review()
         snapshot, = result['facts']

@@ -129,7 +129,7 @@ def _decisions(record, path, root):
     managed = set()
     archive_plan = None
     if record["type"] == "project":
-        archive_plan = archive_reader.latest_plan(record)
+        archive_plan = archive_reader.latest_plan(record, root=root)
         _, rows, hidden = updates._layout(record, strict=True, root=root)
         managed.update(hidden)
         for row, _, _ in rows:

@@ -136,11 +136,11 @@ def verify(root, provided):
             raise ValueError(f"Не удалось найти источник «{relative}». Проверьте путь от корня хранилища.") from error
         number = item.get("line")
         if (type(number) is int and number > 0 and item.get("id") and item.get("ref") and item.get("quote")
-                and any(s.startswith(archive_reader.POINTER) for s in lines)
                 and _is_stream_card(root, relative, lines)):
             stream_card = storage.read_record(root / relative)
-            if (item["id"] == stream_card["id"] and number >= stream_card["body_start"]
-                    and item.get("archivePlan") != archive_reader.latest_plan(stream_card)):
+            latest = archive_reader.latest_plan(stream_card, root=root)
+            if (latest and item["id"] == stream_card["id"] and number >= stream_card["body_start"]
+                    and item.get("archivePlan") != latest):
                 checked = resolve(root, item, "")
                 if not checked["available"]:
                     raise storage.ConflictError("Строка источника изменилась. Перечитайте основание.")
@@ -182,11 +182,10 @@ def verify(root, provided):
         if item.get("ref", ref) not in (ref, line_ref) or item.get("scope", scope) != scope:
             raise storage.ConflictError("Строка источника изменилась. Перечитайте основание.")
         source = {"path": relative, "line": number, "quote": quote, "ref": ref}
-        if (identity and scope != "field" and any(s.startswith(archive_reader.POINTER) for s in lines)
-                and _is_stream_card(root, relative, lines)):
+        if identity and scope != "field" and _is_stream_card(root, relative, lines):
             stream_card = storage.read_record(root / relative)
             if number >= stream_card["body_start"]:
-                plan = archive_reader.latest_plan(stream_card)
+                plan = archive_reader.latest_plan(stream_card, root=root)
                 if plan:
                     source["archivePlan"] = plan
         if not original and scope != "field" and not archive_reader.archive_path(relative):
@@ -292,11 +291,13 @@ def resolve(root, saved, href, *, context=False, originals=None):
 
         number = saved["line"]
         stream_card = None
-        if scope != "field" and saved.get("id") and any(
-                s.startswith(archive_reader.POINTER) for s in lines) and _is_stream_card(root, path, lines):
+        latest_plan = None
+        if scope != "field" and saved.get("id") and _is_stream_card(root, path, lines):
             stream_card = storage.read_record(root / path, include_raw=True)
-        prior_rotation = (stream_card is not None and number >= stream_card["body_start"]
-                          and archive_reader.latest_plan(stream_card) != saved.get("archivePlan"))
+            latest_plan = archive_reader.latest_plan(stream_card, root=root)
+        prior_rotation = (stream_card is not None and latest_plan is not None
+                          and number >= stream_card["body_start"]
+                          and latest_plan != saved.get("archivePlan"))
         if prior_rotation:
             matches = [n for n in range(stream_card["body_start"], len(lines) + 1) if matches_line(n)]
             selected, selected_record, number = archive_reader.citation_line(

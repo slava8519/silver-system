@@ -11,7 +11,7 @@ from urllib.parse import quote
 import unicodedata
 import uuid
 
-from . import brief, evidence, report_sources, storage
+from . import brief, evidence, report_sources, state_store, storage
 from .markdown_sections import fenced_lines
 from .report_defaults import BUILTIN_TEMPLATES, BUILTIN_TEMPLATES_EN
 from .weekly_report import _issue_catalog, legacy_snapshot_links
@@ -366,6 +366,34 @@ def create_series(root, *, title, template_id, cadence, start, request_id=None, 
         return get_series(root, identifier)
 
 
+def _infer_root(record, root=None):
+    if root is not None:
+        return Path(root).resolve()
+    raw_path = record.get("_path") if isinstance(record, dict) else None
+    if raw_path:
+        cpath = Path(raw_path).resolve()
+        for parent in cpath.parents:
+            if parent.name == "Reports":
+                return parent.parent
+    return None
+
+
+def _state_sources(root, record):
+    resolved = _infer_root(record, root)
+    if resolved is None or not isinstance(record, dict) or not record.get("id"):
+        return []
+    present, raw = state_store.get_domain(resolved, "report_issue", record["id"], "sources")
+    if not present:
+        return []
+    if not isinstance(raw, list):
+        raise ValueError("Повреждён список оснований выпуска в структурированном состоянии.")
+    validated = []
+    for item in raw:
+        report_sources.validate_saved(item)
+        validated.append(dict(item))
+    return validated
+
+
 def _approval_hash(row, body):
     fields = ("id", "title", "template_id", "template_version", "template_revision", "series_id",
               "period_start", "period_end", "as_of", "release_date")
@@ -373,19 +401,35 @@ def _approval_hash(row, body):
     return _hash([*values, body.replace("\r\n", "\n").replace("\r", "\n")])
 
 
-def _approval_state(row):
+def _approval_hash_v2(row, body, sources):
+    fields = ("id", "title", "template_id", "template_version", "template_revision", "series_id",
+              "period_start", "period_end", "as_of", "release_date")
+    values = [str(row.get(key) or "") for key in fields]
+    return _hash(["v2", *values, body.replace("\r\n", "\n").replace("\r", "\n"), sources])
+
+
+def _approval_state(row, *, root=None):
     if row.get("editorial_status") != "final" or row.get("publication_status") == "posted":
         return None
     if not row.get("finalized_hash"):
         return "legacy"
-    return "verified" if _approval_hash(row, row["body"]) == row["finalized_hash"] else "changed"
+    if _approval_hash(row, row["body"]) == row["finalized_hash"]:
+        return "verified"
+    if _FOOTER not in row["body"] and _SOURCE not in row["body"]:
+        try:
+            saved = _state_sources(root, row)
+        except ValueError:
+            return "changed"
+        if _approval_hash_v2(row, row["body"], saved) == row["finalized_hash"]:
+            return "verified"
+    return "changed"
 
 
-def _editorial_status(row):
+def _editorial_status(row, *, root=None):
     if row.get("publication_status") == "posted":
         return "posted"
     if "editorial_status" in row["field_lines"]:
-        if _approval_state(row) == "changed":
+        if _approval_state(row, root=root) == "changed":
             return "draft"
         status = row.get("editorial_status")
         return status if status in ("draft", "final") else None
@@ -396,10 +440,10 @@ def _editorial_status(row):
     return None
 
 
-def _issue_summary(row):
+def _issue_summary(row, *, root=None):
     _require_fields(row, ("template_id", "template_version"))
-    status = _editorial_status(row)
-    approval = _approval_state(row)
+    status = _editorial_status(row, root=root)
+    approval = _approval_state(row, root=root)
     return {"id": row["id"], "title": row["title"], "kind": "report_issue", "path": row["path"],
             "templateId": row["template_id"], "templateVersion": _version(row["template_version"]),
             "seriesId": row.get("series_id"), "start": row.get("period_start"), "end": row.get("period_end"),
@@ -475,7 +519,7 @@ def list_issues(root, *, series_id=None, match=None, status=None, limit=20, offs
             if len(claimed[row["id"]]) != 1 or (series_id is not None and row.get("series_id") != series_id):
                 continue
             try:
-                items.append(_issue_summary(row))
+                items.append(_issue_summary(row, root=root))
             except ValueError as error:
                 warnings.append({"path": row["path"], "reason": str(error)})
         if status is not None:
@@ -498,7 +542,7 @@ def list_issues(root, *, series_id=None, match=None, status=None, limit=20, offs
                     path = storage._inside(root, item["path"])
                     full, _ = storage._parse_record(path, path.read_bytes(), kinds=("report_issue",),
                                                     optional_scalars=_ISSUE_FIELDS)
-                    body, sources = issue_content(full)
+                    body, sources = issue_content(full, root=root)
                     item.update(_publication_copy(root, full, body, sources))
                 except (ValueError, OSError):
                     warnings.append({"path": item["path"], "reason": "Не удалось сверить редакцию выпуска."})
@@ -509,48 +553,95 @@ def list_issues(root, *, series_id=None, match=None, status=None, limit=20, offs
         return page
 
 
-def _issue_parts(record):
+_TEMPLATE_LINK_LINE = re.compile(
+    r"^(?:Шаблон выпуска — |Report template — )\[(?:\\.|[^\]\\])*\]\([^)]+\)\s*$"
+)
+
+
+def _issue_parts(record, *, root=None):
     """Separate authored text from the exact stored Markdown of the evidence appendix."""
     lines = record["body"].splitlines(keepends=True)
     first = record["body_start"]
     code, unclosed = fenced_lines(lines)
-    # Releases already in vaults can end the author's text with an open fence.
-    # The writer always follows it with its own template link and source appendix.
-    appendix = next((i for i in range(len(lines) - 3, unclosed, -1)
-                     if lines[i].rstrip("\r\n") == _FOOTER and not lines[i+1].strip()
-                     and any(lines[i+2].startswith(prefix + "[") for prefix in _TEMPLATE_LINK.values())), len(lines))
-    start = end = None
-    saved = []
-    for index, raw in enumerate(lines):
-        if index in code and not (start is None and index == appendix or start == appendix and end is None):
+    # Legacy mode: explicit <!-- second-brain:report-evidence --> / <!-- /second-brain:report-evidence --> markers
+    # outside fenced code, OR (after an unclosed fence) a real legacy appendix at the end of the file.
+    last_tpl = next(
+        (i for i in range(len(lines) - 1, -1, -1)
+         if (i not in code or i > unclosed) and _TEMPLATE_LINK_LINE.fullmatch(lines[i].rstrip("\r\n"))),
+        None,
+    )
+    tail_is_legacy = (
+        last_tpl is not None and last_tpl >= 2
+        and lines[last_tpl - 2].rstrip("\r\n") == _FOOTER
+        and not lines[last_tpl - 1].strip()
+    )
+    has_legacy = tail_is_legacy or any(
+        lines[i].rstrip("\r\n") in (_FOOTER, _END) or lines[i].rstrip("\r\n").startswith(_SOURCE)
+        for i in range(len(lines))
+        if i not in code
+    )
+    if has_legacy:
+        appendix = next((i for i in range(len(lines) - 3, unclosed, -1)
+                         if lines[i].rstrip("\r\n") == _FOOTER and not lines[i+1].strip()
+                         and any(lines[i+2].startswith(prefix + "[") for prefix in _TEMPLATE_LINK.values())), len(lines))
+        start = end = None
+        saved = []
+        for index, raw in enumerate(lines):
+            if index in code and not (start is None and index == appendix or start == appendix and end is None):
+                continue
+            line = raw.rstrip("\r\n")
+            if line == _FOOTER:
+                if start is not None:
+                    raise ValueError(f"Раздел оснований выпуска открыт повторно, строка {first + index}.")
+                start = index
+            elif line == _END:
+                if start is None or end is not None:
+                    raise ValueError(f"Лишняя закрывающая отметка раздела оснований, строка {first + index}.")
+                end = index
+            elif start is not None and end is None and line.startswith(_SOURCE):
+                try:
+                    if not line.endswith(" -->"):
+                        raise ValueError
+                    source = json.loads(line[len(_SOURCE):-4])
+                    report_sources.validate_saved(source)
+                except ValueError as error:
+                    raise ValueError(f"Повреждена запись основания выпуска, строка {first + index}.") from error
+                saved.append(source)
+        if start is not None and end is None:
+            raise ValueError(f"В выпуске не закрыт раздел оснований, строка {first + start}.")
+        if start is None:
+            return record["body"], "", "", saved
+        return "".join(lines[:start]), "".join(lines[start:end + 1]), "".join(lines[end + 1:]), saved
+
+    # Pure CommonMark mode: detect managed template link + optional ## Основания выпуска / ## Supporting evidence.
+    saved = _state_sources(root, record)
+    start = None
+    for index in range(len(lines) - 1, -1, -1):
+        if index in code and index <= unclosed:
             continue
-        line = raw.rstrip("\r\n")
-        if line == _FOOTER:
-            if start is not None:
-                raise ValueError(f"Раздел оснований выпуска открыт повторно, строка {first + index}.")
+        if _TEMPLATE_LINK_LINE.fullmatch(lines[index].rstrip("\r\n")):
             start = index
-        elif line == _END:
-            if start is None or end is not None:
-                raise ValueError(f"Лишняя закрывающая отметка раздела оснований, строка {first + index}.")
-            end = index
-        elif start is not None and end is None and line.startswith(_SOURCE):
-            try:
-                if not line.endswith(" -->"):
-                    raise ValueError
-                source = json.loads(line[len(_SOURCE):-4])
-                report_sources.validate_saved(source)
-            except ValueError as error:
-                raise ValueError(f"Повреждена запись основания выпуска, строка {first + index}.") from error
-            saved.append(source)
-    if start is not None and end is None:
-        raise ValueError(f"В выпуске не закрыт раздел оснований, строка {first + start}.")
+            break
     if start is None:
         return record["body"], "", "", saved
+    end = start
+    lang = "en" if lines[start].startswith(_TEMPLATE_LINK["en"]) else "ru"
+    cursor = start + 1
+    while cursor < len(lines) and not lines[cursor].strip():
+        cursor += 1
+    if cursor < len(lines) and lines[cursor].rstrip("\r\n") == _EVIDENCE_HEADING[lang]:
+        end = cursor
+        cursor += 1
+        while cursor < len(lines) and not lines[cursor].strip():
+            cursor += 1
+        while cursor < len(lines) and lines[cursor].startswith("- "):
+            end = cursor
+            cursor += 1
     return "".join(lines[:start]), "".join(lines[start:end + 1]), "".join(lines[end + 1:]), saved
 
 
-def issue_content(record):
-    before, _, after, saved = _issue_parts(record)
+def issue_content(record, *, root=None):
+    before, _, after, saved = _issue_parts(record, root=root)
     return (before + after).strip("\r\n"), saved
 
 
@@ -569,10 +660,10 @@ def _extract_issue(root, id):
                 return {**_legacy_summary(issue), "revision": record["revision"], "body": body,
                         **({"legacySnapshotLinks": links} if links else {})}, []
         raise FileNotFoundError("Выпуск не найден.")
-    body, saved = issue_content(record)
-    return {**_issue_summary({**record, "path": path.relative_to(root).as_posix()}), "body": body,
+    body, saved = issue_content(record, root=root)
+    return {**_issue_summary({**record, "path": path.relative_to(root).as_posix()}, root=root), "body": body,
             **_publication_copy(root, record, body, saved, detail=True),
-            **({"finalizedUnavailable": record["finalized_unavailable"]} if record.get("finalized_unavailable") and _editorial_status(record) == "final" else {}),
+            **({"finalizedUnavailable": record["finalized_unavailable"]} if record.get("finalized_unavailable") and _editorial_status(record, root=root) == "final" else {}),
             "revision": record["revision"], "templateRevision": record.get("template_revision")}, saved
 
 
@@ -605,7 +696,7 @@ def read_issue_source(root, id, index):
         return report_sources.resolve(root, saved[index], _source_href(id, index), context=True)
 
 
-def _source_rows(root, sources, language):
+def _source_rows(root, sources, language, *, legacy=False):
     folder = storage._inside(root, "Reports")
     lines = [_EVIDENCE_HEADING[language], ""] if sources else []
     line_label = "line" if language == "en" else "строка"
@@ -614,20 +705,25 @@ def _source_rows(root, sources, language):
         label = f"{item['path']} · {line_label} {item['line']}"
         link = storage.markdown_link(label, root / item["path"], folder)
         claim = storage.markdown_label(item["claim"]) + " — " if item.get("claim") else ""
-        lines += [f"- {claim}{quotes[0]}{storage.markdown_label(item['quote'])}{quotes[1]} · {link}",
-                  _SOURCE + storage.comment_json(item) + " -->"]
+        lines.append(f"- {claim}{quotes[0]}{storage.markdown_label(item['quote'])}{quotes[1]} · {link}")
+        if legacy:
+            lines.append(_SOURCE + storage.comment_json(item) + " -->")
     return lines
 
 
 def _render_issue(root, body, template, sources, language):
     folder = storage._inside(root, "Reports")
     link = storage.markdown_link(template["title"] + f" · v{template['version']}", root / template["path"], folder)
-    return "\n".join([body, "", _FOOTER, "", _TEMPLATE_LINK[language] + link, "",
-                      *_source_rows(root, sources, language), "", _END, ""])
+    parts = [body, "", _TEMPLATE_LINK[language] + link]
+    rows = _source_rows(root, sources, language)
+    if rows:
+        parts.extend(["", *rows])
+    parts.append("")
+    return "\n".join(parts)
 
 
 def _edited_sources(root, record, requested, newline):
-    before, appendix, after, saved = _issue_parts(record)
+    before, appendix, after, saved = _issue_parts(record, root=root)
     if not isinstance(requested, list) or len(requested) > 60:
         raise ValueError("Укажите до 60 ссылок на строки источников.")
     kept = {_hash(item): item for item in saved}
@@ -643,21 +739,51 @@ def _edited_sources(root, record, requested, newline):
         if checked not in sources:
             sources.append(checked)
     if sources == saved:
-        return record["body"]
+        return record["body"], None
     if not appendix:
         template, _ = _template_record(root, record["template_id"], _version(record["template_version"]))
         rendered = _render_issue(root, "", template, sources, storage.vault_language(root)).lstrip("\n").replace("\n", newline)
-        return before.rstrip("\r\n") + newline * 2 + rendered
+        return before.rstrip("\r\n") + newline * 2 + rendered, sources
     lines = appendix.splitlines(keepends=True)
+    is_legacy = any(raw.rstrip("\r\n") in (_FOOTER, _END) for raw in lines)
     # Replace just the managed source list. Separate notes around the list and the
     # exact link to the chosen template edition stay where the owner put them.
     language = "en" if any(line.startswith(_TEMPLATE_LINK["en"] + "[") for line in lines) else "ru"
+    if is_legacy:
+        expected = _source_rows(root, saved, language, legacy=True)
+        start = next((i for i, raw in enumerate(lines) if raw.rstrip("\r\n") == _EVIDENCE_HEADING[language]), len(lines) - 1)
+        if [line.rstrip("\r\n") for line in lines[start:start+len(expected)]] != expected:
+            raise storage.ConflictError("Раздел оснований изменён вручную. Сверьте его Markdown перед заменой источников.")
+        # Upgrade legacy appendix to pure CommonMark cleanly when editing sources!
+        lines[start:start+len(expected)] = [line + newline for line in _source_rows(root, sources, language)]
+        cleaned = []
+        for raw in lines:
+            if raw.rstrip("\r\n") in (_FOOTER, _END):
+                continue
+            cleaned.append(raw)
+        while cleaned and not cleaned[0].strip():
+            cleaned.pop(0)
+        while cleaned and not cleaned[-1].strip():
+            cleaned.pop()
+        return before + "".join(cleaned) + after, sources
+
     expected = _source_rows(root, saved, language)
-    start = next((i for i, raw in enumerate(lines) if raw.rstrip("\r\n") == _EVIDENCE_HEADING[language]), len(lines) - 1)
-    if [line.rstrip("\r\n") for line in lines[start:start+len(expected)]] != expected:
+    new_rows = _source_rows(root, sources, language)
+    if not saved:
+        if new_rows:
+            if lines and not lines[-1].endswith(("\r", "\n")):
+                lines[-1] += newline
+            lines.extend([newline, *(line + newline for line in new_rows)])
+        return before + "".join(lines) + after, sources
+    start = next((i for i, raw in enumerate(lines) if raw.rstrip("\r\n") == _EVIDENCE_HEADING[language]), None)
+    if start is None or [line.rstrip("\r\n") for line in lines[start:start+len(expected)]] != expected:
         raise storage.ConflictError("Раздел оснований изменён вручную. Сверьте его Markdown перед заменой источников.")
-    lines[start:start+len(expected)] = [line + newline for line in _source_rows(root, sources, language)]
-    return before + "".join(lines) + after
+    if new_rows:
+        lines[start:start+len(expected)] = [line + newline for line in new_rows]
+    else:
+        cut_start = start - 1 if start > 0 and not lines[start - 1].strip() else start
+        del lines[cut_start:start + len(expected)]
+    return before + "".join(lines) + after, sources
 
 
 def _validate_issue_prose(body):
@@ -789,16 +915,28 @@ def save_issue(root, *, title, body, template_id, template_version, sources=None
                   **({"period_start": start, "period_end": end} if start is not None else {})}
         rendered = _render_issue(root, body, template, evidence, language or storage.vault_language(root))
         if not draft:
-            fields["finalized_hash"] = _approval_hash(fields, rendered)
+            fields["finalized_hash"] = _approval_hash_v2(fields, rendered, evidence)
         if previous is not None:
             fields["created_at"] = old["created_at"]
         if draft_attempt is not None and draft:
             fields["draft_attempt"] = draft_attempt
             fields["draft_write_hash"] = sha256(_bytes(fields, rendered)).hexdigest()
         if previous is not None:
-            storage.replace_bytes(path, previous, _bytes(fields, rendered))
+            after_bytes = _bytes(fields, rendered)
+            if evidence or state_store.read_state(root, "report_issue", identifier) is not None:
+                s_path, s_before, s_after = state_store.prepare_domains(
+                    root, "report_issue", identifier, {"sources": evidence}
+                )
+                tx = [(path, previous, after_bytes)]
+                if s_after != s_before:
+                    tx.append((s_path, s_before, s_after, path))
+                storage.publish_transaction(root, tx)
+            else:
+                storage.replace_bytes(path, previous, after_bytes)
         else:
             storage._publish_record(root, fields, rendered, kinds={"report_issue": "Reports"})
+            if evidence:
+                state_store.write_domains(root, "report_issue", identifier, {"sources": evidence})
         return {**get_issue(root, identifier), "replayed": False}
 
 
@@ -814,11 +952,11 @@ def _issue_path(root, id):
     return matches[0]
 
 
-def _edited_issue_body(record, prose, newline):
+def _edited_issue_body(record, prose, newline, *, root=None):
     before, appendix, after = record["body"], "", ""
     authored = record["type"] == "report_issue"
     if authored:
-        before, appendix, after, _ = _issue_parts(record)
+        before, appendix, after, _ = _issue_parts(record, root=root)
     previous = (before + after).strip("\r\n").replace("\r\n", "\n").replace("\r", "\n")
     if previous == prose:
         return record["body"]
@@ -837,19 +975,19 @@ def _edited_issue_body(record, prose, newline):
         result = prefix + appendix + prose[len(prefix):] + newline
     elif appendix:
         result = prose + newline * 2 + appendix
-    visible, kept, tail, _ = _issue_parts({**record, "body": result})
+    visible, kept, tail, _ = _issue_parts({**record, "body": result}, root=root)
     if kept != appendix or (visible + tail).strip("\r\n") != prose:
         raise ValueError("Проверьте границы блоков кода возле раздела оснований выпуска.")
     return result
 
 
-def _approval_history(header, record):
+def _approval_history(header, record, *, root=None):
     if not record.get("finalized_at"):
         return header
     previous = {"finalizedAt": record["finalized_at"]}
     if record.get("finalized_hash"):
         previous["contentHash"] = record["finalized_hash"]
-        if _approval_state(record) == "verified":
+        if _approval_state(record, root=root) == "verified":
             previous["revision"] = record["revision"]
     else:
         previous["approvalState"] = "unknown"
@@ -857,7 +995,7 @@ def _approval_history(header, record):
         previous["finalizedUnavailable"] = record["finalized_unavailable"]
     newline = storage.header_newline(header)
     lines = header.splitlines(keepends=True)
-    _, appendix, _, _ = _issue_parts(record)
+    _, appendix, _, _ = _issue_parts(record, root=root)
     label = "# Previous approval: " if any(line.startswith(_TEMPLATE_LINK["en"] + "[")
                                           for line in appendix.splitlines()) else "# Предыдущее утверждение: "
     lines.insert(-1, (label + json.dumps(previous, ensure_ascii=False) + newline).encode())
@@ -876,24 +1014,34 @@ def edit_issue(root, id, *, revision, body, sources=None):
         record, header = storage._parse_record(path, data, kinds=("report_issue", "weekly_review"), optional_scalars=_ISSUE_FIELDS)
         if record["id"] != id or record["revision"] != revision:
             raise storage.ConflictError("Выпуск изменился. Перечитайте его перед сохранением.")
-        if (record["type"] == "report_issue" and _editorial_status(record) in ("final", "posted")
+        if (record["type"] == "report_issue" and _editorial_status(record, root=root) in ("final", "posted")
                 and record.get("template_id") and record.get("template_version")):
             _check_final_text(root, record, body)
         newline = storage.markdown_newline(record["body"], header)
-        body = _edited_issue_body(record, body, newline)
+        body = _edited_issue_body(record, body, newline, root=root)
+        new_sources = None
         if sources is not None:
-            if record["type"] != "report_issue" or _editorial_status(record) == "posted":
+            if record["type"] != "report_issue" or _editorial_status(record, root=root) == "posted":
                 raise ValueError("Список оснований можно изменить в выпуске по шаблону до публикации.")
-            body = _edited_sources(root, {**record, "body": body}, sources, newline)
+            body, new_sources = _edited_sources(root, {**record, "body": body}, sources, newline)
         if (record["type"] == "report_issue" and record.get("editorial_status") == "final"
-                and record.get("publication_status") != "posted" and body != record["body"]):
+                and record.get("publication_status") != "posted" and (body != record["body"] or new_sources is not None)):
             header = storage._patch_header(header, record, {"editorial_status": "draft", "finalized_at": None,
                                                            "finalized_unavailable": None, "finalized_hash": None})
-            header = _approval_history(header, record)
+            header = _approval_history(header, record, root=root)
         if not header.endswith((b"\n", b"\r")):
             header += newline.encode()
         updated = header + body.encode()
-        storage.replace_bytes(path, data, updated)
+        if new_sources is not None:
+            s_path, s_before, s_after = state_store.prepare_domains(
+                root, "report_issue", id, {"sources": new_sources}
+            )
+            tx = [(path, data, updated)]
+            if s_after != s_before:
+                tx.append((s_path, s_before, s_after, path))
+            storage.publish_transaction(root, tx)
+        else:
+            storage.replace_bytes(path, data, updated)
         return {"id": id, "path": path.relative_to(root).as_posix(), "revision": sha256(updated).hexdigest()}
 
 
@@ -910,8 +1058,8 @@ def finalize_issue(root, id, *, revision, reviewed_unavailable=None):
         if record["id"] != id or record["revision"] != revision:
             raise storage.ConflictError("Выпуск изменился. Перечитайте текст перед финализацией.")
         receipt = {"id": id, "path": path.relative_to(root).as_posix(), "revision": revision}
-        status = _editorial_status(record)
-        approval = _approval_state(record)
+        status = _editorial_status(record, root=root)
+        approval = _approval_state(record, root=root)
         if approval == "verified":
             return {**receipt, "editorialStatus": status, "finalizedAt": record.get("finalized_at")}
         if status != "draft" and approval != "legacy":
@@ -921,7 +1069,7 @@ def finalize_issue(root, id, *, revision, reviewed_unavailable=None):
         if not isinstance(reviewed_unavailable, list) or any(type(i) is not int or i < 1 for i in reviewed_unavailable):
             raise ValueError("Укажите порядковые номера недоступных источников выпуска, начиная с 1.")
         originals = {}
-        prose, saved = issue_content(record)
+        prose, saved = issue_content(record, root=root)
         _check_final_text(root, record, prose)
         unavailable = [i + 1 for i, source in enumerate(saved)
                        if not report_sources.resolve(root, source, _source_href(id, i), originals=originals)["available"]]
@@ -931,11 +1079,13 @@ def finalize_issue(root, id, *, revision, reviewed_unavailable=None):
         if storage.editable_scalar(record, header, "finalized_at") and approval not in ("changed", "legacy"):
             raise ValueError("В черновике уже задано время финализации. Сверьте свойства выпуска.")
         now = datetime.now(timezone.utc).isoformat()
-        fields = {"editorial_status": "final", "finalized_at": now, "finalized_hash": _approval_hash(record, record["body"]),
+        is_legacy_md = _FOOTER in record["body"] or _SOURCE in record["body"]
+        seal = _approval_hash(record, record["body"]) if is_legacy_md else _approval_hash_v2(record, record["body"], saved)
+        fields = {"editorial_status": "final", "finalized_at": now, "finalized_hash": seal,
                   "finalized_unavailable": ", ".join(map(str, unavailable)) if unavailable else None}
         updated_header = storage._patch_header(header, record, fields)
         if approval in ("changed", "legacy"):
-            updated_header = _approval_history(updated_header, record)
+            updated_header = _approval_history(updated_header, record, root=root)
         updated = updated_header + data[len(header):]
         storage.replace_bytes(path, data, updated)
         return {**receipt, "editorialStatus": "final", "finalizedAt": now, "revision": sha256(updated).hexdigest()}
