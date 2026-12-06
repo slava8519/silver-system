@@ -1524,5 +1524,12 @@ export const enMessages = {
   "OKR: ": "OKR: ",
   "внеплановый проект": "off-plan project",
   "внеплановых проекта": "off-plan projects",
-  "внеплановых проектов": "off-plan projects"
+  "внеплановых проектов": "off-plan projects",
+  "Принято заказчиком · ": "Accepted by stakeholder · ",
+  "Отменено · ": "Cancelled · ",
+  "Принято заказчиком (100% в ОКР)": "Accepted by stakeholder (100% in OKR)",
+  "Отменено (вне расчёта ОКР)": "Cancelled (excluded from OKR calculation)",
+  "Закрыто по замерам": "Closed by measurement",
+  "Основание решения": "Decision basis",
+  "Приёмка / статус": "Resolution"
 };

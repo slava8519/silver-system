@@ -177,7 +177,7 @@ def _board_page(board, args):
 
 
 def _criterion_summary(item):
-    summary = {k: v for k, v in item.items() if k not in ("history", "baselineHistory", "targetHistory")}
+    summary = {k: v for k, v in item.items() if k not in ("history", "baselineHistory", "targetHistory", "resolutionHistory")}
     brief.clip_fields(summary, ("title", "unit"))
     return summary
 

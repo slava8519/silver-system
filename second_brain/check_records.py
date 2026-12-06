@@ -9,7 +9,7 @@ import re
 from urllib.parse import unquote, urlsplit
 
 from . import archive_reader, cycles, dependencies, evidence, gantt, okr, okr_criteria, okr_editing, okr_links
-from . import okr_progress, people, plan_dates, plan_scope, plan_tree, planning, project_feedback, project_membership
+from . import okr_progress, okr_readiness, people, plan_dates, plan_scope, plan_tree, planning, project_feedback, project_membership
 from . import project_updates, refresh_projects, reports, routing, state_store, storage, teams
 from .gantt_group_cards import GROUP_FIELDS, GROUP_FOLDER
 from .markdown_sections import fenced_lines
@@ -225,10 +225,24 @@ def _body_links(root, record, path, report, declared_archives):
         dependencies.dependency_history(record, relative, root=root)
         completion_sources = ((change["line"], source) for change in schedule_history(record, relative, root=root)
                               if change["field"] == "completed" for source in change["sources"])
-        _check_sources(root, path, completion_sources, report, prefix="completion", subject="завершения задачи")
+        _check_sources(root, path, completion_sources, report, prefix="completion", subject="завершения задачи",
+                       allow_originals=True)
         readings = okr_progress._readings(record, root=root)
         _check_sources(root, path, ((row["line"], row["source"]) for row in readings if row["source"]),
                        report, prefix="readiness", subject="готовности задачи", allow_originals=True)
+        if record.get("resolution") is not None:
+            try:
+                storage.validate_resolution(record["resolution"])
+            except ValueError as error:
+                report.add("record.resolution", path, record["field_lines"].get("resolution"), str(error))
+        present_res, raw_res = state_store.get_domain(root, "task", record["id"], "resolution")
+        if present_res and raw_res is not None:
+            res_entry = okr_readiness.validate_resolution_state(
+                raw_res, state_store.relative_path(root, "task", record["id"])
+            )
+            if res_entry.get("source"):
+                _check_sources(root, path, ((0, res_entry["source"]),),
+                               report, prefix="resolution", subject="закрытия задачи", allow_originals=True)
     elif kind == "report_issue":
         reports.issue_content(record)
     elif kind == "person":
@@ -248,6 +262,19 @@ def _body_links(root, record, path, report, declared_archives):
             present_refresh, raw_refresh = state_store.get_domain(root, "project", record["id"], "refreshState")
             if present_refresh:
                 refresh_projects._validate_state(raw_refresh)
+            if record.get("resolution") is not None:
+                try:
+                    storage.validate_resolution(record["resolution"])
+                except ValueError as error:
+                    report.add("record.resolution", path, record["field_lines"].get("resolution"), str(error))
+            present_res, raw_res = state_store.get_domain(root, "project", record["id"], "resolution")
+            if present_res and raw_res is not None:
+                res_entry = okr_readiness.validate_resolution_state(
+                    raw_res, state_store.relative_path(root, "project", record["id"])
+                )
+                if res_entry.get("source"):
+                    _check_sources(root, path, ((0, res_entry["source"]),),
+                                   report, prefix="resolution", subject="закрытия проекта", allow_originals=True)
         present_applied, raw_applied = state_store.get_domain(root, kind, record["id"], "appliedInboxEvents")
         if present_applied:
             routing.validate_applied_inbox_events(raw_applied)
@@ -270,7 +297,7 @@ def _body_links(root, record, path, report, declared_archives):
         source_lines = [(0 if i is None else base + i, row["source"]) for i, row in rows]
         okr_criteria._read(record, root=root, source_lines=source_lines)
         okr_progress._weights(record, root=root)
-        _check_sources(root, path, source_lines, report)
+        _check_sources(root, path, source_lines, report, allow_originals=True)
 
 
 def _check_state_files(root, report, identities):

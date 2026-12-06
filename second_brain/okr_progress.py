@@ -81,7 +81,16 @@ def enrich_card(root, card):
                     task["exclusion"] = exclusion
             return
     readings = _task_readings(root, card["tasks"])
-    card["progress"] = _task_progress(readings.keys(), card["taskWeights"], readings)
+    resolutions = {
+        t["id"]: t["resolution"]
+        for t in card["tasks"]
+        if isinstance(t.get("resolution"), dict)
+    }
+    cancelled = {tid for tid, res in resolutions.items() if res.get("status") == "cancelled"}
+    for t in card["tasks"]:
+        if t["id"] in cancelled:
+            t["excludedFromCalculation"] = True
+    card["progress"] = _task_progress(readings.keys(), card["taskWeights"], readings, excluded=cancelled, resolutions=resolutions)
     weights = {key: card["taskWeights"].get(key) for key in readings}
     _add_edge_shares(card["progress"], weights, _TASK_FORMULA)
 
@@ -108,7 +117,17 @@ class Progress:
                 if task_id not in ids:
                     raise ValueError("Сначала свяжите эту задачу с ключевым результатом.")
                 key = ("task", task_id)
-                other_weights = [weights[("task", i)][1] for i in ids if i != task_id and ("task", i) in weights]
+                cancelled_ids = set()
+                for tid in ids:
+                    if tid == task_id:
+                        continue
+                    present_res, raw_res = state_store.get_domain(self.root, "task", tid, "resolution")
+                    if present_res and isinstance(raw_res, dict) and raw_res.get("status") == "cancelled":
+                        cancelled_ids.add(tid)
+                other_weights = [
+                    weights[("task", i)][1] for i in ids
+                    if i != task_id and i not in cancelled_ids and ("task", i) in weights
+                ]
             else:
                 if not parent_id:
                     raise ValueError("Сначала привяжите ключевой результат к цели периода.")

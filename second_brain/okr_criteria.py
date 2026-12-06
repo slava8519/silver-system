@@ -1,7 +1,7 @@
 """Versioned success criteria and dated observations in a key result's Markdown."""
 
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, Inexact, localcontext
 import hashlib
 import json
 import re
@@ -10,6 +10,74 @@ import uuid
 from . import evidence, plan_transaction, state_store, storage
 from .okr_core import (_check_date, _check_quote, _check_revision, _dated_observation, _latest_observation,
                        _measured_date, _number, _observation_replayed, _parse_key_result, _text, _valid_revision)
+
+
+def _plain(value):
+    result = format(value, "f")
+    return result.rstrip("0").rstrip(".") if "." in result else result
+
+
+def _share(weight, total):
+    with localcontext() as ctx:
+        ctx.prec = 600
+        ctx.clear_flags()
+        value = Decimal(weight) / Decimal(total)
+        if ctx.flags[Inexact]:
+            ctx.prec = 18
+            value = +value
+        return _plain(value)
+
+
+def _weight_value(value):
+    if value is None:
+        return None
+    number = _number(value)
+    if not 0 <= Decimal(number) <= 1:
+        raise ValueError("Вес критерия должен быть от 0 до 1.")
+    return number
+
+
+def _factual_progress(criterion, measure, baseline):
+    if not measure or measure["source"].get("unavailable"):
+        return None
+    if baseline and measure["date"] < baseline["date"]:
+        return None
+    if criterion["kind"] == "boolean":
+        return "100" if measure["value"] is True else "0"
+    target_raw = criterion.get("target")
+    if target_raw is None:
+        return None
+    actual = Decimal(measure["value"])
+    target = Decimal(target_raw)
+    op = criterion["operator"]
+    with localcontext() as ctx:
+        ctx.prec = 600
+        ratio = None
+        if op == ">=":
+            if baseline and Decimal(target) > Decimal(baseline["value"]):
+                base = Decimal(baseline["value"])
+                ratio = (actual - base) * Decimal(100) / (target - base)
+            elif target > 0:
+                ratio = actual * Decimal(100) / target
+            elif actual >= target:
+                return "100"
+        elif op == "<=":
+            if baseline and Decimal(baseline["value"]) > target:
+                base = Decimal(baseline["value"])
+                ratio = (base - actual) * Decimal(100) / (base - target)
+            elif actual <= target:
+                return "100"
+        elif op == "=":
+            return "100" if actual == target else None
+        if ratio is None:
+            return None
+        if ratio <= 0:
+            return "0"
+        if ratio >= 100:
+            return "100"
+        ctx.clear_flags()
+        quant = ratio.quantize(Decimal("0.01"))
+        return _plain(quant)
 
 
 _BEGIN, _END = "<!-- okr-criteria -->", "<!-- /okr-criteria -->"
@@ -123,7 +191,11 @@ def _replay_event(criteria, event, *, line_number=0, source_lines=None):
         elif (criterion["kind"] != "boolean" or criterion["primary"]
               or any(criterion[k] is not None for k in ("unit", "operator", "target"))):
             raise ValueError
-        criterion.update(history=[], baselineHistory=[], targetHistory=[], requestHash=event["requestHash"])
+        criterion.update(
+            history=[], baselineHistory=[], targetHistory=[], resolutionHistory=[],
+            weight=_weight_value(event.get("weight")),
+            requestHash=event["requestHash"],
+        )
         criteria[identifier] = criterion
         return criterion
     criterion = criteria[identifier]
@@ -134,6 +206,39 @@ def _replay_event(criteria, event, *, line_number=0, source_lines=None):
         change = {k: event[k] for k in ("fromOperator", "fromTarget", "operator", "target", "changedAt")}
         criterion["targetHistory"].append(change)
         criterion.update(operator=change["operator"], target=change["target"])
+    elif action == "weight":
+        if not datetime.fromisoformat(event["changedAt"]).tzinfo:
+            raise ValueError
+        criterion["weight"] = _weight_value(event.get("weight"))
+    elif action == "resolve":
+        status = storage.validate_resolution(event.get("resolution"))
+        if status is None:
+            raise ValueError
+        res_date = _measured_date(event["date"])
+        actor = event.get("actor")
+        owner_confirmed = event.get("ownerConfirmed")
+        if actor not in ("manual", "ai") or type(owner_confirmed) is not bool:
+            raise ValueError
+        reason = event.get("reason")
+        if reason is not None:
+            _text(reason, "основание")
+        src = event.get("source")
+        if src is not None:
+            src = evidence.linked_source(src, allow_originals=True)
+            if source_lines is not None:
+                source_lines.append((line_number, src))
+        elif status == "accepted_by_stakeholder" or not (reason and (actor == "manual" or owner_confirmed)):
+            raise ValueError
+        entry = {
+            "status": status,
+            "date": res_date,
+            "reason": reason,
+            "actor": actor,
+            "ownerConfirmed": owner_confirmed,
+            "source": src,
+            **({"changedAt": event["changedAt"]} if event.get("changedAt") else {}),
+        }
+        criterion["resolutionHistory"].append(entry)
     elif action in ("measure", "baseline"):
         if (action == "baseline" and criterion["kind"] != "numeric"
                 or action == "measure" and criterion["primary"]):
@@ -212,6 +317,19 @@ def _resolve(root, observation):
     return {**observation, "source": source}
 
 
+def _resolve_resolution(root, entry):
+    if entry is None:
+        return None
+    src = entry.get("source")
+    if src is None:
+        return dict(entry)
+    try:
+        resolved = evidence.resolve_source(root, src, allow_originals=True)
+    except (ValueError, OSError):
+        resolved = {**src, "unavailable": True}
+    return {**entry, "source": resolved}
+
+
 def summarize(root, record, metric_history, detailed):
     criteria, _ = _read(record, root=root)
     result = []
@@ -240,15 +358,73 @@ def summarize(root, record, metric_history, detailed):
             elif c["target"] is not None:
                 actual, target = Decimal(measure["value"]), Decimal(c["target"])
                 c["met"] = {"<=": actual <= target, ">=": actual >= target, "=": actual == target}[c["operator"]]
-        if not detailed:
-            for key in ("history", "baselineHistory", "targetHistory"):
-                c.pop(key)
+        c["factualProgress"] = _factual_progress(c, measure, c["baseline"])
+        res_hist = [_resolve_resolution(root, r) for r in c.get("resolutionHistory", [])]
+        latest_res = res_hist[-1] if res_hist else None
+        if latest_res and latest_res["status"] == "measured":
+            c["resolution"] = None
+        else:
+            c["resolution"] = latest_res
+        if c["resolution"] and c["resolution"]["status"] == "accepted_by_stakeholder":
+            c["met"] = True
+            c["excludedFromCalculation"] = False
+            c["effectiveProgress"] = "100"
+        elif c["resolution"] and c["resolution"]["status"] == "cancelled":
+            c["met"] = None
+            c["excludedFromCalculation"] = True
+            c["effectiveProgress"] = None
+        else:
+            c["excludedFromCalculation"] = False
+            c["effectiveProgress"] = "100" if c["met"] is True else c["factualProgress"]
+        if detailed:
+            c["resolutionHistory"] = res_hist
+        else:
+            for key in ("history", "baselineHistory", "targetHistory", "resolutionHistory"):
+                c.pop(key, None)
         result.append(c)
-    values = [c["met"] for c in result]
+
+    # Compute effective weights across active (non-cancelled) criteria so active sum = 1.
+    active = [c for c in result if not c["excludedFromCalculation"]]
+    has_explicit_weights = any(c.get("weight") is not None for c in result)
+    for c in result:
+        if c["excludedFromCalculation"]:
+            c["effectiveWeight"] = "0"
+    if active:
+        if has_explicit_weights:
+            if all(c.get("weight") is not None for c in active):
+                total_w = sum(Decimal(c["weight"]) for c in active)
+                if total_w > 0:
+                    for c in active:
+                        c["effectiveWeight"] = "0" if Decimal(c["weight"]) == 0 else _share(c["weight"], total_w)
+                else:
+                    for c in active:
+                        c["effectiveWeight"] = None
+            else:
+                for c in active:
+                    c["effectiveWeight"] = None
+        else:
+            eq = _share(1, len(active))
+            for c in active:
+                c["effectiveWeight"] = eq
+
+    values = [c["met"] for c in active]
     if record.get("target") is not None and not any(c["primary"] for c in result):
         # A pre-existing numeric target has no direction of comparison yet.
         values.append(None)
-    return {"criteria": result, "criteriaMet": all(values) if values and None not in values else None}
+    summary = {
+        "activeCount": len(active),
+        "cancelledCount": len(result) - len(active),
+        "acceptedCount": sum(
+            1 for c in active if c.get("resolution") and c["resolution"]["status"] == "accepted_by_stakeholder"
+        ),
+        "metCount": sum(1 for c in active if c["met"] is True),
+        "effectiveWeights": {c["id"]: c.get("effectiveWeight") for c in result},
+    }
+    return {
+        "criteria": result,
+        "criteriaMet": all(values) if values and None not in values else None,
+        "criteriaSummary": summary,
+    }
 
 
 def _save(service, entry, existing_events, new_events, *, target=None):
@@ -280,7 +456,7 @@ def _active(service, record):
 
 
 def add_criterion(service, identifier, *, title, kind, revision, request_id, unit=None, operator=None,
-                  target=None, primary=False, baseline=None):
+                  target=None, primary=False, baseline=None, weight=None):
     _valid_revision(revision)
     title = _text(title, "название критерия")
     if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 128:
@@ -292,11 +468,14 @@ def add_criterion(service, identifier, *, title, kind, revision, request_id, uni
         target = _number(target)
     if unit is not None:
         unit = _text(unit, "единицу измерения")
+    weight = _weight_value(weight)
     with storage._write_lock(service.root):
         entry = service._find(identifier)
         path, _, record, _ = entry
         criteria, existing_events = _read_events(record, root=service.root)
         params = [title, kind, primary, unit, operator, target]
+        if weight is not None:
+            params.append(["weight", weight])
         if kind == "boolean":
             if primary or any(v is not None for v in (unit, operator, target, baseline)):
                 raise ValueError("Качественный критерий хранит подтверждение да/нет и его основание.")
@@ -311,6 +490,8 @@ def add_criterion(service, identifier, *, title, kind, revision, request_id, uni
             operator, target = _comparison(operator, target)
         definition = {"id": cid, "event": "define", "kind": kind, "title": title, "unit": unit,
                       "operator": operator, "target": target, "primary": primary}
+        if weight is not None:
+            definition["weight"] = weight
         new_events = []
         if baseline is not None:
             if not isinstance(baseline, dict):
@@ -326,6 +507,14 @@ def add_criterion(service, identifier, *, title, kind, revision, request_id, uni
             return service._summarize(path, record, detailed=True)
         if primary and any(c["primary"] for c in criteria.values()):
             raise ValueError("Для основной метрики КР уже определён критерий.")
+        if weight is not None:
+            other_active = [
+                Decimal(c["weight"]) for c in criteria.values()
+                if c.get("weight") is not None
+                and not (c.get("resolutionHistory") and c["resolutionHistory"][-1]["status"] == "cancelled")
+            ]
+            if Decimal(weight) + sum(other_active, Decimal(0)) > 1:
+                raise ValueError("Сумма весов активных критериев превышает 1. Сначала уменьшите другой вес.")
         _check_revision(record, revision)
         _active(service, record)
         if primary and record.get("target") is not None and record["target"] != target:
@@ -379,3 +568,94 @@ def set_criterion_target(service, identifier, criterion_id, *, operator, target,
         change = {"id": criterion_id, "event": "target", "changedAt": datetime.now(timezone.utc).isoformat(),
                   "fromTarget": old_target, "fromOperator": c["operator"], "operator": operator, "target": target}
         return _save(service, entry, existing_events, [change], target=target if c["primary"] else None)
+
+
+def set_criterion_weight(service, identifier, criterion_id, *, weight, revision):
+    _valid_revision(revision)
+    weight = _weight_value(weight)
+    with storage._write_lock(service.root):
+        entry = service._find(identifier)
+        path, _, record, _ = entry
+        criteria, existing_events = _read_events(record, root=service.root)
+        cid = _text(criterion_id, "ID критерия")
+        c = criteria.get(cid)
+        if c is None:
+            raise FileNotFoundError("Критерий не найден в указанном КР.")
+        if c.get("weight") == weight:
+            return service._summarize(path, record, detailed=True)
+        _check_revision(record, revision)
+        _active(service, record)
+        if weight is not None:
+            other_active = [
+                Decimal(other["weight"]) for oid, other in criteria.items()
+                if oid != cid and other.get("weight") is not None
+                and not (other.get("resolutionHistory") and other["resolutionHistory"][-1]["status"] == "cancelled")
+            ]
+            if Decimal(weight) + sum(other_active, Decimal(0)) > 1:
+                raise ValueError("Сумма весов активных критериев превышает 1. Сначала уменьшите другой вес.")
+        change = {"id": cid, "event": "weight", "weight": weight, "changedAt": datetime.now(timezone.utc).isoformat()}
+        return _save(service, entry, existing_events, [change])
+
+
+def resolve_criterion(
+    service,
+    identifier,
+    criterion_id,
+    *,
+    resolution,
+    date,
+    revision,
+    source=None,
+    reason=None,
+    actor="manual",
+    owner_confirmed=True,
+):
+    """Set stakeholder acceptance, cancellation, or return to measured evaluation for a criterion."""
+    _valid_revision(revision)
+    status = storage.validate_resolution(resolution)
+    if status is None:
+        raise ValueError("Укажите статус закрытия критерия: measured, accepted_by_stakeholder или cancelled.")
+    res_date = _measured_date(date, observed=True)
+    if actor not in ("manual", "ai") or type(owner_confirmed) is not bool:
+        raise ValueError("Укажите автора и подтверждение владельца.")
+    if reason is not None:
+        reason = _text(reason, "основание")
+    if status == "accepted_by_stakeholder":
+        if source is None:
+            raise ValueError("Для приёмки заказчиком (accepted_by_stakeholder) нужна ссылка на источник решения.")
+        if not reason:
+            raise ValueError("Для приёмки заказчиком (accepted_by_stakeholder) укажите краткое основание решения.")
+    elif source is None and not (reason and (actor == "manual" or owner_confirmed)):
+        raise ValueError("Укажите источник решения или пояснение с подтверждением владельца.")
+    with storage._write_lock(service.root):
+        entry = service._find(identifier)
+        path, _, record, _ = entry
+        criteria, existing_events = _read_events(record, root=service.root)
+        cid = _text(criterion_id, "ID критерия")
+        c = criteria.get(cid)
+        if c is None:
+            raise FileNotFoundError("Критерий не найден в указанном КР.")
+        checked_source = None
+        if source is not None:
+            checked_source, _ = evidence.verify_source_line(service.root, source, allow_originals=True)
+        hist = c.get("resolutionHistory", [])
+        if hist:
+            last = hist[-1]
+            last_src = {k: v for k, v in last["source"].items() if k != "href"} if last.get("source") else None
+            if (last["status"] == status and last["date"] == res_date
+                    and last.get("reason") == reason and last_src == checked_source):
+                return service._summarize(path, record, detailed=True)
+        _check_revision(record, revision)
+        _active(service, record)
+        event = {
+            "id": cid,
+            "event": "resolve",
+            "resolution": status,
+            "date": res_date,
+            "reason": reason,
+            "actor": actor,
+            "ownerConfirmed": owner_confirmed,
+            "source": checked_source,
+            "changedAt": datetime.now(timezone.utc).isoformat(),
+        }
+        return _save(service, entry, existing_events, [event])

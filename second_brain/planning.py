@@ -110,7 +110,8 @@ class Planning:
                    if record.get("baseline") else {}),
                 "due": record.get("due"), "dueLine": record["field_lines"].get("due"),
                 "forecast": record.get("forecast"), "forecastLine": record["field_lines"].get("forecast"),
-                "completed": record.get("completed"), "completedLine": record["field_lines"].get("completed")}
+                "completed": record.get("completed"), "completedLine": record["field_lines"].get("completed"),
+                **({"resolutionStatus": record["resolution"]} if record.get("resolution") else {})}
 
     def task(self, task_id):
         path, _, record, _ = self._find("task", task_id)
@@ -206,6 +207,9 @@ class Planning:
                 task = self._task_summary(member_path, record, directions)
                 if include_readiness:
                     task["readiness"] = okr_readiness.current_readiness(self.root, record, sources=sources)
+                    res = okr_readiness.current_resolution(self.root, record, kind="task", sources=sources)
+                    if res is not None:
+                        task["resolution"] = res
                 items.append(task)
             else:
                 items.append({"id": identifier, "type": "task", "kind": None, "missing": True, "title": None, "path": None,

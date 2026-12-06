@@ -67,7 +67,7 @@ def write(root, action, data, *, gantt_view=False):
         return create_initiative(kr, data["id"], title=data["title"], revision=data["revision"],
                                  request_id=data["requestId"], project=data.get("projectId"))
     if action == "criterion":
-        optional = ("unit", "operator", "target", "primary", "baseline")
+        optional = ("unit", "operator", "target", "primary", "baseline", "weight")
         _fields(data, common | {"title", "kind", "requestId"}, optional)
         return kr.add_criterion(data["id"], title=data["title"], kind=data["kind"], revision=data["revision"],
                                 request_id=data["requestId"], **{k: data[k] for k in optional if k in data})
@@ -75,6 +75,19 @@ def write(root, action, data, *, gantt_view=False):
         _fields(data, common | {"criterionId", "target", "operator"})
         return kr.set_criterion_target(data["id"], data["criterionId"], operator=data["operator"],
                                        target=data["target"], revision=data["revision"])
+    if action == "criterion-weight":
+        _fields(data, common | {"criterionId", "weight"})
+        return kr.set_criterion_weight(data["id"], data["criterionId"], weight=data["weight"],
+                                       revision=data["revision"])
+    if action == "criterion-resolve":
+        _fields(data, common | {"criterionId", "resolution", "date"}, ("source", "reason", "ownerConfirmed"))
+        return kr.resolve_criterion(
+            data["id"], data["criterionId"],
+            resolution=data["resolution"], date=data["date"],
+            source=data.get("source"), reason=data.get("reason"),
+            actor="manual", owner_confirmed=data.get("ownerConfirmed", True),
+            revision=data["revision"],
+        )
     if action in ("measure", "observe"):
         fields = {"value", "date", "source", "revision"}
         required = fields | {"id"}

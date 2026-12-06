@@ -30,7 +30,7 @@ def _validate_entry(change, seen):
         raise ValueError
     validate_due(change["before"])
     validate_due(change["after"])
-    sources = [linked_source(s) for s in change["sources"]]
+    sources = [linked_source(s, allow_originals=True) for s in change["sources"]]
     seen.add(token)
     return {**change, "sources": sources}
 
@@ -88,7 +88,7 @@ def resolved_history(root, entries):
         sources = []
         for ref in entry["sources"]:
             try:
-                source = resolve_source(root, ref, records=records)
+                source = resolve_source(root, ref, records=records, allow_originals=True)
             except (OSError, ValueError):
                 source = {**ref, "unavailable": True}
                 source.pop("href", None)

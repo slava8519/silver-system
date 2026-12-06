@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 
-from . import evidence, plan_scope_rules, plan_transaction, state_store, storage
+from . import evidence, plan_core, plan_scope_rules, plan_transaction, state_store, storage
 from .markdown_sections import fenced_lines, has_marker
 from .okr_core import (
     _GROUPED_INTEGER,
@@ -225,6 +225,81 @@ def current_readiness(root, record, *, sources=None):
     return _resolve(root, _latest_observation(_readings(record, root=root)), sources=sources)
 
 
+def validate_resolution_state(raw, location):
+    """Validate structured resolution state for a task or project."""
+    error_msg = f"Проверьте статус закрытия resolution в файле состояния {location}."
+    try:
+        if not isinstance(raw, dict):
+            raise ValueError
+        status = storage.validate_resolution(raw.get("status"))
+        if status is None:
+            raise ValueError
+        res_date = _measured_date(raw["date"])
+        actor = raw.get("actor")
+        owner_confirmed = raw.get("ownerConfirmed")
+        if actor not in ("manual", "ai") or type(owner_confirmed) is not bool:
+            raise ValueError
+        reason = raw.get("reason")
+        if reason is not None:
+            reason = _text(reason, "основание")
+        src = raw.get("source")
+        if src is not None:
+            src = evidence.linked_source(src, allow_originals=True)
+        elif status == "accepted_by_stakeholder" or not (reason and (actor == "manual" or owner_confirmed)):
+            raise ValueError
+        factual = raw.get("factualReadiness")
+        if factual is not None:
+            factual = _bounded_number(factual, 100)
+        fcount = raw.get("factualCount")
+        if fcount is not None:
+            if not isinstance(fcount, (list, tuple)) or len(fcount) != 2 or any(type(n) is not int for n in fcount):
+                raise ValueError
+            fcount = list(fcount)
+        cleaned = {
+            "status": status,
+            "date": res_date,
+            "reason": reason,
+            "actor": actor,
+            "ownerConfirmed": owner_confirmed,
+            "source": src,
+            **({"factualReadiness": factual} if factual is not None else {}),
+            **({"factualCount": fcount} if fcount is not None else {}),
+            **({"updated": raw["updated"]} if isinstance(raw.get("updated"), str) and raw["updated"] else {}),
+        }
+        return cleaned
+    except (KeyError, TypeError, ValueError) as error:
+        raise storage.ConflictError(error_msg) from error
+
+
+def current_resolution(root, record, *, kind="task", sources=None):
+    """Read and resolve current resolution metadata for a task or project card."""
+    yaml_res = record.get("resolution")
+    if yaml_res is not None:
+        storage.validate_resolution(yaml_res)
+    if root is not None and record.get("id"):
+        present, raw = state_store.get_domain(root, kind, record["id"], "resolution")
+        if present and raw is not None:
+            entry = validate_resolution_state(raw, state_store.relative_path(root, kind, record["id"]))
+            if yaml_res is not None and yaml_res != entry["status"]:
+                entry = {**entry, "status": yaml_res}
+            if entry["source"] is not None:
+                try:
+                    entry["source"] = evidence.resolve_source(root, entry["source"], records=sources, allow_originals=True)
+                except (ValueError, OSError):
+                    entry["source"] = {**entry["source"], "unavailable": True}
+            return entry
+    if yaml_res is not None:
+        return {
+            "status": yaml_res,
+            "date": record.get("completed"),
+            "reason": None,
+            "actor": "manual",
+            "ownerConfirmed": True,
+            "source": None,
+        }
+    return None
+
+
 def _result(formula, count, value, weight_sum, missing_weights, missing_values, estimates):
     return {"formula": formula, "count": count, "value": value,
             "weightSum": weight_sum, "missingWeights": missing_weights, "missingValues": missing_values,
@@ -356,6 +431,7 @@ def _task_readings(root, items):
     tasks = {}
     for task in items:
         reading = None
+        resolution = None
         if not task.get("missing"):
             path = storage._inside(root, task["path"])
             payload = path.read_bytes()
@@ -367,22 +443,31 @@ def _task_readings(root, items):
             if expected_revision is not None and expected_revision != current_revision:
                 raise storage.ConflictError("Задача изменилась во время чтения. Откройте план ещё раз.")
             task["revision"] = current_revision
-            if expected_revision is None or _READING.encode() in payload or state_store.has_state(root, "task", task["id"]):
-                record, _ = storage._parse_record(path, payload, kinds=("task",))
+            if (expected_revision is None or _READING.encode() in payload
+                    or b"resolution:" in payload or state_store.has_state(root, "task", task["id"])):
+                record, _ = storage._parse_record(path, payload, kinds=("task",), optional_scalars=plan_core.TASK_SCALARS)
                 if record["id"] != task["id"]:
                     raise storage.ConflictError("Карточка задачи была заменена. Откройте результат ещё раз.")
                 reading = current_readiness(root, record, sources=sources)
+                resolution = current_resolution(root, record, kind="task", sources=sources)
         task["readiness"] = reading
+        if resolution is not None:
+            task["resolution"] = resolution
         tasks[task["id"]] = reading
     return tasks
 
 
-def _task_progress(identifiers, weights, readings, excluded=()):
+def _task_progress(identifiers, weights, readings, excluded=(), resolutions=None):
     children = []
+    resolutions = resolutions or {}
     for identifier in identifiers:
+        res = resolutions.get(identifier)
         reading = readings.get(identifier)
-        children.append((identifier, reading["value"] if reading else None,
-                         bool(reading and reading["kind"] == "estimate")))
+        if res and res.get("status") == "accepted_by_stakeholder":
+            children.append((identifier, "100", False))
+        else:
+            children.append((identifier, reading["value"] if reading else None,
+                             bool(reading and reading["kind"] == "estimate")))
     return _weighted(children, weights, _TASK_FORMULA, excluded)
 
 
@@ -418,16 +503,31 @@ def enrich_board(root, view, structure):
     if missing:
         _task_readings(root, missing)
     readings = {task["id"]: task["readiness"] for task in view["items"]}
+    resolutions = {
+        task["id"]: task["resolution"]
+        for task in view["items"]
+        if isinstance(task.get("resolution"), dict)
+    }
+    cancelled_tasks = {
+        tid for tid, res in resolutions.items() if res.get("status") == "cancelled"
+    }
+    for task in view["items"]:
+        if task["id"] in cancelled_tasks:
+            task["excludedFromCalculation"] = True
     if view.get("exclusions"):
         plan_scope_rules.mark_rows(view, structure)
-    excluded_tasks = {task["id"] for task in view["items"] if task.get("exclusion")}
+    excluded_tasks = {task["id"] for task in view["items"] if task.get("exclusion")} | cancelled_tasks
     for goal in structure["objectives"]:
         results = goal["results"]
         for result in results:
             excluded = excluded_tasks.intersection(result["taskIds"])
-            result["progress"] = _task_progress(result["taskIds"], result["taskWeights"], readings, excluded)
+            result["progress"] = _task_progress(
+                result["taskIds"], result["taskWeights"], readings, excluded, resolutions=resolutions
+            )
             if excluded and len(excluded) == len(result["taskIds"]):
-                original = _task_progress(result["taskIds"], result["taskWeights"], readings)
+                original = _task_progress(
+                    result["taskIds"], result["taskWeights"], readings, resolutions=resolutions
+                )
                 result["progress"] = _retained_progress(original)
                 result.setdefault("exclusion", {"kind": "children", "id": result["id"],
                                                 "reason": "Все инициативы исключены из расчёта"})

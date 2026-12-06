@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 from . import (
     brief,
+    cascade_close,
     cycles,
     dependencies,
     direction_analytics,
@@ -182,7 +183,35 @@ def tool_plan_gantt(root, args):
             plan_id=_optional_str(args, "plan_id") or _optional_str(args, "id"),
             limit=limit,
         )
+    if action == "close_with_cascade":
+        return _call_close_with_cascade(root, args, default_kind="project")
     raise ValueError(f"Unsupported plan_gantt action '{action}'.")
+
+
+def _call_close_with_cascade(root, args, *, default_kind):
+    target_kind = _optional_str(args, "target_kind") or _optional_str(args, "kind") or default_kind
+    target_id = _pick_id(args, "id", "project_id", "result_id", "task_id")
+    source = args.get("source")
+    if source is not None and not isinstance(source, dict):
+        raise ValueError("Parameter 'source' must be an object with 'path', 'line', and optional 'quote'.")
+    return cascade_close.close_with_cascade(
+        root,
+        target_kind=target_kind,
+        target_id=target_id,
+        resolution=_optional_str(args, "resolution") or "measured",
+        date=_optional_str(args, "date"),
+        reason=_optional_str(args, "reason"),
+        source=source,
+        actor=_optional_str(args, "actor") or "manual",
+        owner_confirmed=_optional_bool(args, "owner_confirmed", True),
+        revision=_optional_str(args, "revision"),
+        include_project=_optional_bool(args, "include_project", True),
+        include_tasks=_optional_bool(args, "include_tasks", True),
+        include_criteria=_optional_bool(args, "include_criteria", True),
+        force_project=_optional_bool(args, "force_project", False),
+        task_ids=args.get("task_ids"),
+        dry_run=_optional_bool(args, "dry_run", False),
+    )
 
 def tool_task_manage(root, args):
     action = _require_str(args, "action")
@@ -412,6 +441,26 @@ def tool_task_manage(root, args):
             data,
             accepted_manual_revision=accepted,
         )
+    if action == "set_resolution":
+        kind = _optional_str(args, "kind") or "task"
+        item_id = _pick_id(args, "id", "task_id", "project")
+        source = args.get("source")
+        if source is not None and not isinstance(source, dict):
+            raise ValueError("Parameter 'source' must be an object with 'path', 'line', and optional 'quote'.")
+        return cascade_close.resolve_item(
+            root,
+            kind=kind,
+            item_id=item_id,
+            resolution=_require_str(args, "resolution"),
+            date=_optional_str(args, "date"),
+            reason=_optional_str(args, "reason"),
+            source=source,
+            actor=_optional_str(args, "actor") or "manual",
+            owner_confirmed=_optional_bool(args, "owner_confirmed", True),
+            revision=_optional_str(args, "revision"),
+        )
+    if action == "close_with_cascade":
+        return _call_close_with_cascade(root, args, default_kind="task")
     raise ValueError(f"Unsupported task_manage action '{action}'.")
 
 def tool_okr_manage(root, args):
@@ -596,9 +645,14 @@ def tool_okr_manage(root, args):
         }
         history_kind = _optional_str(args, "history")
         if history_kind is not None:
-            field_map = {"measurements": "history", "baselines": "baselineHistory", "targets": "targetHistory"}
+            field_map = {
+                "measurements": "history",
+                "baselines": "baselineHistory",
+                "targets": "targetHistory",
+                "resolutions": "resolutionHistory",
+            }
             if history_kind not in field_map:
-                raise ValueError("Parameter 'history' must be 'measurements', 'baselines', or 'targets'.")
+                raise ValueError("Parameter 'history' must be 'measurements', 'baselines', 'targets', or 'resolutions'.")
             detail.update(brief.page(reversed(item[field_map[history_kind]]), limit, offset))
         return detail
     if action == "criterion_add":
@@ -614,6 +668,7 @@ def tool_okr_manage(root, args):
             operator=_optional_str(args, "operator"),
             target=args.get("target"),
             baseline=baseline,
+            weight=args.get("weight"),
             revision=_require_str(args, "revision"),
             request_id=_request_id(args),
         )
@@ -627,6 +682,30 @@ def tool_okr_manage(root, args):
             target=args["target"],
             revision=_require_str(args, "revision"),
         )
+    if action == "criterion_weight":
+        return service.set_criterion_weight(
+            _pick_id(args, "id", "result_id"),
+            _require_str(args, "criterion_id"),
+            weight=args.get("weight"),
+            revision=_require_str(args, "revision"),
+        )
+    if action == "criterion_resolve":
+        source = args.get("source")
+        if source is not None and not isinstance(source, dict):
+            raise ValueError("Parameter 'source' must be an object with 'path', 'line', and optional 'quote'.")
+        return service.resolve_criterion(
+            _pick_id(args, "id", "result_id"),
+            _require_str(args, "criterion_id"),
+            resolution=_require_str(args, "resolution"),
+            date=_require_str(args, "date"),
+            source=source,
+            reason=_optional_str(args, "reason"),
+            actor=_optional_str(args, "actor") or "manual",
+            owner_confirmed=_optional_bool(args, "owner_confirmed", True),
+            revision=_require_str(args, "revision"),
+        )
+    if action == "close_with_cascade":
+        return _call_close_with_cascade(root, args, default_kind="key_result")
     if action == "criterion_measure":
         if "value" not in args or args["value"] is None:
             raise ValueError("Missing required parameter 'value'.")

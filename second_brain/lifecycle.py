@@ -650,6 +650,11 @@ def _scan_file_references(
                     if isinstance(refs, list) and any(isinstance(s, dict) and s.get("id") == record_id for s in refs):
                         reasons.append("source citation")
                         break
+            res_entry = state_data.get("resolution")
+            if isinstance(res_entry, dict):
+                res_src = res_entry.get("source")
+                if isinstance(res_src, dict) and res_src.get("id") == record_id:
+                    reasons.append("source citation")
 
     if not reasons:
         return None
@@ -913,6 +918,12 @@ def rename_record(
                                 if isinstance(src, dict) and src.get("path") == old_rel:
                                     src["path"] = new_rel
                                     s_changed = True
+                res_entry = s_data.get("resolution")
+                if isinstance(res_entry, dict):
+                    res_src = res_entry.get("source")
+                    if isinstance(res_src, dict) and res_src.get("path") == old_rel:
+                        res_src["path"] = new_rel
+                        s_changed = True
                 if s_changed:
                     s_after = state_store.serialize(s_kind, s_data["id"], s_data)
                     pending_link_updates.append((s_path, s_before, s_after))

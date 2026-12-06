@@ -33,6 +33,7 @@ from .fs_ops import (
 
 KINDS = {"direction": "Directions", "note": "Notes", "project": "Projects"}
 STATE_FIELDS = ("status", "due", "next_step")
+RESOLUTIONS = ("measured", "accepted_by_stakeholder", "cancelled")
 _COMMENT_ESCAPES = {ord(c): f"\\u{ord(c):04x}" for c in "<>\u0085\u2028\u2029"}
 PROJECT_EVIDENCE_FIELDS = (*STATE_FIELDS, "owner")
 REPORT_ISSUE_FIELDS = (
@@ -43,7 +44,15 @@ REPORT_ISSUE_FIELDS = (
     "draft_write_hash",
 )
 WEEKLY_REPORT_FIELDS = ("plan_id", "period_start", "period_end", "timezone")
-EDITABLE = {"title", "aliases", "direction", "project_start", *STATE_FIELDS}
+EDITABLE = {"title", "aliases", "direction", "project_start", "resolution", *STATE_FIELDS}
+
+
+def validate_resolution(value):
+    if value is None:
+        return None
+    if not isinstance(value, str) or value not in RESOLUTIONS:
+        raise ValueError("Выберите статус закрытия: measured, accepted_by_stakeholder или cancelled.")
+    return value
 FOLDERS = (
     "Inbox", *KINDS.values(), "People", "Plans", "Tasks", "Reports", "Sources/Originals",
     "Sources/Processed", "Archive", "Settings/Formats", "Settings/Templates",
@@ -232,12 +241,14 @@ def _parse_record(path, data, *, kinds=KINDS, optional_scalars=()):
             continue
         if key == "project_start" and "project" not in types:
             continue
+        if key == "resolution" and "project" not in types and "resolution" not in optional_scalars:
+            continue
         if key in field_lines:
             raise ValueError(f"Повтор поля {key}: {path}")
         field_lines[key] = number
         if key == "aliases":
             fields[key] = _aliases(value)
-        elif key in (*STATE_FIELDS, "direction", "project_start", *optional_scalars):
+        elif key in (*STATE_FIELDS, "direction", "project_start", "resolution", *optional_scalars):
             # These optional fields were user-owned in older records. Keep complex
             # YAML values opaque; only show actual one-line scalars in the overview.
             value = value.strip()
@@ -433,6 +444,8 @@ def _validate_fields(values):
         value = values.get(key)
         if value is not None and not (isinstance(value, str) and value.strip() and value.splitlines() == [value]):
             raise ValueError(f"Поле {key} должно содержать одну непустую строку.")
+    if "resolution" in values:
+        validate_resolution(values["resolution"])
 
 
 def _iso_date(value):
@@ -784,8 +797,10 @@ def edit(root: Path, record_id: str, revision: str, changes: dict, *, preserve_n
         record, header = _parse_record(path, data)
         if record["id"] != record_id or record["revision"] != revision:
             raise ConflictError(f"Файл изменился. Перечитайте запись: {path}")
-        for key in changes.keys() & {"direction", "project_start", *STATE_FIELDS}:
+        for key in changes.keys() & {"direction", "project_start", "resolution", *STATE_FIELDS}:
             editable_scalar(record, header, key)
+        if "resolution" in changes and record["type"] != "project":
+            raise ValueError("Статус закрытия resolution в этой операции задаётся только для проекта.")
         _validate_project_dates(record["type"], record, changes)
         if "direction" in changes and changes["direction"] != record["direction"]:
             _check_direction(root, record["type"], changes["direction"])

@@ -22,20 +22,25 @@ export function reading(row) {
   return latest ? quantity(latest.value, primaryOf(row)?.unit || row.unit) : "—";
 }
 export function checks(row) {
-  const all = row.criteria || [];
+  const all = (row.criteria || []).filter(c => !c.excludedFromCalculation);
   return all.length ? all.filter(c => c.met === true).length + uiText(" из ") + all.length : "";
 }
 export function checkSummary(row) {
-  const criteria = row.criteria || [];
+  const criteria = (row.criteria || []).filter(c => !c.excludedFromCalculation);
   if (!criteria.length) return "";
-  const observed = criteria.filter(criterion => criterion.measurement);
+  const observed = criteria.filter(criterion => criterion.measurement || criterion.resolution?.status === "accepted_by_stakeholder");
   return uiText("С проверкой · ") + observed.length + uiText(" из ") + criteria.length;
 }
 export function checkOutcome(row) {
-  const observed = (row.criteria || []).filter(criterion => criterion.measurement);
+  const active = (row.criteria || []).filter(c => !c.excludedFromCalculation);
+  const cancelled = (row.criteria || []).filter(c => c.excludedFromCalculation).length;
+  const accepted = active.filter(c => c.resolution?.status === "accepted_by_stakeholder").length;
+  const observed = active.filter(criterion => criterion.measurement || criterion.resolution?.status === "accepted_by_stakeholder");
   const pending = observed.filter(criterion => criterion.met == null).length;
   const parts = [];
   if (observed.length > pending) parts.push(uiText("Выполнено ") + checks(row));
+  if (accepted) parts.push(uiText("Принято заказчиком · ") + accepted);
+  if (cancelled) parts.push(uiText("Отменено · ") + cancelled);
   if (pending) parts.push(uiText("Нужна сверка · ") + pending);
   return parts.join(" · ");
 }

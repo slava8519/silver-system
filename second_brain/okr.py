@@ -282,6 +282,12 @@ class KeyResults:
     def set_criterion_target(self, identifier, criterion_id, **options):
         return okr_criteria.set_criterion_target(self, identifier, criterion_id, **options)
 
+    def set_criterion_weight(self, identifier, criterion_id, **options):
+        return okr_criteria.set_criterion_weight(self, identifier, criterion_id, **options)
+
+    def resolve_criterion(self, identifier, criterion_id, **options):
+        return okr_criteria.resolve_criterion(self, identifier, criterion_id, **options)
+
     def list(self, direction=None):
         with storage._vault_lock(self.root, write=False):
             parents = {o["id"]: o for o in self._objectives()}

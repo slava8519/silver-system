@@ -646,8 +646,53 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Проверьте размер страницы и смещение.")
             result = Progress(root).readiness(identifier, limit=limit, offset=offset)
         elif post and path in {"/api/plan/okr/" + action for action in
-                              ("criterion", "criterion-target", "measure", "observe", "weight", "readiness", "rename", "initiative")}:
+                              ("criterion", "criterion-target", "criterion-weight", "criterion-resolve",
+                               "measure", "observe", "weight", "readiness", "rename", "initiative")}:
             return okr_web.write(root, path.rsplit("/", 1)[1], data, gantt_view=gantt_view)
+        elif post and path == "/api/plan/close-cascade":
+            from . import cascade_close
+            allowed = {
+                "targetKind", "id", "resolution", "date", "reason", "source",
+                "ownerConfirmed", "revision", "includeProject", "includeTasks",
+                "includeCriteria", "forceProject", "taskIds", "dryRun",
+            }
+            if not {"targetKind", "id"} <= data.keys() or data.keys() - allowed:
+                raise ValueError("Для каскадного закрытия укажите targetKind и id.")
+            return cascade_close.close_with_cascade(
+                root,
+                target_kind=data["targetKind"],
+                target_id=data["id"],
+                resolution=data.get("resolution", "measured"),
+                date=data.get("date"),
+                reason=data.get("reason"),
+                source=data.get("source"),
+                actor="manual",
+                owner_confirmed=data.get("ownerConfirmed", True),
+                revision=data.get("revision"),
+                include_project=data.get("includeProject", True),
+                include_tasks=data.get("includeTasks", True),
+                include_criteria=data.get("includeCriteria", True),
+                force_project=data.get("forceProject", False),
+                task_ids=data.get("taskIds"),
+                dry_run=data.get("dryRun", False),
+            )
+        elif post and path == "/api/plan/resolution":
+            from . import cascade_close
+            allowed = {"kind", "id", "resolution", "date", "reason", "source", "ownerConfirmed", "revision"}
+            if not {"kind", "id", "resolution"} <= data.keys() or data.keys() - allowed:
+                raise ValueError("Укажите kind, id и resolution.")
+            return cascade_close.resolve_item(
+                root,
+                kind=data["kind"],
+                item_id=data["id"],
+                resolution=data["resolution"],
+                date=data.get("date"),
+                reason=data.get("reason"),
+                source=data.get("source"),
+                actor="manual",
+                owner_confirmed=data.get("ownerConfirmed", True),
+                revision=data.get("revision"),
+            )
         elif post and path == "/api/plan/scope":
             if data.keys() != {"id", "kind", "rowId", "reason", "revision"}:
                 raise ValueError("Укажите план, вид и ID строки, причину или null и прочитанную версию плана.")

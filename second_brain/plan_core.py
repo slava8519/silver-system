@@ -8,7 +8,7 @@ from . import storage
 
 
 FOLDERS = {"task": "Tasks", "plan": "Plans"}
-TASK_SCALARS = ("project", "task_kind", "start", "baseline", "forecast", "completed", "gantt_reviewed")
+TASK_SCALARS = ("project", "task_kind", "start", "baseline", "forecast", "completed", "gantt_reviewed", "resolution")
 _MEMBER = re.compile(r"^\s*[-*+]\s+.+\s+<!-- task-id: ([A-Za-z0-9._~%\-]+) -->\s*$")
 _BEGIN, _END = "<!-- plan-members -->", "<!-- /plan-members -->"
 

@@ -168,6 +168,22 @@ export function rowInspector(ui, settings) {
       readiness.append(basis);
     }
     dates.append(node("dt", "", uiText("Готовность")), readiness);
+    if (task.resolution && typeof task.resolution === "object") {
+      const resLabel = task.resolution.status === "accepted_by_stakeholder"
+        ? uiText("Принято заказчиком (100% в ОКР)")
+        : task.resolution.status === "cancelled"
+          ? uiText("Отменено (вне расчёта ОКР)")
+          : uiText("Закрыто по замерам");
+      const resCell = node("dd", "", resLabel);
+      if (task.resolution.reason || task.resolution.source) {
+        const resBasis = node("details", "gantt-schedule-history");
+        resBasis.append(node("summary", "", uiText("Основание решения")));
+        if (task.resolution.reason) resBasis.append(prose(task.resolution.reason, "gantt-event-text"));
+        if (task.resolution.source) resBasis.append(evidence({sources: [task.resolution.source]}));
+        resCell.append(resBasis);
+      }
+      dates.append(node("dt", "", uiText("Приёмка / статус")), resCell);
+    }
     const detailLabels = task.baseline
       ? {start: dateLabels.start, baseline: uiText("Базовая дата плана"), ...dateLabels}
       : dateLabels;
