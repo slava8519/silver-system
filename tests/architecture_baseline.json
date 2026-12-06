@@ -1,0 +1,1322 @@
+{
+  "max_file_lines": 650,
+  "max_function_lines": 150,
+  "oversized_files": {
+    "cascade_close.py": 659,
+    "direction_analytics.py": 1375,
+    "extract_text.py": 1127,
+    "inbox_chunks.py": 844,
+    "lifecycle.py": 1945,
+    "mcp_compact.py": 689,
+    "mcp_planning.py": 783,
+    "mcp_schemas.py": 1195,
+    "mcp_server.py": 1551,
+    "okr_criteria.py": 661,
+    "org_sync.py": 1150,
+    "people.py": 830,
+    "reports.py": 1097,
+    "search_index.py": 1006,
+    "storage.py": 982,
+    "teams.py": 1485,
+    "webserver.py": 1192
+  },
+  "oversized_functions": {
+    "__main__.py:command_line": 162,
+    "__main__.py:run": 217,
+    "attention.py:overview_attention": 185,
+    "cascade_close.py:close_with_cascade": 322,
+    "check_records.py:_body_links": 169,
+    "direction_analytics.py:person_review_packet": 209,
+    "direction_analytics.py:unpackaged_activity": 158,
+    "direction_analytics.py:work_suggestions": 620,
+    "gantt_core.py:_entries": 238,
+    "inbox_chunks.py:apply_chunk": 259,
+    "inbox_chunks.py:prepare_chunk": 303,
+    "lifecycle.py:_scan_file_references": 211,
+    "lifecycle.py:promote_to_project": 221,
+    "lifecycle.py:rename_record": 232,
+    "mcp_planning.py:tool_okr_manage": 301,
+    "mcp_planning.py:tool_task_manage": 251,
+    "mcp_schemas.py:_tool_definitions": 1014,
+    "mcp_server.py:SecondBrainMCPServer._tool_inbox_manage": 151,
+    "mcp_server.py:SecondBrainMCPServer._tool_people_manage": 196,
+    "offplan_gantt.py:OffplanGantt.view": 238,
+    "org_graph.py:org_chain": 196,
+    "org_sync.py:org_sync": 889,
+    "people.py:_parse_facts": 164,
+    "project_layout.py:_layout": 220,
+    "webserver.py:Handler._dispatch": 297,
+    "webserver.py:Handler._plan_data": 258
+  },
+  "private_accesses": {
+    "__main__": {
+      "search": {
+        "_normalize": 2
+      }
+    },
+    "archive_reader": {
+      "state_store": {
+        "_pending_version": 1
+      },
+      "storage": {
+        "_inside": 1
+      }
+    },
+    "attention": {
+      "project_layout": {
+        "_layout": 1
+      },
+      "storage": {
+        "_vault_lock": 2
+      }
+    },
+    "batch": {
+      "inbox": {
+        "_REMAINDER": 2,
+        "_digest": 4,
+        "_file_digest": 3,
+        "_label": 5,
+        "_lines": 3,
+        "_link": 5
+      },
+      "inbox_core": {
+        "_DECISION_FIELDS": 1,
+        "_DIRECTION_ACTIONS": 1,
+        "_FIRST": 1,
+        "_MARKER": 1,
+        "_PROJECT_ACTIONS": 1,
+        "_attachment_actions": 1,
+        "_journal": 1,
+        "_question_id": 1,
+        "_stored_path": 1
+      },
+      "people": {
+        "_marker": 1,
+        "_single_line": 7
+      },
+      "storage": {
+        "_inside": 3,
+        "_staged": 2,
+        "_write_lock": 2
+      }
+    },
+    "capture": {
+      "storage": {
+        "_filename": 3,
+        "_inside": 2,
+        "_staged": 1,
+        "_write_lock": 1
+      }
+    },
+    "cascade_close": {
+      "direction_overview": {
+        "_is_closed_project_status": 1
+      },
+      "okr_core": {
+        "_measured_date": 1,
+        "_text": 1,
+        "_valid_revision": 1
+      },
+      "okr_criteria": {
+        "_event_to_state": 2,
+        "_read_events": 1,
+        "_replay_event": 1
+      },
+      "planning": {
+        "_membership": 1
+      },
+      "schedule": {
+        "_entries": 1,
+        "_entry_to_state": 2,
+        "_hash": 1
+      },
+      "storage": {
+        "_parse_record": 4,
+        "_patch_header": 2,
+        "_vault_lock": 1,
+        "_write_lock": 2
+      }
+    },
+    "check_records": {
+      "dependencies": {
+        "_section": 1
+      },
+      "gantt": {
+        "_row_fields": 2
+      },
+      "okr": {
+        "_FIELDS": 1,
+        "_ledger": 1,
+        "_parse_key_result": 1
+      },
+      "okr_criteria": {
+        "_read": 1
+      },
+      "okr_links": {
+        "_context_project_rows": 1
+      },
+      "okr_progress": {
+        "_readings": 1,
+        "_weights": 1
+      },
+      "people": {
+        "_MANAGER_HEADING": 1,
+        "_parse_facts": 1,
+        "_single_line": 1
+      },
+      "plan_dates": {
+        "_history": 1
+      },
+      "project_feedback": {
+        "_events_for": 1
+      },
+      "project_membership": {
+        "_members": 1
+      },
+      "project_updates": {
+        "_layout": 2
+      },
+      "refresh_projects": {
+        "_validate_state": 1
+      },
+      "reports": {
+        "_ISSUE_FIELDS": 1,
+        "_SERIES_FIELDS": 1,
+        "_TEMPLATE_FIELDS": 1,
+        "_template_path": 1
+      },
+      "storage": {
+        "_inside": 5,
+        "_iso_date": 3,
+        "_parse_record": 2,
+        "_scalar": 2
+      },
+      "teams": {
+        "_LEADS_HEADING": 1,
+        "_PARENT_HEADING": 1,
+        "_PROFILE": 3
+      }
+    },
+    "check_sources": {
+      "inbox_core": {
+        "_ARCHIVE_SUFFIX": 1,
+        "_MARKER": 2,
+        "_PROJECT_ACTIONS": 1,
+        "_REMAINDER": 2,
+        "_file_digest": 1,
+        "_journal": 2,
+        "_stored_path": 1
+      },
+      "people": {
+        "_markup": 1,
+        "_single_line": 1
+      },
+      "storage": {
+        "_inside": 2,
+        "_scalar": 1,
+        "_vault_lock": 1
+      }
+    },
+    "cycles": {
+      "cycle_snapshots": {
+        "_DATES": 1,
+        "_DIVIDER": 1,
+        "_END": 1,
+        "_META": 1,
+        "_ROW": 1,
+        "_TABLE": 1,
+        "_cells": 1,
+        "_digest": 1,
+        "_okr_lines": 1,
+        "_project_lines": 1
+      },
+      "storage": {
+        "_parse_record": 1,
+        "_patch_header": 1,
+        "_vault_lock": 1,
+        "_write_lock": 1
+      }
+    },
+    "dependencies": {
+      "schedule": {
+        "_current_field": 5,
+        "_entries": 1,
+        "_hash": 3,
+        "_prepare_change": 1
+      },
+      "storage": {
+        "_vault_lock": 1,
+        "_write_lock": 2
+      }
+    },
+    "direction_analytics": {
+      "direction_overview": {
+        "_is_closed_project_status": 2
+      },
+      "gantt_core": {
+        "_row_fields": 3
+      },
+      "inbox_activity": {
+        "_metadata": 1
+      },
+      "okr": {
+        "_ledger": 2
+      },
+      "okr_criteria": {
+        "_read": 2
+      },
+      "okr_progress": {
+        "_readings": 2
+      },
+      "planning": {
+        "_membership": 3
+      },
+      "project_layout": {
+        "_layout": 1
+      },
+      "project_updates": {
+        "_layout": 1,
+        "_source": 1
+      },
+      "storage": {
+        "_inside": 2,
+        "_iso_date": 1,
+        "_vault_lock": 4
+      },
+      "text_utils": {
+        "_normalize": 1
+      }
+    },
+    "direction_overview": {
+      "gantt": {
+        "_OPEN": 1,
+        "_entries": 1
+      },
+      "project_updates": {
+        "_current": 2,
+        "_layout": 2,
+        "_source": 1
+      },
+      "query": {
+        "_line_ref": 1
+      },
+      "storage": {
+        "_vault_lock": 1
+      }
+    },
+    "evidence": {
+      "citations": {
+        "_line_ref": 1,
+        "_source_link": 1,
+        "_state_sources": 1
+      },
+      "storage": {
+        "_inside": 1
+      }
+    },
+    "extract_text": {
+      "storage": {
+        "_inside": 4,
+        "_write_lock": 2
+      }
+    },
+    "gantt": {
+      "gantt_core": {
+        "_CHANGE": 1,
+        "_END": 1,
+        "_HEADINGS": 1,
+        "_MAX_HISTORY": 1,
+        "_MAX_LATEST": 1,
+        "_OPEN": 1,
+        "_REFS": 1,
+        "_STRUCTURAL_ROW": 1,
+        "_block": 1,
+        "_changes": 1,
+        "_changes_for": 1,
+        "_deleted": 1,
+        "_digest": 1,
+        "_empty": 1,
+        "_entries": 1,
+        "_initial_empty_brief": 1,
+        "_journal_regions": 1,
+        "_payload": 1,
+        "_prepare_history": 1,
+        "_row_fields": 1,
+        "_source_keys": 1,
+        "_text": 1,
+        "_window": 1
+      },
+      "plan_core": {
+        "_current_field": 1
+      },
+      "storage": {
+        "_parse_record": 1,
+        "_patch_header": 1,
+        "_write_lock": 1
+      }
+    },
+    "gantt_feedback": {
+      "gantt": {
+        "_row_fields": 1
+      },
+      "okr_progress": {
+        "_readings": 1
+      },
+      "plan_dates": {
+        "_history": 1
+      },
+      "storage": {
+        "_patch_header": 1,
+        "_write_lock": 1
+      }
+    },
+    "gantt_group_cards": {
+      "gantt_core": {
+        "_entries": 1
+      },
+      "storage": {
+        "_inside": 2,
+        "_parse_record": 3,
+        "_vault_lock": 1
+      }
+    },
+    "gantt_groups": {
+      "gantt_core": {
+        "_empty": 1,
+        "_prepare_history": 1,
+        "_row_fields": 1
+      },
+      "storage": {
+        "_inside": 2,
+        "_parse_record": 2,
+        "_vault_lock": 3,
+        "_write_lock": 2
+      }
+    },
+    "history_archive": {
+      "project_updates": {
+        "_COMPACT_ENTRY": 1,
+        "_ENTRY": 6,
+        "_digest": 2,
+        "_layout": 1,
+        "_load_entries_state": 1,
+        "_stream_card": 1
+      },
+      "storage": {
+        "_inside": 7,
+        "_vault_lock": 1
+      }
+    },
+    "inbox": {
+      "inbox_core": {
+        "_ARCHIVE_SUFFIX": 1,
+        "_HEADING": 1,
+        "_REMAINDER": 1,
+        "_SECTION_LABELS": 1,
+        "_TRANSCRIPT_HEADING": 1,
+        "_digest": 1,
+        "_file_digest": 1,
+        "_frontmatter_formatting": 1,
+        "_lines": 1,
+        "_stored_path": 1
+      },
+      "storage": {
+        "_inside": 7,
+        "_scalar": 3,
+        "_staged": 2,
+        "_vault_lock": 1,
+        "_write_lock": 1
+      }
+    },
+    "inbox_activity": {
+      "inbox_core": {
+        "_ARCHIVE_SUFFIX": 1,
+        "_file_digest": 1
+      },
+      "storage": {
+        "_inside": 7,
+        "_scalar": 1,
+        "_vault_lock": 1
+      }
+    },
+    "inbox_archive": {
+      "inbox_core": {
+        "_file_digest": 7,
+        "_journal": 1
+      },
+      "storage": {
+        "_inside": 2,
+        "_vault_lock": 1,
+        "_write_lock": 1
+      }
+    },
+    "inbox_chunks": {
+      "direction_overview": {
+        "_is_closed_project_status": 1
+      },
+      "inbox_core": {
+        "_FIRST": 2,
+        "_digest": 5,
+        "_journal": 1,
+        "_lines": 2
+      },
+      "project_layout": {
+        "_layout": 1
+      },
+      "storage": {
+        "_inside": 3,
+        "_staged": 1,
+        "_vault_lock": 1
+      }
+    },
+    "inbox_core": {
+      "people": {
+        "_marker": 1,
+        "_markup": 2,
+        "_single_line": 3
+      },
+      "storage": {
+        "_inside": 7,
+        "_scalar": 1
+      }
+    },
+    "lifecycle": {
+      "batch": {
+        "_MARKER": 3
+      },
+      "cycles": {
+        "_ROW": 2
+      },
+      "okr": {
+        "_FIELDS": 1
+      },
+      "people": {
+        "_FACT": 2,
+        "_KINDS": 1,
+        "_MANAGER_HEADING": 1,
+        "_VERSION": 2,
+        "_format_clean_fact_block": 1,
+        "_insert_fact_into_section": 1,
+        "_load_state_facts": 2,
+        "_marker": 1,
+        "_markup": 2,
+        "_parse_facts": 2
+      },
+      "plan_scope": {
+        "_MARKER": 6,
+        "_last_decisions": 1
+      },
+      "plan_tree": {
+        "_PARENT": 6
+      },
+      "project_updates": {
+        "_layout": 1,
+        "_source": 1,
+        "_text": 1
+      },
+      "state_store": {
+        "_UNSET": 1
+      },
+      "storage": {
+        "_filename": 2,
+        "_header_matches": 3,
+        "_inside": 5,
+        "_link_exclusive": 1,
+        "_parse_record": 6,
+        "_patch_header": 2,
+        "_scalar": 2,
+        "_staged": 1,
+        "_validate_project_dates": 1,
+        "_vault_lock": 6,
+        "_write_lock": 5
+      },
+      "teams": {
+        "_CONTEXT": 2,
+        "_GROUPS": 1,
+        "_PROFILE": 2,
+        "_ROSTER": 2,
+        "_identity_link": 4,
+        "_link_marker": 4,
+        "_remove_link": 1,
+        "_strip_legacy_owner_markers": 1,
+        "_strip_legacy_team_markers": 1
+      }
+    },
+    "link_sections": {
+      "storage": {
+        "_inside": 1,
+        "_scalar": 2
+      }
+    },
+    "mcp_compact": {
+      "text_utils": {
+        "_normalize": 1
+      }
+    },
+    "mcp_planning": {
+      "mcp_schemas": {
+        "_int_param": 1,
+        "_optional_bool": 1,
+        "_optional_str": 1,
+        "_pick_id": 1,
+        "_request_id": 1,
+        "_require_bool": 1,
+        "_require_dict": 1,
+        "_require_str": 1
+      },
+      "okr_cli": {
+        "_assessment": 3,
+        "_board_page": 1,
+        "_criterion_summary": 2,
+        "_short_measurement": 1,
+        "_summary": 2
+      },
+      "okr_progress_cli": {
+        "_progress_page": 1
+      },
+      "project_activity_cli": {
+        "_activity_page": 1
+      },
+      "search": {
+        "_normalize": 6
+      }
+    },
+    "mcp_server": {
+      "intake_cli": {
+        "_excerpt": 2
+      },
+      "mcp_schemas": {
+        "_WEB_VIEWS": 1,
+        "_format_error": 1,
+        "_int_param": 1,
+        "_optional_bool": 1,
+        "_optional_str": 1,
+        "_pick_id": 1,
+        "_request_id": 1,
+        "_require_bool": 1,
+        "_require_dict": 1,
+        "_require_str": 1,
+        "_tool_definitions": 1
+      },
+      "report_cli": {
+        "_receipt": 1
+      },
+      "search": {
+        "_normalize": 2
+      }
+    },
+    "offplan_gantt": {
+      "dependencies": {
+        "_section": 1
+      },
+      "direction_overview": {
+        "_is_closed_project_status": 1
+      },
+      "planning": {
+        "_membership": 1
+      },
+      "project_layout": {
+        "_layout": 1
+      },
+      "storage": {
+        "_vault_lock": 1
+      }
+    },
+    "okr": {
+      "okr_core": {
+        "_ACTUAL": 1,
+        "_AFTER_COUNT_OF": 1,
+        "_BOUND_AFTER": 1,
+        "_BOUND_BEFORE": 1,
+        "_CLAUSE_BREAK": 1,
+        "_COUNT_INTEGER": 1,
+        "_COUNT_MODIFIER": 1,
+        "_FIELDS": 1,
+        "_GROUPED_INTEGER": 1,
+        "_KINDS": 1,
+        "_LABELS": 1,
+        "_OBJECTIVE_KINDS": 1,
+        "_QUANTITY": 1,
+        "_RETRACTED": 1,
+        "_RETRACTED_AFTER": 1,
+        "_RETRACTED_BEFORE": 1,
+        "_ROLE": 1,
+        "_TARGET": 1,
+        "_TRAILING_TARGET": 1,
+        "_UNATTAINED": 1,
+        "_UNGROUP": 1,
+        "_check_date": 1,
+        "_check_quote": 1,
+        "_check_revision": 1,
+        "_count_in_quote": 1,
+        "_dated_observation": 1,
+        "_identity": 1,
+        "_is_reported_quantity": 1,
+        "_latest_observation": 1,
+        "_ledger": 1,
+        "_measured_date": 1,
+        "_measurement_to_state": 1,
+        "_number": 1,
+        "_observation_replayed": 1,
+        "_parse_key_result": 1,
+        "_text": 1,
+        "_valid_revision": 1
+      },
+      "planning": {
+        "_membership": 4
+      },
+      "storage": {
+        "_inside": 2,
+        "_parse_record": 2,
+        "_patch_header": 1,
+        "_publish_record": 2,
+        "_vault_lock": 5,
+        "_write_lock": 4
+      }
+    },
+    "okr_cli": {
+      "search": {
+        "_normalize": 2
+      }
+    },
+    "okr_core": {
+      "plan_core": {
+        "_membership": 1
+      },
+      "storage": {
+        "_parse_record": 2
+      }
+    },
+    "okr_criteria": {
+      "okr_core": {
+        "_check_date": 1,
+        "_check_quote": 1,
+        "_check_revision": 1,
+        "_dated_observation": 1,
+        "_latest_observation": 1,
+        "_measured_date": 1,
+        "_number": 1,
+        "_observation_replayed": 1,
+        "_parse_key_result": 1,
+        "_text": 1,
+        "_valid_revision": 1
+      },
+      "storage": {
+        "_patch_header": 1,
+        "_write_lock": 5
+      }
+    },
+    "okr_editing": {
+      "okr_core": {
+        "_check_revision": 1,
+        "_text": 1,
+        "_valid_revision": 1
+      },
+      "okr_links": {
+        "_prepare_connection": 1
+      },
+      "planning": {
+        "_membership": 2
+      },
+      "storage": {
+        "_inside": 1,
+        "_parse_record": 2,
+        "_patch_header": 1,
+        "_write_lock": 2
+      },
+      "teams": {
+        "_bounds": 1,
+        "_ensure_section": 1
+      }
+    },
+    "okr_links": {
+      "okr_core": {
+        "_check_revision": 1,
+        "_parse_key_result": 1,
+        "_text": 1,
+        "_valid_revision": 1
+      },
+      "okr_readiness": {
+        "_WEIGHT": 1,
+        "_weights": 1,
+        "_weights_to_state": 1
+      },
+      "plan_core": {
+        "_BEGIN": 1,
+        "_END": 1
+      },
+      "storage": {
+        "_write_lock": 1
+      },
+      "teams": {
+        "_bounds": 1,
+        "_ensure_section": 1
+      }
+    },
+    "okr_progress": {
+      "okr_core": {
+        "_latest_observation": 1,
+        "_measured_date": 1,
+        "_text": 1,
+        "_valid_revision": 1
+      },
+      "okr_readiness": {
+        "_COUNT_PAIR": 1,
+        "_GOAL_FORMULA": 1,
+        "_INCLUDED_GOAL_MEAN": 1,
+        "_INTEGER": 1,
+        "_KIND": 1,
+        "_PLAN_FORMULA": 1,
+        "_READING": 1,
+        "_TASK_FORMULA": 1,
+        "_WEIGHT": 1,
+        "_add_edge_shares": 1,
+        "_bounded_number": 1,
+        "_check_readiness_fact": 1,
+        "_goal_progress": 1,
+        "_legacy_readings": 1,
+        "_legacy_weights": 1,
+        "_marked": 1,
+        "_mean": 1,
+        "_plain": 1,
+        "_quotient": 1,
+        "_reading_to_state": 1,
+        "_readings": 1,
+        "_resolve": 1,
+        "_result": 1,
+        "_retained_progress": 1,
+        "_share": 1,
+        "_task_progress": 1,
+        "_task_readings": 1,
+        "_validate_reading": 1,
+        "_validate_state_weights": 1,
+        "_weighted": 1,
+        "_weights": 1,
+        "_weights_to_state": 1
+      },
+      "planning": {
+        "_membership": 1
+      },
+      "storage": {
+        "_vault_lock": 1,
+        "_write_lock": 2
+      }
+    },
+    "okr_readiness": {
+      "okr_core": {
+        "_GROUPED_INTEGER": 1,
+        "_UNGROUP": 1,
+        "_check_date": 1,
+        "_check_quote": 1,
+        "_dated_observation": 1,
+        "_is_reported_quantity": 1,
+        "_latest_observation": 1,
+        "_measured_date": 1,
+        "_number": 1,
+        "_text": 1
+      },
+      "storage": {
+        "_inside": 1,
+        "_parse_record": 1
+      }
+    },
+    "okr_web": {
+      "planning": {
+        "_membership": 1
+      },
+      "query": {
+        "_line_ref": 1,
+        "_state_sources": 1
+      },
+      "storage": {
+        "_write_lock": 1
+      }
+    },
+    "org_graph": {
+      "storage": {
+        "_check_direction": 1,
+        "_inside": 1,
+        "_vault_lock": 2
+      },
+      "teams": {
+        "_PROFILE": 1,
+        "_lead_brief": 5,
+        "_missing": 2
+      },
+      "text_utils": {
+        "_normalize": 1
+      }
+    },
+    "org_sync": {
+      "people": {
+        "_MANAGER_HEADING": 3,
+        "_PERSONAL_HEADING": 1,
+        "_SHARED_HEADING": 1,
+        "_single_line": 13
+      },
+      "storage": {
+        "_filename": 1,
+        "_inside": 2,
+        "_parse_record": 5,
+        "_patch_header": 2,
+        "_vault_lock": 1,
+        "_write_lock": 1
+      },
+      "teams": {
+        "_GROUPS": 3,
+        "_LEADS_HEADING": 4,
+        "_PARENT_HEADING": 3,
+        "_ROSTER": 2,
+        "_ROSTER_HEADING": 6,
+        "_SUMMARY_HEADING": 2,
+        "_strip_legacy_team_markers": 1,
+        "_validate_summary": 1
+      },
+      "text_utils": {
+        "_normalize": 1
+      }
+    },
+    "people": {
+      "storage": {
+        "_check_direction": 1,
+        "_filename": 1,
+        "_header_matches": 1,
+        "_inside": 2,
+        "_parse_record": 3,
+        "_patch_header": 1,
+        "_staged": 2,
+        "_write_lock": 2
+      },
+      "text_utils": {
+        "_normalize": 1
+      }
+    },
+    "plan_dates": {
+      "storage": {
+        "_parse_record": 1,
+        "_patch_header": 1,
+        "_write_lock": 1
+      }
+    },
+    "plan_readiness": {
+      "gantt": {
+        "_row_fields": 1
+      },
+      "gantt_core": {
+        "_changes_for": 1
+      },
+      "project_layout": {
+        "_layout": 1
+      },
+      "storage": {
+        "_iso_date": 4,
+        "_vault_lock": 1
+      }
+    },
+    "plan_scope": {
+      "okr_core": {
+        "_text": 1,
+        "_valid_revision": 1
+      },
+      "plan_scope_rules": {
+        "_HEADING": 1,
+        "_KINDS": 1,
+        "_MARKER": 1,
+        "_last_decisions": 1,
+        "_legacy_events": 1,
+        "_reason": 1,
+        "_validate_event": 1
+      },
+      "storage": {
+        "_write_lock": 1
+      }
+    },
+    "plan_scope_rules": {
+      "okr_core": {
+        "_text": 1
+      }
+    },
+    "plan_transaction": {
+      "storage": {
+        "_PENDING_JOURNAL": 1,
+        "_tx_allowed_path": 1,
+        "_tx_journal": 1,
+        "_tx_read_journal": 1
+      }
+    },
+    "plan_tree": {
+      "plan_tree_core": {
+        "_PARENT": 1,
+        "_legacy_parent_links": 1,
+        "_validate_state_parents": 1
+      }
+    },
+    "plan_tree_core": {
+      "storage": {
+        "_write_lock": 1
+      }
+    },
+    "planning": {
+      "plan_core": {
+        "_BEGIN": 1,
+        "_END": 1,
+        "_MEMBER": 1,
+        "_current_field": 1,
+        "_insert_task": 1,
+        "_membership": 1
+      },
+      "storage": {
+        "_inside": 1,
+        "_parse_record": 3,
+        "_prepare_record_bytes": 1,
+        "_record_content": 1,
+        "_validate_fields": 1,
+        "_vault_lock": 3,
+        "_write_lock": 3
+      }
+    },
+    "planning_cli": {
+      "search": {
+        "_normalize": 2
+      }
+    },
+    "project_activity": {
+      "planning": {
+        "_membership": 2
+      },
+      "storage": {
+        "_vault_lock": 1
+      }
+    },
+    "project_feedback": {
+      "storage": {
+        "_inside": 1,
+        "_vault_lock": 2,
+        "_write_lock": 1
+      }
+    },
+    "project_gantt": {
+      "dependencies": {
+        "_section": 1
+      },
+      "storage": {
+        "_vault_lock": 1
+      }
+    },
+    "project_membership": {
+      "okr_core": {
+        "_text": 1
+      },
+      "okr_links": {
+        "_connections": 1,
+        "_remove": 1,
+        "_strip_legacy_project_markers": 1
+      },
+      "planning": {
+        "_insert_task": 1,
+        "_membership": 1
+      },
+      "project_feedback": {
+        "_events_for": 1
+      },
+      "storage": {
+        "_parse_record": 1,
+        "_write_lock": 2
+      },
+      "teams": {
+        "_check_revision": 1,
+        "_require_revision": 1
+      }
+    },
+    "project_updates": {
+      "project_layout": {
+        "_COMPACT_ENTRY": 1,
+        "_END": 1,
+        "_ENTRY": 1,
+        "_HEADINGS": 1,
+        "_HISTORY": 1,
+        "_HISTORY_TITLE": 1,
+        "_LINKS": 1,
+        "_SECTION_END": 1,
+        "_digest": 1,
+        "_entry": 1,
+        "_layout": 1,
+        "_row": 1,
+        "_sections": 1
+      },
+      "storage": {
+        "_parse_record": 2,
+        "_vault_lock": 1,
+        "_write_lock": 2
+      }
+    },
+    "query": {
+      "citations": {
+        "_line_ref": 1,
+        "_source_link": 1,
+        "_state_sources": 1
+      },
+      "project_layout": {
+        "_COMPACT_ENTRY": 1,
+        "_ENTRY": 1
+      },
+      "storage": {
+        "_inside": 1
+      }
+    },
+    "refresh": {
+      "storage": {
+        "_parse_record": 1,
+        "_write_lock": 1
+      }
+    },
+    "refresh_people": {
+      "people": {
+        "_FACT_FIELDS": 1,
+        "_load_state_facts": 1,
+        "_parse_facts": 1
+      },
+      "storage": {
+        "_parse_record": 1
+      }
+    },
+    "refresh_planning": {
+      "gantt": {
+        "_changes_for": 1,
+        "_row_fields": 1,
+        "_source_keys": 1
+      },
+      "okr_progress": {
+        "_check_readiness_fact": 1,
+        "_readings": 1
+      },
+      "storage": {
+        "_write_lock": 1
+      }
+    },
+    "refresh_projects": {
+      "project_updates": {
+        "_apply_changes": 1,
+        "_current": 1,
+        "_layout": 4,
+        "_load_entries_state": 1,
+        "_source": 2,
+        "_update_source_labels": 1
+      },
+      "storage": {
+        "_comment": 1,
+        "_inside": 1,
+        "_parse_record": 3
+      }
+    },
+    "relation_map": {
+      "cycles": {
+        "_META": 1,
+        "_ROW": 1
+      },
+      "okr_links": {
+        "_connections": 1
+      },
+      "project_membership": {
+        "_members": 1
+      },
+      "search": {
+        "_normalize": 1
+      },
+      "storage": {
+        "_header_has": 1,
+        "_vault_lock": 1
+      }
+    },
+    "report_sources": {
+      "citations": {
+        "_line_ref": 1,
+        "_state_sources": 1
+      },
+      "storage": {
+        "_inside": 1,
+        "_parse_record": 3,
+        "_scalar": 1
+      }
+    },
+    "reports": {
+      "report_sources": {
+        "_relative": 1
+      },
+      "storage": {
+        "_header_has": 2,
+        "_inside": 9,
+        "_iso_date": 1,
+        "_parse_record": 11,
+        "_patch_header": 2,
+        "_publish_record": 2,
+        "_vault_lock": 8,
+        "_write_lock": 5
+      },
+      "weekly_report": {
+        "_issue_catalog": 1
+      }
+    },
+    "routing": {
+      "people": {
+        "_single_line": 1
+      },
+      "storage": {
+        "_aliases": 1,
+        "_inside": 1,
+        "_parse_record": 4,
+        "_patch_header": 3,
+        "_scalar": 1,
+        "_validate_project_dates": 1,
+        "_write_lock": 2
+      }
+    },
+    "schedule": {
+      "plan_core": {
+        "_current_field": 1
+      },
+      "storage": {
+        "_parse_record": 1,
+        "_patch_header": 1,
+        "_write_lock": 1
+      }
+    },
+    "search": {
+      "storage": {
+        "_inside": 1
+      },
+      "text_utils": {
+        "_ENDINGS": 1,
+        "_STOP_WORDS": 1,
+        "_WORD": 1,
+        "_normalize": 1
+      }
+    },
+    "search_index": {
+      "okr_core": {
+        "_FIELDS": 1
+      },
+      "storage": {
+        "_inside": 6,
+        "_parse_record": 2,
+        "_vault_lock": 1
+      },
+      "teams": {
+        "_GROUPS": 1
+      },
+      "text_utils": {
+        "_normalize": 1
+      }
+    },
+    "search_sections": {
+      "project_layout": {
+        "_HISTORY": 2,
+        "_HISTORY_TITLE": 1
+      }
+    },
+    "skills_install": {
+      "storage": {
+        "_inside": 5,
+        "_write_lock": 1
+      }
+    },
+    "state_store": {
+      "storage": {
+        "_PENDING_JOURNAL": 1,
+        "_inside": 6
+      }
+    },
+    "storage": {
+      "fs_ops": {
+        "_HELD_LOCKS": 1,
+        "_LINK_FALLBACK_ERRNOS": 1,
+        "_inside": 1,
+        "_link_exclusive": 1,
+        "_staged": 1,
+        "_vault_lock": 1
+      }
+    },
+    "teams": {
+      "link_sections": {
+        "_GENERATED_LABELED": 1
+      },
+      "people": {
+        "_MANAGER_HEADING": 1,
+        "_single_line": 6
+      },
+      "state_store": {
+        "_UNSET": 2
+      },
+      "storage": {
+        "_inside": 4,
+        "_parse_record": 4,
+        "_patch_header": 2,
+        "_publish_record": 2,
+        "_vault_lock": 4,
+        "_write_lock": 6
+      }
+    },
+    "vault_check": {
+      "routing": {
+        "_rule_parts": 1
+      },
+      "storage": {
+        "_inside": 2,
+        "_vault_lock": 1
+      }
+    },
+    "webserver": {
+      "citations": {
+        "_line_ref": 1
+      },
+      "search": {
+        "_normalize": 1
+      },
+      "storage": {
+        "_vault_lock": 4
+      }
+    },
+    "weekly_evidence": {
+      "citations": {
+        "_line_ref": 1
+      },
+      "gantt_core": {
+        "_changes_for": 1,
+        "_entries": 1,
+        "_source_keys": 1
+      },
+      "project_updates": {
+        "_layout": 1
+      },
+      "storage": {
+        "_header_has": 1,
+        "_inside": 1,
+        "_parse_record": 1,
+        "_vault_lock": 1
+      }
+    },
+    "weekly_report": {
+      "storage": {
+        "_filename": 1,
+        "_inside": 3,
+        "_parse_record": 2,
+        "_publish_record": 1,
+        "_scalar": 1,
+        "_vault_lock": 1,
+        "_write_lock": 1
+      },
+      "weekly_evidence": {
+        "_period": 1
+      }
+    },
+    "workspace": {
+      "storage": {
+        "_header_matches": 1,
+        "_inside": 1,
+        "_parse_record": 3,
+        "_write_lock": 1
+      }
+    }
+  },
+  "schema_version": 1
+}

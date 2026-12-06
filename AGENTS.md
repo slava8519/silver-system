@@ -30,6 +30,15 @@ For product development, read `README.md`, `ROADMAP.md`, and the relevant docume
 - Preserve source attribution, history, stable identity, and manual decisions. Never invent dates, progress, authorship, or coverage to complete a template.
 - Keep the initial implementation small: Markdown, ordinary attachments, a rebuildable index, and tested commands. Do not introduce a separate application, workflow platform, or vector database without an agreed need.
 
+## Architecture and code quality rules
+
+- **No cross-module `_`-private access:** Never import or access `_`-prefixed symbols from another `second_brain` module (`from .mod import _x`, `from ..pkg.mod import _x`, `from second_brain.mod import _x`, `mod._x`, or `getattr(mod, "_x")`, excluding `__dunder__` names). Promote shared helpers to public APIs and route cross-domain calls through domain facades. Enforced as a ratchet by `tests/test_architecture.py` against `tests/architecture_baseline.json`.
+- **Strict layering and zero circular imports:** Maintain `0` strongly connected components (`0` SCCs) across `second_brain/`. Non-interface modules must never import interface modules (`__main__`, `webserver`, `work_control`, `web_language`, `mcp_*`, `*_cli`, `*_web`, or `interfaces.*`). Layer-0 primitives (`fs_ops`, `text_utils`, `markdown_sections`, and `types` introduced in Wave 2) must have zero internal `second_brain` imports.
+- **Module and function size ceilings:** Keep new and refactored modules `<= 650` lines per file and functions/methods `<= 150` lines (outside static data tables). Existing monoliths are capped at their recorded sizes in `tests/architecture_baseline.json` and may only shrink.
+- **Type annotations and Python `>=3.9` compatibility:** Annotate parameters and return types on new and modified public functions (targeting `>= 80%` across public core modules in Wave 2+ using `second_brain/types.py`). Include `from __future__ import annotations` whenever using PEP 585/604 syntax (`list[str]`, `X | Y`) so compatibility with `requires-python = ">=3.9"` in `pyproject.toml` holds.
+- **Zero runtime dependencies:** Keep `dependencies = []` in `pyproject.toml`. Static type checkers (`mypy` or `pyright`) and linters are dev-only tools and must never add `Requires-Dist` entries to built wheel metadata (`tests/test_packaging.py` enforces `Requires-Dist` is `None`).
+- **Node test runner `PATH`:** If `node` is not on the default non-interactive `PATH`, run `PATH="/opt/homebrew/bin:$PATH" node --test tests/*.mjs`.
+
 ## Scope and safety of changes
 
 Work within this project. Do not migrate, rename, edit, or clean up the owner's neighbouring working vault as a side effect. A future migration needs a separate plan preserving fields, sources, links, and history.
