@@ -19,6 +19,7 @@ from . import (
     okr_progress,
     people,
     plan_core,
+    plan_scope_rules,
     planning,
     project_layout,
     project_membership,
@@ -825,6 +826,12 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
             for did, (_, rec) in directions.items()
         }
 
+        # Collect explicit scope exclusions per target plan (excluded KRs/objectives/directions/tasks/projects)
+        plan_exclusions = {
+            pid: {(d["kind"], d["id"]) for d in plan_scope_rules.decisions(p_rec, root=root)}
+            for pid, (_, p_rec) in target_plans.items()
+        }
+
         # Collect active objectives & KRs in target plans (and all KR tasks across active plans)
         all_objectives = {g["id"]: g for g in kr_svc._objectives() if g["planId"] in all_active_plans}
         objectives = {gid: g for gid, g in all_objectives.items() if g["planId"] in target_plans}
@@ -846,6 +853,12 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
                 continue
             kr_plan_id = goal["planId"]
             _, p_rec = target_plans[kr_plan_id]
+            excl_keys = plan_exclusions.get(kr_plan_id, frozenset())
+            kr_excluded = (
+                ("key_result", kr_rec["id"]) in excl_keys
+                or ("objective", goal["id"]) in excl_keys
+                or bool(kr_dir and ("group", "direction/" + kr_dir) in excl_keys)
+            )
             ctx_proj_ids = {ctx["id"] for ctx in okr_links.context_projects(root, kr_rec, project_cache)}
             for tid in task_id_set:
                 t_pair = all_tasks.get(tid)
@@ -904,10 +917,12 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
                 "planTitle": p_rec["title"],
                 "planRevision": p_rec["revision"],
                 "direction": kr_dir,
+                "excluded": kr_excluded,
                 "taskIds": task_id_set,
                 "contextProjectIds": ctx_proj_ids,
                 "citedSources": cited,
                 "coreStems": kr_core_stems,
+                "contextStems": ctx_proj_stems,
                 "taskStems": kr_task_stems,
                 "stems": kr_stems,
             })
@@ -924,13 +939,17 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
             if stems:
                 active_proj_stems_by_dir[did].append((pid, p_rec["title"], stems))
 
-        # Intra-direction IDF: stems appearing across >=2 sibling KRs or >=3 projects in a direction are
-        # direction-common boilerplate rather than KR-distinctive subjects.
+        # Intra-direction and plan-wide IDF: stems appearing across >=2 sibling KRs in a direction,
+        # >=3 KRs across the same plan, or >=3 projects in a direction are common operational vocabulary
+        # rather than KR-distinctive subjects.
         kr_df_by_dir = defaultdict(lambda: defaultdict(int))
+        kr_df_by_plan = defaultdict(lambda: defaultdict(int))
         for kr in active_krs:
             did = kr["direction"]
+            pid = kr["planId"]
             for s in kr["stems"]:
                 kr_df_by_dir[did][s] += 1
+                kr_df_by_plan[pid][s] += 1
         proj_df_by_dir = defaultdict(lambda: defaultdict(int))
         for did, rows in active_proj_stems_by_dir.items():
             for _, _, p_stems in rows:
@@ -941,21 +960,30 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
             shared = {s for s, cnt in kr_df_by_dir[did].items() if cnt >= 2}
             shared |= {s for s, cnt in proj_df_by_dir[did].items() if cnt >= 3}
             shared_dir_stems[did] = shared
+        shared_plan_stems = {
+            pid: {s for s, cnt in counts.items() if cnt >= 3}
+            for pid, counts in kr_df_by_plan.items()
+        }
 
-        # Compute each KR's distinctive stems and foreign subject stems (unique subjects of sibling KRs/projects).
+        # Compute each KR's distinctive stems and foreign subject stems (unique subjects of sibling KRs/projects,
+        # including excluded KRs so their subjects do not leak into remaining active KRs).
         for kr in active_krs:
             did = kr["direction"]
-            shared = shared_dir_stems.get(did, frozenset())
+            shared = shared_dir_stems.get(did, frozenset()) | shared_plan_stems.get(kr["planId"], frozenset())
             kr["distinctiveCore"] = kr["coreStems"] - shared
+            kr["distinctiveContext"] = kr["contextStems"] - shared
             kr["distinctiveAll"] = kr["stems"] - shared
             foreign = set()
             for other in active_krs:
                 if other["id"] != kr["id"] and other["direction"] == did:
-                    foreign |= (other["coreStems"] - shared)
+                    other_shared = shared_dir_stems.get(did, frozenset()) | shared_plan_stems.get(other["planId"], frozenset())
+                    foreign |= (other["coreStems"] - other_shared)
             for pid, _, p_stems in active_proj_stems_by_dir.get(did, ()):
                 if pid not in kr["contextProjectIds"]:
                     foreign |= (p_stems - shared)
             kr["foreignSubjects"] = foreign - kr["coreStems"]
+
+        candidate_krs = [kr for kr in active_krs if not kr["excluded"]]
 
         # --- PART A: Project promotion candidates (off-plan by default) ---
         project_candidates = []
@@ -1127,11 +1155,20 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
             if single in kr["distinctiveCore"] and (
                 len(single) >= 4 or (len(single) == 2 and single.isascii() and any(c.isdigit() for c in single))
             ):
-                if title_stems is None or single in title_stems or is_desk:
+                if is_desk:
+                    d_ctx = kr["distinctiveContext"]
+                    is_focused_subject = (
+                        (single in d_ctx and len(d_ctx) <= 2)
+                        if d_ctx
+                        else len(kr["distinctiveCore"]) <= 2
+                    )
+                    if is_focused_subject:
+                        return distinctive_ov, core_ov
+                elif title_stems is None or single in title_stems:
                     return distinctive_ov, core_ov
             return None
 
-        # 1) Unlinked tasks -> existing KR
+        # 1) Unlinked tasks -> existing active (non-excluded) KR
         for tid, (t_path, t_rec) in all_tasks.items():
             if tid in closed_plan_task_ids and tid not in all_planned_task_ids:
                 continue
@@ -1146,8 +1183,11 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
             t_stems = _topic_stems(t_rec["title"], exclude=dir_title_stems.get(t_dir, frozenset()))
             own_proj_stems = (all_proj_title_stems.get(t_proj, set()) - shared_dir_stems.get(t_dir, frozenset())) if t_proj else frozenset()
             best = None
-            for kr in active_krs:
+            for kr in candidate_krs:
                 if tid in kr["taskIds"] or tid in plan_kr_task_ids[kr["planId"]]:
+                    continue
+                excl_keys = plan_exclusions.get(kr["planId"], frozenset())
+                if ("task", tid) in excl_keys or (t_proj and ("group", "project/" + t_proj) in excl_keys):
                     continue
                 if kr["direction"] and t_dir and kr["direction"] != t_dir:
                     continue
@@ -1215,8 +1255,10 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
                 pass
             p_stems = title_stems | _topic_stems(brief_text, exclude=p_excl)
             best = None
-            for kr in active_krs:
+            for kr in candidate_krs:
                 if pid in kr["contextProjectIds"] or pid in planned_project_ids_by_plan[kr["planId"]]:
+                    continue
+                if ("group", "project/" + pid) in plan_exclusions.get(kr["planId"], frozenset()):
                     continue
                 if kr["direction"] and p_dir != kr["direction"]:
                     continue
@@ -1255,9 +1297,9 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
             brief.clip_fields(row, ("projectTitle", "krTitle", "objectiveTitle"))
             okr_candidates.append(row)
 
-        # 3) Direction desk items & live events -> create task/initiative in existing KR
+        # 3) Direction desk items & live events -> create task/initiative in existing active (non-excluded) KR
         for did, (_, d_rec, live_items) in direction_streams.items():
-            dir_krs = [kr for kr in active_krs if kr["direction"] == did]
+            dir_krs = [kr for kr in candidate_krs if kr["direction"] == did]
             if not dir_krs:
                 continue
             d_excl = dir_title_stems.get(did, frozenset())
@@ -1325,7 +1367,8 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
                 "projectCandidatesTotal": len(project_candidates),
                 "okrCandidatesTotal": len(okr_candidates),
                 "checkedPlanCount": len(target_plans),
-                "checkedKrCount": len(active_krs),
+                "checkedKrCount": len(candidate_krs),
+                "excludedKrCount": len(active_krs) - len(candidate_krs),
             },
             "projectCandidates": project_candidates[:limit],
             "okrCandidates": okr_candidates[:limit],

@@ -17,6 +17,7 @@ from second_brain import (
     okr,
     okr_links,
     people,
+    plan_scope,
     planning,
     project_updates,
     search,
@@ -315,6 +316,142 @@ class BenchmarkImprovementsTests(unittest.TestCase):
         # Vault check remains clean
         chk = vault_check.check_vault(self.root)
         self.assertEqual(chk["status"], "ok", chk)
+
+    def test_work_suggestions_skips_excluded_krs_and_tightens_desk_matching(self):
+        plan_svc = planning.Planning(self.root)
+        kr_svc = okr.KeyResults(self.root)
+        plan = plan_svc.create_plan("OKR Q4 2026")
+
+        # 1. IT: 3 KRs (S3 will be excluded) + cross-plan common word "прогон" across 3 KRs
+        g_it = kr_svc.create_objective("Проверить ключевые системы", plan_id=plan["id"], direction=self.dir_it)
+        p_pg = storage.read_record(storage.create(self.root, "project", "PostgreSQL в Salt", direction=self.dir_it))["id"]
+        t_pg = plan_svc.create_task("Провести прогон PostgreSQL в Salt", direction=self.dir_it, project=p_pg)
+        t_s3 = plan_svc.create_task("Подготовить прогон S3 в Salt", direction=self.dir_it)
+        kr_pg = kr_svc.create("Нагрузочное тестирование PostgreSQL в Salt и своё исполнение", objective_id=g_it["id"], task_ids=[t_pg["id"]])
+        kr_s3 = kr_svc.create("Сравнительное нагрузочное тестирование S3", objective_id=g_it["id"], task_ids=[t_s3["id"]])
+        okr_links.set_connection(kr_svc, kr_pg["id"], p_pg, kind="project", present=True, revision=kr_svc.show(kr_pg["id"])["revision"])
+
+        # 2. Perfumery: 1 KR whose title contains plan-wide stem "прогон" + 1 focused KR under another objective (to be excluded)
+        g_perf_active = kr_svc.create_objective("Ускорить лабораторные тесты", plan_id=plan["id"], direction=self.dir_perfume)
+        kr_perf_draft = kr_svc.create("Черновик протокола по прогону выдержки готов", objective_id=g_perf_active["id"])
+        g_perf_excl = kr_svc.create_objective("Осенняя коллекция смол", plan_id=plan["id"], direction=self.dir_perfume)
+        kr_amber = kr_svc.create("Утверждена формула амбры", objective_id=g_perf_excl["id"])
+
+        # 3. Personal: 1 multi-topic KR (many distinctiveCore stems -> single incidental noun must NOT match)
+        g_pers = kr_svc.create_objective("Разобрать личный быт", plan_id=plan["id"], direction=self.dir_personal)
+        kr_pers = kr_svc.create(
+            "Закрыть бытовые дела: ремонт кухни, страховка автомобиля, визит к стоматологу",
+            objective_id=g_pers["id"],
+        )
+
+        # Desk items across all 3 directions:
+        note = storage.create(
+            self.root, "note", "Операционные заметки",
+            "2026-11-10 — Отслеживать заявку Salt №453 на метрики S3.\n"
+            "2026-11-11 — Собрать отзывы заказчиков по отчёту PostgreSQL.\n"
+            "2026-11-12 — Уточнить исполнение бюджета на следующий год.\n"
+            "2026-11-13 — Добавить статус длительного расчёта по прошедшему прогону.\n"
+            "2026-11-14 — Проверить партию амбры после выдержки.\n"
+            "2026-11-15 — Назначить визит в МФЦ за справкой.\n"
+            "2026-11-16 — Записаться на визит к стоматологу.\n",
+            direction=self.dir_it,
+        )
+        d_it_rev = project_updates.read_updates(self.root, self.dir_it)["revision"]
+        for dt, txt, needle in (
+            ("2026-11-10", "Отслеживать заявку Salt №453 на метрики S3", "2026-11-10 — Отслеживать заявку Salt №453 на метрики S3."),
+            ("2026-11-11", "Собрать отзывы заказчиков по отчёту PostgreSQL", "2026-11-11 — Собрать отзывы заказчиков по отчёту PostgreSQL."),
+            ("2026-11-12", "Уточнить исполнение бюджета на следующий год", "2026-11-12 — Уточнить исполнение бюджета на следующий год."),
+        ):
+            d_it_rev = project_updates.write_update(
+                self.root, self.dir_it, field="desk", text=txt, date=dt,
+                sources=[self._source(note, needle)], revision=d_it_rev,
+            )["revision"]
+
+        d_perf_rev = project_updates.read_updates(self.root, self.dir_perfume)["revision"]
+        for dt, txt, needle in (
+            ("2026-11-13", "Добавить статус длительного расчёта по прошедшему прогону", "2026-11-13 — Добавить статус длительного расчёта по прошедшему прогону."),
+            ("2026-11-14", "Проверить партию амбры после выдержки", "2026-11-14 — Проверить партию амбры после выдержки."),
+        ):
+            d_perf_rev = project_updates.write_update(
+                self.root, self.dir_perfume, field="desk", text=txt, date=dt,
+                sources=[self._source(note, needle)], revision=d_perf_rev,
+            )["revision"]
+
+        d_pers_rev = project_updates.read_updates(self.root, self.dir_personal)["revision"]
+        for dt, txt, needle in (
+            ("2026-11-15", "Назначить визит в МФЦ за справкой", "2026-11-15 — Назначить визит в МФЦ за справкой."),
+            ("2026-11-16", "Записаться на визит к стоматологу", "2026-11-16 — Записаться на визит к стоматологу."),
+        ):
+            d_pers_rev = project_updates.write_update(
+                self.root, self.dir_personal, field="desk", text=txt, date=dt,
+                sources=[self._source(note, needle)], revision=d_pers_rev,
+            )["revision"]
+
+        # Exclude kr_s3 (KR-level) and g_perf_excl (Objective-level) from Q4 scope
+        rev = kr_svc.board(plan["id"])["plan"]["revision"]
+        rev = plan_scope.set_scope(self.root, plan["id"], "key_result", kr_s3["id"], "Перенос S3 на Q1", rev)["revision"]
+        rev = plan_scope.set_scope(self.root, plan["id"], "objective", g_perf_excl["id"], "Перенос коллекции смол", rev)["revision"]
+
+        sug = direction_analytics.work_suggestions(self.root, plan_id=plan["id"], limit=50)
+        self.assertEqual(sug["summary"]["checkedKrCount"], 3)
+        self.assertEqual(sug["summary"]["excludedKrCount"], 2)
+        cands = sug["okrCandidates"]
+
+        # Excluded KRs must NOT receive suggestions AND their desk items must NOT leak to sibling KRs
+        self.assertFalse(any("S3" in (c.get("text") or "") for c in cands), f"Excluded S3 KR leaked: {cands}")
+        self.assertFalse(any("амбры" in (c.get("text") or "") for c in cands), f"Excluded Amber objective leaked: {cands}")
+
+        # Active focused KR (PostgreSQL via context project) STILL matches PostgreSQL desk item,
+        # while unrelated prose word "исполнение" does NOT hijack kr_pg!
+        pg_hit = next((c for c in cands if c["kind"] == "direction_desk" and "PostgreSQL" in c.get("text", "")), None)
+        self.assertIsNotNone(pg_hit, f"Expected PostgreSQL desk hit in {cands}")
+        self.assertEqual(pg_hit["krId"], kr_pg["id"])
+        self.assertFalse(any("исполнение бюджета" in (c.get("text") or "") for c in cands), f"Non-context word hijacked kr_pg: {cands}")
+
+        # Plan-wide IDF removes "прогон" (df=3 across plan KRs) -> desk item in Perfumery must NOT hit kr_perf_draft
+        self.assertFalse(any("прошедшему прогону" in (c.get("text") or "") for c in cands), f"Plan-wide 'прогон' noise: {cands}")
+
+        # Multi-topic Personal KR rejects single-word "визит", accepts 2-stem "визит к стоматологу"
+        self.assertFalse(any("МФЦ" in (c.get("text") or "") for c in cands), f"Single-word multi-topic noise: {cands}")
+        dentist_hit = next((c for c in cands if c["kind"] == "direction_desk" and "стоматологу" in c.get("text", "")), None)
+        self.assertIsNotNone(dentist_hit, f"Expected 2-stem dentist desk hit in {cands}")
+        self.assertEqual(dentist_hit["krId"], kr_pers["id"])
+
+        # Restoring kr_s3 immediately brings the S3 desk candidate back
+        plan_scope.set_scope(self.root, plan["id"], "key_result", kr_s3["id"], None, rev)
+        sug_restored = direction_analytics.work_suggestions(self.root, plan_id=plan["id"], limit=50)
+        self.assertEqual(sug_restored["summary"]["excludedKrCount"], 1)
+        s3_restored = next((c for c in sug_restored["okrCandidates"] if "S3" in c.get("text", "")), None)
+        self.assertIsNotNone(s3_restored)
+        self.assertEqual(s3_restored["krId"], kr_s3["id"])
+
+    def test_cli_json_alias_before_and_after_subcommands_including_nested_and_read(self):
+        note_path = storage.create(self.root, "note", "Проверка JSON флага", "Строка один\nСтрока два\n", direction=self.dir_it)
+        rel_note = note_path.relative_to(self.root).as_posix()
+
+        # After subcommand (exact pattern that errored in Q04!)
+        owner_out = json.loads(self._cli("owner-context", "--json").stdout)
+        self.assertIn("owner", owner_out)
+
+        search_after = json.loads(self._cli("search", "Проверка", "--json").stdout)
+        self.assertIsInstance(search_after, list)
+        self.assertTrue(any(hit["path"] == rel_note for hit in search_after))
+
+        # Before subcommand (global position)
+        search_before = json.loads(self._cli("--json", "search", "Проверка").stdout)
+        self.assertEqual(len(search_before), len(search_after))
+
+        # Nested subcommand (map search ... --json)
+        map_out = json.loads(self._cli("map", "search", "Проверка", "--json").stdout)
+        self.assertIn("items", map_out)
+
+        # read without --json stays plain text; read WITH --json returns structured JSON dict
+        plain = self._cli("read", rel_note, "1", "5", "--numbered").stdout
+        self.assertTrue(plain.startswith("1: "))
+        read_json = json.loads(self._cli("read", rel_note, "1", "5", "--numbered", "--json").stdout)
+        self.assertEqual(read_json["path"], rel_note)
+        self.assertEqual(read_json["start"], 1)
+        self.assertTrue(read_json["text"].startswith("1: "))
 
 
 if __name__ == "__main__":

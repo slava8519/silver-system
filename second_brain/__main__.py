@@ -10,9 +10,31 @@ from . import brief, intake_cli, okr_cli, okr_progress_cli, plan_tree, planning_
 from . import project_updates_cli, relation_map_cli, report_cli, search, storage, teams_cli, weekly_report
 
 
+def _attach_json_alias(parser):
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            for subparser in action.choices.values():
+                if "--json" not in subparser._option_string_actions:
+                    subparser.add_argument(
+                        "--json",
+                        dest="json_output",
+                        action="store_true",
+                        default=argparse.SUPPRESS,
+                        help=argparse.SUPPRESS,
+                    )
+                _attach_json_alias(subparser)
+
+
 def command_line():
     parser = argparse.ArgumentParser(description="Локальное хранилище Markdown")
     parser.add_argument("--vault", required=True, type=Path, help="путь к хранилищу")
+    parser.add_argument(
+        "--json",
+        dest="json_output",
+        action="store_true",
+        default=False,
+        help="вернуть вывод в JSON (для большинства команд включено по умолчанию)",
+    )
     commands = parser.add_subparsers(dest="command", required=True)
     init = commands.add_parser("init", help="подготовить пустое хранилище или дополнить существующее")
     init.add_argument("--lang", choices=("ru", "en"), help="language for new starter pages / язык новых стартовых страниц")
@@ -169,6 +191,7 @@ def command_line():
     plan_tree.add_commands(commands)
     teams_cli.add_commands(commands)
     weekly_report.add_command(commands)
+    _attach_json_alias(parser)
     return parser
 
 
@@ -434,7 +457,8 @@ def run(args):
         end = args.end if args.end is not None else args.end_flag
         if start is None or end is None:
             raise ValueError("Укажите диапазон строк start и end (позиционно или через --start и --end).")
-        return search.read_lines(root, args.path, start, end, numbered=args.numbered)["text"]
+        data = search.read_lines(root, args.path, start, end, numbered=args.numbered)
+        return data if getattr(args, "json_output", False) else data["text"]
     if args.command == "rebuild":
         search.rebuild(root)
         return {"vault": str(root), "index": "rebuilt"}
@@ -457,7 +481,7 @@ def main():
           or getattr(args, "reports", False) or getattr(args, "project_activity", False)
           or args.command in ("map", "weekly-review", "project-updates", "project-update", "project-history-archive",
                               "refresh-all", "check", "migrate-state", "offplan-gantt", "work-suggestions",
-                              "unpackaged-activity", "period-events", "person-review")
+                              "unpackaged-activity", "period-events", "person-review", "read")
           or (args.command == "list" and isinstance(result, dict))):
         print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
     else:
