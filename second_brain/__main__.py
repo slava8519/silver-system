@@ -161,12 +161,6 @@ def command_line():
     preview.add_argument("--end", metavar="YYYY-MM-DD")
     preview.add_argument("--personal", action="store_true", help="включить личные наблюдения (только по явному запросу)")
     preview.add_argument("--limit", type=brief.result_limit, default=20)
-    migrate = commands.add_parser("migrate-state", help="вынести служебное состояние из HTML-комментариев в Settings/State/")
-    migrate.add_argument("--apply", action="store_true", help="записать JSON-файлы состояния (без флага — предпросмотр)")
-    migrate.add_argument("--strip-markdown", action="store_true",
-                         help="очистить перенесённые служебные комментарии из Markdown-карточек")
-    migrate.add_argument("--no-rebind-citations", action="store_true",
-                         help="не перепривязывать смещённые номера строк цитат внутри Settings/State/")
     ocr_cmd = commands.add_parser("extract-text", help="извлечь текст из изображений, PDF, XLSX, DOCX, PPTX или Keynote (.key) в индексируемый Markdown")
     ocr_cmd.add_argument("path", help="относительный путь к файлу в Inbox/, Sources/Originals/ или Sources/Attachments/")
     ocr_cmd.add_argument("--force", action="store_true", help="перезаписать существующий .ocr.md")
@@ -282,14 +276,6 @@ def run(args):
     if args.command == "refresh-all":
         from .refresh import refresh_all
         return refresh_all(root, limit=args.limit, offset=args.offset)
-    if args.command == "migrate-state":
-        from .state_migrate import migrate_state
-        return migrate_state(
-            root,
-            apply=args.apply,
-            strip_markdown=args.strip_markdown,
-            rebind_citations=not args.no_rebind_citations,
-        )
     if args.command == "extract-text":
         from . import extract_text
         return extract_text.extract_inbox_text(
@@ -480,7 +466,7 @@ def main():
           or getattr(args, "plan_tree", False) or getattr(args, "okr_progress", False)
           or getattr(args, "reports", False) or getattr(args, "project_activity", False)
           or args.command in ("map", "weekly-review", "project-updates", "project-update", "project-history-archive",
-                              "refresh-all", "check", "migrate-state", "offplan-gantt", "work-suggestions",
+                              "refresh-all", "check", "offplan-gantt", "work-suggestions",
                               "unpackaged-activity", "period-events", "person-review", "read")
           or (args.command == "list" and isinstance(result, dict))):
         print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))

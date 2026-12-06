@@ -1240,7 +1240,7 @@ def _transfer_merge_facts(
     keep_path: Path,
     keep_record: dict,
     merge_record: dict,
-) -> tuple[list[tuple[str, str]], dict[str, dict], dict[str, str], int, int, bool]:
+) -> tuple[list[tuple[str, str]], dict[str, dict], dict[str, str], int, int]:
     """Build fact blocks + state entries for merge_people and map old fact IDs to new ones."""
     keep_facts = people._parse_facts(keep_record, root=root)
     merge_facts = people._parse_facts(merge_record, root=root)
@@ -1248,7 +1248,6 @@ def _transfer_merge_facts(
     merge_state_facts = people._load_state_facts(root, merge_record)
     keep_state_facts = people._load_state_facts(root, keep_record)
     keep_id = keep_record["id"]
-    keep_is_legacy = people._FACT in keep_record["body"] or people._VERSION in keep_record["body"]
     base_dir = keep_path.parent.relative_to(root).as_posix()
     base_dir = "" if base_dir == "." else base_dir
 
@@ -1269,7 +1268,6 @@ def _transfer_merge_facts(
         dir_title, dir_link = _direction_label_and_link(
             root, fact["direction"], keep_path.parent, merge_record, fact
         )
-        scope = people._AREAS[fact["visibility"]]
         role = people._KINDS[fact["kind"]]
         meta = {
             "id": new_fid,
@@ -1286,32 +1284,20 @@ def _transfer_merge_facts(
         old_state_versions = list((merge_state_facts.get(old_fid) or {}).get("versions", ()))
         combined_versions = [*merge_versions.get(old_fid, ()), *old_state_versions]
 
-        if keep_is_legacy:
-            block = (
-                f"\n### {role} · {dir_title} · {scope}\n"
-                + people._marker(people._FACT, meta)
-                + "\n> " + fact["text"] + "\n\n" + links_row + "\n"
-            )
-            prev_text = fact["quote"]
-            for version in combined_versions:
-                block += people._snapshot(meta, prev_text, version["text"], version["action"])
-                prev_text = version["text"]
-            additions.append((fact["visibility"], block))
-        else:
-            block = people._format_clean_fact_block(role, dir_title, fact["text"], links_row)
-            additions.append((fact["visibility"], block))
-            known_latest = combined_versions[-1]["text"] if combined_versions else fact["quote"]
-            keep_state_facts[new_fid] = {
-                **meta,
-                "textSnapshot": known_latest,
-                "textDigest": entry_matcher.text_digest(known_latest),
-                "footerLinks": entry_matcher.extract_footer_links(links_row, base_dir=base_dir),
-                "versions": combined_versions,
-            }
+        block = people._format_clean_fact_block(role, dir_title, fact["text"], links_row)
+        additions.append((fact["visibility"], block))
+        known_latest = combined_versions[-1]["text"] if combined_versions else fact["quote"]
+        keep_state_facts[new_fid] = {
+            **meta,
+            "textSnapshot": known_latest,
+            "textDigest": entry_matcher.text_digest(known_latest),
+            "footerLinks": entry_matcher.extract_footer_links(links_row, base_dir=base_dir),
+            "versions": combined_versions,
+        }
         keep_facts[new_fid] = {**meta, "text": fact["text"]}
         transferred_count += 1
 
-    return additions, keep_state_facts, fact_id_map, transferred_count, skipped_count, keep_is_legacy
+    return additions, keep_state_facts, fact_id_map, transferred_count, skipped_count
 
 
 def _prepare_group_updates(
@@ -1641,7 +1627,7 @@ def merge_people(
             raise storage.ConflictError(f"Объединяемая карточка человека изменилась. Перечитайте её: {merge_path}")
 
         combined_aliases = _combine_aliases(keep_record, merge_record)
-        additions, keep_state_facts, fact_id_map, transferred_count, skipped_count, keep_is_legacy = _transfer_merge_facts(
+        additions, keep_state_facts, fact_id_map, transferred_count, skipped_count = _transfer_merge_facts(
             root, keep_path, keep_record, merge_record
         )
 
@@ -1659,13 +1645,8 @@ def merge_people(
             keep_body = "".join(kb_lines)
             clear_keep_manager = True
         if additions:
-            if keep_is_legacy:
-                if keep_body and not keep_body.endswith(("\r", "\n")):
-                    keep_body += newline
-                keep_body += "".join(block for _, block in additions).replace("\n", newline)
-            else:
-                for vis, block in additions:
-                    keep_body = people._insert_fact_into_section(keep_body, vis, block, newline)
+            for vis, block in additions:
+                keep_body = people._insert_fact_into_section(keep_body, vis, block, newline)
         if keep_body and not new_keep_header.endswith((b"\r", b"\n")):
             new_keep_header += newline.encode("ascii")
         keep_after = new_keep_header + keep_body.encode("utf-8")
@@ -1673,7 +1654,7 @@ def merge_people(
         keep_state_ops = []
         keep_state_bytes = state_store._UNSET
         keep_state_updates = {}
-        if not keep_is_legacy and keep_state_facts:
+        if keep_state_facts:
             keep_state_updates["facts"] = keep_state_facts
         if clear_keep_manager:
             keep_state_updates["manager"] = None

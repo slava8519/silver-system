@@ -30,7 +30,6 @@ from .gantt_core import (
     _source_keys,
     _text,
     _window,
-    _write_history,
     write_entry,
 )
 from .okr import KeyResults

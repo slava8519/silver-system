@@ -2,7 +2,6 @@
 
 from datetime import datetime, timezone
 from hashlib import sha256
-import json
 from pathlib import Path
 import secrets
 
@@ -72,41 +71,18 @@ def validate_brief_history(entries):
     return result
 
 
-def legacy_brief_history(record, *, lines=None, hidden=None, root=None):
-    if lines is None:
-        lines = record["body"].splitlines()
-    if hidden is None:
-        _, _, hidden = _layout(record, root=root)
-    entries = []
-    for i, line in enumerate(lines):
-        if not line.startswith(_HISTORY) or record["body_start"] + i not in hidden:
-            continue
-        if not line.endswith(" -->"):
-            raise ValueError(f"Проверьте разметку истории сводки в строке {record['body_start'] + i}.")
-        try:
-            change = json.loads(line[len(_HISTORY):-4])
-        except ValueError as error:
-            raise ValueError(f"Проверьте разметку истории сводки в строке {record['body_start'] + i}.") from error
-        entries.append(change)
-    return validate_brief_history(entries) if entries else []
-
-
 def brief_history(root, record, *, lines=None, hidden=None):
     present, raw = state_store.get_domain(root, record.get("type", ""), record.get("id"), "briefHistory")
     if present:
         return validate_brief_history(raw)
-    return legacy_brief_history(record, lines=lines, hidden=hidden, root=root)
+    return []
 
 
 def has_brief_history(root, record, *, lines=None, hidden=None):
     present, raw = state_store.get_domain(root, record.get("type", ""), record.get("id"), "briefHistory")
     if present:
         return bool(validate_brief_history(raw))
-    if lines is None:
-        lines = record["body"].splitlines()
-    if hidden is None:
-        _, _, hidden = _layout(record, root=root)
-    return any(s.startswith(_HISTORY) and record["body_start"] + i in hidden for i, s in enumerate(lines))
+    return False
 
 
 def next_brief_history(root, record, change):
@@ -365,7 +341,7 @@ def _update_source_labels(root, path, record, lines, moved, newline, *, entries_
             footer = _format_footer(root, path, entry["field"], entry["date"], entry["sources"])
             base_dir = path.parent.relative_to(root).as_posix()
             base_dir = "" if base_dir == "." else base_dir
-            if entry.get("entryId") and entries_state is not None and entry["entryId"] in entries_state and not lines[begin].startswith(_ENTRY):
+            if entry.get("entryId") and entries_state is not None and entry["entryId"] in entries_state:
                 entry_id = entry["entryId"]
                 meta = dict(entries_state[entry_id])
                 old_footer = meta.get("footer", "")
@@ -384,11 +360,6 @@ def _update_source_labels(root, path, record, lines, moved, newline, *, entries_
                 elif footer:
                     lines.insert(end, footer + newline)
                 state_changed = True
-            else:
-                meta = json.loads(lines[begin].rstrip("\r\n")[len(_ENTRY):-4])
-                meta.update(sources=entry["sources"], footer=footer, digest=_digest(entry["text"] + "\0" + footer))
-                lines[begin] = _ENTRY + storage.comment_json(meta) + " -->" + newline
-                lines[end-2] = footer + newline
     return state_changed
 
 

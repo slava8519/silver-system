@@ -2029,7 +2029,6 @@ class MCPServerTests(unittest.TestCase):
             self.assertTrue(sk_srv.call_tool("report_read", {"action": "templates", "body": "x"})["isError"])
             self.assertFalse(sk_srv.call_tool("vault_inspect", {"action": "check"})["isError"])
             self.assertTrue(sk_srv.call_tool("vault_inspect", {"action": "check", "snapshot": "new"})["isError"])
-            self.assertFalse(sk_srv.call_tool("vault_inspect", {"action": "migrate_state_preview"})["isError"])
         finally:
             sk_srv.close()
 

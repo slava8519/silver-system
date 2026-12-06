@@ -17,7 +17,6 @@ from second_brain import (
     report_sources,
     routing,
     search,
-    state_migrate,
     state_store,
     storage,
     vault_check,
@@ -387,7 +386,7 @@ class DirectionWorkspaceStage2Tests(unittest.TestCase):
 
         self.assertEqual(vault_check.check_vault(self.root)["issues"]["total"], 0)
 
-    def test_lifecycle_rename_and_legacy_entry_migration_keep_integrity(self):
+    def test_lifecycle_rename_keeps_state_citation_integrity(self):
         note_path = storage.create(
             self.root, "note", "Исходная заметка", "2026-12-04 — проверили переименование.\n",
             direction=self.dir_personal,
@@ -411,45 +410,6 @@ class DirectionWorkspaceStage2Tests(unittest.TestCase):
         self.assertFalse(after["events"][0]["manual"])
         self.assertTrue(after["events"][0]["sources"][0]["available"])
         self.assertEqual(after["events"][0]["sources"][0]["path"], renamed["to"])
-        self.assertEqual(vault_check.check_vault(self.root)["issues"]["total"], 0)
-
-        # Legacy <!-- brain-project-entry --> block migrates cleanly to compact format on strip_markdown=True.
-        proj_path = storage.create(self.root, "project", "Наследие", direction=self.dir_it)
-        proj_rec = storage.read_record(proj_path)
-        footer = f"2026-12-04 · [Источник, строка {src['line']}](../{renamed['to']})"
-        verified_src = project_updates._source(self.root, {
-            "path": renamed["to"], "line": src["line"], "quote": src["quote"],
-        })
-        # Real legacy <!-- brain-project-entry --> metadata omits "field" (inferred from section heading).
-        legacy_meta = {
-            "author": "ai",
-            "updated": "2026-12-04T10:00:00+00:00",
-            "date": "2026-12-04",
-            "sources": [verified_src],
-            "digest": project_updates._digest("Старое событие.\0" + footer),
-        }
-        legacy_block = (
-            "\n## Последнее\n\n"
-            f"<!-- brain-project-entry: {storage.comment_json(legacy_meta)} -->\n"
-            "Старое событие.\n"
-            "<!-- brain-project-links -->\n"
-            f"{footer}\n"
-            "<!-- /brain-project-entry -->\n"
-            "<!-- /brain-project-section -->\n"
-        )
-        proj_path.write_text(proj_path.read_text(encoding="utf-8") + legacy_block, encoding="utf-8")
-
-        dry = state_migrate.migrate_state(self.root, apply=False, strip_markdown=True)
-        self.assertEqual(dry["markersByDomain"]["entries"], 2)
-        applied = state_migrate.migrate_state(self.root, apply=True, strip_markdown=True)
-        self.assertEqual(applied["markersByDomain"]["entries"], 2)
-        proj_md = proj_path.read_text(encoding="utf-8")
-        self.assertNotIn("<!--", proj_md)
-        self.assertTrue(any(k.startswith("ev_") for k in state_store.read_state(self.root, "project", proj_rec["id"])["entries"]))
-        migrated_read = project_updates.read_updates(self.root, proj_rec["id"])
-        self.assertEqual(migrated_read["events"][0]["text"], "Старое событие.")
-        self.assertFalse(migrated_read["events"][0]["manual"])
-        self.assertTrue(migrated_read["events"][0]["sources"][0]["available"])
         self.assertEqual(vault_check.check_vault(self.root)["issues"]["total"], 0)
 
     def test_mcp_and_http_stream_desk_and_direction_workspace(self):

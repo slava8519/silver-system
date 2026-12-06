@@ -868,8 +868,8 @@ def _tool_definitions():
             "name": "vault_check",
             "description": (
                 "Verify vault integrity, batch-verify citations (action='verify_citations'), "
-                "refresh summaries and histories, rebuild search indexes, migrate legacy Markdown "
-                "comment state to Settings/State/, initialize a vault (action='init', optional with_skills=true), "
+                "refresh summaries and histories, rebuild search indexes, initialize a vault "
+                "(action='init', optional with_skills=true), "
                 "or install/update bundled skills (action='install_skills')."
             ),
             "inputSchema": {
@@ -881,7 +881,6 @@ def _tool_definitions():
                             "check",
                             "refresh_all",
                             "rebuild",
-                            "migrate_state",
                             "init",
                             "install_skills",
                             "verify_citations",
@@ -889,9 +888,6 @@ def _tool_definitions():
                         "default": "check",
                     },
                     "snapshot": {"type": "string"},
-                    "apply": {"type": "boolean", "default": False},
-                    "strip_markdown": {"type": "boolean", "default": False},
-                    "rebind_citations": {"type": "boolean", "default": True},
                     "with_skills": {"type": "boolean", "default": False},
                     "force": {"type": "boolean", "default": False},
                     "language": {"type": "string", "enum": ["ru", "en"]},
@@ -1138,15 +1134,14 @@ def _tool_definitions():
             "name": "vault_inspect",
             "description": (
                 "Read-only vault diagnostics: integrity checks (action='check'), batch citation verification "
-                "(action='verify_citations'), incoming card reference lookup (action='find_references'), "
-                "and non-destructive state migration preview (action='migrate_state_preview')."
+                "(action='verify_citations'), and incoming card reference lookup (action='find_references')."
             ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["check", "verify_citations", "find_references", "migrate_state_preview"],
+                        "enum": ["check", "verify_citations", "find_references"],
                         "default": "check",
                     },
                     "id": {"type": "string"},

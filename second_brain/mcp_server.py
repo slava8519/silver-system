@@ -52,7 +52,6 @@ from . import (
     search,
     search_index,
     skills_install,
-    state_migrate,
     state_store,
     storage,
     teams,
@@ -1103,13 +1102,6 @@ class SecondBrainMCPServer:
         if action == "rebuild":
             search.rebuild(self.root)
             return {"vault": str(self.root), "index": "rebuilt"}
-        if action == "migrate_state":
-            return state_migrate.migrate_state(
-                self.root,
-                apply=_optional_bool(args, "apply", False),
-                strip_markdown=_optional_bool(args, "strip_markdown", False),
-                rebind_citations=_optional_bool(args, "rebind_citations", True),
-            )
         if action == "init":
             lang = _optional_str(args, "language")
             if lang is not None and lang not in web_language.LANGUAGES:
@@ -1213,8 +1205,6 @@ class SecondBrainMCPServer:
             return self._verify_citations(args.get("citations"))
         if action == "find_references":
             return lifecycle.find_references(self.root, _require_str(args, "id"))
-        if action == "migrate_state_preview":
-            return state_migrate.migrate_state(self.root, apply=False, strip_markdown=False)
         raise ValueError(f"Unsupported vault_inspect action '{action}'.")
 
     def _verify_citations(self, citations):

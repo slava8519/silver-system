@@ -1,31 +1,24 @@
-"""Tests for canonical Settings/State/ JSON persistence, legacy fallback, lifecycle, check, and migration."""
+"""Tests for canonical Settings/State/ JSON persistence, lifecycle, and check."""
 
-import json
 from pathlib import Path
 import tempfile
 import unittest
 
 from second_brain import (
-    cycles,
     dependencies,
     gantt,
-    gantt_feedback,
-    gantt_groups,
     lifecycle,
     mcp_server,
     okr,
-    okr_criteria,
     okr_editing,
     okr_progress,
     plan_dates,
     plan_scope,
     plan_tree,
     planning,
-    project_feedback,
     project_membership,
     refresh_projects,
     schedule,
-    state_migrate,
     state_store,
     storage,
     vault_check,
@@ -200,113 +193,7 @@ class StateStoreTests(unittest.TestCase):
         issues = vault_check.check_vault(self.root)["issues"]["items"]
         self.assertFalse(any(i["code"].startswith("state.") for i in issues))
 
-    def test_migrate_state_extracts_legacy_markers_preserves_board_and_protects_cited_files(self):
-        plan = self.planning.create_plan("Наследие")
-        goal = self.okr.create_objective("Цель", plan_id=plan["id"], direction=self.area)
-        parent = self.planning.create_task("Шаг 1", direction=self.area)
-        child = self.planning.create_task("Шаг 2", direction=self.area)
-        kr = self.okr.create("Результат", objective_id=goal["id"], task_ids=[parent["id"], child["id"]])
-
-        # Hand-craft legacy Markdown HTML comments across all 5 migrated domains
-        plan_path = self.root / plan["path"]
-        plan_path.write_text(
-            plan_path.read_text()
-            + "\n## Вложенность работ\n\n"
-            + f'- Шаг 2 → Шаг 1 <!-- brain-plan-parent: {{"child":"{child["id"]}","parent":"{parent["id"]}"}} -->\n'
-            + "\n## Участие строк в плане\n\n"
-            + f'- 2026-11-23T10:00:00+00:00 · Шаг 2 · Исключено · пауза <!-- plan-scope: {{"kind":"task","id":"{child["id"]}","title":"Шаг 2","reason":"пауза","updated":"2026-11-23T10:00:00+00:00","actor":"manual"}} -->\n'
-        )
-        kr_path = self.root / kr["path"]
-        kr_path.write_text(
-            kr_path.read_text()
-            + "\n## Веса связей\n\n"
-            + f'- Вклад в цель · вес 1 <!-- okr-edge-weight: {{"kind":"objective","id":"{goal["id"]}"}} -->\n'
-            + f'- Задача Шаг 1 · вес 0.5 <!-- okr-edge-weight: {{"kind":"task","id":"{parent["id"]}"}} -->\n'
-            + f'- Задача Шаг 2 · вес 0.5 <!-- okr-edge-weight: {{"kind":"task","id":"{child["id"]}"}} -->\n'
-        )
-        verified_src = self.progress.set_readiness(
-            parent["id"], value="75", date="2026-11-23", kind="fact", actor="ai",
-            revision=parent["revision"], source=self.source,
-        )["readiness"]["source"]
-        # Revert parent back to legacy-only Markdown comment so we test full legacy extraction
-        state_store.delete_state(self.root, "task", parent["id"])
-        clean_src = {k: v for k, v in verified_src.items() if k != "href"}
-        legacy_reading = {
-            "value": "75", "date": "2026-11-23", "kind": "fact", "actor": "ai",
-            "ownerConfirmed": False, "reason": None, "source": clean_src,
-        }
-        legacy_change = {
-            "field": "brief", "actor": "manual", "updated": "2026-11-23T12:00:00+00:00",
-            "entryId": None, "before": "", "after": "Старый вывод", "beforeAuthor": None,
-            "beforeManual": False, "beforeSources": [], "sources": [], "beforeDate": None, "date": None,
-        }
-        parent_path = self.root / parent["path"]
-        parent_path.write_text(
-            parent_path.read_text()
-            + "\n## История готовности\n\n"
-            + f"- 2026-11-23 · 75% · факт · ИИ <!-- task-readiness: {storage.comment_json(legacy_reading)} -->\n"
-            + "\n## История Ганта\n\n"
-            + f"<!-- brain-gantt-change: {storage.comment_json(legacy_change)} -->\n"
-        )
-
-        # Capture exact baseline board & feedback token BEFORE migration
-        board_before = self.okr.board(plan["id"])
-        self.assertEqual(board_before["progress"]["value"], "75")
-        feedback_before = list(gantt_feedback.GanttFeedback(self.root).pending(plan["id"]))
-
-        # Dry-run via MCP vault_check(action="migrate_state")
-        server = mcp_server.SecondBrainMCPServer(self.root)
-        dry = server.call_tool("vault_check", {"action": "migrate_state", "apply": False, "strip_markdown": True})
-        self.assertFalse(dry["isError"])
-        preview = dry["structuredContent"]
-        self.assertEqual(preview["stateFilesToWrite"], 3)
-        self.assertEqual(preview["stateFilesWritten"], 0)
-        self.assertEqual(preview["markersByDomain"], {
-            "parents": 1, "scopeHistory": 1, "projectChanges": 0,
-            "weights": 3, "measurements": 0, "criteriaEvents": 0,
-            "readiness": 1, "scheduleHistory": 0, "dueHistory": 0, "dependencyHistory": 0,
-            "wordingHistory": 0, "ganttHistory": 1, "refreshState": 0,
-            "appliedInboxEvents": 0, "briefHistory": 0, "entries": 0,
-            "linkSections": 0, "ganttEntries": 0, "personFacts": 0,
-            "reportSources": 0, "closedSnapshots": 0, "receipts": 0, "historyArchives": 0,
-        })
-        self.assertFalse(state_store.has_state(self.root, "plan", plan["id"]))
-
-        # Apply + strip_markdown
-        applied = server.call_tool("vault_check", {"action": "migrate_state", "apply": True, "strip_markdown": True})
-        self.assertFalse(applied["isError"])
-        res = applied["structuredContent"]
-        self.assertEqual(res["stateFilesWritten"], 3)
-        self.assertEqual(res["markdownFilesStripped"], 3)
-        self.assertEqual(res["markdownMarkersStripped"], 7)
-
-        # All legacy comment sections are cleanly gone from Markdown
-        self.assertNotIn("brain-plan-parent", plan_path.read_text())
-        self.assertNotIn("plan-scope", plan_path.read_text())
-        self.assertNotIn("okr-edge-weight", kr_path.read_text())
-        self.assertNotIn("task-readiness", parent_path.read_text())
-        self.assertNotIn("brain-gantt-change", parent_path.read_text())
-
-        # Board progress, exclusions, weights, parents, and feedback tokens match identically!
-        board_after = self.okr.board(plan["id"])
-        self.assertEqual(board_after["progress"], board_before["progress"])
-        self.assertEqual(board_after["plan"]["exclusions"], board_before["plan"]["exclusions"])
-        self.assertEqual(
-            {i["id"]: i.get("parentId") for i in board_after["items"]},
-            {i["id"]: i.get("parentId") for i in board_before["items"]},
-        )
-        self.assertEqual(
-            [row["token"] for row in gantt_feedback.GanttFeedback(self.root).pending(plan["id"])],
-            [row["token"] for row in feedback_before],
-        )
-        self.assertEqual(vault_check.check_vault(self.root)["issues"]["total"], 0)
-
-        # Second run is 100% idempotent
-        second = state_migrate.migrate_state(self.root, apply=True, strip_markdown=True)
-        self.assertEqual(second["stateFilesWritten"], 0)
-        self.assertEqual(second["markdownFilesStripped"], 0)
-
-    def test_wave2_eight_domains_legacy_fallback_migration_and_lifecycle(self):
+    def test_wave2_eight_domains_state_persistence_and_lifecycle(self):
         plan = self.planning.create_plan("Волна 2")
         goal = self.okr.create_objective("Надёжность 2", plan_id=plan["id"], direction=self.area)
         proj_path = storage.create(self.root, "project", "Сервис", "Решили утвердить релиз.", direction=self.area)
@@ -381,130 +268,7 @@ class StateStoreTests(unittest.TestCase):
         self.assertEqual(state_store.read_state(self.root, "key_result", kr["id"])["criteriaEvents"][1]["source"]["path"], renamed["to"])
         self.assertEqual(vault_check.check_vault(self.root)["issues"]["total"], 0)
 
-        # Now convert all 8 domains into legacy Markdown comments, delete JSON state, and test legacy fallback + migration!
-        sched_entry = state_store.read_state(self.root, "task", task1["id"])["scheduleHistory"][0]
-        due_entry = state_store.read_state(self.root, "task", task2["id"])["dueHistory"][0]
-        dep_entry = state_store.read_state(self.root, "task", task2["id"])["dependencyHistory"][0]
-        meas_entry = state_store.read_state(self.root, "key_result", kr["id"])["measurements"][0]
-        crit_events = state_store.read_state(self.root, "key_result", kr["id"])["criteriaEvents"]
-        wording_entry = state_store.read_state(self.root, "objective", goal["id"])["wordingHistory"][0]
-        proj_change = state_store.read_state(self.root, "plan", plan["id"])["projectChanges"][0]
-        proj_state = state_store.read_state(self.root, "project", proj["id"])
-        refresh_st = proj_state["refreshState"]
-        proj_entries = proj_state.get("entries")
-
-        for k, eid in (
-            ("task", task1["id"]), ("task", task2["id"]), ("key_result", kr["id"]),
-            ("objective", goal["id"]), ("plan", plan["id"]), ("project", proj["id"]),
-        ):
-            state_store.delete_state(self.root, k, eid)
-        if proj_entries:
-            state_store.write_domains(self.root, "project", proj["id"], {"entries": proj_entries})
-
-        t1_path = self.root / task1["path"]
-        t1_path.write_text(
-            t1_path.read_text()
-            + "\n## История дат\n\n"
-            + f"- Факт завершения: не указано → 2026-11-22 <!-- brain-schedule: {storage.comment_json(sched_entry)} -->\n"
-        )
-        t2_path = self.root / task2["path"]
-        t2_path.write_text(
-            t2_path.read_text()
-            + "\n## История сроков\n\n"
-            + f"- Срок: 2026-11-28 → 2026-11-30 <!-- brain-due:{due_entry['revision']} -->\n"
-            + "\n## История связей\n\n"
-            + f"- 2026-11-22 10:00 UTC · владелец · Добавлен предшественник База <!-- brain-dependency-change: {storage.comment_json(dep_entry)} -->\n"
-        )
-        kr_path = self.root / kr["path"]
-        crit_dir = kr_path.parent.relative_to(self.root).as_posix()
-        c_def = crit_events[0]
-        c_obs = {**crit_events[1], "directory": crit_dir}
-        kr_path.write_text(
-            kr_path.read_text()
-            + "\n## Измерения\n\n<!-- okr-measurements -->\n"
-            + f"- 2026-11-22 · 150 мс · [Замер](../Notes/Замер.md) <!-- okr-source: {storage.comment_json(meas_entry['source'])} -->\n"
-            + "<!-- /okr-measurements -->\n"
-            + "\n## Критерии результата\n\n<!-- okr-criteria -->\n"
-            + okr_criteria._row(c_def, c_def) + "\n"
-            + okr_criteria._row(c_obs, c_def) + "\n"
-            + "<!-- /okr-criteria -->\n"
-        )
-        goal_path = self.root / goal["path"]
-        ambiguous_line = "- 2026-01-01 · Владелец · Старая цель → Надёжность 2"
-        goal_path.write_text(
-            goal_path.read_text()
-            + "\n## История формулировок\n\n<!-- okr-wording-history -->\n"
-            + ambiguous_line + "\n"
-            + wording_entry["text"] + " <!-- okr-wording: manual -->\n"
-            + "<!-- /okr-wording-history -->\n"
-        )
-        plan_path = self.root / plan["path"]
-        plan_path.write_text(
-            plan_path.read_text()
-            + "\n## История выбора проектов и работ\n\n"
-            + f"- 2026-11-22 10:00 UTC · владелец · Включён проект Сервис <!-- brain-project-change: {storage.comment_json(proj_change)} -->\n"
-        )
-        proj_path.write_text(
-            proj_path.read_text()
-            + f"<!-- brain-project-refresh: {storage.comment_json(refresh_st)} -->\n"
-        )
-
-        # Capture exact baselines from legacy Markdown fallback BEFORE migration
-        fb_before = list(gantt_feedback.GanttFeedback(self.root).pending(plan["id"]))
-        pf_before = project_feedback.ProjectFeedback(self.root).pending(plan["id"])
-        kr_before = self.okr.show(kr["id"])
-        sched_before = sched.history(task1["id"])
-        due_before = dl.history(task2["id"])
-        dep_before = deps.history(task2["id"])
-
-        # Dry-run & apply full migration + strip
-        dry = state_migrate.migrate_state(self.root, apply=False, strip_markdown=True)
-        self.assertEqual(dry["markersByDomain"]["scheduleHistory"], 1)
-        self.assertEqual(dry["markersByDomain"]["dueHistory"], 1)
-        self.assertEqual(dry["markersByDomain"]["dependencyHistory"], 1)
-        self.assertEqual(dry["markersByDomain"]["measurements"], 1)
-        self.assertEqual(dry["markersByDomain"]["criteriaEvents"], 2)
-        self.assertEqual(dry["markersByDomain"]["wordingHistory"], 1)
-        self.assertEqual(dry["markersByDomain"]["projectChanges"], 1)
-        self.assertEqual(dry["markersByDomain"]["refreshState"], 1)
-
-        applied = state_migrate.migrate_state(self.root, apply=True, strip_markdown=True)
-        self.assertEqual(applied["stateFilesWritten"], 6)
-        self.assertEqual(applied["markdownFilesStripped"], 6)
-        self.assertEqual(applied["stripSkipped"], [])
-
-        # Ambiguous unmarked legacy wording line was safely preserved while marked line was stripped!
-        self.assertIn(ambiguous_line, goal_path.read_text())
-        self.assertNotIn("<!-- okr-wording: manual -->", goal_path.read_text())
-        self.assertNotIn("<!-- brain-schedule:", t1_path.read_text())
-        self.assertNotIn("<!-- brain-due:", t2_path.read_text())
-        self.assertNotIn("<!-- brain-dependency-change:", t2_path.read_text())
-        self.assertNotIn("<!-- okr-measurements -->", kr_path.read_text())
-        self.assertNotIn("<!-- okr-criteria -->", kr_path.read_text())
-        self.assertNotIn("<!-- brain-project-change:", plan_path.read_text())
-        self.assertNotIn("<!-- brain-project-refresh:", proj_path.read_text())
-
-        # Exact parity after migration (tokens, histories, KR criteria, refresh idempotency)
-        self.assertEqual([r["token"] for r in gantt_feedback.GanttFeedback(self.root).pending(plan["id"])], [r["token"] for r in fb_before])
-        self.assertEqual([r["token"] for r in project_feedback.ProjectFeedback(self.root).pending(plan["id"])], [r["token"] for r in pf_before])
-        kr_after = self.okr.show(kr["id"])
-        self.assertEqual((kr_after["measurement"]["value"], kr_after["criteria"][0]["met"]),
-                         (kr_before["measurement"]["value"], kr_before["criteria"][0]["met"]))
-        self.assertEqual(len(sched.history(task1["id"])), len(sched_before))
-        self.assertEqual([(c["before"], c["after"], c["revision"]) for c in dl.history(task2["id"])],
-                         [(c["before"], c["after"], c["revision"]) for c in due_before])
-        self.assertEqual([(c["action"], c["predecessor"]) for c in deps.history(task2["id"])],
-                         [(c["action"], c["predecessor"]) for c in dep_before])
-        with storage._write_lock(self.root):
-            self.assertEqual(refresh_projects.refresh_projects(self.root)["changed"], 0)
-        self.assertEqual(vault_check.check_vault(self.root)["issues"]["total"], 0)
-
-        # Idempotent on second migration run
-        second = state_migrate.migrate_state(self.root, apply=True, strip_markdown=True)
-        self.assertEqual((second["stateFilesWritten"], second["markdownFilesStripped"]), (0, 0))
-
-    def test_stage1_inbox_markers_and_brief_history_in_state_with_composite_revisions_and_migration(self):
-        import hashlib
+    def test_stage1_inbox_markers_and_brief_history_in_state_with_composite_revisions(self):
         from second_brain import batch, project_updates, routing, workspace
 
         area_path = storage.create(self.root, "direction", "Парфюмерия")
@@ -578,117 +342,14 @@ class StateStoreTests(unittest.TestCase):
         st_after_rename = state_store.read_state(self.root, "project", proj["id"])
         self.assertEqual(st_after_rename["briefHistory"][1]["before"]["sources"][0]["path"], renamed_note["to"])
 
-        # 5. Legacy fallback & migration + strip_markdown (plus citation-safe header skip)
-        leg_path = storage.create(self.root, "project", "Наследие", "Строка в теле.\n", direction=area["id"])
-        leg = storage.read_record(leg_path)
-        leg_key = hashlib.sha256(b"legacy-key").hexdigest()
-        leg_sig = hashlib.sha256(b"legacy-sig").hexdigest()
-        leg_md_hash = hashlib.sha256(leg_path.read_bytes()).hexdigest()
-        leg_change = {"before": {"text": "Старая сводка.", "author": "manual", "sources": [], "date": None},
-                      "after": "Новая сводка.", "actor": "manual", "updated": "2026-11-25T10:00:00+00:00"}
-        leg_raw = leg_path.read_text(encoding="utf-8").replace(
-            "---\nСтрока в теле.",
-            f"# inbox-event {leg_key} {leg_sig} {leg_md_hash} updated\n---\nСтрока в теле.",
-            1,
-        ) + "\n## История сводки проекта\n" + project_updates._HISTORY + storage.comment_json(leg_change) + " -->\n"
-        leg_path.write_text(leg_raw, encoding="utf-8")
-
-        dry = state_migrate.migrate_state(self.root, apply=False, strip_markdown=True)
-        self.assertEqual(dry["markersByDomain"]["appliedInboxEvents"], 1)
-        self.assertEqual(dry["markersByDomain"]["briefHistory"], 1)
-        applied = state_migrate.migrate_state(self.root, apply=True, strip_markdown=True)
-        self.assertEqual(applied["stripSkipped"], [])
-        cleaned = leg_path.read_text(encoding="utf-8")
-        self.assertNotIn("# inbox-event", cleaned)
-        self.assertNotIn("## История сводки проекта", cleaned)
-        self.assertNotIn("<!-- brain-project-brief-change:", cleaned)
-        leg_state = state_store.read_state(self.root, "project", leg["id"])
-        self.assertIn(f"event:{leg_key}", leg_state["appliedInboxEvents"])
-        self.assertEqual(leg_state["briefHistory"][0]["after"], "Новая сводка.")
-        self.assertEqual(vault_check.check_vault(self.root)["issues"]["total"], 0)
-
-        # 5b. Citation-safe stripping vs automatic SHA-256 citation rebinding in Settings/State/
-        cited_text = "2026-11-25 — готовность 50%, важное решение."
-        cited_path = storage.create(self.root, "project", "Цитируемый", f"{cited_text}\n", direction=area["id"])
-        cited_rec = storage.read_record(cited_path)
-        cited_rel = cited_path.relative_to(self.root).as_posix()
-        c_key = hashlib.sha256(b"cited-key").hexdigest()
-        c_sig = hashlib.sha256(b"cited-sig").hexdigest()
-        c_md = hashlib.sha256(cited_path.read_bytes()).hexdigest()
-        cited_path.write_text(
-            cited_path.read_text(encoding="utf-8").replace(
-                f"---\n{cited_text}",
-                f"# inbox-event {c_key} {c_sig} {c_md} updated\n---\n{cited_text}",
-                1,
-            ),
-            encoding="utf-8",
-        )
-        cited_line = cited_path.read_text(encoding="utf-8").splitlines().index(cited_text) + 1
-        # Add citations stored in Settings/State/ (project entry + task readiness)
-        other_path = storage.create(self.root, "project", "Ссылающийся", direction=area["id"])
-        other_rec = storage.read_record(other_path)
-        project_updates.write_update(
-            self.root, other_rec["id"], field="event", text="Ссылка на решение.",
-            sources=[{"path": cited_rel, "line": cited_line, "quote": cited_text}],
-            revision=other_rec["revision"],
-        )
-        t_ref = self.planning.create_task("Проверить решение", direction=area["id"], project=cited_rec["id"])
-        self.progress.set_readiness(
-            t_ref["id"], value="50", date="2026-11-25", kind="fact", actor="ai",
-            revision=t_ref["revision"],
-            source={"path": cited_rel, "line": cited_line, "quote": cited_text},
-        )
-
-        # With rebind_citations=False, stripping is conservatively skipped with cited_line
-        mig_no_rebind = state_migrate.migrate_state(
-            self.root, apply=True, strip_markdown=True, rebind_citations=False
-        )
-        self.assertTrue(any(s["path"] == cited_rel and s["reason"] == "cited_line" for s in mig_no_rebind["stripSkipped"]))
-        self.assertIn(f"# inbox-event {c_key}", cited_path.read_text(encoding="utf-8"))
-        self.assertIn(f"event:{c_key}", state_store.read_state(self.root, "project", cited_rec["id"])["appliedInboxEvents"])
-        self.assertEqual(vault_check.check_vault(self.root)["issues"]["total"], 0)
-
-        # With rebind_citations=True (default), Settings/State/ citations are atomically rebound & verified
-        mig_rebound = state_migrate.migrate_state(self.root, apply=True, strip_markdown=True)
-        self.assertEqual(mig_rebound["stripSkipped"], [])
-        self.assertGreaterEqual(mig_rebound["citationsRebound"], 2)
-        self.assertNotIn(f"# inbox-event {c_key}", cited_path.read_text(encoding="utf-8"))
-        new_cited_line = cited_path.read_text(encoding="utf-8").splitlines().index(cited_text) + 1
-        self.assertEqual(new_cited_line, cited_line - 1)
-        t_state = state_store.read_state(self.root, "task", t_ref["id"])
-        self.assertEqual(t_state["readiness"][0]["source"]["line"], new_cited_line)
-        self.assertEqual(vault_check.check_vault(self.root)["issues"]["total"], 0)
-
-        # External sealed Markdown citation (e.g. in Reports/) still blocks stripping even with rebind_citations=True
-        sealed_path = storage.create(self.root, "project", "В отчёте", "Цитируемая строка отчёта.\n", direction=area["id"])
-        sealed_rec = storage.read_record(sealed_path)
-        sealed_rel = sealed_path.relative_to(self.root).as_posix()
-        s_key = hashlib.sha256(b"sealed-key").hexdigest()
-        s_sig = hashlib.sha256(b"sealed-sig").hexdigest()
-        s_md = hashlib.sha256(sealed_path.read_bytes()).hexdigest()
-        sealed_path.write_text(
-            sealed_path.read_text(encoding="utf-8").replace(
-                "---\nЦитируемая строка отчёта.",
-                f"# inbox-event {s_key} {s_sig} {s_md} updated\n---\nЦитируемая строка отчёта.",
-                1,
-            ),
-            encoding="utf-8",
-        )
-        sealed_line = sealed_path.read_text(encoding="utf-8").splitlines().index("Цитируемая строка отчёта.") + 1
-        (self.root / "Reports").mkdir(exist_ok=True)
-        rep_src = json.dumps({"path": sealed_rel, "line": sealed_line, "quote": "Цитируемая строка отчёта."}, ensure_ascii=False)
-        (self.root / "Reports/Issue.md").write_text(
-            f"# Выпуск\n\n<!-- report-source: {rep_src} -->\n",
-            encoding="utf-8",
-        )
-        mig_sealed = state_migrate.migrate_state(self.root, apply=True, strip_markdown=True, rebind_citations=True)
-        self.assertTrue(any(s["path"] == sealed_rel and s["reason"] == "cited_line" for s in mig_sealed["stripSkipped"]))
-        self.assertIn(f"# inbox-event {s_key}", sealed_path.read_text(encoding="utf-8"))
-        (self.root / "Reports/Issue.md").unlink()
-        self.assertEqual(vault_check.check_vault(self.root)["issues"]["total"], 0)
-
-        # 6. Direction bucket also participates in state_store, composite revision, and vault_check
-        state_store.write_domain(self.root, "direction", area["id"], "briefHistory", [leg_change])
+        # 5. Direction bucket also participates in state_store, composite revision, and vault_check
+        sample_change = {
+            "before": {"text": "Старая сводка.", "author": "manual", "sources": [], "date": None},
+            "after": "Новая сводка.",
+            "actor": "manual",
+            "updated": "2026-11-25T10:00:00+00:00",
+        }
+        state_store.write_domain(self.root, "direction", area["id"], "briefHistory", [sample_change])
         area_detail = ws.get_record(area["id"])
         self.assertNotEqual(area_detail["revision"], storage.read_record(area_path)["revision"])
         area_edited = ws.edit_record({"id": area["id"], "revision": area_detail["revision"], "aliases": ["Ароматы"]})

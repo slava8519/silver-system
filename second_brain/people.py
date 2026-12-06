@@ -233,9 +233,9 @@ def _parse_facts(record, *, root=None):
     body = record["body"]
     lines = body.splitlines()
 
-    # Legacy read compatibility: if inline <!-- brain-fact --> or <!-- brain-version --> exists.
+    # Legacy read compatibility: parse any inline <!-- brain-fact --> / <!-- brain-version --> entries.
+    legacy_facts = {}
     if _FACT in body or _VERSION in body:
-        facts = {}
         versions = {}
         for i, line in enumerate(lines):
             if line.startswith(_FACT):
@@ -244,10 +244,10 @@ def _parse_facts(record, *, root=None):
                 if (type(fact["line"]) is not int or fact["line"] < 1
                         or not all(_single_line(fact[k]) for k in _FACT_FIELDS if k != "line")
                         or fact["kind"] not in _KINDS or fact["visibility"] not in _AREAS
-                        or fact["id"] in facts or fact["id"] != fact_id(record["id"], fact["sourceId"], fact)):
+                        or fact["id"] in legacy_facts or fact["id"] != fact_id(record["id"], fact["sourceId"], fact)):
                     raise ValueError("Проверьте поля и область видимости факта в карточке человека.")
                 snapshot = fact
-                facts[fact["id"]] = fact
+                legacy_facts[fact["id"]] = fact
                 fact["cardLine"] = record["body_start"] + i + 1
             elif line.startswith(_VERSION):
                 meta = _markup(line, _VERSION)
@@ -260,18 +260,19 @@ def _parse_facts(record, *, root=None):
             if i + 1 >= len(lines) or not lines[i + 1].startswith("> ") or not lines[i + 1][2:].strip():
                 raise ValueError("После метки факта или версии ожидается строка Markdown-цитаты.")
             snapshot["text"] = lines[i + 1][2:]
-        for fact in facts.values():
+        for fact in legacy_facts.values():
             state_meta = state_facts.get(fact["id"])
             extra_versions = list(state_meta.get("versions", ())) if isinstance(state_meta, dict) else []
             combined_versions = [*versions.get(fact["id"], ()), *extra_versions]
             known = [{"action": "imported", "text": fact["quote"]}, *combined_versions]
             fact["editedInFile"] = known[-1]["text"] != fact["text"]
             fact["history"] = known if fact["editedInFile"] else known[:-1]
-        return facts
 
-    # Pure CommonMark mode: scan ## Общие факты / ## Личные наблюдения and match against Settings/State/people/.
-    if not state_facts:
-        return {}
+    # Pure CommonMark mode (also parses clean blocks in mixed legacy+clean cards):
+    # scan ## Общие факты / ## Личные наблюдения and match against remaining Settings/State/people/.
+    remaining_state_facts = {fid: meta for fid, meta in state_facts.items() if fid not in legacy_facts}
+    if not remaining_state_facts:
+        return legacy_facts
     code, _ = fenced_lines(lines, comments=False)
     visible_blocks = []
     visibility = None
@@ -296,6 +297,10 @@ def _parse_facts(record, *, root=None):
             j = i + 1
             while j < len(lines) and j not in code and not lines[j].strip():
                 j += 1
+            if j < len(lines) and j not in code and lines[j].startswith(_FACT):
+                # Legacy <!-- brain-fact --> block inside a mixed card: already parsed above.
+                i = j + 2
+                continue
             if j >= len(lines) or j in code or not lines[j].startswith("> ") or not lines[j][2:].strip():
                 raise ValueError("После заголовка факта ожидается строка Markdown-цитаты.")
             quote_idx = j
@@ -328,10 +333,10 @@ def _parse_facts(record, *, root=None):
         i += 1
 
     if not visible_blocks:
-        return {}
+        return legacy_facts
 
     stored_payload = []
-    for fid, meta in state_facts.items():
+    for fid, meta in remaining_state_facts.items():
         fact_base, validated_versions = _validate_state_fact(record["id"], fid, meta)
         known_latest = validated_versions[-1]["text"] if validated_versions else fact_base["quote"]
         snap = meta.get("textSnapshot") or known_latest
@@ -368,7 +373,7 @@ def _parse_facts(record, *, root=None):
             if sto is not None:
                 downgraded[unmatched_personal_indices[p_i]] = sto
 
-    facts = {}
+    facts = dict(legacy_facts)
     for v_idx, sto, _ in matches:
         vis = visible_blocks[v_idx]
         effective_sto = sto if sto is not None else downgraded.get(v_idx)
@@ -383,13 +388,9 @@ def _parse_facts(record, *, root=None):
         fact["editedInFile"] = known[-1]["text"] != fact["text"]
         fact["history"] = known if fact["editedInFile"] else known[:-1]
         facts[fact["id"]] = fact
+    if legacy_facts and len(facts) > len(legacy_facts):
+        facts = dict(sorted(facts.items(), key=lambda item: item[1]["cardLine"]))
     return facts
-
-
-def _snapshot(fact, previous, text, action):
-    label = f"{_ACTIONS[action]} · {_KINDS[fact['kind']]} · строка источника {fact['line']}"
-    return (f"\n**{label}**\n\nБыло\n> {previous}\n\nСтало\n"
-            + _marker(_VERSION, {"id": fact["id"], "action": action}) + "\n> " + text + "\n")
 
 
 class People:

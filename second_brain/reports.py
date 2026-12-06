@@ -696,7 +696,7 @@ def read_issue_source(root, id, index):
         return report_sources.resolve(root, saved[index], _source_href(id, index), context=True)
 
 
-def _source_rows(root, sources, language, *, legacy=False):
+def _source_rows(root, sources, language):
     folder = storage._inside(root, "Reports")
     lines = [_EVIDENCE_HEADING[language], ""] if sources else []
     line_label = "line" if language == "en" else "строка"
@@ -706,8 +706,6 @@ def _source_rows(root, sources, language, *, legacy=False):
         link = storage.markdown_link(label, root / item["path"], folder)
         claim = storage.markdown_label(item["claim"]) + " — " if item.get("claim") else ""
         lines.append(f"- {claim}{quotes[0]}{storage.markdown_label(item['quote'])}{quotes[1]} · {link}")
-        if legacy:
-            lines.append(_SOURCE + storage.comment_json(item) + " -->")
     return lines
 
 
@@ -750,7 +748,15 @@ def _edited_sources(root, record, requested, newline):
     # exact link to the chosen template edition stay where the owner put them.
     language = "en" if any(line.startswith(_TEMPLATE_LINK["en"] + "[") for line in lines) else "ru"
     if is_legacy:
-        expected = _source_rows(root, saved, language, legacy=True)
+        visible_rows = _source_rows(root, saved, language)
+        expected = (
+            [*visible_rows[:2], *[
+                line
+                for row, item in zip(visible_rows[2:], saved)
+                for line in (row, _SOURCE + storage.comment_json(item) + " -->")
+            ]]
+            if saved else []
+        )
         start = next((i for i, raw in enumerate(lines) if raw.rstrip("\r\n") == _EVIDENCE_HEADING[language]), len(lines) - 1)
         if [line.rstrip("\r\n") for line in lines[start:start+len(expected)]] != expected:
             raise storage.ConflictError("Раздел оснований изменён вручную. Сверьте его Markdown перед заменой источников.")

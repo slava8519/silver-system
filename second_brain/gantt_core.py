@@ -489,18 +489,6 @@ def _row_fields(record, *, all_entries=False, with_lines=False, all_history=Fals
             "history": (changes if all_history else changes[-_MAX_HISTORY:])[::-1], "historyTotal": len(changes)}
 
 
-def _write_history(lines, change, newline):
-    entry = _CHANGE + storage.comment_json(change) + " -->" + newline
-    code, append_at = fenced_lines(lines)
-    last = next((n for n in reversed(range(len(lines))) if n not in code and lines[n].startswith(_CHANGE)), None)
-    if last is None:
-        lines.insert(append_at, newline + "## История Ганта" + newline + newline + entry)
-    else:
-        if not lines[last].endswith(("\r", "\n")):
-            entry = newline + entry
-        lines.insert(last + 1, entry)
-
-
 def write_entry(root, path, data, lines, newline, updated, accepted_manual_revision, *, record=None, state_out=None):
     field, actor, entry_id = data["field"], data["actor"], data.get("entryId")
     text = data.get("text")

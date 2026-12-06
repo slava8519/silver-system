@@ -12,7 +12,6 @@ from . import brief, link_sections, people, plan_transaction, state_store, stora
 
 _GROUPS = {"team": "People/Groups"}
 _PROFILE = "Settings/Owner.md"
-_HISTORY = ("<!-- people-history -->", "<!-- /people-history -->")
 _ROSTER = ("<!-- team-members -->", "<!-- /team-members -->")
 _CONTEXT = ("<!-- owner-context -->", "<!-- /owner-context -->")
 _SUMMARY_HEADING = "## О подразделении"
@@ -497,12 +496,6 @@ def _ensure_section(lines, bounds, heading, markers, newline):
         lines[-1] += newline
     lines.extend(line + newline for line in ("", heading, "", *markers))
     return len(lines) - 1
-
-
-def _log(lines, message, newline):
-    end = _ensure_section(lines, _bounds(lines, _HISTORY), "## История изменений", _HISTORY, newline)
-    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    lines.insert(end, f"- {stamp} · {message}{newline}")
 
 
 def _strip_legacy_team_markers(lines):

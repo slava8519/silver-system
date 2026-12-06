@@ -13,9 +13,6 @@ from . import evidence, plan_core, state_store, storage
 _KINDS = {"key_result": "Plans/OKR"}
 _OBJECTIVE_KINDS = {"objective": "Plans/OKR/Objectives"}
 _FIELDS = ("objective", "objective_id", "unit", "target")
-_HISTORY_START = "<!-- okr-measurements -->"
-_HISTORY_END = "<!-- /okr-measurements -->"
-_SOURCE = " <!-- okr-source: "
 _LABELS = ("id", "title", "objective", "direction", "unit")
 
 
@@ -211,43 +208,8 @@ def _measurement_to_state(row):
     return {"date": row["date"], "value": row["value"], "source": source}
 
 
-def _legacy_ledger(record):
-    """Visible dates and values are the record. The comment identifies their source."""
-    lines = record["body"].splitlines(keepends=True)
-    starts = [i for i, line in enumerate(lines) if line.rstrip("\r\n") == _HISTORY_START]
-    ends = [i for i, line in enumerate(lines) if line.rstrip("\r\n") == _HISTORY_END]
-    if not starts and not ends and _SOURCE not in record["body"]:
-        return [], None
-    if len(starts) != 1 or len(ends) != 1 or starts[0] >= ends[0]:
-        raise ValueError("Проверьте границы истории измерений в карточке ключевого результата.")
-    rows = []
-    for i in range(starts[0] + 1, ends[0]):
-        line = lines[i].rstrip("\r\n")
-        if _SOURCE not in line and not re.match(r"^- [0-9]{4}-[0-9]{2}-[0-9]{2} · ", line):
-            continue
-        try:
-            if not record.get("unit"):
-                raise ValueError
-            visible, raw_source = line.rsplit(_SOURCE, 1)
-            stamp, _, details = visible.removeprefix("- ").partition(" · ")
-            raw_value, _, suffix = details.partition(" ")
-            if (not line.startswith("- ") or not raw_source.endswith(" -->")
-                    or not suffix.startswith(storage.markdown_label(record["unit"]) + " · ")):
-                raise ValueError
-            date = _measured_date(stamp)
-            value = _number(raw_value)
-            source = evidence.linked_source(json.loads(raw_source[:-4]))
-            _check_quote(value, record["unit"], date, source["quote"], allow_counts=True)
-        except (KeyError, ValueError, TypeError) as error:
-            raise storage.ConflictError(
-                f'Проверьте измерение в «{record["title"]}», строка {i + record["body_start"]}.'
-            ) from error
-        rows.append((i, {"date": date, "value": value, "source": source}))
-    return rows, ends[0]
-
-
 def _ledger(record, *, root=None):
-    """Return measurements newest-first; reads canonical JSON first with legacy Markdown fallback."""
+    """Return measurements newest-first from canonical Settings/State/ JSON."""
     present, raw = state_store.get_domain(root, "key_result", record.get("id"), "measurements")
     if present:
         state_rel = state_store.relative_path(root, "key_result", record["id"])
@@ -268,7 +230,7 @@ def _ledger(record, *, root=None):
                 ) from error
             chronological.append({"date": date, "value": value, "source": source})
         return [(None, row) for row in reversed(chronological)], None
-    return _legacy_ledger(record)
+    return [], None
 
 
 def _check_revision(record, revision):

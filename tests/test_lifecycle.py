@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from examples.inbox_vault import generate as generate_inbox_vault
-from second_brain import lifecycle, people, storage, vault_check
+from second_brain import lifecycle, people, state_store, storage, vault_check
 from second_brain.batch import Batch
 from second_brain.cycles import Cycles
 from second_brain.dependencies import Dependencies
@@ -475,6 +475,60 @@ class LifecycleTests(unittest.TestCase):
         check = vault_check.check_vault(demo_root)
         self.assertEqual(check["status"], "ok", check)
         self.assertEqual(len(svc.detail(lydia["id"], personal=True)["facts"]), 4)
+
+    def test_merge_people_into_legacy_keep_preserves_all_facts_and_vault_check(self):
+        demo_root = Path(self.temp.name) / "legacy_keep_vault"
+        generate_inbox_vault(demo_root, with_teams=True)
+        svc = People(demo_root)
+        lydia = svc.detail(svc.candidates("Лидия Белова")[0]["id"], personal=True)
+        eva = svc.detail(svc.candidates("Ева Ланская")[0]["id"], personal=True)
+        kpath = demo_root / lydia["path"]
+        all_meta = list(state_store.read_state(demo_root, "person", lydia["id"])["facts"].values())
+        _, hdr = storage._parse_record(kpath, kpath.read_bytes(), kinds={"person"})
+
+        shared_meta = [m for m in all_meta if m["visibility"] == "shared"]
+        personal_meta = [m for m in all_meta if m["visibility"] == "personal"]
+        body = f"\n# {lydia['name']}\n"
+        if shared_meta:
+            body += "\n## Общие факты\n"
+            for idx, meta in enumerate(shared_meta):
+                payload = {k: meta[k] for k in people._FACT_FIELDS}
+                body += "\n### Факт · Тест · общее\n" + people._marker(people._FACT, payload) + f"\n> {meta['quote']}\n"
+                if idx == 0:
+                    body += (
+                        "\nСтало\n"
+                        + people._marker(people._VERSION, {"id": meta["id"], "action": "observed"})
+                        + f"\n> {meta['quote']}\n"
+                    )
+        if personal_meta:
+            body += "\n## Личные наблюдения\n"
+            for meta in personal_meta:
+                payload = {k: meta[k] for k in people._FACT_FIELDS}
+                body += "\n### Наблюдение · Тест · личное\n" + people._marker(people._FACT, payload) + f"\n> {meta['quote']}\n"
+        kpath.write_bytes(hdr + body.encode("utf-8"))
+        state_store.state_path(demo_root, "person", lydia["id"]).unlink()
+
+        lydia_legacy = svc.detail(lydia["id"], personal=True)
+        self.assertEqual(len(lydia_legacy["facts"]), len(all_meta))
+
+        res = lifecycle.merge_people(demo_root, lydia_legacy["id"], eva["id"], lydia_legacy["revision"], eva["revision"])
+        self.assertEqual(res["transferredFacts"], 1)
+        self.assertTrue((demo_root / res["archivedTo"]).is_file())
+
+        after_public = svc.detail(lydia["id"], personal=False)
+        after_private = svc.detail(lydia["id"], personal=True)
+        self.assertEqual(len(after_private["facts"]), len(all_meta) + res["transferredFacts"])
+        self.assertEqual(len(after_public["facts"]), len(shared_meta) + res["transferredFacts"])
+        self.assertEqual(len({f["id"] for f in after_private["facts"]}), len(all_meta) + res["transferredFacts"])
+
+        # Transferred fact is written as pure CommonMark + Settings/State/, never new legacy markers.
+        keep_text = kpath.read_text(encoding="utf-8")
+        self.assertEqual(keep_text.count(people._FACT), len(all_meta))
+        self.assertEqual(keep_text.count(people._VERSION), 1)
+        self.assertEqual(len(state_store.read_state(demo_root, "person", lydia["id"])["facts"]), 1)
+
+        check = vault_check.check_vault(demo_root)
+        self.assertEqual(check["status"], "ok", check)
 
     def test_edge_cases_bom_crlf_directions_task_archive_and_merge_conflicts(self):
         # 1. BOM + CRLF note rename + OKR citation preservation.
