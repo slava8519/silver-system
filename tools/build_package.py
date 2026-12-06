@@ -22,7 +22,7 @@ SKILLS = {
     "brain-chat-intake": "",
     "brain-intake": "references/queue.md",
     "brain-overview": "",
-    "brain-person": "references/teams.md",
+    "brain-person": "references/teams.md references/org-structure.md",
     "brain-plan": """
         references/cycles.md references/dependencies.md references/gantt.md references/okr-progress.md
         references/okr.md references/readiness-estimates.md references/schedule.md

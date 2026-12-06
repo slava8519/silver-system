@@ -5,14 +5,15 @@ description: Найти или создать карточку человека 
 
 Если подключён MCP-сервер `second-brain`, вызывай его инструменты напрямую (для чтения — `people_read`, для изменений — `people_manage`). К CLI (`second-brain --vault "$VAULT" ...` или `python3 -m second_brain --vault "$VAULT" ...`, если `second-brain` не в `PATH`) переходи только когда MCP недоступен.
 
-- **Жёсткий барьер приватности `People/`:** **никогда** не читай файлы `People/*.md` и `Settings/Owner.md` напрямую через `read_file`, `cat`, `grep` или `rg` — даже в CLI-режиме всегда иди только через `people_read` / `second-brain people` / `person` / `person-review` / `owner-context`.
-- Для «кто я в этом хранилище?» или «кто в моей команде?» начни с `people_read(action="owner_context", limit=5)`.
+- **Жёсткий барьер приватности `People/`:** **никогда** не читай файлы `People/*.md`, `People/Directory/*.md`, `People/Groups/*.md` и `Settings/Owner.md` напрямую через `read_file`, `cat`, `grep` или `rg` — даже в CLI-режиме всегда иди только через `people_read` / `second-brain people` / `person` / `person-review` / `owner-context` / `org-tree` / `org-chain`.
+- Для «кто я в этом хранилище?» или «кто в моей команде?» используй Turn-0 якорь `Active Vault Owner Context` из инструкций MCP (или `vault_overview(mode="attention").ownerAnchor`), а для полного списка и ссылок на строки — `people_read(action="owner_context", limit=20)`.
 - Для создания человека, ведения групп и выбора своей карточки/команды открой [команды людей, групп и владельца](references/teams.md).
+- Для иерархической оргструктуры компании (`org_tree`, `org_chain`), справочника `People/Directory/`, точечного обновления (`team_update`, `person_update`) и массовой транзакционной синхронизации (`org_sync`) открой [оргструктуру и массовый синк](references/org-structure.md).
 - Для сверки истории общих фактов у всех людей используй [общий проход по ваулту](../brain-vault/SKILL.md#обнови-все-сводки-и-истории).
 
 ## Поиск, факты, сверка и исправления
 
-- **Найти человека:** `people_manage(action="list", match="имя", limit=5)` (добавь `direction=ID` для фильтра по направлению; при нескольких совпадениях уточни выбор). CLI: `people --match "имя" --limit 5`.
+- **Найти человека или отдел:** `people_read(action="list", match="имя", limit=10)` (доступны фильтры `direction=ID`, `team_id=ID`, `subtree=true`, `placement="root"|"directory"|"all"`, `status="active"|"inactive"|"all"`, `leads_only=true`; `match` ищет по ФИО, алиасам, должности, фокусу, контактам и подразделению; CLI: `people --match "имя" --limit 10`). Для полнотекстового поиска по отделам и профилям — `vault_search(query="...", scopes=["team", "person"])`.
 - **Показать факты и ревизию:** `people_manage(action="show", id=ID, limit=10)` (фильтр `direction=ID`, следующая страница — `offset`, история прежних формулировок — `history=true`). CLI: `person ID --limit 10`.
 - **Граница личного и общего:** по умолчанию открываются и используются только `shared` факты. Передавай `personal=true` (`--personal`) ТОЛЬКО в явно запрошенном личном контексте этого человека и никогда не выноси личные сведения в общие сводки и отчёты.
 - **Пакет к перф-ревью или 1:1 (`review_packet`):** вызови `people_read(action="review_packet", id=ID, start="YYYY-MM-DD", end="YYYY-MM-DD", personal=false)` — за один вызов собираются датированные и недатированные (`undatedFacts`) факты карточки с определением даты по цитате или `Sources/Arrivals/`, связанные проекты и задачи (с их КР), а также события влияния в `Directions/` и `Archive/DirectionHistory/` (по общему `sourceId` или явному упоминанию имени/алиаса). По умолчанию `personal=false` строго исключает личные заметки; передавай `personal=true` только по прямому запросу владельца.

@@ -23,7 +23,7 @@ _SKILLS_INVENTORY = {
     "brain-chat-intake": (),
     "brain-intake": ("references/queue.md",),
     "brain-overview": (),
-    "brain-person": ("references/teams.md",),
+    "brain-person": ("references/teams.md", "references/org-structure.md"),
     "brain-plan": (
         "references/cycles.md",
         "references/dependencies.md",

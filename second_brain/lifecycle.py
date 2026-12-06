@@ -1321,7 +1321,7 @@ def _prepare_group_updates(
     merge_path: Path,
     merge_record: dict,
 ) -> tuple[list[tuple], list[str]]:
-    """Prepare People/Groups edits replacing or deduplicating merge_id memberships."""
+    """Prepare People/Groups edits replacing or deduplicating merge_id memberships and leads."""
     from datetime import datetime, timezone
 
     keep_id, merge_id = keep_record["id"], merge_record["id"]
@@ -1334,21 +1334,25 @@ def _prepare_group_updates(
         g_lines = g_record["body"].splitlines(keepends=True)
         is_legacy = teams._ROSTER[0] in g_record["body"] or teams._ROSTER[1] in g_record["body"] or "<!-- person-id:" in g_record["body"]
         links, _ = teams.read_group_links(root, g_path, g_record)
-        if merge_id not in links:
+        leads, _ = teams.read_group_leads(root, g_path, g_record)
+        in_members = merge_id in links
+        in_leads = merge_id in leads
+        if not in_members and not in_leads:
             continue
         merge_link = storage.markdown_link(merge_record["title"], merge_path, g_path.parent)
         keep_link = storage.markdown_link(keep_record["title"], keep_path, g_path.parent)
-        idx = links[merge_id][1]
-        if keep_id in links:
-            if idx >= 0:
-                if is_legacy and teams._link_marker(g_lines[idx], "person") is not None:
+        state_updates: dict = {}
+
+        def _rewrite_or_remove_idx(idx, has_keep, legacy_marker=False):
+            if idx < 0:
+                return
+            if has_keep:
+                if legacy_marker and teams._link_marker(g_lines[idx], "person") is not None:
                     teams._remove_link(g_lines, idx, "person")
                 else:
                     link_sections.remove_clean_link(g_lines, idx, root=root, card_dir=g_path.parent, norm_rel=merge_rel)
-            new_ids = [pid for pid in links if pid != merge_id]
-        else:
-            if idx >= 0:
-                if is_legacy and teams._link_marker(g_lines[idx], "person") is not None:
+            else:
+                if legacy_marker and teams._link_marker(g_lines[idx], "person") is not None:
                     g_lines[idx] = _replace_marker_and_link_on_line(
                         g_lines[idx], root, g_path.parent, "person",
                         merge_id, keep_id, merge_rel, merge_path, keep_path, keep_record["title"],
@@ -1359,46 +1363,113 @@ def _prepare_group_updates(
                         old_target_rel=merge_rel, old_target_path=merge_path, new_target_path=keep_path,
                     )
                     line_txt = rewritten.decode("utf-8")
-                    # Also update displayed person name if it matched merge_record["title"]
                     old_lbl = f"[{storage.markdown_label(merge_record['title'])}]("
                     new_lbl = f"[{storage.markdown_label(keep_record['title'])}]("
                     g_lines[idx] = line_txt.replace(old_lbl, new_lbl, 1)
-            new_ids = [keep_id if pid == merge_id else pid for pid in links]
-        if is_legacy:
+
+        # Edit higher line indices first so removals don't shift indices of earlier sections.
+        edits = []
+        if in_members:
+            edits.append((links[merge_id][1], "members"))
+        if in_leads:
+            edits.append((leads[merge_id][1], "leads"))
+        for idx, section_kind in sorted(edits, key=lambda item: item[0], reverse=True):
+            if section_kind == "members":
+                _rewrite_or_remove_idx(idx, keep_id in links, legacy_marker=is_legacy)
+            else:
+                _rewrite_or_remove_idx(idx, keep_id in leads, legacy_marker=False)
+        if is_legacy and in_members:
             teams._strip_legacy_team_markers(g_lines)
         g_after = g_header + "".join(g_lines).encode("utf-8")
         storage._parse_record(g_path, g_after, kinds=teams._GROUPS)
         updates.append((g_path, g_before, g_after))
         updated_paths.append(g_path.relative_to(root).as_posix())
-        # Sync Settings/State/teams/<gid>.json
-        _, existing_mem = state_store.get_domain(root, "team", g_record["id"], "members")
-        path_by_id = {}
-        if isinstance(existing_mem, list):
-            for item in existing_mem:
-                if isinstance(item, dict) and item.get("id") and item.get("path"):
-                    path_by_id[item["id"]] = item["path"]
-        path_by_id[keep_id] = keep_rel
+
+        path_by_id = {keep_id: keep_rel}
         for line in g_lines:
             for _, _, norm in link_sections.extract_line_links(root, g_path.parent, line.rstrip("\r\n")):
-                if norm.startswith("People/") and not norm.startswith("People/Groups/"):
+                if norm.startswith("People/"):
                     cid = link_sections.read_card_id(root, norm, ("person",))
                     if cid:
                         path_by_id[cid] = norm
-        members_state = [
-            {"id": pid, **({"path": path_by_id[pid]} if pid in path_by_id else {})}
-            for pid in dict.fromkeys(new_ids)
-        ]
+        if in_members:
+            _, existing_mem = state_store.get_domain(root, "team", g_record["id"], "members")
+            if isinstance(existing_mem, list):
+                for item in existing_mem:
+                    if isinstance(item, dict) and item.get("id") and item.get("path") and item["id"] not in path_by_id:
+                        path_by_id[item["id"]] = item["path"]
+            new_mem_ids = [pid for pid in links if pid != merge_id] if keep_id in links else [keep_id if pid == merge_id else pid for pid in links]
+            state_updates["members"] = [
+                {"id": pid, **({"path": path_by_id[pid]} if pid in path_by_id else {})}
+                for pid in dict.fromkeys(new_mem_ids)
+            ]
+        if in_leads:
+            _, existing_leads = state_store.get_domain(root, "team", g_record["id"], "leads")
+            if isinstance(existing_leads, list):
+                for item in existing_leads:
+                    if isinstance(item, dict) and item.get("id") and item.get("path") and item["id"] not in path_by_id:
+                        path_by_id[item["id"]] = item["path"]
+            new_lead_ids = [pid for pid in leads if pid != merge_id] if keep_id in leads else [keep_id if pid == merge_id else pid for pid in leads]
+            state_updates["leads"] = [
+                {"id": pid, **({"path": path_by_id[pid]} if pid in path_by_id else {})}
+                for pid in dict.fromkeys(new_lead_ids)
+            ]
         _, existing_hist = state_store.get_domain(root, "team", g_record["id"], "history")
         hist = list(existing_hist) if isinstance(existing_hist, list) else []
         hist.append({
             "updated": stamp,
             "message": f"Объединён участник · {teams._identity_link(merge_link, merge_id)} → {teams._identity_link(keep_link, keep_id)}",
         })
+        state_updates["history"] = hist
         s_path, s_before, s_after = state_store.prepare_domains(
-            root, "team", g_record["id"], {"members": members_state, "history": hist}
+            root, "team", g_record["id"], state_updates
         )
         if s_after != s_before:
             updates.append((s_path, s_before, s_after, g_path))
+    return updates, updated_paths
+
+
+def _prepare_person_manager_updates(
+    root: Path,
+    keep_path: Path,
+    keep_record: dict,
+    merge_path: Path,
+    merge_record: dict,
+) -> tuple[list[tuple], list[str]]:
+    """Rewrite ## Руководитель links in other People/ cards pointing to merge_id."""
+    keep_id, merge_id = keep_record["id"], merge_record["id"]
+    keep_rel = keep_path.relative_to(root).as_posix()
+    merge_rel = merge_path.relative_to(root).as_posix()
+    updates: list[tuple] = []
+    updated_paths: list[str] = []
+    service = people.People(root)
+    for p_path, p_before, p_record in service._cards():
+        if p_record["id"] in (keep_id, merge_id):
+            continue
+        mgr_id, mgr_idx, _ = people.read_person_manager(root, p_path, p_record)
+        if mgr_id != merge_id:
+            continue
+        p_header, p_body_bytes = _split_frontmatter(p_before)
+        p_lines = p_body_bytes.decode("utf-8").splitlines(keepends=True)
+        if mgr_idx is not None and mgr_idx >= 0 and mgr_idx < len(p_lines):
+            rewritten, _ = _rewrite_links_in_text(
+                p_lines[mgr_idx].encode("utf-8"), root, p_path.parent, p_path.parent,
+                old_target_rel=merge_rel, old_target_path=merge_path, new_target_path=keep_path,
+            )
+            line_txt = rewritten.decode("utf-8")
+            old_lbl = f"[{storage.markdown_label(merge_record['title'])}]("
+            new_lbl = f"[{storage.markdown_label(keep_record['title'])}]("
+            p_lines[mgr_idx] = line_txt.replace(old_lbl, new_lbl, 1)
+        p_after = p_header + "".join(p_lines).encode("utf-8")
+        storage._parse_record(p_path, p_after, kinds={"person"})
+        if p_after != p_before:
+            updates.append((p_path, p_before, p_after))
+        s_path, s_before, s_after = state_store.prepare_domains(
+            root, "person", p_record["id"], {"manager": {"id": keep_id, "path": keep_rel}}
+        )
+        if s_after != s_before:
+            updates.append((s_path, s_before, s_after, p_path if p_after != p_before else None))
+        updated_paths.append(p_path.relative_to(root).as_posix())
     return updates, updated_paths
 
 
@@ -1579,6 +1650,14 @@ def merge_people(
         header_patch = {"aliases": combined_aliases} if combined_aliases != keep_record["aliases"] else {}
         new_keep_header = storage._patch_header(keep_header, keep_record, header_patch)
         keep_body = keep_body_bytes.decode("utf-8")
+        clear_keep_manager = False
+        keep_mgr_id, _, _ = people.read_person_manager(root, keep_path, keep_record)
+        if keep_mgr_id == merge_id:
+            # Avoid creating a self-manager cycle when keep's manager is being merged into keep.
+            kb_lines = keep_body.splitlines(keepends=True)
+            link_sections.replace_section_content(kb_lines, people._MANAGER_HEADING, None, newline)
+            keep_body = "".join(kb_lines)
+            clear_keep_manager = True
         if additions:
             if keep_is_legacy:
                 if keep_body and not keep_body.endswith(("\r", "\n")):
@@ -1593,9 +1672,14 @@ def merge_people(
         parsed_keep, _ = storage._parse_record(keep_path, keep_after, kinds={"person"})
         keep_state_ops = []
         keep_state_bytes = state_store._UNSET
+        keep_state_updates = {}
         if not keep_is_legacy and keep_state_facts:
+            keep_state_updates["facts"] = keep_state_facts
+        if clear_keep_manager:
+            keep_state_updates["manager"] = None
+        if keep_state_updates:
             s_path, s_before, s_after = state_store.prepare_domains(
-                root, "person", keep_id, {"facts": keep_state_facts}
+                root, "person", keep_id, keep_state_updates
             )
             if s_after != s_before:
                 keep_state_ops.append((s_path, s_before, s_after, keep_path))
@@ -1613,6 +1697,7 @@ def merge_people(
         )
 
         group_updates, updated_groups = _prepare_group_updates(root, keep_path, keep_record, merge_path, merge_record)
+        manager_updates, updated_managers = _prepare_person_manager_updates(root, keep_path, keep_record, merge_path, merge_record)
         owner_updates = _prepare_owner_update(root, keep_path, keep_record, merge_path, merge_record)
         receipt_updates, updated_receipts = _prepare_receipt_updates(
             root, keep_path, keep_id, merge_path, merge_id, fact_id_map
@@ -1634,6 +1719,8 @@ def merge_people(
             "updatedReceipts": updated_receipts,
             "revision": parsed_keep["revision"],
         }
+        if updated_managers:
+            result["updatedManagers"] = updated_managers
         if dry_run:
             return result
 
@@ -1643,6 +1730,7 @@ def merge_people(
             (keep_path, keep_before, keep_after),
             *keep_state_ops,
             *group_updates,
+            *manager_updates,
             *owner_updates,
             *receipt_updates,
             (archive_path, None, merge_archived_bytes),

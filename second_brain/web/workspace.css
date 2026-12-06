@@ -263,10 +263,36 @@ summary.folder-row:is(:hover,:focus-visible) { background: #edf2e6; }
 .team-item .editor-feedback { grid-column: 1/-1; }
 .team-item .intake-action { font-size: 13px; }
 .team-item .record-side { max-width: none; }
+.org-breadcrumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 4px 0 10px; font-size: 13px; }
+.org-crumb-sep { color: var(--muted); }
+.org-manager-line, .org-profile-meta { margin: 4px 0 10px; font-size: 14px; }
+.org-scope-bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 14px; }
+.org-scope-tab[aria-current="page"] { font-weight: 600; border-color: var(--work-moss); color: var(--work-ink); }
+.org-tree-panel .org-filter-input { width: 100%; max-width: 420px; }
+.org-tree { margin-top: 12px; display: grid; gap: 6px; }
+.org-node { border-left: 2px solid var(--work-stroke); padding-left: 12px; }
+.org-node[data-depth="0"] { border-left: none; padding-left: 0; }
+.org-branch > summary { list-style: none; cursor: pointer; }
+.org-branch > summary::-webkit-details-marker { display: none; }
+.org-node-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 14px; padding: 6px 0; }
+.org-node-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.org-node-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 13px; }
+.org-kind-badge, .org-status-badge, .org-lead-badge { font-size: 12px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--work-stroke); }
+.org-lead-prefix { color: var(--muted); }
+.org-counts { color: var(--muted); }
+.org-node-summary { width: 100%; margin: 2px 0 0; font-size: 13px; }
+.org-children { margin-left: 10px; display: grid; gap: 4px; }
+.org-chain-toggle { margin: 8px 0 12px; }
+.org-chain-panel { margin-top: 10px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 24px; }
+.org-chain-group h4 { margin: 0 0 6px; font-size: 14px; }
+.org-chain-list { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 14px; }
 @media (max-width: 650px) {
   .team-context-fields { grid-template-columns: minmax(0,1fr); }
   .team-item { grid-template-columns: minmax(0,1fr); }
   .team-item > :nth-child(2) { justify-self: start; }
+  .org-node-head { flex-direction: column; align-items: flex-start; }
+  .org-children { margin-left: 4px; }
+  .org-chain-panel { grid-template-columns: minmax(0,1fr); }
 }
 @media (max-width: 1260px) {
   .masthead .local-status { display: none; }

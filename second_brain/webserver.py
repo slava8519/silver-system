@@ -31,6 +31,7 @@ from .inbox_activity import inbox_activity
 from .offplan_gantt import OffplanGantt
 from .okr import KeyResults
 from .okr_progress import Progress, enrich_card
+from . import org_graph
 from .people import People
 from .plan_dates import Deadlines
 from .plan_scope import set_scope
@@ -487,28 +488,73 @@ class Handler(BaseHTTPRequestHandler):
         return attention.overview_attention(self.server.vault.root)
 
     def _team_request(self, path, data, *, post):
-        reads = {"/api/teams", "/api/team", "/api/person/teams", "/api/people/context"}
+        reads = {"/api/teams", "/api/team", "/api/person/teams", "/api/people/context",
+                 "/api/org/tree", "/api/org/chain"}
         writes = {"/api/people/create", "/api/teams/create", "/api/teams/rename",
-                  "/api/teams/member", "/api/people/context"}
+                  "/api/teams/member", "/api/teams/update", "/api/people/update", "/api/people/context"}
         if path not in (writes if post else reads):
             return False
-        service = Teams(self.server.vault.root)
+        root = self.server.vault.root
+        service = Teams(root)
         status = 200
         if not post:
-            page = {"limit": int(data.get("limit", 20)), "offset": int(data.get("offset", 0))}
-            if path == "/api/teams":
-                result = service.list(match=data.get("match", ""), **page)
-            elif path == "/api/team":
-                result = service.show(data.get("id"), **page)
-            elif path == "/api/person/teams":
-                result = service.for_person(data.get("id"), match=data.get("match", ""), **page)
+            if path == "/api/org/tree":
+                depth = int(data.get("depth", 5))
+                result = org_graph.org_tree(
+                    root,
+                    root_id=data.get("rootId") or None,
+                    depth=depth,
+                    include_members=data.get("includeMembers") in ("1", "true"),
+                    include_inactive=data.get("includeInactive") in ("1", "true"),
+                )
+            elif path == "/api/org/chain":
+                result = org_graph.org_chain(
+                    root,
+                    data.get("id", ""),
+                    include_peers=data.get("includePeers") in ("1", "true"),
+                )
             else:
-                result = service.context(**page)
-        elif path in ("/api/people/create", "/api/teams/create"):
-            if data.keys() != {"name", "requestId"}:
+                page = {"limit": int(data.get("limit", 20)), "offset": int(data.get("offset", 0))}
+                if path == "/api/teams":
+                    result = service.list(match=data.get("match", ""), **page)
+                elif path == "/api/team":
+                    result = service.show(data.get("id"), **page)
+                elif path == "/api/person/teams":
+                    result = service.for_person(data.get("id"), match=data.get("match", ""), **page)
+                else:
+                    result = org_graph.owner_context(root, **page)
+        elif path == "/api/people/create":
+            allowed = {"name", "requestId", "placement", "role", "focus", "contacts", "status", "manager", "aliases", "externalId"}
+            if not {"name", "requestId"}.issubset(data.keys()) or data.keys() - allowed:
                 raise ValueError("Для создания укажите имя и ключ запроса.")
-            create = service.create_person if path == "/api/people/create" else service.create
-            result = create(data["name"], request_id=data["requestId"])
+            result = service.create_person(
+                data["name"],
+                request_id=data["requestId"],
+                placement=data.get("placement", "root"),
+                role=data.get("role"),
+                focus=data.get("focus"),
+                contacts=data.get("contacts"),
+                status=data.get("status"),
+                external_id=data.get("externalId"),
+                aliases=data.get("aliases"),
+                manager=data.get("manager"),
+            )
+            status = 201
+        elif path == "/api/teams/create":
+            allowed = {"name", "requestId", "groupKind", "summary", "parent", "leads", "status", "aliases", "externalId"}
+            if not {"name", "requestId"}.issubset(data.keys()) or data.keys() - allowed:
+                raise ValueError("Для создания укажите имя и ключ запроса.")
+            result = service.create(
+                data["name"],
+                request_id=data["requestId"],
+                group_kind=data.get("groupKind"),
+                summary=data.get("summary"),
+                parent=data.get("parent"),
+                leads=data.get("leads"),
+                status=data.get("status"),
+                aliases=data.get("aliases"),
+                external_id=data.get("externalId"),
+            )
             status = 201
         elif path == "/api/teams/rename":
             if data.keys() != {"id", "name", "revision"}:
@@ -518,6 +564,30 @@ class Handler(BaseHTTPRequestHandler):
             if data.keys() != {"id", "person", "present", "revision"} or type(data["present"]) is not bool:
                 raise ValueError("Укажите команду, участника, действие и прочитанную версию.")
             result = service.member(data["id"], data["person"], present=data["present"], revision=data["revision"])
+        elif path == "/api/teams/update":
+            if "id" not in data or "revision" not in data:
+                raise ValueError("Укажите ID подразделения и прочитанную версию.")
+            key_map = {
+                "parent": "parent", "leads": "leads", "groupKind": "group_kind", "group_kind": "group_kind",
+                "summary": "summary", "status": "status", "aliases": "aliases",
+                "externalId": "external_id", "external_id": "external_id", "name": "name",
+            }
+            if data.keys() - {"id", "revision", *key_map}:
+                raise ValueError("В запросе обновления подразделения есть неподдерживаемые поля.")
+            changes = {key_map[k]: data[k] for k in data if k in key_map}
+            result = service.update(data["id"], data["revision"], **changes)
+        elif path == "/api/people/update":
+            if "id" not in data or "revision" not in data:
+                raise ValueError("Укажите ID человека и прочитанную версию.")
+            key_map = {
+                "role": "role", "focus": "focus", "contacts": "contacts", "manager": "manager",
+                "status": "status", "aliases": "aliases", "externalId": "external_id",
+                "external_id": "external_id", "name": "name",
+            }
+            if data.keys() - {"id", "revision", *key_map}:
+                raise ValueError("В запросе обновления карточки человека есть неподдерживаемые поля.")
+            changes = {key_map[k]: data[k] for k in data if k in key_map}
+            result = People(root).update(data["id"], data["revision"], **changes)
         else:
             if "revision" not in data or not ({"owner", "team"} & data.keys()) or data.keys() - {"revision", "owner", "team"}:
                 raise ValueError("Укажите прочитанную версию профиля и выбор человека или команды.")
@@ -907,9 +977,21 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, Inbox(self.server.vault.root).preview(params.get("path", ""),
                        int(params.get("start", 1)), int(params.get("limit", 30))))
         elif path == "/api/people":
-            self._send(200, people.candidate_page(params.get("match", ""), limit=int(params.get("limit", 20)),
-                                                  direction_id=params.get("direction"),
-                                                  offset=int(params.get("offset", 0))))
+            self._send(
+                200,
+                org_graph.list_people(
+                    self.server.vault.root,
+                    match=params.get("match", ""),
+                    direction_id=params.get("direction"),
+                    team_id=params.get("teamId") or None,
+                    subtree=params.get("subtree") in ("1", "true"),
+                    placement=params.get("placement") or None,
+                    status=params.get("status") or "active",
+                    leads_only=params.get("leadsOnly") in ("1", "true"),
+                    limit=int(params.get("limit", 20)),
+                    offset=int(params.get("offset", 0)),
+                ),
+            )
         elif path == "/api/person":
             card = people.detail(params.get("id", ""), personal=params.get("personal") == "1")
             if "direction" in params:

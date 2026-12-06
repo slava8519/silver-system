@@ -1,7 +1,7 @@
 ---
 type: doc
 schema_version: 1
-updated: 2026-12-05
+updated: 2026-12-07
 status: proposed
 ---
 
@@ -17,9 +17,10 @@ This proposal from 21 November 2026 describes the structure of a new user vault.
 | Processed Inbox item | `Archive/Inbox/` | The file under its familiar name after processing (optionally disabled via `archive_copy: false` in `Settings/Inbox.md` when keeping only the single original is preferred). Citations point to the verified original in `Sources/Originals/`. |
 | Area | `Directions/` | An ongoing area of activity and primary workspace: summary (**Коротко**), live desk items (**На столе**, mixing managed entries and manual Obsidian bullets), recent events (**Последнее**) with monthly rolling archives in `Archive/DirectionHistory/`, optional `next_step`, and relationships. |
 | Knowledge, idea, or decision | `Notes/` | A piece of information worth keeping on its own, whether or not it relates to a task or project. |
-| Person | `People/` | One person’s roles across contexts, interactions, and observations. |
-| Group of people | `People/Groups/` | A team, family, or other group with its own ID and links to each member’s canonical person card. |
-| Owner profile | `Settings/Owner.md` | The person card and team the owner explicitly chose for questions about “me” or “my team.” |
+| Person (close circle) | `People/` | One person (owner, direct team, close circle): roles, contacts, focus, `status`, optional manager (`## Руководитель`), verified facts, and observations. |
+| People directory | `People/Directory/` | Compact cards for wider company colleagues (`placement: directory`) without empty PerfRew or personal sections. Changing teams updates group links without moving the file. |
+| Group / org unit | `People/Groups/` | A team, department, division, family, or other group with its own ID, optional `group_kind`, `status`, summary, parent unit, leads, and member links. |
+| Owner profile | `Settings/Owner.md` | The person card and team the owner explicitly chose for questions about “me” or “my team”; a compact shared anchor (`Active Vault Owner Context`) is injected at turn 0 into MCP `instructions` and `overview --attention`. |
 | Project | `Projects/` | A finite outcome, its status, and optional agreed start (`project_start`) and due (`due`) dates. The card body holds the summary and project events, with links to their sources. A project can span several plans. |
 | Task or milestone | `Tasks/` | A stable ID, title, agreed due date, forecast, confirmed completion, date history, and predecessors. A separate dated readiness history distinguishes observed facts from estimates. |
 | Plan or cycle | `Plans/` | The projects explicitly included in the plan, the selected work items and their hierarchy, the history of decisions to include projects and select their work, the closure date, and the recorded outcome. |
@@ -42,9 +43,11 @@ The vault root contains `Home.md` and `Start-Here.md`. The names are readable, a
 
 One person can work on several projects, participate in different areas, be a customer, or be someone you know socially. Keep one card for that person. “Team,” “Customers,” and “Family” can be groups, filters, or views over the same directory.
 
-A basic card has a stable ID, a name, aliases, and relationships. Add contact details, roles, agreements, dated observations, and availability as needed. To credit someone with a contribution, record evidence of what they did. A name and job title alone cannot establish that. Each observation identifies a date, a source, and the work it concerns.
+A basic card has a stable ID, a name, aliases, and relationships. Optional profile fields include `role`, `focus`, `contacts`, `status` (`active`/`inactive`), `external_id`, an explicit direct manager (`## Руководитель`), agreements, dated observations, and availability. To credit someone with a contribution, record evidence of what they did. A name and job title alone cannot establish that. Each observation identifies a date, a source, and the work it concerns.
 
-In **People**, the owner selects their own card and team. To answer “Who on my team should I ask?”, Codex checks the group membership and the recorded facts about its members. It cites the line in the group card for membership and a line in the original source for the person’s role. [Me and my team](guide.en.md#me-and-my-team)
+Flat groups in `People/Groups/` are enough for small contact lists. For larger organizations, units in `People/Groups/` can form a tree (parent unit, leads, summary, `group_kind`), and broader company colleagues can live in `People/Directory/` without cluttering the `People/` root. Every card remains in one unified directory with one canonical ID.
+
+In **People**, the owner selects their own card and team. A compact shared anchor (`Active Vault Owner Context`: owner, org path, manager, and active direct team) is delivered to the AI assistant at turn 0 when MCP connects. To answer “Who on my team should I ask?”, the assistant checks group membership and recorded facts about its members, citing the line in the group card for membership and a line in the original source for the person’s role. [Me and my team](guide.en.md#me-and-my-team)
 
 The location depends on what you want to record.
 

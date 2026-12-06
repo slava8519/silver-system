@@ -29,6 +29,8 @@ SERVER_INSTRUCTIONS = (
     "tools (read_file, cat, grep, rg) — always go through people_read (personal=false by default) "
     "or CLI `second-brain person` / `owner-context`; keep People/ personal observations private "
     "unless the owner explicitly asks for personal context. "
+    "For colleagues, departments, responsibilities, or escalation chains across the company, use "
+    "people_read(action='org_tree' | 'org_chain' | 'list') and vault_search(scopes=['person', 'team']). "
     "To open or restart the local Web UI in the system browser, call "
     "open_web(open_browser=true) or open_web(restart=true, open_browser=true) "
     "instead of shell commands or an embedded webview browser. "
@@ -461,8 +463,8 @@ def _tool_definitions():
         {
             "name": "people_manage",
             "description": (
-                "List/show/create people, verify fact evidence, correct facts, manage teams and membership, "
-                "and read or set owner context."
+                "List/show/create/update people, verify fact evidence, correct facts, manage teams/org hierarchy, "
+                "inspect org_tree/org_chain, and read or set owner context."
             ),
             "inputSchema": {
                 "type": "object",
@@ -477,6 +479,11 @@ def _tool_definitions():
                             "team_show",
                             "team_member",
                             "team_rename",
+                            "team_update",
+                            "person_update",
+                            "org_tree",
+                            "org_chain",
+                            "org_sync",
                             "owner_context",
                             "evidence",
                             "correct",
@@ -488,10 +495,38 @@ def _tool_definitions():
                     "name": {"type": "string"},
                     "text": {"type": "string"},
                     "kind": {"type": "string", "enum": ["person", "team"], "default": "person"},
+                    "placement": {"type": "string", "enum": ["root", "directory", "all"]},
                     "match": {"type": "string"},
                     "direction": {"type": "string"},
+                    "team_id": {"type": "string"},
+                    "subtree": {"type": "boolean", "default": False},
+                    "leads_only": {"type": "boolean", "default": False},
+                    "root_id": {"type": "string"},
+                    "depth": {"type": "integer", "minimum": 1, "maximum": 12, "default": 3},
+                    "include_members": {"type": "boolean", "default": False},
+                    "include_inactive": {"type": "boolean", "default": False},
+                    "include_peers": {"type": "boolean", "default": False},
                     "person": {"type": "string"},
                     "present": {"type": "boolean"},
+                    "parent": {"type": ["string", "null"]},
+                    "leads": {"type": ["array", "null"], "items": {"type": "string"}},
+                    "group_kind": {"type": ["string", "null"], "enum": ["company", "division", "department", "team", "group", None]},
+                    "summary": {"type": ["string", "null"]},
+                    "status": {"type": ["string", "null"]},
+                    "role": {"type": ["string", "null"]},
+                    "focus": {"type": ["string", "null"]},
+                    "contacts": {"type": ["string", "array", "object", "null"]},
+                    "manager": {"type": ["string", "null"]},
+                    "aliases": {"type": ["array", "null"], "items": {"type": "string"}},
+                    "external_id": {"type": ["string", "null"]},
+                    "units": {"type": "array", "items": {"type": "object"}, "description": "Org units for action='org_sync' (supports unit_path, name, parent_path_or_id, group_kind, summary, aliases, external_id, status)."},
+                    "people": {"type": "array", "items": {"type": "object"}, "description": "People entries for action='org_sync' (name, aliases, role, focus, contacts, units, lead_of, manager, external_id, status, placement)."},
+                    "payload_path": {"type": "string", "description": "Optional path to a JSON file containing {units, people, ...} for large org_sync payloads."},
+                    "mode": {"type": "string", "enum": ["upsert", "full"], "default": "upsert"},
+                    "default_placement": {"type": "string", "enum": ["directory", "root"], "default": "directory"},
+                    "source_path": {"type": "string", "description": "Optional relative source path in Sources/Originals/ or Inbox/ for org_sync audit history."},
+                    "dry_run": {"type": "boolean", "default": True},
+                    "plan_hash": {"type": "string", "description": "Required SHA-256 planHash from dry_run=true when applying org_sync with dry_run=false."},
                     "owner": {"type": ["string", "null"]},
                     "team": {"type": ["string", "null"]},
                     "revision": {"type": "string"},
@@ -916,20 +951,42 @@ def _tool_definitions():
         {
             "name": "people_read",
             "description": (
-                "Read-only inspection of people cards, shared/personal facts, teams, fact evidence, "
-                "owner/team context, and consolidated person review packets (action='review_packet')."
+                "Read-only inspection of people directory (filterable by team/subtree/placement/status/leads_only), "
+                "shared/personal facts, teams, org hierarchy tree (org_tree), reporting/escalation chain (org_chain), "
+                "fact evidence, owner/team context, and consolidated person review packets (review_packet)."
             ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["list", "show", "teams", "team_show", "owner_context", "evidence", "review_packet"],
+                        "enum": [
+                            "list",
+                            "show",
+                            "teams",
+                            "team_show",
+                            "org_tree",
+                            "org_chain",
+                            "owner_context",
+                            "evidence",
+                            "review_packet",
+                        ],
                     },
                     "id": {"type": "string"},
                     "fact_id": {"type": "string"},
                     "match": {"type": "string"},
                     "direction": {"type": "string"},
+                    "person": {"type": "string"},
+                    "team_id": {"type": "string"},
+                    "subtree": {"type": "boolean", "default": False},
+                    "placement": {"type": "string", "enum": ["root", "directory", "all"]},
+                    "status": {"type": "string", "enum": ["active", "inactive", "all"], "default": "active"},
+                    "leads_only": {"type": "boolean", "default": False},
+                    "root_id": {"type": "string"},
+                    "depth": {"type": "integer", "minimum": 1, "maximum": 12, "default": 3},
+                    "include_members": {"type": "boolean", "default": False},
+                    "include_inactive": {"type": "boolean", "default": False},
+                    "include_peers": {"type": "boolean", "default": False},
                     "start": {"type": "string"},
                     "end": {"type": "string"},
                     "personal": {"type": "boolean", "default": False},

@@ -444,8 +444,8 @@ def run(args):
             if warnings:
                 result["warnings"] = warnings
             if args.with_owner_context:
-                from .teams import Teams
-                context = Teams(root).context(limit=min(args.limit, 20))
+                from . import org_graph
+                context = org_graph.owner_context(root, limit=min(args.limit, 20))
                 result["ownerContext"] = brief.owner_context(context) if args.brief else context
             return result
         hits = search.search(root, args.query, args.limit, history=args.history, warnings=warnings)

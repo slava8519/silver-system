@@ -41,9 +41,14 @@ def add_commands(commands):
     process.add_argument("--fact", action="append", required=True, nargs=5,
                          metavar=("ВИД", "НАПРАВЛЕНИЕ", "ДОСТУП", "СТРОКА", "ЦИТАТА"),
                          help="role/fact/observation, ID направления, shared/personal, номер и выдержка")
-    people = commands.add_parser("people", help="найти людей по имени, алиасу или направлению")
+    people = commands.add_parser("people", help="найти людей по имени, алиасу, роли, подразделению или направлению")
     people.add_argument("--match", default="")
     people.add_argument("--direction")
+    people.add_argument("--team-id", dest="team_id", help="ID подразделения/группы")
+    people.add_argument("--subtree", action="store_true", help="включая вложенные подразделения")
+    people.add_argument("--placement", choices=("root", "directory", "all"), default=None, help="размещение карточки: root, directory или all")
+    people.add_argument("--status", choices=("active", "inactive", "all"), default="active", help="фильтр по статусу (по умолчанию active)")
+    people.add_argument("--leads-only", dest="leads_only", action="store_true", help="только руководители подразделений")
     _page_options(people)
     person = commands.add_parser("person", help="получить роли и факты выбранного человека")
     person.add_argument("id", nargs="?")
@@ -162,8 +167,19 @@ def run(root, args):
             request["remaining"] = args.remaining
         return Inbox(root).process(request)
     if args.command == "people":
-        return People(root).candidate_page(args.match, limit=args.limit,
-                                           direction_id=args.direction, offset=args.offset)
+        from . import org_graph
+        return org_graph.list_people(
+            root,
+            match=args.match,
+            direction_id=args.direction,
+            team_id=getattr(args, "team_id", None),
+            subtree=bool(getattr(args, "subtree", False)),
+            placement=getattr(args, "placement", None),
+            status=getattr(args, "status", "active"),
+            leads_only=bool(getattr(args, "leads_only", False)),
+            limit=args.limit,
+            offset=args.offset,
+        )
     if args.command == "evidence":
         return Inbox(root).fact_evidence(args.id, args.fact_id, args.personal)
     if args.command == "person-correct":

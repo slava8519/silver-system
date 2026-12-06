@@ -524,3 +524,166 @@ def compact_project_gantt(view):
     if "items" in view:
         out["items"] = [_compact_task_row(item) for item in view["items"]]
     return out
+
+
+def _compact_org_lead(lead):
+    if not isinstance(lead, dict):
+        return lead
+    out = {k: lead[k] for k in ("id", "name", "role", "missing") if k in lead and lead[k] is not None}
+    if "name" in out:
+        out["name"] = clip_text(out["name"], 90)
+    if "role" in out:
+        out["role"] = clip_text(out["role"], 70)
+    return out
+
+
+def _compact_org_tree_node(node):
+    out = {
+        k: node[k]
+        for k in ("id", "name", "groupKind", "status", "memberCount", "totalSubtreeCount", "childCount", "truncatedChildren")
+        if k in node and node[k] is not None
+    }
+    if node.get("summary"):
+        out["summary"] = clip_text(node["summary"], 140)
+    if node.get("leads"):
+        out["leads"] = [_compact_org_lead(lead) for lead in node["leads"]]
+    if "members" in node:
+        out["members"] = [
+            {
+                k: (clip_text(m[k], 80) if k in ("name", "role", "focus") else m[k])
+                for k in ("id", "name", "role", "focus", "status")
+                if k in m and m[k] is not None
+            }
+            for m in node["members"]
+        ]
+    if node.get("children"):
+        out["children"] = [_compact_org_tree_node(child) for child in node["children"]]
+    return out
+
+
+def compact_org_tree(payload):
+    """Compact org_tree by keeping counts, leads, clipped summaries, and nested tree structure."""
+    return {
+        "roots": [_compact_org_tree_node(root) for root in payload.get("roots", ())],
+        "totalUnits": payload.get("totalUnits", 0),
+        "totalPeople": payload.get("totalPeople", 0),
+        "unassignedCount": payload.get("unassignedCount", 0),
+    }
+
+
+def compact_org_chain(payload):
+    """Compact org_chain by preserving IDs, paths, escalation links, and concise roles."""
+    out = {"entityType": payload.get("entityType")}
+    if payload.get("entityType") == "person":
+        p = payload.get("person") or {}
+        out["person"] = {
+            k: (clip_text(p[k], 100) if k in ("name", "role", "focus") else p[k])
+            for k in ("id", "name", "path", "role", "focus", "status", "placement")
+            if k in p and p[k] is not None
+        }
+        if payload.get("manager") is not None:
+            m = payload["manager"]
+            out["manager"] = {
+                k: m[k] for k in ("id", "name", "role", "path", "via", "viaTeamName", "missing")
+                if k in m and m[k] is not None
+            }
+        if payload.get("explicitManager") is not None:
+            em = payload["explicitManager"]
+            out["explicitManager"] = {
+                k: em[k] for k in ("id", "name", "role", "path", "missing")
+                if k in em and em[k] is not None
+            }
+        out["orgPath"] = [
+            {
+                "id": n["id"],
+                "name": clip_text(n["name"], 90),
+                **({"groupKind": n["groupKind"]} if n.get("groupKind") else {}),
+                "leads": [_compact_org_lead(l) for l in n.get("leads", ())],
+            }
+            for n in payload.get("orgPath", ())
+        ]
+        out["units"] = [
+            {
+                k: u[k] for k in ("id", "name", "groupKind", "isLead", "isMember", "orgPath")
+                if k in u and u[k] is not None
+            }
+            for u in payload.get("units", ())
+        ]
+        out["escalationChain"] = [
+            {
+                k: e[k] for k in ("id", "name", "role", "via", "viaTeamName", "missing")
+                if k in e and e[k] is not None
+            }
+            for e in payload.get("escalationChain", ())
+        ]
+        out["directReports"] = [
+            {
+                k: (clip_text(r[k], 90) if k in ("name", "role") else r[k])
+                for k in ("id", "name", "role", "via")
+                if k in r and r[k] is not None
+            }
+            for r in payload.get("directReports", ())
+        ]
+        if payload.get("ledUnits"):
+            out["ledUnits"] = [
+                {
+                    "id": u["id"],
+                    "name": clip_text(u["name"], 90),
+                    "memberCount": u.get("memberCount", 0),
+                    "totalSubtreeCount": u.get("totalSubtreeCount", 0),
+                    "childUnits": [
+                        {"id": c["id"], "name": clip_text(c["name"], 90), "memberCount": c.get("memberCount", 0)}
+                        for c in u.get("childUnits", ())
+                    ],
+                }
+                for u in payload["ledUnits"]
+            ]
+        if "peers" in payload:
+            out["peers"] = [
+                {k: r[k] for k in ("id", "name", "role") if k in r and r[k] is not None}
+                for r in payload["peers"]
+            ]
+        return out
+
+    # entityType == "team"
+    t = payload.get("team") or {}
+    out["team"] = {
+        k: (clip_text(t[k], 140) if k == "summary" else t[k])
+        for k in ("id", "name", "path", "groupKind", "status", "summary")
+        if k in t and t[k] is not None
+    }
+    if payload.get("parent") is not None:
+        out["parent"] = payload["parent"]
+    out["leads"] = [_compact_org_lead(l) for l in payload.get("leads", ())]
+    out["orgPath"] = [
+        {
+            "id": n["id"],
+            "name": clip_text(n["name"], 90),
+            **({"groupKind": n["groupKind"]} if n.get("groupKind") else {}),
+            "leads": [_compact_org_lead(l) for l in n.get("leads", ())],
+        }
+        for n in payload.get("orgPath", ())
+    ]
+    out["escalationChain"] = [
+        {k: e[k] for k in ("id", "name", "role", "viaTeamName", "missing") if k in e and e[k] is not None}
+        for e in payload.get("escalationChain", ())
+    ]
+    out["childUnits"] = [
+        {
+            "id": c["id"],
+            "name": clip_text(c["name"], 90),
+            **({"groupKind": c["groupKind"]} if c.get("groupKind") else {}),
+            "leads": [_compact_org_lead(l) for l in c.get("leads", ())],
+            "memberCount": c.get("memberCount", 0),
+            "totalSubtreeCount": c.get("totalSubtreeCount", 0),
+        }
+        for c in payload.get("childUnits", ())
+    ]
+    out["memberCount"] = payload.get("memberCount", 0)
+    out["totalSubtreeCount"] = payload.get("totalSubtreeCount", 0)
+    if "peers" in payload:
+        out["peers"] = [
+            {"id": s["id"], "name": clip_text(s["name"], 90), "leads": [_compact_org_lead(l) for l in s.get("leads", ())]}
+            for s in payload["peers"]
+        ]
+    return out

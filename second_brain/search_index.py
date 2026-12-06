@@ -10,19 +10,21 @@ from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from urllib.parse import unquote
 
-from . import archive_reader, cycle_snapshots, okr_core, plan_core, project_layout, search_sections, state_store, storage
+from . import archive_reader, cycle_snapshots, okr_core, plan_core, project_layout, search_sections, state_store, storage, teams
 from .markdown_sections import headings as markdown_headings, prose_lines
-from .people import People
+from .people import People, person_placement, read_person_manager
 from .text_utils import _normalize, word_stems
 
 
-_VERSION = 18  # Sources/Extracted searchable attachment text sidecars.
+_VERSION = 19  # Org structure: team & shared person profile indexing, org_entities cache, privacy-delta sync.
 MAX_PLAIN_BYTES = 2 * 1024 * 1024
 _THEMATIC_BREAK = re.compile(r"[-*_](?:\s*[-*_]){2,}")
 _MD_ONLY = frozenset({".md"})
 _TEXT_EXTENSIONS = frozenset({".md", ".txt"})
 _TASK_EVIDENCE_FIELDS = ("status", "due", "next_step", "start", "baseline", "forecast", "completed", "task_kind")
 _KR_EVIDENCE_FIELDS = ("objective", "unit", "target")
+_PERSON_PROFILE_FIELDS = ("title", "aliases", "role", "focus", "contacts", "status")
+_TEAM_HEADER_FIELDS = ("title", "aliases", "group_kind", "status")
 _SCHEMA = """
 CREATE TABLE metadata(signature TEXT NOT NULL);
 CREATE TABLE documents(
@@ -31,6 +33,19 @@ CREATE TABLE documents(
     revision TEXT, brief_names TEXT, project_id TEXT, archive_signature TEXT, person_warning INTEGER NOT NULL);
 CREATE INDEX documents_id ON documents(id);
 CREATE INDEX documents_type_id ON documents(type, id);
+CREATE TABLE org_entities(
+    path TEXT PRIMARY KEY, entity_type TEXT NOT NULL, id TEXT NOT NULL,
+    title TEXT NOT NULL, aliases TEXT NOT NULL DEFAULT '[]',
+    role TEXT, focus TEXT, contacts TEXT, status TEXT NOT NULL DEFAULT 'active',
+    placement TEXT, group_kind TEXT, summary TEXT, external_id TEXT,
+    parent_id TEXT, manager_id TEXT,
+    lead_ids TEXT NOT NULL DEFAULT '[]', member_ids TEXT NOT NULL DEFAULT '[]');
+CREATE INDEX org_entities_type_id ON org_entities(entity_type, id);
+CREATE INDEX org_entities_parent ON org_entities(parent_id);
+CREATE TABLE private_source_refs(
+    person_path TEXT NOT NULL, source_id TEXT NOT NULL, line INTEGER NOT NULL,
+    PRIMARY KEY(person_path, source_id, line));
+CREATE INDEX private_source_refs_source ON private_source_refs(source_id);
 CREATE TABLE lines(
     key INTEGER PRIMARY KEY, document INTEGER NOT NULL, line INTEGER NOT NULL, text TEXT NOT NULL,
     heading TEXT NOT NULL DEFAULT '',
@@ -173,6 +188,8 @@ def _signature(db):
         return None
     # A partially lost database can retain metadata and its matching signature.
     db.execute("""SELECT documents.key,lines.key,fragments.rowid FROM documents,lines,fragments LIMIT 0""")
+    db.execute("""SELECT path FROM org_entities LIMIT 0""")
+    db.execute("""SELECT source_id FROM private_source_refs LIMIT 0""")
     row = db.execute("SELECT signature FROM metadata").fetchone()
     return row[0] if row else None
 
@@ -288,9 +305,50 @@ def _lines(path, record, facts=(), *, private_lines=None, root=None):
     _source_lines = search_sections.source_lines
     kind_type = record["type"]
     if kind_type == "person":
+        if record.get("_skipped"):
+            return
         for fact in facts:
             if fact["visibility"] == "shared":
                 yield (fact["cardLine"], fact["text"], "", "", False, fact["id"], fact["kind"], fact["direction"], False)
+        raw = record.get("raw")
+        if raw:
+            raw_lines = raw.splitlines()
+            field_lines = record.get("field_lines") or {}
+            for key in _PERSON_PROFILE_FIELDS:
+                line_no = field_lines.get(key)
+                if not line_no or not 1 <= line_no <= len(raw_lines):
+                    continue
+                if key == "aliases" and not record.get("aliases"):
+                    continue
+                if key in ("role", "focus", "contacts") and record.get(key) is None:
+                    continue
+                if key == "status" and not record.get("status"):
+                    continue
+                yield (line_no, raw_lines[line_no - 1].rstrip(), "", "", False, None, "profile" if key != "title" else "title", None, False)
+        return
+    if kind_type == "team":
+        raw_lines = record["raw"].splitlines()
+        field_lines = record.get("field_lines") or {}
+        for key in _TEAM_HEADER_FIELDS:
+            line_no = field_lines.get(key)
+            if not line_no or not 1 <= line_no <= len(raw_lines):
+                continue
+            if key == "aliases" and not record.get("aliases"):
+                continue
+            if key == "group_kind" and not record.get("group_kind"):
+                continue
+            if key == "status" and not record.get("status"):
+                continue
+            yield (line_no, raw_lines[line_no - 1].rstrip(), "", "", False, None, "title" if key == "title" else "field", None, False)
+        body_lines = record["body"].splitlines()
+        base = record["body_start"]
+        org_meta = record.get("_org_meta") or {}
+        for line_no, text in org_meta.get("summaryLines", ()):
+            yield (line_no, text, "О подразделении", "", True, None, "summary", None, False)
+        for heading_label, line_no in org_meta.get("linkLines", ()):
+            idx = line_no - base
+            if 0 <= idx < len(body_lines) and body_lines[idx].strip():
+                yield (line_no, body_lines[idx].rstrip(), heading_label, "", False, None, "link", None, False)
         return
     if kind_type in ("unmanaged", "inbox", "original"):
         raw_lines = record["text"].splitlines()
@@ -393,7 +451,63 @@ def _load_record(db, root, path, relative, archive_owners, skipped, *, include_e
             record["project_id"] = record.get("project")
         return record, ()
     if top == "People":
+        try:
+            raw_bytes = path.read_bytes()
+        except OSError:
+            return None, ()
+        try:
+            team_rec, _ = storage._parse_record(path, raw_bytes, kinds=teams._GROUPS)
+        except storage.UnmanagedMarkdown:
+            team_rec = None
+        except ValueError:
+            team_rec = None
+        if team_rec is not None:
+            try:
+                state_store.apply_revision(root, team_rec)
+                summary_text, sum_win = teams.read_group_summary(root, team_rec)
+                parent_id, parent_idx, _, _ = teams.read_group_parent(root, path, team_rec)
+                leads, _ = teams.read_group_leads(root, path, team_rec)
+                members, _ = teams.read_group_links(root, path, team_rec)
+            except (ValueError, OSError):
+                return None, ()
+            body_lines = team_rec["body"].splitlines()
+            base = team_rec["body_start"]
+            summary_lines = []
+            if sum_win is not None:
+                _, b_start, b_end = sum_win
+                for idx in range(b_start, b_end):
+                    if body_lines[idx].strip():
+                        summary_lines.append((base + idx, body_lines[idx].strip()))
+            link_lines = []
+            if parent_id is not None and parent_idx is not None and parent_idx >= 0:
+                link_lines.append(("Подчинение", base + parent_idx))
+            for _, idx in leads.values():
+                if idx >= 0:
+                    link_lines.append(("Руководитель", base + idx))
+            for _, idx in members.values():
+                if idx >= 0:
+                    link_lines.append(("Участники", base + idx))
+            team_rec["raw"] = raw_bytes.decode("utf-8")
+            team_rec["_org_meta"] = {
+                "summary": summary_text,
+                "parentId": parent_id,
+                "leadIds": list(leads.keys()),
+                "memberIds": list(members.keys()),
+                "summaryLines": summary_lines,
+                "linkLines": link_lines,
+            }
+            return team_rec, ()
         _, record, facts = next(People(root).fact_cards((path,), skipped=skipped.append), (path, None, ()))
+        if record is not None:
+            record["_skipped"] = bool(skipped)
+            if not skipped:
+                record["raw"] = raw_bytes.decode("utf-8")
+                record["_placement"] = person_placement(root, path)
+                try:
+                    mgr_id, _, _ = read_person_manager(root, path, record)
+                except ValueError:
+                    mgr_id = None
+                record["_manager_id"] = mgr_id
         return record, facts
     if top in storage.KINDS.values():
         try:
@@ -445,6 +559,115 @@ def _private_source_lines(root):
     return masked
 
 
+def _load_private_refs(db):
+    """Load current personal source line map directly from SQLite private_source_refs."""
+    masked = {}
+    for row in db.execute("SELECT source_id, line FROM private_source_refs"):
+        masked.setdefault(row["source_id"], set()).add(row["line"])
+    return masked
+
+
+def _upsert_org_entity(db, relative, record):
+    kind = record["type"]
+    if kind == "person" and not record.get("_skipped"):
+        contacts_json = (
+            json.dumps(record["contacts"], ensure_ascii=False)
+            if record.get("contacts") is not None
+            else None
+        )
+        db.execute(
+            """INSERT OR REPLACE INTO org_entities(
+                   path, entity_type, id, title, aliases, role, focus, contacts,
+                   status, placement, group_kind, summary, external_id,
+                   parent_id, manager_id, lead_ids, member_ids
+               ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                relative, "person", record["id"], record["title"],
+                json.dumps(record.get("aliases") or [], ensure_ascii=False),
+                record.get("role"), record.get("focus"), contacts_json,
+                record.get("status") or "active", record.get("_placement") or "root",
+                None, None, record.get("external_id"),
+                None, record.get("_manager_id"), "[]", "[]",
+            ),
+        )
+    elif kind == "team":
+        meta = record.get("_org_meta") or {}
+        db.execute(
+            """INSERT OR REPLACE INTO org_entities(
+                   path, entity_type, id, title, aliases, role, focus, contacts,
+                   status, placement, group_kind, summary, external_id,
+                   parent_id, manager_id, lead_ids, member_ids
+               ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                relative, "team", record["id"], record["title"],
+                json.dumps(record.get("aliases") or [], ensure_ascii=False),
+                None, None, None,
+                record.get("status") or "active", None,
+                record.get("group_kind"), meta.get("summary"), record.get("external_id"),
+                meta.get("parentId"), None,
+                json.dumps(meta.get("leadIds") or [], ensure_ascii=False),
+                json.dumps(meta.get("memberIds") or [], ensure_ascii=False),
+            ),
+        )
+
+
+def _refresh_team_fts_suffixes(db):
+    """Keep team title FTS terms_suffix enriched with ancestor names, leads, and members."""
+    people_names = {}
+    team_rows = {}
+    for row in db.execute(
+        "SELECT entity_type, id, title, parent_id, lead_ids, member_ids FROM org_entities"
+    ):
+        if row["entity_type"] == "person":
+            people_names[row["id"]] = row["title"]
+        elif row["entity_type"] == "team":
+            team_rows[row["id"]] = {
+                "title": row["title"],
+                "parent_id": row["parent_id"],
+                "lead_ids": json.loads(row["lead_ids"]) if row["lead_ids"] else [],
+                "member_ids": json.loads(row["member_ids"]) if row["member_ids"] else [],
+            }
+    if not team_rows:
+        return
+    for row in db.execute(
+        """SELECT l.key AS rowid, d.id AS team_id, l.terms_suffix
+           FROM lines l JOIN documents d ON d.key=l.document
+           WHERE d.type='team' AND l.kind='title'"""
+    ).fetchall():
+        tid = row["team_id"]
+        unit = team_rows.get(tid)
+        if unit is None:
+            continue
+        parts = []
+        seen = {tid}
+        cur = unit["parent_id"]
+        while cur and cur not in seen and cur in team_rows:
+            seen.add(cur)
+            parts.append(team_rows[cur]["title"])
+            cur = team_rows[cur]["parent_id"]
+        for pid in (*unit["lead_ids"], *unit["member_ids"]):
+            pname = people_names.get(pid)
+            if pname:
+                parts.append(pname)
+        desired = (" " + _normalize(" ".join(parts))) if parts else ""
+        if desired == row["terms_suffix"]:
+            continue
+        rowid = row["rowid"]
+        db.execute(
+            """INSERT INTO fragments(fragments,rowid,title_terms,alias_terms,heading_terms,body_terms)
+               SELECT 'delete',rowid,title_terms,alias_terms,heading_terms,body_terms FROM fragment_terms
+               WHERE rowid=?""",
+            (rowid,),
+        )
+        db.execute("UPDATE lines SET terms_suffix=? WHERE key=?", (desired, rowid))
+        db.execute(
+            """INSERT INTO fragments(rowid,title_terms,alias_terms,heading_terms,body_terms)
+               SELECT rowid,title_terms,alias_terms,heading_terms,body_terms FROM fragment_terms
+               WHERE rowid=?""",
+            (rowid,),
+        )
+
+
 def _index_file(db, root, relative, stamp, archive_owners, state_map, *, arc_map=None, include_extended=False, private_sources=None):
     path = storage._inside(root, relative)
     md_stamp = stamp.split("|", 1)[0]
@@ -469,6 +692,19 @@ def _index_file(db, root, relative, stamp, archive_owners, state_map, *, arc_map
                    (record["id"], record["type"], record["title"], json.dumps(aliases, ensure_ascii=False),
                     _normalize(" ".join(aliases)), record.get("direction"), record["revision"], names,
                     record.get("project_id"), archive_signature, key))
+        if record["type"] in ("person", "team"):
+            _upsert_org_entity(db, relative, record)
+        if record["type"] == "person" and facts:
+            pers_rows = [
+                (relative, fact["sourceId"], fact["line"])
+                for fact in facts
+                if fact["visibility"] == "personal"
+            ]
+            if pers_rows:
+                db.executemany(
+                    "INSERT OR IGNORE INTO private_source_refs(person_path,source_id,line) VALUES (?,?,?)",
+                    pers_rows,
+                )
         masked_lines = None
         if record["type"] in ("inbox", "original") and private_sources is not None:
             masked_lines = private_sources.get(record["revision"])
@@ -491,11 +727,14 @@ def _update_documents(db, root, files, previous, changed, state_map, *, arc_map=
                       WHERE rowid IN (SELECT key FROM lines WHERE document=?)""", (key,))
         db.execute("DELETE FROM lines WHERE document=?", (key,))
         db.execute("DELETE FROM documents WHERE key=?", (key,))
+        if relative.startswith("People/") or previous[relative]["type"] in ("person", "team"):
+            db.execute("DELETE FROM org_entities WHERE path=?", (relative,))
+            db.execute("DELETE FROM private_source_refs WHERE person_path=?", (relative,))
     archive_owners = {}
     for relative, stamp in files.items():
         if relative in changed:
             if private_sources is None and relative.startswith(("Inbox/", "Sources/Originals/", "Sources/Extracted/")):
-                private_sources = _private_source_lines(root)
+                private_sources = _load_private_refs(db)
             _index_file(db, root, relative, stamp, archive_owners, state_map, arc_map=arc_map,
                         include_extended=include_extended, private_sources=private_sources)
 
@@ -506,7 +745,7 @@ def _owner_states(db):
 
 
 def _sync(db, root, files, state_map, arc_map, signature, *, include_extended=False):
-    previous = {row["path"]: row for row in db.execute("SELECT key,path,stamp,type,id FROM documents")}
+    previous = {row["path"]: row for row in db.execute("SELECT key,path,stamp,type,id,revision FROM documents")}
     names = files.keys() | previous.keys()
     changed = set()
     for name in names:
@@ -518,22 +757,56 @@ def _sync(db, root, files, state_map, arc_map, signature, *, include_extended=Fa
         if cur != prev["stamp"]:
             changed.add(name)
     archives = {name for name in names if name.startswith(("Archive/ProjectHistory/", "Archive/DirectionHistory/"))}
-    person_changed = any(
-        name.startswith("People/") or (name in previous and previous[name]["type"] == "person")
-        for name in changed
-    )
-    removed_person_facts = any(previous[name]["type"] == "person" for name in changed & previous.keys())
-    private_sources = None
-    if person_changed and include_extended:
-        private_sources = _private_source_lines(root)
-        # Re-evaluate Inbox/, Sources/Originals/, and Sources/Extracted/ whenever People/ privacy classifications change.
-        changed |= {
-            name for name in names
-            if name.startswith(("Inbox/", "Sources/Originals/", "Sources/Extracted/"))
-        }
+    non_archive_changed = changed - archives
+    people_changed = {
+        name for name in non_archive_changed
+        if name.startswith("People/") or (name in previous and previous[name]["type"] in ("person", "team"))
+    }
+    other_changed = non_archive_changed - people_changed
+
+    had_person_facts_deleted = False
+    if people_changed:
+        prev_person_keys = [
+            previous[name]["key"]
+            for name in people_changed & previous.keys()
+            if previous[name]["type"] == "person"
+        ]
+        if prev_person_keys:
+            placeholders = ",".join("?" for _ in prev_person_keys)
+            had_person_facts_deleted = db.execute(
+                f"SELECT 1 FROM lines WHERE document IN ({placeholders}) AND fact_id IS NOT NULL LIMIT 1",
+                prev_person_keys,
+            ).fetchone() is not None
+
+    old_private = _load_private_refs(db) if (people_changed and include_extended) else None
     owners_before = _owner_states(db) if archives else {}
-    _update_documents(db, root, files, previous, changed - archives, state_map, arc_map=arc_map,
-                      include_extended=include_extended, private_sources=private_sources)
+
+    if people_changed:
+        _update_documents(db, root, files, previous, people_changed, state_map, arc_map=arc_map,
+                          include_extended=include_extended)
+        _refresh_team_fts_suffixes(db)
+
+    private_sources = None
+    changed_sids = set()
+    if people_changed and include_extended:
+        new_private = _load_private_refs(db)
+        changed_sids = {
+            sid for sid in (old_private.keys() | new_private.keys())
+            if old_private.get(sid) != new_private.get(sid)
+        }
+        private_sources = new_private
+        if changed_sids:
+            # Re-index ONLY the Inbox/Originals/Extracted files whose personal-line masking actually changed.
+            other_changed |= {
+                name for name in names
+                if name.startswith(("Inbox/", "Sources/Originals/", "Sources/Extracted/"))
+                and (name not in previous or previous[name]["revision"] in changed_sids)
+            }
+
+    if other_changed:
+        _update_documents(db, root, files, previous, other_changed, state_map, arc_map=arc_map,
+                          include_extended=include_extended, private_sources=private_sources)
+
     if archives:
         # Routine edits of a card's active journal leave its cold parts indexed.
         owners_after = _owner_states(db)
@@ -547,7 +820,7 @@ def _sync(db, root, files, state_map, arc_map, signature, *, include_extended=Fa
         _update_documents(db, root, files, previous, changed_archives, state_map, arc_map=arc_map, include_extended=include_extended)
     if db.execute("""SELECT 1 FROM documents WHERE type='person' GROUP BY id HAVING count(*)>1""").fetchone():
         raise ValueError("Один ID человека найден в нескольких карточках.")
-    if removed_person_facts:
+    if had_person_facts_deleted or changed_sids:
         # An owner can make a previously shared fact private. Merge FTS tombstones
         # while secure_delete is on so the old terms leave the on-disk cache too.
         db.execute("INSERT INTO fragments(fragments) VALUES ('optimize')")

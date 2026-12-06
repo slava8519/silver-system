@@ -129,7 +129,8 @@ class TeamTests(unittest.TestCase):
                                          owner=person["id"], team=groups[2]["id"])
         self.assertNotIn("Личная подробность", repr(profile))
         self.assertNotIn("эксперименты", repr(profile))
-        self.assertEqual(set(profile["members"][0]), {"id", "name", "path", "line"})
+        self.assertEqual(set(profile["members"][0]), {"id", "name", "path", "line", "placement", "status"})
+        self.assertNotIn("facts", profile["members"][0])
 
     def test_file_moves_missing_cards_and_explicit_clear(self):
         person = self.person("Алекс")

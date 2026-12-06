@@ -19,7 +19,10 @@ from .schedule import schedule_history
 _FOLDERS = (*storage.KINDS.values(), "Tasks", "Plans", "People", "Reports",
             reports.TEMPLATES, reports.SERIES)
 _FIELDS = {
-    **dict.fromkeys(storage.KINDS, ()), "person": (), "team": (), "task": planning.TASK_SCALARS,
+    **dict.fromkeys(storage.KINDS, ()),
+    "person": (*storage.PERSON_OPTIONAL_SCALARS, "contacts"),
+    "team": storage.TEAM_OPTIONAL_SCALARS,
+    "task": planning.TASK_SCALARS,
     "plan": (cycles.CYCLE_SEAL,), "objective": ("plan_id",), "key_result": okr._FIELDS, "gantt_group": GROUP_FIELDS,
     "report_issue": reports._ISSUE_FIELDS, "report_series": reports._SERIES_FIELDS,
     "weekly_review": ("plan_id",), "report_template": reports._TEMPLATE_FIELDS,
@@ -184,7 +187,23 @@ def _check_sources(root, path, source_lines, report, *, prefix="okr", subject="�
                               f"Не удалось прочитать основание {subject}: {location}.")
 
 
-def _body_links(root, record, path, report, declared_archives):
+def _unresolved_section_links(root, path, record, heading, allowed_kinds):
+    """Yield (line_no, norm_rel) for relative links inside `heading` that don't resolve to a live card."""
+    lines = record["body"].splitlines()
+    window = teams.link_sections.section_window(lines, heading)
+    if window is None:
+        return
+    _, body_start, end = window
+    code, _ = fenced_lines([line.rstrip("\r\n") for line in lines], comments=False)
+    for i in range(body_start, end):
+        if i in code or not lines[i].strip():
+            continue
+        for _, _, norm in teams.link_sections.extract_line_links(root, path.parent, lines[i]):
+            if norm.startswith("People/") and teams.link_sections.read_card_id(root, norm, allowed_kinds) is None:
+                yield record["body_start"] + i, norm
+
+
+def _body_links(root, record, path, report, declared_archives, *, org_ctx=None):
     """Yield (stable ID, expected kind, one-based source line)."""
     kind, base = record["type"], record["body_start"]
     relative = path.relative_to(root).as_posix()
@@ -248,10 +267,63 @@ def _body_links(root, record, path, report, declared_archives):
     elif kind == "report_issue":
         reports.issue_content(record, root=root)
     elif kind == "person":
+        if record.get("status") is not None:
+            try:
+                storage.validate_person_status(record["status"])
+            except ValueError as error:
+                report.add("record.status", path, record["field_lines"].get("status", 1), str(error))
+        if record.get("contacts") is not None:
+            try:
+                storage.validate_contacts(record["contacts"])
+            except ValueError as error:
+                report.add("record.contacts", path, record["field_lines"].get("contacts", 1), str(error))
+        mgr_id, mgr_idx, _ = people.read_person_manager(root, path, record)
+        if mgr_id is not None:
+            mgr_line = base + max(mgr_idx if mgr_idx is not None else 0, 0)
+            if mgr_id == record["id"]:
+                report.add("org.self_manager", path, mgr_line, "Человек не может быть собственным руководителем.")
+            else:
+                yield mgr_id, "person", mgr_line
+        elif mgr_id is None:
+            for uline, unorm in _unresolved_section_links(root, path, record, people._MANAGER_HEADING, ("person",)):
+                report.add("record.reference", path, uline, f"Не удалось найти карточку руководителя по ссылке {unorm}.")
+        if org_ctx is not None:
+            org_ctx["person_status"][record["id"]] = (record.get("status") or "active", record["title"])
         for fact in people._parse_facts(record, root=root).values():
             report.fact_source(path, fact)
             yield fact["direction"], "direction", fact["cardLine"] - 1
     elif kind == "team":
+        if record.get("group_kind") is not None:
+            try:
+                storage.validate_group_kind(record["group_kind"])
+            except ValueError as error:
+                report.add("record.group_kind", path, record["field_lines"].get("group_kind", 1), str(error))
+        if record.get("status") is not None:
+            try:
+                storage.validate_team_status(record["status"])
+            except ValueError as error:
+                report.add("record.status", path, record["field_lines"].get("status", 1), str(error))
+        parent_id, parent_idx, _, _ = teams.read_group_parent(root, path, record)
+        if parent_id is not None:
+            p_line = base + max(parent_idx if parent_idx is not None else 0, 0)
+            yield parent_id, "team", p_line
+            if org_ctx is not None:
+                org_ctx["team_parents"][record["id"]] = (parent_id, path, p_line)
+        else:
+            for uline, unorm in _unresolved_section_links(root, path, record, teams._PARENT_HEADING, ("team",)):
+                report.add("record.reference", path, uline, f"Не удалось найти родительское подразделение по ссылке {unorm}.")
+        leads, _ = teams.read_group_leads(root, path, record)
+        resolved_lead_lines = {base + max(idx, 0) for _, idx in leads.values() if idx >= 0}
+        for uline, unorm in _unresolved_section_links(root, path, record, teams._LEADS_HEADING, ("person",)):
+            if uline not in resolved_lead_lines:
+                report.add("record.reference", path, uline, f"Не удалось найти руководителя по ссылке {unorm}.")
+        lead_entries = []
+        for identifier, index in leads.values():
+            lead_line = base + max(index, 0)
+            yield identifier, "person", lead_line
+            lead_entries.append((identifier, lead_line))
+        if org_ctx is not None:
+            org_ctx["team_leads"].append((record["id"], record.get("status") or "active", path, lead_entries))
         members, _ = teams.read_group_links(root, path, record)
         for identifier, index in members.values():
             yield identifier, "person", base + max(index, 0)
@@ -371,11 +443,13 @@ def _owner(root, report, links):
 def check_records(root, report):
     """Inspect every declared card; retain only identities and link coordinates between files."""
     identities = defaultdict(list)
+    external_ids = defaultdict(list)
     links = []
     template_versions = {}
     issue_templates = []
     archive_links = []
     declared_archives = set()
+    org_ctx = {"person_status": {}, "team_parents": {}, "team_leads": []}
     checked = 0
     for path in _paths(root, report):
         try:
@@ -421,6 +495,8 @@ def check_records(root, report):
                                     (record.get("template_id"), record.get("template_version")),
                                     record.get("template_revision")))
         identities[identifier].append((path, record["field_lines"]["id"], kind))
+        if kind in ("person", "team") and record.get("external_id"):
+            external_ids[(kind, record["external_id"])].append((path, record["field_lines"].get("external_id", 1)))
         report.record_id(kind, identifier)
         for field, target in _REFS.get(kind, {}).items():
             if record.get(field):
@@ -429,7 +505,7 @@ def check_records(root, report):
                 report.add("record.header", path, record["field_lines"].get(field, 1),
                            f"В карточке цели требуется поле {field}.")
         try:
-            for target, expected, line in _body_links(root, record, path, report, declared_archives):
+            for target, expected, line in _body_links(root, record, path, report, declared_archives, org_ctx=org_ctx):
                 links.append((path, line, target, expected))
         except (ValueError, KeyError, TypeError, IndexError, AttributeError, RecursionError) as error:
             # The parser can embed private text in its error; publish only a known coordinate.
@@ -454,6 +530,27 @@ def check_records(root, report):
         for i, (path, line, _) in enumerate(entries):
             other = entries[1 if i == 0 else 0][0].relative_to(root).as_posix()
             report.add("record.duplicate_id", path, line, f"Этот ID также записан в {other}.")
+    for (ext_kind, ext_val), entries in external_ids.items():
+        if len(entries) < 2:
+            continue
+        for i, (path, line) in enumerate(entries):
+            other = entries[1 if i == 0 else 0][0].relative_to(root).as_posix()
+            report.add("record.duplicate_external_id", path, line,
+                       f"Повторяющийся external_id «{ext_val}» ({ext_kind}) также указан в {other}.")
+    parent_map = {tid: p_info[0] for tid, p_info in org_ctx["team_parents"].items()}
+    for tid, (parent_id, t_path, t_line) in org_ctx["team_parents"].items():
+        try:
+            teams.check_parent_cycle(parent_map, tid, parent_id)
+        except ValueError:
+            report.add("org.parent_cycle", t_path, t_line, "Обнаружен цикл в подчинении подразделений.")
+    for _, t_status, t_path, lead_entries in org_ctx["team_leads"]:
+        if t_status == "archived":
+            continue
+        for lead_id, lead_line in lead_entries:
+            p_info = org_ctx["person_status"].get(lead_id)
+            if p_info and p_info[0] == "inactive":
+                report.warn("org.inactive_lead", t_path, lead_line,
+                            f"Руководитель активного подразделения имеет статус inactive ({p_info[1]}).")
     for path, line, target, kind in links:
         matches = identities.get(target, ())
         if not matches or not any(found == kind for _, _, found in matches):

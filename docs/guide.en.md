@@ -1,7 +1,7 @@
 ---
 type: doc
 schema_version: 1
-updated: 2026-12-03
+updated: 2026-12-07
 status: prototype
 ---
 
@@ -39,6 +39,7 @@ Describe what you want to do and name the vault. The dashboard calls the Python 
 | “Process the new items,” “Which questions still need my answer?” or “Set the intake rules for an area.” | [Inbox queue and area rules](../.agents/skills/brain-intake/references/queue.md) |
 | “What is Дарья responsible for? Open the source and clarify the wording.” | [People, evidence and history](../.agents/skills/brain-person/SKILL.md) |
 | “Who on my team is responsible for testing Маяк?” or “Add someone to the team.” | [Owner card, teams and membership](../.agents/skills/brain-person/references/teams.md) |
+| “Import our company org structure,” “Show the department tree,” or “Who is this colleague’s manager?” | [Company org structure and `org_sync`](../.agents/skills/brain-person/references/org-structure.md) |
 
 Skills are Markdown files with names and descriptions. Connect `.agents/skills/` in a client that supports Agent Skills. For another assistant with file and terminal access, provide the path to the relevant `SKILL.md`. If the chat is open in a separate Obsidian vault, also provide the program directory for the CLI and the vault’s absolute path after `--vault`. All areas use the same skills. [Agent Skills specification](https://agentskills.io/specification)
 
@@ -281,11 +282,11 @@ Work views show shared facts. Open personal observations explicitly on the perso
 
 ## Me and my team
 
-Open **People → Teams**, create a group and add members from the directory. Create a person card in **People** if necessary. A person may belong to several groups. Each person card links to their groups and each team card links to its members.
+Open **People**, create a group or org unit, and add members from the directory. Your close circle and direct team live in the `People/` root, while wider company colleagues live in `People/Directory/` (`placement: directory`). One person can belong to several groups; changing units updates membership links without moving the person’s file. Each person card shows their groups, org path, manager, and reporting chain, while each unit card shows its parent unit, leads, sub-units, and members.
 
-Under **Me and my team**, choose your person card and the group you mean by “my team.” Change or clear each choice independently. Membership history lives on the group card. The owner and default team selections are recorded in `Settings/Owner.md`. [Open People](http://127.0.0.1:8770/#people)
+Under the pinned **Me and my team** block, choose your person card and the group you mean by “my team.” Change or clear each choice independently. Membership history lives on the group card, and owner/team selections are recorded in `Settings/Owner.md`. When the MCP server connects, a compact shared anchor (`Active Vault Owner Context`: owner, org path, manager, and active direct team) is delivered to the assistant at turn 0, while the web dashboard provides a collapsible org tree with live search and scope switches (**My team**, **Full directory**, **Archived**). [Open People](http://127.0.0.1:8770/#people)
 
-Ask Codex, **“Who on my team should I contact about the Маяк cutover test, and why?”** Codex reads membership from the selected vault and verifies responsibility against a role or agreement. Its answer can cite both the membership line and the meeting quotation. To try it with fictional people run `python3 examples/inbox_vault.py local/PeoplePractice --teams` and name that vault in your question. [People and group commands](../.agents/skills/brain-person/references/teams.md)
+Ask your assistant, **“Who on my team should I contact about the Маяк cutover test, and why?”**, **“Show the company org tree”** (`org_tree`), **“Show the reporting and escalation chain for this unit”** (`org_chain`), or provide an org chart/table for transactional two-phase sync via `org_sync` (preview with `dry_run=true` checking namesakes and cycles, then confirmed apply with `plan_hash` without deleting cards or touching verified facts and personal observations). To try it with fictional people run `python3 examples/inbox_vault.py local/PeoplePractice --teams` and name that vault in your question. [People and group commands](../.agents/skills/brain-person/references/teams.md) · [Org structure and `org_sync`](../.agents/skills/brain-person/references/org-structure.md)
 
 ## Process all new items
 

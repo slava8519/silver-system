@@ -53,6 +53,24 @@ def owner_context(context):
     for key in ("owner", "team"):
         if result[key] is not None:
             result[key] = named_card(result[key])
+    if "manager" in result and result["manager"] is not None:
+        result["manager"] = named_card(result["manager"])
+    if "orgPath" in result and isinstance(result["orgPath"], list):
+        result["orgPath"] = [
+            {
+                **named_card(node),
+                **({"leads": [named_card(lead) for lead in node["leads"]]} if isinstance(node.get("leads"), list) else {}),
+            }
+            for node in result["orgPath"]
+        ]
+    if "subTeams" in result and isinstance(result["subTeams"], list):
+        result["subTeams"] = [
+            {
+                **named_card(st),
+                **({"leads": [named_card(lead) for lead in st["leads"]]} if isinstance(st.get("leads"), list) else {}),
+            }
+            for st in result["subTeams"]
+        ]
     if "members" in result:
         result["members"] = [named_card(member) for member in result["members"]]
     return result

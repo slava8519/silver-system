@@ -844,5 +844,22 @@
   "Этот ID также записан в {0}.": "This ID also appears in {0}.",
   "Этот ID уже записан в {0}.": "This ID already appears in {0}.",
   "Этот источник уже разобран вручную.": "This source has already been processed manually.",
-  "Этот факт уже сохранён с другой областью видимости.": "This fact has already been saved with different visibility."
+  "Этот факт уже сохранён с другой областью видимости.": "This fact has already been saved with different visibility.",
+  "Выберите тип подразделения: company, division, department, team или group.": "Choose a unit kind: company, division, department, team, or group.",
+  "Выберите статус подразделения: active или archived.": "Choose a unit status: active or archived.",
+  "Выберите статус человека: active или inactive.": "Choose a person status: active or inactive.",
+  "Поле contacts должно быть строкой, списком строк или словарём контактов.": "The contacts field must be a string, a list of strings, or a mapping of contacts.",
+  "Человек не может быть собственным руководителем.": "A person cannot be their own manager.",
+  "Нельзя создать цикл в подчинении подразделений.": "Cannot create a cycle in org unit hierarchy.",
+  "Обнаружен цикл в подчинении подразделений.": "Cycle detected in org unit hierarchy.",
+  "Подразделение не найдено: {0}": "Org unit not found: {0}",
+  "Человек или подразделение не найдены: {0}": "Person or org unit not found: {0}",
+  "План изменений устарел — хранилище изменилось. Повторите org_sync с dry_run=true.": "The sync plan is out of date because the vault changed. Re-run org_sync with dry_run=true.",
+  "Невозможно применить org_sync: обнаружены циклы в иерархии подразделений.": "Cannot apply org_sync: cycles detected in org unit hierarchy.",
+  "Невозможно применить org_sync: есть неоднозначные совпадения (тёзки). Укажите external_id или id.": "Cannot apply org_sync: ambiguous namesake matches detected. Specify external_id or id.",
+  "Укажите глубину дерева depth от 1 до 12.": "Specify tree depth from 1 to 12.",
+  "Укажите placement: root, directory или all.": "Specify placement: root, directory, or all.",
+  "Укажите status: active, inactive или all.": "Specify status: active, inactive, or all.",
+  "Укажите ID подразделения и прочитанную версию.": "Specify the org unit ID and its read revision.",
+  "Укажите ID человека и прочитанную версию.": "Specify the person ID and its read revision."
 }

@@ -175,8 +175,9 @@ def read_clean_bullet_links(
     target_prefixes: tuple[str, ...],
     state_items=None,
     location: str = "карточке",
+    allow_plain: bool = False,
 ) -> tuple[dict[str, tuple[int, str]], tuple[int, int, int] | None]:
-    """Parse clean bullet links in `## <heading>` into {id: (line_index, norm_rel)}."""
+    """Parse clean bullet (or optionally plain) links in `## <heading>` into {id: (line_index, norm_rel)}."""
     window = section_window(lines, heading)
     if window is None:
         return {}, None
@@ -190,7 +191,9 @@ def read_clean_bullet_links(
         if i in code:
             continue
         raw = plain[i]
-        if not re.match(r"^\s*[-*+]\s+", raw):
+        if not allow_plain and not re.match(r"^\s*[-*+]\s+", raw):
+            continue
+        if allow_plain and not raw.strip():
             continue
         all_links = extract_line_links(root, card_path.parent, raw)
         links = [
@@ -220,6 +223,58 @@ def read_clean_bullet_links(
             raise storage.ConflictError(f"Одна связь дважды указана в {location}.")
         rows[cid] = (i, norm)
     return rows, window
+
+
+def replace_section_content(
+    lines: list[str],
+    heading: str,
+    content_lines: list[str] | None,
+    newline: str,
+    *,
+    before_headings: tuple[str, ...] = (),
+) -> None:
+    """Replace or remove a pure CommonMark `## <heading>` section without touching other sections."""
+    window = section_window(lines, heading)
+    cleaned = [line.rstrip("\r\n") for line in (content_lines or []) if line.rstrip("\r\n").strip()]
+    if not cleaned:
+        if window is None:
+            return
+        start, _, end = window
+        # Also trim one preceding blank line if present and not collapsing heading glue.
+        trim_start = start
+        if trim_start > 0 and not lines[trim_start - 1].strip():
+            trim_start -= 1
+        del lines[trim_start:end]
+        return
+    block = [heading + newline, newline, *(line + newline for line in cleaned)]
+    if window is not None:
+        start, _, end = window
+        has_following = end < len(lines)
+        if has_following:
+            block.append(newline)
+        lines[start:end] = block
+        return
+    # Insert before the earliest target heading if found, otherwise append at end.
+    insert_at = None
+    for target in before_headings:
+        target_win = section_window(lines, target)
+        if target_win is not None:
+            pos = target_win[0]
+            if insert_at is None or pos < insert_at:
+                insert_at = pos
+    if insert_at is not None:
+        prefix = []
+        if insert_at > 0 and lines[insert_at - 1].strip():
+            if not lines[insert_at - 1].endswith(("\r", "\n")):
+                lines[insert_at - 1] += newline
+            prefix.append(newline)
+        lines[insert_at:insert_at] = [*prefix, *block, newline]
+        return
+    if lines and not lines[-1].endswith(("\r", "\n")):
+        lines[-1] += newline
+    if lines and lines[-1].strip():
+        lines.append(newline)
+    lines.extend(block)
 
 
 def insert_clean_link(lines: list[str], heading: str, link_line: str, newline: str) -> None:

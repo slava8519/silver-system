@@ -102,7 +102,11 @@ def _scan(root, source_id):
         report.unreadable("check_interrupted", root, 0, "Не удалось завершить чтение хранилища.")
     status = "incomplete" if report.incomplete else "issues" if report.items else "ok"
     report.items.sort(key=lambda item: (item["path"], item["line"], item["code"], item["message"]))
-    return {"status": status, "scope": "source" if source_id is not None else "vault", "checked": checked}, report.items
+    report.warnings.sort(key=lambda item: (item["path"], item["line"], item["code"], item["message"]))
+    summary = {"status": status, "scope": "source" if source_id is not None else "vault", "checked": checked}
+    if report.warnings:
+        summary["warnings"] = report.warnings
+    return summary, report.items
 
 
 def check_vault(root, *, limit=brief.DEFAULT_LIMIT, offset=0, snapshot=None):

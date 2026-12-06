@@ -38,6 +38,8 @@ from . import (
     mcp_extensions,
     mcp_planning,
     mcp_schemas,
+    org_graph,
+    org_sync,
     people,
     planning,
     project_updates,
@@ -319,7 +321,7 @@ class SecondBrainMCPServer:
             result["warnings"] = warnings
         if with_owner_context:
             ctx_limit = min(limit, 20)
-            result["ownerContext"] = brief.owner_context(teams.Teams(self.root).context(limit=ctx_limit))
+            result["ownerContext"] = brief.owner_context(org_graph.owner_context(self.root, limit=ctx_limit))
         return result
 
     def _tool_read_lines(self, args):
@@ -686,11 +688,48 @@ class SecondBrainMCPServer:
         if action == "list":
             limit = _int_param(args, "limit", 20, minimum=1, maximum=100)
             offset = _int_param(args, "offset", 0, minimum=0)
-            return people.People(self.root).candidate_page(
-                _optional_str(args, "match") or "",
-                limit=limit,
+            return org_graph.list_people(
+                self.root,
+                match=_optional_str(args, "match") or "",
                 direction_id=_optional_str(args, "direction"),
+                team_id=_optional_str(args, "team_id"),
+                subtree=_optional_bool(args, "subtree", False),
+                placement=_optional_str(args, "placement"),
+                status=_optional_str(args, "status") or "active",
+                leads_only=_optional_bool(args, "leads_only", False),
+                limit=limit,
                 offset=offset,
+            )
+        if action == "org_tree":
+            depth = _int_param(args, "depth", 3, minimum=1, maximum=12)
+            compact = _optional_bool(args, "compact", default_compact)
+            tree = org_graph.org_tree(
+                self.root,
+                root_id=_optional_str(args, "root_id"),
+                depth=depth,
+                include_members=_optional_bool(args, "include_members", False),
+                include_inactive=_optional_bool(args, "include_inactive", False),
+            )
+            return mcp_compact.compact_org_tree(tree) if compact else tree
+        if action == "org_chain":
+            compact = _optional_bool(args, "compact", default_compact)
+            chain = org_graph.org_chain(
+                self.root,
+                _require_str(args, "id"),
+                include_peers=_optional_bool(args, "include_peers", False),
+            )
+            return mcp_compact.compact_org_chain(chain) if compact else chain
+        if action == "org_sync":
+            return org_sync.org_sync(
+                self.root,
+                units=args.get("units"),
+                people_items=args.get("people"),
+                payload_path=_optional_str(args, "payload_path"),
+                mode=_optional_str(args, "mode"),
+                default_placement=_optional_str(args, "default_placement"),
+                source_path=_optional_str(args, "source_path"),
+                dry_run=_optional_bool(args, "dry_run", True),
+                plan_hash=_optional_str(args, "plan_hash"),
             )
         if action == "show":
             limit = _int_param(args, "limit", 10, minimum=1, maximum=100)
@@ -726,6 +765,18 @@ class SecondBrainMCPServer:
                 }
             )
             return brief.named_card({key: updated[key] for key in ("id", "name", "path", "revision")})
+        if action == "person_update":
+            changes = {
+                key: args[key]
+                for key in ("role", "focus", "contacts", "manager", "status", "aliases", "external_id", "name")
+                if key in args
+            }
+            updated = people.People(self.root).update(
+                _require_str(args, "id"),
+                _require_str(args, "revision"),
+                **changes,
+            )
+            return brief.named_card({k: updated[k] for k in ("id", "name", "path", "placement", "status", "role", "focus", "contacts", "manager", "aliases", "externalId", "revision") if k in updated})
 
         service = teams.Teams(self.root)
         if action == "create":
@@ -734,12 +785,32 @@ class SecondBrainMCPServer:
                 raise ValueError("Parameter 'kind' must be 'person' or 'team'.")
             name = _require_str(args, "name")
             req_id = _request_id(args)
-            created = (
-                service.create_person(name, request_id=req_id)
-                if kind == "person"
-                else service.create(name, request_id=req_id)
-            )
-            return brief.named_card({k: created[k] for k in ("id", "name", "path", "revision") if k in created})
+            if kind == "person":
+                created = service.create_person(
+                    name,
+                    request_id=req_id,
+                    placement=_optional_str(args, "placement") or "root",
+                    role=_optional_str(args, "role"),
+                    focus=_optional_str(args, "focus"),
+                    contacts=args.get("contacts"),
+                    status=_optional_str(args, "status"),
+                    external_id=_optional_str(args, "external_id"),
+                    aliases=args.get("aliases"),
+                    manager=_optional_str(args, "manager"),
+                )
+            else:
+                created = service.create(
+                    name,
+                    request_id=req_id,
+                    group_kind=_optional_str(args, "group_kind"),
+                    summary=_optional_str(args, "summary"),
+                    parent=_optional_str(args, "parent"),
+                    leads=args.get("leads"),
+                    status=_optional_str(args, "status"),
+                    aliases=args.get("aliases"),
+                    external_id=_optional_str(args, "external_id"),
+                )
+            return brief.named_card({k: created[k] for k in ("id", "name", "path", "placement", "status", "groupKind", "revision") if k in created})
         if action == "teams":
             limit = _int_param(args, "limit", 20, minimum=1, maximum=100)
             offset = _int_param(args, "offset", 0, minimum=0)
@@ -771,6 +842,18 @@ class SecondBrainMCPServer:
                 _require_str(args, "revision"),
             )
             return brief.named_card({k: result[k] for k in ("id", "name", "path", "revision", "total") if k in result})
+        if action == "team_update":
+            changes = {
+                key: args[key]
+                for key in ("parent", "leads", "group_kind", "summary", "status", "aliases", "external_id", "name")
+                if key in args
+            }
+            result = service.update(
+                _require_str(args, "id"),
+                _require_str(args, "revision"),
+                **changes,
+            )
+            return brief.named_card({k: result[k] for k in ("id", "name", "path", "groupKind", "status", "summary", "parent", "leads", "aliases", "externalId", "revision", "total") if k in result})
         if action == "owner_context":
             limit = _int_param(args, "limit", 10, minimum=1, maximum=100)
             offset = _int_param(args, "offset", 0, minimum=0)
@@ -782,7 +865,7 @@ class SecondBrainMCPServer:
                     k: result[k] for k in ("owner", "team", "ownerLine", "teamLine", "path", "revision", "total")
                 }
                 return brief.owner_context(receipt)
-            return brief.owner_context(service.context(limit=limit, offset=offset))
+            return brief.owner_context(org_graph.owner_context(self.root, limit=limit, offset=offset))
         if action == "review_packet":
             limit = _int_param(args, "limit", 20, minimum=1, maximum=100)
             compact = _optional_bool(args, "compact", default_compact)
@@ -1066,7 +1149,7 @@ class SecondBrainMCPServer:
 
     def _tool_people_read(self, args):
         action = _require_str(args, "action")
-        allowed = {"list", "show", "teams", "team_show", "owner_context", "evidence", "review_packet"}
+        allowed = {"list", "show", "teams", "team_show", "org_tree", "org_chain", "owner_context", "evidence", "review_packet"}
         if action not in allowed:
             raise ValueError(f"Action '{action}' is not read-only; use people_manage for writes.")
         if action == "owner_context" and ({"owner", "team", "revision"} & args.keys()):
@@ -1366,7 +1449,7 @@ class SecondBrainMCPServer:
                     "prompts": {"listChanged": False},
                 },
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
-                "instructions": SERVER_INSTRUCTIONS,
+                "instructions": org_graph.build_server_instructions(self.root, SERVER_INSTRUCTIONS),
             }
             return {"jsonrpc": "2.0", "id": req_id, "result": result}
 

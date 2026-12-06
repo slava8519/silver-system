@@ -1,4 +1,5 @@
 import {uiText} from "./workspace-language.js";
+import {renderOrgBreadcrumbs, renderOrgChainPanel, renderOrgTree} from "./org-tree.js";
 const teamURL = id => "#people?" + new URLSearchParams({team:id});
 const personURL = id => "#person/" + encodeURIComponent(id);
 const teamsURL = "#people?view=teams";
@@ -15,7 +16,9 @@ export function teamViews(ui) {
       identity.append(node("strong", "", uiText("Карточка недоступна")), node("small", "record-path", row.id));
     } else {
       const dest = kind === "team" ? teamURL(row.id) : personURL(row.id);
-      identity.append(link(row.name, dest, "text-link"), node("small", "record-path", row.path));
+      identity.append(link(row.name, dest, "text-link"));
+      if (row.role) identity.append(node("span", "muted org-inline-role", " · " + row.role));
+      identity.append(node("small", "record-path", row.path));
     }
     return identity;
   }
@@ -153,6 +156,15 @@ export function teamViews(ui) {
       box.append(notice(context.error), button(uiText("Перечитать профиль"), "intake-action", reload));
       return box;
     }
+    if (context.orgPath?.length) {
+      box.append(renderOrgBreadcrumbs(context.orgPath, ui));
+    }
+    if (context.manager && !context.manager.missing) {
+      const mgrRow = node("p", "org-manager-line");
+      mgrRow.append(node("span", "muted", uiText("Руководитель: ")), link(context.manager.name, personURL(context.manager.id), "text-link"));
+      if (context.manager.role) mgrRow.append(node("span", "muted", " · " + context.manager.role));
+      box.append(mgrRow);
+    }
     const fields = node("div", "team-context-fields");
     for (const [field,title] of [["owner",uiText("Я")],["team",uiText("Моя команда")]]) {
       const group = node("div");
@@ -173,6 +185,35 @@ export function teamViews(ui) {
     return box;
   }
 
+  function orgTreePanel(treeData) {
+    const box = section(uiText("Оргструктура"), "work-panel org-tree-panel");
+    const filterInput = node("input", "org-filter-input");
+    filterInput.type = "search";
+    filterInput.placeholder = uiText("Фильтр по отделу, ФИО или роли");
+    const host = node("div", "org-tree-host");
+    const render = () => host.replaceChildren(renderOrgTree(treeData, ui, {query: filterInput.value}));
+    filterInput.addEventListener("input", render);
+    box.append(labelled(uiText("Быстрый фильтр"), filterInput), host);
+    render();
+    return box;
+  }
+
+  function scopeBar(activeScope) {
+    const bar = node("nav", "org-scope-bar");
+    bar.setAttribute("aria-label", uiText("Фильтр справочника"));
+    const tabs = [
+      ["mine", uiText("Моя команда"), "#people?scope=mine"],
+      ["all", uiText("Весь справочник"), "#people"],
+      ["inactive", uiText("Архивные"), "#people?scope=inactive"],
+    ];
+    for (const [key, label, href] of tabs) {
+      const a = link(label, href, "intake-action org-scope-tab");
+      if (activeScope === key) a.setAttribute("aria-current", "page");
+      bar.append(a);
+    }
+    return bar;
+  }
+
   function directoryNav(active) {
     const nav = node("nav", "team-nav");
     nav.setAttribute("aria-label", uiText("Справочник"));
@@ -189,19 +230,43 @@ export function teamViews(ui) {
     if (id) return teamCard(view, id, vault);
     const teams = params.get("view") === "teams";
     const direction = params.get("direction");
+    const scope = params.get("scope") || "all";
     const area = directions.find(d => d.id === direction);
-    view.append(pageHead(vault, area ? uiText("Люди · ") + area.title : uiText("Люди")));
-    const context = await readContext();
+    view.append(pageHead(vault, area ? uiText("Люди · ") + area.title : uiText("Люди и оргструктура")));
+    const [context, treeData] = await Promise.all([
+      readContext(),
+      api("org/tree?depth=5").catch(() => null),
+    ]);
     if (!view.isConnected) return;
     view.append(contextPanel(context));
+    if (treeData && treeData.totalUnits > 0) {
+      view.append(orgTreePanel(treeData));
+    }
     const box = node("section", "work-panel");
     box.append(directoryNav(teams ? uiText("Команды") : uiText("Люди")), createForm(teams ? "team" : "person"));
+    if (!teams && !direction) {
+      box.append(scopeBar(scope));
+    }
     if (area) box.append(link(uiText("Все люди"), "#people", "text-link"));
     view.append(box);
+    const peopleFilter = {};
+    if (!teams) {
+      if (direction) peopleFilter.direction = direction;
+      if (scope === "inactive") {
+        peopleFilter.status = "inactive";
+      } else if (scope === "mine") {
+        if (context.team && !context.team.missing) {
+          peopleFilter.teamId = context.team.id;
+          peopleFilter.subtree = "1";
+        } else {
+          peopleFilter.placement = "root";
+        }
+      }
+    }
     await pages(box, {
       directoryParams:params,
-      searchLabel:teams ? uiText("Название команды") : uiText("Имя или другое название"),
-      load:args => api(endpoint(teams ? "teams" : "people", {...args, ...(!teams && direction ? {direction} : {})})),
+      searchLabel:teams ? uiText("Название команды") : uiText("Имя, роль или подразделение"),
+      load:args => api(endpoint(teams ? "teams" : "people", {...args, ...peopleFilter})),
       row: item => {
         if (!teams) return personRow(item,direction);
         const row = node("div", "team-item");
@@ -218,12 +283,29 @@ export function teamViews(ui) {
 
   async function teamCard(view, id, vault) {
     const load = ({limit,offset}) => api(endpoint("team",{id,limit,offset}));
-    const [team,context] = await Promise.all([load({limit:pageSize,offset:0}), readContext()]);
+    const [team, context, chain] = await Promise.all([
+      load({limit:pageSize,offset:0}),
+      readContext(),
+      api(endpoint("org/chain", {id})).catch(() => null),
+    ]);
     if (!view.isConnected) return;
     const mine = context.team?.id === id;
     view.append(pageHead(vault + uiText(" · Команды"), team.name, link(uiText("Все команды"), teamsURL, "button button-secondary")));
     const settings = node("section", "work-panel team-settings");
+    if (chain?.orgPath?.length > 1) {
+      settings.append(renderOrgBreadcrumbs(chain.orgPath, ui));
+    }
     settings.append(node("p","record-path",team.path));
+    if (team.summary) settings.append(node("p", "", team.summary));
+    if (team.leads?.length) {
+      const leadLine = node("p", "org-manager-line");
+      leadLine.append(node("span", "muted", uiText("Руководитель: ")));
+      team.leads.forEach((lead, idx) => {
+        if (idx > 0) leadLine.append(", ");
+        leadLine.append(lead.missing ? node("span", "muted", lead.id) : link(lead.name, personURL(lead.id), "text-link"));
+      });
+      settings.append(leadLine);
+    }
     const info = node("div","work-tools"), feedback = node("div","editor-feedback");
     if (mine) info.append(node("strong", "", uiText("Моя команда")));
     if (context.error) info.append(notice(context.error));
@@ -247,10 +329,34 @@ export function teamViews(ui) {
   }
 
   async function personTeams(view, person) {
-    const context = await readContext();
+    const [context, chain] = await Promise.all([
+      readContext(),
+      api(endpoint("org/chain", {id: person.id})).catch(() => null),
+    ]);
     if (!view.isConnected) return;
     const mine = context.owner?.id === person.id;
-    const box = section(uiText("Команды человека"));
+    const box = section(uiText("Оргструктура и команды"));
+    if (person.role || person.focus) {
+      const meta = node("p", "org-profile-meta");
+      if (person.role) meta.append(node("strong", "", person.role));
+      if (person.role && person.focus) meta.append(" · ");
+      if (person.focus) meta.append(node("span", "muted", person.focus));
+      box.append(meta);
+    }
+    if (chain?.orgPath?.length) {
+      box.append(renderOrgBreadcrumbs(chain.orgPath, ui));
+    }
+    if (chain?.manager && !chain.manager.missing) {
+      const mgrLine = node("p", "org-manager-line");
+      mgrLine.append(node("span", "muted", uiText("Руководитель: ")), link(chain.manager.name, personURL(chain.manager.id), "text-link"));
+      if (chain.manager.role) mgrLine.append(node("span", "muted", " · " + chain.manager.role));
+      box.append(mgrLine);
+    }
+    if (chain) {
+      const chainWrap = node("details", "org-chain-toggle");
+      chainWrap.append(node("summary", "text-link", uiText("Цепочка подчинения")), renderOrgChainPanel(chain, ui));
+      box.append(chainWrap);
+    }
     const tools = node("div","team-choices"), feedback = node("div","editor-feedback");
     if (mine) tools.append(node("strong", "", uiText("Моя карточка")));
     if (context.error) tools.append(notice(context.error));
@@ -263,7 +369,7 @@ export function teamViews(ui) {
       load:({limit,offset}) => api(endpoint("person/teams",{id:person.id,limit,offset})),
       empty:uiText("Человек пока не входит в команды."),
       row:team => {
-        const row = node("div","team-item"), feedback = node("div","editor-feedback");
+        const row = node("div", "team-item"), feedback = node("div","editor-feedback");
         row.append(identity(team,"team"),action(uiText("Убрать из команды"),"intake-action",feedback,
           () => changeMember(team.id,person.id,false,team.revision)),feedback);
         return row;

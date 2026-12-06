@@ -34,6 +34,11 @@ from .fs_ops import (
 KINDS = {"direction": "Directions", "note": "Notes", "project": "Projects"}
 STATE_FIELDS = ("status", "due", "next_step")
 RESOLUTIONS = ("measured", "accepted_by_stakeholder", "cancelled")
+PERSON_STATUSES = ("active", "inactive")
+TEAM_STATUSES = ("active", "archived")
+GROUP_KINDS = ("company", "division", "department", "team", "group")
+PERSON_OPTIONAL_SCALARS = ("role", "focus", "external_id")
+TEAM_OPTIONAL_SCALARS = ("group_kind", "external_id")
 _COMMENT_ESCAPES = {ord(c): f"\\u{ord(c):04x}" for c in "<>\u0085\u2028\u2029"}
 PROJECT_EVIDENCE_FIELDS = (*STATE_FIELDS, "owner")
 REPORT_ISSUE_FIELDS = (
@@ -53,6 +58,60 @@ def validate_resolution(value):
     if not isinstance(value, str) or value not in RESOLUTIONS:
         raise ValueError("Выберите статус закрытия: measured, accepted_by_stakeholder или cancelled.")
     return value
+
+
+def validate_group_kind(value):
+    if value is None:
+        return None
+    if not isinstance(value, str) or value not in GROUP_KINDS:
+        raise ValueError("Выберите тип подразделения: company, division, department, team или group.")
+    return value
+
+
+def validate_team_status(value):
+    if value is None:
+        return None
+    if not isinstance(value, str) or value not in TEAM_STATUSES:
+        raise ValueError("Выберите статус подразделения: active или archived.")
+    return value
+
+
+def validate_person_status(value):
+    if value is None:
+        return None
+    if not isinstance(value, str) or value not in PERSON_STATUSES:
+        raise ValueError("Выберите статус человека: active или inactive.")
+    return value
+
+
+def _one_line_text(value):
+    return isinstance(value, str) and bool(value.strip()) and value.splitlines() == [value] and "\0" not in value
+
+
+def validate_contacts(value):
+    if value is None:
+        return None
+    if isinstance(value, str):
+        if not value.strip():
+            return None
+        if not _one_line_text(value):
+            raise ValueError("Контакт должен быть одной непустой строкой.")
+        return value.strip()
+    if isinstance(value, list):
+        cleaned = []
+        for item in value:
+            if not _one_line_text(item):
+                raise ValueError("Каждый элемент contacts должен быть одной непустой строкой.")
+            cleaned.append(item.strip())
+        return cleaned or None
+    if isinstance(value, dict):
+        cleaned = {}
+        for k, v in value.items():
+            if not _one_line_text(k) or not _one_line_text(v):
+                raise ValueError("Ключи и значения contacts должны быть непустыми строками.")
+            cleaned[k.strip()] = v.strip()
+        return cleaned or None
+    raise ValueError("Поле contacts должно быть строкой, списком строк или словарём контактов.")
 FOLDERS = (
     "Inbox", *KINDS.values(), "People", "Plans", "Tasks", "Reports", "Sources/Originals",
     "Sources/Processed", "Archive", "Settings/Formats", "Settings/Templates",
@@ -191,6 +250,43 @@ def _aliases(value):
     return aliases
 
 
+def _parse_contacts_inline(value):
+    """Parse an inline YAML contacts field: scalar string, flow list, flow dict, or empty."""
+    stripped = value.strip()
+    if (not stripped or stripped.startswith("#")
+            or re.fullmatch(r"(?:null|~)(?:\s+#.*)?", stripped, re.I)):
+        return None
+    if stripped.startswith("["):
+        return _aliases(value) or None
+    if stripped.startswith("{"):
+        text = re.sub(r"\s+#[^\"']*$", "", stripped)
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, dict):
+                return validate_contacts(parsed)
+        except ValueError:
+            pass
+        inner = re.fullmatch(r"\{(.*)\}", text)
+        if not inner:
+            raise ValueError(f"Некорректный словарь contacts: {value}")
+        body = inner[1].strip()
+        if not body:
+            return None
+        mapping = {}
+        while body:
+            pair = re.match(
+                r'''("(?:\\.|[^"\\])*"|'(?:''|[^'])*'|[^:,{}\s]+)\s*:\s*("(?:\\.|[^"\\])*"|'(?:''|[^'])*'|[^,{}]+?)\s*(,|$)''',
+                body,
+            )
+            if not pair:
+                raise ValueError(f"Некорректный словарь contacts: {value}")
+            mapping[_scalar(pair[1])] = _scalar(pair[2])
+            body = body[pair.end():].lstrip()
+        return validate_contacts(mapping)
+    scalar = _scalar(value)
+    return validate_contacts(scalar)
+
+
 def _record_content(data, body):
     return {"body": body.decode("utf-8"), "revision": hashlib.sha256(data).hexdigest()}
 
@@ -224,9 +320,14 @@ def _parse_record(path, data, *, kinds=KINDS, optional_scalars=()):
         raise ValueError(f"Не закрыта YAML-шапка: {path}")
     if "project" in types:
         optional_scalars = (*optional_scalars, *PROJECT_EVIDENCE_FIELDS)
+    if "person" in types:
+        optional_scalars = (*optional_scalars, *PERSON_OPTIONAL_SCALARS, "contacts")
+    if "team" in types:
+        optional_scalars = (*optional_scalars, *TEAM_OPTIONAL_SCALARS)
     fields = {}
     field_lines = {}
     key = None
+    contacts_block = False
     for number, raw in enumerate(header_lines, 2):
         line = raw.decode("utf-8").rstrip("\r\n")
         if not line.strip() or line.lstrip().startswith("#"):
@@ -234,8 +335,31 @@ def _parse_record(path, data, *, kinds=KINDS, optional_scalars=()):
         if key == "aliases" and re.match(r"^\s*-\s+", line):
             fields[key].append(_scalar(line.lstrip()[1:]))
             continue
+        if key == "contacts" and contacts_block and line[0].isspace():
+            if re.match(r"^\s*-\s+", line):
+                item = _scalar(line.lstrip()[1:])
+                cur = fields.get("contacts")
+                if cur is None:
+                    fields["contacts"] = [item]
+                elif isinstance(cur, list):
+                    cur.append(item)
+                else:
+                    raise ValueError(f"Некорректный формат contacts: {path}")
+            else:
+                sk, sep_c, sv = line.strip().partition(":")
+                if not sep_c:
+                    raise ValueError(f"Некорректный формат contacts: {path}")
+                cur = fields.get("contacts")
+                if cur is None:
+                    fields["contacts"] = {_scalar(sk): _scalar(sv)}
+                elif isinstance(cur, dict):
+                    cur[_scalar(sk)] = _scalar(sv)
+                else:
+                    raise ValueError(f"Некорректный формат contacts: {path}")
+            continue
         if line[0].isspace():
             continue
+        contacts_block = False
         key, sep, value = line.partition(":")
         if not sep or key not in {"id", "type", "schema_version", "creation_hash", *EDITABLE, *optional_scalars}:
             continue
@@ -248,6 +372,14 @@ def _parse_record(path, data, *, kinds=KINDS, optional_scalars=()):
         field_lines[key] = number
         if key == "aliases":
             fields[key] = _aliases(value)
+        elif key == "contacts":
+            stripped_val = value.strip()
+            if not stripped_val or stripped_val.startswith("#"):
+                contacts_block = True
+            else:
+                parsed_contacts = _parse_contacts_inline(value)
+                if parsed_contacts is not None:
+                    fields[key] = parsed_contacts
         elif key in (*STATE_FIELDS, "direction", "project_start", "resolution", *optional_scalars):
             # These optional fields were user-owned in older records. Keep complex
             # YAML values opaque; only show actual one-line scalars in the overview.
@@ -264,6 +396,12 @@ def _parse_record(path, data, *, kinds=KINDS, optional_scalars=()):
         raise UnsupportedSchema(f"{schema_version_error(fields.get('schema_version'))} Файл: {path}")
     if not fields.get("title"):
         raise ValueError(f"Пустое название записи: {path}")
+    if "contacts" in fields:
+        validated = validate_contacts(fields["contacts"])
+        if validated is None:
+            fields.pop("contacts", None)
+        else:
+            fields["contacts"] = validated
     fields["schema_version"] = 1
     fields.setdefault("aliases", [])
     fields.setdefault("direction", None)
@@ -773,6 +911,10 @@ def _patch_header(header, record, changes):
         elif not raw.strip() or raw.lstrip().startswith(b"#"):
             output.append(raw)
         elif active == "aliases" and re.match(rb"^\s*-\s", raw):
+            comment = _comment(raw)
+            if comment:
+                output.append(comment + newline)
+        elif active == "contacts" and raw[:1].isspace():
             comment = _comment(raw)
             if comment:
                 output.append(comment + newline)

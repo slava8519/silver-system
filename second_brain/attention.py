@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import check_snapshots, okr_core, plan_scope_rules, project_layout, storage
+from . import check_snapshots, okr_core, org_graph, plan_scope_rules, project_layout, storage
 from .batch import Batch
 from .cycle_snapshots import closed_metadata, frozen_rows
 from .gantt_feedback import GanttFeedback
@@ -177,6 +177,12 @@ def overview_attention(root, *, upcoming_limit=5):
     except (OSError, ValueError):
         pass
 
+    owner_anchor = None
+    try:
+        owner_anchor = org_graph.owner_anchor(vault_root)
+    except (OSError, ValueError):
+        pass
+
     upcoming_candidates.sort(key=lambda item: (item[0], item[1], item[2]))
     limit = max(1, min(int(upcoming_limit), 20))
     return {
@@ -192,5 +198,6 @@ def overview_attention(root, *, upcoming_limit=5):
         "upcoming": [item[3] for item in upcoming_candidates[:limit]],
         "directionsNeedArchive": directions_need_archive,
         "archiveDirectionId": archive_direction_id,
+        "ownerAnchor": owner_anchor,
         "lastCheck": check_snapshots.latest(vault_root),
     }

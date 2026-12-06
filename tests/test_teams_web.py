@@ -116,3 +116,138 @@ class TeamsWebTests(unittest.TestCase):
         self.request("people/context", {"owner": None, "unexpected": True, "revision": current["revision"]}, 400)
         self.request("teams/member", {"id": team["id"], "person": "a", "present": "false",
                                       "revision": latest["revision"]}, 400)
+
+    def test_org_structure_endpoints_and_directory_filters(self):
+        # Static asset /org-tree.js is served cleanly in both ru and en paths
+        conn = http.client.HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=5)
+        try:
+            for asset in ("/org-tree.js", "/en/org-tree.js"):
+                conn.request("GET", asset)
+                resp = conn.getresponse()
+                body = resp.read().decode("utf-8")
+                self.assertEqual(resp.status, 200)
+                self.assertIn("renderOrgTree", body)
+        finally:
+            conn.close()
+
+        ceo = self.request(
+            "people/create",
+            {"name": "Директор Тест", "requestId": "ceo", "placement": "directory", "role": "CTO"},
+            201,
+        )
+        owner = self.request(
+            "people/create",
+            {"name": "Владелец Тест", "requestId": "owner", "placement": "root", "role": "Head of QA"},
+            201,
+        )
+        colleague = self.request(
+            "people/create",
+            {
+                "name": "Инженер Поиска",
+                "requestId": "eng",
+                "placement": "directory",
+                "role": "Performance Engineer",
+                "focus": "k6 load tests",
+                "contacts": {"telegram": "@perf_eng"},
+            },
+            201,
+        )
+        self.assertTrue(colleague["path"].startswith("People/Directory/"))
+        self.assertFalse(owner["path"].startswith("People/Directory/"))
+
+        company = self.request(
+            "teams/create",
+            {"name": "ТестКорп", "requestId": "u-co", "groupKind": "company", "leads": [ceo["id"]]},
+            201,
+        )
+        dept = self.request(
+            "teams/create",
+            {
+                "name": "Отдел Платформы",
+                "requestId": "u-dept",
+                "groupKind": "department",
+                "parent": company["id"],
+                "leads": [owner["id"]],
+                "summary": "Отвечает за платформу и нагрузку.",
+            },
+            201,
+        )
+        sub = self.request(
+            "teams/create",
+            {
+                "name": "Команда Нагрузки",
+                "requestId": "u-sub",
+                "groupKind": "team",
+                "parent": dept["id"],
+            },
+            201,
+        )
+        self.request(
+            "teams/member",
+            {"id": sub["id"], "person": colleague["id"], "present": True, "revision": sub["revision"]},
+        )
+
+        # POST /api/teams/update
+        dept_updated = self.request(
+            "teams/update",
+            {"id": dept["id"], "revision": dept["revision"], "summary": "Платформа и отказоустойчивость"},
+        )
+        self.assertEqual(dept_updated["summary"], "Платформа и отказоустойчивость")
+        # Stale revision -> 409
+        self.request("teams/update", {"id": dept["id"], "revision": dept["revision"], "summary": "stale"}, 409)
+
+        # POST /api/people/update (set explicit manager and later deactivate)
+        eng_detail = self.request("person?id=" + colleague["id"])
+        eng_updated = self.request(
+            "people/update",
+            {
+                "id": colleague["id"],
+                "revision": eng_detail["revision"],
+                "focus": "k6 и Chaos Engineering",
+                "manager": owner["id"],
+            },
+        )
+        self.assertEqual(eng_updated["focus"], "k6 и Chaos Engineering")
+        self.assertEqual(eng_updated["manager"]["id"], owner["id"])
+
+        # Enriched owner context includes orgPath, manager, subTeams
+        ctx = self.request("people/context")
+        ctx = self.request("people/context", {"revision": ctx["revision"], "owner": owner["id"], "team": dept["id"]})
+        self.assertEqual([u["id"] for u in ctx["orgPath"]], [company["id"], dept["id"]])
+        self.assertEqual(ctx["manager"]["id"], ceo["id"])
+        self.assertEqual([u["id"] for u in ctx["subTeams"]], [sub["id"]])
+
+        # GET /api/org/tree
+        tree = self.request("org/tree?depth=4&includeMembers=1")
+        self.assertEqual(len(tree["roots"]), 1)
+        self.assertEqual(tree["roots"][0]["id"], company["id"])
+        self.assertEqual(tree["roots"][0]["children"][0]["id"], dept["id"])
+        self.assertEqual(tree["roots"][0]["children"][0]["children"][0]["memberCount"], 1)
+
+        # GET /api/org/chain for person and team
+        p_chain = self.request("org/chain?id=" + colleague["id"])
+        self.assertEqual(p_chain["entityType"], "person")
+        self.assertEqual(p_chain["manager"]["id"], owner["id"])
+        self.assertEqual([u["id"] for u in p_chain["orgPath"]], [company["id"], dept["id"], sub["id"]])
+
+        t_chain = self.request("org/chain?id=" + dept["id"])
+        self.assertEqual(t_chain["entityType"], "team")
+        self.assertEqual([u["id"] for u in t_chain["childUnits"]], [sub["id"]])
+
+        # GET /api/people filters: teamId + subtree, placement, leadsOnly, status=inactive
+        subtree_people = self.request(f"people?teamId={dept['id']}&subtree=1")
+        self.assertIn(colleague["id"], [p["id"] for p in subtree_people["items"]])
+        dir_people = self.request("people?placement=directory")
+        self.assertEqual({p["id"] for p in dir_people["items"]}, {ceo["id"], colleague["id"]})
+        leads = self.request("people?leadsOnly=1")
+        self.assertEqual({p["id"] for p in leads["items"]}, {ceo["id"], owner["id"]})
+        by_focus = self.request("people?match=Chaos")
+        self.assertEqual([p["id"] for p in by_focus["items"]], [colleague["id"]])
+
+        # Mark inactive and verify status filter
+        eng_after = self.request("person?id=" + colleague["id"])
+        self.request("people/update", {"id": colleague["id"], "revision": eng_after["revision"], "status": "inactive"})
+        active_list = self.request("people?status=active")
+        self.assertNotIn(colleague["id"], [p["id"] for p in active_list["items"]])
+        inactive_list = self.request("people?status=inactive")
+        self.assertEqual([p["id"] for p in inactive_list["items"]], [colleague["id"]])

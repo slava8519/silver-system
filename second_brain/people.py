@@ -21,10 +21,68 @@ _FACT = "<!-- brain-fact "
 _VERSION = "<!-- brain-version "
 _SHARED_HEADING = "## Общие факты"
 _PERSONAL_HEADING = "## Личные наблюдения"
+_MANAGER_HEADING = "## Руководитель"
+PLACEMENTS = ("root", "directory")
+DIRECTORY_FOLDER = "People/Directory"
 _SECTION_VISIBILITY = {_SHARED_HEADING: "shared", _PERSONAL_HEADING: "personal"}
 _VISIBILITY_HEADING = {"shared": _SHARED_HEADING, "personal": _PERSONAL_HEADING}
 _FACT_FIELDS = ("id", "kind", "direction", "visibility", "sourceId", "sourcePath", "line", "quote")
 _SRC_LINE_RE = re.compile(r"\[Источник,\s*строка\s+(\d+)\]\(")
+_SHARED_PROFILE_HEADER_KEYS = ("title", "aliases", "role", "focus", "contacts", "status")
+
+
+def person_placement(root, path):
+    """Return 'directory' for People/Directory/*.md and 'root' otherwise."""
+    rel = Path(path).resolve().relative_to(Path(root).resolve()).parts
+    if len(rel) >= 3 and rel[0] == "People" and rel[1] == "Directory":
+        return "directory"
+    return "root"
+
+
+def contacts_text(contacts):
+    """Flatten a string/list/dict contacts value into searchable text."""
+    if contacts is None:
+        return ""
+    if isinstance(contacts, str):
+        return contacts
+    if isinstance(contacts, list):
+        return " ".join(str(item) for item in contacts if isinstance(item, str))
+    if isinstance(contacts, dict):
+        return " ".join(f"{k} {v}" for k, v in contacts.items() if isinstance(v, str))
+    return ""
+
+
+def read_person_manager(root, path, record):
+    """Read optional explicit manager from `## Руководитель` + Settings/State/people/<id>.json."""
+    lines = record["body"].splitlines()
+    state_items = None
+    if root is not None and record.get("id"):
+        present, raw = state_store.get_domain(root, "person", record["id"], "manager")
+        if present and isinstance(raw, dict) and raw.get("id"):
+            state_items = [raw]
+    if root is not None and path is not None:
+        rows, window = link_sections.read_clean_bullet_links(
+            Path(root),
+            Path(path),
+            lines,
+            _MANAGER_HEADING,
+            allowed_kinds=("person",),
+            target_prefixes=("People/",),
+            state_items=state_items,
+            location=f'карточке человека «{record["title"]}»',
+            allow_plain=True,
+        )
+        if window is not None:
+            if len(rows) > 1:
+                raise storage.ConflictError("У человека можно указать только одного прямого руководителя в разделе «## Руководитель».")
+            if rows:
+                mgr_id, (idx, norm_rel) = next(iter(rows.items()))
+                return mgr_id, idx, norm_rel
+            return None, None, None
+    if state_items:
+        entry = state_items[0]
+        return entry["id"], -1, entry.get("path")
+    return None, None, None
 
 
 def _single_line(value):
@@ -392,22 +450,63 @@ class People:
             yield path
 
     def _summary(self, path, record):
-        return {"id": record["id"], "name": record["title"], "path": path.relative_to(self.root).as_posix()}
+        rel = path.relative_to(self.root).as_posix()
+        row = {"id": record["id"], "name": record["title"], "path": rel}
+        if record.get("type") == "team":
+            return row
+        row["placement"] = person_placement(self.root, path)
+        row["status"] = storage.validate_person_status(record.get("status")) or "active"
+        if record.get("role"):
+            row["role"] = record["role"]
+        if record.get("focus"):
+            row["focus"] = record["focus"]
+        if record.get("contacts") is not None:
+            row["contacts"] = record["contacts"]
+        if record.get("external_id"):
+            row["externalId"] = record["external_id"]
+        return row
 
     def candidates(self, match="", limit=10, *, direction_id=None, offset=0):
         # Identity checks before a write require a complete set of candidates.
         return self.candidate_page(match, limit, direction_id=direction_id, offset=offset, strict=True)["items"]
 
-    def candidate_page(self, match="", limit=10, *, direction_id=None, offset=0, strict=False):
+    def candidate_page(
+        self,
+        match="",
+        limit=10,
+        *,
+        direction_id=None,
+        offset=0,
+        strict=False,
+        placement=None,
+        status=None,
+    ):
         if not isinstance(match, str) or type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
             raise ValueError("Проверьте строку поиска, размер и начало страницы людей.")
+        if placement is not None and placement not in (*PLACEMENTS, "all"):
+            raise ValueError("Укажите placement: root, directory или all.")
+        if status is not None and status not in (*storage.PERSON_STATUSES, "all"):
+            raise ValueError("Укажите status: active, inactive или all.")
         if direction_id is not None:
             storage._check_direction(self.root, "note", direction_id)
         term = _normalize(match.strip())
         entries = []
         warnings = []
         for path, _, record in self._cards(warnings=None if strict else warnings):
-            if not any(term in _normalize(name) for name in [record["title"], *record["aliases"]]):
+            card_placement = person_placement(self.root, path)
+            if placement and placement != "all" and card_placement != placement:
+                continue
+            card_status = record.get("status") or "active"
+            if status and status != "all" and card_status != status:
+                continue
+            searchable = [
+                record["title"],
+                *record["aliases"],
+                record.get("role") or "",
+                record.get("focus") or "",
+                contacts_text(record.get("contacts")),
+            ]
+            if term and not any(term in _normalize(text) for text in searchable if text):
                 continue
             if direction_id is not None and not any(f["visibility"] == "shared" and f["direction"] == direction_id
                                                     for f in _parse_facts(record, root=self.root).values()):
@@ -417,14 +516,159 @@ class People:
         return {"items": entries[offset:offset + limit], "total": len(entries),
                 "truncated": offset + limit < len(entries), **({"warning": warnings[0]} if warnings else {})}
 
+    def _manager_info(self, path, record):
+        mgr_id, mgr_idx, _ = read_person_manager(self.root, path, record)
+        if not mgr_id:
+            return None
+        line_no = (record["body_start"] + mgr_idx) if mgr_idx is not None and mgr_idx >= 0 else None
+        try:
+            m_path, _, m_record = self._locate(mgr_id)
+            info = self._summary(m_path, m_record)
+            if line_no is not None:
+                info["line"] = line_no
+            return info
+        except FileNotFoundError:
+            return {"id": mgr_id, "name": None, "path": None, "missing": True, **({"line": line_no} if line_no is not None else {})}
+
     def _detail(self, path, record, personal):
-        return {**self._summary(path, record), "aliases": record["aliases"], "revision": record["revision"],
-                "facts": [f for f in _parse_facts(record, root=self.root).values()
-                          if f["visibility"] == "shared" or personal is True]}
+        return {
+            **self._summary(path, record),
+            "aliases": record["aliases"],
+            "manager": self._manager_info(path, record),
+            "revision": record["revision"],
+            "facts": [f for f in _parse_facts(record, root=self.root).values()
+                      if f["visibility"] == "shared" or personal is True],
+        }
 
     def detail(self, person_id, personal=False):
         path, _, record = self._locate(person_id)
         return self._detail(path, record, personal)
+
+    def shared_profile_lines(self, path, data, record):
+        """Return confirmed shared header & explicit manager link lines (never ## Личные наблюдения)."""
+        raw_lines = data.decode("utf-8").splitlines()
+        allowed = {}
+        field_lines = record.get("field_lines") or {}
+        for key in _SHARED_PROFILE_HEADER_KEYS:
+            line_no = field_lines.get(key)
+            if line_no and 1 <= line_no <= len(raw_lines):
+                if key == "aliases" and not record.get("aliases"):
+                    continue
+                if key in ("role", "focus", "contacts") and record.get(key) is None:
+                    continue
+                if key == "status" and not record.get("status"):
+                    continue
+                allowed[line_no] = raw_lines[line_no - 1].rstrip()
+        mgr_id, mgr_idx, _ = read_person_manager(self.root, path, record)
+        if mgr_id and mgr_idx is not None and mgr_idx >= 0:
+            line_no = record["body_start"] + mgr_idx
+            try:
+                m_path, _, m_rec = self._locate(mgr_id)
+                allowed[line_no] = storage.markdown_link(m_rec["title"], m_path, path.parent)
+            except FileNotFoundError:
+                allowed[line_no] = mgr_id
+        return allowed
+
+    def update(self, person_id, revision, **changes):
+        """Update shared profile YAML fields and/or explicit ## Руководитель without touching facts or private notes."""
+        allowed_keys = {"role", "focus", "contacts", "manager", "status", "aliases", "external_id", "name"}
+        unknown = set(changes) - allowed_keys
+        if unknown:
+            raise ValueError(f"Неподдерживаемые поля карточки человека: {', '.join(sorted(unknown))}.")
+        if not changes:
+            raise ValueError("Укажите хотя бы одно поле для обновления карточки человека.")
+        if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{64}", revision):
+            raise ValueError("Укажите прочитанную ревизию записи.")
+        with storage._write_lock(self.root):
+            path, before, record = self._locate(person_id)
+            if record["revision"] != revision:
+                raise storage.ConflictError("Карточка человека изменилась. Перечитайте её.")
+            _, header = storage._parse_record(path, before, kinds={"person"})
+            newline = storage.header_newline(header)
+            header_patch = {}
+            lines = record["body"].splitlines(keepends=True)
+
+            if "name" in changes:
+                new_name = changes["name"]
+                if not _single_line(new_name):
+                    raise ValueError("Укажите имя человека одной непустой строкой.")
+                new_name = new_name.strip()
+                if new_name != record["title"]:
+                    header_patch["title"] = new_name
+                    old_h1 = "# " + storage.markdown_label(record["title"])
+                    old_raw = "# " + record["title"]
+                    if lines and lines[0].rstrip("\r\n") in (old_h1, old_raw):
+                        lines[0] = "# " + storage.markdown_label(new_name) + lines[0][len(lines[0].rstrip("\r\n")):]
+            if "aliases" in changes:
+                aliases = changes["aliases"]
+                if aliases is None:
+                    aliases = []
+                if not isinstance(aliases, list) or not all(_single_line(a) for a in aliases):
+                    raise ValueError("Укажите список дополнительных имён человека.")
+                cleaned_aliases = [a.strip() for a in aliases]
+                if cleaned_aliases != record["aliases"]:
+                    header_patch["aliases"] = cleaned_aliases
+            for key, label in (("role", "должность"), ("focus", "фокус"), ("external_id", "external_id")):
+                if key in changes:
+                    val = changes[key]
+                    if val is not None:
+                        if not _single_line(val):
+                            raise ValueError(f"Поле {label} должно быть одной непустой строкой.")
+                        val = val.strip()
+                    if val != record.get(key):
+                        header_patch[key] = val
+            if "contacts" in changes:
+                val = storage.validate_contacts(changes["contacts"])
+                if val != record.get("contacts"):
+                    header_patch["contacts"] = val
+            if "status" in changes:
+                val = storage.validate_person_status(changes["status"])
+                if val != record.get("status"):
+                    header_patch["status"] = val
+
+            state_updates = {}
+            if "manager" in changes:
+                new_mgr = changes["manager"]
+                cur_mgr, _, _ = read_person_manager(self.root, path, record)
+                if new_mgr is not None:
+                    if not _single_line(new_mgr):
+                        raise ValueError("Укажите ID руководителя одной непустой строкой.")
+                    if new_mgr == record["id"]:
+                        raise ValueError("Человек не может быть собственным руководителем.")
+                    m_path, _, m_record = self._locate(new_mgr)
+                    m_rel = m_path.relative_to(self.root).as_posix()
+                    mgr_link = "- " + storage.markdown_link(m_record["title"], m_path, path.parent)
+                    link_sections.replace_section_content(
+                        lines,
+                        _MANAGER_HEADING,
+                        [mgr_link],
+                        newline,
+                        before_headings=(_SHARED_HEADING, _PERSONAL_HEADING),
+                    )
+                    state_updates["manager"] = {"id": new_mgr, "path": m_rel}
+                else:
+                    if cur_mgr is not None or link_sections.section_window(lines, _MANAGER_HEADING) is not None:
+                        link_sections.replace_section_content(lines, _MANAGER_HEADING, None, newline)
+                    state_updates["manager"] = None
+
+            new_header = storage._patch_header(header, record, header_patch)
+            after = new_header + "".join(lines).encode("utf-8")
+            storage._parse_record(path, after, kinds={"person"})
+
+            tx = []
+            if after != before:
+                tx.append((path, before, after))
+            if state_updates:
+                s_path, s_before, s_after = state_store.prepare_domains(
+                    self.root, "person", record["id"], state_updates
+                )
+                if s_after != s_before:
+                    tx.append((s_path, s_before, s_after, path if after != before else None))
+            if len(tx) > 1 or (len(tx) == 1 and tx[0][0] != path):
+                storage.publish_transaction(self.root, tx)
+            elif len(tx) == 1:
+                self._save(path, before, after.decode("utf-8"))
+            return self.detail(record["id"], personal=False)
 
     def fact_cards(self, paths=None, *, skipped=None):
         """Validate all facts before exposing any of a card's shared text."""

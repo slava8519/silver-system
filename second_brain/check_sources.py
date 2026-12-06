@@ -19,12 +19,17 @@ class SourceFindings:
     def __init__(self, root):
         self.root = root
         self.items = []
+        self.warnings = []
         self.incomplete = False
         self._destinations = []
 
     def add(self, code, path, line, message):
         self.items.append({"code": code, "path": path.relative_to(self.root).as_posix(),
                            "line": line, "message": message})
+
+    def warn(self, code, path, line, message):
+        self.warnings.append({"code": code, "path": path.relative_to(self.root).as_posix(),
+                              "line": line, "message": message})
 
     def unreadable(self, code, path, line, message):
         self.incomplete = True
