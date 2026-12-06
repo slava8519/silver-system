@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from http.client import HTTPConnection
 import json
 from pathlib import Path
@@ -302,6 +304,54 @@ class OffplanGanttAndSuggestionsTests(unittest.TestCase):
         # Vault integrity remains 100% clean
         report = vault_check.check_vault(self.root)
         self.assertEqual(report["issues"]["total"], 0, f"Unexpected vault_check issues: {report['issues']}")
+
+    def test_sibling_kr_tasks_and_closed_plan_tasks_excluded_from_suggestions_and_offplan(self):
+        plan_svc = planning.Planning(self.root)
+        kr_svc = okr.KeyResults(self.root)
+
+        # Closed Q3 plan with an uncompleted standalone task (no project, no completed date)
+        q3 = plan_svc.create_plan("OKR Q3 2026")
+        t_q3_old_1 = plan_svc.create_task("Ускорение биллинга автотестов этап Q3", direction=self.dir_it, due="2026-09-20")
+        t_q3_old_2 = plan_svc.create_task("Архивация биллинга автотестов Q3", direction=self.dir_it, due="2026-09-25")
+        t_q3_carried = plan_svc.create_task("Доделать биллинг автотестов в Q4", direction=self.dir_it, due="2026-10-15")
+        plan_svc.add_task(q3["id"], t_q3_old_1["id"])
+        plan_svc.add_task(q3["id"], t_q3_old_2["id"])
+        plan_svc.add_task(q3["id"], t_q3_carried["id"])
+        cyc = cycles.Cycles(self.root)
+        cyc.close(q3["id"], cyc.preview(q3["id"])["revision"])
+
+        # Active Q4 plan with TWO sibling KRs sharing a context project and overlapping topic
+        p_bill = storage.read_record(storage.create(self.root, "project", "Биллинг", direction=self.dir_it))["id"]
+        q4 = plan_svc.create_plan("OKR Q4 2026")
+        goal = kr_svc.create_objective("Качество биллинга", plan_id=q4["id"], direction=self.dir_it)
+        t_kr1 = plan_svc.create_task("Автотесты биллинга мониторинг", direction=self.dir_it, project=p_bill, due="2026-11-10")
+        kr1 = kr_svc.create("КР 1.1: Автотесты биллинга", objective_id=goal["id"], task_ids=[t_kr1["id"]])
+        kr2 = kr_svc.create("КР 1.3: Мониторинг автотестов биллинга", objective_id=goal["id"])
+        okr_links.set_connection(kr_svc, kr2["id"], p_bill, kind="project", present=True, revision=kr_svc.show(kr2["id"])["revision"])
+
+        # Explicitly carry t_q3_carried into active Q4 plan (without linking to a KR yet)
+        plan_svc.add_task(q4["id"], t_q3_carried["id"])
+
+        # Off-plan Gantt must NOT show uncompleted closed-plan tasks in standaloneTasks
+        off = offplan_gantt.OffplanGantt(self.root).view(include_standalone=True)
+        standalone_ids = {t["id"] for t in off["standaloneTasks"]}
+        self.assertNotIn(t_q3_old_1["id"], standalone_ids)
+        self.assertNotIn(t_q3_old_2["id"], standalone_ids)
+        self.assertNotIn(t_q3_carried["id"], standalone_ids)
+        self.assertEqual(off["summary"]["standaloneTaskCount"], 0)
+
+        # work_suggestions must NOT re-suggest t_kr1 (already in KR 1.1) for sibling KR 1.3,
+        # and must NOT suggest closed-plan tasks t_q3_old_1/2, while ALLOWING carried-over t_q3_carried!
+        sug = direction_analytics.work_suggestions(self.root, plan_id=q4["id"])
+        suggested_task_ids = {c["taskId"] for c in sug["okrCandidates"] if c["kind"] == "task"}
+        self.assertNotIn(t_kr1["id"], suggested_task_ids)
+        self.assertNotIn(t_q3_old_1["id"], suggested_task_ids)
+        self.assertNotIn(t_q3_old_2["id"], suggested_task_ids)
+        self.assertIn(t_q3_carried["id"], suggested_task_ids)
+        # Closed-plan standalone tasks must not form standalone_tasks project candidates either
+        standalone_cand_tasks = {tid for c in sug["projectCandidates"] if c["kind"] == "standalone_tasks" for tid in c["taskIds"]}
+        self.assertNotIn(t_q3_old_1["id"], standalone_cand_tasks)
+        self.assertNotIn(t_q3_old_2["id"], standalone_cand_tasks)
 
 
 if __name__ == "__main__":

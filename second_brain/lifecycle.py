@@ -21,7 +21,10 @@ from .markdown_sections import fenced_lines
 _MANAGED_FOLDERS = (*storage.KINDS.values(), "Tasks")
 _MANAGED_KINDS = {**storage.KINDS, "task": "Tasks"}
 _ALL_CARD_FOLDERS = (*_MANAGED_FOLDERS, "Plans", "People")
-_LINK_REWRITE_FOLDERS = ("Plans", "Tasks", "Projects", "Notes", "Directions", "People")
+_LINK_REWRITE_FOLDERS = (
+    "Plans", "Tasks", "Projects", "Notes", "Directions", "People",
+    "Settings/Intake", "Settings/Formats", "Settings/Owner.md", "Home.md",
+)
 _ALL_TYPES = {
     **dict.fromkeys(storage.KINDS, ()),
     "task": planning.TASK_SCALARS,
@@ -94,6 +97,12 @@ def _iter_md_files(root: Path, folders) -> list[Path]:
     paths = []
     for folder in folders:
         start = storage._inside(root, folder)
+        if start.is_symlink():
+            continue
+        if start.is_file():
+            if start.suffix.lower() == ".md":
+                paths.append(start)
+            continue
         if not start.is_dir():
             continue
         for current, dirs, files in os.walk(start):

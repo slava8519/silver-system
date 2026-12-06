@@ -509,7 +509,21 @@ class LifecycleTests(unittest.TestCase):
         archived_task_text = (self.root / archived_task["to"]).read_text(encoding="utf-8")
         self.assertIn(f"../../Projects/{storage.quote(proj_path.name)}", archived_task_text)
 
-        # 4. Rename direction and verify People/ direction link + vault_check stay ok.
+        # 4. Rename direction and verify People/, Settings/Intake/, Home.md links + vault_check stay ok.
+        intake_dir = self.root / "Settings/Intake"
+        intake_dir.mkdir(parents=True, exist_ok=True)
+        intake_rule_path = intake_dir / f"{dir_rec['id']}.md"
+        dir_filename_q = storage.quote(dir_path.name)
+        intake_rule_path.write_text(
+            f'---\ndirection: "{dir_rec["id"]}"\nproject_fields: ["event"]\n'
+            f'direction_fields: ["event", "desk"]\nperson_visibilities: ["shared"]\n---\n\n'
+            f'Направление: [Карточка](../../Directions/{dir_filename_q}).\n',
+            encoding="utf-8",
+        )
+        home_path = self.root / "Home.md"
+        home_before = home_path.read_text(encoding="utf-8") if home_path.exists() else "# Главная\n"
+        home_path.write_text(home_before + f"\n- [Направление](Directions/{dir_filename_q})\n", encoding="utf-8")
+
         inbox = Inbox(self.root)
         (self.root / "Inbox/note.txt").write_text("Мария отвечает за стратегию\n", encoding="utf-8")
         in_rev = inbox.preview("Inbox/note.txt")["revision"]
@@ -521,6 +535,11 @@ class LifecycleTests(unittest.TestCase):
         })
         dir_renamed = lifecycle.rename_record(self.root, dir_rec["id"], dir_rec["revision"], "Стратегия 2027")
         self.assertIn(p_res["person"]["path"], dir_renamed["updatedLinks"])
+        self.assertIn(f"Settings/Intake/{dir_rec['id']}.md", dir_renamed["updatedLinks"])
+        self.assertIn("Home.md", dir_renamed["updatedLinks"])
+        new_dir_q = storage.quote("Стратегия 2027.md")
+        self.assertIn(f"../../Directions/{new_dir_q}", intake_rule_path.read_text(encoding="utf-8"))
+        self.assertIn(f"Directions/{new_dir_q}", home_path.read_text(encoding="utf-8"))
         self.assertEqual(vault_check.check_vault(self.root)["status"], "ok")
 
         # 5. Cleared brain-plan-parent link does not trigger false reference after removal from plan.

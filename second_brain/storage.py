@@ -540,7 +540,7 @@ def _tx_allowed_path(rel: Path) -> bool:
         return True
     if rel.suffix.lower() != ".md":
         return False
-    if rel.parts[0] in _TX_CARD_ROOTS or rel.parts[0] == "Settings":
+    if rel.parts[0] in _TX_CARD_ROOTS or rel.parts[0] == "Settings" or rel.as_posix() == "Home.md":
         return True
     return rel.parts[:2] == ("Sources", "Processed")
 

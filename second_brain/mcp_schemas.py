@@ -787,6 +787,7 @@ def _tool_definitions():
                     "snapshot": {"type": "string"},
                     "apply": {"type": "boolean", "default": False},
                     "strip_markdown": {"type": "boolean", "default": False},
+                    "rebind_citations": {"type": "boolean", "default": True},
                     "with_skills": {"type": "boolean", "default": False},
                     "force": {"type": "boolean", "default": False},
                     "language": {"type": "string", "enum": ["ru", "en"]},

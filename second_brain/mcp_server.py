@@ -1009,6 +1009,7 @@ class SecondBrainMCPServer:
                 self.root,
                 apply=_optional_bool(args, "apply", False),
                 strip_markdown=_optional_bool(args, "strip_markdown", False),
+                rebind_citations=_optional_bool(args, "rebind_citations", True),
             )
         if action == "init":
             lang = _optional_str(args, "language")

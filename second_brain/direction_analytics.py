@@ -774,27 +774,41 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
         for t_path, _, t_rec, _ in plan_svc._entries("task"):
             all_tasks[t_rec["id"]] = (t_path, t_rec)
 
-        # Resolve target active plans
+        # Resolve target active plans and collect closed-plan tasks
         target_plans = {}
+        all_active_plans = {}
+        closed_plan_task_ids = set()
         planned_project_ids_by_plan = defaultdict(set)
         all_planned_task_ids = set()
+        plan_kr_task_ids = defaultdict(set)
+        for p_path, _, p_rec, _ in plan_svc._entries("plan"):
+            closed_meta = cycles.closed_metadata(p_rec)
+            if closed_meta is not None:
+                try:
+                    for f_row in cycles.frozen_rows(p_rec, closed_meta):
+                        if f_row.get("id"):
+                            closed_plan_task_ids.add(f_row["id"])
+                except storage.ConflictError:
+                    pass
+                continue
+            all_active_plans[p_rec["id"]] = (p_path, p_rec)
         if plan_id is not None:
             p_path, _, p_rec, _ = plan_svc._find("plan", plan_id)
             if cycles.closed_metadata(p_rec) is None:
                 target_plans[p_rec["id"]] = (p_path, p_rec)
         else:
-            for p_path, _, p_rec, _ in plan_svc._entries("plan"):
-                if cycles.closed_metadata(p_rec) is None:
-                    target_plans[p_rec["id"]] = (p_path, p_rec)
+            target_plans = dict(all_active_plans)
 
-        for pid, (_, p_rec) in target_plans.items():
-            for inc in project_membership.included_projects(root, p_rec, project_cache):
-                planned_project_ids_by_plan[pid].add(inc["id"])
+        for pid, (_, p_rec) in all_active_plans.items():
             for tid in plan_svc.member_ids(p_rec):
                 all_planned_task_ids.add(tid)
-                t_pair = all_tasks.get(tid)
-                if t_pair and t_pair[1].get("project"):
-                    planned_project_ids_by_plan[pid].add(t_pair[1]["project"])
+                if pid in target_plans:
+                    t_pair = all_tasks.get(tid)
+                    if t_pair and t_pair[1].get("project"):
+                        planned_project_ids_by_plan[pid].add(t_pair[1]["project"])
+            if pid in target_plans:
+                for inc in project_membership.included_projects(root, p_rec, project_cache):
+                    planned_project_ids_by_plan[pid].add(inc["id"])
 
         # Direction title stems (excluded from KR distinctive stems to prevent direction-wide false hits)
         dir_title_stems = {
@@ -802,14 +816,19 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
             for did, (_, rec) in directions.items()
         }
 
-        # Collect active objectives & KRs in target plans
-        objectives = {
-            g["id"]: g
-            for g in kr_svc._objectives()
-            if g["planId"] in target_plans
-        }
+        # Collect active objectives & KRs in target plans (and all KR tasks across active plans)
+        all_objectives = {g["id"]: g for g in kr_svc._objectives() if g["planId"] in all_active_plans}
+        objectives = {gid: g for gid, g in all_objectives.items() if g["planId"] in target_plans}
         active_krs = []
         for _, _, kr_rec, _ in kr_svc._entries():
+            any_goal = all_objectives.get(kr_rec.get("objective_id"))
+            if not any_goal:
+                continue
+            any_plan_id = any_goal["planId"]
+            task_ids, _ = planning._membership(kr_rec["body"])
+            task_id_set = set(task_ids)
+            all_planned_task_ids.update(task_id_set)
+            plan_kr_task_ids[any_plan_id].update(task_id_set)
             goal = objectives.get(kr_rec.get("objective_id"))
             if not goal:
                 continue
@@ -818,9 +837,6 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
                 continue
             kr_plan_id = goal["planId"]
             _, p_rec = target_plans[kr_plan_id]
-            task_ids, _ = planning._membership(kr_rec["body"])
-            task_id_set = set(task_ids)
-            all_planned_task_ids.update(task_id_set)
             ctx_proj_ids = {ctx["id"] for ctx in okr_links.context_projects(root, kr_rec, project_cache)}
             for tid in task_id_set:
                 t_pair = all_tasks.get(tid)
@@ -987,7 +1003,7 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
         # Standalone off-plan tasks clustering into a project candidate
         standalone_by_dir = defaultdict(list)
         for tid, (t_path, t_rec) in all_tasks.items():
-            if t_rec.get("project") or t_rec.get("completed") or tid in all_planned_task_ids:
+            if t_rec.get("project") or t_rec.get("completed") or tid in all_planned_task_ids or tid in closed_plan_task_ids:
                 continue
             t_dir = t_rec.get("direction")
             if direction and t_dir != direction:
@@ -1039,6 +1055,8 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
 
         # 1) Unlinked tasks -> existing KR
         for tid, (t_path, t_rec) in all_tasks.items():
+            if tid in closed_plan_task_ids and tid not in all_planned_task_ids:
+                continue
             completed = t_rec.get("completed")
             if completed:
                 if not (start and end and start <= completed <= end):
@@ -1050,7 +1068,7 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
             t_stems = _topic_stems(t_rec["title"], exclude=dir_title_stems.get(t_dir, frozenset()))
             best = None
             for kr in active_krs:
-                if tid in kr["taskIds"]:
+                if tid in kr["taskIds"] or tid in plan_kr_task_ids[kr["planId"]]:
                     continue
                 if kr["direction"] and t_dir and kr["direction"] != t_dir:
                     continue

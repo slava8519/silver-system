@@ -605,8 +605,9 @@ class StateStoreTests(unittest.TestCase):
         self.assertEqual(leg_state["briefHistory"][0]["after"], "Новая сводка.")
         self.assertEqual(vault_check.check_vault(self.root)["issues"]["total"], 0)
 
-        # 5b. Citation-safe stripping: a YAML # inbox-event above a cited line is migrated to JSON, NOT stripped!
-        cited_path = storage.create(self.root, "project", "Цитируемый", "Важное решение.\n", direction=area["id"])
+        # 5b. Citation-safe stripping vs automatic SHA-256 citation rebinding in Settings/State/
+        cited_text = "2026-11-25 — готовность 50%, важное решение."
+        cited_path = storage.create(self.root, "project", "Цитируемый", f"{cited_text}\n", direction=area["id"])
         cited_rec = storage.read_record(cited_path)
         cited_rel = cited_path.relative_to(self.root).as_posix()
         c_key = hashlib.sha256(b"cited-key").hexdigest()
@@ -614,25 +615,74 @@ class StateStoreTests(unittest.TestCase):
         c_md = hashlib.sha256(cited_path.read_bytes()).hexdigest()
         cited_path.write_text(
             cited_path.read_text(encoding="utf-8").replace(
-                "---\nВажное решение.",
-                f"# inbox-event {c_key} {c_sig} {c_md} updated\n---\nВажное решение.",
+                f"---\n{cited_text}",
+                f"# inbox-event {c_key} {c_sig} {c_md} updated\n---\n{cited_text}",
                 1,
             ),
             encoding="utf-8",
         )
-        cited_line = cited_path.read_text(encoding="utf-8").splitlines().index("Важное решение.") + 1
-        # Add an external citation pointing to cited_line
+        cited_line = cited_path.read_text(encoding="utf-8").splitlines().index(cited_text) + 1
+        # Add citations stored in Settings/State/ (project entry + task readiness)
         other_path = storage.create(self.root, "project", "Ссылающийся", direction=area["id"])
         other_rec = storage.read_record(other_path)
         project_updates.write_update(
             self.root, other_rec["id"], field="event", text="Ссылка на решение.",
-            sources=[{"path": cited_rel, "line": cited_line, "quote": "Важное решение."}],
+            sources=[{"path": cited_rel, "line": cited_line, "quote": cited_text}],
             revision=other_rec["revision"],
         )
-        mig_cited = state_migrate.migrate_state(self.root, apply=True, strip_markdown=True)
-        self.assertTrue(any(s["path"] == cited_rel and s["reason"] == "cited_line" for s in mig_cited["stripSkipped"]))
+        t_ref = self.planning.create_task("Проверить решение", direction=area["id"], project=cited_rec["id"])
+        self.progress.set_readiness(
+            t_ref["id"], value="50", date="2026-11-25", kind="fact", actor="ai",
+            revision=t_ref["revision"],
+            source={"path": cited_rel, "line": cited_line, "quote": cited_text},
+        )
+
+        # With rebind_citations=False, stripping is conservatively skipped with cited_line
+        mig_no_rebind = state_migrate.migrate_state(
+            self.root, apply=True, strip_markdown=True, rebind_citations=False
+        )
+        self.assertTrue(any(s["path"] == cited_rel and s["reason"] == "cited_line" for s in mig_no_rebind["stripSkipped"]))
         self.assertIn(f"# inbox-event {c_key}", cited_path.read_text(encoding="utf-8"))
         self.assertIn(f"event:{c_key}", state_store.read_state(self.root, "project", cited_rec["id"])["appliedInboxEvents"])
+        self.assertEqual(vault_check.check_vault(self.root)["issues"]["total"], 0)
+
+        # With rebind_citations=True (default), Settings/State/ citations are atomically rebound & verified
+        mig_rebound = state_migrate.migrate_state(self.root, apply=True, strip_markdown=True)
+        self.assertEqual(mig_rebound["stripSkipped"], [])
+        self.assertGreaterEqual(mig_rebound["citationsRebound"], 2)
+        self.assertNotIn(f"# inbox-event {c_key}", cited_path.read_text(encoding="utf-8"))
+        new_cited_line = cited_path.read_text(encoding="utf-8").splitlines().index(cited_text) + 1
+        self.assertEqual(new_cited_line, cited_line - 1)
+        t_state = state_store.read_state(self.root, "task", t_ref["id"])
+        self.assertEqual(t_state["readiness"][0]["source"]["line"], new_cited_line)
+        self.assertEqual(vault_check.check_vault(self.root)["issues"]["total"], 0)
+
+        # External sealed Markdown citation (e.g. in Reports/) still blocks stripping even with rebind_citations=True
+        sealed_path = storage.create(self.root, "project", "В отчёте", "Цитируемая строка отчёта.\n", direction=area["id"])
+        sealed_rec = storage.read_record(sealed_path)
+        sealed_rel = sealed_path.relative_to(self.root).as_posix()
+        s_key = hashlib.sha256(b"sealed-key").hexdigest()
+        s_sig = hashlib.sha256(b"sealed-sig").hexdigest()
+        s_md = hashlib.sha256(sealed_path.read_bytes()).hexdigest()
+        sealed_path.write_text(
+            sealed_path.read_text(encoding="utf-8").replace(
+                "---\nЦитируемая строка отчёта.",
+                f"# inbox-event {s_key} {s_sig} {s_md} updated\n---\nЦитируемая строка отчёта.",
+                1,
+            ),
+            encoding="utf-8",
+        )
+        sealed_line = sealed_path.read_text(encoding="utf-8").splitlines().index("Цитируемая строка отчёта.") + 1
+        (self.root / "Reports").mkdir(exist_ok=True)
+        rep_src = json.dumps({"path": sealed_rel, "line": sealed_line, "quote": "Цитируемая строка отчёта."}, ensure_ascii=False)
+        (self.root / "Reports/Issue.md").write_text(
+            f"# Выпуск\n\n<!-- report-source: {rep_src} -->\n",
+            encoding="utf-8",
+        )
+        mig_sealed = state_migrate.migrate_state(self.root, apply=True, strip_markdown=True, rebind_citations=True)
+        self.assertTrue(any(s["path"] == sealed_rel and s["reason"] == "cited_line" for s in mig_sealed["stripSkipped"]))
+        self.assertIn(f"# inbox-event {s_key}", sealed_path.read_text(encoding="utf-8"))
+        (self.root / "Reports/Issue.md").unlink()
         self.assertEqual(vault_check.check_vault(self.root)["issues"]["total"], 0)
 
         # 6. Direction bucket also participates in state_store, composite revision, and vault_check

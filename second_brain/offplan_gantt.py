@@ -148,8 +148,16 @@ class OffplanGantt:
                 obj_by_id[goal["id"]] = goal
 
             active_plan_records = {}
+            closed_plan_task_ids = set()
             for p_path, _, p_rec, _ in self.planning._entries("plan"):
-                if cycles.closed_metadata(p_rec) is not None:
+                closed_meta = cycles.closed_metadata(p_rec)
+                if closed_meta is not None:
+                    try:
+                        for f_row in cycles.frozen_rows(p_rec, closed_meta):
+                            if f_row.get("id"):
+                                closed_plan_task_ids.add(f_row["id"])
+                    except storage.ConflictError:
+                        pass
                     continue
                 pid = p_rec["id"]
                 active_plan_ids.add(pid)
@@ -210,7 +218,7 @@ class OffplanGantt:
             for row in task_rows_by_id.values():
                 if row.get("project") in all_projects:
                     tasks_by_project[row["project"]].append(row)
-                elif row.get("project") is None and row["id"] not in planned_task_ids:
+                elif row.get("project") is None and row["id"] not in planned_task_ids and row["id"] not in closed_plan_task_ids:
                     if direction and row.get("direction") != direction:
                         continue
                     if not include_completed and row.get("completed"):

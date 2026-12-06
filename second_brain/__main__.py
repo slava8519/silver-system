@@ -99,6 +99,8 @@ def command_line():
     migrate.add_argument("--apply", action="store_true", help="записать JSON-файлы состояния (без флага — предпросмотр)")
     migrate.add_argument("--strip-markdown", action="store_true",
                          help="очистить перенесённые служебные комментарии из Markdown-карточек")
+    migrate.add_argument("--no-rebind-citations", action="store_true",
+                         help="не перепривязывать смещённые номера строк цитат внутри Settings/State/")
     ocr_cmd = commands.add_parser("extract-text", help="распознать текст из изображения или PDF во входящих (локальный macOS Vision/PDFKit)")
     ocr_cmd.add_argument("path", help="относительный путь к файлу в Inbox/ или Sources/Originals/")
     ocr_cmd.add_argument("--force", action="store_true", help="перезаписать существующий .ocr.md")
@@ -215,7 +217,12 @@ def run(args):
         return refresh_all(root, limit=args.limit, offset=args.offset)
     if args.command == "migrate-state":
         from .state_migrate import migrate_state
-        return migrate_state(root, apply=args.apply, strip_markdown=args.strip_markdown)
+        return migrate_state(
+            root,
+            apply=args.apply,
+            strip_markdown=args.strip_markdown,
+            rebind_citations=not args.no_rebind_citations,
+        )
     if args.command == "extract-text":
         from . import extract_text
         return extract_text.extract_inbox_text(
