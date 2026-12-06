@@ -51,7 +51,7 @@ HISTORY_MODES = ("exclude", "include", "only")
 MATCH_MODES = ("any", "all")
 _READ_MD_FOLDERS = frozenset({*KINDS.values(), "Tasks", "Plans", "Reports"})
 _READ_TEXT_EXTENSIONS = frozenset({".md", ".txt"})
-_MAX_READ_LINES = 120
+_MAX_READ_LINES = 200
 _MAX_READ_BYTES = 16 * 1024 * 1024
 
 
@@ -95,8 +95,8 @@ def people_warning(paths):
 def search(root: Path, query: str, limit: int = 5, *, record_id: Optional[str] = None, history=False,
            warnings=None) -> list[dict]:
     """Return the best matching source line per file. The consumer interprets it."""
-    if not 1 <= limit <= 20:
-        raise ValueError("Количество результатов должно быть от 1 до 20.")
+    if not 1 <= limit <= 100:
+        raise ValueError("Количество результатов должно быть от 1 до 100.")
     if type(history) is not bool:
         raise ValueError("Укажите логическое значение для history.")
     expression = _match_query(query)
@@ -128,8 +128,8 @@ def fragment(root: Path, path: str, start: int, end: int) -> str:
     if archive_reader.archive_path(relative):
         record = archive_reader.read_path(root, relative)
         lines = record["raw"].splitlines()
-        if not 1 <= start <= end <= len(lines) or end - start >= 80:
-            raise ValueError("Укажите существующий диапазон до 80 строк.")
+        if not 1 <= start <= end <= len(lines) or end - start + 1 > _MAX_READ_LINES:
+            raise ValueError(f"Укажите существующий диапазон до {_MAX_READ_LINES} строк.")
         return "\n".join(lines[start-1:end])
     if relative.as_posix() == "Settings/Owner.md" or relative.parts[:1] == ("People",):
         from .teams import Teams
@@ -152,8 +152,8 @@ def fragment(root: Path, path: str, start: int, end: int) -> str:
         current = current / part
         if current.is_symlink():
             raise ValueError("Путь к фрагменту содержит символическую ссылку.")
-    if start < 1 or end < start or end - start + 1 > 80:
-        raise ValueError("Укажите диапазон от 1 до 80 строк, начиная с первой или позднее.")
+    if start < 1 or end < start or end - start + 1 > _MAX_READ_LINES:
+        raise ValueError(f"Укажите диапазон от 1 до {_MAX_READ_LINES} строк, начиная с первой или позднее.")
     excerpt = []
     number = 0
     with current.open(encoding="utf-8") as stream:
@@ -407,7 +407,7 @@ def _validate_read_path(path):
         return raw, "text"
     if parts[:2] == ["Archive", "Tasks"] and len(parts) >= 3 and suffix == ".md":
         return raw, "text"
-    if parts[:2] == ["Sources", "Originals"] and len(parts) >= 3 and suffix in _READ_TEXT_EXTENSIONS:
+    if parts[:2] in (["Sources", "Originals"], ["Sources", "Extracted"]) and len(parts) >= 3 and suffix in _READ_TEXT_EXTENSIONS:
         return raw, "text"
     if parts[:2] == ["Sources", "Arrivals"]:
         raise ValueError(
@@ -417,7 +417,7 @@ def _validate_read_path(path):
     raise ValueError(
         "Путь находится за пределами разрешённых разделов чтения "
         "(Directions/, Projects/, Notes/, Tasks/, Plans/, Reports/, People/, Inbox/, "
-        "Sources/Originals/, Archive/ProjectHistory/, Archive/DirectionHistory/, Archive/Tasks/, "
+        "Sources/Originals/, Sources/Extracted/, Archive/ProjectHistory/, Archive/DirectionHistory/, Archive/Tasks/, "
         "Settings/Owner.md). Если это импортированный исходник, ищите его копию в "
         "Sources/Originals/ через vault_search(scopes=[\"original\"])."
     )
@@ -456,7 +456,7 @@ def _read_regular_text(target, relative_posix):
 
 
 def read_lines(root: Path, path: str, start: int, end: int, *, numbered: bool = False) -> dict:
-    """Safely read 1..120 lines from an allowed vault path or confirmed shared fact."""
+    """Safely read 1..200 lines from an allowed vault path or confirmed shared fact."""
     if type(start) is not int or type(end) is not int:
         raise ValueError("Укажите целые номера строк start и end.")
     if type(numbered) is not bool:

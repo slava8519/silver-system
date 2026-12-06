@@ -106,8 +106,8 @@ def _scan(root, source_id):
 
 
 def check_vault(root, *, limit=brief.DEFAULT_LIMIT, offset=0, snapshot=None):
-    if type(limit) is not int or not 1 <= limit <= 20 or type(offset) is not int or offset < 0:
-        raise ValueError("Укажите размер страницы от 1 до 20 и неотрицательное смещение.")
+    if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
+        raise ValueError("Укажите размер страницы от 1 до 100 и неотрицательное смещение.")
     root = Path(root).expanduser().resolve()
     if snapshot is not None and snapshot != "new":
         return check_snapshots.read(root, snapshot, limit, offset)

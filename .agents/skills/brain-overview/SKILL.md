@@ -3,7 +3,7 @@ name: brain-overview
 description: Показать последние входящие по дням и видам, состояние направлений, сводки, события и карту связей. Найти основания связей, статусы, сроки или следующие шаги проектов.
 ---
 
-Если подключён MCP-сервер `second-brain`, вызывай его инструменты напрямую. К CLI (`second-brain --vault "$VAULT" ...`) переходи только когда MCP недоступен. Для просмотра в браузере используй `open_web(view="overview")` или `open_web(view="map")`.
+Если подключён MCP-сервер `second-brain`, вызывай его инструменты напрямую. К CLI (`second-brain --vault "$VAULT" ...` или `python3 -m second_brain --vault "$VAULT" ...`) переходи только когда MCP недоступен (для сводки внимания в CLI: `overview --attention`). Никогда не читай `People/*.md` и `Settings/Owner.md` напрямую через `read_file`/`cat`/`grep`/`rg`. Для просмотра в браузере используй `open_web(view="overview")` или `open_web(view="map")`.
 
 ## Состав, поступления и состояние направлений
 

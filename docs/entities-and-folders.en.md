@@ -29,6 +29,7 @@ This proposal from 21 November 2026 describes the structure of a new user vault.
 | Report template | `Settings/Templates/Reports/` | The intended reader, editorial rules, and Markdown structure. Each version is a separate file in the template folder. A report issue links to the version it uses. |
 | Report series | `Settings/Formats/ReportSeries/` | The series name, template ID, frequency, and start of the first period. Saved issues determine which period comes next. |
 | Source and processing record | `Sources/` | The original and the facts extracted from it, with their provenance. |
+| Extracted attachment text | `Sources/Extracted/` | Searchable Markdown sidecars (`*.extracted.md`) extracted from binary attachments in `Sources/Attachments/` and `Sources/Originals/` (`.pdf`, `.xlsx`, `.docx`, `.pptx`, `.key`, images) via `extract-text`. |
 | Arrival date | `Sources/Arrivals/` | The first recorded date the material arrived, its Inbox path, and its SHA-256 digest. The arrival date for older material may be unknown. |
 | Archive | `Archive/` | Material set aside for safekeeping. A closed plan’s snapshot stays in its original file in `Plans/`. |
 | Formats and rules | `Settings/` | Personal settings, templates, and enabled features. |

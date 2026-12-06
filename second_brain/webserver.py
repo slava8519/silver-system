@@ -590,8 +590,8 @@ class Handler(BaseHTTPRequestHandler):
                                                        revision=data["revision"], actor="manual")
         elif not post and path in ("/api/plan/feedback", "/api/plan/project-history"):
             limit, offset = int(data.get("limit", brief.DEFAULT_LIMIT)), int(data.get("offset", 0))
-            if not 1 <= limit <= 20 or offset < 0:
-                raise ValueError("Укажите от 1 до 20 записей и неотрицательное смещение.")
+            if not 1 <= limit <= 100 or offset < 0:
+                raise ValueError("Укажите от 1 до 100 записей и неотрицательное смещение.")
             if path.endswith("/feedback"):
                 result = brief.page(GanttFeedback(root).pending(data.get("planId")), limit, offset)
             else:
@@ -642,7 +642,7 @@ class Handler(BaseHTTPRequestHandler):
             result = okr_web.source_page(root, path.removeprefix("/api/plan/okr-"), data)
         elif not post and path == "/api/plan/okr/readiness":
             limit, offset = int(data.get("limit", 10)), int(data.get("offset", 0))
-            if not 1 <= limit <= 20 or offset < 0:
+            if not 1 <= limit <= 100 or offset < 0:
                 raise ValueError("Проверьте размер страницы и смещение.")
             result = Progress(root).readiness(identifier, limit=limit, offset=offset)
         elif post and path in {"/api/plan/okr/" + action for action in
@@ -735,8 +735,8 @@ class Handler(BaseHTTPRequestHandler):
             result = {"path": source["path"], "start": source["start"]}
         elif not post and path in ("/api/plan/row", "/api/plan/row/events", "/api/plan/row/work-events"):
             limit, offset = int(data.get("limit", 12)), int(data.get("offset", 0))
-            if not 1 <= limit <= 20 or offset < 0:
-                raise ValueError("Укажите от 1 до 20 событий и неотрицательное смещение.")
+            if not 1 <= limit <= 100 or offset < 0:
+                raise ValueError("Укажите от 1 до 100 событий и неотрицательное смещение.")
             if path.endswith("/work-events"):
                 result = work_events(root, data.get("planId"), data.get("kind"), identifier, limit=limit, offset=offset)
             else:
@@ -761,8 +761,8 @@ class Handler(BaseHTTPRequestHandler):
             result = cycles.preview(identifier) if preview else cycles.close(identifier, data["revision"])
         elif not post and path == "/api/plan/tasks":
             limit, offset = int(data.get("limit", 10)), int(data.get("offset", 0))
-            if not 1 <= limit <= 20 or offset < 0:
-                raise ValueError("Укажите от 1 до 20 работ и неотрицательное смещение.")
+            if not 1 <= limit <= 100 or offset < 0:
+                raise ValueError("Укажите от 1 до 100 работ и неотрицательное смещение.")
             query = _normalize(data.get("match", "").strip())
             rows = ({key: row[key] for key in ("id", "title", "path", "kind", "project", "direction")}
                     for row in Planning(root).tasks() if query in _normalize(row["title"]))
@@ -898,8 +898,8 @@ class Handler(BaseHTTPRequestHandler):
                              "triageOpen": sum(row["status"] in {"open", "damaged"} for row in Batch(root).triage())})
         elif path in ("/api/inbox/triage", "/api/inbox/rules"):
             limit, offset = int(params.get("limit", 10)), int(params.get("offset", 0))
-            if not 1 <= limit <= 20 or offset < 0:
-                raise ValueError("Укажите от 1 до 20 записей и неотрицательное смещение.")
+            if not 1 <= limit <= 100 or offset < 0:
+                raise ValueError("Укажите от 1 до 100 записей и неотрицательное смещение.")
             root = self.server.vault.root
             rows = Batch(root).triage() if path.endswith("/triage") else Routing(root).rules()
             self._send(200, brief.page(rows, limit, offset))

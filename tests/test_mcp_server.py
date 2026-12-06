@@ -1822,10 +1822,10 @@ class MCPServerTests(unittest.TestCase):
             self.assertIn("Meeting sync", batch_data["items"][1]["text"])
             self.assertIn("Sources/Originals/", batch_data["items"][2]["error"])
 
-            # Validation guards: mixing single + batch, >10 items, and >240 line budget.
+            # Validation guards: mixing single + batch, >15 items, and >600 line budget.
             self.assertTrue(srv.call_tool("read_lines", {"path": rel_a, "start": 1, "end": 1, "items": [{"path": rel_b, "start": 1, "end": 1}]})["isError"])
-            self.assertTrue(srv.call_tool("read_lines", {"items": [{"path": rel_a, "start": 1, "end": 1}] * 11})["isError"])
-            self.assertTrue(srv.call_tool("read_lines", {"items": [{"path": rel_a, "start": 1, "end": 120}, {"path": rel_b, "start": 1, "end": 120}, {"path": rel_a, "start": 1, "end": 1}]})["isError"])
+            self.assertTrue(srv.call_tool("read_lines", {"items": [{"path": rel_a, "start": 1, "end": 1}] * 16})["isError"])
+            self.assertTrue(srv.call_tool("read_lines", {"items": [{"path": rel_a, "start": 1, "end": 200}] * 3 + [{"path": rel_b, "start": 1, "end": 1}]})["isError"])
         finally:
             srv.close()
 

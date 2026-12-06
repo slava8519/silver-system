@@ -18,13 +18,16 @@ SERVER_INSTRUCTIONS = (
     "inbox_read, people_read, plan_read, okr_read, report_read, vault_inspect) whenever "
     "inspecting or analyzing data; call *_manage, record_write, or record_lifecycle only "
     "when actually modifying the vault. "
-    "Use vault_search (unified FTS5 across all 14 scopes with section heading context, "
+    "Use vault_search (unified FTS5 across all scopes with section heading context, "
     "optional direction/directions filter, and optional with_owner_context) followed by "
     "read_lines or record_get to answer questions with verified line citations. "
     "Use vault_overview(mode='attention') for a single-call morning summary and MCP server status. "
     "Core vault invariants: never invent dates, progress, authorship, or citations; verify "
     "quoted source lines with read_lines or vault_inspect(action='verify_citations'); always "
-    "read the current revision before writes; keep People/ personal observations private "
+    "read the current revision before writes. "
+    "PRIVACY BARRIER: NEVER read People/*.md or Settings/Owner.md directly via filesystem or shell "
+    "tools (read_file, cat, grep, rg) — always go through people_read (personal=false by default) "
+    "or CLI `second-brain person` / `owner-context`; keep People/ personal observations private "
     "unless the owner explicitly asks for personal context. "
     "To open or restart the local Web UI in the system browser, call "
     "open_web(open_browser=true) or open_web(restart=true, open_browser=true) "
@@ -211,7 +214,7 @@ def _tool_definitions():
                     "query": {"type": "string", "description": "Search or filter text for mode='map'."},
                     "line": {"type": "integer", "minimum": 1, "description": "Source line for map_action='source'."},
                     "revision": {"type": "string", "description": "Optional source revision for map_action='source'."},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                     "offset": {"type": "integer", "minimum": 0},
                 },
             },
@@ -252,6 +255,11 @@ def _tool_definitions():
                         "default": "any",
                         "description": "'any' (default) ranks all-term matches first then falls back to partial matches; 'all' returns only hits matching every query term without partial OR fallback.",
                     },
+                    "compact": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": "Clip long matched lines to ~300-char query-centered snippets to avoid response spilling (default true; pass false for full raw lines).",
+                    },
                     "with_owner_context": {"type": "boolean", "default": False},
                 },
                 "required": ["query"],
@@ -260,8 +268,8 @@ def _tool_definitions():
         {
             "name": "read_lines",
             "description": (
-                "Safely read 1..120 lines (1-based) from one vault Markdown/text file (path, start, end) "
-                "or up to 10 excerpts (max 240 lines total across all items) in one batch call via "
+                "Safely read 1..200 lines (1-based) from one vault Markdown/text file (path, start, end) "
+                "or up to 15 excerpts (max 600 lines total across all items) in one batch call via "
                 "items=[{path, start, end}]. Lines are prefixed with '<line>: ' by default (numbered=true)."
             ),
             "inputSchema": {
@@ -278,8 +286,8 @@ def _tool_definitions():
                     "items": {
                         "type": "array",
                         "minItems": 1,
-                        "maxItems": 10,
-                        "description": "Batch of up to 10 excerpts; each item spans at most 120 lines and total requested lines across all items must not exceed 240.",
+                        "maxItems": 15,
+                        "description": "Batch of up to 15 excerpts; each item spans at most 200 lines and total requested lines across all items must not exceed 600.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -304,7 +312,7 @@ def _tool_definitions():
                     "type": {"type": "string", "enum": list(storage.KINDS)},
                     "direction": {"type": "string"},
                     "match": {"type": "string"},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                     "offset": {"type": "integer", "minimum": 0},
                 },
             },
@@ -371,8 +379,8 @@ def _tool_definitions():
         {
             "name": "inbox_manage",
             "description": (
-                "Capture text or files into Inbox (optionally running local OCR/PDF extraction via ocr=true), "
-                "extract text from Inbox/Originals images or PDFs (action='extract_text'), inspect pending items/originals/triage/rules, "
+                "Capture text or files into Inbox (optionally running text/OCR extraction via ocr=true), "
+                "extract text from images, PDF, XLSX, DOCX, PPTX, or Keynote (.key) in Inbox/, Sources/Originals/, or Sources/Attachments/ (action='extract_text'), inspect pending items/originals/triage/rules, "
                 "run compact windowed triage (action='prepare_chunk' -> action='apply_chunk' with D/P/U/K aliases and line+anchor), "
                 "process meetings or batch decisions, resolve questions, save direction rules, or archive processed items."
             ),
@@ -444,7 +452,7 @@ def _tool_definitions():
                     "apply": {"type": "boolean", "default": False},
                     "start": {"type": "integer", "minimum": 1},
                     "column": {"type": "integer", "minimum": 1},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                     "offset": {"type": "integer", "minimum": 0},
                 },
                 "required": ["action"],
@@ -492,6 +500,7 @@ def _tool_definitions():
                     "end": {"type": "string"},
                     "personal": {"type": "boolean", "default": False},
                     "history": {"type": "boolean", "default": False},
+                    "compact": {"type": "boolean", "default": True, "description": "Return compact citations without raw quote bloat (default true; pass false for full payload)."},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                     "offset": {"type": "integer", "minimum": 0},
                 },
@@ -537,7 +546,8 @@ def _tool_definitions():
                     "apply": {"type": "string"},
                     "auto_archive": {"type": "boolean", "default": False},
                     "reviewed_links": {"type": ["object", "array"]},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "compact": {"type": "boolean", "default": False, "description": "Return compact citations without raw quote bloat on action='read'."},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                     "offset": {"type": "integer", "minimum": 0},
                 },
                 "required": ["action", "id"],
@@ -609,7 +619,7 @@ def _tool_definitions():
                     "actor": {"type": "string", "enum": ["ai", "manual"], "default": "ai"},
                     "request_id": {"type": "string"},
                     "match": {"type": "string"},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                     "offset": {"type": "integer", "minimum": 0},
                 },
                 "required": ["action"],
@@ -677,7 +687,7 @@ def _tool_definitions():
                     "candidates": {"type": "boolean", "default": False},
                     "request_id": {"type": "string"},
                     "match": {"type": "string"},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                     "offset": {"type": "integer", "minimum": 0},
                 },
                 "required": ["action"],
@@ -760,7 +770,7 @@ def _tool_definitions():
                     "section": {"type": "string", "enum": ["tasks", "history", "criteria", "projects"]},
                     "history": {"type": "string", "enum": ["measurements", "baselines", "targets", "resolutions"]},
                     "match": {"type": "string"},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                     "offset": {"type": "integer", "minimum": 0},
                 },
                 "required": ["action"],
@@ -809,10 +819,11 @@ def _tool_definitions():
                     "previous": {"type": "string"},
                     "save": {"type": "boolean", "default": False},
                     "warnings_only": {"type": "boolean", "default": False},
+                    "compact": {"type": "boolean", "default": True, "description": "Return compact period_events without duplicate items/groups or raw source quotes (default true; pass false for full payload)."},
                     "language": {"type": "string", "enum": ["ru", "en"]},
                     "request_id": {"type": "string"},
                     "match": {"type": "string"},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                     "offset": {"type": "integer", "minimum": 0},
                 },
                 "required": ["action"],
@@ -867,7 +878,7 @@ def _tool_definitions():
                             "required": ["line"],
                         },
                     },
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                     "offset": {"type": "integer", "minimum": 0},
                 },
             },
@@ -896,7 +907,7 @@ def _tool_definitions():
                     "overlap": {"type": "integer", "minimum": 0, "maximum": 10, "default": 5},
                     "include_krs": {"type": "boolean", "default": True},
                     "column": {"type": "integer", "minimum": 1},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                     "offset": {"type": "integer", "minimum": 0},
                 },
                 "required": ["action"],
@@ -923,6 +934,7 @@ def _tool_definitions():
                     "end": {"type": "string"},
                     "personal": {"type": "boolean", "default": False},
                     "history": {"type": "boolean", "default": False},
+                    "compact": {"type": "boolean", "default": True, "description": "Return compact citations without raw quote bloat (default true; pass false for full payload)."},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                     "offset": {"type": "integer", "minimum": 0},
                 },
@@ -934,7 +946,9 @@ def _tool_definitions():
             "description": (
                 "Read-only inspection of plans, Gantt views, project Gantt, off-plan (non-OKR) projects Gantt, "
                 "plan tree/activity/history, unpackaged direction activity outside OKRs, project/OKR link suggestions, "
-                "pending Gantt feedback, tasks, readiness summaries, forecast scenario previews, and project/direction updates."
+                "pending Gantt feedback, tasks, readiness summaries, forecast scenario previews, and project/direction updates. "
+                "When plan_id/id is omitted and exactly one active plan exists, it is selected automatically. "
+                "Responses default to compact=true (pass compact=false for full raw Web-UI/quote payloads)."
             ),
             "inputSchema": {
                 "type": "object",
@@ -979,8 +993,9 @@ def _tool_definitions():
                     "forecast": {"type": "string"},
                     "review_on": {"type": "string"},
                     "candidates": {"type": "boolean", "default": False},
+                    "compact": {"type": "boolean", "default": True, "description": "Return compact payloads without heavy embedded quotes/Web-UI trees (default true; pass false for full payload)."},
                     "match": {"type": "string"},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                     "offset": {"type": "integer", "minimum": 0},
                 },
                 "required": ["action"],
@@ -989,9 +1004,11 @@ def _tool_definitions():
         {
             "name": "okr_read",
             "description": (
-                "Read-only inspection of OKR boards, objectives, key results, criteria, weighted OKR progress, "
-                "unpackaged activity outside OKR key results (action='unpackaged_activity'), and suggestions "
-                "for off-plan projects or extra KR initiatives (action='work_suggestions')."
+                "Read-only inspection of OKR boards, objectives, key results (action='show' accepts either a KR ID or an Objective ID), "
+                "criteria, weighted OKR progress, unpackaged activity outside OKR key results (action='unpackaged_activity'; start/end optional), "
+                "and suggestions for off-plan projects or extra KR initiatives (action='work_suggestions'). "
+                "When plan_id/id is omitted on board/progress and exactly one active plan exists, it is selected automatically. "
+                "Responses default to compact=true (pass compact=false for full raw payloads)."
             ),
             "inputSchema": {
                 "type": "object",
@@ -1002,6 +1019,7 @@ def _tool_definitions():
                     },
                     "id": {"type": "string"},
                     "plan_id": {"type": "string"},
+                    "objective_id": {"type": "string"},
                     "result_id": {"type": "string"},
                     "criterion_id": {"type": "string"},
                     "direction": {"type": "string"},
@@ -1010,8 +1028,9 @@ def _tool_definitions():
                     "view": {"type": "string", "enum": ["objectives", "results", "tasks", "gaps"]},
                     "section": {"type": "string", "enum": ["tasks", "history", "criteria", "projects"]},
                     "history": {"type": "string", "enum": ["measurements", "baselines", "targets", "resolutions"]},
+                    "compact": {"type": "boolean", "default": True, "description": "Return compact OKR board/show/analytics payloads (default true; pass false for full raw payload)."},
                     "match": {"type": "string"},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                     "offset": {"type": "integer", "minimum": 0},
                 },
                 "required": ["action"],
@@ -1049,9 +1068,10 @@ def _tool_definitions():
                     "timezone": {"type": "string", "default": "UTC"},
                     "previous": {"type": "string"},
                     "warnings_only": {"type": "boolean", "default": False},
+                    "compact": {"type": "boolean", "default": True, "description": "Return compact period_events without duplicate items/groups or raw source quotes (default true; pass false for full payload)."},
                     "language": {"type": "string", "enum": ["ru", "en"]},
                     "match": {"type": "string"},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                     "offset": {"type": "integer", "minimum": 0},
                 },
                 "required": ["action"],
@@ -1092,7 +1112,7 @@ def _tool_definitions():
                             "required": ["line"],
                         },
                     },
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                     "offset": {"type": "integer", "minimum": 0},
                 },
             },

@@ -69,8 +69,8 @@ def _bytes(fields, body):
 
 
 def _page(items, limit, offset):
-    if type(limit) is not int or not 1 <= limit <= 20 or type(offset) is not int or offset < 0:
-        raise ValueError("Укажите размер страницы от 1 до 20 и неотрицательное смещение.")
+    if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
+        raise ValueError("Укажите размер страницы от 1 до 100 и неотрицательное смещение.")
     page = brief.page(items, limit, offset)
     return {**page, "limit": limit, "offset": offset, "nextOffset": offset + limit if page["truncated"] else None}
 

@@ -117,9 +117,11 @@ def add_commands(commands):
     history = commands.add_parser("task-history", help="показать последние изменения срока задачи")
     for parser in (show_task, move, history):
         parser.add_argument("task_id")
-    for parser in (show_plan, close):
-        parser.add_argument("plan_id")
-        parser.add_argument("--task", metavar="ID", help="показать только строку выбранной работы")
+    show_plan.add_argument("plan_id", nargs="?")
+    show_plan.add_argument("--plan-id", "--plan", dest="plan_flag", metavar="ID", help="ID плана (если не указан — единственный активный)")
+    show_plan.add_argument("--task", metavar="ID", help="показать только строку выбранной работы")
+    close.add_argument("plan_id")
+    close.add_argument("--task", metavar="ID", help="показать только строку выбранной работы")
     for parser in (show_plan, close, move, history):
         _paging(parser)
     row = commands.add_parser("gantt-row", help="прочитать сводку и историю выбранной строки Ганта")
@@ -254,7 +256,9 @@ def run(root, args):
             cycles = Cycles(root)
             plan = cycles.preview(args.plan_id) if args.apply is None else cycles.close(args.plan_id, args.apply)
         else:
-            plan = planning.view(args.plan_id)
+            from .cycles import resolve_active_plan_id
+            plan_id = resolve_active_plan_id(root, args.plan_id or getattr(args, "plan_flag", None))
+            plan = planning.view(plan_id)
         members = (row for row in plan["items"] if args.task is None or row["id"] == args.task)
         page = brief.page(members, args.limit, args.offset)
         for item in page["items"]:

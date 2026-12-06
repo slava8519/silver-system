@@ -8,8 +8,9 @@ import tempfile
 import threading
 import unittest
 from unittest.mock import patch
+import zipfile
 
-from second_brain import extract_text, mcp_server, search, storage, webserver
+from second_brain import extract_text, mcp_server, search, storage, vault_check, webserver
 
 
 class ExtractTextTests(unittest.TestCase):
@@ -199,6 +200,171 @@ if let consumer = CGDataConsumer(data: pdfData as CFMutableData), let ctx = CGCo
         self.assertIn("Quarterly Architecture", pdf_md)
         self.assertIn("Zero external dependencies", pdf_md)
         self.assertTrue(search.unified_search(self.root, "Quarterly Architecture", scopes=["inbox"]))
+
+    @staticmethod
+    def _encode_varint(val: int) -> bytes:
+        out = bytearray()
+        while True:
+            b = val & 0x7F
+            val >>= 7
+            if val:
+                out.append(b | 0x80)
+            else:
+                out.append(b)
+                return bytes(out)
+
+    @classmethod
+    def _snappy_literal_block(cls, raw: bytes) -> bytes:
+        # Valid Snappy raw block consisting of uncompressed length + literal chunks (<= 60 bytes each).
+        out = bytearray(cls._encode_varint(len(raw)))
+        pos = 0
+        while pos < len(raw):
+            chunk = raw[pos : pos + 60]
+            out.append((len(chunk) - 1) << 2)
+            out.extend(chunk)
+            pos += len(chunk)
+        return bytes(out)
+
+    @classmethod
+    def _make_iwa_slide(cls, texts: list[str]) -> bytes:
+        # Build minimal ArchiveInfo + Protobuf payload containing field 3 UTF-8 strings.
+        payload = bytearray()
+        for t in texts:
+            tb = t.encode("utf-8")
+            payload.extend(cls._encode_varint((3 << 3) | 2))
+            payload.extend(cls._encode_varint(len(tb)))
+            payload.extend(tb)
+        msg_info = cls._encode_varint((3 << 3) | 0) + cls._encode_varint(len(payload))
+        archive_info = cls._encode_varint((2 << 3) | 2) + cls._encode_varint(len(msg_info)) + msg_info
+        raw_stream = cls._encode_varint(len(archive_info)) + archive_info + bytes(payload)
+        snappy_block = cls._snappy_literal_block(raw_stream)
+        blen = len(snappy_block)
+        header = bytes([0x00, blen & 0xFF, (blen >> 8) & 0xFF, (blen >> 16) & 0xFF])
+        return header + snappy_block
+
+    def test_office_and_keynote_extractors_sources_extracted_and_fts5_search(self):
+        att_dir = self.root / "Sources" / "Attachments" / "Perf"
+        att_dir.mkdir(parents=True, exist_ok=True)
+
+        # 1. Synthetic XLSX in Sources/Attachments/ -> Sources/Extracted/*.extracted.md
+        xlsx_path = att_dir / "budget.xlsx"
+        with zipfile.ZipFile(xlsx_path, "w") as zf:
+            zf.writestr(
+                "xl/sharedStrings.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                '<si><t>Направление</t></si><si><t>Бюджет</t></si>'
+                '<si><t>Парфюмерия Кедр</t></si><si><t>420000</t></si>'
+                '</sst>',
+            )
+            zf.writestr(
+                "xl/workbook.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+                'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+                '<sheets><sheet name="Сводка Q4" sheetId="1" r:id="rId1"/></sheets></workbook>',
+            )
+            zf.writestr(
+                "xl/_rels/workbook.xml.rels",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>',
+            )
+            zf.writestr(
+                "xl/worksheets/sheet1.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+                '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>'
+                '<row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2" t="s"><v>3</v></c></row>'
+                '</sheetData></worksheet>',
+            )
+
+        xlsx_res = extract_text.extract_inbox_text(self.root, "Sources/Attachments/Perf/budget.xlsx")
+        self.assertEqual(xlsx_res["extractor"], "python-xlsx")
+        self.assertTrue(xlsx_res["path"].startswith("Sources/Extracted/"))
+        self.assertTrue(xlsx_res["path"].endswith(".extracted.md"))
+        xlsx_md = (self.root / xlsx_res["path"]).read_text(encoding="utf-8")
+        self.assertIn("## Сводка Q4", xlsx_md)
+        self.assertIn("| Парфюмерия Кедр | 420000 |", xlsx_md)
+
+        # Idempotent reuse on Sources/Extracted/
+        reused = extract_text.extract_inbox_text(self.root, "Sources/Attachments/Perf/budget.xlsx")
+        self.assertTrue(reused["reused"])
+        self.assertEqual(reused["path"], xlsx_res["path"])
+
+        # 2. Synthetic DOCX in Inbox/ -> Inbox/*.ocr.md
+        docx_path = self.root / "Inbox" / "protocol.docx"
+        with zipfile.ZipFile(docx_path, "w") as zf:
+            zf.writestr(
+                "word/document.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+                '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Итоги нагрузочного теста</w:t></w:r></w:p>'
+                '<w:p><w:r><w:t>Пиковая пропускная способность 7500 RPS подтверждена.</w:t></w:r></w:p>'
+                '</w:body></w:document>',
+            )
+        docx_res = extract_text.extract_inbox_text(self.root, "Inbox/protocol.docx")
+        self.assertEqual(docx_res["extractor"], "python-docx")
+        self.assertEqual(docx_res["path"], "Inbox/protocol.ocr.md")
+        self.assertIn("7500 RPS", (self.root / docx_res["path"]).read_text(encoding="utf-8"))
+
+        # 3. Synthetic PPTX in Sources/Attachments/ -> Sources/Extracted/*.extracted.md
+        pptx_path = att_dir / "demo.pptx"
+        with zipfile.ZipFile(pptx_path, "w") as zf:
+            zf.writestr(
+                "ppt/slides/slide1.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+                'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+                '<p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Релиз платформы v2.5</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>',
+            )
+            zf.writestr(
+                "ppt/notesSlides/notesSlide1.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+                'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+                '<p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Заметка спикера: перенесли на вторник</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>',
+            )
+        pptx_res = extract_text.extract_inbox_text(self.root, "Sources/Attachments/Perf/demo.pptx")
+        self.assertEqual(pptx_res["extractor"], "python-pptx")
+        pptx_md = (self.root / pptx_res["path"]).read_text(encoding="utf-8")
+        self.assertIn("Релиз платформы v2.5", pptx_md)
+        self.assertIn("Заметка спикера: перенесли на вторник", pptx_md)
+
+        # 4. Synthetic Apple Keynote (.key ZIP + macOS bundle) in Sources/Attachments/
+        key_path = att_dir / "clickhouse.key"
+        with zipfile.ZipFile(key_path, "w") as zf:
+            zf.writestr(
+                "Index/Slide-944-2.iwa",
+                self._make_iwa_slide(["Transition", "$F8E5C758-0992-4C57-8288-A5C8AF440BDB", "ClickHouse OLAP 50 RPS", "Failover за 7 минут при 96% CPU"]),
+            )
+        key_res = extract_text.extract_inbox_text(self.root, "Sources/Attachments/Perf/clickhouse.key")
+        self.assertEqual(key_res["extractor"], "python-keynote")
+        key_md = (self.root / key_res["path"]).read_text(encoding="utf-8")
+        self.assertIn("ClickHouse OLAP 50 RPS", key_md)
+        self.assertIn("Failover за 7 минут при 96% CPU", key_md)
+        self.assertNotIn("F8E5C758-0992-4C57-8288-A5C8AF440BDB", key_md)
+
+        # Directory-bundle Keynote (.key/)
+        key_bundle = att_dir / "bundle.key"
+        (key_bundle / "Index").mkdir(parents=True)
+        (key_bundle / "Index" / "Slide.iwa").write_bytes(self._make_iwa_slide(["Пакетная презентация Бергамот 2027"]))
+        bundle_res = extract_text.extract_inbox_text(self.root, "Sources/Attachments/Perf/bundle.key")
+        self.assertIn("Бергамот 2027", (self.root / bundle_res["path"]).read_text(encoding="utf-8"))
+
+        # 5. Immediate FTS5 v18 searchability + read_lines on Sources/Extracted/ + clean vault_check
+        hits_key = search.unified_search(self.root, "ClickHouse OLAP 50 RPS", scopes=["original"])
+        self.assertEqual(len(hits_key), 1)
+        self.assertEqual(hits_key[0]["path"], key_res["path"])
+
+        hits_xlsx = search.unified_search(self.root, "420000 Парфюмерия Кедр")
+        self.assertTrue(any(h["path"] == xlsx_res["path"] for h in hits_xlsx))
+
+        rl = search.read_lines(self.root, key_res["path"], 1, 30, numbered=True)
+        self.assertIn("ClickHouse OLAP 50 RPS", rl["text"])
+
+        chk = vault_check.check_vault(self.root)
+        self.assertEqual(chk["status"], "ok", chk)
 
 
 if __name__ == "__main__":

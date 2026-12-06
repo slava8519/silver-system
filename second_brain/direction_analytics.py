@@ -96,8 +96,8 @@ def period_events(
 ):
     """Collect confirmed events from Directions/ (+ DirectionHistory) and Projects/ (+ ProjectHistory) in [start, end]."""
     start, end = _validate_range(start, end, required=True)
-    if type(limit) is not int or not 1 <= limit <= 20 or type(offset) is not int or offset < 0:
-        raise ValueError("Укажите размер страницы от 1 до 20 и неотрицательное смещение.")
+    if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
+        raise ValueError("Укажите размер страницы от 1 до 100 и неотрицательное смещение.")
     if not include_directions and not include_projects:
         raise ValueError("Включите хотя бы один источник: направления или проекты.")
     root = Path(root).expanduser().resolve()
@@ -269,11 +269,11 @@ def _packaged_scope(root, plan_id):
     }
 
 
-def unpackaged_activity(root, *, start, end, direction=None, plan_id=None, limit=20, offset=0):
+def unpackaged_activity(root, *, start=None, end=None, direction=None, plan_id=None, limit=20, offset=0):
     """List direction events, unlinked project events, unlinked tasks, and open desk items outside OKR KRs."""
-    start, end = _validate_range(start, end, required=True)
-    if type(limit) is not int or not 1 <= limit <= 20 or type(offset) is not int or offset < 0:
-        raise ValueError("Укажите размер страницы от 1 до 20 и неотрицательное смещение.")
+    start, end = _validate_range(start, end, required=False)
+    if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
+        raise ValueError("Укажите размер страницы от 1 до 100 и неотрицательное смещение.")
     root = Path(root).expanduser().resolve()
     scope = (direction,) if direction else None
     with storage._vault_lock(root, write=False):
@@ -372,7 +372,7 @@ def unpackaged_activity(root, *, start, end, direction=None, plan_id=None, limit
             if direction and t_dir != direction:
                 continue
             completed = t_rec.get("completed")
-            in_completed = bool(completed and start <= completed <= end)
+            in_completed = bool(completed and (not start or start <= completed) and (not end or completed <= end))
             matched_date = completed if in_completed else None
             matched_text = f"Завершена задача «{t_rec['title']}»" if in_completed else None
             if not in_completed:
@@ -380,7 +380,7 @@ def unpackaged_activity(root, *, start, end, direction=None, plan_id=None, limit
                     fields = gantt_core._row_fields(t_rec, all_entries=True, with_lines=True, root=root)
                     latest_in_range = [
                         ev for ev in fields.get("latest", ())
-                        if ev.get("date") and start <= ev["date"] <= end
+                        if ev.get("date") and (not start or start <= ev["date"]) and (not end or ev["date"] <= end)
                     ]
                     if latest_in_range:
                         latest_in_range.sort(key=lambda ev: ev["date"], reverse=True)
@@ -407,7 +407,7 @@ def unpackaged_activity(root, *, start, end, direction=None, plan_id=None, limit
             brief.clip_fields(row, ("text", "directionTitle", "recordTitle"))
             items.append(row)
 
-        items.sort(key=lambda r: (r["date"], r["kind"], (r["recordTitle"] or "").casefold()), reverse=True)
+        items.sort(key=lambda r: (r["date"] or "", r["kind"], (r["recordTitle"] or "").casefold()), reverse=True)
         page = brief.page(items, limit, offset)
         return {
             "start": start,
@@ -493,8 +493,8 @@ def person_review_packet(root, person_id, *, start=None, end=None, personal=Fals
     start, end = _validate_range(start, end, required=False)
     if type(personal) is not bool:
         raise ValueError("Параметр personal должен быть логическим значением.")
-    if type(limit) is not int or not 1 <= limit <= 50:
-        raise ValueError("Укажите limit от 1 до 50.")
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise ValueError("Укажите limit от 1 до 100.")
     root = Path(root).expanduser().resolve()
 
     with storage._vault_lock(root, write=False):
@@ -701,13 +701,16 @@ def person_review_packet(root, person_id, *, start=None, end=None, personal=Fals
 
 _GENERIC_WORK_STEMS = frozenset({
     "задач", "проект", "работ", "этап", "шаг", "план", "цел", "результат", "команд",
-    "встреч", "созвон", "статус", "провер", "провест", "сдела", "подготов", "обнов",
+    "встреч", "созвон", "статус", "провер", "провест", "проведен", "сдела", "подготов", "обнов",
     "закры", "соглас", "обсуд", "решен", "вопрос", "список", "нужн", "надо", "нов",
     "текущ", "основн", "дополн", "общ", "перв", "втор", "след", "итог", "недел",
     "квартал", "месяц", "год", "ден", "срок", "дат", "оценк", "отчет", "дайджест",
+    "объ", "объем", "вывод", "сравнительн", "успешн", "одн", "двух", "подтверд", "подтвержден",
+    "заказчик", "сер", "сери", "полн", "час", "регулярн", "запуск", "подключен", "стенд",
     "task", "project", "work", "plan", "step", "goal", "result", "team", "meeting",
     "call", "status", "check", "update", "close", "agree", "review", "new", "next",
     "current", "main", "extra", "week", "quarter", "month", "year", "date", "report",
+    "summary", "volume", "scope", "customer", "stakeholder", "series", "launch", "confirm",
 })
 
 _PROJECT_INITIATIVE_RE = re.compile(
@@ -728,7 +731,13 @@ def _topic_stems(text, *, exclude=frozenset()):
         return set()
     out = set()
     for stem in word_stems(text):
-        if len(stem) < 3 or stem.isdigit() or stem in _GENERIC_WORK_STEMS or stem in exclude:
+        is_short_code = (
+            len(stem) == 2
+            and stem.isascii()
+            and any(c.isalpha() for c in stem)
+            and any(c.isdigit() for c in stem)
+        )
+        if (len(stem) < 3 and not is_short_code) or stem.isdigit() or stem in _GENERIC_WORK_STEMS or stem in exclude:
             continue
         out.add(stem)
     return out
@@ -746,8 +755,8 @@ def _clean_suggested_title(text, max_len=84):
 def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None, limit=20):
     """Detect candidates to promote into off-plan projects and unpackaged work matching existing active KRs."""
     start, end = _validate_range(start, end, required=False)
-    if type(limit) is not int or not 1 <= limit <= 50:
-        raise ValueError("Укажите limit от 1 до 50.")
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise ValueError("Укажите limit от 1 до 100.")
     root = Path(root).expanduser().resolve()
     scope = (direction,) if direction else None
 
@@ -870,13 +879,20 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
                 except (OSError, ValueError):
                     pass
 
-            exclude_stems = dir_title_stems.get(kr_dir, frozenset())
-            kr_stems = _topic_stems(kr_rec["title"], exclude=exclude_stems)
-            kr_stems |= _topic_stems(goal["title"], exclude=exclude_stems)
+            exclude_stems = dir_title_stems.get(kr_dir, frozenset()) | _topic_stems(goal["title"])
+            kr_title_stems = _topic_stems(kr_rec["title"], exclude=exclude_stems)
+            ctx_proj_stems = set()
+            for cpid in ctx_proj_ids:
+                cproj = projects.get(cpid)
+                if cproj:
+                    ctx_proj_stems |= _topic_stems(cproj[1]["title"], exclude=exclude_stems)
+            kr_core_stems = kr_title_stems | ctx_proj_stems
+            kr_task_stems = set()
             for tid in task_id_set:
                 t_pair = all_tasks.get(tid)
                 if t_pair:
-                    kr_stems |= _topic_stems(t_pair[1]["title"], exclude=exclude_stems)
+                    kr_task_stems |= _topic_stems(t_pair[1]["title"], exclude=exclude_stems)
+            kr_stems = kr_core_stems | kr_task_stems
 
             active_krs.append({
                 "id": kr_rec["id"],
@@ -891,18 +907,55 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
                 "taskIds": task_id_set,
                 "contextProjectIds": ctx_proj_ids,
                 "citedSources": cited,
+                "coreStems": kr_core_stems,
+                "taskStems": kr_task_stems,
                 "stems": kr_stems,
             })
 
-        # Existing active project title stems per direction (avoid proposing duplicates)
+        # Existing active project title stems per direction (avoid proposing duplicates & build entity guard)
         active_proj_stems_by_dir = defaultdict(list)
+        all_proj_title_stems = {}
         for pid, (_, p_rec) in projects.items():
-            if direction_overview._is_closed_project_status(p_rec.get("status")):
-                continue
             did = p_rec.get("direction")
             stems = _topic_stems(p_rec["title"], exclude=dir_title_stems.get(did, frozenset()))
+            all_proj_title_stems[pid] = stems
+            if direction_overview._is_closed_project_status(p_rec.get("status")):
+                continue
             if stems:
                 active_proj_stems_by_dir[did].append((pid, p_rec["title"], stems))
+
+        # Intra-direction IDF: stems appearing across >=2 sibling KRs or >=3 projects in a direction are
+        # direction-common boilerplate rather than KR-distinctive subjects.
+        kr_df_by_dir = defaultdict(lambda: defaultdict(int))
+        for kr in active_krs:
+            did = kr["direction"]
+            for s in kr["stems"]:
+                kr_df_by_dir[did][s] += 1
+        proj_df_by_dir = defaultdict(lambda: defaultdict(int))
+        for did, rows in active_proj_stems_by_dir.items():
+            for _, _, p_stems in rows:
+                for s in p_stems:
+                    proj_df_by_dir[did][s] += 1
+        shared_dir_stems = {}
+        for did in set(kr_df_by_dir) | set(proj_df_by_dir):
+            shared = {s for s, cnt in kr_df_by_dir[did].items() if cnt >= 2}
+            shared |= {s for s, cnt in proj_df_by_dir[did].items() if cnt >= 3}
+            shared_dir_stems[did] = shared
+
+        # Compute each KR's distinctive stems and foreign subject stems (unique subjects of sibling KRs/projects).
+        for kr in active_krs:
+            did = kr["direction"]
+            shared = shared_dir_stems.get(did, frozenset())
+            kr["distinctiveCore"] = kr["coreStems"] - shared
+            kr["distinctiveAll"] = kr["stems"] - shared
+            foreign = set()
+            for other in active_krs:
+                if other["id"] != kr["id"] and other["direction"] == did:
+                    foreign |= (other["coreStems"] - shared)
+            for pid, _, p_stems in active_proj_stems_by_dir.get(did, ()):
+                if pid not in kr["contextProjectIds"]:
+                    foreign |= (p_stems - shared)
+            kr["foreignSubjects"] = foreign - kr["coreStems"]
 
         # --- PART A: Project promotion candidates (off-plan by default) ---
         project_candidates = []
@@ -1053,6 +1106,31 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
         okr_candidates = []
         project_dirs = {pid: rec.get("direction") for pid, (_, rec) in projects.items()}
 
+        def _topic_match(cand_stems, kr, *, title_stems=None, require_core=False, is_desk=False, own_proj_stems=frozenset()):
+            """Evaluate universal distinctive topic overlap while blocking cross-entity false positives."""
+            distinctive_ov = sorted(cand_stems & kr["distinctiveAll"])
+            if not distinctive_ov:
+                return None
+            core_ov = cand_stems & kr["distinctiveCore"]
+            if require_core and not core_ov:
+                return None
+            # Reject when candidate explicitly names a sibling project/KR subject and misses this KR's core subjects.
+            cand_subjects = cand_stems | own_proj_stems
+            foreign_hits = cand_subjects & kr["foreignSubjects"]
+            if foreign_hits and not core_ov:
+                return None
+            if own_proj_stems and not (own_proj_stems & kr["coreStems"]) and not core_ov:
+                return None
+            if len(distinctive_ov) >= 2:
+                return distinctive_ov, core_ov
+            single = distinctive_ov[0]
+            if single in kr["distinctiveCore"] and (
+                len(single) >= 4 or (len(single) == 2 and single.isascii() and any(c.isdigit() for c in single))
+            ):
+                if title_stems is None or single in title_stems or is_desk:
+                    return distinctive_ov, core_ov
+            return None
+
         # 1) Unlinked tasks -> existing KR
         for tid, (t_path, t_rec) in all_tasks.items():
             if tid in closed_plan_task_ids and tid not in all_planned_task_ids:
@@ -1066,6 +1144,7 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
             if direction and t_dir != direction:
                 continue
             t_stems = _topic_stems(t_rec["title"], exclude=dir_title_stems.get(t_dir, frozenset()))
+            own_proj_stems = (all_proj_title_stems.get(t_proj, set()) - shared_dir_stems.get(t_dir, frozenset())) if t_proj else frozenset()
             best = None
             for kr in active_krs:
                 if tid in kr["taskIds"] or tid in plan_kr_task_ids[kr["planId"]]:
@@ -1073,10 +1152,15 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
                 if kr["direction"] and t_dir and kr["direction"] != t_dir:
                     continue
                 in_ctx_proj = bool(t_proj and t_proj in kr["contextProjectIds"])
-                overlap = sorted(t_stems & kr["stems"])
-                if not in_ctx_proj and not (len(overlap) >= 2 or (len(overlap) == 1 and len(overlap[0]) >= 5 and t_dir == kr["direction"])):
-                    continue
-                score = (2 if in_ctx_proj else 0) + len(overlap)
+                if in_ctx_proj:
+                    overlap = sorted(t_stems & kr["stems"])
+                    score = 4 + len(overlap)
+                else:
+                    matched = _topic_match(t_stems, kr, own_proj_stems=own_proj_stems)
+                    if matched is None:
+                        continue
+                    overlap, core_ov = matched
+                    score = len(overlap) + len(core_ov)
                 if best is None or score > best[0]:
                     best = (score, in_ctx_proj, overlap, kr)
             if best is None:
@@ -1136,11 +1220,13 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
                     continue
                 if kr["direction"] and p_dir != kr["direction"]:
                     continue
-                overlap = sorted(p_stems & kr["stems"])
-                strong_title_hit = len(overlap) == 1 and len(overlap[0]) >= 6 and overlap[0] in title_stems
-                if len(overlap) < 2 and not strong_title_hit:
+                matched = _topic_match(p_stems, kr, title_stems=title_stems, require_core=True)
+                if matched is None:
                     continue
-                score = len(overlap) + (1 if overlap and any(s in title_stems for s in overlap) else 0)
+                overlap, core_ov = matched
+                if not (title_stems & kr["distinctiveCore"]) and len(core_ov) < 2:
+                    continue
+                score = len(overlap) + len(core_ov) + (1 if any(s in title_stems for s in overlap) else 0)
                 if best is None or score > best[0]:
                     best = (score, overlap, kr)
             if best is None:
@@ -1181,15 +1267,19 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
                 if not it_stems:
                     continue
                 best = None
+                is_desk = item["_kind"] == "desk"
                 for kr in dir_krs:
                     if src_keys and src_keys.issubset(kr["citedSources"]):
                         continue
-                    overlap = sorted(it_stems & kr["stems"])
-                    is_desk = item["_kind"] == "desk"
-                    if len(overlap) >= 2 or (is_desk and len(overlap) == 1 and len(overlap[0]) >= 6):
-                        score = len(overlap) + (1 if is_desk else 0)
-                        if best is None or score > best[0]:
-                            best = (score, overlap, kr)
+                    matched = _topic_match(it_stems, kr, is_desk=is_desk)
+                    if matched is None:
+                        continue
+                    overlap, core_ov = matched
+                    if not is_desk and len(overlap) < 2:
+                        continue
+                    score = len(overlap) + len(core_ov) + (1 if is_desk else 0)
+                    if best is None or score > best[0]:
+                        best = (score, overlap, kr)
                 if best is None:
                     continue
                 _, overlap, kr = best

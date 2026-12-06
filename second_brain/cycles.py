@@ -117,3 +117,19 @@ class Cycles:
                 tx.append((s_path, s_before, s_after, path))
             storage.publish_transaction(self.planning.root, tx)
             return {**result, "revision": revision, "replayed": False}
+
+
+def resolve_active_plan_id(root, identifier=None):
+    """Return identifier if provided; otherwise auto-select the single active plan or raise an actionable error."""
+    if isinstance(identifier, str) and identifier.strip():
+        return identifier.strip()
+    active = []
+    for _, _, plan, _ in Planning(root)._entries("plan"):
+        if closed_metadata(plan) is None:
+            active.append((plan["id"], plan["title"]))
+    if len(active) == 1:
+        return active[0][0]
+    if not active:
+        raise ValueError("Нет активного плана; укажите plan_id закрытого плана.")
+    choices = ", ".join(f"{pid} ({title})" for pid, title in active[:5])
+    raise ValueError(f"Найдено несколько активных планов ({len(active)}); укажите plan_id: {choices}.")

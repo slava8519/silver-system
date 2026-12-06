@@ -21,8 +21,8 @@ def _fields(data, required, optional=()):
 
 def source_page(root, action, data):
     limit, offset = int(data.get("limit", 10)), int(data.get("offset", 0))
-    if not 1 <= limit <= 20 or offset < 0:
-        raise ValueError("Выберите от 1 до 20 строк и неотрицательное смещение.")
+    if not 1 <= limit <= 100 or offset < 0:
+        raise ValueError("Выберите от 1 до 100 строк и неотрицательное смещение.")
     match = data.get("match", "").strip().casefold()
     if action == "sources":
         rows = ({key: r[key] for key in ("id", "title", "path")}

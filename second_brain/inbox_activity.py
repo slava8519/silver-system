@@ -242,8 +242,8 @@ def inbox_activity(root, *, kind=None, day=None, limit=3, offset=0):
                 raise ValueError
         except ValueError:
             raise ValueError("Укажите день в формате ГГГГ-ММ-ДД или undated.") from None
-    if not 1 <= limit <= 20 or offset < 0:
-        raise ValueError("Укажите от 1 до 20 результатов и неотрицательное смещение.")
+    if not 1 <= limit <= 100 or offset < 0:
+        raise ValueError("Укажите от 1 до 100 результатов и неотрицательное смещение.")
     root = Path(root).resolve()
     with storage._vault_lock(root, write=False):
         rows = [r for r in _materials(root) if not kind or r["kind"] == kind]

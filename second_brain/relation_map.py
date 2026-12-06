@@ -290,8 +290,8 @@ class RelationMap:
     def query(self, action="home", id=None, group=None, query="", offset=0, limit=5):
         if action not in ("home", "focus", "group", "search"):
             raise ValueError("Выберите обзор, поиск, карточку или группу связей.")
-        if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 20:
-            raise ValueError("Укажите неотрицательное смещение и от 1 до 20 результатов.")
+        if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("Укажите неотрицательное смещение и от 1 до 100 результатов.")
         if not isinstance(query, str):
             raise ValueError("Строка поиска должна быть текстом.")
         catalog = _Catalog(self.planning, id)

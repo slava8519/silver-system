@@ -305,6 +305,25 @@ class KeyResults:
             path, _, record, _ = self._find(identifier)
             return self._summarize(path, record, detailed=True)
 
+    def show_objective(self, identifier):
+        with storage._vault_lock(self.root, write=False):
+            goal = self._objective(identifier)
+            goal.pop("creation_hash", None)
+            project_cache = {}
+            results = []
+            for result_path, _, record, _ in self._entries({goal["id"]}):
+                summary = self._summarize(result_path, record, parent=goal, project_cache=project_cache)
+                ids, _ = planning._membership(record["body"], root=self.root, record=record, card_path=result_path)
+                results.append({**summary, "taskIds": ids, "tasksTotal": len(ids)})
+            names = {r["id"]: r["title"] for r in storage.record_headers(self.root, ("direction",), {goal["direction"]})}
+            return {
+                "kind": "objective",
+                **goal,
+                "directionTitle": names.get(goal["direction"]),
+                "keyResults": results,
+                "keyResultsTotal": len(results),
+            }
+
     def _task_link(self, directory, task_id):
         task = self.planning.task(task_id)
         link = storage.markdown_link(task["title"], self.root / task["path"], directory)

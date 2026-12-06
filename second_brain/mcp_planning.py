@@ -14,6 +14,7 @@ from . import (
     gantt_feedback,
     gantt_group_cards,
     gantt_groups,
+    mcp_compact,
     offplan_gantt,
     okr,
     okr_cli,
@@ -45,10 +46,19 @@ from .mcp_schemas import (
 )
 
 
-def tool_plan_gantt(root, args):
+def _resolve_plan_id(root, args, *keys):
+    for key in keys:
+        value = args.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return cycles.resolve_active_plan_id(root)
+
+
+def tool_plan_gantt(root, args, *, default_compact=False):
     action = _require_str(args, "action")
-    limit = _int_param(args, "limit", 10, minimum=1, maximum=20)
+    limit = _int_param(args, "limit", 10, minimum=1, maximum=100)
     offset = _int_param(args, "offset", 0, minimum=0)
+    compact = _optional_bool(args, "compact", default_compact)
     if action == "list":
         query = search._normalize((_optional_str(args, "match") or "").strip())
         rows = planning.Planning(root).plans()
@@ -57,9 +67,11 @@ def tool_plan_gantt(root, args):
             brief.clip_fields(item, ("title",))
         return page
     if action == "view":
-        return gantt.Gantt(root).view(_pick_id(args, "id", "plan_id"))
+        view = gantt.Gantt(root).view(_resolve_plan_id(root, args, "id", "plan_id"))
+        return mcp_compact.compact_plan_view(view) if compact else view
     if action == "project_gantt":
-        return project_gantt.ProjectGantt(root).view(_pick_id(args, "id", "project_id"))
+        view = project_gantt.ProjectGantt(root).view(_pick_id(args, "id", "project_id"))
+        return mcp_compact.compact_project_gantt(view) if compact else view
     if action == "create":
         plan = planning.Planning(root).create_plan(
             _require_str(args, "title"),
@@ -98,7 +110,7 @@ def tool_plan_gantt(root, args):
             _require_str(args, "token"),
         )
     if action == "tree":
-        plan_id = _pick_id(args, "id", "plan_id")
+        plan_id = _resolve_plan_id(root, args, "id", "plan_id")
         result_id = _optional_str(args, "result_id")
         board = okr.KeyResults(root).board(plan_id)
         entries = plan_tree.outline(board)
@@ -135,7 +147,7 @@ def tool_plan_gantt(root, args):
         )
     if action == "project_history":
         return project_feedback.ProjectFeedback(root).history(
-            _pick_id(args, "id", "plan_id"),
+            _resolve_plan_id(root, args, "id", "plan_id"),
             pending=_optional_bool(args, "pending", False),
             limit=limit,
             offset=offset,
@@ -159,23 +171,25 @@ def tool_plan_gantt(root, args):
             "offset": offset,
         }
     if action == "unpackaged_activity":
-        return direction_analytics.unpackaged_activity(
+        res = direction_analytics.unpackaged_activity(
             root,
-            start=_require_str(args, "start"),
-            end=_require_str(args, "end"),
+            start=_optional_str(args, "start"),
+            end=_optional_str(args, "end"),
             direction=_optional_str(args, "direction"),
             plan_id=_optional_str(args, "plan_id") or _optional_str(args, "id"),
             limit=limit,
             offset=offset,
         )
+        return mcp_compact.compact_unpackaged_activity(res) if compact else res
     if action == "offplan_gantt":
-        return offplan_gantt.OffplanGantt(root).view(
+        res = offplan_gantt.OffplanGantt(root).view(
             direction=_optional_str(args, "direction"),
             include_standalone=_optional_bool(args, "include_standalone", False),
             include_completed=_optional_bool(args, "include_completed", False),
         )
+        return mcp_compact.compact_offplan_gantt(res) if compact else res
     if action == "work_suggestions":
-        return direction_analytics.work_suggestions(
+        res = direction_analytics.work_suggestions(
             root,
             start=_optional_str(args, "start"),
             end=_optional_str(args, "end"),
@@ -183,6 +197,7 @@ def tool_plan_gantt(root, args):
             plan_id=_optional_str(args, "plan_id") or _optional_str(args, "id"),
             limit=limit,
         )
+        return mcp_compact.compact_work_suggestions(res) if compact else res
     if action == "close_with_cascade":
         return _call_close_with_cascade(root, args, default_kind="project")
     raise ValueError(f"Unsupported plan_gantt action '{action}'.")
@@ -215,7 +230,7 @@ def _call_close_with_cascade(root, args, *, default_kind):
 
 def tool_task_manage(root, args):
     action = _require_str(args, "action")
-    limit = _int_param(args, "limit", 10, minimum=1, maximum=20)
+    limit = _int_param(args, "limit", 10, minimum=1, maximum=100)
     offset = _int_param(args, "offset", 0, minimum=0)
     plan_svc = planning.Planning(root)
     if action == "list":
@@ -389,10 +404,12 @@ def tool_task_manage(root, args):
         )
     if action == "readiness":
         plan_id = _optional_str(args, "plan_id")
-        if plan_id is not None and "value" not in args:
+        has_task = bool(_optional_str(args, "id") or _optional_str(args, "task_id"))
+        if (plan_id is not None or not has_task) and "value" not in args:
+            resolved_plan = _resolve_plan_id(root, args, "plan_id")
             return plan_readiness.plan_readiness(
                 root,
-                plan_id,
+                resolved_plan,
                 review_on=_optional_str(args, "review_on"),
                 candidates=_optional_bool(args, "candidates", False),
                 limit=limit,
@@ -463,17 +480,18 @@ def tool_task_manage(root, args):
         return _call_close_with_cascade(root, args, default_kind="task")
     raise ValueError(f"Unsupported task_manage action '{action}'.")
 
-def tool_okr_manage(root, args):
+def tool_okr_manage(root, args, *, default_compact=False):
     action = _require_str(args, "action")
-    limit = _int_param(args, "limit", brief.DEFAULT_LIMIT, minimum=1, maximum=20)
+    limit = _int_param(args, "limit", brief.DEFAULT_LIMIT, minimum=1, maximum=100)
     offset = _int_param(args, "offset", 0, minimum=0)
+    compact = _optional_bool(args, "compact", default_compact)
     service = okr.KeyResults(root)
     if action == "board":
-        plan_id = _pick_id(args, "plan_id", "id")
+        plan_id = _resolve_plan_id(root, args, "plan_id", "id")
         board = service.board(plan_id)
         view = _optional_str(args, "view")
         if view is None:
-            return board
+            return mcp_compact.compact_okr_board(board) if compact else board
         proxy = SimpleNamespace(
             view=view,
             objective=_optional_str(args, "objective_id"),
@@ -497,9 +515,19 @@ def tool_okr_manage(root, args):
         return page
     if action == "show":
         section = _optional_str(args, "section")
-        record = service.show(_pick_id(args, "id", "result_id"))
+        target_id = _pick_id(args, "id", "result_id")
+        try:
+            record = service.show(target_id)
+        except FileNotFoundError:
+            try:
+                obj = service.show_objective(target_id)
+            except FileNotFoundError:
+                raise FileNotFoundError(f"Ключевой результат или цель не найдены: {target_id}") from None
+            if section is not None:
+                raise ValueError("Параметр 'section' применим только к ключевому результату, не к цели.")
+            return mcp_compact.compact_objective_show(obj) if compact else obj
         if section is None:
-            return record
+            return mcp_compact.compact_okr_show(record) if compact else record
         if section == "projects":
             page = brief.page(record["contextProjects"], limit, offset)
             for project in page["items"]:
@@ -591,7 +619,7 @@ def tool_okr_manage(root, args):
         )
     if action == "progress":
         proxy = SimpleNamespace(
-            plan=_pick_id(args, "plan_id", "id"),
+            plan=_resolve_plan_id(root, args, "plan_id", "id"),
             objective=_optional_str(args, "objective_id"),
             result=_optional_str(args, "result_id"),
             limit=limit,
@@ -732,17 +760,18 @@ def tool_okr_manage(root, args):
             revision=_require_str(args, "revision"),
         )
     if action == "unpackaged_activity":
-        return direction_analytics.unpackaged_activity(
+        res = direction_analytics.unpackaged_activity(
             root,
-            start=_require_str(args, "start"),
-            end=_require_str(args, "end"),
+            start=_optional_str(args, "start"),
+            end=_optional_str(args, "end"),
             direction=_optional_str(args, "direction"),
             plan_id=_optional_str(args, "plan_id") or _optional_str(args, "id"),
             limit=limit,
             offset=offset,
         )
+        return mcp_compact.compact_unpackaged_activity(res) if compact else res
     if action == "work_suggestions":
-        return direction_analytics.work_suggestions(
+        res = direction_analytics.work_suggestions(
             root,
             start=_optional_str(args, "start"),
             end=_optional_str(args, "end"),
@@ -750,4 +779,5 @@ def tool_okr_manage(root, args):
             plan_id=_optional_str(args, "plan_id") or _optional_str(args, "id"),
             limit=limit,
         )
+        return mcp_compact.compact_work_suggestions(res) if compact else res
     raise ValueError(f"Unsupported okr_manage action '{action}'.")

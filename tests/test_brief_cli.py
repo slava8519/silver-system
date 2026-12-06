@@ -50,7 +50,7 @@ class BriefCommandTests(unittest.TestCase):
         self.assertEqual([i["id"] for i in scoped["items"]], [frog])
         absent = self.values("search", "ананас", "--brief")
         self.assertEqual(absent["items"], [])
-        for value in ("0", "21"):
+        for value in ("0", "101"):
             self.call("search", "Сокол", "--brief", "--limit", value, ok=False)
 
     def test_bounded_discovery_and_scoped_counts(self):

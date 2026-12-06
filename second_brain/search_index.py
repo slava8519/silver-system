@@ -16,7 +16,7 @@ from .people import People
 from .text_utils import _normalize, word_stems
 
 
-_VERSION = 17  # Archive/Tasks, Plans/Groups gantt_group, unmanaged fallback in Reports/Plans/Tasks, thematic breaks.
+_VERSION = 18  # Sources/Extracted searchable attachment text sidecars.
 MAX_PLAIN_BYTES = 2 * 1024 * 1024
 _THEMATIC_BREAK = re.compile(r"[-*_](?:\s*[-*_]){2,}")
 _MD_ONLY = frozenset({".md"})
@@ -78,7 +78,7 @@ def _vault_paths(root, *, include_extended=False):
     if include_extended:
         for folder in ("Tasks", "Plans", "Reports", "Archive/Tasks"):
             yield from _walk_files(root, folder, _MD_ONLY)
-        for folder in ("Inbox", "Sources/Originals"):
+        for folder in ("Inbox", "Sources/Originals", "Sources/Extracted"):
             yield from _walk_files(root, folder, _TEXT_EXTENSIONS)
     yield from People(root).paths()
     yield from _archive_paths(root)
@@ -424,7 +424,7 @@ def _load_record(db, root, path, relative, archive_owners, skipped, *, include_e
     if top == "Reports":
         report_fields = tuple(dict.fromkeys((*storage.REPORT_ISSUE_FIELDS, *storage.WEEKLY_REPORT_FIELDS, "closed_at")))
         return _read_managed(path, ("report_issue", "weekly_review"), report_fields, fallback_unmanaged=True), ()
-    if top == "Inbox" or parts[:2] == ("Sources", "Originals"):
+    if top == "Inbox" or parts[:2] in (("Sources", "Originals"), ("Sources", "Extracted")):
         loaded = _read_plain_text(path)
         if loaded is None:
             return None, ()
@@ -494,7 +494,7 @@ def _update_documents(db, root, files, previous, changed, state_map, *, arc_map=
     archive_owners = {}
     for relative, stamp in files.items():
         if relative in changed:
-            if private_sources is None and (relative.startswith("Inbox/") or relative.startswith("Sources/Originals/")):
+            if private_sources is None and relative.startswith(("Inbox/", "Sources/Originals/", "Sources/Extracted/")):
                 private_sources = _private_source_lines(root)
             _index_file(db, root, relative, stamp, archive_owners, state_map, arc_map=arc_map,
                         include_extended=include_extended, private_sources=private_sources)
@@ -526,10 +526,10 @@ def _sync(db, root, files, state_map, arc_map, signature, *, include_extended=Fa
     private_sources = None
     if person_changed and include_extended:
         private_sources = _private_source_lines(root)
-        # Re-evaluate Inbox/ and Sources/Originals/ whenever People/ privacy classifications change.
+        # Re-evaluate Inbox/, Sources/Originals/, and Sources/Extracted/ whenever People/ privacy classifications change.
         changed |= {
             name for name in names
-            if name.startswith("Inbox/") or name.startswith("Sources/Originals/")
+            if name.startswith(("Inbox/", "Sources/Originals/", "Sources/Extracted/"))
         }
     owners_before = _owner_states(db) if archives else {}
     _update_documents(db, root, files, previous, changed - archives, state_map, arc_map=arc_map,

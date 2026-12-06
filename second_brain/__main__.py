@@ -29,6 +29,7 @@ def command_line():
     mcp.add_argument("--web-port", type=int, default=0, help="локальный порт веб-оболочки (0 — выбрать автоматически)")
     overview = commands.add_parser("overview", help="показать состав и записанное состояние хранилища")
     overview.add_argument("--brief", action="store_true", help="показать только количество карточек по типам")
+    overview.add_argument("--attention", action="store_true", help="показать утреннюю сводку внимания (входящие, задачи, архивация, проверка)")
     overview.add_argument("--states", action="store_true", help="показать сводки направлений и последние события с источниками")
     overview.add_argument("--arrivals", action="store_true", help="показать последние поступления в Inbox по дням")
     overview.add_argument("--kind", choices=("meeting", "report", "thread", "recipe", "image", "attachment", "other"),
@@ -36,7 +37,7 @@ def command_line():
     overview.add_argument("--day", help="материалы за день поступления ГГГГ-ММ-ДД или undated")
     overview.add_argument("--direction", metavar="ID", help="выбрать направление для --brief или --states")
     overview.add_argument("--folders", action="store_true", help="показать пути папок и число карточек и файлов в каждой")
-    overview.add_argument("--limit", type=brief.result_limit, help="число результатов на странице (1–20)")
+    overview.add_argument("--limit", type=brief.result_limit, help="число результатов на странице (1–100)")
     overview.add_argument("--offset", type=brief.offset, help="сколько результатов пропустить")
     create = commands.add_parser("create", help="создать направление, проект или заметку")
     create.add_argument("kind", choices=("direction", "project", "note"))
@@ -49,7 +50,7 @@ def command_line():
     items.add_argument("--direction", metavar="ID")
     items.add_argument("--type", choices=storage.KINDS, help="отобрать карточки одного типа")
     items.add_argument("--match", metavar="ТЕКСТ", help="найти подстроку в названии или алиасе")
-    items.add_argument("--limit", type=brief.result_limit, help="число кандидатов (1–20, при фильтрации обычно 5)")
+    items.add_argument("--limit", type=brief.result_limit, help="число кандидатов (1–100, при фильтрации обычно 5)")
     items.add_argument("--offset", type=brief.offset, help="сколько найденных карточек пропустить")
     show = commands.add_parser("show", help="прочитать запись и её версию")
     show.add_argument("id")
@@ -77,36 +78,75 @@ def command_line():
     lookup.add_argument("--history", action="store_true", help="искать только в журналах и прежних состояниях карточек")
     lookup.add_argument("--include-history", action="store_true",
                         help="искать одновременно по актуальным записям и по истории/архивам")
+    lookup.add_argument("--history-mode", choices=search.HISTORY_MODES,
+                        help="явный режим истории: exclude, include или only")
     lookup.add_argument("--match-mode", choices=search.MATCH_MODES, default="any",
                         help="режим совпадения: any (сначала все слова, затем частичные) или all (только все слова)")
-    lookup.add_argument("--direction", action="append", metavar="ID", help="ограничить поиск направлением (повторяемый параметр)")
-    lookup.add_argument("--scope", action="append", choices=search.UNIFIED_SCOPES,
+    lookup.add_argument("--direction", "--directions", dest="direction", action="append", metavar="ID",
+                        help="ограничить поиск направлением (повторяемый параметр)")
+    lookup.add_argument("--scope", "--scopes", dest="scope", action="append", choices=search.UNIFIED_SCOPES,
                         help="ограничить поиск областью (повторяемый параметр)")
     lookup.add_argument("--brief", action="store_true", help="вернуть структурированный компактный ответ со ссылками")
     lookup.add_argument("--with-owner-context", action="store_true",
                         help="добавить выбранные владельцем карточку, команду и страницу её участников")
-    read = commands.add_parser("read", help="открыть строки источника из выдачи поиска")
+    read = commands.add_parser("read", help="открыть строки источника из выдачи поиска (до 200 строк)")
     read.add_argument("path")
-    read.add_argument("start", type=int)
-    read.add_argument("end", type=int)
+    read.add_argument("start", nargs="?", type=int)
+    read.add_argument("end", nargs="?", type=int)
+    read.add_argument("--start", dest="start_flag", type=int, metavar="N", help="начальная строка с 1")
+    read.add_argument("--end", dest="end_flag", type=int, metavar="N", help="конечная строка включительно")
+    read.add_argument("--numbered", action="store_true", help="добавить префиксы номеров строк 'N: '")
     commands.add_parser("rebuild", help="пересобрать поисковый индекс из файлов")
     check = commands.add_parser("check", help="проверить целостность хранилища и связи с источниками")
     check.add_argument("--limit", type=brief.result_limit, default=brief.DEFAULT_LIMIT,
-                       help="сколько замечаний показать после полного обхода (1–20)")
+                       help="сколько замечаний показать после полного обхода (1–100)")
     check.add_argument("--offset", type=brief.offset, default=0, help="сколько замечаний пропустить в выдаче")
     check.add_argument("--snapshot", metavar="new|ID", help="сохранить результат или прочитать его страницу по ID")
     refresh = commands.add_parser("refresh-all", help="обновить все сводки и истории по подтверждённым записям")
     refresh.add_argument("--limit", type=brief.result_limit, default=brief.DEFAULT_LIMIT,
-                         help="сколько замечаний показать после полного обхода (1–20)")
+                         help="сколько замечаний показать после полного обхода (1–100)")
     refresh.add_argument("--offset", type=brief.offset, default=0, help="сколько замечаний пропустить в выдаче")
+    offplan = commands.add_parser("offplan-gantt", help="показать внеплановые проекты (и опционально самостоятельные задачи)")
+    offplan.add_argument("--direction", metavar="ID", help="ограничить направлением")
+    offplan.add_argument("--include-standalone", action="store_true", help="добавить самостоятельные задачи вне планов")
+    offplan.add_argument("--include-completed", action="store_true", help="добавить завершённые проекты")
+    suggest = commands.add_parser("work-suggestions", help="показать предложения проектов из направлений и кандидатов в КР")
+    suggest.add_argument("--direction", metavar="ID")
+    suggest.add_argument("--plan", "--plan-id", dest="plan_id", metavar="ID")
+    suggest.add_argument("--start", metavar="YYYY-MM-DD")
+    suggest.add_argument("--end", metavar="YYYY-MM-DD")
+    suggest.add_argument("--limit", type=brief.result_limit, default=20)
+    unpackaged = commands.add_parser("unpackaged-activity", help="показать подтверждённую работу вне текущих КР")
+    unpackaged.add_argument("--start", metavar="YYYY-MM-DD")
+    unpackaged.add_argument("--end", metavar="YYYY-MM-DD")
+    unpackaged.add_argument("--direction", metavar="ID")
+    unpackaged.add_argument("--plan", "--plan-id", dest="plan_id", metavar="ID")
+    unpackaged.add_argument("--limit", type=brief.result_limit, default=20)
+    unpackaged.add_argument("--offset", type=brief.offset, default=0)
+    pevents = commands.add_parser("period-events", help="собрать подтверждённые события направлений и проектов за период")
+    pevents.add_argument("--start", required=True, metavar="YYYY-MM-DD")
+    pevents.add_argument("--end", required=True, metavar="YYYY-MM-DD")
+    pevents.add_argument("--direction", metavar="ID")
+    pevents.add_argument("--no-directions", action="store_true", help="исключить события карточек направлений")
+    pevents.add_argument("--no-projects", action="store_true", help="исключить события проектов")
+    pevents.add_argument("--include-desk", action="store_true", help="добавить открытые пункты «На столе»")
+    pevents.add_argument("--limit", type=brief.result_limit, default=20)
+    pevents.add_argument("--offset", type=brief.offset, default=0)
+    preview = commands.add_parser("person-review", help="собрать сводный пакет фактов, проектов и событий по человеку")
+    preview.add_argument("id", nargs="?")
+    preview.add_argument("--id", dest="id_flag", metavar="ID", help="ID человека")
+    preview.add_argument("--start", metavar="YYYY-MM-DD")
+    preview.add_argument("--end", metavar="YYYY-MM-DD")
+    preview.add_argument("--personal", action="store_true", help="включить личные наблюдения (только по явному запросу)")
+    preview.add_argument("--limit", type=brief.result_limit, default=20)
     migrate = commands.add_parser("migrate-state", help="вынести служебное состояние из HTML-комментариев в Settings/State/")
     migrate.add_argument("--apply", action="store_true", help="записать JSON-файлы состояния (без флага — предпросмотр)")
     migrate.add_argument("--strip-markdown", action="store_true",
                          help="очистить перенесённые служебные комментарии из Markdown-карточек")
     migrate.add_argument("--no-rebind-citations", action="store_true",
                          help="не перепривязывать смещённые номера строк цитат внутри Settings/State/")
-    ocr_cmd = commands.add_parser("extract-text", help="распознать текст из изображения или PDF во входящих (локальный macOS Vision/PDFKit)")
-    ocr_cmd.add_argument("path", help="относительный путь к файлу в Inbox/ или Sources/Originals/")
+    ocr_cmd = commands.add_parser("extract-text", help="извлечь текст из изображений, PDF, XLSX, DOCX, PPTX или Keynote (.key) в индексируемый Markdown")
+    ocr_cmd.add_argument("path", help="относительный путь к файлу в Inbox/, Sources/Originals/ или Sources/Attachments/")
     ocr_cmd.add_argument("--force", action="store_true", help="перезаписать существующий .ocr.md")
     ocr_cmd.add_argument("--max-pages", type=int, default=50, help="максимум страниц PDF (1–200)")
     ocr_cmd.add_argument("--lang", choices=("ru", "en"), help="язык заголовков результата")
@@ -257,10 +297,48 @@ def run(args):
         return report_cli.run(root, args)
     if args.command == "weekly-review":
         return weekly_report.run(root, args)
+    if args.command == "offplan-gantt":
+        from .offplan_gantt import OffplanGantt
+        return OffplanGantt(root).view(
+            direction=args.direction,
+            include_standalone=args.include_standalone,
+            include_completed=args.include_completed,
+        )
+    if args.command == "work-suggestions":
+        from .direction_analytics import work_suggestions
+        return work_suggestions(
+            root, start=args.start, end=args.end, direction=args.direction, plan_id=args.plan_id, limit=args.limit
+        )
+    if args.command == "unpackaged-activity":
+        from .direction_analytics import unpackaged_activity
+        return unpackaged_activity(
+            root, start=args.start, end=args.end, direction=args.direction, plan_id=args.plan_id,
+            limit=args.limit, offset=args.offset,
+        )
+    if args.command == "period-events":
+        from .direction_analytics import period_events
+        return period_events(
+            root, start=args.start, end=args.end, direction=args.direction,
+            include_directions=not args.no_directions, include_projects=not args.no_projects,
+            include_desk=args.include_desk, limit=args.limit, offset=args.offset,
+        )
+    if args.command == "person-review":
+        from .direction_analytics import person_review_packet
+        person_id = args.id or getattr(args, "id_flag", None)
+        if not person_id:
+            raise ValueError("Укажите ID человека (позиционно или через --id).")
+        return person_review_packet(
+            root, person_id, start=args.start, end=args.end, personal=args.personal, limit=args.limit
+        )
     if args.command in ("create", "update", "overview"):
         from .workspace import Workspace
         workspace = Workspace(root)
         if args.command == "overview":
+            if args.attention:
+                if args.brief or args.folders or args.states or args.arrivals or args.direction or args.kind or args.day or args.offset is not None:
+                    raise ValueError("Для сводки внимания укажите только --attention и необязательный --limit.")
+                from .attention import overview_attention
+                return overview_attention(root, upcoming_limit=args.limit or 5)
             if args.arrivals:
                 if args.brief or args.folders or args.states or args.direction:
                     raise ValueError("Для истории поступлений выберите только --arrivals.")
@@ -317,10 +395,11 @@ def run(args):
         return {**record, "path": path.relative_to(root).as_posix()}
     if args.command == "search":
         warnings = []
-        if args.direction or args.scope or args.brief or args.with_owner_context or args.include_history or args.match_mode != "any":
-            if args.brief and not 1 <= args.limit <= 20:
-                raise ValueError("Число результатов для --brief должно быть от 1 до 20.")
-            history_mode = "include" if args.include_history else ("only" if args.history else "exclude")
+        if (args.direction or args.scope or args.brief or args.with_owner_context
+                or args.include_history or args.history_mode is not None or args.match_mode != "any"):
+            if args.brief and not 1 <= args.limit <= 100:
+                raise ValueError("Число результатов для --brief должно быть от 1 до 100.")
+            history_mode = args.history_mode or ("include" if args.include_history else ("only" if args.history else "exclude"))
             hits = search.unified_search(
                 root,
                 args.query,
@@ -351,7 +430,11 @@ def run(args):
             print(warning, file=sys.stderr)
         return hits
     if args.command == "read":
-        return search.fragment(root, args.path, args.start, args.end)
+        start = args.start if args.start is not None else args.start_flag
+        end = args.end if args.end is not None else args.end_flag
+        if start is None or end is None:
+            raise ValueError("Укажите диапазон строк start и end (позиционно или через --start и --end).")
+        return search.read_lines(root, args.path, start, end, numbered=args.numbered)["text"]
     if args.command == "rebuild":
         search.rebuild(root)
         return {"vault": str(root), "index": "rebuilt"}
@@ -368,11 +451,13 @@ def main():
         return 0
     if isinstance(result, str):
         print(result)
-    elif (getattr(args, "brief", False) or getattr(args, "folders", False) or getattr(args, "states", False) or getattr(args, "intake", False)
+    elif (getattr(args, "brief", False) or getattr(args, "attention", False) or getattr(args, "folders", False) or getattr(args, "states", False) or getattr(args, "intake", False)
           or getattr(args, "planning", False) or getattr(args, "okr", False) or getattr(args, "teams", False)
           or getattr(args, "plan_tree", False) or getattr(args, "okr_progress", False)
           or getattr(args, "reports", False) or getattr(args, "project_activity", False)
-          or args.command in ("map", "weekly-review", "project-updates", "project-update", "project-history-archive", "refresh-all", "check", "migrate-state")
+          or args.command in ("map", "weekly-review", "project-updates", "project-update", "project-history-archive",
+                              "refresh-all", "check", "migrate-state", "offplan-gantt", "work-suggestions",
+                              "unpackaged-activity", "period-events", "person-review")
           or (args.command == "list" and isinstance(result, dict))):
         print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
     else:

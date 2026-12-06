@@ -46,7 +46,8 @@ def add_commands(commands):
     people.add_argument("--direction")
     _page_options(people)
     person = commands.add_parser("person", help="получить роли и факты выбранного человека")
-    person.add_argument("id")
+    person.add_argument("id", nargs="?")
+    person.add_argument("--id", dest="id_flag", metavar="ID", help="ID человека (алиас к позиционному id)")
     person.add_argument("--direction")
     person.add_argument("--personal", action="store_true", help="включить личные сведения этого человека")
     person.add_argument("--history", action="store_true", help="включить сохранённые формулировки")
@@ -169,7 +170,10 @@ def run(root, args):
         updated = People(root).correct({"id": args.id, "factId": args.fact_id, "revision": args.revision,
                                         "text": args.text, "personal": args.personal})
         return {key: updated[key] for key in ("id", "name", "path", "revision")}
-    card = People(root).detail(args.id, personal=args.personal)
+    person_id = args.id or getattr(args, "id_flag", None)
+    if not person_id:
+        raise ValueError("Укажите ID человека (позиционно или через --id).")
+    card = People(root).detail(person_id, personal=args.personal)
     facts = (f for f in card["facts"] if not args.direction or f["direction"] == args.direction)
     page = brief.page(facts, args.limit, args.offset)
     displayed = []

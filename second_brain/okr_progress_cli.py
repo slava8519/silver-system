@@ -29,12 +29,14 @@ def add_commands(commands):
     ready.add_argument("--owner-confirmed", action="store_true")
     _page_arguments(ready)
     plan = commands.add_parser("plan-readiness", help="показать сохранённую готовность работ плана и строки для сверки")
-    plan.add_argument("plan")
+    plan.add_argument("plan", nargs="?")
+    plan.add_argument("--plan-id", "--plan", dest="plan_flag", metavar="ID", help="ID плана (если не указан — единственный активный)")
     plan.add_argument("--review-on", metavar="ГГГГ-ММ-ДД", help="проверить просроченный прогноз и ноль спустя неделю от начала")
     plan.add_argument("--candidates", action="store_true", help="показать только строки с признаками для сверки")
     _page_arguments(plan)
     progress = commands.add_parser("okr-progress", help="проверить готовность и вклады по плану, цели или КР")
-    progress.add_argument("plan")
+    progress.add_argument("plan", nargs="?")
+    progress.add_argument("--plan-id", "--plan", dest="plan_flag", metavar="ID", help="ID плана (если не указан — единственный активный)")
     scope = progress.add_mutually_exclusive_group()
     scope.add_argument("--objective")
     scope.add_argument("--result")
@@ -109,11 +111,15 @@ def _progress_page(service, args):
 
 def run(root, args):
     if args.command == "plan-readiness":
+        from .cycles import resolve_active_plan_id
         from .plan_readiness import plan_readiness
-        return plan_readiness(root, args.plan, limit=args.limit, offset=args.offset,
+        plan_id = resolve_active_plan_id(root, args.plan or getattr(args, "plan_flag", None))
+        return plan_readiness(root, plan_id, limit=args.limit, offset=args.offset,
                               review_on=args.review_on, candidates=args.candidates)
     service = Progress(root)
     if args.command == "okr-progress":
+        from .cycles import resolve_active_plan_id
+        args.plan = resolve_active_plan_id(root, args.plan or getattr(args, "plan_flag", None))
         return _progress_page(service, args)
     if args.command == "okr-weight":
         return service.set_weight(args.result, task_id=args.task, weight=args.value, revision=args.revision)

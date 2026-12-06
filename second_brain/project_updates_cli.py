@@ -8,7 +8,8 @@ from . import brief, project_updates
 
 def add_commands(commands):
     show = commands.add_parser("project-updates", help="показать сводку проекта или направления и страницу событий")
-    show.add_argument("id")
+    show.add_argument("id", nargs="?")
+    show.add_argument("--id", dest="id_flag", metavar="ID", help="ID проекта или направления")
     show.add_argument("--start", metavar="YYYY-MM-DD", help="начальная дата событий включительно")
     show.add_argument("--end", metavar="YYYY-MM-DD", help="конечная дата событий включительно")
     show.add_argument("--limit", type=brief.result_limit, default=brief.DEFAULT_LIMIT)
@@ -37,8 +38,11 @@ def run(root, args):
         review = json.loads(args.reviewed_links.read_text(encoding="utf-8")) if args.reviewed_links else None
         return rotate(root, args.id, as_of=args.as_of, apply=args.apply, reviewed_links=review)
     if args.command == "project-updates":
+        target_id = args.id or getattr(args, "id_flag", None)
+        if not target_id:
+            raise ValueError("Укажите ID проекта или направления (позиционно или через --id).")
         result = project_updates.read_updates(
-            root, args.id, args.limit, args.offset, start=args.start, end=args.end
+            root, target_id, args.limit, args.offset, start=args.start, end=args.end
         )
     else:
         if not len(args.source) == len(args.line) == len(args.quote):

@@ -244,7 +244,7 @@ class RelationMapTests(unittest.TestCase):
             self.assertLess(len(output), 4000)
             self.assertNotIn("Личное содержание".encode(), output)
         self.assertEqual(before, {p: p.stat().st_mtime_ns for p in self.root.rglob("*") if p.is_file()})
-        for values in ({"limit": 21}, {"offset": -1}, {"action": "group", "id": area, "group": "unknown"}):
+        for values in ({"limit": 101}, {"offset": -1}, {"action": "group", "id": area, "group": "unknown"}):
             with self.assertRaises(ValueError):
                 self.service.query(**values)
 

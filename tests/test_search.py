@@ -73,7 +73,7 @@ class SearchTest(unittest.TestCase):
             with self.subTest(bad_path), self.assertRaises(ValueError):
                 fragment(self.root, bad_path, 1, 1)
         hit = search(self.root, "Свежая")[0]
-        for start, end in [(0, 1), (1, 99), (8, 5), (999, 999)]:
+        for start, end in [(0, 1), (1, 201), (8, 5), (999, 999)]:
             with self.subTest(start=start, end=end), self.assertRaises(ValueError):
                 fragment(self.root, hit["path"], start, end)
 

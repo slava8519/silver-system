@@ -275,8 +275,8 @@ def _work(root, scope, path, record, group, cache, *, closed_project=False):
 
 
 def direction_overview(root, *, limit=5, offset=0, direction=None):
-    if type(limit) is not int or not 1 <= limit <= 20 or type(offset) is not int or offset < 0:
-        raise ValueError("Укажите размер страницы от 1 до 20 и неотрицательное смещение.")
+    if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
+        raise ValueError("Укажите размер страницы от 1 до 100 и неотрицательное смещение.")
     root = Path(root).expanduser().resolve()
     with storage._vault_lock(root, write=False):
         records = list(storage.iter_records(root))

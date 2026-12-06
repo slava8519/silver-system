@@ -6,13 +6,14 @@ from . import storage
 
 
 DEFAULT_LIMIT = 5
+MAX_LIMIT = 100
 EXCERPT_LENGTH = 600
 
 
 def result_limit(value):
     size = int(value)
-    if not 1 <= size <= 20:
-        raise argparse.ArgumentTypeError("Число результатов должно быть от 1 до 20.")
+    if not 1 <= size <= MAX_LIMIT:
+        raise argparse.ArgumentTypeError(f"Число результатов должно быть от 1 до {MAX_LIMIT}.")
     return size
 
 

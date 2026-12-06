@@ -159,8 +159,8 @@ class Progress:
             return {**answer, "revision": new_rev}
 
     def readiness(self, task_id, *, limit=20, offset=0):
-        if type(limit) is not int or not 1 <= limit <= 20 or type(offset) is not int or offset < 0:
-            raise ValueError("Укажите размер страницы 1–20 и неотрицательное смещение.")
+        if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
+            raise ValueError("Укажите размер страницы 1–100 и неотрицательное смещение.")
         with storage._vault_lock(self.root, write=False):
             path, _, record, _ = self.planning._find("task", task_id)
             rows = _readings(record, root=self.root)

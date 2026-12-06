@@ -224,8 +224,8 @@ class SearchV2AndArchiveDedupTests(unittest.TestCase):
         self.assertEqual(vs_props["history"]["enum"], ["exclude", "include", "only"])
         self.assertEqual(vs_props["match_mode"]["enum"], ["any", "all"])
         self.assertIn("ё/е", tools["vault_search"]["description"])
-        self.assertIn("120", tools["read_lines"]["description"])
-        self.assertIn("240", tools["read_lines"]["description"])
+        self.assertIn("200", tools["read_lines"]["description"])
+        self.assertIn("600", tools["read_lines"]["description"])
 
         srv = mcp_server.SecondBrainMCPServer(self.root, lang="ru")
         try:

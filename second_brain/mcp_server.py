@@ -34,6 +34,7 @@ from . import (
     inbox_chunks,
     intake_cli,
     lifecycle,
+    mcp_compact,
     mcp_extensions,
     mcp_planning,
     mcp_schemas,
@@ -188,7 +189,7 @@ class SecondBrainMCPServer:
         direction = _optional_str(args, "direction")
         kind = _optional_str(args, "kind")
         day = _optional_str(args, "day")
-        limit = _int_param(args, "limit", None, minimum=1, maximum=20)
+        limit = _int_param(args, "limit", None, minimum=1, maximum=100)
         offset = _int_param(args, "offset", 0, minimum=0)
         map_keys = ("map_action", "id", "group", "query", "line", "revision")
         if mode != "map" and any(args.get(k) is not None for k in map_keys):
@@ -296,6 +297,7 @@ class SecondBrainMCPServer:
         history = "exclude" if raw_history is None else raw_history
         match_mode = _optional_str(args, "match_mode") or "any"
         with_owner_context = _optional_bool(args, "with_owner_context", False)
+        compact = _optional_bool(args, "compact", True)
         scopes = args.get("scopes")
         limit = _int_param(args, "limit", 10, minimum=1, maximum=100)
         warnings = []
@@ -310,6 +312,8 @@ class SecondBrainMCPServer:
             match_mode=match_mode,
             warnings=warnings,
         )
+        if compact:
+            hits = mcp_compact.compact_search_hits(hits, query)
         result = {"items": hits, "total": len(hits)}
         if warnings:
             result["warnings"] = warnings
@@ -325,8 +329,8 @@ class SecondBrainMCPServer:
         if items is not None:
             if has_single:
                 raise ValueError("Specify either 'items' or ('path', 'start', 'end'), not both.")
-            if not isinstance(items, list) or not 1 <= len(items) <= 10:
-                raise ValueError("Parameter 'items' must be a list of 1 to 10 read requests.")
+            if not isinstance(items, list) or not 1 <= len(items) <= 15:
+                raise ValueError("Parameter 'items' must be a list of 1 to 15 read requests.")
             parsed = []
             total_requested = 0
             for idx, entry in enumerate(items):
@@ -340,8 +344,8 @@ class SecondBrainMCPServer:
                 span = end - start + 1
                 total_requested += span
                 parsed.append((path, start, end))
-            if total_requested > 240:
-                raise ValueError("Total requested lines across batch 'items' must not exceed 240.")
+            if total_requested > 600:
+                raise ValueError("Total requested lines across batch 'items' must not exceed 600.")
             results = []
             errors = 0
             for path, start, end in parsed:
@@ -383,7 +387,7 @@ class SecondBrainMCPServer:
             match = search._normalize(match_raw.strip())
             if not match:
                 raise ValueError("Укажите фрагмент названия или алиаса.")
-        limit = _int_param(args, "limit", 10, minimum=1, maximum=20)
+        limit = _int_param(args, "limit", 10, minimum=1, maximum=100)
         offset = _int_param(args, "offset", 0, minimum=0)
 
         def candidates(records):
@@ -527,7 +531,8 @@ class SecondBrainMCPServer:
 
     def _tool_inbox_manage(self, args):
         action = _require_str(args, "action")
-        limit = _int_param(args, "limit", 10, minimum=1, maximum=20)
+        max_limit = 80 if action in ("read", "original") else 100
+        limit = _int_param(args, "limit", 10, minimum=1, maximum=max_limit)
         offset = _int_param(args, "offset", 0, minimum=0)
         if action == "capture_text":
             return capture.Capture(self.root).save_text(
@@ -676,7 +681,7 @@ class SecondBrainMCPServer:
             return routing.Routing(self.root).save_rule(data)
         raise ValueError(f"Unsupported inbox_manage action '{action}'.")
 
-    def _tool_people_manage(self, args):
+    def _tool_people_manage(self, args, *, default_compact=False):
         action = _require_str(args, "action")
         if action == "list":
             limit = _int_param(args, "limit", 20, minimum=1, maximum=100)
@@ -688,7 +693,7 @@ class SecondBrainMCPServer:
                 offset=offset,
             )
         if action == "show":
-            limit = _int_param(args, "limit", 10, minimum=1, maximum=20)
+            limit = _int_param(args, "limit", 10, minimum=1, maximum=100)
             offset = _int_param(args, "offset", 0, minimum=0)
             direction = _optional_str(args, "direction")
             personal = _optional_bool(args, "personal", False)
@@ -736,7 +741,7 @@ class SecondBrainMCPServer:
             )
             return brief.named_card({k: created[k] for k in ("id", "name", "path", "revision") if k in created})
         if action == "teams":
-            limit = _int_param(args, "limit", 20, minimum=1, maximum=20)
+            limit = _int_param(args, "limit", 20, minimum=1, maximum=100)
             offset = _int_param(args, "offset", 0, minimum=0)
             person_id = _optional_str(args, "person")
             match = _optional_str(args, "match") or ""
@@ -747,7 +752,7 @@ class SecondBrainMCPServer:
             )
             return {**page, "items": [brief.named_card(t) for t in page["items"]]}
         if action == "team_show":
-            limit = _int_param(args, "limit", 20, minimum=1, maximum=20)
+            limit = _int_param(args, "limit", 20, minimum=1, maximum=100)
             offset = _int_param(args, "offset", 0, minimum=0)
             team = service.show(_require_str(args, "id"), limit=limit, offset=offset)
             return {**brief.named_card(team), "members": [brief.named_card(m) for m in team["members"]]}
@@ -767,7 +772,7 @@ class SecondBrainMCPServer:
             )
             return brief.named_card({k: result[k] for k in ("id", "name", "path", "revision", "total") if k in result})
         if action == "owner_context":
-            limit = _int_param(args, "limit", 10, minimum=1, maximum=20)
+            limit = _int_param(args, "limit", 10, minimum=1, maximum=100)
             offset = _int_param(args, "offset", 0, minimum=0)
             changes = {key: args[key] for key in ("owner", "team") if key in args}
             if changes:
@@ -779,8 +784,9 @@ class SecondBrainMCPServer:
                 return brief.owner_context(receipt)
             return brief.owner_context(service.context(limit=limit, offset=offset))
         if action == "review_packet":
-            limit = _int_param(args, "limit", 20, minimum=1, maximum=50)
-            return direction_analytics.person_review_packet(
+            limit = _int_param(args, "limit", 20, minimum=1, maximum=100)
+            compact = _optional_bool(args, "compact", default_compact)
+            pkt = direction_analytics.person_review_packet(
                 self.root,
                 _require_str(args, "id"),
                 start=_optional_str(args, "start"),
@@ -788,15 +794,17 @@ class SecondBrainMCPServer:
                 personal=_optional_bool(args, "personal", False),
                 limit=limit,
             )
+            return mcp_compact.compact_review_packet(pkt) if compact else pkt
         raise ValueError(f"Unsupported people_manage action '{action}'.")
 
-    def _tool_project_updates(self, args):
+    def _tool_project_updates(self, args, *, default_compact=False):
         action = _require_str(args, "action")
         project_id = _require_str(args, "id")
         if action == "read":
-            limit = _int_param(args, "limit", 5, minimum=1, maximum=20)
+            limit = _int_param(args, "limit", 5, minimum=1, maximum=100)
             offset = _int_param(args, "offset", 0, minimum=0)
             include_archived = _optional_bool(args, "include_archived", True)
+            compact = _optional_bool(args, "compact", default_compact)
             result = project_updates.read_updates(
                 self.root,
                 project_id,
@@ -806,6 +814,8 @@ class SecondBrainMCPServer:
                 end=_optional_str(args, "end"),
                 include_archived=include_archived,
             )
+            if compact:
+                return mcp_compact.compact_project_updates(result)
         elif action == "write":
             result = project_updates.write_update(
                 self.root,
@@ -857,9 +867,9 @@ class SecondBrainMCPServer:
     def _tool_okr_manage(self, args):
         return mcp_planning.tool_okr_manage(self.root, args)
 
-    def _tool_report_manage(self, args):
+    def _tool_report_manage(self, args, *, default_compact=False):
         action = _require_str(args, "action")
-        limit = _int_param(args, "limit", 20, minimum=1, maximum=20)
+        limit = _int_param(args, "limit", 20, minimum=1, maximum=100)
         offset = _int_param(args, "offset", 0, minimum=0)
         language = _optional_str(args, "language")
         if action == "list":
@@ -964,7 +974,7 @@ class SecondBrainMCPServer:
                 offset=offset,
             )
         if action == "weekly_review":
-            limit_wr = _int_param(args, "limit", brief.DEFAULT_LIMIT, minimum=1, maximum=20)
+            limit_wr = _int_param(args, "limit", brief.DEFAULT_LIMIT, minimum=1, maximum=100)
             return weekly_report.weekly_review(
                 self.root,
                 _pick_id(args, "plan_id", "id"),
@@ -979,7 +989,8 @@ class SecondBrainMCPServer:
                 offset=offset,
             )
         if action == "period_events":
-            return direction_analytics.period_events(
+            compact = _optional_bool(args, "compact", default_compact)
+            res = direction_analytics.period_events(
                 self.root,
                 start=_require_str(args, "start"),
                 end=_require_str(args, "end"),
@@ -990,11 +1001,12 @@ class SecondBrainMCPServer:
                 limit=limit,
                 offset=offset,
             )
+            return mcp_compact.compact_period_events(res) if compact else res
         raise ValueError(f"Unsupported report_manage action '{action}'.")
 
     def _tool_vault_check(self, args):
         action = _optional_str(args, "action") or "check"
-        limit = _int_param(args, "limit", brief.DEFAULT_LIMIT, minimum=1, maximum=20)
+        limit = _int_param(args, "limit", brief.DEFAULT_LIMIT, minimum=1, maximum=100)
         offset = _int_param(args, "offset", 0, minimum=0)
         if action == "check":
             return vault_check_mod.check_vault(
@@ -1059,7 +1071,7 @@ class SecondBrainMCPServer:
             raise ValueError(f"Action '{action}' is not read-only; use people_manage for writes.")
         if action == "owner_context" and ({"owner", "team", "revision"} & args.keys()):
             raise ValueError("Modifying owner context is not allowed in people_read; use people_manage.")
-        return self._tool_people_manage(args)
+        return self._tool_people_manage(args, default_compact=True)
 
     def _tool_plan_read(self, args):
         action = _require_str(args, "action")
@@ -1068,7 +1080,7 @@ class SecondBrainMCPServer:
             "tree", "project_history", "activity", "unpackaged_activity", "work_suggestions",
         }
         if action in plan_actions:
-            return self._tool_plan_gantt(args)
+            return mcp_planning.tool_plan_gantt(self.root, args, default_compact=True)
         if action == "task_list":
             return self._tool_task_manage({**args, "action": "list"})
         if action == "task_show":
@@ -1083,7 +1095,7 @@ class SecondBrainMCPServer:
                 raise ValueError("Recording task readiness is not allowed in plan_read; use task_manage.")
             return self._tool_task_manage({**args, "action": "readiness"})
         if action == "project_updates":
-            return self._tool_project_updates({**args, "action": "read"})
+            return self._tool_project_updates({**args, "action": "read"}, default_compact=True)
         raise ValueError(f"Action '{action}' is not supported in plan_read.")
 
     def _tool_okr_read(self, args):
@@ -1091,7 +1103,7 @@ class SecondBrainMCPServer:
         allowed = {"board", "list", "show", "progress", "criterion_show", "unpackaged_activity", "work_suggestions"}
         if action not in allowed:
             raise ValueError(f"Action '{action}' is not read-only; use okr_manage for writes.")
-        return self._tool_okr_manage(args)
+        return mcp_planning.tool_okr_manage(self.root, args, default_compact=True)
 
     def _tool_report_read(self, args):
         action = _require_str(args, "action")
@@ -1105,7 +1117,7 @@ class SecondBrainMCPServer:
         if action == "weekly_review" and _optional_bool(args, "save", False):
             raise ValueError("Saving a weekly review is not allowed in report_read; use report_manage.")
         clean = {**args, "save": False} if action == "weekly_review" else args
-        return self._tool_report_manage(clean)
+        return self._tool_report_manage(clean, default_compact=True)
 
     def _tool_vault_inspect(self, args):
         action = _optional_str(args, "action") or "check"
@@ -1306,7 +1318,7 @@ class SecondBrainMCPServer:
             if not isinstance(result, dict):
                 result = {"result": result}
             return {
-                "content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}],
+                "content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False, separators=(",", ":"))}],
                 "structuredContent": result,
                 "isError": False,
             }

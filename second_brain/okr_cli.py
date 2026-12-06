@@ -35,7 +35,8 @@ def add_commands(commands):
     initiative.add_argument("--request-id", required=True)
 
     board = commands.add_parser("okr-plan", help="показать цели, результаты, дедуплицированные работы или пробелы плана")
-    board.add_argument("id", metavar="PLAN_ID")
+    board.add_argument("id", nargs="?", metavar="PLAN_ID")
+    board.add_argument("--plan-id", "--plan", dest="plan_flag", metavar="ID", help="ID плана (если не указан — единственный активный)")
     board.add_argument("--view", choices=("objectives", "results", "tasks", "gaps"), default="objectives")
     board.add_argument("--objective", metavar="ID")
     board.add_argument("--result", metavar="ID")
@@ -43,8 +44,9 @@ def add_commands(commands):
     listing = commands.add_parser("okr-list", help="найти ключевые результаты по направлению, цели или названию")
     listing.add_argument("--direction", metavar="ID")
     listing.add_argument("--match", default="", help="фрагмент цели или названия результата")
-    show = commands.add_parser("okr-show", help="прочитать результат, связанные задачи или историю измерений")
-    show.add_argument("id")
+    show = commands.add_parser("okr-show", help="прочитать результат или цель, связанные задачи или историю измерений")
+    show.add_argument("id", nargs="?")
+    show.add_argument("--id", dest="id_flag", metavar="ID", help="ID ключевого результата или цели")
     sections = show.add_mutually_exclusive_group()
     sections.add_argument("--projects", action="store_true", help="показать контекстные проекты КР")
     sections.add_argument("--criteria", action="store_true", help="показать условия и последние подтверждения")
@@ -244,7 +246,9 @@ def run(root, args):
     if args.command.startswith("okr-criterion-"):
         return _criterion_write(service, args)
     if args.command == "okr-plan":
-        return _board_page(service.board(args.id), args)
+        from .cycles import resolve_active_plan_id
+        plan_id = resolve_active_plan_id(root, args.id or getattr(args, "plan_flag", None))
+        return _board_page(service.board(plan_id), args)
     if args.command == "okr-objective-create":
         goal = service.create_objective(args.title, direction=args.direction, plan_id=args.plan, request_id=args.request_id)
         brief.clip_fields(goal, ("title",))
@@ -259,7 +263,31 @@ def run(root, args):
             items.append({**_summary(row), "measurement": _short_measurement(row["measurement"])})
         return {**page, "items": items}
     if args.command == "okr-show":
-        record = service.show(args.id)
+        target_id = args.id or getattr(args, "id_flag", None)
+        if not target_id:
+            raise ValueError("Укажите ID ключевого результата или цели (позиционно или через --id).")
+        try:
+            record = service.show(target_id)
+        except FileNotFoundError:
+            try:
+                obj = service.show_objective(target_id)
+            except FileNotFoundError:
+                raise FileNotFoundError(f"Ключевой результат или цель не найдены: {target_id}") from None
+            page = brief.page(obj["keyResults"], args.limit, args.offset)
+            items = [{**_summary(r), "measurement": _short_measurement(r["measurement"]), "tasksTotal": r["tasksTotal"], **_assessment(r)} for r in page["items"]]
+            return {
+                "kind": "objective",
+                "id": obj["id"],
+                "title": obj["title"],
+                "direction": obj["direction"],
+                "directionTitle": obj["directionTitle"],
+                "planId": obj["planId"],
+                "path": obj["path"],
+                "revision": obj["revision"],
+                "keyResults": items,
+                "keyResultsTotal": page["total"],
+                "truncated": page["truncated"],
+            }
         if args.projects:
             page = brief.page(record["contextProjects"], args.limit, args.offset)
             for project in page["items"]:

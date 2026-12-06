@@ -94,7 +94,7 @@ class DependencyInterfaces(unittest.TestCase):
         self.assertEqual(self.cli("task-dependency", ids[0], "--history")["total"], 0)
         page = self.request("/tasks?limit=1")
         self.assertEqual((page["truncated"], page["total"], page["items"][0]["kind"]), (True, 2, "milestone"))
-        self.request("/tasks?limit=21", status=400)
+        self.request("/tasks?limit=101", status=400)
         self.request("/scenario/preview", {"id": ids[0], "forecast": None}, status=400)
         self.request("/scenario/preview", {"id": ids[0], "forecast": "2026-11-30", "actor": "ai"}, status=400)
         self.request("/milestone", {"planId": "missing", "title": "Ещё", "requestId": "third"}, status=404)

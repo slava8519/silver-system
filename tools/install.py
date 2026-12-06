@@ -335,15 +335,23 @@ class Plan:
             "# Второй мозг\n\nРабочее хранилище — папка с этим файлом. Выбирай навыки из "
             "`.agents/skills/` и читай соответствующий `SKILL.md`. Если к хранилищу подключён "
             "MCP-сервер `second-brain`, используй его инструменты напрямую. Иначе используй "
-            "установленный CLI `second-brain --vault .` (или `python3 -m second_brain --vault .`). "
-            "Пути записей отсчитывай от корня хранилища.\n")
+            "установленный CLI `second-brain --vault .` (или `python3 -m second_brain --vault .`, "
+            "если `second-brain` не в `PATH`; не обходи поиск через `rg`/`grep`). "
+            "Пути записей отсчитывай от корня хранилища.\n\n"
+            "**Граница приватности:** никогда не читай `People/*.md` и `Settings/Owner.md` напрямую "
+            "через `read_file`, `cat`, `grep` или `rg` — всегда используй `people_read` "
+            "(`personal=false` по умолчанию) или CLI `people` / `person` / `owner-context` / `person-review`.\n")
         if language == "en":
             instructions = (
                 "# Second Brain\n\nThis folder is the working vault. Choose a skill in `.agents/skills/` "
                 "and read its `SKILL.md`. When the `second-brain` MCP server is connected for this vault, "
                 "use its MCP tools directly. Otherwise fall back to the installed CLI "
-                "`second-brain --vault .` (or `python3 -m second_brain --vault .`). "
-                "Resolve record paths from the vault root.\n")
+                "`second-brain --vault .` (or `python3 -m second_brain --vault .` if `second-brain` is not "
+                "in `PATH`; avoid ad-hoc `rg`/`grep`). "
+                "Resolve record paths from the vault root.\n\n"
+                "**Privacy barrier:** never read `People/*.md` or `Settings/Owner.md` directly via "
+                "`read_file`, `cat`, `grep`, or `rg` — always use `people_read` (`personal=false` by default) "
+                "or CLI `people` / `person` / `owner-context` / `person-review`.\n")
         self.instruction(
             "AGENTS.md",
             instructions.encode("utf-8"),

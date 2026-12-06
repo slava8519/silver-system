@@ -5,7 +5,7 @@ description: Подготовить разовый или периодическ
 
 # Отчёты по записям хранилища
 
-Предпочитай MCP-инструменты `second-brain` (`report_manage`, `vault_overview`, `vault_search`, `read_lines`, `record_get`, `people_manage`, `project_updates`); к CLI (`second-brain --vault "$VAULT" ...` или `python3 -m second_brain --vault "$VAULT" ...`) обращайся только если MCP не подключён. Для недельного обзора **по снимку закрытого плана** используй [brain-weekly-review](../brain-weekly-review/SKILL.md).
+Предпочитай MCP-инструменты `second-brain` (`report_read`/`report_manage`, `vault_overview`, `vault_search`, `read_lines`, `record_get`, `people_read`/`people_manage`, `project_updates`); к CLI (`second-brain --vault "$VAULT" ...` или `python3 -m second_brain --vault "$VAULT" ...`) обращайся только если MCP не подключён. Никогда не читай `People/*.md` и `Settings/Owner.md` напрямую через `read_file`/`cat`/`grep`/`rg` — для общих фактов о людях всегда используй `people_read(..., personal=false)`. Для недельного обзора **по снимку закрытого плана** используй [brain-weekly-review](../brain-weekly-review/SKILL.md).
 
 Готовый выпуск можно найти через `report_manage(action="list", match="часть названия", limit=5)` (CLI: `report-list`). Для проверки основания по индексу из `href` (с нуля) вызови `report_manage(action="source", id=ID, index=N)` (CLI: `report-source ID --index N`): если строка перешла в квартальный архив проекта, в ответе будут доступность и фактические `path` и `line`; при `available=false` сверь сохранённую цитату и основание вручную.
 

@@ -135,8 +135,8 @@ def _active_rows(planning, identifiers, day):
 
 
 def plan_readiness(root, plan_id, *, review_on=None, candidates=False, limit=20, offset=0):
-    if type(limit) is not int or not 1 <= limit <= 20 or type(offset) is not int or offset < 0:
-        raise ValueError("Укажите размер страницы 1–20 и неотрицательное смещение.")
+    if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
+        raise ValueError("Укажите размер страницы 1–100 и неотрицательное смещение.")
     day = storage._iso_date(review_on)
     if (review_on is not None or candidates) and not day:
         raise ValueError("Для даты проверки укажите --review-on ГГГГ-ММ-ДД.")

@@ -401,15 +401,15 @@ class UnifiedSearchTests(unittest.TestCase):
         self.assertEqual(res["end"], res["totalLines"])
         self.assertIn("Строка 3", res["text"])
 
-        # 120 lines succeeds, 121 fails
+        # 200 lines succeeds, 201 fails
         long_file = self.root / "Inbox" / "длинный.txt"
-        long_file.write_text("\n".join(f"строка {i}" for i in range(1, 151)) + "\n", encoding="utf-8")
-        r120 = search.read_lines(self.root, "Inbox/длинный.txt", 11, 130)
-        self.assertEqual((r120["start"], r120["end"], r120["totalLines"]), (11, 130, 150))
-        self.assertEqual(r120["text"].splitlines()[0], "строка 11")
-        self.assertEqual(r120["text"].splitlines()[-1], "строка 130")
+        long_file.write_text("\n".join(f"строка {i}" for i in range(1, 231)) + "\n", encoding="utf-8")
+        r200 = search.read_lines(self.root, "Inbox/длинный.txt", 11, 210)
+        self.assertEqual((r200["start"], r200["end"], r200["totalLines"]), (11, 210, 230))
+        self.assertEqual(r200["text"].splitlines()[0], "строка 11")
+        self.assertEqual(r200["text"].splitlines()[-1], "строка 210")
         with self.assertRaises(ValueError):
-            search.read_lines(self.root, "Inbox/длинный.txt", 11, 131)
+            search.read_lines(self.root, "Inbox/длинный.txt", 11, 211)
 
         # Tasks, Plans, Reports, Sources/Originals, Archive/ProjectHistory
         task = planning.Planning(self.root).create_task("Задача чтения", direction=direction["id"])

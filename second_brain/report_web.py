@@ -10,8 +10,8 @@ def _fields(data, required=(), optional=()):
 
 def _page(data):
     limit, offset = int(data.get("limit", 20)), int(data.get("offset", 0))
-    if not 1 <= limit <= 20 or offset < 0:
-        raise ValueError("Укажите от 1 до 20 записей и неотрицательное смещение.")
+    if not 1 <= limit <= 100 or offset < 0:
+        raise ValueError("Укажите от 1 до 100 записей и неотрицательное смещение.")
     return {"limit": limit, "offset": offset}
 
 

@@ -181,7 +181,7 @@ class DirectionOverviewTests(unittest.TestCase):
         self.assertLessEqual(len(brief["text"]), 220)
         self.assertEqual((brief["source"]["path"], brief["source"]["line"]),
                          (moved.relative_to(self.root).as_posix(), src["line"] + 1))
-        for kwargs in ({"limit": 0}, {"limit": True}, {"limit": 21}, {"offset": -1}, {"direction": "missing"}):
+        for kwargs in ({"limit": 0}, {"limit": True}, {"limit": 101}, {"offset": -1}, {"direction": "missing"}):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 direction_overview(self.root, **kwargs)
 
