@@ -67,12 +67,13 @@ class DirectionWorkspaceStage2Tests(unittest.TestCase):
             date="2026-12-01", sources=[src1], revision=res["revision"],
         )
 
-        # Compact Markdown: zero inline JSON comment blocks, only short brain-entry IDs.
+        # Pure CommonMark: zero HTML comments in Markdown; entry metadata lives in Settings/State/.
         md_text = self.dir_perfume_path.read_text(encoding="utf-8")
-        self.assertNotIn("<!-- brain-project-entry:", md_text)
-        self.assertIn("<!-- brain-entry: br_", md_text)
-        self.assertIn("<!-- brain-entry: dk_", md_text)
-        self.assertIn("<!-- brain-entry: ev_", md_text)
+        self.assertNotIn("<!--", md_text)
+        entries_map = state_store.read_state(self.root, "direction", self.dir_perfume)["entries"]
+        self.assertTrue(any(k.startswith("br_") for k in entries_map))
+        self.assertTrue(any(k.startswith("dk_") for k in entries_map))
+        self.assertTrue(any(k.startswith("ev_") for k in entries_map))
         self.assertIn("## На столе", md_text)
 
         # State JSON stores entries cleanly.

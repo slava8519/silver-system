@@ -185,7 +185,8 @@ class RefreshProjectsTests(unittest.TestCase):
 
         raw = path.read_text()
         start = raw.index("## Коротко\n")
-        end = raw.index("<!-- /brain-project-section -->", start) + len("<!-- /brain-project-section -->")
+        next_h = raw.find("\n## ", start + 1)
+        end = next_h + 1 if next_h != -1 else len(raw)
         path.write_text(raw[:start] + raw[end:])
         before = path.read_bytes()
         result = self.run_refresh()

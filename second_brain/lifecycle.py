@@ -13,7 +13,7 @@ import re
 import uuid
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
-from . import batch, cycles, evidence, link_sections, okr, okr_progress, people, plan_scope, plan_transaction, plan_tree, planning, project_updates, state_store, storage, teams
+from . import batch, cycles, entry_matcher, evidence, link_sections, okr, okr_progress, people, plan_scope, plan_transaction, plan_tree, planning, project_updates, state_store, storage, teams
 from .gantt_group_cards import GROUP_FIELDS
 from .markdown_sections import fenced_lines
 
@@ -864,6 +864,7 @@ def rename_record(
 
         pending_link_updates: list[tuple[Path, bytes, bytes]] = []
         updated_links: list[str] = []
+        rewritten_cards_by_id: dict[str, tuple[Path, bytes]] = {}
         if old_rel != new_rel:
             for ref_path in _iter_md_files(root, _LINK_REWRITE_FOLDERS):
                 if ref_path == old_path or (old_path.exists() and os.path.samefile(ref_path, old_path)):
@@ -884,6 +885,15 @@ def rename_record(
                 if changed:
                     pending_link_updates.append((ref_path, ref_before, ref_after))
                     updated_links.append(ref_path.relative_to(root).as_posix())
+                    try:
+                        ref_id = link_sections.read_card_id(
+                            root, ref_path.relative_to(root).as_posix(),
+                            ("direction", "project", "task", "plan", "objective", "key_result", "gantt_group", "person"),
+                        )
+                        if ref_id:
+                            rewritten_cards_by_id[ref_id] = (ref_path, ref_after)
+                    except ValueError:
+                        pass
             for s_kind, s_path in state_store.iter_state_files(root):
                 try:
                     s_before = s_path.read_bytes()
@@ -922,15 +932,65 @@ def rename_record(
                                 if isinstance(src, dict) and src.get("path") == old_rel:
                                     src["path"] = new_rel
                                     s_changed = True
-                compact_entries = s_data.get("entries")
-                if isinstance(compact_entries, dict):
+                for entry_map_key, legacy_marker in (("entries", b"<!-- brain-entry:"), ("ganttEntries", b"<!-- brain-gantt:")):
+                    compact_entries = s_data.get(entry_map_key)
+                    if not isinstance(compact_entries, dict):
+                        continue
+                    owner_card_info = rewritten_cards_by_id.get(s_data.get("id"))
+                    owner_is_clean = False
+                    owner_dir = None
+                    if owner_card_info is not None:
+                        owner_dir = owner_card_info[0].parent
+                        owner_is_clean = legacy_marker not in owner_card_info[1]
                     for entry in compact_entries.values():
-                        refs = entry.get("sources") if isinstance(entry, dict) else None
+                        if not isinstance(entry, dict):
+                            continue
+                        refs = entry.get("sources")
                         if isinstance(refs, list):
                             for src in refs:
                                 if isinstance(src, dict) and src.get("path") == old_rel:
                                     src["path"] = new_rel
                                     s_changed = True
+                        f_links = entry.get("footerLinks")
+                        if isinstance(f_links, list) and old_rel in f_links:
+                            entry["footerLinks"] = sorted(new_rel if x == old_rel else x for x in f_links)
+                            s_changed = True
+                        if owner_is_clean and owner_dir is not None and isinstance(entry.get("footer"), str) and entry["footer"]:
+                            rewritten_f, f_changed = _rewrite_links_in_text(
+                                entry["footer"].encode("utf-8"),
+                                root,
+                                owner_dir,
+                                owner_dir,
+                                old_target_rel=old_rel,
+                                old_target_path=old_path,
+                                new_target_path=new_path,
+                            )
+                            if f_changed:
+                                new_footer = rewritten_f.decode("utf-8")
+                                entry["footer"] = new_footer
+                                base_dir = owner_dir.relative_to(root).as_posix()
+                                entry["footerLinks"] = entry_matcher.extract_footer_links(
+                                    new_footer, base_dir="" if base_dir == "." else base_dir
+                                )
+                                snap = entry.get("textSnapshot")
+                                if isinstance(snap, str):
+                                    entry["digest"] = hashlib.sha256(f"{snap}\0{new_footer}".encode("utf-8")).hexdigest()
+                                    entry["textDigest"] = entry_matcher.text_digest(snap, new_footer)
+                                if "footerDigest" in entry:
+                                    entry["footerDigest"] = hashlib.sha256(new_footer.encode("utf-8")).hexdigest()
+                                s_changed = True
+                person_facts = s_data.get("facts")
+                if isinstance(person_facts, dict):
+                    for fact_meta in person_facts.values():
+                        if not isinstance(fact_meta, dict):
+                            continue
+                        if fact_meta.get("sourcePath") == old_rel:
+                            fact_meta["sourcePath"] = new_rel
+                            s_changed = True
+                        f_links = fact_meta.get("footerLinks")
+                        if isinstance(f_links, list) and old_rel in f_links:
+                            fact_meta["footerLinks"] = sorted(new_rel if x == old_rel else x for x in f_links)
+                            s_changed = True
                 res_entry = s_data.get("resolution")
                 if isinstance(res_entry, dict):
                     res_src = res_entry.get("source")
@@ -1169,14 +1229,19 @@ def _transfer_merge_facts(
     keep_path: Path,
     keep_record: dict,
     merge_record: dict,
-) -> tuple[list[str], dict[str, str], int, int]:
-    """Build fact/version blocks to append to keep card and map old fact IDs to new ones."""
-    keep_facts = people._parse_facts(keep_record)
-    merge_facts = people._parse_facts(merge_record)
+) -> tuple[list[tuple[str, str]], dict[str, dict], dict[str, str], int, int, bool]:
+    """Build fact blocks + state entries for merge_people and map old fact IDs to new ones."""
+    keep_facts = people._parse_facts(keep_record, root=root)
+    merge_facts = people._parse_facts(merge_record, root=root)
     merge_versions = _fact_versions(merge_record)
+    merge_state_facts = people._load_state_facts(root, merge_record)
+    keep_state_facts = people._load_state_facts(root, keep_record)
     keep_id = keep_record["id"]
+    keep_is_legacy = people._FACT in keep_record["body"] or people._VERSION in keep_record["body"]
+    base_dir = keep_path.parent.relative_to(root).as_posix()
+    base_dir = "" if base_dir == "." else base_dir
 
-    additions: list[str] = []
+    additions: list[tuple[str, str]] = []  # (visibility, block_text)
     fact_id_map: dict[str, str] = {}
     transferred_count = 0
     skipped_count = 0
@@ -1207,19 +1272,35 @@ def _transfer_merge_facts(
         }
         orig_link = quote(os.path.relpath(root / fact["sourcePath"], keep_path.parent).replace(os.sep, "/"))
         links_row = (f"[Направление]({dir_link}) · " if dir_link else "") + f"[Источник, строка {fact['line']}]({orig_link})"
-        additions.append(
-            f"\n### {role} · {dir_title} · {scope}\n"
-            + people._marker(people._FACT, meta)
-            + "\n> " + fact["text"] + "\n\n" + links_row + "\n"
-        )
-        prev_text = fact["quote"]
-        for version in merge_versions.get(old_fid, ()):
-            additions.append(people._snapshot(meta, prev_text, version["text"], version["action"]))
-            prev_text = version["text"]
+        old_state_versions = list((merge_state_facts.get(old_fid) or {}).get("versions", ()))
+        combined_versions = [*merge_versions.get(old_fid, ()), *old_state_versions]
+
+        if keep_is_legacy:
+            block = (
+                f"\n### {role} · {dir_title} · {scope}\n"
+                + people._marker(people._FACT, meta)
+                + "\n> " + fact["text"] + "\n\n" + links_row + "\n"
+            )
+            prev_text = fact["quote"]
+            for version in combined_versions:
+                block += people._snapshot(meta, prev_text, version["text"], version["action"])
+                prev_text = version["text"]
+            additions.append((fact["visibility"], block))
+        else:
+            block = people._format_clean_fact_block(role, dir_title, fact["text"], links_row)
+            additions.append((fact["visibility"], block))
+            known_latest = combined_versions[-1]["text"] if combined_versions else fact["quote"]
+            keep_state_facts[new_fid] = {
+                **meta,
+                "textSnapshot": known_latest,
+                "textDigest": entry_matcher.text_digest(known_latest),
+                "footerLinks": entry_matcher.extract_footer_links(links_row, base_dir=base_dir),
+                "versions": combined_versions,
+            }
         keep_facts[new_fid] = {**meta, "text": fact["text"]}
         transferred_count += 1
 
-    return additions, fact_id_map, transferred_count, skipped_count
+    return additions, keep_state_facts, fact_id_map, transferred_count, skipped_count, keep_is_legacy
 
 
 def _prepare_group_updates(
@@ -1431,7 +1512,7 @@ def merge_people(
             raise storage.ConflictError(f"Объединяемая карточка человека изменилась. Перечитайте её: {merge_path}")
 
         combined_aliases = _combine_aliases(keep_record, merge_record)
-        additions, fact_id_map, transferred_count, skipped_count = _transfer_merge_facts(
+        additions, keep_state_facts, fact_id_map, transferred_count, skipped_count, keep_is_legacy = _transfer_merge_facts(
             root, keep_path, keep_record, merge_record
         )
 
@@ -1441,14 +1522,27 @@ def merge_people(
         new_keep_header = storage._patch_header(keep_header, keep_record, header_patch)
         keep_body = keep_body_bytes.decode("utf-8")
         if additions:
-            if keep_body and not keep_body.endswith(("\r", "\n")):
-                keep_body += newline
-            keep_body += "".join(additions).replace("\n", newline)
+            if keep_is_legacy:
+                if keep_body and not keep_body.endswith(("\r", "\n")):
+                    keep_body += newline
+                keep_body += "".join(block for _, block in additions).replace("\n", newline)
+            else:
+                for vis, block in additions:
+                    keep_body = people._insert_fact_into_section(keep_body, vis, block, newline)
         if keep_body and not new_keep_header.endswith((b"\r", b"\n")):
             new_keep_header += newline.encode("ascii")
         keep_after = new_keep_header + keep_body.encode("utf-8")
         parsed_keep, _ = storage._parse_record(keep_path, keep_after, kinds={"person"})
-        people._parse_facts(parsed_keep)
+        keep_state_ops = []
+        keep_state_bytes = state_store._UNSET
+        if not keep_is_legacy and keep_state_facts:
+            s_path, s_before, s_after = state_store.prepare_domains(
+                root, "person", keep_id, {"facts": keep_state_facts}
+            )
+            if s_after != s_before:
+                keep_state_ops.append((s_path, s_before, s_after, keep_path))
+            keep_state_bytes = s_after
+        state_store.apply_revision(root, parsed_keep, state_bytes=keep_state_bytes)
 
         keep_rel = keep_path.relative_to(root).as_posix()
         merge_rel = merge_path.relative_to(root).as_posix()
@@ -1489,6 +1583,7 @@ def merge_people(
             raise storage.ConflictError(f"Целевой файл уже существует: {archive_path.name}")
         tx_ops = [
             (keep_path, keep_before, keep_after),
+            *keep_state_ops,
             *group_updates,
             *owner_updates,
             *receipt_updates,
@@ -1496,6 +1591,7 @@ def merge_people(
             (merge_path, merge_before, None),
         ]
         plan_transaction.publish(root, tx_ops)
+        state_store.archive_state(root, "person", merge_id)
         return result
 
 

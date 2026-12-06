@@ -1,6 +1,6 @@
 """Record observed edits of existing shared person facts during a vault refresh."""
 
-from . import people, storage
+from . import entry_matcher, people, state_store, storage
 from .inbox import Inbox
 
 
@@ -22,8 +22,8 @@ def refresh_people(root):
                 result["issues"].append({"path": relative, "reason": "ID человека совпадает с " + seen[identifier]})
                 continue
             seen[identifier] = relative
-            history = []
-            for fact in people._parse_facts(record).values():
+            observed = []
+            for fact in people._parse_facts(record, root=directory.root).values():
                 if fact["visibility"] != "shared" or not fact["editedInFile"]:
                     continue
                 try:
@@ -36,26 +36,36 @@ def refresh_people(root):
                     result["issues"].append({"path": relative, "reason":
                         f"Проверьте исходную цитату факта в строке {fact['cardLine']}."})
                     continue
-                history.append(people._snapshot(fact, fact["history"][-1]["text"], fact["text"], "observed"))
-            if history:
-                # Verify that this person's ID is unique before committing the append.
-                pending[identifier] = path, raw, history
+                observed.append(fact)
+            if observed:
+                # Verify that this person's ID is unique before committing the state update.
+                pending[identifier] = path, record, observed
         except storage.UnmanagedMarkdown:
             continue
         except (ValueError, OSError):
             result["issues"].append({"path": relative, "reason": "Проверьте структуру карточки человека."})
 
-    for identifier, (path, raw, history) in pending.items():
-        newline = storage.header_newline(raw).encode()
-        separator = b"" if raw.endswith((b"\r", b"\n")) else newline
-        appendix = "".join(history).encode().replace(b"\n", newline)
+    for identifier, (path, record, observed) in pending.items():
         try:
-            storage.replace_bytes(path, raw, raw + separator + appendix)
+            state_facts = people._load_state_facts(directory.root, record)
+            for fact in observed:
+                entry = dict(state_facts.get(fact["id"]) or {k: fact[k] for k in people._FACT_FIELDS})
+                versions = list(entry.get("versions", []))
+                versions.append({"action": "observed", "text": fact["text"]})
+                entry["versions"] = versions
+                entry["textSnapshot"] = fact["text"]
+                entry["textDigest"] = entry_matcher.text_digest(fact["text"])
+                state_facts[fact["id"]] = entry
+            s_path, s_before, s_after = state_store.prepare_domains(
+                directory.root, "person", identifier, {"facts": state_facts}
+            )
+            if s_after != s_before:
+                storage.publish_transaction(directory.root, [(s_path, s_before, s_after, None)])
         except (ValueError, OSError):
             result["issues"].append({"path": path.relative_to(directory.root).as_posix(),
                                      "reason": "Не удалось сохранить историю. Перечитайте карточку человека."})
             continue
         result["changed"] += 1
-        result["historyAdded"] += len(history)
+        result["historyAdded"] += len(observed)
         result.setdefault("example", {"id": identifier, "path": path.relative_to(directory.root).as_posix()})
     return result

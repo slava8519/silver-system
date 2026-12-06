@@ -2,9 +2,10 @@
 
 from hashlib import sha256
 import json
+from pathlib import Path
 import re
 
-from . import state_store, storage
+from . import entry_matcher, state_store, storage
 from .markdown_sections import prose_lines
 from .plan_core import validate_due
 
@@ -13,12 +14,42 @@ _HEADINGS = {"brief": "## Коротко", "desk": "## На столе", "event"
 _COMPACT_ENTRY = "<!-- brain-entry: "
 _COMPACT_ID = re.compile(r"[A-Za-z0-9_-]{3,64}")
 _BULLET = re.compile(r"^[-*+]\s+(.*)$")
+_FOOTER_LINK = r"\[(?:\\.|[^\]\\])*\]\([^)]+\)"
+_FOOTER_RE = re.compile(
+    rf"^(?:\d{{4}}-\d{{2}}-\d{{2}}|(?:\d{{4}}-\d{{2}}-\d{{2}}\s*·\s*)?{_FOOTER_LINK}(?:\s*·\s*{_FOOTER_LINK})*)$"
+)
 _ENTRY = "<!-- brain-project-entry: "
 _LINKS = "<!-- brain-project-links -->"
 _END = "<!-- /brain-project-entry -->"
 _SECTION_END = "<!-- /brain-project-section -->"
 _HISTORY = "<!-- brain-project-brief-change: "
 _HISTORY_TITLE = "## История сводки проекта"
+
+
+def _is_footer_line(line):
+    stripped = line.strip()
+    if not stripped or not _FOOTER_RE.fullmatch(stripped):
+        return False
+    if len(stripped) == 10 and stripped[4] == "-" and stripped[7] == "-":
+        try:
+            return validate_due(stripped) is not None
+        except ValueError:
+            return False
+    return True
+
+
+def _footer_date(footer):
+    if not footer:
+        return None
+    stripped = footer.strip()
+    if len(stripped) >= 10 and stripped[4] == "-" and stripped[7] == "-":
+        candidate = stripped[:10]
+        if len(stripped) == 10 or stripped[10:].lstrip().startswith("·"):
+            try:
+                return validate_due(candidate)
+            except ValueError:
+                return None
+    return None
 
 
 def _digest(text):
@@ -44,6 +75,12 @@ def validate_entry_meta(entry_id, meta):
     validate_due(meta.get("date"))
     if "acceptedByOwner" in meta and type(meta["acceptedByOwner"]) is not bool:
         raise ValueError("Проверьте отметку согласия владельца в метаданных записи.")
+    if "footerLinks" in meta and (not isinstance(meta["footerLinks"], list) or not all(isinstance(x, str) for x in meta["footerLinks"])):
+        raise ValueError("Проверьте ссылки оснований в метаданных записи.")
+    if "textDigest" in meta and not isinstance(meta["textDigest"], str):
+        raise ValueError("Проверьте digest текста в метаданных записи.")
+    if "textSnapshot" in meta and not isinstance(meta["textSnapshot"], str):
+        raise ValueError("Проверьте снимок текста в метаданных записи.")
     for source in meta["sources"]:
         if (not isinstance(source, dict) or type(source.get("line")) is not int or source["line"] < 1
                 or not all(isinstance(source.get(key), str) for key in ("quote", "path", "id", "ref"))):
@@ -165,6 +202,18 @@ def _compact_entry(lines, begin, field, base, code, state_entries):
     return row, close
 
 
+def _card_base_dir(record, root):
+    raw_path = record.get("_path") if isinstance(record, dict) else None
+    if root is not None and raw_path:
+        try:
+            rel = Path(raw_path).resolve().parent.relative_to(Path(root).resolve()).as_posix()
+            return "" if rel == "." else rel
+        except ValueError:
+            pass
+    kind = record.get("type") if isinstance(record, dict) else None
+    return storage.KINDS.get(kind, "")
+
+
 def _layout(record, *, strict=False, warnings=None, root=None, state_entries=None):
     """Ranges are zero-based; public citation coordinates are absolute, one-based."""
     lines = record["body"].splitlines()
@@ -172,6 +221,8 @@ def _layout(record, *, strict=False, warnings=None, root=None, state_entries=Non
     headings = {title: field for field, title in _HEADINGS.items()}
     sections, code, visible = _sections(lines)
     entries, hidden = [], set()
+    clean_items = []  # (entries_idx, field, text, footer, footer_line_idx_or_None)
+    claimed_ids = set()
     loaded_state = None
     field = None
     i = 0
@@ -226,6 +277,8 @@ def _layout(record, *, strict=False, warnings=None, root=None, state_entries=Non
                         i = begin + 2
                 i += 1
                 continue
+            if entry.get("entryId"):
+                claimed_ids.add(entry["entryId"])
             entries.append((entry, begin, close + 1))
             hidden.add(base + begin)
             if close > begin + 1:
@@ -256,31 +309,130 @@ def _layout(record, *, strict=False, warnings=None, root=None, state_entries=Non
             i = close
         elif field and line.strip():
             begin = i
-            if field == "desk":
-                bullet = _BULLET.match(line)
+            footer = ""
+            footer_idx = None
+            stop_prefixes = ("# ", "## ", _COMPACT_ENTRY, "<!-- brain-project", _END, _SECTION_END)
+            bullet = _BULLET.match(line)
+            if field == "desk" or (field == "event" and bullet):
                 if bullet:
                     while (i + 1 < len(lines) and i + 1 not in code and lines[i + 1].strip()
                            and lines[i + 1].startswith(("  ", "\t"))
-                           and not lines[i + 1].startswith(("# ", "## ", _COMPACT_ENTRY, "<!-- brain-project", _END, _SECTION_END))):
+                           and not lines[i + 1].startswith(stop_prefixes)):
                         i += 1
+                        if _is_footer_line(visible[i]):
+                            footer = visible[i]
+                            footer_idx = i
+                            break
                     first_text = bullet[1].strip()
-                    rest = [visible[n].strip() for n in range(begin + 1, i + 1)]
+                    text_end = (footer_idx - 1) if footer_idx is not None else i
+                    rest = [visible[n].strip() for n in range(begin + 1, text_end + 1)]
                     text = "\n".join([first_text, *rest]).strip()
-                    entries.append((_row(text, field, base + begin, base + i), begin, i + 1))
                 else:
                     while (i + 1 < len(lines) and i + 1 not in code and lines[i + 1].strip()
                            and not _BULLET.match(lines[i + 1])
-                           and not lines[i + 1].startswith(("# ", "## ", _COMPACT_ENTRY, "<!-- brain-project", _END, _SECTION_END))):
+                           and not lines[i + 1].startswith(stop_prefixes)):
                         i += 1
-                    text = "\n".join(visible[n] for n in range(begin, i + 1)).strip()
-                    entries.append((_row(text, field, base + begin, base + i), begin, i + 1))
+                        if _is_footer_line(visible[i]):
+                            footer = visible[i]
+                            footer_idx = i
+                            break
+                    text_end = (footer_idx - 1) if footer_idx is not None else i
+                    text = "\n".join(visible[n] for n in range(begin, text_end + 1)).strip()
             else:
-                while i + 1 < len(lines) and i+1 not in code and lines[i+1].strip() and not lines[i+1].startswith(
-                        ("# ", "## ", _COMPACT_ENTRY, "<!-- brain-project", _END, _SECTION_END)):
+                while (i + 1 < len(lines) and i + 1 not in code and lines[i + 1].strip()
+                       and not lines[i + 1].startswith(stop_prefixes)
+                       and not (field == "event" and _BULLET.match(lines[i + 1]))):
                     i += 1
-                text = "\n".join(visible[n] for n in range(begin, i+1)).strip()
-                entries.append((_row(text, field, base+begin, base+i), begin, i+1))
+                    if _is_footer_line(visible[i]):
+                        footer = visible[i]
+                        footer_idx = i
+                        break
+                text_end = (footer_idx - 1) if footer_idx is not None else i
+                text = "\n".join(visible[n] for n in range(begin, text_end + 1)).strip()
+            if footer_idx is not None:
+                hidden.add(base + footer_idx)
+            row = _row(text, field, base + begin, base + text_end)
+            clean_items.append((len(entries), field, text, footer, footer_idx))
+            entries.append((row, begin, i + 1))
         i += 1
+
+    # Pure-CommonMark 3-pass matching against Settings/State/<kind>/<id>.json["entries"] (§9.2.В).
+    if clean_items:
+        if loaded_state is None:
+            try:
+                loaded_state = _resolve_state_entries(record, root, state_entries)
+            except ValueError as error:
+                if strict:
+                    raise storage.ConflictError(str(error)) from error
+                if warnings is not None and len(warnings) < 5:
+                    warnings.append(str(error))
+                loaded_state = {}
+        unclaimed = {
+            eid: meta for eid, meta in loaded_state.items()
+            if eid not in claimed_ids and not meta.get("deleted")
+        }
+        if unclaimed:
+            base_dir = _card_base_dir(record, root)
+            visible_payload = []
+            for _, c_field, c_text, c_footer, _ in clean_items:
+                f_date = _footer_date(c_footer)
+                visible_payload.append({
+                    "field": c_field,
+                    "text": c_text,
+                    "footer": c_footer,
+                    "date": f_date if f_date is not None else entry_matcher.extract_date_prefix(c_text),
+                    "footerLinks": entry_matcher.extract_footer_links(f"{c_text}\n{c_footer}", base_dir=base_dir),
+                })
+            stored_payload = []
+            for eid, meta in unclaimed.items():
+                meta_links = meta.get("footerLinks")
+                if not isinstance(meta_links, list):
+                    meta_links = entry_matcher.extract_footer_links(meta.get("footer", ""), base_dir=base_dir)
+                stored_payload.append({
+                    "_entryId": eid,
+                    "_meta": meta,
+                    "field": meta.get("field"),
+                    "date": meta.get("date"),
+                    "digest": meta.get("digest"),
+                    "textDigest": meta.get("textDigest"),
+                    "textSnapshot": meta.get("textSnapshot", ""),
+                    "footer": meta.get("footer", ""),
+                    "footerLinks": meta_links,
+                })
+            matches, _ = entry_matcher.match_visible_entries(visible_payload, stored_payload)
+            for v_idx, sto, edited in matches:
+                if sto is None:
+                    continue
+                entries_idx, c_field, _, _, _ = clean_items[v_idx]
+                eid = sto["_entryId"]
+                meta = sto["_meta"]
+                row, b_idx, e_idx = entries[entries_idx]
+                if not edited:
+                    attribution = {
+                        "author": meta["author"],
+                        "manual": meta["author"] == "manual",
+                        "updated": meta["updated"],
+                        "sources": [dict(s) for s in meta["sources"]],
+                        "date": validate_due(meta.get("date")),
+                        "entryId": eid,
+                    }
+                    if meta.get("acceptedByOwner") is True:
+                        attribution.update(manual=True, acceptedByOwner=True)
+                    row.update(attribution)
+                elif c_field == "brief":
+                    # Manually edited brief keeps manual protection without carrying stale AI proof.
+                    row.update(author="manual", manual=True, sources=[], entryId=eid)
+                else:
+                    # Pass 2 / Pass 3 match on desk/event preserves sources & date and marks manual=True (§9.2.В).
+                    row.update(
+                        author="manual",
+                        manual=True,
+                        updated=meta["updated"],
+                        sources=[dict(s) for s in meta["sources"]],
+                        date=validate_due(meta.get("date")),
+                        entryId=eid,
+                    )
+                entries[entries_idx] = (row, b_idx, e_idx)
     return sections, entries, hidden
 
 

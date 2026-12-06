@@ -248,7 +248,7 @@ def _body_links(root, record, path, report, declared_archives):
     elif kind == "report_issue":
         reports.issue_content(record)
     elif kind == "person":
-        for fact in people._parse_facts(record).values():
+        for fact in people._parse_facts(record, root=root).values():
             report.fact_source(path, fact)
             yield fact["direction"], "direction", fact["cardLine"] - 1
     elif kind == "team":

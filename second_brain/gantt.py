@@ -102,6 +102,7 @@ class Gantt:
             newline = storage.header_newline(header)
             lines = record["body"].splitlines(keepends=True)
             updated = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+            state_out = {}
             if field == "start":
                 if actor != "manual" or "value" not in data:
                     raise ValueError("Укажите начало задачи вручную, датой или null.")
@@ -120,11 +121,14 @@ class Gantt:
                 header = storage._patch_header(header, record, {"start": start})
                 change = {"before": previous_start, "after": start}
             else:
-                change = write_entry(self.root, path, data, lines, newline, updated, accepted_manual_revision, record=record)
+                change = write_entry(self.root, path, data, lines, newline, updated, accepted_manual_revision,
+                                     record=record, state_out=state_out)
             if change is None:
                 return current
             history_entry = {**change, "field": field, "actor": actor, "updated": updated}
-            s_path, s_before, s_after = _prepare_history(self.root, record, lines, history_entry)
+            s_path, s_before, s_after = _prepare_history(
+                self.root, record, lines, history_entry, gantt_entries=state_out.get("ganttEntries")
+            )
             after = header + "".join(lines).encode()
             saved, _ = storage._parse_record(path, after, kinds=("task",), optional_scalars=TASK_SCALARS)
             plan_transaction.publish(self.root, [(path, before, after), (s_path, s_before, s_after, path)])

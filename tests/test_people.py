@@ -156,10 +156,14 @@ class PeopleTests(unittest.TestCase):
         self.assertEqual(self.people.detail(self.person["id"])["revision"], full["revision"])
         path = self.root / self.person["path"]
         data = path.read_text()
-        path.write_text(data.replace('"visibility":"personal"', '"visibility":"typo"'))
+        self.assertNotIn("<!--", data)
+        from second_brain import state_store
+        state_path = state_store.state_path(self.root, "person", self.person["id"])
+        state_data = state_path.read_text()
+        state_path.write_text(state_data.replace('"visibility": "personal"', '"visibility": "typo"'))
         with self.assertRaises(ValueError):
             list(self.people.shared_facts())
-        path.write_text(data)
+        state_path.write_text(state_data)
         (path.parent / "Copy.md").write_text(data)
         with self.assertRaises(ValueError):
             self.people.detail(self.person["id"])

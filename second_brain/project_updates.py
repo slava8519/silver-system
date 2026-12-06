@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import secrets
 
-from . import archive_reader, evidence, project_layout, state_store, storage
+from . import archive_reader, entry_matcher, evidence, project_layout, state_store, storage
 from .markdown_sections import FENCE, fenced_lines, prose_lines
 from .plan_core import validate_due
 from .project_layout import (
@@ -145,21 +145,44 @@ def _current(entries):
     return next(iter(summaries), None)
 
 
+_FIELD_CHANGES_HEADING = "## Изменения полей"
+
+
 def append_field_change(body, entry, newline):
     """Keep the Inbox field journal outside hand-written project sections and fenced examples."""
     lines = body.splitlines(keepends=True)
     _, insert = fenced_lines(lines, comments=True)
-    headings, _, visible = _sections([s.rstrip("\r\n") for s in lines[:insert]])
+    plain_head = [s.rstrip("\r\n") for s in lines[:insert]]
+    headings, code_head, visible = _sections(plain_head)
+    # If ## Изменения полей already exists, append at the end of that section.
+    fc_indices = [i for i, line in visible.items() if line == _FIELD_CHANGES_HEADING]
+    if len(fc_indices) == 1:
+        fc_start = fc_indices[0] + 1
+        fc_end = next(
+            (i for i in range(fc_start, len(plain_head)) if i not in code_head and plain_head[i].startswith(("# ", "## "))),
+            insert,
+        )
+        pos = fc_end
+        while pos > fc_start and not lines[pos - 1].strip():
+            pos -= 1
+        if pos and not lines[pos - 1].endswith(("\r", "\n")):
+            lines[pos - 1] += newline
+        prefix = newline if pos == fc_start else ""
+        lines.insert(pos, prefix + entry + newline)
+        return "".join(lines)
     active = False
     for i, line in visible.items():
         if line.startswith(("# ", "## ")):
             active = i in headings.values()
         elif line == _SECTION_END or line.startswith(_HISTORY):
             active = False
-    boundary = _SECTION_END + newline if active else ""
-    if insert and not lines[insert-1].endswith(("\r", "\n")):
-        boundary = newline + boundary
-    lines.insert(insert, boundary + newline + entry + newline)
+    prefix = ""
+    if insert and not lines[insert - 1].endswith(("\r", "\n")):
+        prefix = newline
+    if active:
+        lines.insert(insert, prefix + newline + _FIELD_CHANGES_HEADING + newline + newline + entry + newline)
+    else:
+        lines.insert(insert, prefix + newline + entry + newline)
     return "".join(lines)
 
 
@@ -340,15 +363,25 @@ def _update_source_labels(root, path, record, lines, moved, newline, *, entries_
                 changed = True
         if changed:
             footer = _format_footer(root, path, entry["field"], entry["date"], entry["sources"])
-            if entry.get("compact") and entry.get("entryId") and entries_state is not None:
+            base_dir = path.parent.relative_to(root).as_posix()
+            base_dir = "" if base_dir == "." else base_dir
+            if entry.get("entryId") and entries_state is not None and entry["entryId"] in entries_state and not lines[begin].startswith(_ENTRY):
                 entry_id = entry["entryId"]
                 meta = dict(entries_state[entry_id])
                 old_footer = meta.get("footer", "")
-                meta.update(sources=entry["sources"], footer=footer, digest=_digest(entry["text"] + "\0" + footer))
+                meta.update(
+                    sources=entry["sources"],
+                    footer=footer,
+                    footerLinks=entry_matcher.extract_footer_links(footer, base_dir=base_dir),
+                    digest=_digest(entry["text"] + "\0" + footer),
+                    textDigest=entry_matcher.text_digest(entry["text"], footer),
+                    textSnapshot=entry["text"],
+                )
                 entries_state[entry_id] = meta
-                if old_footer and end - begin >= 3:
+                min_lines_with_footer = 3 if entry.get("compact") else 2
+                if old_footer and end - begin >= min_lines_with_footer:
                     lines[end - 1] = footer + newline
-                elif footer and end - begin == 2:
+                elif footer:
                     lines.insert(end, footer + newline)
                 state_changed = True
             else:
@@ -436,6 +469,9 @@ def _apply_changes(root, path, record, *, actor, sources, date=None, text=None, 
     existing_fields = [f for f in changes if f in sections]
     missing_fields = [f for f in changes if f not in sections]
 
+    base_dir = path.parent.relative_to(root).as_posix()
+    base_dir = "" if base_dir == "." else base_dir
+
     def build_block(field, value):
         nonlocal state_touched
         entry_id = _new_entry_id(field, next_entries)
@@ -447,14 +483,17 @@ def _apply_changes(root, path, record, *, actor, sources, date=None, text=None, 
             "date": date,
             "sources": sources,
             "footer": footer,
+            "footerLinks": entry_matcher.extract_footer_links(footer, base_dir=base_dir),
             "digest": _digest(value + "\0" + footer),
+            "textDigest": entry_matcher.text_digest(value, footer),
+            "textSnapshot": value,
         }
         if accepted and field == "brief":
             meta["acceptedByOwner"] = True
         next_entries[entry_id] = meta
         state_touched = True
         visible_line = ("- " + value) if field == "desk" else value
-        block = [_COMPACT_ENTRY + entry_id + " -->", visible_line]
+        block = [visible_line]
         if footer:
             block.append(footer)
         return [line + newline for line in block]
@@ -472,11 +511,13 @@ def _apply_changes(root, path, record, *, actor, sources, date=None, text=None, 
             replace(a, b, block)
         else:
             pos = sections[field] + 1
-            replace(pos, pos, [newline, *block])
+            need_trailing_blank = pos < len(lines) and bool(lines[pos].strip()) and not lines[pos].startswith(("# ", "## "))
+            insert_rows = [newline, *block, *([newline] if need_trailing_blank else [])]
+            replace(pos, pos, insert_rows)
 
     for field in sorted(missing_fields, key=lambda f: section_order[f]):
         block = build_block(field, changes[field])
-        missing.extend([newline, _HEADINGS[field] + newline, newline, *block, _SECTION_END + newline])
+        missing.extend([newline, _HEADINGS[field] + newline, newline, *block])
 
     brief_change = None
     if "brief" in changes:

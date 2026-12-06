@@ -317,9 +317,9 @@ class UnifiedSearchTests(unittest.TestCase):
             self.assertEqual(search.unified_search(self.root, "гигантскийтекст"), [])
             self.assertEqual(len(search.unified_search(self.root, "валидноеслововходящего")), 1)
 
-        # Changing shared fact to personal wipes it from FTS and sqlite bytes in the single unified index
+        # Moving a shared fact out of ## Общие факты into ## Личные наблюдения wipes it from FTS and sqlite bytes
         person_path.write_text(
-            person_path.read_text(encoding="utf-8").replace('"visibility":"shared"', '"visibility":"personal"'),
+            person_path.read_text(encoding="utf-8").replace("## Общие факты\n", "## Личные наблюдения\n", 1),
             encoding="utf-8",
         )
         self.assertEqual(search.unified_search(self.root, "открытый релиз", scopes=["person"]), [])

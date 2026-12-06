@@ -87,7 +87,8 @@ class RefreshAllTests(unittest.TestCase):
         after = self.markdown()
         changed = [path for path in before if before[path] != after[path]]
         self.assertEqual(first["issues"]["items"], [])
-        self.assertEqual(first["changedCards"], len(changed))
+        # Person observed-edit history is written to Settings/State/people/ without dirtying People/*.md.
+        self.assertEqual(first["changedCards"], len(changed) + first["personHistoryAdded"])
         self.assertGreaterEqual(first["eventsAdded"], 3)
         self.assertGreaterEqual(first["summariesUpdated"], 3)
         self.assertEqual(first["cards"]["direction"], 3)
@@ -96,7 +97,7 @@ class RefreshAllTests(unittest.TestCase):
         self.assertEqual(first["personHistoryAdded"], 1)
         self.assertEqual(Gantt(self.root).detail(task["id"])["brief"]["text"], "Экземпляр проверен.")
         self.assertEqual(set(before), set(after))
-        self.assertEqual({path.parts[0] for path in changed}, {"Projects", "Tasks", "People"})
+        self.assertEqual({path.parts[0] for path in changed}, {"Projects", "Tasks"})
         for project in projects:
             state = project_updates.read_updates(self.root, project)
             self.assertEqual(state["total"], 1)

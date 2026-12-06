@@ -2,21 +2,29 @@
 
 import json
 import os
+import re
 import stat
 import uuid
 from pathlib import Path
 from urllib.parse import quote
 
-from . import storage
+from . import entry_matcher, link_sections, state_store, storage
+from .markdown_sections import fenced_lines
 from .text_utils import _normalize
 
 
 _KINDS = {"role": "Роль", "fact": "Факт", "observation": "Наблюдение"}
+_ROLE_TO_KIND = {label: key for key, label in _KINDS.items()}
 _AREAS = {"shared": "общее", "personal": "личное"}
 _ACTIONS = {"observed": "Ручная правка при сверке", "corrected": "Уточнение"}
 _FACT = "<!-- brain-fact "
 _VERSION = "<!-- brain-version "
+_SHARED_HEADING = "## Общие факты"
+_PERSONAL_HEADING = "## Личные наблюдения"
+_SECTION_VISIBILITY = {_SHARED_HEADING: "shared", _PERSONAL_HEADING: "personal"}
+_VISIBILITY_HEADING = {"shared": _SHARED_HEADING, "personal": _PERSONAL_HEADING}
 _FACT_FIELDS = ("id", "kind", "direction", "visibility", "sourceId", "sourcePath", "line", "quote")
+_SRC_LINE_RE = re.compile(r"\[Источник,\s*строка\s+(\d+)\]\(")
 
 
 def _single_line(value):
@@ -71,37 +79,252 @@ def _markup(line, prefix):
     return fields
 
 
-def _parse_facts(record):
-    facts = {}
-    versions = {}
-    lines = record["body"].splitlines()
-    for i, line in enumerate(lines):
-        if line.startswith(_FACT):
-            metadata = _markup(line, _FACT)
-            fact = {key: metadata.get(key) for key in _FACT_FIELDS}
-            if (type(fact["line"]) is not int or fact["line"] < 1
-                    or not all(_single_line(fact[k]) for k in _FACT_FIELDS if k != "line")
-                    or fact["kind"] not in _KINDS or fact["visibility"] not in _AREAS
-                    or fact["id"] in facts or fact["id"] != fact_id(record["id"], fact["sourceId"], fact)):
-                raise ValueError("Проверьте поля и область видимости факта в карточке человека.")
-            snapshot = fact
-            facts[fact["id"]] = fact
-            fact["cardLine"] = record["body_start"] + i + 1
-        elif line.startswith(_VERSION):
-            meta = _markup(line, _VERSION)
-            if not _single_line(meta.get("id")) or not _single_line(meta.get("action")) or meta["action"] not in _ACTIONS:
-                raise ValueError("Проверьте запись истории в карточке человека.")
-            snapshot = {"action": meta["action"]}
-            versions.setdefault(meta["id"], []).append(snapshot)
+def _infer_root_and_dir(record, root=None):
+    raw_path = record.get("_path") if isinstance(record, dict) else None
+    cpath = Path(raw_path).resolve() if raw_path else None
+    if root is not None:
+        resolved = Path(root).resolve()
+        if cpath is not None:
+            try:
+                rel = cpath.parent.relative_to(resolved).as_posix()
+                return resolved, ("" if rel == "." else rel)
+            except ValueError:
+                pass
+        return resolved, "People"
+    if cpath is not None:
+        for parent in cpath.parents:
+            if parent.name == "People":
+                resolved = parent.parent
+                rel = cpath.parent.relative_to(resolved).as_posix()
+                return resolved, ("" if rel == "." else rel)
+    return None, "People"
+
+
+def _validate_state_fact(person_id, fid, meta):
+    if not isinstance(meta, dict):
+        raise ValueError("Проверьте метаданные факта в состоянии карточки человека.")
+    fact = {key: meta.get(key) for key in _FACT_FIELDS}
+    if (type(fact["line"]) is not int or fact["line"] < 1
+            or not all(_single_line(fact[k]) for k in _FACT_FIELDS if k != "line")
+            or fact["kind"] not in _KINDS or fact["visibility"] not in _AREAS
+            or fact["id"] != fid or fact["id"] != fact_id(person_id, fact["sourceId"], fact)):
+        raise ValueError("Проверьте поля и область видимости факта в карточке человека.")
+    versions = meta.get("versions", [])
+    if not isinstance(versions, list):
+        raise ValueError("Проверьте историю факта в карточке человека.")
+    validated_versions = []
+    for item in versions:
+        if (not isinstance(item, dict) or item.get("action") not in _ACTIONS
+                or not _single_line(item.get("text"))):
+            raise ValueError("Проверьте запись истории факта в карточке человека.")
+        validated_versions.append({"action": item["action"], "text": item["text"]})
+    return fact, validated_versions
+
+
+def _load_state_facts(root, record):
+    if root is None or not isinstance(record, dict) or not record.get("id"):
+        return {}
+    present, raw = state_store.get_domain(root, "person", record["id"], "facts")
+    if not present:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError("Повреждён каталог фактов в состоянии карточки человека.")
+    out = {}
+    for fid, meta in raw.items():
+        _validate_state_fact(record["id"], fid, meta)
+        out[fid] = dict(meta)
+    return out
+
+
+def _insert_fact_into_section(body, visibility, block_text, newline):
+    """Insert a clean CommonMark fact block into ## Общие факты or ## Личные наблюдения."""
+    heading = _VISIBILITY_HEADING[visibility]
+    lines = body.splitlines(keepends=True)
+    window = link_sections.section_window(lines, heading)
+    block_lines = [line + newline for line in block_text.splitlines()]
+    if window is None:
+        if lines and not lines[-1].endswith(("\r", "\n")):
+            lines[-1] += newline
+        if lines and lines[-1].strip():
+            lines.append(newline)
+        lines.extend([heading + newline, newline, *block_lines])
+        return "".join(lines)
+    _, body_start, end = window
+    insert_at = end
+    while insert_at > body_start and not lines[insert_at - 1].strip():
+        insert_at -= 1
+    if insert_at > body_start:
+        if not lines[insert_at - 1].endswith(("\r", "\n")):
+            lines[insert_at - 1] += newline
+        lines[insert_at:insert_at] = [newline, *block_lines]
+    else:
+        if body_start < end and not lines[body_start].strip():
+            lines[body_start + 1:body_start + 1] = block_lines
         else:
+            lines[body_start:body_start] = [newline, *block_lines]
+    return "".join(lines)
+
+
+def _format_clean_fact_block(role, dir_title, text, links_row):
+    return f"### {role} · {dir_title}\n> {text}\n\n{links_row}"
+
+
+def _parse_facts(record, *, root=None):
+    resolved_root, base_dir = _infer_root_and_dir(record, root)
+    state_facts = _load_state_facts(resolved_root, record)
+    body = record["body"]
+    lines = body.splitlines()
+
+    # Legacy read compatibility: if inline <!-- brain-fact --> or <!-- brain-version --> exists.
+    if _FACT in body or _VERSION in body:
+        facts = {}
+        versions = {}
+        for i, line in enumerate(lines):
+            if line.startswith(_FACT):
+                metadata = _markup(line, _FACT)
+                fact = {key: metadata.get(key) for key in _FACT_FIELDS}
+                if (type(fact["line"]) is not int or fact["line"] < 1
+                        or not all(_single_line(fact[k]) for k in _FACT_FIELDS if k != "line")
+                        or fact["kind"] not in _KINDS or fact["visibility"] not in _AREAS
+                        or fact["id"] in facts or fact["id"] != fact_id(record["id"], fact["sourceId"], fact)):
+                    raise ValueError("Проверьте поля и область видимости факта в карточке человека.")
+                snapshot = fact
+                facts[fact["id"]] = fact
+                fact["cardLine"] = record["body_start"] + i + 1
+            elif line.startswith(_VERSION):
+                meta = _markup(line, _VERSION)
+                if not _single_line(meta.get("id")) or not _single_line(meta.get("action")) or meta["action"] not in _ACTIONS:
+                    raise ValueError("Проверьте запись истории в карточке человека.")
+                snapshot = {"action": meta["action"]}
+                versions.setdefault(meta["id"], []).append(snapshot)
+            else:
+                continue
+            if i + 1 >= len(lines) or not lines[i + 1].startswith("> ") or not lines[i + 1][2:].strip():
+                raise ValueError("После метки факта или версии ожидается строка Markdown-цитаты.")
+            snapshot["text"] = lines[i + 1][2:]
+        for fact in facts.values():
+            state_meta = state_facts.get(fact["id"])
+            extra_versions = list(state_meta.get("versions", ())) if isinstance(state_meta, dict) else []
+            combined_versions = [*versions.get(fact["id"], ()), *extra_versions]
+            known = [{"action": "imported", "text": fact["quote"]}, *combined_versions]
+            fact["editedInFile"] = known[-1]["text"] != fact["text"]
+            fact["history"] = known if fact["editedInFile"] else known[:-1]
+        return facts
+
+    # Pure CommonMark mode: scan ## Общие факты / ## Личные наблюдения and match against Settings/State/people/.
+    if not state_facts:
+        return {}
+    code, _ = fenced_lines(lines, comments=False)
+    visible_blocks = []
+    visibility = None
+    i = 0
+    while i < len(lines):
+        if i in code:
+            i += 1
             continue
-        if i + 1 >= len(lines) or not lines[i + 1].startswith("> ") or not lines[i + 1][2:].strip():
-            raise ValueError("После метки факта или версии ожидается строка Markdown-цитаты.")
-        snapshot["text"] = lines[i + 1][2:]
-    for fact in facts.values():
-        known = [{"action": "imported", "text": fact["quote"]}, *versions.get(fact["id"], ())]
+        stripped = lines[i].strip()
+        if stripped in _SECTION_VISIBILITY:
+            visibility = _SECTION_VISIBILITY[stripped]
+            i += 1
+            continue
+        if re.match(r"^#{1,2}\s", stripped):
+            visibility = None
+            i += 1
+            continue
+        if visibility is not None and stripped.startswith("### "):
+            heading_rest = stripped[4:].strip()
+            role_label = heading_rest.split(" · ", 1)[0].strip()
+            kind = _ROLE_TO_KIND.get(role_label)
+            j = i + 1
+            while j < len(lines) and j not in code and not lines[j].strip():
+                j += 1
+            if j >= len(lines) or j in code or not lines[j].startswith("> ") or not lines[j][2:].strip():
+                raise ValueError("После заголовка факта ожидается строка Markdown-цитаты.")
+            quote_idx = j
+            text = lines[quote_idx][2:]
+            # Look for optional links footer line following the quote line.
+            k = quote_idx + 1
+            while k < len(lines) and k not in code and not lines[k].strip():
+                k += 1
+            links_line = ""
+            if (k < len(lines) and k not in code
+                    and not lines[k].startswith(("#", "> "))
+                    and "](" in lines[k]):
+                links_line = lines[k].strip()
+                i = k + 1
+            else:
+                i = quote_idx + 1
+            src_match = _SRC_LINE_RE.search(links_line)
+            src_line = src_match.group(1) if src_match else None
+            footer_links = entry_matcher.extract_footer_links(links_line, base_dir=base_dir)
+            visible_blocks.append({
+                "field": f"{visibility}:{kind or ''}",
+                "date": src_line,
+                "text": text,
+                "footer": "",
+                "footerLinks": footer_links,
+                "cardLine": record["body_start"] + quote_idx,
+                "visibility": visibility,
+            })
+            continue
+        i += 1
+
+    if not visible_blocks:
+        return {}
+
+    stored_payload = []
+    for fid, meta in state_facts.items():
+        fact_base, validated_versions = _validate_state_fact(record["id"], fid, meta)
+        known_latest = validated_versions[-1]["text"] if validated_versions else fact_base["quote"]
+        snap = meta.get("textSnapshot") or known_latest
+        f_links = meta.get("footerLinks")
+        if not isinstance(f_links, list):
+            f_links = [fact_base["sourcePath"]]
+        stored_payload.append({
+            "_fid": fid,
+            "_fact": fact_base,
+            "_versions": validated_versions,
+            "field": f"{fact_base['visibility']}:{fact_base['kind']}",
+            "date": str(fact_base["line"]),
+            "textDigest": entry_matcher.text_digest(snap),
+            "digest": entry_matcher.text_digest(known_latest),
+            "textSnapshot": snap,
+            "footer": "",
+            "footerLinks": f_links,
+        })
+
+    matches, remaining_stored = entry_matcher.match_visible_entries(visible_blocks, stored_payload)
+    # Fail-closed privacy: if the owner manually moved a shared fact into ## Личные наблюдения in Obsidian,
+    # recognize it as visibility="personal" so its source line is also scrubbed from the search index.
+    unmatched_personal_indices = [
+        v_idx for v_idx, sto, _ in matches
+        if sto is None and visible_blocks[v_idx]["visibility"] == "personal"
+    ]
+    unmatched_shared_stored = [s for s in remaining_stored if s["_fact"]["visibility"] == "shared"]
+    downgraded = {}
+    if unmatched_personal_indices and unmatched_shared_stored:
+        probe_vis = [{**visible_blocks[idx], "field": visible_blocks[idx]["field"].replace("personal:", "shared:", 1)}
+                     for idx in unmatched_personal_indices]
+        extra_matches, _ = entry_matcher.match_visible_entries(probe_vis, unmatched_shared_stored)
+        for p_i, sto, _ in extra_matches:
+            if sto is not None:
+                downgraded[unmatched_personal_indices[p_i]] = sto
+
+    facts = {}
+    for v_idx, sto, _ in matches:
+        vis = visible_blocks[v_idx]
+        effective_sto = sto if sto is not None else downgraded.get(v_idx)
+        if effective_sto is None:
+            continue
+        fact = dict(effective_sto["_fact"])
+        if v_idx in downgraded:
+            fact["visibility"] = "personal"
+        fact["cardLine"] = vis["cardLine"]
+        fact["text"] = vis["text"]
+        known = [{"action": "imported", "text": fact["quote"]}, *effective_sto["_versions"]]
         fact["editedInFile"] = known[-1]["text"] != fact["text"]
         fact["history"] = known if fact["editedInFile"] else known[:-1]
+        facts[fact["id"]] = fact
     return facts
 
 
@@ -152,6 +375,7 @@ class People:
             if record["id"] in seen:
                 raise ValueError("Один ID человека найден в нескольких карточках.")
             seen.add(record["id"])
+            state_store.apply_revision(self.root, record)
             yield path, data, record
 
     def _locate(self, person_id):
@@ -186,7 +410,7 @@ class People:
             if not any(term in _normalize(name) for name in [record["title"], *record["aliases"]]):
                 continue
             if direction_id is not None and not any(f["visibility"] == "shared" and f["direction"] == direction_id
-                                                    for f in _parse_facts(record).values()):
+                                                    for f in _parse_facts(record, root=self.root).values()):
                 continue
             entries.append(self._summary(path, record))
         entries.sort(key=lambda entry: (entry["name"].casefold(), entry["id"]))
@@ -195,7 +419,8 @@ class People:
 
     def _detail(self, path, record, personal):
         return {**self._summary(path, record), "aliases": record["aliases"], "revision": record["revision"],
-                "facts": [f for f in _parse_facts(record).values() if f["visibility"] == "shared" or personal is True]}
+                "facts": [f for f in _parse_facts(record, root=self.root).values()
+                          if f["visibility"] == "shared" or personal is True]}
 
     def detail(self, person_id, personal=False):
         path, _, record = self._locate(person_id)
@@ -205,7 +430,7 @@ class People:
         """Validate all facts before exposing any of a card's shared text."""
         for path, _, record in self._cards(paths, skipped=skipped):
             try:
-                facts = _parse_facts(record)
+                facts = _parse_facts(record, root=self.root)
             except ValueError:
                 if skipped is None:
                     raise
@@ -254,11 +479,35 @@ class People:
                 raise storage.ConflictError("Карточка человека изменилась. Перечитайте её.")
             os.replace(staged, path)
 
+    def _save_with_state(self, path, previous, content, person_id, facts_state):
+        encoded = content.encode("utf-8")
+        s_path, s_before, s_after = state_store.prepare_domains(
+            self.root, "person", person_id, {"facts": facts_state}
+        )
+        tx = []
+        if encoded != previous:
+            tx.append((path, previous, encoded))
+        if s_after != s_before:
+            tx.append((s_path, s_before, s_after, path if encoded != previous else None))
+        if not tx:
+            return
+        if len(tx) == 1 and tx[0][0] == path:
+            self._save(path, previous, content)
+        else:
+            storage.publish_transaction(self.root, tx)
+
     def apply(self, person_record, source, facts, *, confirmed_ids=()):
         """Attach sourced facts once; the import service holds the vault write lock."""
         path, data, record = self._locate(person_record["id"])
-        existing = _parse_facts(record)
-        addition = []
+        existing = _parse_facts(record, root=self.root)
+        state_facts = _load_state_facts(self.root, record)
+        header_bytes, body_bytes = data[:len(data) - len(record["body"].encode("utf-8"))], record["body"].encode("utf-8")
+        newline = storage.header_newline(header_bytes)
+        body = body_bytes.decode("utf-8")
+        base_dir = path.parent.relative_to(self.root).as_posix()
+        base_dir = "" if base_dir == "." else base_dir
+        md_changed = False
+        state_changed = False
         for fact in facts:
             key = fact_id(record["id"], source["id"], fact)
             previous = existing.get(key)
@@ -266,7 +515,14 @@ class People:
                 if previous["visibility"] != fact["visibility"]:
                     raise storage.ConflictError("Этот факт уже сохранён с другой областью видимости.")
                 if previous["editedInFile"]:
-                    addition.append(_snapshot(previous, previous["history"][-1]["text"], previous["text"], "observed"))
+                    entry = dict(state_facts.get(key) or {k: previous[k] for k in _FACT_FIELDS})
+                    versions = list(entry.get("versions", []))
+                    versions.append({"action": "observed", "text": previous["text"]})
+                    entry["versions"] = versions
+                    entry["textSnapshot"] = previous["text"]
+                    entry["textDigest"] = entry_matcher.text_digest(previous["text"])
+                    state_facts[key] = entry
+                    state_changed = True
                     previous["editedInFile"] = False
                 continue
             if key in confirmed_ids:
@@ -275,22 +531,27 @@ class People:
             direction_record = storage.read_record(direction)
             if direction_record["type"] != "direction":
                 raise ValueError("Для факта нужен ID направления.")
-            scope = _AREAS[fact["visibility"]]
             role = _KINDS[fact["kind"]]
             meta = {"id": key, "kind": fact["kind"], "direction": fact["direction"], "visibility": fact["visibility"],
                     "sourceId": source["id"], "sourcePath": source["path"], "line": fact["line"], "quote": fact["text"]}
             direction_link = quote(os.path.relpath(direction, path.parent).replace(os.sep, "/"))
             original_link = quote(os.path.relpath(self.root / source["path"], path.parent).replace(os.sep, "/"))
-            addition.append(f"\n### {role} · {direction_record['title']} · {scope}\n" + _marker(_FACT, meta)
-                            + "\n> " + fact["text"] + "\n\n" + f"[Направление]({direction_link}) · "
-                            + f"[Источник, строка {fact['line']}]({original_link})\n")
+            links_row = f"[Направление]({direction_link}) · [Источник, строка {fact['line']}]({original_link})"
+            block = _format_clean_fact_block(role, direction_record["title"], fact["text"], links_row)
+            body = _insert_fact_into_section(body, fact["visibility"], block, newline)
+            md_changed = True
+            state_facts[key] = {
+                **meta,
+                "textSnapshot": fact["text"],
+                "textDigest": entry_matcher.text_digest(fact["text"]),
+                "footerLinks": entry_matcher.extract_footer_links(links_row, base_dir=base_dir),
+                "versions": [],
+            }
+            state_changed = True
             existing[key] = {**meta, "text": fact["text"], "history": [], "editedInFile": False}
-        if addition:
-            content = data.decode("utf-8")
-            newline = "\r\n" if content.startswith("---\r\n") else "\n"
-            if not content.endswith(("\r", "\n")):
-                content += newline
-            self._save(path, data, content + "".join(addition).replace("\n", newline))
+        if md_changed or state_changed:
+            content = (header_bytes + body.encode("utf-8")).decode("utf-8") if md_changed else data.decode("utf-8")
+            self._save_with_state(path, data, content, record["id"], state_facts)
         return self.detail(record["id"], personal=True)
 
     def correct(self, data):
@@ -302,7 +563,7 @@ class People:
             path, original, record = self._locate(data.get("id"))
             if record["revision"] != data.get("revision"):
                 raise storage.ConflictError("Карточка человека изменилась. Перечитайте её.")
-            fact = _parse_facts(record).get(data.get("factId"))
+            fact = _parse_facts(record, root=self.root).get(data.get("factId"))
             if not fact or (fact["visibility"] != "shared" and not personal):
                 raise ValueError("Факт не найден в выбранной области.")
             if data["text"] != fact["text"]:
@@ -310,12 +571,15 @@ class People:
                 line = lines[fact["cardLine"] - 1]
                 newline = "\r\n" if lines[0].endswith("\r\n") else "\n"
                 lines[fact["cardLine"] - 1] = "> " + data["text"] + (line[len(line.rstrip("\r\n")):] or newline)
-                additions = []
+                state_facts = _load_state_facts(self.root, record)
+                entry = dict(state_facts.get(fact["id"]) or {k: fact[k] for k in _FACT_FIELDS})
+                versions = list(entry.get("versions", []))
                 if fact["editedInFile"]:
-                    additions.append(_snapshot(fact, fact["history"][-1]["text"], fact["text"], "observed"))
-                additions.append(_snapshot(fact, fact["text"], data["text"], "corrected"))
-                content = "".join(lines)
-                if not content.endswith(("\r", "\n")):
-                    content += newline
-                self._save(path, original, content + "".join(additions).replace("\n", newline))
+                    versions.append({"action": "observed", "text": fact["text"]})
+                versions.append({"action": "corrected", "text": data["text"]})
+                entry["versions"] = versions
+                entry["textSnapshot"] = data["text"]
+                entry["textDigest"] = entry_matcher.text_digest(data["text"])
+                state_facts[fact["id"]] = entry
+                self._save_with_state(path, original, "".join(lines), record["id"], state_facts)
             return self.detail(record["id"], personal=personal)

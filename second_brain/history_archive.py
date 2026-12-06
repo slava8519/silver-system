@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 import re
 
-from . import archive_reader, evidence, project_updates, state_store, storage
+from . import archive_reader, entry_matcher, evidence, project_updates, state_store, storage
 from .archive_reader import ORIGIN, POINTER, original_lines
 from .markdown_sections import fenced_lines, headings
 
@@ -139,11 +139,14 @@ def _entries(record, lines, *, root=None, state_entries=None):
         finish = stop + record["body_start"] - 1
         if not (native_section[0] <= start < finish <= native_section[1]):
             continue
-        if row.get("compact") and row.get("entryId"):
-            if not plain[start].startswith(project_updates._COMPACT_ENTRY):
+        if row.get("entryId") and not plain[start].startswith(project_updates._ENTRY):
+            if row.get("compact") and not plain[start].startswith(project_updates._COMPACT_ENTRY):
                 continue
             meta = (state_entries or {}).get(row["entryId"])
-            if not meta or not row["updated"] or row["updated"] != meta.get("updated"):
+            # Hand-edited managed blocks remain in the working card.
+            if not meta or (row.get("manual") and meta.get("author") != "manual"):
+                continue
+            if not row["updated"] or row["updated"] != meta.get("updated"):
                 continue
         else:
             if not plain[start].startswith(project_updates._ENTRY):
@@ -219,7 +222,7 @@ def _render_entry(root, source, parent, entry, raw, cache, *, state_entries=None
     row = entry.native
     if not _portable(root, row["text"], cache):
         return None, None
-    if row.get("compact") and row.get("entryId"):
+    if row.get("entryId") and not raw[0].rstrip("\r\n").startswith(project_updates._ENTRY):
         entry_id = row["entryId"]
         meta = dict((state_entries or {}).get(entry_id) or {})
         if not meta:
@@ -238,13 +241,18 @@ def _render_entry(root, source, parent, entry, raw, cache, *, state_entries=None
                      for ref in refs]
             return " · ".join(filter(None, [row["date"], *links]))
 
-        if footer != source_footer(row["sources"], source.parent) or len(raw) < 3 or footer != raw[-1].rstrip("\r\n"):
+        min_len = 3 if row.get("compact") else 2
+        if footer != source_footer(row["sources"], source.parent) or len(raw) < min_len or footer != raw[-1].rstrip("\r\n"):
             return None, None
         new_footer = source_footer(references, parent)
+        arc_base = parent.relative_to(root).as_posix()
         meta.update(
             sources=references,
             footer=new_footer,
+            footerLinks=entry_matcher.extract_footer_links(new_footer, base_dir="" if arc_base == "." else arc_base),
             digest=project_updates._digest(row["text"] + "\0" + new_footer),
+            textDigest=entry_matcher.text_digest(row["text"], new_footer),
+            textSnapshot=row["text"],
         )
         rendered = list(raw)
         rendered[-1] = new_footer + raw[-1][len(footer):]

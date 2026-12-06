@@ -259,8 +259,10 @@ class GanttGroupTests(unittest.TestCase):
         self.assertEqual(page["latest"][0]["id"], event_one["id"])
         self.assertIsNone(page["brief"])
         path = self.root / page["path"]
+        rec, _ = storage._parse_record(path, path.read_bytes(), kinds=(kind,))
         lines = path.read_text().splitlines(keepends=True)
-        item = next(row for row in _entries(lines, "latest") if row[0]["id"] == event_one["id"])
+        item = next(row for row in _entries(lines, "latest", record=rec, root=self.root)
+                    if row[0]["id"] == event_one["id"])
         del lines[item[1]:item[2]]
         path.write_text("".join(lines))
         protected = self.service.detail(self.period, kind, identifier, manual=True)

@@ -80,7 +80,9 @@ class ProjectEntrySources:
         key = record["id"]
         if key not in self.rows:
             rows = {}
-            if project_layout._ENTRY in record["body"] or project_layout._COMPACT_ENTRY in record["body"]:
+            if (record.get("type") in ("project", "direction")
+                    or project_layout._ENTRY in record["body"]
+                    or project_layout._COMPACT_ENTRY in record["body"]):
                 for entry in project_layout.projection(record, root=self.root)[0]:
                     if not entry["manual"]:
                         for n in range(entry["line"], entry["end"] + 1):

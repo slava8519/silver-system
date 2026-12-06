@@ -289,8 +289,9 @@ class ProjectUpdatesTests(unittest.TestCase):
         self.save("brief", "Тайная фраза, оказавшаяся в повреждённом блоке.")
         lines = self.path.read_text().splitlines(keepends=True)
         heading = next(n for n, line in enumerate(lines) if line.strip() == "## Коротко")
-        marker = next(n for n in range(heading+1, len(lines)) if lines[n].startswith(updates._COMPACT_ENTRY))
-        lines[marker] = updates._COMPACT_ENTRY + "broken_id -->\n"
+        text_idx = next(n for n in range(heading + 1, len(lines)) if lines[n].strip())
+        # Simulate a legacy card with a damaged compact entry marker.
+        lines.insert(text_idx, updates._COMPACT_ENTRY + "broken_id -->\n")
         self.path.write_text("".join(lines))
         read = updates.read_updates(self.root, self.id)
         self.assertIsNone(read["brief"])

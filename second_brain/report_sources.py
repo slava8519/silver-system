@@ -88,7 +88,7 @@ def _supports_quote(root, path, lines, number, quote, *, archived=None):
         return True
     if not quote_is_visible(lines, number, quote):
         return False
-    if not any(line.startswith((project_updates._ENTRY, project_updates._COMPACT_ENTRY)) for line in lines):
+    if archived is None and not archive_reader.archive_path(path) and not _is_stream_card(root, path, lines):
         return True
     if archived is not None:
         record = archived

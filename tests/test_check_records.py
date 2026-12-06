@@ -174,7 +174,11 @@ class RecordCheckTests(unittest.TestCase):
                     "actor": "manual"})
         path = self.root / task["path"]
         self.assertEqual(check_vault(self.root)["status"], "ok")
-        text = path.read_text().replace("<!-- /brain-gantt -->", "")
+        # Legacy unclosed <!-- brain-gantt --> marker still fails at the exact same line in detail and vault_check.
+        text = path.read_text().replace(
+            "## Коротко\n",
+            '## Коротко\n\n<!-- brain-gantt: {"author":"manual","sources":[],"updated":"2026-01-01","digest":"0"} -->\n',
+        )
         path.write_text(text)
         line = next(n for n, s in enumerate(text.splitlines(), 1) if s.startswith("<!-- brain-gantt: "))
         with self.assertRaises(ValueError):

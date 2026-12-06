@@ -199,7 +199,7 @@ class SearchTest(unittest.TestCase):
                                        "line": 1, "text": text}])
         self.assertEqual(search(self.root, text)[0]["text"], text)
         path = self.root / person["path"]
-        path.write_text(path.read_text().replace('"visibility":"shared"', '"visibility":"personal"'))
+        path.write_text(path.read_text().replace("## Общие факты\n", "## Личные наблюдения\n", 1))
         self.assertEqual(search(self.root, text), [])
         self.assertNotIn(text.encode(), (self.root / ".second-brain/search.sqlite3").read_bytes())
 

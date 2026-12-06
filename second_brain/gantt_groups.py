@@ -168,13 +168,17 @@ class GanttGroups:
             lines = record["body"].splitlines(keepends=True)
             newline = storage.header_newline(header)
             updated = datetime.now(timezone.utc).isoformat(timespec="microseconds")
-            change = write_entry(self.root, path, data, lines, newline, updated, accepted_manual_revision, record=record)
+            state_out = {}
+            change = write_entry(self.root, path, data, lines, newline, updated, accepted_manual_revision,
+                                 record=record, state_out=state_out)
             if change is not None:
                 if data["actor"] == "ai" and data["field"] == "brief" and change["after"] != change["before"]:
                     from .gantt_brief_format import validate_group_brief
                     validate_group_brief(change["after"])
                 history_entry = {**change, "field": data["field"], "actor": data["actor"], "updated": updated}
-                s_path, s_before, s_after = _prepare_history(self.root, record, lines, history_entry)
+                s_path, s_before, s_after = _prepare_history(
+                    self.root, record, lines, history_entry, gantt_entries=state_out.get("ganttEntries")
+                )
                 after = header + "".join(lines).encode()
                 saved, _ = storage._parse_record(path, after, kinds=(record["type"],))
                 if path != plan[0]:

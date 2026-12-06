@@ -44,7 +44,7 @@ ARCHIVE_BUCKETS = {
     "history": "history",
 }
 REVISION_KINDS = frozenset((
-    "plan", "key_result", "task", "objective", "gantt_group", "project", "direction", "team", "owner",
+    "plan", "key_result", "task", "objective", "gantt_group", "project", "direction", "person", "team", "owner",
 ))
 BUCKET_TO_KIND = {bucket: kind for kind, bucket in BUCKETS.items()}
 

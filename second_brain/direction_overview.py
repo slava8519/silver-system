@@ -249,7 +249,7 @@ def _work(root, scope, path, record, group, cache, *, closed_project=False):
     lines = record["body"].splitlines(keepends=True)
     for field in ("brief", "latest"):
         try:
-            rows = gantt._entries(lines, field, base=record["body_start"])
+            rows = gantt._entries(lines, field, base=record["body_start"], record=record, root=root)
         except (ValueError, KeyError):
             continue
         for saved, index, _ in rows:

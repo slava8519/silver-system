@@ -58,10 +58,11 @@ class GanttTests(unittest.TestCase):
         corrected = self.edit("latest", "manual", entryId="markdown-1", text="Ещё одно уточнение")
         self.assertEqual(corrected["history"][0]["entryId"], "markdown-1")
         self.assertEqual(corrected["latest"][1]["sources"], event["sources"])
-        raw = self.path.read_text()
-        start = raw.index("<!-- brain-gantt: ")
-        end = raw.index("<!-- /brain-gantt -->", start) + len("<!-- /brain-gantt -->")
-        self.path.write_text(raw[:start] + raw[end:])
+        raw_lines = self.path.read_text().splitlines(keepends=True)
+        idx = next(i for i, l in enumerate(raw_lines) if l.strip() == "Ещё одно уточнение")
+        stop = idx + 2 if idx + 1 < len(raw_lines) and raw_lines[idx + 1].strip() else idx + 1
+        del raw_lines[idx:stop]
+        self.path.write_text("".join(raw_lines))
         all_events = self.gantt.detail(self.task["id"], all_entries=True)["latest"]
         self.assertEqual([(e["id"], e.get("deleted", False)) for e in all_events],
                          [("markdown-2", False), ("markdown-1", True)])
@@ -124,17 +125,27 @@ class GanttTests(unittest.TestCase):
         serialized = storage.comment_json({"quote": breaks + "<-->"})
         self.assertEqual(serialized.splitlines(), [serialized])
         self.assertEqual(json.loads(serialized)["quote"], breaks + "<-->")
-        # A previously accepted vertical tab was stored in the visible Markdown
+        # A previously accepted vertical tab in a legacy block was stored in the visible Markdown
         # and the original digest. It must still be attributed to that source.
-        raw = self.path.read_text()
-        start = raw.index("<!-- brain-gantt: ") + len("<!-- brain-gantt: ")
-        end = raw.index(" -->", start)
-        meta = json.loads(raw[start:end])
+        self.assertNotIn("<!--", self.path.read_text())
         old_text = "Строка\vдва"
-        footer = raw.split("<!-- brain-gantt-references -->\n", 1)[1].split("\n<!-- /brain-gantt -->", 1)[0]
-        meta["digest"] = hashlib.sha256((old_text + "\0" + footer).encode()).hexdigest()
-        raw = raw[:start] + storage.comment_json(meta) + raw[end:]
-        self.path.write_text(raw.replace("\nСтрока\nдва\n", "\n" + old_text + "\n"))
+        from second_brain import state_store
+        st = state_store.read_state(self.root, "task", self.task["id"])
+        meta = dict(st["ganttEntries"][event["id"]])
+        footer = meta["footer"]
+        legacy_meta = {
+            "id": event["id"], "author": "ai", "updated": meta["updated"], "date": meta.get("date"),
+            "sources": meta["sources"],
+            "digest": hashlib.sha256((old_text + "\0" + footer).encode()).hexdigest(),
+            "footerDigest": hashlib.sha256(footer.encode()).hexdigest(),
+        }
+        legacy_block = (
+            f"<!-- brain-gantt: {storage.comment_json(legacy_meta)} -->\n"
+            f"{old_text}\n<!-- brain-gantt-references -->\n{footer}\n<!-- /brain-gantt -->\n"
+        )
+        raw = self.path.read_text()
+        sec = raw.index("## Последнее\n") + len("## Последнее\n")
+        self.path.write_text(raw[:sec] + "\n" + legacy_block)
         legacy = self.detail()["latest"][0]
         self.assertEqual((legacy["text"], legacy["author"], legacy["sources"]), (old_text, "ai", event["sources"]))
 
@@ -323,7 +334,7 @@ class GanttTests(unittest.TestCase):
         data = self.path.read_text().replace("\n2026-11-18\n", "\n2026-11-17\n")
         self.path.write_text(data)
         self.assertEqual(self.detail()["latest"][0]["date"], "2026-11-17")
-        self.path.write_text(data.replace("<!-- /brain-gantt -->", "", 1))
+        self.path.write_text(data + "\n## Коротко\n\nДубль.\n")
         broken = self.path.read_bytes()
         with self.assertRaises(storage.ConflictError):
             self.gantt.edit({"id": self.task["id"], "revision": self.plans.task(self.task["id"])["revision"],
@@ -361,7 +372,7 @@ class GanttTests(unittest.TestCase):
             self.edit(text="Вывод", sources=[{**self.source, "path": "Notes/Symlink.md"}])
         self.assertEqual(self.path.read_bytes(), raw)
         self.edit(text="Записали.", sources=[self.source])
-        broken = self.path.read_bytes().replace(b"<!-- /brain-gantt -->", b"")
+        broken = self.path.read_bytes() + b"\n<!-- brain-gantt: {\"author\":\"ai\"} -->\n"
         self.path.write_bytes(broken)
         with self.assertRaises(storage.ConflictError):
             self.edit(text="Другое.", sources=[self.source])
