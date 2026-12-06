@@ -219,22 +219,39 @@ def _tool_definitions():
         {
             "name": "vault_search",
             "description": (
-                "Unified FTS5 search across cards, tasks, plans, OKRs, reports, inbox, originals, "
-                "and unmanaged Markdown with line-level citations."
+                "Unified FTS5 search across cards, tasks (including Archive/Tasks), plans (including Gantt groups), "
+                "OKRs, reports, inbox, originals, and unmanaged Markdown with line-level citations. "
+                "Russian stemming and ё/е folding are automatic (do not duplicate е/ё or case queries). "
+                "Working cards/notes/reports rank ahead of raw Sources/Originals/ unless scopes=['original']."
             ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string"},
+                    "query": {
+                        "type": "string",
+                        "description": "Search keywords. Russian stemming and ё/е folding are automatic — pass one clean query without е/ё duplicates.",
+                    },
                     "mode": {"type": "string", "enum": ["search"], "default": "search"},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                     "scopes": {
                         "type": "array",
                         "items": {"type": "string", "enum": list(search.UNIFIED_SCOPES)},
+                        "description": "Optional scope filter. Working cards/notes/reports rank ahead of Sources/Originals/ unless scopes=['original']; 'task' includes Archive/Tasks when history is 'include'/'only'.",
                     },
                     "direction": {"type": "string"},
                     "directions": {"type": "array", "items": {"type": "string"}},
-                    "history": {"type": "boolean", "default": False},
+                    "history": {
+                        "type": "string",
+                        "enum": list(search.HISTORY_MODES),
+                        "default": "exclude",
+                        "description": "How to search historical sections and archives: 'exclude' (default, current content only), 'include' (both current content and history/archives in one call — use for past events/retrospectives), 'only' (history sections and archives only; excludes notes/originals/reports without history sections).",
+                    },
+                    "match_mode": {
+                        "type": "string",
+                        "enum": list(search.MATCH_MODES),
+                        "default": "any",
+                        "description": "'any' (default) ranks all-term matches first then falls back to partial matches; 'all' returns only hits matching every query term without partial OR fallback.",
+                    },
                     "with_owner_context": {"type": "boolean", "default": False},
                 },
                 "required": ["query"],
@@ -243,8 +260,9 @@ def _tool_definitions():
         {
             "name": "read_lines",
             "description": (
-                "Safely read a bounded 1-based line range from one vault Markdown/text file "
-                "(path, start, end) or up to 10 excerpts in one batch call via items=[{path, start, end}]."
+                "Safely read 1..120 lines (1-based) from one vault Markdown/text file (path, start, end) "
+                "or up to 10 excerpts (max 240 lines total across all items) in one batch call via "
+                "items=[{path, start, end}]. Lines are prefixed with '<line>: ' by default (numbered=true)."
             ),
             "inputSchema": {
                 "type": "object",
@@ -252,10 +270,16 @@ def _tool_definitions():
                     "path": {"type": "string"},
                     "start": {"type": "integer", "minimum": 1},
                     "end": {"type": "integer", "minimum": 1},
+                    "numbered": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": "Prefix each line with '<line>: ' for exact citation verification (default true).",
+                    },
                     "items": {
                         "type": "array",
                         "minItems": 1,
                         "maxItems": 10,
+                        "description": "Batch of up to 10 excerpts; each item spans at most 120 lines and total requested lines across all items must not exceed 240.",
                         "items": {
                             "type": "object",
                             "properties": {

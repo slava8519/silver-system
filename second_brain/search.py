@@ -37,8 +37,8 @@ _SCOPE_TYPES = {
     "note": ("note",),
     "unmanaged": ("unmanaged",),
     "person": ("person",),
-    "task": ("task",),
-    "plan": ("plan",),
+    "task": ("task", "task_history"),
+    "plan": ("plan", "gantt_group"),
     "objective": ("objective",),
     "okr": ("key_result",),
     "report": ("report_issue", "weekly_review"),
@@ -47,6 +47,8 @@ _SCOPE_TYPES = {
     "project_history": ("project_history",),
     "direction_history": ("direction_history",),
 }
+HISTORY_MODES = ("exclude", "include", "only")
+MATCH_MODES = ("any", "all")
 _READ_MD_FOLDERS = frozenset({*KINDS.values(), "Tasks", "Plans", "Reports"})
 _READ_TEXT_EXTENSIONS = frozenset({".md", ".txt"})
 _MAX_READ_LINES = 120
@@ -166,7 +168,31 @@ def fragment(root: Path, path: str, start: int, end: int) -> str:
     raise ValueError(f"В файле только {number} строк.")
 
 
-def _unified_results(db, expression, limit, doc_types, direction_ids, name, history_clause):
+def _normalize_history_mode(history):
+    if type(history) is bool:
+        return "only" if history else "exclude"
+    if isinstance(history, str) and history in HISTORY_MODES:
+        return history
+    raise ValueError("Укажите для history значение exclude, include, only или логическое значение.")
+
+
+def _count_exact_stems(query_stems_set, *texts):
+    if not query_stems_set:
+        return 0
+    found = set()
+    needed = len(query_stems_set)
+    for text in texts:
+        if text:
+            for stem in word_stems(text):
+                if stem in query_stems_set:
+                    found.add(stem)
+                    if len(found) == needed:
+                        return needed
+    return len(found)
+
+
+def _unified_results(db, expression, limit, doc_types, direction_ids, name, history_clause, *,
+                     query_term_count=1, strict_pass=False, demote_originals=True):
     db.row_factory = sqlite3.Row
     placeholders = ",".join("?" for _ in doc_types)
     if direction_ids is None:
@@ -176,17 +202,44 @@ def _unified_results(db, expression, limit, doc_types, direction_ids, name, hist
         dir_placeholders = ",".join("?" for _ in direction_ids)
         dir_clause = f"(resolved_direction IN ({dir_placeholders}) OR (type = 'direction' AND id IN ({dir_placeholders})))"
         dir_params = (*direction_ids, *direction_ids)
+    demote_flag = 1 if demote_originals else 0
+    if strict_pass:
+        score_expr = """
+            (CASE WHEN exact_brief THEN 100.0 ELSE 0.0 END)
+            + (CASE
+                WHEN exact_hits >= ? THEN (CASE WHEN is_orig AND ? THEN 75.0 ELSE 100.0 END)
+                ELSE (CASE WHEN is_orig AND ? THEN 20.0 + 10.0 * exact_hits ELSE 30.0 + 15.0 * exact_hits END)
+              END)
+            + (CASE WHEN body_hit THEN 5.0 ELSE 0.0 END)
+            + (-raw_rank)
+        """
+        score_params = (query_term_count, demote_flag, demote_flag)
+    else:
+        score_expr = """
+            (
+                (CASE WHEN exact_brief THEN 100.0 ELSE 0.0 END)
+                + 15.0 * exact_hits
+                + (CASE WHEN body_hit THEN 5.0 ELSE 0.0 END)
+                + (-raw_rank)
+            ) * (CASE WHEN is_orig AND ? THEN 0.55 ELSE 1.0 END)
+        """
+        score_params = (demote_flag,)
     rows = db.execute(f"""
         WITH candidates AS (
             SELECT d.key AS doc_key, d.path, d.id, d.type, d.title,
                    COALESCE(
                        l.direction,
                        d.direction,
-                       CASE WHEN d.type = 'task' AND d.project_id IS NOT NULL THEN
+                       CASE WHEN d.type IN ('task', 'task_history') AND d.project_id IS NOT NULL THEN
                            (SELECT p.direction FROM documents p WHERE p.id = d.project_id AND p.type = 'project' LIMIT 1)
                        END
                    ) AS resolved_direction,
-                   l.line, l.text, rank AS raw_rank,
+                   l.line, l.text,
+                   bm25(fragments, 4.0, 7.0, 1.5, 2.0) AS raw_rank,
+                   (bm25(fragments, 0.0, 0.0, 0.0, 1.0) < 0.0) AS body_hit,
+                   exact_stems(d.title, d.alias_terms, l.heading, l.text) AS exact_hits,
+                   body_stems(l.text) AS body_exact,
+                   (d.type = 'original') AS is_orig,
                    (l.brief AND instr(d.brief_names, ?) > 0) AS exact_brief
             FROM fragments
             JOIN lines l ON l.key = fragments.rowid
@@ -194,24 +247,26 @@ def _unified_results(db, expression, limit, doc_types, direction_ids, name, hist
             WHERE fragments MATCH ?
               AND {history_clause}
               AND d.type IN ({placeholders})
-              AND rank MATCH 'bm25(4,7,3,1)'
         ),
         filtered AS (
-            SELECT path, id, type, title, resolved_direction, line, text, raw_rank, exact_brief,
+            SELECT path, id, type, title, resolved_direction, line, text,
+                   raw_rank, body_hit, exact_hits, is_orig, exact_brief,
                    row_number() OVER (
                        PARTITION BY doc_key
-                       ORDER BY exact_brief DESC, raw_rank ASC, line ASC
+                       ORDER BY exact_brief DESC, body_exact DESC, body_hit DESC,
+                                exact_hits DESC, raw_rank ASC, line ASC
                    ) AS position
             FROM candidates
             WHERE {dir_clause}
         )
         SELECT path, id, type, title, resolved_direction AS direction,
-               line AS start, line AS end, text, raw_rank, exact_brief
+               line AS start, line AS end, text,
+               ({score_expr}) AS score
         FROM filtered
         WHERE position = 1
-        ORDER BY exact_brief DESC, raw_rank ASC, path ASC
+        ORDER BY score DESC, path ASC
         LIMIT ?
-    """, (name, expression, *doc_types, *dir_params, limit))
+    """, (name, expression, *doc_types, *dir_params, *score_params, limit))
     return [
         {
             "path": row["path"],
@@ -222,7 +277,7 @@ def _unified_results(db, expression, limit, doc_types, direction_ids, name, hist
             "start": row["start"],
             "end": row["end"],
             "text": row["text"],
-            "score": round(-float(row["raw_rank"]) + (100.0 if row["exact_brief"] else 0.0), 6),
+            "score": round(max(float(row["score"]), 0.000001), 6),
         }
         for row in rows
     ]
@@ -230,14 +285,15 @@ def _unified_results(db, expression, limit, doc_types, direction_ids, name, hist
 
 def unified_search(root: Path, query: str, *, limit: int = 10, scopes=None,
                    direction: Optional[str] = None, directions=None,
-                   history: bool = False, warnings=None) -> list[dict]:
+                   history="exclude", match_mode: str = "any", warnings=None) -> list[dict]:
     """Search across all indexed vault scopes with line-level citations."""
     if not isinstance(query, str):
         raise ValueError("Укажите текстовый поисковый запрос.")
     if type(limit) is not int or not 1 <= limit <= 100:
         raise ValueError("Количество результатов должно быть от 1 до 100.")
-    if type(history) is not bool:
-        raise ValueError("Укажите логическое значение для history.")
+    history_mode = _normalize_history_mode(history)
+    if not isinstance(match_mode, str) or match_mode not in MATCH_MODES:
+        raise ValueError("Укажите для match_mode значение any или all.")
     if direction is not None and directions is not None:
         raise ValueError("Укажите либо direction, либо directions, но не оба сразу.")
     direction_ids = None
@@ -260,39 +316,54 @@ def unified_search(root: Path, query: str, *, limit: int = 10, scopes=None,
             raise ValueError(f"Неизвестная область поиска: {', '.join(map(str, unknown))}.")
         if not selected_scopes:
             return []
+    query_terms = list(dict.fromkeys(word_stems(query)))
     or_expr = _match_query(query, joiner=" OR ")
     if not or_expr:
         return []
     and_expr = _match_query(query, joiner=" AND ")
     multi_term = and_expr != or_expr
     if selected_scopes is None:
-        doc_types = tuple(t for scope in UNIFIED_SCOPES for t in _SCOPE_TYPES[scope])
+        doc_types = tuple(dict.fromkeys(t for scope in UNIFIED_SCOPES for t in _SCOPE_TYPES[scope]))
     else:
         doc_types = tuple(dict.fromkeys(t for scope in selected_scopes for t in _SCOPE_TYPES[scope]))
+    demote_originals = selected_scopes != ("original",)
     history_scopes = {"project_history", "direction_history"}
-    if history:
+    if history_mode == "only":
         history_clause = "l.history = 1"
+    elif history_mode == "include":
+        history_clause = "1"
     elif selected_scopes is not None and (set(selected_scopes) & history_scopes) and set(selected_scopes) != set(UNIFIED_SCOPES):
         history_clause = "(l.history = 0 OR d.type IN ('project_history', 'direction_history'))"
     else:
         history_clause = "l.history = 0"
     root = Path(root).expanduser().resolve()
-    name = "\x1f" + " ".join(word_stems(query)) + "\x1f"
+    name = "\x1f" + " ".join(query_terms) + "\x1f"
+    query_stems_set = frozenset(query_terms)
+    query_term_count = len(query_terms)
 
     def run_query(db):
+        db.create_function("exact_stems", 4, lambda t, a, h, b: _count_exact_stems(query_stems_set, t, a, h, b))
+        db.create_function("body_stems", 1, lambda b: _count_exact_stems(query_stems_set, b))
         if warnings is not None and direction_ids is None:
             skipped = search_index.skipped_people(db)
             if skipped:
                 warnings.append(people_warning(skipped))
         if not multi_term:
-            return _unified_results(db, or_expr, limit, doc_types, direction_ids, name, history_clause)
-        strict_hits = _unified_results(db, and_expr, limit, doc_types, direction_ids, name, history_clause)
-        for hit in strict_hits:
-            hit["score"] = round(hit["score"] + 50.0, 6)
-        if len(strict_hits) >= limit:
+            return _unified_results(
+                db, or_expr, limit, doc_types, direction_ids, name, history_clause,
+                query_term_count=query_term_count, strict_pass=False, demote_originals=demote_originals,
+            )
+        strict_hits = _unified_results(
+            db, and_expr, limit, doc_types, direction_ids, name, history_clause,
+            query_term_count=query_term_count, strict_pass=True, demote_originals=demote_originals,
+        )
+        if match_mode == "all" or len(strict_hits) >= limit:
             return strict_hits[:limit]
         seen_paths = {hit["path"] for hit in strict_hits}
-        fallback = _unified_results(db, or_expr, limit + len(seen_paths), doc_types, direction_ids, name, history_clause)
+        fallback = _unified_results(
+            db, or_expr, limit + len(seen_paths), doc_types, direction_ids, name, history_clause,
+            query_term_count=query_term_count, strict_pass=False, demote_originals=demote_originals,
+        )
         for hit in fallback:
             if hit["path"] not in seen_paths:
                 seen_paths.add(hit["path"])
@@ -334,6 +405,8 @@ def _validate_read_path(path):
         return raw, "text"
     if parts[0] == "Inbox" and len(parts) >= 2 and suffix in _READ_TEXT_EXTENSIONS:
         return raw, "text"
+    if parts[:2] == ["Archive", "Tasks"] and len(parts) >= 3 and suffix == ".md":
+        return raw, "text"
     if parts[:2] == ["Sources", "Originals"] and len(parts) >= 3 and suffix in _READ_TEXT_EXTENSIONS:
         return raw, "text"
     if parts[:2] == ["Sources", "Arrivals"]:
@@ -341,7 +414,13 @@ def _validate_read_path(path):
             "Файлы Sources/Arrivals/ содержат только служебные метаданные даты поступления; "
             "для чтения текста используйте originalPath/path в Sources/Originals/ или Inbox/."
         )
-    raise ValueError("Путь находится за пределами разрешённых разделов чтения.")
+    raise ValueError(
+        "Путь находится за пределами разрешённых разделов чтения "
+        "(Directions/, Projects/, Notes/, Tasks/, Plans/, Reports/, People/, Inbox/, "
+        "Sources/Originals/, Archive/ProjectHistory/, Archive/DirectionHistory/, Archive/Tasks/, "
+        "Settings/Owner.md). Если это импортированный исходник, ищите его копию в "
+        "Sources/Originals/ через vault_search(scopes=[\"original\"])."
+    )
 
 
 def _read_regular_text(target, relative_posix):
@@ -376,10 +455,12 @@ def _read_regular_text(target, relative_posix):
     return text
 
 
-def read_lines(root: Path, path: str, start: int, end: int) -> dict:
+def read_lines(root: Path, path: str, start: int, end: int, *, numbered: bool = False) -> dict:
     """Safely read 1..120 lines from an allowed vault path or confirmed shared fact."""
     if type(start) is not int or type(end) is not int:
         raise ValueError("Укажите целые номера строк start и end.")
+    if type(numbered) is not bool:
+        raise ValueError("Укажите логическое значение для numbered.")
     if start < 1 or end < start or end - start + 1 > _MAX_READ_LINES:
         raise ValueError(f"Укажите диапазон от 1 до {_MAX_READ_LINES} строк, начиная с первой или позднее.")
     root_path = Path(root).expanduser()
@@ -405,19 +486,27 @@ def read_lines(root: Path, path: str, start: int, end: int) -> dict:
         from .teams import Teams
         link = Teams(resolved_root).link_fragment(PurePosixPath(relative_posix), start, end)
         if link is not None:
-            return {"path": relative_posix, "start": start, "end": start, "totalLines": total, "text": link}
+            rendered = f"{start}: {link}" if numbered else link
+            return {"path": relative_posix, "start": start, "end": start, "totalLines": total, "text": rendered}
         if category == "people":
             from .people import People
             for fact in People(resolved_root).shared_facts(skipped=lambda _: None):
                 if relative_posix == fact["path"] and start == fact["cardLine"]:
+                    rendered = f"{start}: {fact['text']}" if numbered else fact["text"]
                     return {"path": relative_posix, "start": start, "end": start, "totalLines": total,
-                            "text": fact["text"]}
+                            "text": rendered}
         raise ValueError("Укажите одну подтверждённую общую строку карточки человека.")
     actual_end = min(end, total)
+    slice_lines = lines[start - 1 : actual_end]
+    rendered = (
+        "\n".join(f"{num}: {line}" for num, line in enumerate(slice_lines, start))
+        if numbered
+        else "\n".join(slice_lines)
+    )
     return {
         "path": relative_posix,
         "start": start,
         "end": actual_end,
         "totalLines": total,
-        "text": "\n".join(lines[start - 1 : actual_end]),
+        "text": rendered,
     }

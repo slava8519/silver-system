@@ -292,7 +292,9 @@ class SecondBrainMCPServer:
                 or not all(isinstance(d, str) and d.strip() for d in directions)
             ):
                 raise ValueError("Parameter 'directions' must be a non-empty array of strings.")
-        history = _optional_bool(args, "history", False)
+        raw_history = args.get("history", "exclude")
+        history = "exclude" if raw_history is None else raw_history
+        match_mode = _optional_str(args, "match_mode") or "any"
         with_owner_context = _optional_bool(args, "with_owner_context", False)
         scopes = args.get("scopes")
         limit = _int_param(args, "limit", 10, minimum=1, maximum=100)
@@ -305,6 +307,7 @@ class SecondBrainMCPServer:
             direction=direction,
             directions=directions,
             history=history,
+            match_mode=match_mode,
             warnings=warnings,
         )
         result = {"items": hits, "total": len(hits)}
@@ -317,6 +320,7 @@ class SecondBrainMCPServer:
 
     def _tool_read_lines(self, args):
         items = args.get("items")
+        numbered = _optional_bool(args, "numbered", True)
         has_single = any(args.get(k) is not None for k in ("path", "start", "end"))
         if items is not None:
             if has_single:
@@ -342,7 +346,7 @@ class SecondBrainMCPServer:
             errors = 0
             for path, start, end in parsed:
                 try:
-                    results.append(search.read_lines(self.root, path, start, end))
+                    results.append(search.read_lines(self.root, path, start, end, numbered=numbered))
                 except (ValueError, FileNotFoundError, OSError, UnicodeError) as exc:
                     errors += 1
                     results.append({
@@ -355,7 +359,7 @@ class SecondBrainMCPServer:
         path = _require_str(args, "path")
         start = _int_param(args, "start", required=True, minimum=1)
         end = _int_param(args, "end", required=True, minimum=1)
-        return search.read_lines(self.root, path, start, end)
+        return search.read_lines(self.root, path, start, end, numbered=numbered)
 
     def _tool_record_get(self, args):
         record_id = _optional_str(args, "id")

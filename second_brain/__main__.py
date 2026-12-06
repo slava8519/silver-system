@@ -74,7 +74,11 @@ def command_line():
     lookup = commands.add_parser("search", help="найти фрагменты с путями и номерами строк")
     lookup.add_argument("query")
     lookup.add_argument("--limit", type=int, default=5)
-    lookup.add_argument("--history", action="store_true", help="искать в журналах и прежних состояниях карточек")
+    lookup.add_argument("--history", action="store_true", help="искать только в журналах и прежних состояниях карточек")
+    lookup.add_argument("--include-history", action="store_true",
+                        help="искать одновременно по актуальным записям и по истории/архивам")
+    lookup.add_argument("--match-mode", choices=search.MATCH_MODES, default="any",
+                        help="режим совпадения: any (сначала все слова, затем частичные) или all (только все слова)")
     lookup.add_argument("--direction", action="append", metavar="ID", help="ограничить поиск направлением (повторяемый параметр)")
     lookup.add_argument("--scope", action="append", choices=search.UNIFIED_SCOPES,
                         help="ограничить поиск областью (повторяемый параметр)")
@@ -313,16 +317,18 @@ def run(args):
         return {**record, "path": path.relative_to(root).as_posix()}
     if args.command == "search":
         warnings = []
-        if args.direction or args.scope or args.brief or args.with_owner_context:
+        if args.direction or args.scope or args.brief or args.with_owner_context or args.include_history or args.match_mode != "any":
             if args.brief and not 1 <= args.limit <= 20:
                 raise ValueError("Число результатов для --brief должно быть от 1 до 20.")
+            history_mode = "include" if args.include_history else ("only" if args.history else "exclude")
             hits = search.unified_search(
                 root,
                 args.query,
                 limit=args.limit,
                 scopes=args.scope,
                 directions=args.direction,
-                history=args.history,
+                history=history_mode,
+                match_mode=args.match_mode,
                 warnings=warnings,
             )
             if args.brief:

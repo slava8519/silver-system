@@ -16,8 +16,9 @@ from .people import People
 from .text_utils import _normalize, word_stems
 
 
-_VERSION = 16  # Stream cards, Archive/DirectionHistory/, and Settings/State + Archive/State stamps.
+_VERSION = 17  # Archive/Tasks, Plans/Groups gantt_group, unmanaged fallback in Reports/Plans/Tasks, thematic breaks.
 MAX_PLAIN_BYTES = 2 * 1024 * 1024
+_THEMATIC_BREAK = re.compile(r"[-*_](?:\s*[-*_]){2,}")
 _MD_ONLY = frozenset({".md"})
 _TEXT_EXTENSIONS = frozenset({".md", ".txt"})
 _TASK_EVIDENCE_FIELDS = ("status", "due", "next_step", "start", "baseline", "forecast", "completed", "task_kind")
@@ -75,7 +76,7 @@ def _vault_paths(root, *, include_extended=False):
     for folder in storage.KINDS.values():
         yield from _walk_files(root, folder, _MD_ONLY)
     if include_extended:
-        for folder in ("Tasks", "Plans", "Reports"):
+        for folder in ("Tasks", "Plans", "Reports", "Archive/Tasks"):
             yield from _walk_files(root, folder, _MD_ONLY)
         for folder in ("Inbox", "Sources/Originals"):
             yield from _walk_files(root, folder, _TEXT_EXTENSIONS)
@@ -91,23 +92,28 @@ def _state_stamps(root):
         except OSError:
             continue
     arc_map = {}
-    for _, path in state_store.iter_archive_state_files(root, "history"):
+    for kind, path in state_store.iter_archive_state_files(root):
         try:
-            arc_map[path.name] = _stamp(path)
+            arc_map[(kind, path.name)] = _stamp(path)
         except OSError:
             continue
     return state_map, arc_map
 
 
-def _combined_stamp(base_stamp, state_map, doc_type, doc_id):
-    if doc_type in state_store.BUCKETS and isinstance(doc_id, str) and doc_id:
+def _combined_stamp(base_stamp, state_map, doc_type, doc_id, *, arc_map=None):
+    if isinstance(doc_id, str) and doc_id:
         try:
             fname = state_store.filename_for(doc_id)
         except ValueError:
             return base_stamp
-        st = state_map.get((doc_type, fname))
-        if st:
-            return f"{base_stamp}|{st}"
+        if doc_type == "task_history" and arc_map is not None:
+            st = arc_map.get(("task", fname))
+            if st:
+                return f"{base_stamp}|{st}"
+        elif doc_type in state_store.BUCKETS:
+            st = state_map.get((doc_type, fname))
+            if st:
+                return f"{base_stamp}|{st}"
     return base_stamp
 
 
@@ -119,7 +125,7 @@ def _manifest(root, *, include_extended=False):
         relative = path.relative_to(root).as_posix()
         md_stamp = _stamp(path)
         if archive_reader.archive_path(relative):
-            arc_st = arc_map.get(state_store.filename_for(archive_reader.archive_state_key(relative)))
+            arc_st = arc_map.get(("history", state_store.filename_for(archive_reader.archive_state_key(relative))))
             stamp = f"{md_stamp}|{arc_st}" if arc_st else md_stamp
         else:
             stamp = md_stamp
@@ -127,9 +133,9 @@ def _manifest(root, *, include_extended=False):
         digest.update(os.fsencode(relative) + b"\0" + stamp.encode() + b"\0")
     for (kind, name), st in sorted(state_map.items()):
         digest.update(b"state\0" + kind.encode() + b"\0" + os.fsencode(name) + b"\0" + st.encode() + b"\0")
-    for name, st in sorted(arc_map.items()):
-        digest.update(b"arcstate\0" + os.fsencode(name) + b"\0" + st.encode() + b"\0")
-    return files, state_map, digest.hexdigest()
+    for (kind, name), st in sorted(arc_map.items()):
+        digest.update(b"arcstate\0" + kind.encode() + b"\0" + os.fsencode(name) + b"\0" + st.encode() + b"\0")
+    return files, state_map, arc_map, digest.hexdigest()
 
 
 def _archive_paths(root):
@@ -213,7 +219,7 @@ def _yaml_frontmatter_end(lines):
 def _visible_prose(body_lines, start_line, *, skip_headings=()):
     for index, text in prose_lines(body_lines):
         stripped = text.strip()
-        if not stripped or stripped in skip_headings:
+        if not stripped or stripped in skip_headings or _THEMATIC_BREAK.fullmatch(stripped):
             continue
         if text != body_lines[index]:
             text = text.rstrip()
@@ -296,18 +302,19 @@ def _lines(path, record, facts=(), *, private_lines=None, root=None):
                 continue
             yield number, text, hmap.get(number, ""), "", False, None, kind, None, False
         return
-    if kind_type in ("task", "plan", "objective", "key_result", "report_issue", "weekly_review"):
-        field_names = (_TASK_EVIDENCE_FIELDS if kind_type == "task"
+    if kind_type in ("task", "task_history", "plan", "objective", "key_result", "gantt_group", "report_issue", "weekly_review"):
+        is_hist = kind_type == "task_history"
+        field_names = (_TASK_EVIDENCE_FIELDS if kind_type in ("task", "task_history")
                        else (_KR_EVIDENCE_FIELDS if kind_type == "key_result" else ()))
         if field_names:
             raw = record["raw"].splitlines()
             for key in field_names:
                 if record.get(key) is not None and key in record["field_lines"]:
                     number = record["field_lines"][key]
-                    yield number, raw[number - 1], "", "", False, None, "field", None, False
+                    yield number, raw[number - 1], "", "", False, None, "field", None, is_hist
         hmap = _heading_context(record["body"].splitlines(), record["body_start"], doc_title=record.get("title"))
         for number, text, kind in _card_body_lines(record):
-            yield number, text, hmap.get(number, ""), "", False, None, kind, None, False
+            yield number, text, hmap.get(number, ""), "", False, None, kind, None, is_hist
         return
     is_stream = kind_type in ("project", "direction")
     projected, hidden = project_layout.projection(record, root=root) if is_stream else ([], set())
@@ -337,11 +344,20 @@ def _lines(path, record, facts=(), *, private_lines=None, root=None):
         yield number, line, hmap.get(number, ""), suffix, brief, None, kind, None, history
 
 
-def _read_managed(path, kinds, optional_scalars):
+def _read_managed(path, kinds, optional_scalars, *, fallback_unmanaged=False):
     try:
         data = path.read_bytes()
         record, _ = storage._parse_record(path, data, kinds=kinds, optional_scalars=optional_scalars)
-    except (storage.UnmanagedMarkdown, ValueError, OSError, UnicodeDecodeError):
+    except storage.UnmanagedMarkdown:
+        if not fallback_unmanaged:
+            return None
+        loaded = _read_plain_text(path)
+        if loaded is None:
+            return None
+        text, digest = loaded
+        return {"id": None, "type": "unmanaged", "title": path.stem, "aliases": [],
+                "direction": None, "revision": digest, "text": text, "is_markdown": True}
+    except (ValueError, OSError, UnicodeDecodeError):
         return None
     record["raw"] = data.decode("utf-8")
     return record
@@ -368,6 +384,14 @@ def _load_record(db, root, path, relative, archive_owners, skipped, *, include_e
             return (archive_reader.read_path(root, path, owner=owner) if owner is not None else None), ()
         except FileNotFoundError:
             return None, ()  # A staged or unreferenced part is outside search.
+    if parts[:2] == ("Archive", "Tasks"):
+        if not include_extended:
+            return None, ()
+        record = _read_managed(path, ("task",), plan_core.TASK_SCALARS)
+        if record is not None:
+            record["type"] = "task_history"
+            record["project_id"] = record.get("project")
+        return record, ()
     if top == "People":
         _, record, facts = next(People(root).fact_cards((path,), skipped=skipped.append), (path, None, ()))
         return record, facts
@@ -386,16 +410,20 @@ def _load_record(db, root, path, relative, archive_owners, skipped, *, include_e
     if not include_extended:
         return None, ()
     if top == "Tasks":
-        record = _read_managed(path, ("task",), plan_core.TASK_SCALARS)
-        if record is not None:
+        record = _read_managed(path, ("task",), plan_core.TASK_SCALARS, fallback_unmanaged=True)
+        if record is not None and record["type"] == "task":
             record["project_id"] = record.get("project")
         return record, ()
     if top == "Plans":
-        return _read_managed(path, ("plan", "objective", "key_result"),
-                             (cycle_snapshots.CYCLE_SEAL, "plan_id", *okr_core._FIELDS)), ()
+        return _read_managed(
+            path,
+            ("plan", "objective", "key_result", "gantt_group"),
+            (cycle_snapshots.CYCLE_SEAL, "plan_id", "group_key", *okr_core._FIELDS),
+            fallback_unmanaged=True,
+        ), ()
     if top == "Reports":
         report_fields = tuple(dict.fromkeys((*storage.REPORT_ISSUE_FIELDS, *storage.WEEKLY_REPORT_FIELDS, "closed_at")))
-        return _read_managed(path, ("report_issue", "weekly_review"), report_fields), ()
+        return _read_managed(path, ("report_issue", "weekly_review"), report_fields, fallback_unmanaged=True), ()
     if top == "Inbox" or parts[:2] == ("Sources", "Originals"):
         loaded = _read_plain_text(path)
         if loaded is None:
@@ -417,13 +445,13 @@ def _private_source_lines(root):
     return masked
 
 
-def _index_file(db, root, relative, stamp, archive_owners, state_map, *, include_extended=False, private_sources=None):
+def _index_file(db, root, relative, stamp, archive_owners, state_map, *, arc_map=None, include_extended=False, private_sources=None):
     path = storage._inside(root, relative)
     md_stamp = stamp.split("|", 1)[0]
     skipped = []
     record, facts = _load_record(db, root, path, relative, archive_owners, skipped,
                                  include_extended=include_extended)
-    stored_stamp = _combined_stamp(stamp, state_map, record["type"], record["id"]) if record is not None else stamp
+    stored_stamp = _combined_stamp(stamp, state_map, record["type"], record["id"], arc_map=arc_map) if record is not None else stamp
     row = db.execute("INSERT INTO documents(path,stamp,person_warning) VALUES (?,?,?)", (relative, stored_stamp, bool(skipped)))
     if record is not None:
         key = row.lastrowid
@@ -454,7 +482,7 @@ def _index_file(db, root, relative, stamp, archive_owners, state_map, *, include
         raise storage.ConflictError("Карточка изменилась во время индексирования. Повторите запрос.")
 
 
-def _update_documents(db, root, files, previous, changed, state_map, *, include_extended=False, private_sources=None):
+def _update_documents(db, root, files, previous, changed, state_map, *, arc_map=None, include_extended=False, private_sources=None):
     # Delete using the original indexed terms before replacing the source rows.
     for relative in changed & previous.keys():
         key = previous[relative]["key"]
@@ -468,7 +496,7 @@ def _update_documents(db, root, files, previous, changed, state_map, *, include_
         if relative in changed:
             if private_sources is None and (relative.startswith("Inbox/") or relative.startswith("Sources/Originals/")):
                 private_sources = _private_source_lines(root)
-            _index_file(db, root, relative, stamp, archive_owners, state_map,
+            _index_file(db, root, relative, stamp, archive_owners, state_map, arc_map=arc_map,
                         include_extended=include_extended, private_sources=private_sources)
 
 
@@ -477,7 +505,7 @@ def _owner_states(db):
         "SELECT type,id,path,title,aliases,direction,archive_signature FROM documents WHERE type IN ('project','direction') ORDER BY path")}
 
 
-def _sync(db, root, files, state_map, signature, *, include_extended=False):
+def _sync(db, root, files, state_map, arc_map, signature, *, include_extended=False):
     previous = {row["path"]: row for row in db.execute("SELECT key,path,stamp,type,id FROM documents")}
     names = files.keys() | previous.keys()
     changed = set()
@@ -486,7 +514,7 @@ def _sync(db, root, files, state_map, signature, *, include_extended=False):
             changed.add(name)
             continue
         prev = previous[name]
-        cur = _combined_stamp(files[name], state_map, prev["type"], prev["id"])
+        cur = _combined_stamp(files[name], state_map, prev["type"], prev["id"], arc_map=arc_map)
         if cur != prev["stamp"]:
             changed.add(name)
     archives = {name for name in names if name.startswith(("Archive/ProjectHistory/", "Archive/DirectionHistory/"))}
@@ -504,7 +532,7 @@ def _sync(db, root, files, state_map, signature, *, include_extended=False):
             if name.startswith("Inbox/") or name.startswith("Sources/Originals/")
         }
     owners_before = _owner_states(db) if archives else {}
-    _update_documents(db, root, files, previous, changed - archives, state_map,
+    _update_documents(db, root, files, previous, changed - archives, state_map, arc_map=arc_map,
                       include_extended=include_extended, private_sources=private_sources)
     if archives:
         # Routine edits of a card's active journal leave its cold parts indexed.
@@ -516,7 +544,7 @@ def _sync(db, root, files, state_map, signature, *, include_extended=False):
             or ("project" if name.startswith("Archive/ProjectHistory/") else "direction",
                 unquote(Path(name).parent.name)) in affected
         }
-        _update_documents(db, root, files, previous, changed_archives, state_map, include_extended=include_extended)
+        _update_documents(db, root, files, previous, changed_archives, state_map, arc_map=arc_map, include_extended=include_extended)
     if db.execute("""SELECT 1 FROM documents WHERE type='person' GROUP BY id HAVING count(*)>1""").fetchone():
         raise ValueError("Один ID человека найден в нескольких карточках.")
     if removed_person_facts:
@@ -527,7 +555,7 @@ def _sync(db, root, files, state_map, signature, *, include_extended=False):
     db.execute("INSERT INTO metadata VALUES (?)", (signature,))
 
 
-def _replace(root, database, files, state_map, signature, *, include_extended=False):
+def _replace(root, database, files, state_map, arc_map, signature, *, include_extended=False):
     fd, name = tempfile.mkstemp(dir=database.parent, suffix=".sqlite3")
     os.close(fd)
     temporary = Path(name)
@@ -535,7 +563,7 @@ def _replace(root, database, files, state_map, signature, *, include_extended=Fa
         with _connect(temporary) as db, db:
             db.executescript(_SCHEMA)
             db.execute(f"PRAGMA user_version={_VERSION}")
-            _sync(db, root, files, state_map, signature, include_extended=include_extended)
+            _sync(db, root, files, state_map, arc_map, signature, include_extended=include_extended)
         os.replace(temporary, database)
     finally:
         temporary.unlink(missing_ok=True)
@@ -544,7 +572,7 @@ def _replace(root, database, files, state_map, signature, *, include_extended=Fa
 def _update(root, database, *, force=False, include_extended=False):
     database.parent.mkdir(exist_ok=True)
     with storage._vault_lock(database.parent, write=True):
-        files, state_map, signature = _manifest(root, include_extended=include_extended)
+        files, state_map, arc_map, signature = _manifest(root, include_extended=include_extended)
         if not force and database.is_file():
             try:
                 with _connect(database) as db, db:
@@ -554,12 +582,12 @@ def _update(root, database, *, force=False, include_extended=False):
                         return False
                     if stored is not None:
                         db.execute("PRAGMA secure_delete=ON")
-                        _sync(db, root, files, state_map, signature, include_extended=include_extended)
+                        _sync(db, root, files, state_map, arc_map, signature, include_extended=include_extended)
                         return True
             except sqlite3.DatabaseError as error:
                 if isinstance(error, sqlite3.OperationalError) and "locked" in str(error).lower():
                     raise
-        _replace(root, database, files, state_map, signature, include_extended=include_extended)
+        _replace(root, database, files, state_map, arc_map, signature, include_extended=include_extended)
         return True
 
 
@@ -583,7 +611,7 @@ def unified_rebuild(root):
 @contextmanager
 def _current(root, database, *, allow_sync=True, include_extended=True):
     if database.is_file():
-        _, _, signature = _manifest(root, include_extended=include_extended)
+        _, _, _, signature = _manifest(root, include_extended=include_extended)
         with _connect(database, read_only=True) as db:
             db.execute("BEGIN")
             try:

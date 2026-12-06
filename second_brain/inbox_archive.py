@@ -8,8 +8,34 @@ import re
 from . import brief, check_sources, inbox_activity, inbox_core, storage
 
 
+_INBOX_SETTINGS = "Settings/Inbox.md"
+
+
 def _vault_root(service):
     return Path(service) if isinstance(service, (str, Path)) else service.root
+
+
+def archive_copy_enabled(root: Path) -> bool:
+    """Return whether reviewed Inbox files should also keep a named copy in Archive/Inbox/."""
+    settings = storage._inside(Path(root), _INBOX_SETTINGS)
+    if not settings.exists() or settings.is_symlink() or not settings.is_file():
+        return True
+    try:
+        text = settings.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return True
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line in ("---", "..."):
+            continue
+        key, sep, val = line.partition(":")
+        if sep and key.strip().casefold() == "archive_copy":
+            cleaned = val.strip().strip("\"'").casefold()
+            if cleaned in ("false", "no", "0", "off"):
+                return False
+            if cleaned in ("true", "yes", "1", "on"):
+                return True
+    return True
 
 
 def completed_original(service, digest, check=None):
@@ -67,16 +93,20 @@ def _link_transcript(service, incoming, original):
 
 def _move(service, incoming, digest, target, original):
     root = _vault_root(service)
-    target.parent.mkdir(parents=True, exist_ok=True)
     # Refuse a changed input and never replace a same-named archived version.
     if inbox_core._file_digest(incoming)[0] != digest:
         raise storage.ConflictError("Входящий изменился перед переносом. Повторите просмотр.")
     inbox_activity.remember_inbox_date(root, incoming, digest)
-    try:
-        os.link(incoming, target)
-    except FileExistsError:
-        if inbox_core._file_digest(target)[0] != digest:
-            raise storage.ConflictError("Архивный файл изменился. Повторите просмотр.")
+    if archive_copy_enabled(root):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.link(incoming, target)
+        except FileExistsError:
+            if inbox_core._file_digest(target)[0] != digest:
+                raise storage.ConflictError("Архивный файл изменился. Повторите просмотр.")
+    else:
+        if not original.is_file() or inbox_core._file_digest(original)[0] != digest:
+            raise storage.ConflictError("Не найден проверенный оригинал в Sources/Originals/ для удаления копии из Inbox.")
     _link_transcript(root, incoming, original)
     if inbox_core._file_digest(incoming)[0] != digest:
         raise storage.ConflictError("Входящий изменился во время переноса. Проверьте обе версии.")
@@ -113,11 +143,13 @@ def archive_inbox(root, *, apply=False, limit=10):
                 original = completed_original(resolved, digest)
                 if original is None:
                     continue
+                keep_copy = archive_copy_enabled(resolved)
                 target = _target(resolved, path, digest)
                 if apply:
                     _move(resolved, path, digest, target, original)
                     moved += 1
-                files.append({"path": relative, "archivePath": target.relative_to(resolved).as_posix()})
+                dest = target if keep_copy else original
+                files.append({"path": relative, "archivePath": dest.relative_to(resolved).as_posix()})
             except (OSError, ValueError) as error:
                 errors.append({"path": relative, "reason": str(error)})
     return {"archived": moved, "files": brief.page(files, limit, 0), "issues": brief.page(errors, limit, 0)}

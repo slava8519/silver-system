@@ -14,7 +14,7 @@ This proposal from 21 November 2026 describes the structure of a new user vault.
 | Entity | Location in a new vault | What it records |
 |---|---|---|
 | Unprocessed item | `Inbox/` | Material waiting for review. |
-| Processed Inbox item | `Archive/Inbox/` | The file under its familiar name after processing. Citations point to the verified original in `Sources/Originals/`. |
+| Processed Inbox item | `Archive/Inbox/` | The file under its familiar name after processing (optionally disabled via `archive_copy: false` in `Settings/Inbox.md` when keeping only the single original is preferred). Citations point to the verified original in `Sources/Originals/`. |
 | Area | `Directions/` | An ongoing area of activity and primary workspace: summary (**Коротко**), live desk items (**На столе**, mixing managed entries and manual Obsidian bullets), recent events (**Последнее**) with monthly rolling archives in `Archive/DirectionHistory/`, optional `next_step`, and relationships. |
 | Knowledge, idea, or decision | `Notes/` | A piece of information worth keeping on its own, whether or not it relates to a task or project. |
 | Person | `People/` | One person’s roles across contexts, interactions, and observations. |

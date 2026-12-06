@@ -805,5 +805,10 @@
   "Этот ID также записан в {0}.": "This ID also appears in {0}.",
   "Этот ID уже записан в {0}.": "This ID already appears in {0}.",
   "Этот источник уже разобран вручную.": "This source has already been processed manually.",
+  "Не найден проверенный оригинал в Sources/Originals/ для удаления копии из Inbox.": "Verified original not found in Sources/Originals/ to remove the Inbox copy.",
+  "Путь находится за пределами разрешённых разделов чтения (Directions/, Projects/, Notes/, Tasks/, Plans/, Reports/, People/, Inbox/, Sources/Originals/, Archive/ProjectHistory/, Archive/DirectionHistory/, Archive/Tasks/, Settings/Owner.md). Если это импортированный исходник, ищите его копию в Sources/Originals/ через vault_search(scopes=[\"original\"]).": "Path is outside allowed readable vault folders (Directions/, Projects/, Notes/, Tasks/, Plans/, Reports/, People/, Inbox/, Sources/Originals/, Archive/ProjectHistory/, Archive/DirectionHistory/, Archive/Tasks/, Settings/Owner.md). For imported sources, search their copy in Sources/Originals/ via vault_search(scopes=[\"original\"]).",
+  "Укажите для history значение exclude, include, only или логическое значение.": "Set history to 'exclude', 'include', 'only', or a boolean value.",
+  "Укажите для match_mode значение any или all.": "Set match_mode to 'any' or 'all'.",
+  "Укажите логическое значение для numbered.": "Use a boolean value for numbered.",
   "Этот факт уже сохранён с другой областью видимости.": "This fact has already been saved with different visibility."
 }
