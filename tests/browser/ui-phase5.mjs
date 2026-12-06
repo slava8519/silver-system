@@ -98,7 +98,8 @@ try {
   assert.ok(recordState.obsidianHref.startsWith("obsidian://open?path="), JSON.stringify(recordState));
   assert.equal(recordState.hasSourceBox, true);
 
-  // 5. Open Gantt plan, select a task, verify Obsidian chip in inspector header, toast on copy link, T & Escape keys
+  // 5. Open Gantt plan, select a task, verify side-panel geometry, Obsidian chip, T & Escape keys
+  await command("Emulation.setDeviceMetricsOverride", {width: 1440, height: 900, deviceScaleFactor: 1, mobile: false});
   const planId = await evalValue(`(async () => {
     const res = await fetch('/api/plans');
     const data = await res.json();
@@ -118,12 +119,61 @@ try {
   assert.equal(ganttState, true);
   await waitFor("Boolean(document.querySelector('.gantt-inspector .gantt-obsidian-chip'))", "inspector obsidian chip");
 
-  const inspectorCheck = await evalValue(`(() => ({
-    chipHref: document.querySelector('.gantt-inspector .gantt-obsidian-chip')?.getAttribute('href') || '',
-    hasDetail: document.querySelector('.gantt-workspace')?.classList.contains('has-detail')
-  }))()`);
+  const inspectorCheck = await evalValue(`(() => {
+    const ws = document.querySelector('.gantt-workspace');
+    const intro = document.querySelector('.gantt-intro');
+    const stage = document.querySelector('.gantt-stage');
+    const detail = document.querySelector('.gantt-detail-place');
+    const introRect = intro.getBoundingClientRect();
+    const stageRect = stage.getBoundingClientRect();
+    const detailRect = detail.getBoundingClientRect();
+    return {
+      chipHref: document.querySelector('.gantt-inspector .gantt-obsidian-chip')?.getAttribute('href') || '',
+      hasDetail: ws?.classList.contains('has-detail'),
+      hasSideLayout: ws?.classList.contains('gantt-layout-side'),
+      wsDisplay: getComputedStyle(ws).display,
+      introScrollHeight: intro.scrollHeight,
+      introClientHeight: intro.clientHeight,
+      gapIntroToStage: Math.abs(stageRect.top - introRect.bottom),
+      gapIntroToDetail: Math.abs(detailRect.top - introRect.bottom)
+    };
+  })()`);
   assert.ok(inspectorCheck.chipHref.startsWith("obsidian://open?path="), JSON.stringify(inspectorCheck));
   assert.equal(inspectorCheck.hasDetail, true);
+  assert.equal(inspectorCheck.hasSideLayout, true);
+  assert.equal(inspectorCheck.wsDisplay, "grid");
+  assert.ok(inspectorCheck.introScrollHeight <= inspectorCheck.introClientHeight + 1, "Side-panel Gantt intro must not clip its own heading: " + JSON.stringify(inspectorCheck));
+  assert.ok(inspectorCheck.gapIntroToStage <= 1, "Side-panel Gantt intro must sit flush above stage: " + JSON.stringify(inspectorCheck));
+  assert.ok(inspectorCheck.gapIntroToDetail <= 1, "Side-panel Gantt intro must sit flush above side inspector: " + JSON.stringify(inspectorCheck));
+
+  // Expanding plan context ("О плане") and showing an error in .gantt-status must also fit without self-clipping or dead gaps.
+  const expandedCheck = await evalValue(`(() => {
+    const toggle = document.querySelector('.gantt-context-toggle');
+    toggle.click();
+    const intro = document.querySelector('.gantt-intro');
+    const stage = document.querySelector('.gantt-stage');
+    const status = document.querySelector('.gantt-status');
+    const err = document.createElement('span');
+    err.className = 'field-error';
+    err.textContent = 'Проверка ошибки статуса';
+    status.replaceChildren(err);
+    const introRect = intro.getBoundingClientRect();
+    const stageRect = stage.getBoundingClientRect();
+    const res = {
+      introScrollHeight: intro.scrollHeight,
+      introClientHeight: intro.clientHeight,
+      gapIntroToStage: Math.abs(stageRect.top - introRect.bottom),
+      statusScrollHeight: status.scrollHeight,
+      statusClientHeight: status.clientHeight
+    };
+    status.replaceChildren();
+    toggle.click();
+    return res;
+  })()`);
+  assert.ok(expandedCheck.introScrollHeight <= expandedCheck.introClientHeight + 1, "Expanded side-panel Gantt intro must not self-clip: " + JSON.stringify(expandedCheck));
+  assert.ok(expandedCheck.gapIntroToStage <= 1, "Expanded side-panel Gantt intro must sit flush above stage: " + JSON.stringify(expandedCheck));
+  assert.ok(expandedCheck.statusClientHeight > 10, "Side-panel Gantt status error must be visible: " + JSON.stringify(expandedCheck));
+  assert.ok(expandedCheck.statusScrollHeight <= expandedCheck.statusClientHeight + 1, "Side-panel Gantt status error must not self-clip: " + JSON.stringify(expandedCheck));
 
   // Escape closes inspector
   await evalValue(`window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))`);

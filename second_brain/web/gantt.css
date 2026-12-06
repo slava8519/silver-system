@@ -708,9 +708,12 @@ body.gantt-present .gantt-task, body.gantt-present .gantt-fold { min-height: 30p
   .gantt-workspace.gantt-layout-side.has-detail {
     display: grid;
     grid-template-columns: minmax(0, 1fr) clamp(350px, 31vw, 460px);
-    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    grid-template-rows: fit-content(45%) minmax(0, 1fr) fit-content(30%) auto;
   }
-  .gantt-workspace.gantt-layout-side.has-detail > .gantt-intro { grid-column: 1 / -1; grid-row: 1; }
+  .gantt-workspace.gantt-layout-side.has-detail > .gantt-intro {
+    grid-column: 1 / -1; grid-row: 1;
+    min-height: 0; max-height: 100%;
+  }
   .gantt-workspace.gantt-layout-side.has-detail > .gantt-stage { grid-column: 1; grid-row: 2; }
   .gantt-workspace.gantt-layout-side.has-detail > .gantt-detail-place {
     grid-column: 2; grid-row: 2;
@@ -718,7 +721,10 @@ body.gantt-present .gantt-task, body.gantt-present .gantt-fold { min-height: 30p
     border-top: 0; border-left: 2px solid #c4cec7;
     container-type: inline-size;
   }
-  .gantt-workspace.gantt-layout-side.has-detail > .gantt-status { grid-column: 1 / -1; grid-row: 3; }
+  .gantt-workspace.gantt-layout-side.has-detail > .gantt-status {
+    grid-column: 1 / -1; grid-row: 3;
+    min-height: 0; max-height: 100%;
+  }
   .gantt-workspace.gantt-layout-side.has-detail > .gantt-share-manual { grid-column: 1 / -1; grid-row: 4; }
   .gantt-workspace.gantt-layout-side.has-detail .gantt-inspector {
     grid-template-columns: minmax(0, 1fr);
@@ -763,7 +769,7 @@ body.gantt-present .gantt-task, body.gantt-present .gantt-fold { min-height: 30p
     padding: 0 !important;
     border: 0 !important;
   }
-  .gantt-intro { max-height: none; overflow: visible; padding: 0 0 8px; }
+  .gantt-intro { max-height: none !important; overflow: visible !important; padding: 0 0 8px; }
   .gantt-present-kpi { display: inline-flex !important; flex-wrap: wrap; gap: 5px; }
   .gantt-total { display: none !important; }
   .gantt-board table { width: 100%; min-width: 0; }
