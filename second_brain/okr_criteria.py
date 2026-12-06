@@ -418,7 +418,7 @@ def summarize(root, record, metric_history, detailed):
             1 for c in active if c.get("resolution") and c["resolution"]["status"] == "accepted_by_stakeholder"
         ),
         "metCount": sum(1 for c in active if c["met"] is True),
-        "effectiveWeights": {c["id"]: c.get("effectiveWeight") for c in result},
+        "criterionWeights": {c["id"]: c.get("effectiveWeight") for c in result},
     }
     return {
         "criteria": result,

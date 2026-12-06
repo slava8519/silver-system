@@ -161,7 +161,7 @@ class Planning:
 
     def member_ids(self, plan, linked_task_ids=None):
         """Stable order and unique identities shared by the active plan views."""
-        direct, _ = _membership(plan["body"])
+        direct, _ = _membership(plan["body"], root=self.root, record=plan)
         if linked_task_ids is None:
             linked_task_ids = okr_core.plan_task_ids(self.root, {plan["id"]}).get(plan["id"], ())
         return list(dict.fromkeys([*direct, *linked_task_ids]))
@@ -266,7 +266,7 @@ class Planning:
         folder = storage._inside(self.root, FOLDERS[kind])
         body = f"# {title}\n"
         if kind == "plan":
-            body += f"\n## Задачи\n\n{_BEGIN}\n{_END}\n"
+            body += "\n## Задачи\n"
         else:
             for key in ("project", "direction"):
                 if key not in fields:
@@ -308,7 +308,7 @@ class Planning:
             if closed_metadata(plan) is not None:
                 raise storage.ConflictError("План уже закрыт. Добавьте веху в активный план.")
             identifier, task_path, task_data, task = self._prepare_create("task", title, values, request_id)
-            members, end = _membership(plan["body"])
+            members, end = _membership(plan["body"], root=self.root, record=plan, card_path=plan_path)
             changes = []
             if task_data is not None:
                 changes.append((task_path, None, task_data))
@@ -318,7 +318,19 @@ class Planning:
                 newline = storage.header_newline(header)
                 lines = plan["body"].splitlines(keepends=True)
                 _insert_task(lines, end, task, task_path, plan_path, newline)
-                changes.append((plan_path, plan_data, header + "".join(lines).encode()))
+                updated_plan = header + "".join(lines).encode()
+                changes.append((plan_path, plan_data, updated_plan))
+                _, existing_members_state = state_store.get_domain(self.root, "plan", plan["id"], "members")
+                state_members = plan_core.build_members_state(
+                    self.root, plan_path, lines, [*members, identifier],
+                    existing_state=existing_members_state,
+                    extra_paths={identifier: task_path.relative_to(self.root).as_posix()},
+                )
+                s_path, s_before, s_after = state_store.prepare_domains(
+                    self.root, "plan", plan["id"], {"members": state_members}
+                )
+                if s_after != s_before:
+                    changes.append((s_path, s_before, s_after, plan_path))
             if len(changes) > 1:
                 plan_transaction.publish(self.root, changes)
             elif len(changes) == 1:
@@ -335,7 +347,7 @@ class Planning:
                     return frozen
                 raise storage.ConflictError("План закрыт. Выберите активный план для добавления работы.")
             target, _, task, _ = self._find("task", task_id)
-            members, end = _membership(plan["body"])
+            members, end = _membership(plan["body"], root=self.root, record=plan, card_path=path)
             if task_id in members:
                 return self.view(plan_id)
             if expected_revision is not None and expected_revision != plan["revision"]:
@@ -343,5 +355,18 @@ class Planning:
             newline = storage.header_newline(header)
             lines = plan["body"].splitlines(keepends=True)
             _insert_task(lines, end, task, target, path, newline)
-            storage.replace_bytes(path, data, header + "".join(lines).encode())
+            updated = header + "".join(lines).encode()
+            _, existing_members_state = state_store.get_domain(self.root, "plan", plan["id"], "members")
+            state_members = plan_core.build_members_state(
+                self.root, path, lines, [*members, task_id],
+                existing_state=existing_members_state,
+                extra_paths={task_id: target.relative_to(self.root).as_posix()},
+            )
+            s_path, s_before, s_after = state_store.prepare_domains(
+                self.root, "plan", plan["id"], {"members": state_members}
+            )
+            tx = [(path, data, updated)]
+            if s_after != s_before:
+                tx.append((s_path, s_before, s_after, path))
+            plan_transaction.publish(self.root, tx)
             return self.view(plan_id)

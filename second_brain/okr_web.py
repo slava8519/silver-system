@@ -118,7 +118,7 @@ def write(root, action, data, *, gantt_view=False):
                     kr._active_plan(plan_id, closed_message="План закрыт. Для изменения готовности откройте текущую карточку работы.")
             except FileNotFoundError as error:
                 raise storage.ConflictError("Карточка КР или её план больше недоступны. Обновите карточку.") from error
-            if plan_id != data["expectedPlanId"] or data["id"] not in _membership(result["body"])[0]:
+            if plan_id != data["expectedPlanId"] or data["id"] not in _membership(result["body"], root=root, record=result)[0]:
                 raise storage.ConflictError("План или состав инициатив КР изменился. Обновите карточку.")
         return Progress(root).set_readiness(data["id"], value=data["value"], date=data["date"], kind=data["kind"],
                                             revision=data["revision"], actor="manual", reason=data.get("reason"),

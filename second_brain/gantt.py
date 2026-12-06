@@ -68,7 +68,7 @@ class Gantt:
             line = next((row["snapshotLine"] for row in rows if row["id"] == member), None)
         elif kind == "dependency":
             path, raw, record, _ = self.planning._find("task", identifier)
-            line = predecessor_line(record, member)
+            line = predecessor_line(record, member, root=self.root)
         else:
             raise ValueError("Неизвестный источник строки Ганта.")
         if line is None:

@@ -162,9 +162,9 @@ class KeyResults:
         parents = {goal["id"]: goal["planId"] for goal in self._objectives(plan_ids)}
         plan_tasks = {}
         if parents:
-            for _, _, record, _ in self._entries(parents):
+            for kr_path, _, record, _ in self._entries(parents):
                 dest = plan_tasks.setdefault(parents[record["objective_id"]], {})
-                dest.update(dict.fromkeys(planning._membership(record["body"])[0]))
+                dest.update(dict.fromkeys(planning._membership(record["body"], root=self.root, record=record, card_path=kr_path)[0]))
         return {plan_id: list(tasks) for plan_id, tasks in plan_tasks.items()}
 
     def _active_board(self, path, plan, *, validate_dates=False):
@@ -183,7 +183,7 @@ class KeyResults:
             for result_path, _, record, _ in self._entries(goals):
                 goal = goals[record["objective_id"]]
                 result = self._summarize(result_path, record, parent=goal, project_cache=project_cache)
-                ids, _ = planning._membership(record["body"])
+                ids, _ = planning._membership(record["body"], root=self.root, record=record, card_path=result_path)
                 goal["results"].append({**result, "taskIds": ids})
                 linked.update(dict.fromkeys(ids))
                 if not ids:
@@ -262,7 +262,7 @@ class KeyResults:
                       target=target, targetLine=record["field_lines"]["target"] if target is not None else None,
                       measurement=measurement)
         if detailed:
-            ids, _ = planning._membership(record["body"])
+            ids, _ = planning._membership(record["body"], root=self.root, record=record, card_path=path)
             needed = set(ids)
             tasks = {r["id"]: {"id": r["id"], "title": r["title"], "path": p.relative_to(self.root).as_posix()}
                      for p, _, r, _ in self.planning._entries("task") if r["id"] in needed} if ids else {}
@@ -308,7 +308,7 @@ class KeyResults:
     def _task_link(self, directory, task_id):
         task = self.planning.task(task_id)
         link = storage.markdown_link(task["title"], self.root / task["path"], directory)
-        return f"- {link} {storage.id_marker('task', task_id)}"
+        return f"- {link}", task["path"]
 
     def create(self, title, *, unit=None, objective=None, objective_id=None, direction=None,
                target=None, task_ids=(), request_id=None):
@@ -352,13 +352,17 @@ class KeyResults:
             area = storage.read_record(direction_path)
             if area["type"] != "direction":
                 raise ValueError("Укажите ID существующего направления.")
+            task_links = [self._task_link(folder, task_id) for task_id in ids]
             body = [f'# {storage.markdown_label(fields["title"])}', '',
                     storage.markdown_link(area["title"], direction_path, folder), '',
                     *([storage.markdown_link(parent["title"], self.root / parent["path"], folder), ''] if parent else []),
-                    "## Связанные работы", '', planning._BEGIN,
-                    *(self._task_link(folder, task_id) for task_id in ids), planning._END, '']
+                    "## Связанные работы", '',
+                    *(line for line, _ in task_links), '']
             folder.mkdir(parents=True, exist_ok=True)
-            storage._publish_record(self.root, fields, "\n".join(body), kinds=_KINDS)
+            created_path = storage._publish_record(self.root, fields, "\n".join(body), kinds=_KINDS)
+            if ids:
+                members_state = [{"id": tid, "path": tpath} for tid, (_, tpath) in zip(ids, task_links)]
+                state_store.write_domain(self.root, "key_result", identifier, "members", members_state)
             return self.show(identifier)
 
     def _insert(self, entry, position, line):
@@ -390,7 +394,7 @@ class KeyResults:
             header = storage._patch_header(header, record, {"objective_id": objective_id})
             newline = storage.header_newline(header)
             link = storage.markdown_link(parent["title"], self.root / parent["path"], path.parent)
-            note = f"Цель плана — {link} {storage.id_marker('objective', objective_id)}"
+            note = f"Цель плана — {link}"
             updated = header + (record["body"] + newline + newline + note + newline).encode()
             parsed, _ = _parse_key_result(path, updated)
             state_store.apply_revision(self.root, parsed)

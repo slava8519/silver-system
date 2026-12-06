@@ -101,7 +101,8 @@ class PlanningTests(unittest.TestCase):
             list(pool.map(lambda _: self.planning.add_task(plan["id"], other["id"]), range(3)))
         self.assertEqual([row["id"] for row in self.planning.view(plan["id"])["items"]], [member["id"], other["id"]])
         current = path.read_bytes()
-        self.assertEqual(b"".join(line for line in current.splitlines(keepends=True) if b"<!-- task-id:" not in line),
+        self.assertNotIn(b"<!--", current)
+        self.assertEqual(b"".join(line for line in current.splitlines(keepends=True) if b"../Tasks/" not in line),
                          manual)
 
     def test_unmanaged_notes_missing_members_and_symlinks(self):

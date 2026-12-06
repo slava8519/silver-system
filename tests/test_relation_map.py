@@ -107,7 +107,7 @@ class RelationMapTests(unittest.TestCase):
         ProjectMembership(self.root).set(week["id"], project, present=True, revision=week["revision"])
         explicit, = self.group(project, "plans")
         self.assertEqual(explicit["id"], week["id"])
-        self.assertIn(project, self.source(explicit))
+        self.assertIn("[Весенний сад]", self.source(explicit))
         cycles = Cycles(self.root)
         cycles.close(week["id"], cycles.preview(week["id"])["revision"])
         # Manual membership edits outside the sealed section cannot change its snapshot.

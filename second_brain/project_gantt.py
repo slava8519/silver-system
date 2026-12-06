@@ -47,7 +47,7 @@ class ProjectGantt:
             return view
 
     def _predecessors(self, row, record, cards):
-        _, links, _ = dependencies._section(record)
+        _, links, _ = dependencies._section(record, root=self.root)
         predecessors = []
         for key, index in links.items():
             edge = {"id": key, "linkPath": row["path"], "linkLine": record["body_start"] + index}

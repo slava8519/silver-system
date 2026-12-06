@@ -121,7 +121,9 @@ class ProjectGanttTests(unittest.TestCase):
         canonical = links.links(mark["id"])["predecessors"]
         for edge, expected in zip(row["predecessors"], canonical):
             self.assertEqual({k: v for k, v in edge.items() if k != "external"}, expected)
-            self.assertIn(edge["id"], (self.root / edge["linkPath"]).read_text().splitlines()[edge["linkLine"] - 1])
+            line_text = (self.root / edge["linkPath"]).read_text().splitlines()[edge["linkLine"] - 1]
+            self.assertIn("](", line_text)
+            self.assertNotIn("<!--", line_text)
         self.assertEqual([e["external"] for e in row["predecessors"]], [False, True, True])
         # Moving the task between projects in Markdown changes both live timelines.
         path = self.root / external["path"]

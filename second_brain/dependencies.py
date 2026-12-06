@@ -4,10 +4,11 @@ from collections import defaultdict, deque
 from datetime import date, datetime, timezone
 from graphlib import CycleError, TopologicalSorter
 import json
+from pathlib import Path
 import re
 from urllib.parse import unquote
 
-from . import plan_transaction, schedule, state_store, storage
+from . import link_sections, plan_transaction, schedule, state_store, storage
 from .plan_core import validate_due
 from .planning import Planning
 
@@ -16,37 +17,85 @@ _BEGIN = "<!-- brain-predecessors -->"
 _END = "<!-- /brain-predecessors -->"
 _EDGE = re.compile(r"^\s*[-*+]\s+.+\s+<!-- predecessor-id: ([A-Za-z0-9._~%\-]+) -->\s*$")
 _CHANGE = " <!-- brain-dependency-change: "
+_HEADINGS = ("## Предшественники", "## Зависимости")
 
 
-def _section(record):
+def _infer_root_and_path(record, root=None):
+    cpath = Path(record["_path"]) if isinstance(record, dict) and record.get("_path") else None
+    if root is not None:
+        return Path(root), cpath
+    if cpath is not None:
+        for parent in cpath.parents:
+            if parent.name == "Tasks":
+                return parent.parent, cpath
+    return None, cpath
+
+
+def _section(record, *, root=None):
     lines = record["body"].splitlines(keepends=True)
-    starts = [i for i, line in enumerate(lines) if line.rstrip("\r\n") == _BEGIN]
-    ends = [i for i, line in enumerate(lines) if line.rstrip("\r\n") == _END]
-    if not starts and not ends:
-        return lines, {}, None
-    if len(starts) != 1 or len(ends) != 1 or starts[0] >= ends[0]:
-        raise ValueError(f'Проверьте раздел предшественников в «{record["title"]}».')
-    edges = {}
-    for i in range(starts[0] + 1, ends[0]):
-        if "<!-- predecessor-id:" not in lines[i]:
+    body = record["body"]
+    if _BEGIN in body or _END in body or "<!-- predecessor-id:" in body:
+        starts = [i for i, line in enumerate(lines) if line.rstrip("\r\n") == _BEGIN]
+        ends = [i for i, line in enumerate(lines) if line.rstrip("\r\n") == _END]
+        if len(starts) != 1 or len(ends) != 1 or starts[0] >= ends[0]:
+            raise ValueError(f'Проверьте раздел предшественников в «{record["title"]}».')
+        edges = {}
+        for i in range(starts[0] + 1, ends[0]):
+            if "<!-- predecessor-id:" not in lines[i]:
+                continue
+            match = _EDGE.fullmatch(lines[i])
+            if not match:
+                raise ValueError(f'Проверьте ссылку на предшественника в «{record["title"]}».')
+            identifier = unquote(match[1], errors="strict")
+            if identifier in edges:
+                raise ValueError(f'Предшественник дважды указан в «{record["title"]}».')
+            edges[identifier] = i
+        return lines, edges, ends[0]
+
+    resolved_root, cpath = _infer_root_and_path(record, root=root)
+    state_items = None
+    if resolved_root is not None and record.get("id"):
+        present, raw = state_store.get_domain(resolved_root, "task", record["id"], "predecessors")
+        if present:
+            state_items = raw
+    if resolved_root is not None and cpath is not None:
+        for heading in _HEADINGS:
+            rows, window = link_sections.read_clean_bullet_links(
+                resolved_root,
+                cpath,
+                lines,
+                heading,
+                allowed_kinds=("task",),
+                target_prefixes=("Tasks/",),
+                state_items=state_items,
+                location=f'«{record["title"]}»',
+            )
+            if window is not None:
+                return lines, {k: v[0] for k, v in rows.items()}, None
+    if isinstance(state_items, list) and state_items:
+        return lines, {item["id"]: -1 for item in state_items if isinstance(item, dict) and item.get("id")}, None
+    return lines, {}, None
+
+
+def _strip_legacy_predecessor_markers(lines):
+    out = []
+    for line in lines:
+        stripped = line.rstrip("\r\n")
+        if stripped in (_BEGIN, _END):
             continue
-        match = _EDGE.fullmatch(lines[i])
-        if not match:
-            raise ValueError(f'Проверьте ссылку на предшественника в «{record["title"]}».')
-        identifier = unquote(match[1], errors="strict")
-        if identifier in edges:
-            raise ValueError(f'Предшественник дважды указан в «{record["title"]}».')
-        edges[identifier] = i
-    return lines, edges, ends[0]
+        ending = line[len(stripped):]
+        cleaned = re.sub(r"\s+<!-- predecessor-id: [A-Za-z0-9._~%\-]+ -->\s*$", "", stripped)
+        out.append(cleaned + ending)
+    lines[:] = out
 
 
-def predecessor_ids(record):
-    return list(_section(record)[1])
+def predecessor_ids(record, *, root=None):
+    return list(_section(record, root=root)[1])
 
 
-def predecessor_line(record, predecessor):
-    index = _section(record)[1].get(predecessor)
-    return record["body_start"] + index if index is not None else None
+def predecessor_line(record, predecessor, *, root=None):
+    index = _section(record, root=root)[1].get(predecessor)
+    return record["body_start"] + index if index is not None and index >= 0 else None
 
 
 def _validate_change(change):
@@ -117,7 +166,7 @@ class _Graph:
             record = entry[2]
             key = record["id"]
             self.cards[key] = entry
-            self.parents[key] = predecessor_ids(record)
+            self.parents[key] = predecessor_ids(record, root=self.root)
             for parent in self.parents[key]:
                 self.children[parent].append(key)
 
@@ -147,7 +196,7 @@ class _Graph:
         def linked(other, successor, predecessor):
             record = self.cards[successor][2]
             return {**self.describe(other), "linkPath": self.describe(successor)["path"],
-                    "linkLine": predecessor_line(record, predecessor)}
+                    "linkLine": predecessor_line(record, predecessor, root=self.root)}
         return {"id": key,
                 "predecessors": [linked(p, key, p) for p in self.parents[key]],
                 "successors": [linked(c, c, key) for c in self.children[key]]}
@@ -228,35 +277,56 @@ class Dependencies:
         with storage._write_lock(self.root):
             graph = _Graph(self.planning)
             path, previous, record, header = graph.card(successor_id)
-            lines, edges, end = _section(record)
+            is_legacy = _BEGIN in record["body"] or _END in record["body"] or "<!-- predecessor-id:" in record["body"]
+            lines, edges, end = _section(record, root=self.root)
             if not remove:
                 parent, _, parent_record, _ = graph.card(predecessor_id)
             if (remove and predecessor_id not in edges) or (not remove and predecessor_id in edges):
                 return graph.links(successor_id)
             newline = storage.header_newline(header)
             existing_history = dependency_history(record, path.relative_to(self.root).as_posix(), root=self.root)
+            extra_paths = {}
             if remove:
-                del lines[edges[predecessor_id]]
+                idx = edges[predecessor_id]
+                if idx >= 0:
+                    del lines[idx]
+                if is_legacy:
+                    _strip_legacy_predecessor_markers(lines)
+                new_ids = [pid for pid in edges if pid != predecessor_id]
             else:
                 # Test the proposed edge before touching either Markdown card.
                 graph.parents[successor_id].append(predecessor_id)
                 graph.order(_reachable([successor_id], graph.parents))
+                extra_paths[predecessor_id] = parent.relative_to(self.root).as_posix()
+                if is_legacy:
+                    _strip_legacy_predecessor_markers(lines)
                 link = storage.markdown_link(parent_record["title"], parent, path.parent)
-                entry = f"- {link} {storage.id_marker('predecessor', predecessor_id)}{newline}"
-                if end is None:
-                    if lines and not lines[-1].endswith(("\n", "\r")):
-                        lines[-1] += newline
-                    lines.extend([newline, "## Предшественники" + newline + newline, _BEGIN + newline,
-                                  entry, _END + newline])
-                else:
-                    lines.insert(end, entry)
+                link_sections.insert_clean_link(lines, _HEADINGS[0], f"- {link}", newline)
+                new_ids = [*edges.keys(), predecessor_id]
             predecessor = graph.describe(predecessor_id)
             change = {"action": "remove" if remove else "add", "actor": actor,
                       "updated": datetime.now(timezone.utc).isoformat(),
                       "predecessor": predecessor["id"], "predecessorTitle": predecessor["title"]}
             state_entries = [_change_to_state(e) for e in existing_history] + [change]
+            _, existing_preds = state_store.get_domain(self.root, "task", record["id"], "predecessors")
+            path_by_id = {}
+            if isinstance(existing_preds, list):
+                for item in existing_preds:
+                    if isinstance(item, dict) and item.get("id") and item.get("path"):
+                        path_by_id[item["id"]] = item["path"]
+            path_by_id.update(extra_paths)
+            for line in lines:
+                for _, _, norm in link_sections.extract_line_links(self.root, path.parent, line.rstrip("\r\n")):
+                    if norm.startswith("Tasks/"):
+                        cid = link_sections.read_card_id(self.root, norm, ("task",))
+                        if cid:
+                            path_by_id[cid] = norm
+            preds_state = [
+                {"id": pid, **({"path": path_by_id[pid]} if pid in path_by_id else {})}
+                for pid in dict.fromkeys(new_ids)
+            ]
             s_path, s_before, s_after = state_store.prepare_domains(
-                self.root, "task", record["id"], {"dependencyHistory": state_entries}
+                self.root, "task", record["id"], {"dependencyHistory": state_entries, "predecessors": preds_state}
             )
             updated = header + "".join(lines).encode()
             plan_transaction.publish(self.root, [(path, previous, updated), (s_path, s_before, s_after, path)])

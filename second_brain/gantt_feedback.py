@@ -32,7 +32,7 @@ def _snapshot(record, path, *, fields=None, root=None):
     deadlines = due_history(record, path, root=root)
     if deadlines:
         snapshot.append(["due", deadlines[-1]["revision"]])
-    predecessors = sorted(predecessor_ids(record))
+    predecessors = sorted(predecessor_ids(record, root=root))
     kind = record.get("task_kind", "task")
     if predecessors or kind != "task":
         snapshot.append([kind, predecessors])

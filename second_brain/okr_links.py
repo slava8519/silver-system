@@ -1,10 +1,11 @@
 """Editable contextual project and task relationships on the key result itself."""
 
 from datetime import datetime, timezone
+from pathlib import Path
 import re
 from urllib.parse import unquote
 
-from . import plan_core, plan_transaction, state_store, storage
+from . import link_sections, plan_core, plan_transaction, state_store, storage
 from .okr_core import _check_revision, _parse_key_result, _text, _valid_revision
 from .okr_readiness import _WEIGHT, _weights, _weights_to_state
 from .teams import _bounds, _ensure_section
@@ -13,6 +14,8 @@ from .teams import _bounds, _ensure_section
 _PROJECTS = ("<!-- okr-projects -->", "<!-- /okr-projects -->")
 _HISTORY = ("<!-- okr-links-history -->", "<!-- /okr-links-history -->")
 _GENERATED_LINK = re.compile(r"^\s*[-*+]\s+\[(?:\\.|[^\]\\])*\]\([^)]+\)\s*$")
+_PROJECTS_HEADING = "## Контекстные проекты"
+_TASKS_HEADING = "## Связанные работы"
 
 
 def _connections(lines, markers, kind, *, location="карточке КР"):
@@ -49,10 +52,46 @@ def _project(root, identifier, *, required):
     return {"id": identifier, "title": None, "path": None, "missing": True}
 
 
+def _context_project_rows(root, record, *, card_path=None):
+    """Return {project_id: (line_idx_0based, norm_rel_or_marker)} for legacy or pure-CommonMark KR."""
+    body = record["body"]
+    lines = body.splitlines()
+    if _PROJECTS[0] in body or _PROJECTS[1] in body or "<!-- project-id:" in body:
+        rows, bounds = _connections(lines, _PROJECTS, "project")
+        return rows, bounds, True
+    cpath = Path(card_path) if card_path is not None else (Path(record["_path"]) if record.get("_path") else None)
+    state_items = None
+    if root is not None and record.get("id"):
+        present, raw = state_store.get_domain(root, "key_result", record["id"], "contextProjects")
+        if present:
+            state_items = raw
+    if root is not None and cpath is not None:
+        rows, window = link_sections.read_clean_bullet_links(
+            Path(root),
+            cpath,
+            lines,
+            _PROJECTS_HEADING,
+            allowed_kinds=("project",),
+            target_prefixes=("Projects/",),
+            state_items=state_items,
+            location="карточке КР",
+        )
+        if window is not None:
+            return rows, window, False
+    if isinstance(state_items, list) and state_items:
+        rows = {
+            item["id"]: (-1, item.get("path"))
+            for item in state_items
+            if isinstance(item, dict) and item.get("id")
+        }
+        return rows, None, False
+    return {}, None, False
+
+
 def context_projects(root, record, cache=None):
-    if _PROJECTS[0] not in record["body"] and _PROJECTS[1] not in record["body"]:
+    rows, _, _ = _context_project_rows(root, record)
+    if not rows:
         return []
-    rows, _ = _connections(record["body"].splitlines(), _PROJECTS, "project")
     if cache is None:
         cache = {}
     for key in rows:
@@ -72,30 +111,51 @@ def _remove(lines, row):
         lines[index] = before.rstrip(" \t") + after
 
 
+def _strip_legacy_project_markers(lines, markers):
+    out = []
+    for line in lines:
+        stripped = line.rstrip("\r\n")
+        if stripped in markers:
+            continue
+        ending = line[len(stripped):]
+        cleaned = re.sub(r"\s+<!-- project-id: [A-Za-z0-9._~%\-]+ -->\s*$", "", stripped)
+        out.append(cleaned + ending)
+    lines[:] = out
+
+
+def _links_history_state(root, record):
+    present, raw = state_store.get_domain(root, "key_result", record["id"], "linksHistory")
+    if present and isinstance(raw, list):
+        return list(raw)
+    return []
+
+
 def _prepare_connection(service, entry, linked_id, *, kind, present, revision, linked_override=None):
     path, original, record, header = entry
     task = kind == "task"
-    markers = (plan_core._BEGIN, plan_core._END) if task else _PROJECTS
     lines = record["body"].splitlines(keepends=True)
     if task:
-        # Keep the same validation rules as every reader of a plan/KR membership.
-        _, end = plan_core._membership(record["body"])
-        if end is None:
-            raise ValueError("Проверьте границы списка связанных работ в карточке.")
-    rows, bounds = _connections(lines, markers, kind)
+        member_ids, line_by_id, end, is_legacy = plan_core.membership_lines(
+            record["body"], root=service.root, record=record, card_path=path
+        )
+        rows = {tid: line_by_id[tid] for tid in member_ids if tid in line_by_id}
+        existing_ids = list(member_ids)
+    else:
+        proj_rows, _, is_legacy = _context_project_rows(service.root, record, card_path=path)
+        rows = proj_rows
+        existing_ids = list(proj_rows.keys())
+
     all_weights = _weights(record, root=service.root) if task else {}
     weight = all_weights.get(("task", linked_id)) if task else None
-    if present == (linked_id in rows) and (present or weight is None):
+    if present == (linked_id in existing_ids) and (present or weight is None):
         return None
     _check_revision(record, revision)
     if record.get("objective_id"):
         service._active_plan(service._objective(record["objective_id"])["planId"])
     newline = storage.header_newline(header)
     note = ("Добавлена" if present else "Снята") + (" связь с работой" if task else " связь с проектом")
-    state_update = None
+    domains = {}
     if weight is not None:
-        # Also clear an orphaned weight if the owner removed the membership
-        # in Obsidian and later links that task again through the app.
         if weight[0] is not None:
             previous = lines[weight[0]].rsplit(_WEIGHT, 1)[0].removeprefix("- ")
             note += " · прежняя запись веса — " + previous
@@ -103,25 +163,85 @@ def _prepare_connection(service, entry, linked_id, *, kind, present, revision, l
         else:
             note += " · прежняя запись веса — вес " + weight[1]
             remaining = {k: v for k, v in all_weights.items() if k != ("task", linked_id)}
-            state_update = state_store.prepare_domains(
-                service.root, "key_result", record["id"], {"weights": _weights_to_state(remaining)}
-            )
+            domains["weights"] = _weights_to_state(remaining)
+
+    extra_paths = {}
     if present:
         if linked_override is not None:
             linked = linked_override
         else:
             linked = service.planning.task(linked_id) if task else _project(service.root, linked_id, required=True)
+        extra_paths[linked_id] = linked["path"]
         link = storage.markdown_link(linked["title"], service.root / linked["path"], path.parent)
-        position = _ensure_section(lines, bounds, "## Контекстные проекты", markers, newline)
-        lines.insert(position, f"- {link} {storage.id_marker(kind, linked_id)}{newline}")
+        if task:
+            if is_legacy:
+                plan_core.strip_legacy_member_markers(lines)
+            link_sections.insert_clean_link(lines, _TASKS_HEADING, f"- {link}", newline)
+        else:
+            if is_legacy:
+                _strip_legacy_project_markers(lines, _PROJECTS)
+            link_sections.insert_clean_link(lines, _PROJECTS_HEADING, f"- {link}", newline)
         note += " · " + link
-    elif linked_id in rows:
-        index, marker = rows[linked_id]
-        note += " · " + lines[index][:marker.start()].strip().removeprefix("- ")
-        _remove(lines, rows[linked_id])
+        new_ids = [*existing_ids, linked_id] if linked_id not in existing_ids else existing_ids
+    else:
+        if linked_id in rows:
+            if task:
+                idx = rows[linked_id]
+                if is_legacy:
+                    legacy_rows, _ = _connections(lines, (plan_core._BEGIN, plan_core._END), "task")
+                    if linked_id in legacy_rows:
+                        lidx, lmark = legacy_rows[linked_id]
+                        note += " · " + lines[lidx][:lmark.start()].strip().removeprefix("- ")
+                        _remove(lines, legacy_rows[linked_id])
+                    plan_core.strip_legacy_member_markers(lines)
+                else:
+                    clean_links = link_sections.extract_line_links(service.root, path.parent, lines[idx].rstrip("\r\n"))
+                    norm_rel = next((n for _, _, n in clean_links if n.startswith("Tasks/")), None)
+                    note += " · " + lines[idx].strip().removeprefix("- ")
+                    link_sections.remove_clean_link(lines, idx, root=service.root, card_dir=path.parent, norm_rel=norm_rel)
+            else:
+                if is_legacy:
+                    lidx, lmark = rows[linked_id]
+                    note += " · " + lines[lidx][:lmark.start()].strip().removeprefix("- ")
+                    _remove(lines, rows[linked_id])
+                    _strip_legacy_project_markers(lines, _PROJECTS)
+                else:
+                    idx, norm_rel = rows[linked_id]
+                    if idx >= 0:
+                        note += " · " + lines[idx].strip().removeprefix("- ")
+                        link_sections.remove_clean_link(lines, idx, root=service.root, card_dir=path.parent, norm_rel=norm_rel)
+        new_ids = [i for i in existing_ids if i != linked_id]
+
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    position = _ensure_section(lines, _bounds(lines, _HISTORY), "## История связей", _HISTORY, newline)
-    lines.insert(position, f"- {stamp} · {note} · {storage.markdown_label(linked_id)}{newline}")
+    history = _links_history_state(service.root, record)
+    history.append({"updated": stamp, "kind": kind, "id": linked_id, "present": present, "note": note})
+    domains["linksHistory"] = history
+
+    if task:
+        _, existing_state = state_store.get_domain(service.root, "key_result", record["id"], "members")
+        domains["members"] = plan_core.build_members_state(
+            service.root, path, lines, new_ids, existing_state=existing_state, extra_paths=extra_paths
+        )
+    else:
+        _, existing_ctx = state_store.get_domain(service.root, "key_result", record["id"], "contextProjects")
+        path_by_id = {}
+        if isinstance(existing_ctx, list):
+            for item in existing_ctx:
+                if isinstance(item, dict) and item.get("id") and item.get("path"):
+                    path_by_id[item["id"]] = item["path"]
+        path_by_id.update(extra_paths)
+        for line in lines:
+            for _, _, norm in link_sections.extract_line_links(service.root, path.parent, line.rstrip("\r\n")):
+                if norm.startswith("Projects/"):
+                    pid = link_sections.read_card_id(service.root, norm, ("project",))
+                    if pid:
+                        path_by_id[pid] = norm
+        domains["contextProjects"] = [
+            {"id": pid, **({"path": path_by_id[pid]} if pid in path_by_id else {})}
+            for pid in dict.fromkeys(new_ids)
+        ]
+
+    state_update = state_store.prepare_domains(service.root, "key_result", record["id"], domains)
     updated = header + "".join(lines).encode()
     saved, _ = _parse_key_result(path, updated)
     return path, original, updated, saved, state_update

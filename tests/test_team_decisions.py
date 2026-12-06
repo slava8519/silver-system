@@ -27,10 +27,10 @@ class TeamDecisionTests(unittest.TestCase):
             self.assertEqual(context["team"]["name"], "Команда запуска")
             member, = context["members"]
             self.assertEqual(member["name"], "Лидия Белова")
-            self.assertIn(member["id"], (root / context["team"]["path"]).read_text().splitlines()[member["line"] - 1])
+            self.assertIn("[Лидия Белова]", (root / context["team"]["path"]).read_text().splitlines()[member["line"] - 1])
             profile = (root / context["path"]).read_text().splitlines()
-            self.assertIn(context["owner"]["id"], profile[context["ownerLine"] - 1])
-            self.assertIn(context["team"]["id"], profile[context["teamLine"] - 1])
+            self.assertIn("[Александра Орлова]", profile[context["ownerLine"] - 1])
+            self.assertIn("[Команда запуска]", profile[context["teamLine"] - 1])
             self.assertNotIn("лиловом конверте", json.dumps([context, annotated], ensure_ascii=False))
 
             roster = Teams(root)

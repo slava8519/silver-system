@@ -108,8 +108,8 @@ class ProjectMembershipTests(unittest.TestCase):
         second_path = self.root / second["path"]
         second_before = second_path.read_bytes()
         file = self.root / first["path"]
-        marker = storage.id_marker("project", project)
-        annotated = file.read_text().replace(marker, marker + " — обсудили 10 ноября")
+        proj_line = next(l for l in file.read_text().splitlines() if "[Архив]" in l)
+        annotated = file.read_text().replace(proj_line, proj_line + " — обсудили 10 ноября")
         file.write_bytes(annotated.replace("\n", "\r\n").encode())
         storage.find_record(self.root, project).unlink()
         with self.assertRaises(storage.ConflictError):
@@ -118,7 +118,7 @@ class ProjectMembershipTests(unittest.TestCase):
         self.change(project, False, current)
         self.assertEqual(second_path.read_bytes(), second_before)
         self.assertIn("обсудили 10 ноября", file.read_text())
-        self.assertNotIn(marker, file.read_text())
+        self.assertNotIn("[Архив]", file.read_text())
         self.assertNotIn(b"\n", file.read_bytes().replace(b"\r\n", b""))
         plans = {p["id"]: p for p in ProjectActivity(self.root).catalog()["plans"]}
         self.assertEqual(plans[self.plan["id"]]["projects"], [])

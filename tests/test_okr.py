@@ -50,7 +50,10 @@ class KeyResultsTests(unittest.TestCase):
         self.assertEqual({p["id"] for p in self.plans.plans()}, {p["id"] for p in plans})
         md = unquote((self.root / result["path"]).read_text())
         self.assertIn("../../" + task["path"], md)
-        self.assertIn("<!-- task-id: " + task["id"], md)
+        self.assertNotIn("<!-- task-id:", md)
+        from second_brain import state_store
+        state = state_store.read_state(self.root, "key_result", result["id"])
+        self.assertEqual([m["id"] for m in state["members"]], [task["id"]])
         for plan in plans:
             self.assertEqual(self.plans.view(plan["id"])["items"][0]["id"], result["tasks"][0]["id"])
         self.assertEqual(self.results.list(self.area)[0]["id"], result["id"])

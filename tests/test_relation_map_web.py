@@ -45,7 +45,7 @@ class RelationMapWebTests(unittest.TestCase):
         request = {key: source[key] for key in ("id", "line", "revision")}
         status, evidence = self.get("/api/map/source", **request)
         self.assertEqual((status, evidence["path"]), (200, source["path"]))
-        self.assertIn(work["id"], evidence["text"])
+        self.assertIn(work["title"], evidence["text"])
         path = self.root / source["path"]
         path.write_text(path.read_text(encoding="utf-8") + "\nРучная правка.\n", encoding="utf-8")
         self.assertEqual(self.get("/api/map/source", **request)[0], 409)

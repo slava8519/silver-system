@@ -50,11 +50,11 @@ class TeamsCLI(unittest.TestCase):
         member_rows = first["members"] + second["members"]
         self.assertEqual({p["id"] for p in member_rows}, {owner["id"], member["id"]})
         profile_lines = (self.root / first["path"]).read_text(encoding="utf-8").splitlines()
-        self.assertIn(owner["id"], profile_lines[first["ownerLine"] - 1])
-        self.assertIn(team["id"], profile_lines[first["teamLine"] - 1])
+        self.assertIn(f'[{owner["name"]}]', profile_lines[first["ownerLine"] - 1])
+        self.assertIn(f'[{team["name"]}]', profile_lines[first["teamLine"] - 1])
         team_lines = (self.root / first["team"]["path"]).read_text(encoding="utf-8").splitlines()
         for row in member_rows:
-            self.assertIn(row["id"], team_lines[row["line"] - 1])
+            self.assertIn(f'[{row["name"]}]', team_lines[row["line"] - 1])
             self.assertTrue((self.root / row["path"]).is_file())
         for options in (("--clear-owner",), ("--revision", first["revision"]),
                         ("--clear-team", "--revision", before["revision"])):

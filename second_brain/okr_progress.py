@@ -113,7 +113,7 @@ class Progress:
                 self.results._active_plan(parent["planId"])
             weights = _weights(record, root=self.root)
             if task_id is not None:
-                ids, _ = planning._membership(record["body"])
+                ids, _ = planning._membership(record["body"], root=self.root, record=record, card_path=path)
                 if task_id not in ids:
                     raise ValueError("Сначала свяжите эту задачу с ключевым результатом.")
                 key = ("task", task_id)

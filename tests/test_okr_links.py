@@ -104,7 +104,9 @@ class ResultRelations(unittest.TestCase):
         self.assertEqual(task_file.read_bytes(), original)
         renewed = self.okr.link(one["id"], task["id"], removed["revision"])
         self.assertNotIn(task["id"], renewed["taskWeights"])
-        self.assertIn("вес 0.5", (self.root / one["path"]).read_text())
+        from second_brain import state_store
+        kr_state = state_store.read_state(self.root, "key_result", one["id"])
+        self.assertTrue(any("вес 0.5" in ev.get("note", "") for ev in kr_state.get("linksHistory", [])))
         task_file.unlink()
         cleared = self.okr.unlink(one["id"], task["id"], renewed["revision"])
         self.assertFalse(any(row["id"] == task["id"] for row in cleared["tasks"]))
@@ -116,7 +118,7 @@ class ResultRelations(unittest.TestCase):
         self.weights.set_weight(kr["id"], task_id=t["id"], weight=0, revision=kr["revision"])
         path = self.root / kr["path"]
         raw = path.read_text()
-        member = next(l for l in raw.splitlines() if storage.id_marker("task", t["id"]) in l)
+        member = next(l for l in raw.splitlines() if "[Сверка]" in l)
         # The owner removed a link in Obsidian but kept their prose and the old weight.
         path.write_bytes(raw.replace(member, "- Решение владельца: отдельно проверить образец.").replace("\n", "\r\n").encode())
         project = self.card("project", "Ароматы", direction=self.area)
@@ -132,8 +134,8 @@ class ResultRelations(unittest.TestCase):
         self.assertNotIn(t["id"], current["taskWeights"])
         self.assertNotIn(b"\n", body.replace(b"\r\n", b""))
         note = "личный комментарий"
-        marker = storage.id_marker("project", project)
-        path.write_bytes(body.replace(marker.encode(), (marker + " " + note).encode()))
+        proj_line = next(l for l in body.decode().splitlines() if "[Ароматы]" in l)
+        path.write_bytes(body.replace(proj_line.encode(), (proj_line + " " + note).encode()))
         self.context(self.okr.show(kr["id"]), project, False)
         self.assertIn(note.encode(), path.read_bytes())
         self.assertIn("Решение владельца".encode(), path.read_bytes())

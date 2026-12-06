@@ -445,7 +445,7 @@ def close_with_cascade(
                 "path": kr_path.relative_to(root).as_posix(),
                 "revision": kr_rec["revision"],
             }
-            linked_ids, _ = planning._membership(kr_rec["body"])
+            linked_ids, _ = planning._membership(kr_rec["body"], root=root, record=kr_rec, card_path=kr_path)
             seed = list(linked_ids)
             if task_ids:
                 seed.extend(task_ids)

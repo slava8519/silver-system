@@ -51,7 +51,8 @@ class DependencyTests(unittest.TestCase):
         self.assertEqual((parent["id"], child["id"], child["kind"]), (self.origin, self.mark, "milestone"))
         self.assertEqual(parent["linkPath"], self.plans.task(self.mark)["path"])
         edge = (self.root / parent["linkPath"]).read_text().splitlines()[parent["linkLine"] - 1]
-        self.assertIn(self.origin, edge)
+        self.assertIn("[Проверка]", edge)
+        self.assertNotIn("<!--", edge)
         before = self.snapshot()
         self.link(self.origin, self.mark)
         self.assertEqual(self.snapshot(), before)

@@ -469,14 +469,14 @@ class UnifiedSearchTests(unittest.TestCase):
         owner_file = self.root / "Settings" / "Owner.md"
         owner_file.write_bytes(b"<!-- private -->\nPrivate owner line\n" + owner_file.read_bytes())
         refreshed_ctx = teams.context()
-        self.assertIn(p_res["personId"], search.read_lines(
+        self.assertIn("[Борис Ионов]", search.read_lines(
             self.root, "Settings/Owner.md", refreshed_ctx["ownerLine"], refreshed_ctx["ownerLine"]
         )["text"])
         with self.assertRaises(ValueError):
             search.read_lines(self.root, "Settings/Owner.md", 2, 2)
         with self.assertRaises(ValueError):
             search.read_lines(self.root, "Settings/Owner.md", 1, 5)
-        self.assertIn(p_res["personId"], search.read_lines(
+        self.assertIn("[Борис Ионов]", search.read_lines(
             self.root, group["path"], refreshed_ctx["members"][0]["line"], refreshed_ctx["members"][0]["line"]
         )["text"])
 

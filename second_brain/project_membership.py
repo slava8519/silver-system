@@ -1,22 +1,56 @@
 """A plan's explicitly chosen projects and the individual work selected from them."""
 
-from . import plan_transaction, planning, project_feedback, state_store, storage
+from pathlib import Path
+import re
+
+from . import link_sections, plan_core, plan_transaction, planning, project_feedback, state_store, storage
 from .cycle_snapshots import closed_metadata
 from .okr import KeyResults
 from .okr_core import _text
-from .okr_links import _connections, _remove
-from .teams import _check_revision, _ensure_section, _require_revision
+from .okr_links import _connections, _remove, _strip_legacy_project_markers
+from .teams import _check_revision, _require_revision
 
 
 _PROJECTS = ("<!-- plan-projects -->", "<!-- /plan-projects -->")
+_PROJECTS_HEADING = "## Проекты плана"
 
 
-def _members(lines):
-    return _connections(lines, _PROJECTS, "project", location="плане")
+def _members(lines, *, root=None, plan=None, card_path=None):
+    joined = "".join(lines) if lines and lines[0].endswith(("\n", "\r")) else "\n".join(lines)
+    if _PROJECTS[0] in joined or _PROJECTS[1] in joined or "<!-- project-id:" in joined:
+        return _connections(lines, _PROJECTS, "project", location="плане")
+    cpath = Path(card_path) if card_path is not None else (
+        Path(plan["_path"]) if isinstance(plan, dict) and plan.get("_path") else None
+    )
+    state_items = None
+    if root is not None and isinstance(plan, dict) and plan.get("id"):
+        present, raw = state_store.get_domain(root, "plan", plan["id"], "includedProjects")
+        if present:
+            state_items = raw
+    if root is not None and cpath is not None:
+        rows, window = link_sections.read_clean_bullet_links(
+            Path(root),
+            cpath,
+            lines,
+            _PROJECTS_HEADING,
+            allowed_kinds=("project",),
+            target_prefixes=("Projects/",),
+            state_items=state_items,
+            location="плане",
+        )
+        if window is not None:
+            return rows, window
+    if isinstance(state_items, list) and state_items:
+        return {
+            item["id"]: (-1, item.get("path"))
+            for item in state_items
+            if isinstance(item, dict) and item.get("id")
+        }, None
+    return {}, None
 
 
 def included_projects(root, plan, projects=None):
-    identifiers, _ = _members(plan["body"].splitlines())
+    identifiers, _ = _members(plan["body"].splitlines(), root=root, plan=plan)
     if not identifiers:
         return []
     if projects is None:
@@ -50,7 +84,7 @@ class ProjectMembership:
         return {"planId": plan["id"], "projectId": project_id, "explicitlyIncluded": present,
                 "path": path.relative_to(self.root).as_posix(), "revision": plan["revision"], "changed": changed}
 
-    def _save(self, entry, lines, **event):
+    def _save(self, entry, lines, *, extra_domains=None, **event):
         path, original, record, header = entry
         relative = path.relative_to(self.root).as_posix()
         events = [{k: v for k, v in item.items() if k not in ("path", "line")}
@@ -58,8 +92,9 @@ class ProjectMembership:
         project_feedback.append_event(events, **event)
         updated = header + "".join(lines).encode()
         plan, _ = storage._parse_record(path, updated, kinds=("plan",))
+        domains = {"projectChanges": events, **(extra_domains or {})}
         s_path, s_before, s_after = state_store.prepare_domains(
-            self.root, "plan", plan["id"], {"projectChanges": events}
+            self.root, "plan", plan["id"], domains
         )
         state_store.apply_revision(self.root, plan, state_bytes=s_after)
         plan_transaction.publish(self.root, [(path, original, updated), (s_path, s_before, s_after, path)])
@@ -73,27 +108,58 @@ class ProjectMembership:
             entry = self._active_entry(plan_id, actor, revision)
             path, _, plan, header = entry
             lines = plan["body"].splitlines(keepends=True)
-            members, bounds = _members(lines)
+            is_legacy = _PROJECTS[0] in plan["body"] or _PROJECTS[1] in plan["body"] or "<!-- project-id:" in plan["body"]
+            members, _ = _members(lines, root=self.root, plan=plan, card_path=path)
             if (project_id in members) == present:
                 return self._result(path, plan, project_id, present=present, changed=False)
             _check_revision(revision, plan["revision"])
             newline = storage.header_newline(header)
+            extra_paths = {}
             if present:
                 project_path, project = self._project(project_id)
                 title = project["title"]
-                index = _ensure_section(lines, bounds, "## Проекты плана", _PROJECTS, newline)
+                extra_paths[project_id] = project_path.relative_to(self.root).as_posix()
+                if is_legacy:
+                    _strip_legacy_project_markers(lines, _PROJECTS)
                 link = storage.markdown_link(title, project_path, path.parent)
-                lines.insert(index, f"- {link} {storage.id_marker('project', project_id)}{newline}")
+                link_sections.insert_clean_link(lines, _PROJECTS_HEADING, f"- {link}", newline)
+                new_ids = [*members.keys(), project_id]
             else:
-                # A deleted project can still be removed from an active plan.
                 try:
                     _, project = self._project(project_id)
                     title = project["title"]
                 except FileNotFoundError:
                     title = project_id
-                _remove(lines, members[project_id])
-            saved = self._save(entry, lines, project_id=project_id, title=title, present=present,
-                               actor=actor, newline=newline)
+                if is_legacy:
+                    _remove(lines, members[project_id])
+                    _strip_legacy_project_markers(lines, _PROJECTS)
+                else:
+                    idx, norm_rel = members[project_id]
+                    if idx >= 0:
+                        link_sections.remove_clean_link(lines, idx, root=self.root, card_dir=path.parent, norm_rel=norm_rel)
+                new_ids = [pid for pid in members if pid != project_id]
+
+            _, existing_inc = state_store.get_domain(self.root, "plan", plan["id"], "includedProjects")
+            path_by_id = {}
+            if isinstance(existing_inc, list):
+                for item in existing_inc:
+                    if isinstance(item, dict) and item.get("id") and item.get("path"):
+                        path_by_id[item["id"]] = item["path"]
+            path_by_id.update(extra_paths)
+            for line in lines:
+                for _, _, norm in link_sections.extract_line_links(self.root, path.parent, line.rstrip("\r\n")):
+                    if norm.startswith("Projects/"):
+                        pid = link_sections.read_card_id(self.root, norm, ("project",))
+                        if pid:
+                            path_by_id[pid] = norm
+            included_state = [
+                {"id": pid, **({"path": path_by_id[pid]} if pid in path_by_id else {})}
+                for pid in dict.fromkeys(new_ids)
+            ]
+            saved = self._save(
+                entry, lines, extra_domains={"includedProjects": included_state},
+                project_id=project_id, title=title, present=present, actor=actor, newline=newline,
+            )
             return self._result(path, saved, project_id, present=present, changed=True)
 
     def add_task(self, plan_id, project_id, task_id, *, revision, actor="ai"):
@@ -102,20 +168,29 @@ class ProjectMembership:
             entry = self._active_entry(plan_id, actor, revision)
             path, _, plan, header = entry
             lines = plan["body"].splitlines(keepends=True)
-            members, _ = _members(lines)
+            members, _ = _members(lines, root=self.root, plan=plan, card_path=path)
             if project_id not in members:
                 raise storage.ConflictError("Сначала включите выбранный проект в план.")
             _, project = self._project(project_id)
             target, _, task, _ = self.planning._find("task", task_id)
             if task.get("project") != project_id:
                 raise ValueError("Выбранная работа относится к другому проекту или направлению.")
-            direct, end = planning._membership(plan["body"])
+            direct, end = planning._membership(plan["body"], root=self.root, record=plan, card_path=path)
             linked = KeyResults(self.root).plan_task_ids({plan_id})
             if task_id in direct or task_id in linked.get(plan_id, ()):
                 return {**self._result(path, plan, project_id, present=True, changed=False), "taskId": task_id}
             _check_revision(revision, plan["revision"])
             newline = storage.header_newline(header)
             planning._insert_task(lines, end, task, target, path, newline)
-            saved = self._save(entry, lines, project_id=project_id, title=project["title"], present=True,
-                               actor=actor, newline=newline, task_id=task_id, task_title=task["title"])
+            _, existing_members_state = state_store.get_domain(self.root, "plan", plan["id"], "members")
+            state_members = plan_core.build_members_state(
+                self.root, path, lines, [*direct, task_id],
+                existing_state=existing_members_state,
+                extra_paths={task_id: target.relative_to(self.root).as_posix()},
+            )
+            saved = self._save(
+                entry, lines, extra_domains={"members": state_members},
+                project_id=project_id, title=project["title"], present=True,
+                actor=actor, newline=newline, task_id=task_id, task_title=task["title"],
+            )
             return {**self._result(path, saved, project_id, present=True, changed=True), "taskId": task_id}

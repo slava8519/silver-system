@@ -35,7 +35,7 @@ class Edge:
     snapshot: dict = None
 
 
-def _plan_links(record, closed):
+def _plan_links(record, closed, *, root=None):
     """Yield each direct target with its evidence line and optional frozen values."""
     body = record["body"]
     lines = body.splitlines()
@@ -47,18 +47,22 @@ def _plan_links(record, closed):
                 "title": row.get("title"), "kind": row.get("kind"), "missing": row.get("missing", False)}
         projects = closed.get("includedProjects", [])
         if projects:
-            first = start + lines.index("<!-- brain-cycle-projects -->") + 3
+            if "<!-- brain-cycle-projects -->" in lines:
+                first = start + lines.index("<!-- brain-cycle-projects -->") + 3
+            elif "### Проекты, включённые в план на момент закрытия" in lines:
+                first = start + lines.index("### Проекты, включённые в план на момент закрытия") + 2
+            else:
+                first = start
             for index, project in enumerate(projects, first):
                 yield project["id"], "project", index, {"title": project.get("title")}
         return
-    direct, _ = planning._membership(body)
-    if direct:
-        members, _ = _connections(lines, (planning._BEGIN, planning._END), "task", location="плане")
-        for identifier in direct:
-            yield identifier, "task", start + members[identifier][0], None
-    projects, _ = project_members(lines)
+    direct, line_by_id, _, _ = planning.plan_core.membership_lines(body, root=root, record=record)
+    for identifier in direct:
+        idx = line_by_id.get(identifier, 0)
+        yield identifier, "task", start + idx, None
+    projects, _ = project_members(lines, root=root, plan=record)
     for identifier, (index, _) in projects.items():
-        yield identifier, "project", start + index, None
+        yield identifier, "project", start + max(index, 0), None
 
 
 class _Catalog:
@@ -140,7 +144,7 @@ class _Catalog:
         try:
             closed = closed_metadata(record)
             # Validate the whole membership before publishing any reverse or forward edge.
-            links = list(_plan_links(record, closed))
+            links = list(_plan_links(record, closed, root=self.root))
         except ValueError as error:
             card["status"] = "unavailable"
             self.issues[card["id"]] = {"path": card["path"], "message": str(error)[:brief.EXCERPT_LENGTH]}

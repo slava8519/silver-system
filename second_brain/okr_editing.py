@@ -83,8 +83,9 @@ def rename(service, identifier, *, kind, title, revision, result_id=None, actor=
         elif kind == "key_result":
             path, original, record, header = _active_result(service, identifier)
         elif kind == "task":
-            result = _active_result(service, _text(result_id, "ID ключевого результата"))[2]
-            if identifier not in planning._membership(result["body"])[0]:
+            res_entry = _active_result(service, _text(result_id, "ID ключевого результата"))
+            result = res_entry[2]
+            if identifier not in planning._membership(result["body"], root=service.root, record=result, card_path=res_entry[0])[0]:
                 raise ValueError("Выберите инициативу этого КР.")
             path, original, record, header = service.planning._find("task", identifier)
         else:
@@ -127,9 +128,7 @@ def create_initiative(service, result_id, *, title, revision, request_id, projec
     with storage._write_lock(service.root):
         entry = _active_result(service, result_id)
         kr_path, _, record, _ = entry
-        members, end = planning._membership(record["body"])
-        if end is None:
-            raise ValueError("Проверьте границы списка связанных работ в карточке КР.")
+        members, _ = planning._membership(record["body"], root=service.root, record=record, card_path=kr_path)
         if task_id not in members:
             _check_revision(record, revision)
         options = {"project": project, "direction": None if project else record["direction"]}

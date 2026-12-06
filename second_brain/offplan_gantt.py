@@ -59,7 +59,7 @@ def _brief_text(root, record):
 
 
 def _predecessors(root, row, record, cards):
-    _, links, _ = dependencies._section(record)
+    _, links, _ = dependencies._section(record, root=root)
     out = []
     for key, index in links.items():
         edge = {"id": key, "linkPath": row["path"], "linkLine": record["body_start"] + index}
@@ -179,7 +179,7 @@ class OffplanGantt:
                     continue
                 plan_id = goal["planId"]
                 plan_kr_count[plan_id] += 1
-                kr_tasks, _ = planning._membership(kr_rec["body"])
+                kr_tasks, _ = planning._membership(kr_rec["body"], root=self.root, record=kr_rec)
                 for tid in kr_tasks:
                     planned_task_ids.add(tid)
                     t_row = task_rows_by_id.get(tid)

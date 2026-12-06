@@ -1,16 +1,18 @@
 """Shared low-level task/plan constants, date validation, and plan-membership parsing."""
 
 from datetime import date
+from pathlib import Path
 import re
 from urllib.parse import unquote
 
-from . import storage
+from . import link_sections, state_store, storage
 
 
 FOLDERS = {"task": "Tasks", "plan": "Plans"}
 TASK_SCALARS = ("project", "task_kind", "start", "baseline", "forecast", "completed", "gantt_reviewed", "resolution")
 _MEMBER = re.compile(r"^\s*[-*+]\s+.+\s+<!-- task-id: ([A-Za-z0-9._~%\-]+) -->\s*$")
 _BEGIN, _END = "<!-- plan-members -->", "<!-- /plan-members -->"
+MEMBER_HEADINGS = ("## Задачи", "## Связанные работы")
 
 
 def validate_due(value):
@@ -29,35 +31,117 @@ def _current_field(record, header, field):
     return validate_due(storage.editable_scalar(record, header, field))
 
 
-def _membership(body):
-    """Read only the plan's editable membership section; preserve all other prose."""
+def _record_path(record, card_path):
+    if card_path is not None:
+        return Path(card_path)
+    if isinstance(record, dict) and record.get("_path"):
+        return Path(record["_path"])
+    return None
+
+
+def _has_legacy_membership(body):
+    return _BEGIN in body or _END in body or "<!-- task-id:" in body
+
+
+def membership_lines(body, *, root=None, record=None, card_path=None):
+    """Return (ordered_ids, line_by_id_0based, legacy_end_or_None, is_legacy)."""
     lines = body.splitlines(keepends=True)
-    starts = [i for i, line in enumerate(lines) if line.rstrip("\r\n") == _BEGIN]
-    ends = [i for i, line in enumerate(lines) if line.rstrip("\r\n") == _END]
-    if not starts and not ends:
-        return [], None
-    if len(starts) != 1 or len(ends) != 1 or starts[0] >= ends[0]:
-        raise ValueError("Проверьте границы списка задач в файле плана.")
-    ids = []
-    seen = set()
-    for line in lines[starts[0] + 1:ends[0]]:
-        if "<!-- task-id:" not in line:
+    if _has_legacy_membership(body):
+        starts = [i for i, line in enumerate(lines) if line.rstrip("\r\n") == _BEGIN]
+        ends = [i for i, line in enumerate(lines) if line.rstrip("\r\n") == _END]
+        if len(starts) != 1 or len(ends) != 1 or starts[0] >= ends[0]:
+            raise ValueError("Проверьте границы списка задач в файле плана.")
+        ids = []
+        line_by_id = {}
+        for idx in range(starts[0] + 1, ends[0]):
+            line = lines[idx]
+            if "<!-- task-id:" not in line:
+                continue
+            match = _MEMBER.fullmatch(line)
+            if not match:
+                raise ValueError("Проверьте ссылку и ID задачи в списке плана.")
+            identifier = unquote(match[1], errors="strict")
+            if identifier in line_by_id:
+                raise ValueError(f"Задача дважды указана в плане: {identifier}")
+            ids.append(identifier)
+            line_by_id[identifier] = idx
+        return ids, line_by_id, ends[0], True
+
+    cpath = _record_path(record, card_path)
+    if root is not None and cpath is not None:
+        root_p = Path(root)
+        state_items = None
+        if isinstance(record, dict) and record.get("type") in ("plan", "key_result") and record.get("id"):
+            present, raw = state_store.get_domain(root_p, record["type"], record["id"], "members")
+            if present:
+                state_items = raw
+        for heading in MEMBER_HEADINGS:
+            rows, window = link_sections.read_clean_bullet_links(
+                root_p,
+                cpath,
+                lines,
+                heading,
+                allowed_kinds=("task",),
+                target_prefixes=("Tasks/",),
+                state_items=state_items,
+                location="плане",
+            )
+            if window is not None:
+                return list(rows.keys()), {k: v[0] for k, v in rows.items()}, None, False
+        if isinstance(state_items, list) and state_items:
+            ids = [item["id"] for item in state_items if isinstance(item, dict) and item.get("id")]
+            return list(dict.fromkeys(ids)), {}, None, False
+    return [], {}, None, False
+
+
+def _membership(body, *, root=None, record=None, card_path=None):
+    """Read only the plan's editable membership section; preserve all other prose."""
+    ids, _, end, _ = membership_lines(body, root=root, record=record, card_path=card_path)
+    return ids, end
+
+
+def strip_legacy_member_markers(lines):
+    """Strip legacy <!-- plan-members --> wrappers and trailing <!-- task-id: ... --> from lines in-place."""
+    out = []
+    for line in lines:
+        stripped = line.rstrip("\r\n")
+        if stripped in (_BEGIN, _END):
             continue
-        match = _MEMBER.fullmatch(line)
-        if not match:
-            raise ValueError("Проверьте ссылку и ID задачи в списке плана.")
-        identifier = unquote(match[1], errors="strict")
-        if identifier in seen:
-            raise ValueError(f"Задача дважды указана в плане: {identifier}")
-        ids.append(identifier)
-        seen.add(identifier)
-    return ids, ends[0]
+        ending = line[len(stripped):]
+        cleaned = re.sub(r"\s+<!-- task-id: [A-Za-z0-9._~%\-]+ -->\s*$", "", stripped)
+        out.append(cleaned + ending)
+    lines[:] = out
 
 
-def _insert_task(lines, end, task, target, plan_path, newline):
+def build_members_state(root, card_path, lines, existing_ids, *, existing_state=None, extra_paths=None):
+    """Build canonical Settings/State members list [{"id": tid, "path": rel}, ...]."""
+    root_p = Path(root)
+    path_by_id = {}
+    if isinstance(existing_state, list):
+        for item in existing_state:
+            if isinstance(item, dict) and item.get("id") and item.get("path"):
+                path_by_id[item["id"]] = item["path"]
+    if extra_paths:
+        path_by_id.update(extra_paths)
+    # Also learn paths from any links currently in lines.
+    for line in lines:
+        for _, _, norm in link_sections.extract_line_links(root_p, Path(card_path).parent, line.rstrip("\r\n")):
+            if norm.startswith("Tasks/"):
+                cid = link_sections.read_card_id(root_p, norm, ("task",))
+                if cid:
+                    path_by_id[cid] = norm
+    result = []
+    for tid in dict.fromkeys(existing_ids):
+        entry = {"id": tid}
+        if tid in path_by_id:
+            entry["path"] = path_by_id[tid]
+        result.append(entry)
+    return result
+
+
+def _insert_task(lines, end, task, target, plan_path, newline, *, heading="## Задачи"):
     link = storage.markdown_link(task["title"], target, plan_path.parent)
-    member = f"- {link} {storage.id_marker('task', task['id'])}{newline}"
-    if end is None:
-        lines.extend([newline, _BEGIN + newline, member, _END + newline])
-    else:
-        lines.insert(end, member)
+    member = f"- {link}"
+    if end is not None or any(l.rstrip("\r\n") in (_BEGIN, _END) or "<!-- task-id:" in l for l in lines):
+        strip_legacy_member_markers(lines)
+    link_sections.insert_clean_link(lines, heading, member, newline)

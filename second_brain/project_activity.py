@@ -120,7 +120,7 @@ class ProjectActivity:
         unassigned = []
         project_cache = {key: {k: p[k] for k in ("id", "title", "path")} for key, p in projects.items()}
         for path, _, record, _ in self.results._entries():
-            ids, _ = planning._membership(record["body"])
+            ids, _ = planning._membership(record["body"], root=self.root, record=record, card_path=path)
             live_links.update(ids)
             contexts = context_projects(self.root, record, project_cache)
             goal = goals.get(record.get("objective_id"))
@@ -151,7 +151,7 @@ class ProjectActivity:
                 included = included_projects(self.root, record, projects)
                 goal_rows = by_plan[plan["id"]]
                 results = [r for g in goal_rows for r in g["results"]]
-                direct, _ = planning._membership(record["body"])
+                direct, _ = planning._membership(record["body"], root=self.root, record=record, card_path=path)
                 linked = dict.fromkeys([*direct, *(key for r in results for key in r["taskIds"])])
                 rows = [tasks.get(key, {"id": key, "missing": True}) for key in linked]
                 known = True

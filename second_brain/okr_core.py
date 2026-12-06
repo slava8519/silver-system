@@ -346,7 +346,7 @@ def plan_task_ids(root, plan_ids):
     parents = {goal["id"]: goal["planId"] for goal in iter_objectives(root, plan_ids)}
     plan_tasks = {}
     if parents:
-        for _, _, record, _ in iter_key_results(root, parents):
+        for kr_path, _, record, _ in iter_key_results(root, parents):
             dest = plan_tasks.setdefault(parents[record["objective_id"]], {})
-            dest.update(dict.fromkeys(plan_core._membership(record["body"])[0]))
+            dest.update(dict.fromkeys(plan_core._membership(record["body"], root=root, record=record, card_path=kr_path)[0]))
     return {plan_id: list(tasks) for plan_id, tasks in plan_tasks.items()}

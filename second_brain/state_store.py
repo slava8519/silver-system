@@ -33,9 +33,18 @@ BUCKETS = {
     "gantt_group": "gantt_groups",
     "project": "projects",
     "direction": "directions",
+    "report_issue": "reports",
+    "person": "people",
+    "team": "teams",
+    "owner": "owner",
+    "receipt": "receipts",
+}
+ARCHIVE_BUCKETS = {
+    "task": "tasks",
+    "history": "history",
 }
 REVISION_KINDS = frozenset((
-    "plan", "key_result", "task", "objective", "gantt_group", "project", "direction",
+    "plan", "key_result", "task", "objective", "gantt_group", "project", "direction", "team", "owner",
 ))
 BUCKET_TO_KIND = {bucket: kind for kind, bucket in BUCKETS.items()}
 
@@ -265,3 +274,80 @@ def iter_state_files(root: Path, kind: str | None = None):
             if entry.suffix.lower() != ".json":
                 continue
             yield item_kind, entry
+
+
+def archive_state_path(root: Path, bucket_kind: str, entity_id: str) -> Path:
+    if bucket_kind not in ARCHIVE_BUCKETS:
+        raise ValueError(f"Неизвестный архивный бакет состояния: {bucket_kind!r}")
+    return storage._inside(Path(root), f"{ARCHIVE_STATE_DIR}/{ARCHIVE_BUCKETS[bucket_kind]}/{filename_for(entity_id)}")
+
+
+def read_archive_state(root: Path, bucket_kind: str, entity_id: str) -> dict | None:
+    if bucket_kind not in ARCHIVE_BUCKETS or not isinstance(entity_id, str) or not entity_id.strip():
+        return None
+    try:
+        path = archive_state_path(root, bucket_kind, entity_id)
+    except ValueError:
+        return None
+    raw = None
+    if path.exists():
+        if path.is_symlink() or not path.is_file():
+            raise storage.ConflictError(f"Проверьте архивный файл состояния: {path.relative_to(Path(root)).as_posix()}")
+        raw = path.read_bytes()
+    raw = _pending_version(Path(root), path, raw)
+    if raw is None:
+        return None
+    rel = path.relative_to(Path(root)).as_posix()
+    try:
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict) or data.get("schema_version") != SCHEMA_VERSION:
+            raise ValueError("invalid archive state")
+        if data.get("kind") != bucket_kind or data.get("id") != entity_id:
+            raise ValueError("archive state mismatch")
+    except (UnicodeDecodeError, ValueError, TypeError) as error:
+        raise storage.ConflictError(f"Проверьте архивный файл состояния: {rel}") from error
+    return data
+
+
+def prepare_archive_state(root: Path, bucket_kind: str, entity_id: str, updates: dict) -> tuple[Path, bytes | None, bytes]:
+    if bucket_kind not in ARCHIVE_BUCKETS:
+        raise ValueError(f"Неизвестный архивный бакет состояния: {bucket_kind!r}")
+    entity_id = _validate_id(entity_id)
+    path = archive_state_path(root, bucket_kind, entity_id)
+    before = None
+    data = {}
+    if path.exists():
+        if path.is_symlink() or not path.is_file():
+            raise storage.ConflictError(f"Проверьте архивный файл состояния: {path.relative_to(Path(root)).as_posix()}")
+        before = path.read_bytes()
+        data = read_archive_state(root, bucket_kind, entity_id) or {}
+    merged = {"schema_version": SCHEMA_VERSION, "kind": bucket_kind, "id": entity_id}
+    for k, v in data.items():
+        if k not in ("schema_version", "kind", "id"):
+            merged[k] = v
+    for k, v in updates.items():
+        if k in ("schema_version", "kind", "id"):
+            raise ValueError(f"Служебное поле {k} нельзя переопределять.")
+        merged[k] = v
+    ordered = {"schema_version": SCHEMA_VERSION, "kind": bucket_kind, "id": entity_id}
+    for k in sorted(k for k in merged if k not in ("schema_version", "kind", "id")):
+        ordered[k] = merged[k]
+    after = (json.dumps(ordered, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    return path, before, after
+
+
+def iter_archive_state_files(root: Path, bucket_kind: str | None = None):
+    base = storage._inside(Path(root), ARCHIVE_STATE_DIR)
+    if not base.is_dir() or base.is_symlink():
+        return
+    items = [(bucket_kind, ARCHIVE_BUCKETS[bucket_kind])] if bucket_kind is not None else list(ARCHIVE_BUCKETS.items())
+    for kind_key, folder_name in items:
+        folder = base / folder_name
+        if not folder.is_dir() or folder.is_symlink():
+            continue
+        for entry in sorted(folder.iterdir()):
+            if entry.name.startswith(".") or entry.is_symlink() or not entry.is_file():
+                continue
+            if entry.suffix.lower() != ".json":
+                continue
+            yield kind_key, entry

@@ -103,7 +103,8 @@ class RecordCheckTests(unittest.TestCase):
         moved.unlink()
         missing, = self.scan()[1].issues
         self.assertEqual(missing[:2], ("record.reference", self.root / active["path"]))
-        self.assertIn(task["id"], missing[1].read_text().splitlines()[missing[2] - 1])
+        self.assertIn("[Сдать образец]", missing[1].read_text().splitlines()[missing[2] - 1])
+        self.assertIn("task", missing[3])
         snapshot = self.root / old["path"]
         snapshot.write_bytes(snapshot.read_bytes().replace(b'<!-- brain-cycle: {', b'<!-- brain-cycle: {"broken":1,'))
         self.assertIn(("record.structure", snapshot), {(c, p) for c, p, _, _ in self.scan()[1].issues})
@@ -121,8 +122,9 @@ class RecordCheckTests(unittest.TestCase):
         self.assertEqual({(c, p) for c, p, _, _ in result.issues},
                          {("record.reference", self.root / group["path"]),
                           ("record.reference", self.root / "Settings/Owner.md")})
-        for _, path, line, _ in result.issues:
-            self.assertIn(person["id"], path.read_text().splitlines()[line - 1])
+        for _, path, line, message in result.issues:
+            self.assertIn("[Тёзка]", path.read_text().splitlines()[line - 1])
+            self.assertIn("person", message)
 
     def test_unavailable_folder_continues_and_ordinary_notes_are_outside_the_scope(self):
         path = self.root / "Tasks"

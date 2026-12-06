@@ -225,7 +225,7 @@ def _packaged_scope(root, plan_id):
         if kr_rec.get("objective_id") not in objectives:
             continue
         kr_count += 1
-        task_ids, _ = planning._membership(kr_rec["body"])
+        task_ids, _ = planning._membership(kr_rec["body"], root=root, record=kr_rec)
         kr_task_ids.update(task_ids)
         for ctx in okr_links.context_projects(root, kr_rec, project_cache):
             kr_project_ids.add(ctx["id"])
@@ -589,7 +589,7 @@ def person_review_packet(root, person_id, *, start=None, end=None, personal=Fals
         kr_svc = okr.KeyResults(root)
         task_krs = defaultdict(list)
         for _, _, kr_rec, _ in kr_svc._entries():
-            t_ids, _ = planning._membership(kr_rec["body"])
+            t_ids, _ = planning._membership(kr_rec["body"], root=root, record=kr_rec)
             for tid in t_ids:
                 task_krs[tid].append({"id": kr_rec["id"], "title": kr_rec["title"]})
 
@@ -825,7 +825,7 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
             if not any_goal:
                 continue
             any_plan_id = any_goal["planId"]
-            task_ids, _ = planning._membership(kr_rec["body"])
+            task_ids, _ = planning._membership(kr_rec["body"], root=root, record=kr_rec)
             task_id_set = set(task_ids)
             all_planned_task_ids.update(task_id_set)
             plan_kr_task_ids[any_plan_id].update(task_id_set)

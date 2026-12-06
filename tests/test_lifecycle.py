@@ -126,7 +126,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual({r["path"] for r in p1_refs}, {group["path"], "Settings/Owner.md"})
         owner_ref = next(r for r in p1_refs if r["path"] == "Settings/Owner.md")
         self.assertEqual(owner_ref["type"], "owner_profile")
-        self.assertIn("marker owner-id", owner_ref["reason"])
+        self.assertIn("owner", owner_ref["reason"])
 
     def test_archive_record_dry_run_blocking_force_links_and_collisions(self):
         dir_path = storage.create(self.root, "direction", "Личное")
@@ -284,7 +284,16 @@ class LifecycleTests(unittest.TestCase):
         # Rename task1 and verify Plans/ and Tasks/ links update while vault_check stays ok.
         t1_renamed = lifecycle.rename_record(self.root, task1["id"], task1["revision"], "Новая задача")
         self.assertEqual(t1_renamed["to"], "Tasks/Новая задача.md")
-        self.assertEqual(set(t1_renamed["updatedLinks"]), {plan["path"], task2["path"]})
+        from second_brain import state_store
+        self.assertEqual(
+            set(t1_renamed["updatedLinks"]),
+            {
+                plan["path"],
+                task2["path"],
+                state_store.relative_path(self.root, "plan", plan["id"]),
+                state_store.relative_path(self.root, "task", task2["id"]),
+            },
+        )
         self.assertIn("../Tasks/%D0%9D%D0%BE%D0%B2%D0%B0%D1%8F%20%D0%B7%D0%B0%D0%B4%D0%B0%D1%87%D0%B0.md", (self.root / plan["path"]).read_text(encoding="utf-8"))
         self.assertEqual(vault_check.check_vault(self.root)["status"], "ok")
 
@@ -572,7 +581,7 @@ class LifecycleTests(unittest.TestCase):
         grp_path = self.root / grp["path"]
         grp_text = grp_path.read_text(encoding="utf-8")
         marker = storage.id_marker("person", p2_res["personId"])
-        grp_path.write_text(grp_text.replace(marker, "(ведущая) " + marker), encoding="utf-8")
+        grp_path.write_text(grp_text.replace("- [М. Волкова]", "- (ведущая) [М. Волкова]"), encoding="utf-8")
 
         # Pre-populate Archive/People/<p2 name> to test archive collision during merge_people.
         (self.root / "Archive/People").mkdir(parents=True, exist_ok=True)

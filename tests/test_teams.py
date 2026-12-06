@@ -46,7 +46,9 @@ class TeamTests(unittest.TestCase):
         self.assertEqual(after["team"]["id"], group["id"])
         self.assertIn("[Новая команда]", fragment(self.root, after["path"], after["teamLine"], after["teamLine"]))
         self.assertIn("[Новая команда]", owner_path.read_text().splitlines()[after["teamLine"]-1])
-        self.assertIn("[Старая команда]", owner_path.read_text().split("## История изменений")[1])
+        from second_brain import state_store
+        owner_hist = "\n".join(ev["message"] for ev in state_store.read_state(self.root, "owner", "profile")["history"])
+        self.assertIn("[Старая команда]", owner_hist)
         # A vault previously renamed with an older release can retry the same name.
         fixed = owner_path.read_bytes()
         owner_path.write_bytes(owner_bytes)
@@ -113,7 +115,7 @@ class TeamTests(unittest.TestCase):
             added = self.teams.member(group["id"], person["id"], present=True, revision=group["revision"])
             self.assertEqual(added["total"], 1)
             line = (self.root / added["path"]).read_text().splitlines()[added["members"][0]["line"] - 1]
-            self.assertIn(person["id"], line)
+            self.assertNotIn("<!--", line)
             self.assertIn(unquote(person_file.name), unquote(line))
             self.assertEqual(self.teams.member(group["id"], person["id"], present=True, revision=group["revision"]),
                              added)
@@ -190,9 +192,9 @@ class TeamTests(unittest.TestCase):
         self.assertEqual(changed["owner"], p2)
         for segment in (preserved, profile.read_bytes()):
             self.assertIn(original, segment)
-        def without_new_history(content):
-            return [p for p in content.split(b"<!-- people-history -->")[0].splitlines() if b"<!-- owner-id:" not in p]
-        self.assertEqual(without_new_history(preserved), without_new_history(profile.read_bytes()))
+        def without_owner_line(content):
+            return [p for p in content.splitlines() if not p.startswith("Моя карточка — ".encode())]
+        self.assertEqual(without_owner_line(preserved), without_owner_line(profile.read_bytes()))
 
     def test_competing_group_writers_preserve_manual_edits(self):
         a, b = self.person("А"), self.person("Б")
@@ -228,11 +230,13 @@ class TeamTests(unittest.TestCase):
         self.assertEqual(self.teams.member(group["id"], p1["id"], present=False, revision=renamed["revision"]), removed)
         self.assertEqual(self.teams.rename(group["id"], "Семья", removed["revision"]), removed)
         self.assertEqual(group_path.read_bytes(), after)
-        log = group_path.read_text().partition("<!-- people-history -->")[2]
-        self.assertEqual(log.count(p1["id"]), 2)
-        self.assertIn("Добавлен участник", log)
-        self.assertIn("Исключён участник", log)
-        self.assertIn("«Дом» → «Семья»", log)
+        from second_brain import state_store
+        team_hist = "\n".join(ev["message"] for ev in state_store.read_state(self.root, "team", group["id"])["history"])
+        self.assertEqual(team_hist.count(p1["id"]), 2)
+        self.assertIn("Добавлен участник", team_hist)
+        self.assertIn("Исключён участник", team_hist)
+        self.assertIn("«Дом» → «Семья»", team_hist)
+        self.assertNotIn("<!--", group_path.read_text())
         before = self.teams.context()
         first = self.teams.set_context(revision=before["revision"], owner=p1["id"], team=group["id"])
         switched = self.teams.set_context(revision=first["revision"], owner=p2["id"])
@@ -240,11 +244,11 @@ class TeamTests(unittest.TestCase):
         profile = self.root / final["path"]
         text = profile.read_text()
         self.assertEqual((final["owner"], final["team"], final["teamLine"]), (p2, None, None))
-        self.assertIn(p2["id"], text.splitlines()[final["ownerLine"] - 1])
+        self.assertIn("[Лев]", text.splitlines()[final["ownerLine"] - 1])
+        self.assertNotIn("<!--", text)
         self.assertEqual(self.teams.set_context(revision=switched["revision"], team=None), final)
         self.assertEqual(profile.read_text(), text)
-        log = text.partition("<!-- people-history -->")[2].splitlines()
-        changes = [line for line in log if " → " in line]
+        changes = [ev["message"] for ev in state_store.read_state(self.root, "owner", "profile")["history"] if " → " in ev["message"]]
         self.assertEqual(len(changes), 3)
         self.assertIn(p1["id"], changes[1])
         self.assertIn(p2["id"], changes[1])
@@ -259,18 +263,21 @@ class TeamTests(unittest.TestCase):
         group_path = self.root / group["path"]
         group_path.write_text(group_path.read_text().replace("- [Ася]", "- Моя личная пометка. [Ася]", 1))
         owner_path = self.root / profile["path"]
-        owner_path.write_text(owner_path.read_text().replace(" <!-- owner-id:", " моя закрытая запись <!-- owner-id:", 1))
-        profile_text = owner_path.read_text()
-        team_marker = storage.id_marker("team", group["id"])
-        owner_path.write_text(profile_text.replace(team_marker, team_marker + " Внутреннее замечание.", 1))
+        owner_text = owner_path.read_text()
+        owner_line = owner_text.splitlines()[profile["ownerLine"] - 1]
+        team_line = owner_text.splitlines()[profile["teamLine"] - 1]
+        owner_text = owner_text.replace(owner_line, owner_line.replace("Моя карточка — ", "Моя карточка — моя закрытая запись "), 1)
+        owner_text = owner_text.replace(team_line, team_line + " Внутреннее замечание.", 1)
+        owner_path.write_text(owner_text)
         def read(row, key, path):
             return fragment(self.root, path, row[key], row[key])
         member_row = self.teams.show(group["id"])["members"][0]
         text = read(member_row, "line", group["path"])
         self.assertIn("[Ася]", text)
-        self.assertIn(member["id"], text)
         self.assertNotIn("личная", text)
-        self.assertEqual(read(profile, "ownerLine", profile["path"]), storage.id_marker("owner", member["id"]))
+        owner_excerpt = read(profile, "ownerLine", profile["path"])
+        self.assertIn("[Ася]", owner_excerpt)
+        self.assertNotIn("закрытая", owner_excerpt)
         team_excerpt = read(profile, "teamLine", profile["path"])
         self.assertIn("[Мастерская]", team_excerpt)
         self.assertNotIn("замечание", team_excerpt)
@@ -287,7 +294,7 @@ class TeamTests(unittest.TestCase):
         self.assertEqual(current["team"]["path"], "People/Другое имя.md")
         current_row = current["members"][0]
         self.assertEqual(current_row["line"], member_row["line"] + 2)
-        self.assertEqual(read(current_row, "line", current["team"]["path"]), storage.id_marker("person", member["id"]))
+        self.assertEqual(read(current_row, "line", current["team"]["path"]), member["id"])
         inbox = Inbox(self.root)
         direction = storage.read_record(storage.create(self.root, "direction", "Работа"))
         (self.root / "Inbox/Источник.md").write_text("Общий факт. Личная деталь.")
@@ -311,7 +318,9 @@ class TeamTests(unittest.TestCase):
         saved = self.teams.set_context(revision=current["revision"], team=None)
         self.assertIsNone(saved["team"])
         self.assertIn("Внутреннее замечание.", owner_path.read_text())
-        self.assertNotIn("замечание", owner_path.read_text().partition("<!-- people-history -->")[2])
+        from second_brain import state_store
+        owner_hist = "\n".join(ev["message"] for ev in state_store.read_state(self.root, "owner", "profile")["history"])
+        self.assertNotIn("замечание", owner_hist)
 
     def test_duplicate_ids_damaged_markers_and_symlinks_fail_closed(self):
         group = self.group("Сад")
@@ -322,7 +331,11 @@ class TeamTests(unittest.TestCase):
             self.teams.show(group["id"])
         duplicate.unlink()
         original = path.read_text()
-        path.write_text(original.replace("<!-- /team-members -->", ""))
+        # Damaged pure CommonMark (duplicate section heading) and damaged legacy marker both fail closed.
+        path.write_text(original + "\n## Участники\n")
+        with self.assertRaises(storage.ConflictError):
+            self.teams.show(group["id"])
+        path.write_text(original + "\n<!-- team-members -->\n")
         with self.assertRaises(storage.ConflictError):
             self.teams.show(group["id"])
         profile = self.root / "Settings/Owner.md"

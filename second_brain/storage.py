@@ -267,7 +267,12 @@ def _parse_record(path, data, *, kinds=KINDS, optional_scalars=()):
     fields["schema_version"] = 1
     fields.setdefault("aliases", [])
     fields.setdefault("direction", None)
-    fields.update(field_lines=field_lines, body_start=end + 2, **_record_content(data, b"".join(lines[end + 1:])))
+    fields.update(
+        field_lines=field_lines,
+        body_start=end + 2,
+        _path=str(path),
+        **_record_content(data, b"".join(lines[end + 1:])),
+    )
     return fields, b"".join(lines[:end + 1])
 
 
@@ -549,11 +554,13 @@ def _tx_journal(root):
 def _tx_allowed_path(rel: Path) -> bool:
     if rel.is_absolute() or ".." in rel.parts or not rel.parts or any(part.startswith(".") for part in rel.parts):
         return False
-    if rel.parts[:2] == ("Settings", "State") and rel.suffix.lower() == ".json":
+    if rel.parts[:2] in (("Settings", "State"), ("Archive", "State")) and rel.suffix.lower() == ".json":
         return True
     if rel.suffix.lower() != ".md":
         return False
     if rel.parts[0] in _TX_CARD_ROOTS or rel.parts[0] == "Settings" or rel.as_posix() == "Home.md":
+        return True
+    if rel.parts[:2] in (("Archive", "Tasks"), ("Archive", "ProjectHistory"), ("Archive", "DirectionHistory")):
         return True
     return rel.parts[:2] == ("Sources", "Processed")
 

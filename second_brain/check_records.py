@@ -202,17 +202,19 @@ def _body_links(root, record, path, report, declared_archives):
         plan_scope.decisions(record, root=root)
         plan_tree.check_parents(plan_tree.parent_links(record["body"], root=root, plan_id=record["id"]))
     if kind in ("plan", "key_result"):
-        planning._membership(record["body"])
-        tasks, _ = okr_links._connections(lines, (planning._BEGIN, planning._END), "task")
-        for identifier, (index, _) in tasks.items():
-            yield identifier, "task", base + index
-        markers = project_membership._PROJECTS if kind == "plan" else okr_links._PROJECTS
-        projects, _ = okr_links._connections(lines, markers, "project")
+        task_ids, task_lines, _, _ = planning.plan_core.membership_lines(record["body"], root=root, record=record, card_path=path)
+        for identifier in task_ids:
+            idx = task_lines.get(identifier, 0)
+            yield identifier, "task", base + idx
+        if kind == "plan":
+            projects, _ = project_membership._members(lines, root=root, plan=record, card_path=path)
+        else:
+            projects, _, _ = okr_links._context_project_rows(root, record, card_path=path)
         for identifier, (index, _) in projects.items():
-            yield identifier, "project", base + index
+            yield identifier, "project", base + max(index, 0)
     if kind == "task":
-        for identifier, index in dependencies._section(record)[1].items():
-            yield identifier, "task", base + index
+        for identifier, index in dependencies._section(record, root=root)[1].items():
+            yield identifier, "task", base + max(index, 0)
         for key in ("start", "baseline", "due", "forecast", "completed"):
             if record.get(key) and storage._iso_date(record[key]) is None:
                 report.add("record.date", path, record["field_lines"][key],
@@ -250,9 +252,9 @@ def _body_links(root, record, path, report, declared_archives):
             report.fact_source(path, fact)
             yield fact["direction"], "direction", fact["cardLine"] - 1
     elif kind == "team":
-        members, _ = teams._links(lines, teams._ROSTER, ("person",))
+        members, _ = teams.read_group_links(root, path, record)
         for identifier, index in members.values():
-            yield identifier, "person", base + index
+            yield identifier, "person", base + max(index, 0)
     elif kind in ("direction", "project"):
         project_updates._layout(record, strict=True, root=root)
         present_entries, raw_entries = state_store.get_domain(root, kind, record["id"], "entries")
@@ -324,6 +326,16 @@ def _check_state_files(root, report, identities):
         except storage.ConflictError:
             report.add("state.structure", state_path, 0, "Проверьте формат файла структурированного состояния.")
             continue
+        if kind == "owner":
+            owner_file = storage._inside(root, teams._PROFILE)
+            if data["id"] != "profile" or not owner_file.is_file():
+                report.add("state.orphan", state_path, 0, "Не найден профиль владельца для файла структурированного состояния.")
+            continue
+        if kind == "receipt":
+            receipt_file = storage._inside(root, f"Sources/Processed/{data['id']}.md")
+            if not receipt_file.is_file():
+                report.add("state.orphan", state_path, 0, "Не найдена квитанция для файла структурированного состояния.")
+            continue
         matches = identities.get(data["id"], ())
         if not any(found == kind for _, _, found in matches):
             report.add("state.orphan", state_path, 0, "Не найдена карточка для файла структурированного состояния.")
@@ -344,7 +356,7 @@ def _owner(root, report, links):
         if path.exists():
             if not path.is_file():
                 raise OSError("Недоступен файл профиля.")
-            refs, _ = teams._links(path.read_text(encoding="utf-8").splitlines(), teams._CONTEXT, ("owner", "team"))
+            refs, _ = teams.read_owner_links(root, path, path.read_text(encoding="utf-8").splitlines())
             for field, (identifier, index) in refs.items():
                 links.append((path, index + 1, identifier, "person" if field == "owner" else "team"))
     except OSError:
