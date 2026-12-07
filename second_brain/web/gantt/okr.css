@@ -111,7 +111,6 @@
 .activity-count {font:500 13px/1.2 var(--sans);color:var(--muted);font-variant-numeric:tabular-nums;}
 .activity-list {list-style:none;padding:0;margin:0;}
 .activity-row {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 12px;align-items:start;padding:13px 17px;}
-.activity-row + .activity-row {border-top:1px solid var(--work-stroke);}
 .activity-row h3 {margin:0 0 5px;font:600 16px/1.32 var(--sans);}
 .activity-name {color:var(--work-ink);text-decoration:none;}
 .activity-name:hover,.activity-name:focus-visible {text-decoration:underline;text-underline-offset:.19em;}
@@ -130,8 +129,7 @@
 .activity-relation-okr {margin-inline-start:8px;}
 .activity-more, .activity-empty button {border:0;background:none;padding:0;font:600 13px/1.4 var(--sans);cursor:pointer;text-decoration:underline;}
 .activity-more {margin:0 17px 13px;}
-.activity-empty {font-size:14px;margin:18px 0;}
-.activity-pages {display:flex;gap:8px 14px;align-items:center;flex-wrap:wrap;font-size:13px;}
+.activity-empty {margin:18px 0;}
 .plan-projects {margin:0 0 14px;padding:8px 0;border-block:1px solid var(--work-stroke);}
 .plan-projects > summary {width:fit-content;max-width:100%;padding:3px 0;cursor:pointer;font-size:14px;}
 .plan-projects-body {max-width:760px;min-width:0;}

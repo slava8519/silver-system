@@ -9,14 +9,14 @@ import {
   publicationLabel,
   reportRequestText,
   route,
-} from "../second_brain/web/reports-catalog.js";
-import {readIssue} from "../second_brain/web/reports-issue.js";
-import {readTemplate} from "../second_brain/web/reports-template.js";
-import {readSeries} from "../second_brain/web/reports-series.js";
-import {seriesForm, templateForm} from "../second_brain/web/report-forms.js";
-import {createReportEditor} from "../second_brain/web/report-draft-store.js";
-import {sourceList} from "../second_brain/web/report-source-list.js";
-import {issueForm} from "../second_brain/web/report-issue-form.js";
+} from "../second_brain/web/reports/reports-catalog.js";
+import {readIssue} from "../second_brain/web/reports/reports-issue.js";
+import {readTemplate} from "../second_brain/web/reports/reports-template.js";
+import {readSeries} from "../second_brain/web/reports/reports-series.js";
+import {seriesForm, templateForm} from "../second_brain/web/reports/report-forms.js";
+import {createReportEditor} from "../second_brain/web/reports/report-draft-store.js";
+import {sourceList} from "../second_brain/web/reports/report-source-list.js";
+import {issueForm} from "../second_brain/web/reports/report-issue-form.js";
 import {editorDialogOpen, leaveEditor} from "../second_brain/web/shared/editor-dialog.js";
 
 test("reports-catalog handles publicationLabel, route, pagination, search requestSubmit, and prompt", async () => {

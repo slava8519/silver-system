@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {installDOM, makeUI} from "./helpers/dom-fake.mjs";
-import {intakeViews} from "../second_brain/web/intake.js";
-import {openInboxView} from "../second_brain/web/intake-inbox.js";
-import {openIntakeForm} from "../second_brain/web/intake-review.js";
-import {batchViews} from "../second_brain/web/batch.js";
-import {capturePanel} from "../second_brain/web/capture.js";
+import {intakeViews} from "../second_brain/web/intake/intake.js";
+import {openInboxView} from "../second_brain/web/intake/intake-inbox.js";
+import {openIntakeForm} from "../second_brain/web/intake/intake-review.js";
+import {batchViews} from "../second_brain/web/intake/batch.js";
+import {capturePanel} from "../second_brain/web/intake/capture.js";
 
 test("intakeViews composes inbox, people directory, and person views with shared draft state", async () => {
   const {doc, cleanup} = installDOM();

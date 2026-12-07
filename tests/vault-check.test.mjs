@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {checkSummary, issueLocation, showVaultCheck} from "../second_brain/web/vault-check.js";
+import {checkSummary, issueLocation, showVaultCheck} from "../second_brain/web/overview/vault-check.js";
 
 function node(tag, className, textContent) {
   return {tag, className, textContent, children: [], append(...items) { this.children.push(...items); }, setAttribute() {}};

@@ -350,7 +350,7 @@ export async function openGanttChart(ui, view, id, selectedId, page, layers, {ok
   feedback.setAttribute("role", "status");
   const liveStatus = node("div", "sr-only");
   liveStatus.setAttribute("role", "status");
-  const shareManual = node("div", "gantt-share-manual");
+  const shareManual = node("div", "copy-box-manual gantt-share-manual");
   shareManual.hidden = true;
 
   const ctx = {

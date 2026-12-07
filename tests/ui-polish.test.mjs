@@ -17,7 +17,7 @@ import {
   quickCommands,
   searchResultRoute
 } from "../second_brain/web/app/command-palette.js";
-import {buildAttentionModel, renderOverviewAttention} from "../second_brain/web/overview-attention.js";
+import {buildAttentionModel, renderOverviewAttention} from "../second_brain/web/overview/overview-attention.js";
 import {createDocument, createMemoryStorage, makeElement, makeUI} from "./helpers/dom-fake.mjs";
 
 test("theme helpers cycle modes, persist preferences, and update document metadata", () => {

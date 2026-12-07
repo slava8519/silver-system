@@ -2,8 +2,8 @@ import {uiText} from "./i18n.js";
 import {button as domButton, link as domLink, node as domNode} from "./dom.js";
 
 /**
- * Render a reusable prev/next pagination bar using caller-provided CSS classes.
- * Returns `null` when neither previous nor next page exists.
+ * Render a reusable prev/next pagination bar using caller-provided or shared `.pager` classes.
+ * Returns `null` when no pagination controls or range need rendering.
  * @param {{
  *   offset?: number,
  *   limit?: number,
@@ -12,6 +12,12 @@ import {button as domButton, link as domLink, node as domNode} from "./dom.js";
  *   truncated?: boolean,
  *   hasPrev?: boolean,
  *   hasNext?: boolean,
+ *   showDisabled?: boolean,
+ *   prevDisabled?: boolean,
+ *   nextDisabled?: boolean,
+ *   alwaysRender?: boolean,
+ *   firstLabel?: string,
+ *   firstHref?: string,
  *   prevLabel?: string,
  *   nextLabel?: string,
  *   navClass?: string,
@@ -20,6 +26,7 @@ import {button as domButton, link as domLink, node as domNode} from "./dom.js";
  *   ariaLabel?: string,
  *   prevHref?: string,
  *   nextHref?: string,
+ *   onFirst?: () => any,
  *   onPrev?: () => any,
  *   onNext?: () => any,
  *   rangeText?: string,
@@ -37,14 +44,21 @@ export function renderPager({
   truncated = false,
   hasPrev = offset > 0,
   hasNext = Boolean(truncated),
+  showDisabled = false,
+  prevDisabled = false,
+  nextDisabled = false,
+  alwaysRender = false,
+  firstLabel = uiText("К началу"),
+  firstHref = "",
   prevLabel = uiText("Назад"),
   nextLabel = uiText("Дальше"),
-  navClass = "work-tools",
-  buttonClass = "button button-secondary",
-  rangeClass = "muted",
+  navClass = "pager",
+  buttonClass = "pager-action",
+  rangeClass = "pager-range",
   ariaLabel = uiText("Страницы списка"),
   prevHref,
   nextHref,
+  onFirst,
   onPrev,
   onNext,
   rangeText,
@@ -52,12 +66,18 @@ export function renderPager({
   linkFn = domLink,
   buttonFn = domButton
 } = {}) {
-  if (!hasPrev && !hasNext) return null;
+  if (!alwaysRender && !showDisabled && !hasPrev && !hasNext && !firstHref && !onFirst) return null;
   const nav = nodeFn("nav", navClass);
   nav.setAttribute("aria-label", ariaLabel);
-  if (hasPrev) {
-    if (prevHref) nav.append(linkFn(prevLabel, prevHref, buttonClass));
-    else if (onPrev) nav.append(buttonFn(prevLabel, buttonClass, onPrev));
+  if (firstHref) nav.append(linkFn(firstLabel, firstHref, buttonClass));
+  else if (onFirst) nav.append(buttonFn(firstLabel, buttonClass, onFirst));
+  if (hasPrev || showDisabled) {
+    if (prevHref && !prevDisabled) nav.append(linkFn(prevLabel, prevHref, buttonClass));
+    else if (onPrev) {
+      const btn = buttonFn(prevLabel, buttonClass, onPrev);
+      if (prevDisabled) btn.disabled = true;
+      nav.append(btn);
+    }
   }
   const computedRange = rangeText !== undefined
     ? rangeText
@@ -65,9 +85,39 @@ export function renderPager({
       ? `${offset + 1}–${Math.min(offset + shown, total)} / ${total}`
       : "";
   if (computedRange) nav.append(nodeFn("span", rangeClass, computedRange));
-  if (hasNext) {
-    if (nextHref) nav.append(linkFn(nextLabel, nextHref, buttonClass));
-    else if (onNext) nav.append(buttonFn(nextLabel, buttonClass, onNext));
+  if (hasNext || showDisabled) {
+    if (nextHref && !nextDisabled) nav.append(linkFn(nextLabel, nextHref, buttonClass));
+    else if (onNext) {
+      const btn = buttonFn(nextLabel, buttonClass, onNext);
+      if (nextDisabled) btn.disabled = true;
+      nav.append(btn);
+    }
   }
   return nav;
+}
+
+/**
+ * Render an incremental "Show more" button with shared `.pager-more` hook.
+ * @param {{
+ *   label?: string,
+ *   className?: string,
+ *   hidden?: boolean,
+ *   ariaLabel?: string,
+ *   onClick?: (event: Event) => any,
+ *   buttonFn?: any
+ * }} [options]
+ * @returns {HTMLButtonElement}
+ */
+export function renderShowMore({
+  label = uiText("Показать ещё"),
+  className = "button button-secondary pager-more",
+  hidden = true,
+  ariaLabel = "",
+  onClick,
+  buttonFn = domButton
+} = {}) {
+  const control = buttonFn(label, className, onClick);
+  control.hidden = hidden;
+  if (ariaLabel) control.setAttribute("aria-label", ariaLabel);
+  return control;
 }

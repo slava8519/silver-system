@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {reportRequestText} from "../second_brain/web/reports.js";
+import {reportRequestText} from "../second_brain/web/reports/reports.js";
 
 const vault = {root: "/Volumes/Мои записи"};
 

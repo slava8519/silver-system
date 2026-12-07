@@ -115,7 +115,7 @@ export function createShareControls(ui, {view, feedback, liveStatus, shareManual
       announceStatus(liveStatus || feedback, uiText("Ссылка скопирована."));
       return;
     }
-    const manualField = node("input", "gantt-share-input");
+    const manualField = node("input", "copy-box-input gantt-share-input");
     manualField.type = "text";
     manualField.readOnly = true;
     manualField.value = shareUrl;

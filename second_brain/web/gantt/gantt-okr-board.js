@@ -225,7 +225,7 @@ function drawBoard(ctx, data, message = "", focusId) {
     content.append(renderObjectivesTable(ui, {
       data, plan, historical, options, expanded, remember, refresh, taskRows, targetNodes, planURL,
     }));
-  } else content.append(node("p", "gantt-empty", historical && data.hierarchyRecorded === false ?
+  } else content.append(node("p", "empty-state gantt-empty", historical && data.hierarchyRecorded === false ?
     uiText("В снимке этого цикла цели и результаты не были зафиксированы.") : uiText("В этом плане пока нет целей.")));
   if (!historical) {
     const manage = node("div", "okr-manage");

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {installDOM, makeUI} from "./helpers/dom-fake.mjs";
-import {mountRelationMap, relationCardURL, relationSourceLabel} from "../second_brain/web/relation-map.js";
+import {mountRelationMap, relationCardURL, relationSourceLabel} from "../second_brain/web/map/relation-map.js";
 import {
   cardType,
   createSourceDetails,
@@ -9,7 +9,7 @@ import {
   relationCaption,
   showMapProblem,
   showMapWarnings,
-} from "../second_brain/web/relation-map-source.js";
+} from "../second_brain/web/map/relation-map-source.js";
 import {
   cardAnnotation,
   mountGroupList,
@@ -19,7 +19,7 @@ import {
   renderMapNav,
   renderMapPage,
   setMapOffset,
-} from "../second_brain/web/relation-map-views.js";
+} from "../second_brain/web/map/relation-map-views.js";
 
 test("direction, project and note open their workspace cards and plans open their Gantt", () => {
   for (const type of ["direction", "project", "note"]) {

@@ -10,7 +10,7 @@ globalThis.document = { documentElement: { lang: "en" } };
 const { uiText, uiLocale, enMessages } = await import("../second_brain/web/shared/i18n.js");
 const { scheduleState, dayOf, progressText } = await import("../second_brain/web/gantt/gantt-axis.js");
 const { formatMarkdown } = await import("../second_brain/web/shared/markdown-format.js");
-const { reportRequestText } = await import("../second_brain/web/reports.js");
+const { reportRequestText } = await import("../second_brain/web/reports/reports.js");
 const { quantity } = await import("../second_brain/web/gantt/gantt-okr-values.js");
 const { kindPrefix } = await import("../second_brain/web/gantt/gantt-tree.js");
 

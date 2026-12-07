@@ -5,6 +5,7 @@ import {node as domNode} from "./dom.js";
  * @param {{
  *   title: string,
  *   description?: string,
+ *   tag?: string,
  *   className?: string,
  *   headingTag?: string,
  *   headingClass?: string,
@@ -17,14 +18,15 @@ import {node as domNode} from "./dom.js";
 export function renderAiPromptCard({
   title,
   description = "",
-  className = "work-panel",
-  headingTag = "h2",
-  headingClass = "work-heading",
+  tag = "section",
+  className = "work-panel ai-prompt-card",
+  headingTag = tag === "details" ? "summary" : "h2",
+  headingClass = tag === "details" ? "" : "work-heading",
   body = [],
   actions = [],
   nodeFn = domNode
 }) {
-  const card = nodeFn("section", className);
+  const card = nodeFn(tag, className);
   if (title) card.append(nodeFn(headingTag, headingClass, title));
   if (description) card.append(nodeFn("p", "", description));
   if (body.length) card.append(...body);

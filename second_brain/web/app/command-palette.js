@@ -121,7 +121,7 @@ function createPaletteElements(container, node, button, onOpen, onClose) {
   input.type = "search";
   input.autocomplete = "off";
   input.spellcheck = false;
-  input.placeholder = uiText("Поиск по всему хранилищу или переход к разделу…");
+  input.placeholder = uiText("Поиск по текстам всех записей или переход к разделу…");
   input.setAttribute("aria-label", uiText("Поисковый запрос"));
   const closeBtn = button("Esc", "palette-esc", () => onClose());
   closeBtn.setAttribute("aria-label", uiText("Закрыть поиск"));

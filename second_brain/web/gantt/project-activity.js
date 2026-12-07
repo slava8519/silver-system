@@ -1,4 +1,5 @@
 import {uiLocale, uiText} from "../shared/i18n.js";
+import {renderPager} from "../shared/pager.js";
 import {archiveStamp, timestampDateText} from "./gantt-cycle.js";
 import {dateText, dayOf} from "./gantt-axis.js";
 import {cardLinks} from "./gantt-detail.js";
@@ -85,7 +86,7 @@ function buildActivityRelations(ui, entries, fromProject, plan) {
 }
 
 function itemNode(node, link, title, href) {
-  const item = node("li", "activity-row");
+  const item = node("li", "list-row activity-row");
   const name = node("h3"); name.append(link(title, href, "activity-name"));
   const body = node("div", "activity-row-body");
   const actions = node("div", "activity-links");
@@ -161,7 +162,7 @@ function renderCatalogGroup(node, title, entries, renderItem, total, more) {
 
 function renderEmptyCatalog(ui, {terms, dir, scope, plans, search, direction, update, choose}) {
   const {node, button} = ui;
-  const empty = node("p", "activity-empty");
+  const empty = node("p", "empty-state activity-empty");
   if (terms.length || dir) empty.append(uiText("По заданным условиям ничего не найдено. "),
     button(uiText("Сбросить поиск и направление"), "text-link", () => { search.value = ""; direction.value = ""; update(); search.focus(); }));
   else if (scope === "okr") {
@@ -174,13 +175,21 @@ function renderEmptyCatalog(ui, {terms, dir, scope, plans, search, direction, up
 
 function renderCatalogPager(ui, page, pages, results, onPage) {
   const {node, button} = ui;
-  const nav = node("nav", "activity-pages"); nav.setAttribute("aria-label", uiText("Страницы каталога"));
   const change = delta => { onPage(delta); results.querySelector("h2")?.focus(); };
-  const prev = button(uiText("Назад"), "button button-secondary", () => change(-1));
-  const next = button(uiText("Дальше"), "button button-secondary", () => change(1));
-  prev.disabled = page === 1; next.disabled = page === pages;
-  nav.append(prev, node("span", "", uiText("Страница ") + page + uiText(" из ") + pages), next);
-  return nav;
+  return renderPager({
+    showDisabled: true,
+    prevDisabled: page === 1,
+    nextDisabled: page === pages,
+    navClass: "pager activity-pages",
+    buttonClass: "button button-secondary",
+    rangeClass: "pager-range",
+    rangeText: uiText("Страница ") + page + uiText(" из ") + pages,
+    ariaLabel: uiText("Страницы каталога"),
+    onPrev: () => change(-1),
+    onNext: () => change(1),
+    nodeFn: node,
+    buttonFn: button,
+  });
 }
 
 export async function activityCatalog(ui, view, defaultScope = "all") {
@@ -288,7 +297,7 @@ export async function activityCatalog(ui, view, defaultScope = "all") {
       if (!entries.length) continue;
       let more;
       if (preview && rows.length > entries.length) {
-        more = button(section.more + " (" + rows.length + ")", "text-link activity-more", () => choose(key));
+        more = button(section.more + " (" + rows.length + ")", "text-link activity-more pager-more", () => choose(key));
       }
       const box = renderCatalogGroup(node, section.title, entries, section.render, rows.length, more);
       box.dataset.kind = key; grid.append(box);

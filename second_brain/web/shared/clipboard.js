@@ -1,5 +1,6 @@
 import {uiText} from "./i18n.js";
 import {button as domButton, labelled as domLabelled, node as domNode} from "./dom.js";
+import {showToast} from "./toast.js";
 
 /**
  * Copy text via Clipboard API with hidden-textarea execCommand fallback.
@@ -112,11 +113,11 @@ export async function copyWithManualFallback(
  */
 export function copyControls(ui = {}, options = [], additionalActions = []) {
   const {node = domNode, button = domButton, labelled = domLabelled} = ui || {};
-  const group = node("div", "report-copy");
+  const group = node("div", "copy-box");
   const actions = node("div", "work-tools");
-  const feedback = node("div", "report-status");
+  const feedback = node("div", "copy-box-status");
   feedback.setAttribute("role", "status");
-  const manual = node("div");
+  const manual = node("div", "copy-box-manual");
   for (const {label, ariaLabel, text, primary, success} of options) {
     const control = button(label, "button button-" + (primary ? "primary" : "secondary"), async () => {
       const value = text();
@@ -135,6 +136,7 @@ export function copyControls(ui = {}, options = [], additionalActions = []) {
         return;
       }
       feedback.textContent = success;
+      showToast(success, {kind: "ok", doc: group?.ownerDocument || globalThis.document});
     });
     if (ariaLabel) control.setAttribute("aria-label", ariaLabel);
     actions.append(control);

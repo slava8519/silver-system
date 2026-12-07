@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {renderOverviewCommands} from "../second_brain/web/overview-commands.js";
+import {renderOverviewCommands} from "../second_brain/web/overview/overview-commands.js";
 
 function panel(vault, clipboard, execCommand) {
   const doc = {defaultView: {navigator: {clipboard}}, execCommand};

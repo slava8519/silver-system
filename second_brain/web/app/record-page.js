@@ -4,7 +4,7 @@ import {obsidianOpenUrl} from "../shared/obsidian.js";
 import {renderSourceLines} from "../shared/source-lines.js";
 import {editorDialogOpen} from "../shared/editor-dialog.js";
 import {recordDocument, recordSection} from "../shared/record-document.js";
-import {projectArchiveControl, projectEvents, projectUpdatesPanel} from "../project-updates.js";
+import {projectArchiveControl, projectEvents, projectUpdatesPanel} from "../overview/project-updates.js";
 import {editPage} from "./record-editor.js";
 
 export {editPage};
@@ -100,13 +100,13 @@ async function loadRecordRelations(main, ctx, record, id, version, areaLine) {
   for (const group of context.groups) {
     for (const child of group.items) {
       if (!child.missing && (child.type === "project" || child.type === "note")) {
-        links.append(link(child.title, recordURL(child.id), "record-row text-link"));
+        links.append(link(child.title, recordURL(child.id), "list-row record-row text-link"));
       }
     }
   }
   const count = context.groups.reduce((sum, group) => sum + group.total, 0);
-  if (count > links.childElementCount) links.append(link(uiText("Все связи · ") + count, mapURL, "record-row text-link"));
-  if (!count) links.append(node("p", "muted", uiText("Связанных карточек пока нет.")));
+  if (count > links.childElementCount) links.append(link(uiText("Все связи · ") + count, mapURL, "list-row record-row text-link"));
+  if (!count) links.append(node("p", "empty-state", uiText("Связанных карточек пока нет.")));
   shortcuts.before(links);
 }
 

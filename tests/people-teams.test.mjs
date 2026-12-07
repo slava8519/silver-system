@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {createMemoryStorage, installDOM, makeUI} from "./helpers/dom-fake.mjs";
-import {teamViews} from "../second_brain/web/teams.js";
-import {renderTeamsDirectory} from "../second_brain/web/teams-directory.js";
-import {renderPersonTeams, renderTeamCard} from "../second_brain/web/team-detail.js";
+import {teamViews} from "../second_brain/web/people/teams.js";
+import {renderTeamsDirectory} from "../second_brain/web/people/teams-directory.js";
+import {renderPersonTeams, renderTeamCard} from "../second_brain/web/people/team-detail.js";
 import {
   readTeamContext,
   renderContextPanel,
@@ -12,8 +12,8 @@ import {
   teamNamedForm,
   teamPages,
   teamPicker,
-} from "../second_brain/web/team-context.js";
-import {openPersonPage, personRow} from "../second_brain/web/person-page.js";
+} from "../second_brain/web/people/team-context.js";
+import {openPersonPage, personRow} from "../second_brain/web/people/person-page.js";
 
 test("teamViews, renderTeamsDirectory, and renderTeamCard manage org tree, scope filter, rename, and members", async () => {
   const {doc, cleanup} = installDOM({initialHref: "http://127.0.0.1:8765/#people?scope=mine"});

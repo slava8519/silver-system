@@ -8,7 +8,7 @@ import {
   renderOrgChainPanel,
   renderOrgTree,
   unitMatchesQuery,
-} from "../second_brain/web/org-tree.js";
+} from "../second_brain/web/people/org-tree.js";
 import {makeUI} from "./helpers/dom-fake.mjs";
 
 const ui = makeUI();
@@ -114,7 +114,7 @@ test("renderOrgBreadcrumbs and renderOrgChainPanel render org path, escalation c
 });
 
 test("intake-people.css includes responsive rules for org tree at 360px mobile and 1300px desktop", async () => {
-  const css = await readFile(new URL("../second_brain/web/intake-people.css", import.meta.url), "utf8");
+  const css = await readFile(new URL("../second_brain/web/intake/intake-people.css", import.meta.url), "utf8");
   assert.match(css, /\.org-tree\b/);
   assert.match(css, /\.org-node-head\b/);
   assert.match(css, /\.org-breadcrumbs\b/);

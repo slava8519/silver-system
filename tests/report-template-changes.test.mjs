@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {installDOM, makeUI} from "./helpers/dom-fake.mjs";
-import {changedLines, templateChanges} from "../second_brain/web/report-template-changes.js";
+import {changedLines, templateChanges} from "../second_brain/web/reports/report-template-changes.js";
 
 test("template comparison isolates separate editorial changes and preserves list indentation", () => {
   const old = "## Встреча\r\n- Факт A\r\n  - Уточнение\r\n- Планы\r\n- Ждём решения";

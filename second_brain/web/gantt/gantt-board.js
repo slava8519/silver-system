@@ -474,6 +474,6 @@ export function renderGanttBoard(ctx) {
   } else {
     sizing.disconnect(); board.append(table);
   }
-  if (!scopeRows.length) board.append(node("p", "gantt-empty", scope ? uiText("В выбранной группе пока нет работ.") : projectView ? uiText("В проекте пока нет работ.") : uiText("В этом плане пока нет задач.")));
+  if (!scopeRows.length) board.append(node("p", "empty-state gantt-empty", scope ? uiText("В выбранной группе пока нет работ.") : projectView ? uiText("В проекте пока нет работ.") : uiText("В этом плане пока нет задач.")));
   return {board, body, scopeRows, statusDay, cursorVisible};
 }

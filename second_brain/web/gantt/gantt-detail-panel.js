@@ -19,7 +19,7 @@ function createBriefPane(ui, {task, root, readOnly, prose, onEditBrief}) {
   brief.append(briefHead);
   if (task.brief?.text) {
     brief.append(prose(task.brief.text, "gantt-summary-text"), evidence(ui, root, task.brief));
-  } else brief.append(node("p", "gantt-empty", readOnly ? uiText("В снимке нет сводки этой строки.") : uiText("Краткая сводка пока не записана.")));
+  } else brief.append(node("p", "empty-state gantt-empty", readOnly ? uiText("В снимке нет сводки этой строки.") : uiText("Краткая сводка пока не записана.")));
   return brief;
 }
 
@@ -72,7 +72,7 @@ function createHistoryPane(ui, {task, group, root, readOnly, journal, settings, 
     });
     latest.append(more, output);
   }
-  if (!task.latest.length) latest.append(node("p", "gantt-empty", group ? (readOnly ? uiText("В снимке нет событий этой строки.") : uiText("Событий по этой строке пока нет.")) : uiText("Здесь появятся события по задаче.")));
+  if (!task.latest.length) latest.append(node("p", "empty-state gantt-empty", group ? (readOnly ? uiText("В снимке нет событий этой строки.") : uiText("Событий по этой строке пока нет.")) : uiText("Здесь появятся события по задаче.")));
   if (group?.rows.length && !readOnly && journal.workEvents) {
     latest.append(workEvents(ui, {
       load: journal.workEvents,

@@ -118,10 +118,10 @@ class TeamsWebTests(unittest.TestCase):
                                       "revision": latest["revision"]}, 400)
 
     def test_org_structure_endpoints_and_directory_filters(self):
-        # Static asset /org-tree.js is served cleanly in both ru and en paths
+        # Static asset /people/org-tree.js is served cleanly in both ru and en paths
         conn = http.client.HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=5)
         try:
-            for asset in ("/org-tree.js", "/en/org-tree.js"):
+            for asset in ("/people/org-tree.js", "/en/people/org-tree.js"):
                 conn.request("GET", asset)
                 resp = conn.getresponse()
                 body = resp.read().decode("utf-8")

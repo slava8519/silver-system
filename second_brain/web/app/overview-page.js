@@ -1,11 +1,11 @@
 import {uiText} from "../shared/i18n.js";
 import {button, counted, labelled, link, node, notice, option, pageHead, recordURL, section} from "../shared/dom.js";
 import {catalogSearchText} from "../gantt/project-activity.js";
-import {mountDirectionStates} from "../direction-states.js";
-import {mountInboxActivity} from "../inbox-activity.js";
-import {renderOverviewAttention} from "../overview-attention.js";
-import {renderOverviewCommands} from "../overview-commands.js";
-import {renderOverviewFolders} from "../overview-folders.js";
+import {mountDirectionStates} from "../overview/direction-states.js";
+import {mountInboxActivity} from "../overview/inbox-activity.js";
+import {renderOverviewAttention} from "../overview/overview-attention.js";
+import {renderOverviewCommands} from "../overview/overview-commands.js";
+import {renderOverviewFolders} from "../overview/overview-folders.js";
 
 const typeNames = {direction: uiText("Направление"), project: uiText("Проект"), note: uiText("Заметка")};
 const overviewTitle = uiText("Обзор хранилища");
@@ -32,7 +32,7 @@ function showCatalogWarnings(main, data) {
 }
 
 function recordRow(byId, record) {
-  const a = link("", recordURL(record.id), "record-row");
+  const a = link("", recordURL(record.id), "list-row record-row");
   const label = node("div", "record-main");
   label.append(node("span", "row-title", record.title), node("span", "record-path", record.path));
   a.append(node("span", "type-icon type-" + record.type, typeNames[record.type]?.slice(0, 1) || "•"), label,
@@ -84,14 +84,14 @@ export function recordsPage(main, {data, byId, directions}, params) {
   const filters = node("div", "filter-row");
   const keyword = node("input");
   keyword.type = "search";
-  keyword.placeholder = uiText("Название или другое имя");
+  keyword.placeholder = uiText("Фильтр по названию или другому имени");
   keyword.value = params.get("q") || "";
   const type = node("select"), area = node("select");
   type.append(option("", uiText("Все типы")), ...Object.entries(typeNames).map(([k, v]) => option(k, v)));
   type.value = params.get("type") || "";
   area.append(option("", uiText("Все направления")), option("none", uiText("Без направления")), ...directions.map(d => option(d.id, d.title)));
   area.value = params.get("direction") || "";
-  filters.append(labelled(uiText("Найти карточку"), keyword), labelled(uiText("Тип"), type), labelled(uiText("Направление"), area));
+  filters.append(labelled(uiText("Фильтр списка карточек"), keyword), labelled(uiText("Тип"), type), labelled(uiText("Направление"), area));
   const list = node("div", "record-list");
   function filter() {
     create.href = newRecordURL(type.value || "note", type.value === "direction" || area.value === "none" ? "" : area.value);
@@ -100,7 +100,7 @@ export function recordsPage(main, {data, byId, directions}, params) {
       (!area.value || (area.value === "none" ? !r.direction && r.type !== "direction" : r.direction === area.value || r.id === area.value)) &&
       [r.title, ...(r.aliases || [])].some(t => catalogSearchText(t).includes(term)));
     list.replaceChildren(...matches.map(r => recordRow(byId, r)));
-    if (!matches.length) list.append(node("p", "muted", data.records.length ? uiText("По этому фильтру карточек не найдено.") : uiText("В хранилище пока нет карточек.")));
+    if (!matches.length) list.append(node("p", "empty-state", data.records.length ? uiText("По этому фильтру карточек не найдено.") : uiText("В хранилище пока нет карточек.")));
   }
   function applyFilters() {
     const query = new URLSearchParams();

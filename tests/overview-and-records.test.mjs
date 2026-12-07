@@ -83,12 +83,12 @@ test("newRecordURL, newLink, overviewPage, and recordsPage cover filters, lazy d
 
     search.value = "нет такого";
     search.dispatch("input");
-    assert.ok(main.querySelector(".muted").textContent.includes("По этому фильтру карточек не найдено."));
+    assert.ok(main.querySelector(".empty-state").textContent.includes("По этому фильтру карточек не найдено."));
     assert.equal(renderCount, 0);
 
     main.replaceChildren();
     recordsPage(main, {data: {...data, records: []}, byId: new Map(), directions: []}, new URLSearchParams());
-    assert.ok(main.querySelector(".muted").textContent.includes("В хранилище пока нет карточек."));
+    assert.ok(main.querySelector(".empty-state").textContent.includes("В хранилище пока нет карточек."));
   } finally {
     cleanup();
   }

@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {installDOM, makeUI} from "./helpers/dom-fake.mjs";
-import {mountInboxActivity} from "../second_brain/web/inbox-activity.js";
-import {mountDirectionStates} from "../second_brain/web/direction-states.js";
+import {mountInboxActivity} from "../second_brain/web/overview/inbox-activity.js";
+import {mountDirectionStates} from "../second_brain/web/overview/direction-states.js";
 import {
   projectArchiveControl,
   projectEvents,
   projectUpdatesPanel,
-} from "../second_brain/web/project-updates.js";
+} from "../second_brain/web/overview/project-updates.js";
 import {editorDialogOpen, leaveEditor} from "../second_brain/web/shared/editor-dialog.js";
 
 test("mountInboxActivity loads day groups, lazy-expands day items, guards stale filter generation, and retries errors", async () => {

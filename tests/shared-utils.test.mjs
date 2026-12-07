@@ -35,8 +35,8 @@ import {
   writeStorage
 } from "../second_brain/web/shared/storage.js";
 import {isConflictError, renderConflictAction} from "../second_brain/web/shared/conflict.js";
-import {renderPager} from "../second_brain/web/shared/pager.js";
 import {renderAiPromptCard} from "../second_brain/web/shared/ai-prompt-card.js";
+import {renderPager, renderShowMore} from "../second_brain/web/shared/pager.js";
 import {renderSourceLines} from "../second_brain/web/shared/source-lines.js";
 
 test("shared/dom builds elements, forms, sections, notices, headers, URLs, pluralized counts, and SVG icons", () => {
@@ -230,7 +230,7 @@ test("shared/clipboard handles clipboard API, execCommand, manual fallback, and 
     const btn = controls.querySelector("button");
     assert.equal(btn.className, "button button-primary");
     await btn.click();
-    assert.equal(controls.querySelector(".report-status").textContent, "Скопируйте выделенный текст.");
+    assert.equal(controls.querySelector(".copy-box-status").textContent, "Скопируйте выделенный текст.");
   } finally {
     globalThis.document = prevDoc;
   }
@@ -389,6 +389,35 @@ test("shared/pager, shared/ai-prompt-card, and shared/source-lines render expect
     assert.equal(promptCard.children[1].textContent, "Use this prompt");
     assert.equal(promptCard.children[2].textContent, "Body");
     assert.equal(promptCard.children[3].tagName, "BUTTON");
+
+    const detailsCard = renderAiPromptCard({
+      tag: "details",
+      title: "Schedule in Codex",
+      description: "Prompt details",
+      className: "ai-prompt-card",
+      actions: []
+    });
+    assert.equal(detailsCard.tagName, "DETAILS");
+    assert.equal(detailsCard.children[0].tagName, "SUMMARY");
+    assert.equal(detailsCard.children[0].textContent, "Schedule in Codex");
+
+    let moreClicked = 0;
+    const moreBtn = renderShowMore({label: "More", hidden: false, ariaLabel: "Load more", onClick: () => { moreClicked += 1; }});
+    assert.equal(moreBtn.hidden, false);
+    assert.equal(moreBtn.getAttribute("aria-label"), "Load more");
+    moreBtn.click();
+    assert.equal(moreClicked, 1);
+
+    const disabledPager = renderPager({
+      showDisabled: true,
+      prevDisabled: true,
+      nextDisabled: false,
+      rangeText: "Page 1 of 2",
+      onPrev: () => {},
+      onNext: () => {}
+    });
+    assert.equal(disabledPager.children[0].disabled, true);
+    assert.equal(disabledPager.children[2].disabled, false);
 
     const src = renderSourceLines({raw: "first\nsecond\n", path: "Notes/A.md", selectedLine: 2});
     assert.equal(src.element.className, "source-lines");

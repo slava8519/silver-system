@@ -5,7 +5,7 @@ import {cardLinks, rowInspector} from "./gantt-detail.js";
 import {snapshotInspector} from "./gantt-cycle.js";
 import {describeRow} from "./gantt-rows.js";
 import {planScopeButton} from "./gantt-scope.js";
-import {projectUpdatesPanel} from "../project-updates.js";
+import {projectUpdatesPanel} from "../overview/project-updates.js";
 
 export const endpoint = (path, id) => path + "?id=" + encodeURIComponent(id);
 
@@ -207,12 +207,12 @@ function renderPlanOverviewFold(ctx) {
   const next = node("div");
   next.append(node("h3", "", archive ? uiText("Ближайший срок на дату архивной записи") : closed ? uiText("Ближайший срок на дату закрытия") : uiText("Ближайший согласованный срок")));
   if (nearest) next.append(button(nearest.title, "gantt-action", () => choose(nearest.id)), node("small", "", dateText(nearest.due)));
-  else next.append(node("p", "gantt-empty", uiText("Предстоящие сроки не указаны.")));
+  else next.append(node("p", "empty-state gantt-empty", uiText("Предстоящие сроки не указаны.")));
   const undated = rows.filter(r => Object.keys(timelineDates).every(field => !r[field]));
   const open = node("div"); open.append(node("h3", "", uiText("Без дат")));
   if (undated.length) {
     for (const row of undated) open.append(button(row.title, "gantt-action", () => choose(row.id)));
-  } else open.append(node("p", "gantt-empty", uiText("Таких задач нет.")));
+  } else open.append(node("p", "empty-state gantt-empty", uiText("Таких задач нет.")));
   overview.append(next, open);
   fold.append(summary, overview);
   fold.open = overviewOpen;

@@ -265,7 +265,7 @@ export function renderOffplanTimeline(ctx, container) {
   const hasProjects = (data.projects || []).length > 0;
   const hasStandalone = state.includeStandalone && (data.standaloneTasks || []).length > 0;
   if (!hasProjects && !hasStandalone) {
-    stage.append(node("p", "gantt-empty",
+    stage.append(node("p", "empty-state gantt-empty",
       uiText("Активных проектов вне планов пока нет. Новые проекты без плана или выделенные из направлений появятся здесь автоматически.")));
     container.append(stage);
     return;

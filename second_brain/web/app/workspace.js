@@ -4,12 +4,12 @@ import {button, counted, labelled, link, node, notice, option, pageHead, recordU
 import {mountWorkspaceChrome, notifySaved} from "./workspace-chrome.js";
 import {overviewPage, recordsPage} from "./overview-page.js";
 import {editPage, recordPage} from "./record-page.js";
-import {intakeViews} from "../intake.js";
+import {intakeViews} from "../intake/intake.js";
 import {planningView} from "../gantt/gantt.js";
-import {reportsView} from "../reports.js";
-import {mountRelationMap, relationMapHelp} from "../relation-map.js";
+import {reportsView} from "../reports/reports.js";
+import {mountRelationMap, relationMapHelp} from "../map/relation-map.js";
 import {activityHelp} from "../activity-help.js";
-import {showVaultCheck} from "../vault-check.js";
+import {showVaultCheck} from "../overview/vault-check.js";
 
 async function renderRoute(ctx) {
   const {main, chrome, intake, planning, reports, go, render, refreshAfterEdit, nextVersion, getPageVersion} = ctx;

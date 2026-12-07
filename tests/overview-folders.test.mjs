@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {renderOverviewFolders} from "../second_brain/web/overview-folders.js";
+import {renderOverviewFolders} from "../second_brain/web/overview/overview-folders.js";
 
 function node(tag, className, textContent) {
   return {tag, className, textContent, children: [], open: false,

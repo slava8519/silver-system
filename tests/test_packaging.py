@@ -165,7 +165,7 @@ class PackagingTests(unittest.TestCase):
                 self.assertIn("second_brain/web/gantt/gantt.js", names)
                 self.assertIn("second_brain/web/tokens.css", names)
                 self.assertIn("second_brain/web/base.css", names)
-                self.assertIn("second_brain/web/intake-people.css", names)
+                self.assertIn("second_brain/web/intake/intake-people.css", names)
                 self.assertIn("second_brain/web/shared/messages/common.en.js", names)
                 self.assertNotIn("second_brain/web/workspace.css", names)
                 self.assertNotIn("second_brain/web/app.css", names)

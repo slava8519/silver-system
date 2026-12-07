@@ -99,7 +99,7 @@ export function cyclePreview(ui, plan, root, trigger, showClosed) {
       }
       content.append(caption, node("p", "cycle-count", counts.join(" · ")));
       if (proposal.items.length) content.append(tableBox);
-      else content.append(node("p", "gantt-empty", uiText("В этом плане пока нет выбранных работ.")));
+      else content.append(node("p", "empty-state gantt-empty", uiText("В этом плане пока нет выбранных работ.")));
       revision = proposal.revision;
       confirm.disabled = false;
     } catch (error) { retry(error); }

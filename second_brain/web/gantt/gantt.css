@@ -98,10 +98,6 @@
 .gantt-time-group > select { padding: 2px 8px; }
 .gantt-time-group > button { min-width: 26px; padding: 2px 8px; }
 .gantt-share-manual { flex: 0 0 auto; padding: 4px clamp(10px,1.6vw,28px) 6px; border-top: 1px solid var(--work-stroke); background: var(--surface-subtle); }
-.gantt-share-input {
-  width: min(100%, 42rem); border: 1px solid var(--border-strong); border-radius: 6px; background: var(--card);
-  color: var(--ink); padding: 4px 8px; font: 400 12px/1.35 var(--mono);
-}
 body.gantt-present .planning-main { padding: 0; max-width: none; }
 body.gantt-present .gantt-intro { padding: 5px clamp(10px,1.6vw,28px); }
 body.gantt-present .gantt-heading { flex-wrap: wrap; gap: 6px 12px; }

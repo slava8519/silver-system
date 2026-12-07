@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {reportsView} from "../second_brain/web/reports.js";
+import {reportsView} from "../second_brain/web/reports/reports.js";
 import {installDOM, makeElement, makeUI} from "./helpers/dom-fake.mjs";
 
 const templates = [{id: "base", title: "Коробочный формат", origin: "builtin", version: 2},
@@ -54,7 +54,7 @@ test("filters use a bookmarkable route and an empty search has a single message 
   const group = view.all().filter(item => item.className === "report-template-group");
   assert.equal(group.length, 1);
   assert.ok(group[0].hidden);
-  const empty = view.all().filter(item => item.className === "report-empty" && !item.hidden);
+  const empty = view.all().filter(item => item.classList?.contains("report-empty") && !item.hidden);
   assert.equal(empty.length, 1);
   assert.equal(empty[0].querySelector("h3").textContent, "Шаблоны не найдены");
   assert.equal(view.all().find(item => item.textContent === "Сбросить").href, "#reports/templates");
