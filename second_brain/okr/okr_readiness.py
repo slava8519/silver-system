@@ -6,8 +6,8 @@ import hashlib
 import json
 import re
 
-from . import evidence, plan_core, plan_scope_rules, plan_transaction, state_store, storage
-from .markdown_sections import fenced_lines, has_marker
+from .. import evidence, plan_core, plan_scope_rules, plan_transaction, state_store, storage
+from ..markdown_sections import fenced_lines, has_marker
 from .okr_core import (
     GROUPED_INTEGER,
     UNGROUP_TRANS,

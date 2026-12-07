@@ -11,17 +11,13 @@ from typing import AbstractSet, Any
 from . import (
     cycles,
     direction_overview,
-    okr,
-    okr_core,
-    okr_criteria,
-    okr_links,
-    okr_readiness,
     plan_core,
     plan_scope_rules,
     planning,
     project_membership,
     storage,
 )
+from .okr import api as okr_api
 from .text_utils import word_stems
 from .types import Record
 
@@ -235,7 +231,7 @@ def collect_active_krs(
     *,
     direction: str | None,
 ) -> list[dict[str, Any]]:
-    kr_svc = okr.KeyResults(root)
+    kr_svc = okr_api.KeyResults(root)
     all_objectives = {g["id"]: g for g in kr_svc.iter_objectives() if g["planId"] in scope.all_active_plans}
     objectives = {gid: g for gid, g in all_objectives.items() if g["planId"] in scope.target_plans}
     active_krs: list[dict[str, Any]] = []
@@ -267,7 +263,7 @@ def collect_active_krs(
             or bool(kr_dir and ("group", "direction/" + kr_dir) in excl_keys)
         )
         ctx_proj_ids: set[str] = {
-            str(ctx["id"]) for ctx in okr_links.context_projects(root, kr_rec, scope.project_cache)
+            str(ctx["id"]) for ctx in okr_api.context_projects(root, kr_rec, scope.project_cache)
         }
         for tid in task_id_set:
             t_pair = scope.all_tasks.get(tid)
@@ -279,13 +275,13 @@ def collect_active_krs(
 
         cited: set[tuple[str, int]] = set()
         try:
-            rows, _ = okr_core.read_ledger(kr_rec, root=root)
+            rows, _ = okr_api.read_ledger(kr_rec, root=root)
             for _, row in rows:
                 src = row.get("source")
                 if isinstance(src, dict) and src.get("id") and src.get("line"):
                     cited.add((src["id"], src["line"]))
             c_sources: list[tuple[Any, Any]] = []
-            okr_criteria.read_criteria(kr_rec, root=root, source_lines=c_sources)
+            okr_api.read_criteria(kr_rec, root=root, source_lines=c_sources)
             for _, src in c_sources:
                 if isinstance(src, dict) and src.get("id") and src.get("line"):
                     cited.add((src["id"], src["line"]))
@@ -296,7 +292,7 @@ def collect_active_krs(
             if not t_pair:
                 continue
             try:
-                for r_row in okr_readiness.read_readings(t_pair[1], root=root):
+                for r_row in okr_api.read_readings(t_pair[1], root=root):
                     src = r_row.get("source")
                     if isinstance(src, dict) and src.get("id") and src.get("line"):
                         cited.add((src["id"], src["line"]))

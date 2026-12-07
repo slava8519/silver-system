@@ -32,8 +32,7 @@ from .gantt_core import (
     section_window,
     write_entry,
 )
-from .okr import KeyResults
-from .okr_readiness import current_readiness
+from .okr.api import KeyResults, current_readiness
 from .plan_core import TASK_SCALARS, current_field, validate_due
 from .plan_tree_core import outline as plan_outline
 from .planning import Planning

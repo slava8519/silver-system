@@ -1,7 +1,7 @@
 """HTTP adapters for the same sourced OKR operations used by brain-plan."""
 
 from . import archive_reader, brief, citations, storage
-from .okr import KeyResults
+from .okr.api import KeyResults
 
 
 def periods(root):
@@ -53,16 +53,16 @@ def source_page(root, action, data):
 
 
 def write(root, action, data, *, gantt_view=False):
-    from .okr_progress import Progress
+    from .okr.api import Progress
     common = {"id", "revision"}
     kr = KeyResults(root)
     if action == "rename":
-        from .okr_editing import rename
+        from .okr.api import rename
         _fields(data, common | {"title", "kind"}, ("resultId",))
         return rename(kr, data["id"], kind=data["kind"], title=data["title"], revision=data["revision"],
                       result_id=data.get("resultId"), actor="manual")
     if action == "initiative":
-        from .okr_editing import create_initiative
+        from .okr.api import create_initiative
         _fields(data, common | {"title", "requestId"}, ("projectId",))
         return create_initiative(kr, data["id"], title=data["title"], revision=data["revision"],
                                  request_id=data["requestId"], project=data.get("projectId"))

@@ -12,7 +12,7 @@ from second_brain.batch import Batch
 from second_brain.cycles import Cycles
 from second_brain.dependencies import Dependencies
 from second_brain.inbox import Inbox
-from second_brain.okr import KeyResults
+from second_brain.okr.api import KeyResults
 from second_brain.people import People
 from second_brain.plan_tree_core import set_parent
 from second_brain.planning import Planning

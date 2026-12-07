@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from second_brain import cycles, state_store, storage
-from second_brain.okr import KeyResults
+from second_brain.okr.api import KeyResults
 from second_brain.plan_dates import Deadlines
 from second_brain.planning import Planning
 from second_brain.__main__ import command_line, run
@@ -87,7 +87,7 @@ class OkrBoardTests(unittest.TestCase):
 
     def test_manual_wording_edits_history_and_existing_task_references(self):
         from second_brain import state_store
-        from second_brain.okr_editing import rename
+        from second_brain.okr.api import rename
         goal = self.goal()
         task = self.plan.create_task("Старое название")
         kr = self.result(goal, task_ids=[task["id"]])
@@ -124,7 +124,7 @@ class OkrBoardTests(unittest.TestCase):
 
     def test_create_initiative_retry_conflict_rollback_and_cli_for_three_directions(self):
         from unittest.mock import patch
-        from second_brain.okr_editing import create_initiative
+        from second_brain.okr.api import create_initiative
         parser = command_line()
         for area in (self.area, self.personal, self.fragrance):
             with self.subTest(area=area):
@@ -165,7 +165,7 @@ class OkrBoardTests(unittest.TestCase):
 
     def test_review_wording_for_owners_only_and_preserve_ambiguous_legacy_history(self):
         from second_brain.gantt_feedback import GanttFeedback
-        from second_brain.okr_editing import rename
+        from second_brain.okr.api import rename
         review = GanttFeedback(self.root)
         goal = self.goal()
         task = self.plan.create_task("Инициатива", due="2026-11-29")

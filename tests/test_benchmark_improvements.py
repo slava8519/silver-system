@@ -14,8 +14,6 @@ from second_brain import (
     direction_analytics,
     mcp_schemas,
     mcp_server,
-    okr,
-    okr_links,
     people,
     plan_scope,
     planning,
@@ -25,6 +23,7 @@ from second_brain import (
     storage,
     vault_check,
 )
+from second_brain.okr import okr, okr_links
 
 
 REPO = Path(__file__).resolve().parents[1]

@@ -12,9 +12,6 @@ from second_brain import (
     history_archive,
     lifecycle,
     mcp_server,
-    okr,
-    okr_links,
-    okr_progress,
     plan_readiness,
     planning,
     project_updates,
@@ -23,6 +20,7 @@ from second_brain import (
     webserver,
 )
 from second_brain.__main__ import command_line, run as run_cli
+from second_brain.okr import okr, okr_links, okr_progress
 from second_brain.people import People
 from second_brain.reports import weekly_evidence, weekly_report
 

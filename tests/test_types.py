@@ -14,8 +14,6 @@ from second_brain import (
     cycle_snapshots,
     cycles,
     evidence,
-    okr,
-    okr_core,
     people,
     planning,
     project_updates,
@@ -26,6 +24,7 @@ from second_brain import (
     teams,
     types,
 )
+from second_brain.okr import okr, okr_core
 
 
 class TypesContractTests(unittest.TestCase):

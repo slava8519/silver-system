@@ -12,9 +12,6 @@ from . import (
     cycles,
     dependencies,
     direction_overview,
-    okr,
-    okr_links,
-    okr_progress,
     plan_core,
     planning,
     project_layout,
@@ -22,6 +19,7 @@ from . import (
     state_store,
     storage,
 )
+from .okr import api as okr_api
 from .types import Record
 
 
@@ -134,7 +132,7 @@ def _index_tasks(
             projectLine=t_rec["field_lines"].get("project"),
             status=t_rec.get("status"),
             statusLine=t_rec["field_lines"].get("status"),
-            readiness=okr_progress.current_readiness(root, t_rec, sources=sources_cache),
+            readiness=okr_api.current_readiness(root, t_rec, sources=sources_cache),
             predecessors=_predecessors(root, row, t_rec, task_cards),
         )
         task_rows_by_id[tid] = row
@@ -177,7 +175,7 @@ def _collect_active_plans(
 
 def _collect_active_krs(
     root: Path,
-    results_svc: okr.KeyResults,
+    results_svc: okr_api.KeyResults,
     active_plan_ids: set[str],
     active_plan_records: Mapping[str, tuple[Path, Record]],
     project_cache: Mapping[str, dict[str, Any]],
@@ -205,7 +203,7 @@ def _collect_active_krs(
             t_row = task_rows_by_id.get(tid)
             if t_row and t_row.get("project"):
                 planned_project_ids.add(t_row["project"])
-        for ctx in okr_links.context_projects(root, kr_rec, project_cache):
+        for ctx in okr_api.context_projects(root, kr_rec, project_cache):
             planned_project_ids.add(ctx["id"])
         _, p_rec = active_plan_records[plan_id]
         active_krs.append({
@@ -292,7 +290,7 @@ class OffplanGantt:
 
     def __init__(self, root: Path | str) -> None:
         self.planning = planning.Planning(root)
-        self.results = okr.KeyResults(root)
+        self.results = okr_api.KeyResults(root)
         self.root: Path = self.planning.root
 
     def view(

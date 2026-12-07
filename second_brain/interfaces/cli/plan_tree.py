@@ -1,7 +1,7 @@
 """A period's work breakdown. Task ownership, dates and dependencies stay on the task."""
 
 from ... import brief
-from ...okr import KeyResults
+from ...okr.api import KeyResults
 from ...plan_scope import set_scope
 from ...plan_tree_core import (
     PARENT_MARKER,

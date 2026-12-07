@@ -7,19 +7,16 @@ import json
 import re
 import uuid
 
-from . import (
+from . import okr_core, okr_criteria, okr_links, okr_readiness
+from .. import (
     evidence,
-    okr_core,
-    okr_criteria,
-    okr_links,
-    okr_readiness,
     plan_core,
     plan_scope_rules,
     planning,
     state_store,
     storage,
 )
-from .cycle_snapshots import closed_metadata
+from ..cycle_snapshots import closed_metadata
 from .okr_core import (
     AFTER_COUNT_OF,
     BOUND_AFTER,

@@ -407,7 +407,7 @@ class GanttInterfaces(unittest.TestCase):
                 self.assertNotEqual(native["token"], change["token"])
 
     def group_fixture(self):
-        from second_brain.okr import KeyResults
+        from second_brain.okr.api import KeyResults
         service = KeyResults(self.root)
         area = storage.read_record(storage.create(self.root, "direction", "Учебная сверка"))["id"]
         plan = self.planning.create_plan("Сверка результатов")["id"]

@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from second_brain import storage
 from second_brain.cycles import Cycles
-from second_brain.okr import KeyResults
+from second_brain.okr.api import KeyResults
 from second_brain.project_activity import ProjectActivity
 from second_brain.project_feedback import ProjectFeedback
 from second_brain.project_membership import ProjectMembership

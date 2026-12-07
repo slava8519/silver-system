@@ -6,8 +6,8 @@ import hashlib
 import json
 import re
 
-from . import brief, evidence, plan_core, plan_scope_rules, state_store, storage
-from .cycle_snapshots import closed_metadata
+from .. import brief, evidence, plan_core, plan_scope_rules, state_store, storage
+from ..cycle_snapshots import closed_metadata
 from .okr import KeyResults
 from .okr_core import latest_observation, measured_date, require_line, valid_revision
 from .okr_readiness import (

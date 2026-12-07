@@ -10,16 +10,12 @@ from . import (
     brief,
     cycles,
     gantt_core,
-    okr,
-    okr_core,
-    okr_criteria,
-    okr_links,
-    okr_readiness,
     plan_core,
     planning,
     project_updates,
     storage,
 )
+from .okr import api as okr_api
 from .types import Record
 
 
@@ -234,7 +230,7 @@ def period_events(
 def packaged_scope(root: Path, plan_id: str | None) -> dict[str, Any]:
     """Collect KR-linked task IDs, project IDs, and cited (sourceId, line) tuples for target plan(s)."""
     plan_svc = planning.Planning(root)
-    kr_svc = okr.KeyResults(root)
+    kr_svc = okr_api.KeyResults(root)
     target_plan_ids: set[str] = set()
     if plan_id is not None:
         _, _, plan_rec, _ = plan_svc.find("plan", plan_id)
@@ -260,16 +256,16 @@ def packaged_scope(root: Path, plan_id: str | None) -> dict[str, Any]:
         kr_count += 1
         task_ids, _ = plan_core.membership(kr_rec["body"], root=root, record=kr_rec)
         kr_task_ids.update(task_ids)
-        for ctx in okr_links.context_projects(root, kr_rec, project_cache):
+        for ctx in okr_api.context_projects(root, kr_rec, project_cache):
             kr_project_ids.add(str(ctx["id"]))
         try:
-            rows, _ = okr_core.read_ledger(kr_rec, root=root)
+            rows, _ = okr_api.read_ledger(kr_rec, root=root)
             for _, row in rows:
                 src = row.get("source")
                 if isinstance(src, dict) and src.get("id") and src.get("line"):
                     cited_sources.add((src["id"], src["line"]))
             criteria_sources: list[tuple[Any, Any]] = []
-            okr_criteria.read_criteria(kr_rec, root=root, source_lines=criteria_sources)
+            okr_api.read_criteria(kr_rec, root=root, source_lines=criteria_sources)
             for _, src in criteria_sources:
                 if isinstance(src, dict) and src.get("id") and src.get("line"):
                     cited_sources.add((src["id"], src["line"]))
@@ -281,7 +277,7 @@ def packaged_scope(root: Path, plan_id: str | None) -> dict[str, Any]:
             if task_rec.get("project"):
                 kr_project_ids.add(str(task_rec["project"]))
             try:
-                for row in okr_readiness.read_readings(task_rec, root=root):
+                for row in okr_api.read_readings(task_rec, root=root):
                     src = row.get("source")
                     if isinstance(src, dict) and src.get("id") and src.get("line"):
                         cited_sources.add((src["id"], src["line"]))

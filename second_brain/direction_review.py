@@ -7,7 +7,8 @@ from pathlib import Path
 import re
 from typing import Any, Sequence
 
-from . import brief, evidence, gantt_core, inbox_activity, okr, people, plan_core, planning, storage
+from . import brief, evidence, gantt_core, inbox_activity, people, plan_core, planning, storage
+from .okr import api as okr
 from .direction_activity import all_stream_events, resolve_sources, validate_range
 from .text_utils import normalize
 from .types import Record

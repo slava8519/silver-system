@@ -13,15 +13,13 @@ from second_brain import (
     lifecycle,
     mcp_server,
     offplan_gantt,
-    okr,
-    okr_links,
-    okr_progress,
     plan_tree_core,
     planning,
     storage,
     vault_check,
     webserver,
 )
+from second_brain.okr import okr, okr_links, okr_progress
 
 
 class Wave1ResolutionAndCascadeTests(unittest.TestCase):

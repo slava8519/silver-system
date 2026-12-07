@@ -7,7 +7,7 @@ from second_brain.cycles import Cycles
 from second_brain.gantt import Gantt
 from second_brain.gantt_feedback import GanttFeedback
 from second_brain.gantt_groups import GanttGroups
-from second_brain.okr_progress import Progress
+from second_brain.okr.api import Progress
 from second_brain.plan_tree_core import parent_links, set_parent
 
 

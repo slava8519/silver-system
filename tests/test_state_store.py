@@ -9,9 +9,6 @@ from second_brain import (
     gantt,
     lifecycle,
     mcp_server,
-    okr,
-    okr_editing,
-    okr_progress,
     plan_dates,
     plan_scope,
     plan_tree_core,
@@ -23,6 +20,7 @@ from second_brain import (
     storage,
     vault_check,
 )
+from second_brain.okr import okr, okr_editing, okr_progress
 
 
 class StateStoreTests(unittest.TestCase):

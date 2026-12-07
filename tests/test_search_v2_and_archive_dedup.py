@@ -155,7 +155,7 @@ class SearchV2AndArchiveDedupTests(unittest.TestCase):
         task = plan_svc.create_task("Собрать профиль нагрузки", project=proj["id"], due="2026-12-10")
         plan = plan_svc.create_plan("План Q4")
         plan_svc.add_task(plan["id"], task["id"])
-        from second_brain import okr as okr_mod
+        from second_brain.okr import api as okr_mod
         kr_svc = okr_mod.KeyResults(self.root)
         obj = kr_svc.create_objective("Устойчивый API", plan_id=plan["id"], direction=self.it_dir["id"])
         kr_svc.create("Время отклика", unit="ms", target="100", objective_id=obj["id"])

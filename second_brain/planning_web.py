@@ -14,8 +14,7 @@ from .gantt_feedback import GanttFeedback
 from .gantt_group_cards import work_events
 from .gantt_groups import GanttGroups
 from .offplan_gantt import OffplanGantt
-from .okr import KeyResults
-from .okr_progress import Progress, enrich_card
+from .okr.api import KeyResults, Progress, enrich_card
 from .plan_dates import Deadlines
 from .plan_scope import set_scope
 from .plan_tree_core import set_parent

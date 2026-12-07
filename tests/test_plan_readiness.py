@@ -11,7 +11,7 @@ from second_brain.interfaces.cli import okr_progress_cli
 from second_brain.cycles import Cycles
 from second_brain.gantt import Gantt
 from second_brain.gantt_feedback import GanttFeedback
-from second_brain.okr_progress import Progress
+from second_brain.okr.api import Progress
 from second_brain.plan_transaction import _journal
 from second_brain.planning import Planning
 

@@ -6,8 +6,7 @@ from second_brain import storage
 from second_brain.cycles import Cycles
 from second_brain.dependencies import Dependencies
 from second_brain.gantt import Gantt
-from second_brain.okr import KeyResults
-from second_brain.okr_progress import Progress
+from second_brain.okr.api import KeyResults, Progress
 from second_brain.planning import Planning
 from second_brain.project_gantt import ProjectGantt
 from second_brain.schedule import Schedule

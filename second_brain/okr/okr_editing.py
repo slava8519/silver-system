@@ -3,9 +3,10 @@
 from datetime import datetime, timezone
 import uuid
 
-from . import okr_links, plan_core, plan_transaction, state_store, storage
+from . import okr_links
+from .. import plan_core, plan_transaction, state_store, storage
 from .okr_core import check_revision, require_line, valid_revision
-from .teams import marker_bounds, ensure_section
+from ..teams import marker_bounds, ensure_section
 
 
 _HISTORY = ("<!-- okr-wording-history -->", "<!-- /okr-wording-history -->")

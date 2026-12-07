@@ -123,6 +123,8 @@ module = [
     "second_brain.interfaces.cli.runner",
     "second_brain.reports",
     "second_brain.reports.api",
+    "second_brain.okr",
+    "second_brain.okr.api",
 ]
 disallow_untyped_defs = true
 check_untyped_defs = true

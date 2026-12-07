@@ -4,7 +4,7 @@ from . import brief, project_layout, storage
 from .cycles import closed_metadata, frozen_rows
 from .gantt_core import changes_for, row_fields
 from .gantt_feedback import pending_task
-from .okr_progress import current_readiness
+from .okr.api import current_readiness
 from .planning import Planning
 
 

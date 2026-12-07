@@ -5,8 +5,9 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from second_brain import cycles, history_archive, okr, planning, search, search_index, storage
+from second_brain import cycles, history_archive, planning, search, search_index, storage
 from second_brain.inbox import Inbox
+from second_brain.okr import api as okr
 from second_brain.people import People
 from second_brain.reports import api as reports, weekly_report
 from second_brain.teams import Teams

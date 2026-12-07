@@ -6,8 +6,7 @@ import json
 from . import storage
 from .dependencies import dependency_history, predecessor_ids
 from .gantt_core import row_fields
-from .okr_readiness import read_readings
-from .okr_editing import manual_wording
+from .okr.api import manual_wording, read_readings
 from .plan_dates import read_history as due_history
 from .planning import Planning
 from .project_feedback import ProjectFeedback

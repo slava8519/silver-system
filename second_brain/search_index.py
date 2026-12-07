@@ -10,11 +10,11 @@ from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from urllib.parse import unquote
 
-from . import archive_reader, cycle_snapshots, okr_core, plan_core, project_layout, search_sections, state_store, storage, teams
+from . import archive_reader, cycle_snapshots, plan_core, project_layout, search_sections, state_store, storage, teams
+from .okr import okr_core
 from .markdown_sections import headings as markdown_headings, prose_lines
 from .people import People, person_placement, read_person_manager
 from .text_utils import normalize, word_stems
-
 
 _VERSION = 19  # Org structure: team & shared person profile indexing, org_entities cache, privacy-delta sync.
 MAX_PLAIN_BYTES = 2 * 1024 * 1024

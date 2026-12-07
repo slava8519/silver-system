@@ -4,7 +4,7 @@
   "oversized_files": {
     "extract_text.py": 1127,
     "mcp_compact.py": 689,
-    "okr_criteria.py": 661,
+    "okr/okr_criteria.py": 661,
     "reports/reports.py": 1097,
     "search_index.py": 1006,
     "storage.py": 972,

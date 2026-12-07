@@ -4,8 +4,7 @@ from datetime import datetime, timezone
 
 from . import state_store, storage
 from .cycle_snapshots import closed_metadata
-from .okr import KeyResults
-from .okr_core import require_line, valid_revision
+from .okr.api import KeyResults, require_line, valid_revision
 from .plan_scope_rules import (
     SCOPE_HEADING,
     SCOPE_KINDS,

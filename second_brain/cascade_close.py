@@ -10,15 +10,14 @@ from typing import Any, Mapping, Sequence
 
 from . import (
     cascade_close_plan,
-    okr_criteria,
-    okr_readiness,
     plan_core,
     planning,
     schedule,
     state_store,
     storage,
 )
-from .okr_core import valid_revision
+from .okr import api as okr_api
+from .okr.api import valid_revision
 from .types import EvidenceRef
 
 
@@ -60,7 +59,7 @@ def _prepare_task_close(
 ) -> tuple[list[tuple[Any, ...]], dict[str, Any]]:
     """Prepare atomic Markdown + Settings/State mutations for one task while preserving factual readiness."""
     rel = path.relative_to(root).as_posix()
-    latest_reading = okr_readiness.current_readiness(root, record)
+    latest_reading = okr_api.current_readiness(root, record)
     factual_val = latest_reading["value"] if latest_reading else None
     factual_count = latest_reading.get("count") if latest_reading else None
 
@@ -221,7 +220,7 @@ def _prepare_kr_criteria_ops(
     stamp: str,
 ) -> tuple[list[tuple[Any, ...]], list[dict[str, Any]]]:
     kr_path, _, kr_rec, _ = kr_entry
-    _, existing_events = okr_criteria.read_events(kr_rec, root=root)
+    _, existing_events = okr_api.read_events(kr_rec, root=root)
     clean_src = {k: v for k, v in checked_source.items() if k != "href"} if checked_source else None
     new_events: list[dict[str, Any]] = []
     resolved_criteria: list[dict[str, Any]] = []
@@ -238,12 +237,12 @@ def _prepare_kr_criteria_ops(
             "changedAt": stamp,
         })
         resolved_criteria.append({**crit, "resolution": status})
-    all_events = [okr_criteria.event_to_state(e) for e in existing_events] + [
-        okr_criteria.event_to_state(e) for e in new_events
+    all_events = [okr_api.event_to_state(e) for e in existing_events] + [
+        okr_api.event_to_state(e) for e in new_events
     ]
     check_criteria: dict[str, Any] = {}
     for item in all_events:
-        okr_criteria.replay_event(check_criteria, item)
+        okr_api.replay_event(check_criteria, item)
     s_path, s_before, s_after = state_store.prepare_domains(
         root, "key_result", kr_rec["id"], {"criteriaEvents": all_events}
     )

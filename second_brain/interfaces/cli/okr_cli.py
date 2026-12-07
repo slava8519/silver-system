@@ -200,7 +200,7 @@ def _criterion_write(service, args):
         card = service.add_criterion(args.id, title=args.title, kind=args.kind, primary=args.primary, unit=args.unit,
                                      operator=args.operator, target=args.target, baseline=baseline,
                                      revision=args.revision, request_id=args.request_id)
-        from ...okr_criteria import criterion_id
+        from ...okr.api import criterion_id
         selected = criterion_id(args.id, args.request_id)
     else:
         selected = args.criterion_id
@@ -221,15 +221,15 @@ def _criterion_write(service, args):
 
 
 def run(root, args):
-    from ...okr import KeyResults
+    from ...okr.api import KeyResults
 
     service = KeyResults(root)
     if args.command == "okr-rename":
-        from ...okr_editing import rename
+        from ...okr.api import rename
         return rename(service, args.id, kind=args.kind, title=args.title, revision=args.revision, result_id=args.result,
                       actor="ai")
     if args.command == "okr-initiative-create":
-        from ...okr_editing import create_initiative
+        from ...okr.api import create_initiative
         return create_initiative(service, args.id, title=args.title, project=args.project,
                                  revision=args.revision, request_id=args.request_id)
     if args.command == "okr-criterion-show":

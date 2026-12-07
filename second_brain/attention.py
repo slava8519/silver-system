@@ -6,7 +6,8 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, cast
 
-from . import check_snapshots, okr_core, org_graph, plan_scope_rules, project_layout, storage
+from . import check_snapshots, org_graph, plan_scope_rules, project_layout, storage
+from .okr import api as okr_api
 from .batch import Batch
 from .cycle_snapshots import closed_metadata, frozen_rows
 from .gantt_feedback import GanttFeedback
@@ -47,7 +48,7 @@ def _plan_membership_index(
     active_records = [(p, rec) for p, _, rec, _ in plan_entries if closed_by_id[rec["id"]] is None]
     active_plans = [cast("dict[str, Any]", planning_svc.plan_summary(p, rec, None)) for p, rec in active_records]
     active_ids = {rec["id"] for _, rec in active_records}
-    linked = okr_core.plan_task_ids(planning_svc.root, active_ids) if active_ids else {}
+    linked = okr_api.plan_task_ids(planning_svc.root, active_ids) if active_ids else {}
 
     # Map each task to its first active (non-excluded) plan, and track tasks
     # that belong solely to closed historical snapshots so we don't resurrect them.

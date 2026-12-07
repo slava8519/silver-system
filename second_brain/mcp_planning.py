@@ -14,7 +14,6 @@ from . import (
     gantt_feedback,
     mcp_compact,
     offplan_gantt,
-    okr,
     plan_scope,
     plan_tree_core,
     planning,
@@ -29,6 +28,7 @@ from .mcp_okr_tools import tool_okr_manage as tool_okr_manage
 from .mcp_planning_common import call_close_with_cascade, int_arg, resolve_plan_id
 from .mcp_schemas import optional_bool, optional_str, pick_id, require_bool, require_str
 from .mcp_task_tools import tool_task_manage as tool_task_manage
+from .okr import api as okr_api
 
 __all__ = ["tool_plan_gantt", "tool_task_manage", "tool_okr_manage"]
 
@@ -36,7 +36,7 @@ __all__ = ["tool_plan_gantt", "tool_task_manage", "tool_okr_manage"]
 def plan_gantt_tree(root: Path, args: dict[str, Any], *, limit: int, offset: int) -> dict[str, Any]:
     plan_id = resolve_plan_id(root, args, "id", "plan_id")
     result_id = optional_str(args, "result_id")
-    board = okr.KeyResults(root).board(plan_id)
+    board = okr_api.KeyResults(root).board(plan_id)
     entries = plan_tree_core.outline(board)
     if result_id is not None:
         entries = [e for e in entries if e["resultId"] == result_id]

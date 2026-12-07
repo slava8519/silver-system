@@ -1,7 +1,7 @@
 """A live timeline of the work explicitly assigned to one project."""
 
 from . import dependencies, storage
-from .okr_progress import current_readiness
+from .okr.api import current_readiness
 from .planning import Planning
 from .workspace import Workspace
 

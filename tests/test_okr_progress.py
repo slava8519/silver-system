@@ -13,7 +13,7 @@ from second_brain.cycles import Cycles
 from second_brain.gantt import Gantt
 from second_brain.inbox import Inbox
 from second_brain.project_gantt import ProjectGantt
-from second_brain.okr_progress import Progress, enrich_board, enrich_card
+from second_brain.okr.api import Progress, enrich_board, enrich_card
 from second_brain.refresh_planning import refresh_planning
 from second_brain.vault_check import check_vault
 
@@ -70,7 +70,7 @@ class WeightedProgress(unittest.TestCase):
             self.results.measure(kr["id"], value=100, date=future, source=source, revision=kr["revision"])
 
         # Simulate rows that older installations allowed, including in the primary metric journal.
-        with patch("second_brain.okr_core.calendar_date") as clock:
+        with patch("second_brain.okr.okr_core.calendar_date") as clock:
             clock.today.return_value = date.fromisoformat(future)
             self.reading(task, 100, date=future)
             self.results.measure(kr["id"], value=100, date=future, source=source,
@@ -237,7 +237,7 @@ class WeightedProgress(unittest.TestCase):
                 for result in goal["results"]:
                     result["progress"].pop("contributions")
 
-        with patch("second_brain.okr_progress.enrich_board", previous_format):
+        with patch("second_brain.okr.okr_progress.enrich_board", previous_format):
             cycles = Cycles(self.root)
             closed = cycles.close(self.plan, cycles.preview(self.plan)["revision"])
         path = self.root / closed["path"]

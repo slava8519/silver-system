@@ -5,9 +5,13 @@ import re
 
 from . import link_sections, plan_core, plan_transaction, planning, project_feedback, state_store, storage
 from .cycle_snapshots import closed_metadata
-from .okr import KeyResults
-from .okr_core import require_line
-from .okr_links import connections, remove_connection, strip_legacy_project_markers
+from .okr.api import (
+    KeyResults,
+    connections,
+    remove_connection,
+    require_line,
+    strip_legacy_project_markers,
+)
 from .teams import check_revision, require_revision
 
 

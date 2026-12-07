@@ -10,8 +10,7 @@ from . import brief, plan_transaction, state_store, storage
 from .cycle_snapshots import closed_metadata, frozen_rows
 from .gantt_core import empty_brief, prepare_history, row_fields, write_entry
 from .gantt_group_cards import group_entry, iter_group_entries
-from .okr import KeyResults
-from .okr_editing import manual_wording
+from .okr.api import KeyResults, manual_wording
 from .plan_tree_core import group_title, outline
 
 

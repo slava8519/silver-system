@@ -134,7 +134,7 @@ class OverviewPageTests(unittest.TestCase):
             self.browser_html("inbox", profile, "inbox-people-back.mjs")
 
     def test_create_rename_and_reopen_inline_okr_initiatives(self):
-        from second_brain.okr import KeyResults
+        from second_brain.okr.api import KeyResults
         keys = KeyResults(self.root)
         direction = storage.read_record(storage.create(self.root, "direction", "Личное"))["id"]
         plan = Planning(self.root).create_plan("Декабрь")
@@ -146,7 +146,7 @@ class OverviewPageTests(unittest.TestCase):
         self.assertEqual(initiative["title"], "Собрать аптечку")
 
     def test_okr_board_records_a_sourced_zero_after_baseline(self):
-        from second_brain.okr import KeyResults
+        from second_brain.okr.api import KeyResults
         keys = KeyResults(self.root)
         direction = storage.read_record(storage.create(self.root, "direction", "Парфюмерия"))["id"]
         plan = Planning(self.root).create_plan("Зимняя серия")

@@ -10,14 +10,12 @@ from . import (
     brief,
     direction_analytics,
     mcp_compact,
-    okr,
-    okr_editing,
-    okr_progress,
     text_utils,
 )
 from .interfaces.cli import okr_cli, okr_progress_cli
 from .mcp_planning_common import call_close_with_cascade, int_arg, resolve_plan_id
 from .mcp_schemas import optional_bool, optional_str, pick_id, request_id, require_bool, require_dict, require_str
+from .okr import api as okr_api
 
 
 def okr_board(
@@ -282,7 +280,7 @@ def tool_okr_manage(root: Path, args: dict[str, Any], *, default_compact: bool =
     limit = int_arg(args, "limit", brief.DEFAULT_LIMIT, minimum=1, maximum=100)
     offset = int_arg(args, "offset", 0, minimum=0)
     compact = optional_bool(args, "compact", default_compact)
-    service = okr.KeyResults(root)
+    service = okr_api.KeyResults(root)
     if action == "board":
         return okr_board(service, root, args, limit=limit, offset=offset, compact=compact)
     if action == "list":
@@ -338,7 +336,7 @@ def tool_okr_manage(root: Path, args: dict[str, Any], *, default_compact: bool =
     if action == "weight":
         if "weight" not in args:
             raise ValueError("Parameter 'weight' is required (number or null).")
-        weighted: dict[str, Any] = okr_progress.Progress(root).set_weight(
+        weighted: dict[str, Any] = okr_api.Progress(root).set_weight(
             pick_id(args, "id", "result_id"),
             task_id=optional_str(args, "task_id"),
             weight=args["weight"],
@@ -353,7 +351,7 @@ def tool_okr_manage(root: Path, args: dict[str, Any], *, default_compact: bool =
             limit=limit,
             offset=offset,
         )
-        prog_out: dict[str, Any] = okr_progress_cli.progress_page(okr_progress.Progress(root), proxy)
+        prog_out: dict[str, Any] = okr_progress_cli.progress_page(okr_api.Progress(root), proxy)
         return prog_out
     if action == "assign":
         assigned: dict[str, Any] = service.assign_objective(
@@ -371,7 +369,7 @@ def tool_okr_manage(root: Path, args: dict[str, Any], *, default_compact: bool =
         )
         return ctx_out
     if action == "rename":
-        renamed: dict[str, Any] = okr_editing.rename(
+        renamed: dict[str, Any] = okr_api.rename(
             service,
             require_str(args, "id"),
             kind=require_str(args, "kind"),
@@ -382,7 +380,7 @@ def tool_okr_manage(root: Path, args: dict[str, Any], *, default_compact: bool =
         )
         return renamed
     if action == "create_initiative":
-        initiative: dict[str, Any] = okr_editing.create_initiative(
+        initiative: dict[str, Any] = okr_api.create_initiative(
             service,
             pick_id(args, "id", "result_id"),
             title=require_str(args, "title"),

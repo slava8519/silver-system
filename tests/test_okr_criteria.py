@@ -9,7 +9,7 @@ from codecs import BOM_UTF8
 from second_brain import storage
 from second_brain.__main__ import command_line, run
 from second_brain.cycles import Cycles
-from second_brain.okr import KeyResults
+from second_brain.okr.api import KeyResults
 from second_brain.planning import Planning
 from second_brain.vault_check import check_vault
 
@@ -50,7 +50,7 @@ class CriteriaTests(unittest.TestCase):
         for baseline in (False, True):
             with self.assertRaisesRegex(ValueError, "будущ"):
                 self.observe(kr, 0, 100, future.isoformat(), target, baseline=baseline)
-        with patch("second_brain.okr_core.calendar_date") as clock:
+        with patch("second_brain.okr.okr_core.calendar_date") as clock:
             clock.today.return_value = future
             kr = self.observe(kr, 0, 100, future.isoformat(), target, baseline=True)
             kr = self.observe(kr, 0, 100, future.isoformat(), target)

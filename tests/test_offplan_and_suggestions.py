@@ -11,8 +11,6 @@ from second_brain import (
     direction_analytics,
     mcp_server,
     offplan_gantt,
-    okr,
-    okr_links,
     planning,
     project_membership,
     project_updates,
@@ -20,6 +18,7 @@ from second_brain import (
     vault_check,
     webserver,
 )
+from second_brain.okr import okr, okr_links
 
 
 class OffplanGanttAndSuggestionsTests(unittest.TestCase):

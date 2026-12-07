@@ -8,7 +8,8 @@ import re
 from urllib.parse import unquote
 import uuid
 
-from . import okr_core, okr_readiness, plan_core, plan_transaction, plan_tree_core, search_index, state_store, storage
+from . import plan_core, plan_transaction, plan_tree_core, search_index, state_store, storage
+from .okr import okr_core, okr_readiness
 from .cycle_snapshots import CYCLE_SEAL, closed_metadata, frozen_rows
 from .plan_core import (
     FOLDERS,

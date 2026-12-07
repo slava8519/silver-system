@@ -11,16 +11,14 @@ from . import (
     cycles,
     direction_overview,
     evidence,
-    okr,
-    okr_links,
-    okr_readiness,
     plan_core,
     plan_tree_core,
     planning,
     state_store,
     storage,
 )
-from .okr_core import measured_date, require_line
+from .okr import api as okr_api
+from .okr.api import measured_date, require_line
 from .types import EvidenceRef, Record
 
 
@@ -169,7 +167,7 @@ def _resolve_kr_target(
     task_ids: Sequence[str] | None,
     root: Path,
     plan_svc: planning.Planning,
-    kr_svc: okr.KeyResults,
+    kr_svc: okr_api.KeyResults,
     all_tasks: Mapping[str, TaskEntry],
     all_projects: Mapping[str, ProjectEntry],
 ) -> dict[str, Any]:
@@ -196,7 +194,7 @@ def _resolve_kr_target(
             pid: {"id": pid, "title": r["title"], "path": p.relative_to(root).as_posix()}
             for pid, (p, _, r, _) in all_projects.items()
         }
-        rel_projs = [str(ctx["id"]) for ctx in okr_links.context_projects(root, kr_rec, proj_cache)]
+        rel_projs = [str(ctx["id"]) for ctx in okr_api.context_projects(root, kr_rec, proj_cache)]
         for tid in candidate_task_ids:
             t_item = all_tasks.get(tid)
             if t_item and t_item[2].get("project") and t_item[2]["project"] not in rel_projs:
@@ -281,8 +279,8 @@ def _partition_candidate_tasks(
             warnings.append(f"Связанная задача не найдена: {tid}")
             continue
         t_path, t_raw, t_rec, t_hdr = all_tasks[tid]
-        cur_res = okr_readiness.current_resolution(root, t_rec, kind="task")
-        cur_readiness = okr_readiness.current_readiness(root, t_rec)
+        cur_res = okr_api.current_resolution(root, t_rec, kind="task")
+        cur_readiness = okr_api.current_readiness(root, t_rec)
         f_val = cur_readiness["value"] if cur_readiness else None
         row_info: dict[str, Any] = {
             "id": tid,
@@ -324,7 +322,7 @@ def _evaluate_candidate_projects(
             if other_tid in candidate_task_set or other_tid not in all_tasks:
                 continue
             _, _, o_rec, _ = all_tasks[other_tid]
-            o_res = okr_readiness.current_resolution(root, o_rec, kind="task")
+            o_res = okr_api.current_resolution(root, o_rec, kind="task")
             if not is_task_already_closed(o_rec, o_res):
                 outside_open.append({"id": other_tid, "title": o_rec["title"]})
         can_close = not already_closed and (target_kind == "project" or not outside_open or force_project)
@@ -365,7 +363,7 @@ def build_cascade_plan(
     task_ids: Sequence[str] | None,
 ) -> dict[str, Any]:
     plan_svc = planning.Planning(root)
-    kr_svc = okr.KeyResults(root)
+    kr_svc = okr_api.KeyResults(root)
     all_tasks, tasks_by_project, all_projects = _load_snapshot(root, plan_svc)
 
     if target_kind == "project":

@@ -15,8 +15,6 @@ from . import (
     direction_overview,
     inbox,
     inbox_core,
-    okr,
-    okr_links,
     people,
     planning,
     project_layout,
@@ -25,6 +23,7 @@ from . import (
     storage,
     teams,
 )
+from .okr import api as okr_api
 
 
 CHUNK_ID_RE = re.compile(r"^chk_[0-9a-f]{12}$")
@@ -270,7 +269,7 @@ def collect_active_krs(
     raw_projects: Sequence[tuple[Path, Mapping[str, Any]]],
 ) -> list[dict[str, Any]]:
     plan_svc = planning.Planning(root)
-    kr_svc = okr.KeyResults(root)
+    kr_svc = okr_api.KeyResults(root)
     active_plans: dict[str, str] = {}
     for _, _, p_rec, _ in plan_svc.entries("plan"):
         if cycles.closed_metadata(p_rec) is None:
@@ -289,7 +288,7 @@ def collect_active_krs(
         goal = objectives.get(kr_rec.get("objective_id"))
         if not goal:
             continue
-        ctx_ids = [str(c["id"]) for c in okr_links.context_projects(root, kr_rec, project_cache)]
+        ctx_ids = [str(c["id"]) for c in okr_api.context_projects(root, kr_rec, project_cache)]
         kr_items.append({
             "kr": kr_rec,
             "goal": goal,

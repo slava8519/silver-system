@@ -11,9 +11,10 @@ import re
 from typing import Iterable
 from urllib.parse import SplitResult, quote, unquote, urlsplit, urlunsplit
 
-from .. import cycle_snapshots, okr_core, planning, state_store, storage
+from .. import cycle_snapshots, planning, state_store, storage
 from ..gantt_group_cards import GROUP_FIELDS
 from ..markdown_sections import fenced_lines
+from ..okr.api import KR_FIELDS
 from ..types import Record
 
 
@@ -37,7 +38,7 @@ ALL_TYPES: dict[str, tuple[str, ...]] = {
     "task": planning.TASK_SCALARS,
     "plan": (cycle_snapshots.CYCLE_SEAL,),
     "objective": ("plan_id",),
-    "key_result": okr_core.KR_FIELDS,
+    "key_result": KR_FIELDS,
     "gantt_group": GROUP_FIELDS,
     "person": (),
     "team": (),

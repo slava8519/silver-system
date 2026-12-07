@@ -11,9 +11,10 @@ import re
 from typing import Any, Iterable, Iterator, Mapping, Sequence, cast
 from urllib.parse import unquote, urlsplit
 
-from . import archive_reader, cycles, dependencies, evidence, gantt_core, okr_core, okr_criteria, okr_editing, okr_links
-from . import okr_readiness, people, plan_dates, plan_scope, plan_tree_core, planning, project_feedback, project_membership
+from . import archive_reader, cycles, dependencies, evidence, gantt_core
+from . import people, plan_dates, plan_scope, plan_tree_core, planning, project_feedback, project_membership
 from . import project_updates, refresh_projects, routing, state_store, storage, teams
+from .okr import api as okr_api
 from .reports import api as reports
 from .gantt_group_cards import GROUP_FIELDS, GROUP_FOLDER
 from .markdown_sections import fenced_lines
@@ -28,7 +29,7 @@ _FIELDS: dict[str, tuple[str, ...]] = {
     "person": (*storage.PERSON_OPTIONAL_SCALARS, "contacts"),
     "team": storage.TEAM_OPTIONAL_SCALARS,
     "task": planning.TASK_SCALARS,
-    "plan": (cycles.CYCLE_SEAL,), "objective": ("plan_id",), "key_result": okr_core.KR_FIELDS, "gantt_group": GROUP_FIELDS,
+    "plan": (cycles.CYCLE_SEAL,), "objective": ("plan_id",), "key_result": okr_api.KR_FIELDS, "gantt_group": GROUP_FIELDS,
     "report_issue": reports.ISSUE_FIELDS, "report_series": reports.SERIES_FIELDS,
     "weekly_review": ("plan_id",), "report_template": reports.TEMPLATE_FIELDS,
 }
@@ -245,14 +246,14 @@ def _plan_or_kr_body_links(
     if kind == "plan":
         projects, _ = project_membership.read_members(lines, root=root, plan=record, card_path=path)
     else:
-        projects, _, _ = okr_links.context_project_rows(root, record, card_path=path)
+        projects, _, _ = okr_api.context_project_rows(root, record, card_path=path)
     for identifier, (index, _) in projects.items():
         yield identifier, "project", base + max(int(index), 0)
     if kind == "key_result":
-        rows, _ = okr_core.read_ledger(record, root=root)
+        rows, _ = okr_api.read_ledger(record, root=root)
         source_lines = [(0 if i is None else base + int(i), row["source"]) for i, row in rows]
-        okr_criteria.read_criteria(record, root=root, source_lines=source_lines)
-        okr_readiness.read_weights(record, root=root)
+        okr_api.read_criteria(record, root=root, source_lines=source_lines)
+        okr_api.read_weights(record, root=root)
         _check_sources(root, path, source_lines, report, allow_originals=True)
 
 
@@ -276,7 +277,7 @@ def _task_body_links(
         if change["field"] == "completed" for source in change["sources"]
     )
     _check_sources(root, path, completion_sources, report, prefix="completion", subject="завершения задачи", allow_originals=True)
-    readings = okr_readiness.read_readings(record, root=root)
+    readings = okr_api.read_readings(record, root=root)
     _check_sources(
         root, path, ((row["line"], row["source"]) for row in readings if row["source"]),
         report, prefix="readiness", subject="готовности задачи", allow_originals=True,
@@ -288,7 +289,7 @@ def _task_body_links(
             report.add("record.resolution", path, record["field_lines"].get("resolution"), str(error))
     present_res, raw_res = state_store.get_domain(root, "task", record["id"], "resolution")
     if present_res and raw_res is not None:
-        res_entry = okr_readiness.validate_resolution_state(raw_res, state_store.relative_path(root, "task", record["id"]))
+        res_entry = okr_api.validate_resolution_state(raw_res, state_store.relative_path(root, "task", record["id"]))
         if res_entry.get("source"):
             _check_sources(root, path, ((0, res_entry["source"]),), report, prefix="resolution", subject="закрытия задачи", allow_originals=True)
 
@@ -381,7 +382,7 @@ def _direction_or_project_body_links(
                 report.add("record.resolution", path, record["field_lines"].get("resolution"), str(error))
         present_res, raw_res = state_store.get_domain(root, "project", record["id"], "resolution")
         if present_res and raw_res is not None:
-            res_entry = okr_readiness.validate_resolution_state(raw_res, state_store.relative_path(root, "project", record["id"]))
+            res_entry = okr_api.validate_resolution_state(raw_res, state_store.relative_path(root, "project", record["id"]))
             if res_entry.get("source"):
                 _check_sources(root, path, ((0, res_entry["source"]),), report, prefix="resolution", subject="закрытия проекта", allow_originals=True)
     present_applied, raw_applied = state_store.get_domain(root, kind, record["id"], "appliedInboxEvents")
@@ -414,7 +415,7 @@ def _body_links(
     if kind in ("plan", "objective", "key_result", "gantt_group"):
         gantt_core.row_fields(record, all_entries=True, root=root)
     if kind in ("objective", "key_result", "task"):
-        okr_editing.wording_history(record, root=root)
+        okr_api.wording_history(record, root=root)
     if kind in ("plan", "key_result"):
         yield from _plan_or_kr_body_links(root, record, path, report, relative, lines, base)
     elif kind == "task":
@@ -520,7 +521,7 @@ def check_records(root: Path, report: Any) -> int:
             if kind is None:
                 continue
             if kind == "key_result":
-                record, _ = cast("tuple[Record, bytes]", okr_core.parse_key_result(path, data))
+                record, _ = cast("tuple[Record, bytes]", okr_api.parse_key_result(path, data))
             else:
                 record, _ = storage.parse_record(path, data, kinds=(kind,), optional_scalars=_FIELDS[kind])
             if not people.is_single_line(record["id"]) or not record["title"].strip():

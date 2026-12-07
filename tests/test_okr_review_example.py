@@ -4,7 +4,7 @@ from pathlib import Path
 
 from examples.okr_review_vault import generate
 from second_brain import storage
-from second_brain.okr import KeyResults
+from second_brain.okr.api import KeyResults
 
 
 class ReviewExampleTests(unittest.TestCase):

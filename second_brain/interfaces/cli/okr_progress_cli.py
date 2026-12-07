@@ -1,7 +1,7 @@
 """Compact CLI for the readiness of work and the arithmetic of a period plan."""
 
 from ... import brief
-from ...okr_progress import Progress
+from ...okr.api import Progress
 
 
 def _page_arguments(command):

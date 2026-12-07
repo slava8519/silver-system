@@ -5,8 +5,7 @@ from datetime import date
 
 from . import plan_core, storage
 from .cycles import closed_metadata, frozen_rows
-from .okr import KeyResults
-from .okr_links import context_projects
+from .okr.api import KeyResults, context_projects
 from .project_membership import included_projects
 from .workspace import Workspace
 

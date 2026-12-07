@@ -12,7 +12,6 @@ from . import (
     gantt,
     gantt_group_cards,
     gantt_groups,
-    okr_progress,
     plan_dates,
     plan_readiness,
     planning,
@@ -21,6 +20,7 @@ from . import (
 )
 from .mcp_planning_common import call_close_with_cascade, int_arg, resolve_plan_id
 from .mcp_schemas import optional_bool, optional_str, pick_id, require_str
+from .okr import api as okr_api
 
 
 def task_list(root: Path, args: dict[str, Any], *, limit: int, offset: int) -> dict[str, Any]:
@@ -195,7 +195,7 @@ def task_readiness(root: Path, args: dict[str, Any], *, limit: int, offset: int)
         )
         return plan_out
     task_id = pick_id(args, "id", "task_id")
-    svc = okr_progress.Progress(root)
+    svc = okr_api.Progress(root)
     if "value" not in args:
         readiness_out: dict[str, Any] = svc.readiness(task_id, limit=limit, offset=offset)
         return readiness_out

@@ -10,7 +10,7 @@ from examples.okr_review_vault import generate as generate_quarter
 from second_brain import storage
 from second_brain.cycles import Cycles
 from second_brain.gantt import Gantt
-from second_brain.okr import KeyResults
+from second_brain.okr.api import KeyResults
 from second_brain.planning import Planning
 from second_brain.project_membership import ProjectMembership
 

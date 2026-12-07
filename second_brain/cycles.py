@@ -20,7 +20,7 @@ from .cycle_snapshots import (
     frozen_rows,
 )
 from .gantt_groups import GanttGroups
-from .okr import KeyResults
+from .okr.api import KeyResults
 from .planning import Planning
 from .project_membership import included_projects
 

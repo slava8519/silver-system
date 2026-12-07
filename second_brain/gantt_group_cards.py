@@ -5,7 +5,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from . import brief, state_store, storage
 from .gantt_core import read_entries
-from .okr import KeyResults
+from .okr.api import KeyResults
 from .plan_tree_core import group_title, outline
 
 
