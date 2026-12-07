@@ -1,7 +1,7 @@
 ---
 type: doc
 schema_version: 1
-updated: 2026-12-02
+updated: 2026-12-07
 ---
 
 # Instructions for the Second Brain project
@@ -32,10 +32,11 @@ For product development, read `README.md`, `ROADMAP.md`, and the relevant docume
 
 ## Architecture and code quality rules
 
-- **No cross-module `_`-private access:** Never import or access `_`-prefixed symbols from another `second_brain` module (`from .mod import _x`, `from ..pkg.mod import _x`, `from second_brain.mod import _x`, `mod._x`, or `getattr(mod, "_x")`, excluding `__dunder__` names). Promote shared helpers to public APIs and route cross-domain calls through domain facades. Enforced as a ratchet by `tests/test_architecture.py` against `tests/architecture_baseline.json`.
-- **Strict layering and zero circular imports:** Maintain `0` strongly connected components (`0` SCCs) across `second_brain/`. Non-interface modules must never import interface modules (`__main__`, `webserver`, `work_control`, `web_language`, `mcp_*`, `*_cli`, `*_web`, or `interfaces.*`). Layer-0 primitives (`fs_ops`, `text_utils`, `markdown_sections`, and `types` introduced in Wave 2) must have zero internal `second_brain` imports.
+- **No cross-module `_`-private access:** Never import or access `_`-prefixed symbols from another `second_brain` module (`from .mod import _x`, `from ..pkg.mod import _x`, `from second_brain.mod import _x`, `mod._x`, or `getattr(mod, "_x")`, excluding `__dunder__` names). Promote shared helpers to public APIs and route cross-domain calls through domain facades. Enforced as a ratchet by `tests/test_architecture.py` against `tests/architecture_baseline.json` (currently `0` cross-module private accesses).
+- **Strict layering and zero circular imports:** Maintain `0` strongly connected components (`0` SCCs) across `second_brain/`. Non-interface modules must never import interface modules (`__main__`, `webserver`, `work_control`, `web_language`, `mcp_*`, `*_cli`, `*_web`, or `interfaces.*`). Layer-0 primitives (`core/fs_ops.py`, `core/text_utils.py`, `core/markdown_sections.py`, `core/types.py`) must have zero internal `second_brain` imports; `core/storage.py` may depend only on `core.{fs_ops,types}`, and `core/plan_transaction.py` / `core/state_store.py` only on `core.{storage,types}`.
+- **Domain subpackages, facades, and interface fan-out:** Keep `<= 5` root `.py` files directly in `second_brain/` (entrypoints only). Interface modules (`interfaces/{cli,mcp,web}`, `__main__`, `mcp_server`) must import domain packages (`core`, `search`, `vault`, `inbox`, `people`, `projects`, `planning`, `okr`, `reports`) only through `<domain>.api` facades (plus `core.{archive_reader,citations,evidence}`), and interface entrypoints (`__main__`, `interfaces.cli.runner`, `interfaces.cli.subcommands`, `mcp_server`, `interfaces.mcp.mcp_server`, `interfaces.web.webserver`) must stay within `<= 12` direct and `<= 12` domain-facade imports.
 - **Module and function size ceilings:** Keep new and refactored modules `<= 650` lines per file and functions/methods `<= 150` lines (outside static data tables). Existing monoliths are capped at their recorded sizes in `tests/architecture_baseline.json` and may only shrink.
-- **Type annotations and Python `>=3.9` compatibility:** Annotate parameters and return types on new and modified public functions (targeting `>= 80%` across public core modules in Wave 2+ using `second_brain/types.py`). Include `from __future__ import annotations` whenever using PEP 585/604 syntax (`list[str]`, `X | Y`) so compatibility with `requires-python = ">=3.9"` in `pyproject.toml` holds.
+- **Type annotations and Python `>=3.9` compatibility:** Annotate parameters and return types on new and modified public functions (maintaining `>= 80%` coverage across public `second_brain/core/` modules using `second_brain/core/types.py`). Include `from __future__ import annotations` whenever using PEP 585/604 syntax (`list[str]`, `X | Y`) so compatibility with `requires-python = ">=3.9"` in `pyproject.toml` holds.
 - **Zero runtime dependencies:** Keep `dependencies = []` in `pyproject.toml`. Static type checkers (`mypy` or `pyright`) and linters are dev-only tools and must never add `Requires-Dist` entries to built wheel metadata (`tests/test_packaging.py` enforces `Requires-Dist` is `None`).
 - **Node test runner `PATH`:** If `node` is not on the default non-interactive `PATH`, run `PATH="/opt/homebrew/bin:$PATH" node --test tests/*.mjs`.
 
