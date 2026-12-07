@@ -7,7 +7,8 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 
-from second_brain import okr_progress_cli, storage
+from second_brain import storage
+from second_brain.interfaces.cli import okr_progress_cli
 from second_brain.cycles import Cycles
 from second_brain.gantt import Gantt
 from second_brain.inbox import Inbox

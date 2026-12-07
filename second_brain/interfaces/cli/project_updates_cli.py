@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from . import brief, project_updates
+from ... import brief, project_updates
 
 
 def add_commands(commands):
@@ -34,7 +34,7 @@ def add_commands(commands):
 
 def run(root, args):
     if args.command == "project-history-archive":
-        from .history_archive import rotate
+        from ...history_archive import rotate
         review = json.loads(args.reviewed_links.read_text(encoding="utf-8")) if args.reviewed_links else None
         return rotate(root, args.id, as_of=args.as_of, apply=args.apply, reviewed_links=review)
     if args.command == "project-updates":

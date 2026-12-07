@@ -14,7 +14,7 @@ from second_brain.dependencies import Dependencies
 from second_brain.inbox import Inbox
 from second_brain.okr import KeyResults
 from second_brain.people import People
-from second_brain.plan_tree import set_parent
+from second_brain.plan_tree_core import set_parent
 from second_brain.planning import Planning
 from second_brain.project_membership import ProjectMembership
 from second_brain.routing import Routing

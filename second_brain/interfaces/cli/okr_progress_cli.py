@@ -1,7 +1,7 @@
 """Compact CLI for the readiness of work and the arithmetic of a period plan."""
 
-from . import brief
-from .okr_progress import Progress
+from ... import brief
+from ...okr_progress import Progress
 
 
 def _page_arguments(command):
@@ -111,14 +111,14 @@ def progress_page(service, args):
 
 def run(root, args):
     if args.command == "plan-readiness":
-        from .cycles import resolve_active_plan_id
-        from .plan_readiness import plan_readiness
+        from ...cycles import resolve_active_plan_id
+        from ...plan_readiness import plan_readiness
         plan_id = resolve_active_plan_id(root, args.plan or getattr(args, "plan_flag", None))
         return plan_readiness(root, plan_id, limit=args.limit, offset=args.offset,
                               review_on=args.review_on, candidates=args.candidates)
     service = Progress(root)
     if args.command == "okr-progress":
-        from .cycles import resolve_active_plan_id
+        from ...cycles import resolve_active_plan_id
         args.plan = resolve_active_plan_id(root, args.plan or getattr(args, "plan_flag", None))
         return progress_page(service, args)
     if args.command == "okr-weight":

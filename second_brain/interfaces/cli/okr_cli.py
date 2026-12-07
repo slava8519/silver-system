@@ -1,6 +1,6 @@
 """CLI for optional objectives and measured key results."""
 
-from . import brief, text_utils
+from ... import brief, text_utils
 
 
 def add_commands(commands):
@@ -200,7 +200,7 @@ def _criterion_write(service, args):
         card = service.add_criterion(args.id, title=args.title, kind=args.kind, primary=args.primary, unit=args.unit,
                                      operator=args.operator, target=args.target, baseline=baseline,
                                      revision=args.revision, request_id=args.request_id)
-        from .okr_criteria import criterion_id
+        from ...okr_criteria import criterion_id
         selected = criterion_id(args.id, args.request_id)
     else:
         selected = args.criterion_id
@@ -221,15 +221,15 @@ def _criterion_write(service, args):
 
 
 def run(root, args):
-    from .okr import KeyResults
+    from ...okr import KeyResults
 
     service = KeyResults(root)
     if args.command == "okr-rename":
-        from .okr_editing import rename
+        from ...okr_editing import rename
         return rename(service, args.id, kind=args.kind, title=args.title, revision=args.revision, result_id=args.result,
                       actor="ai")
     if args.command == "okr-initiative-create":
-        from .okr_editing import create_initiative
+        from ...okr_editing import create_initiative
         return create_initiative(service, args.id, title=args.title, project=args.project,
                                  revision=args.revision, request_id=args.request_id)
     if args.command == "okr-criterion-show":
@@ -246,7 +246,7 @@ def run(root, args):
     if args.command.startswith("okr-criterion-"):
         return _criterion_write(service, args)
     if args.command == "okr-plan":
-        from .cycles import resolve_active_plan_id
+        from ...cycles import resolve_active_plan_id
         plan_id = resolve_active_plan_id(root, args.id or getattr(args, "plan_flag", None))
         return board_page(service.board(plan_id), args)
     if args.command == "okr-objective-create":

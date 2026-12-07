@@ -18,7 +18,7 @@ from .okr import KeyResults
 from .okr_progress import Progress, enrich_card
 from .plan_dates import Deadlines
 from .plan_scope import set_scope
-from .plan_tree import set_parent
+from .plan_tree_core import set_parent
 from .planning import Planning
 from .project_activity import ProjectActivity
 from .project_feedback import ProjectFeedback

@@ -6,7 +6,7 @@ from second_brain import storage
 from second_brain.cycles import Cycles
 from second_brain.gantt import Gantt
 from second_brain.okr import KeyResults
-from second_brain.plan_tree import outline, set_parent
+from second_brain.plan_tree_core import outline, set_parent
 from second_brain.planning import Planning
 
 

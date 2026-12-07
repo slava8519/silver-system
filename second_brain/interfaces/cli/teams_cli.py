@@ -3,7 +3,7 @@
 import argparse
 import json
 
-from . import brief, people as people_mod, storage
+from ... import brief, people as people_mod, storage
 
 
 def _parse_contacts_arg(raw):
@@ -130,9 +130,9 @@ def add_commands(commands):
 
 def run(root, args):
     import sys
-    from . import org_graph, org_sync as org_sync_mod
-    from .people import People
-    from .teams import Teams
+    from ... import org_graph, org_sync as org_sync_mod
+    from ...people import People
+    from ...teams import Teams
 
     service = Teams(root)
     if args.command == "org-sync":

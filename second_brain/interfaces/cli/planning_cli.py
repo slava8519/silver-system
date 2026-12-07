@@ -4,7 +4,7 @@ import argparse
 import json
 import sys
 
-from . import brief, text_utils
+from ... import brief, text_utils
 
 
 def _paging(parser):
@@ -38,7 +38,7 @@ def _schedule_command(commands):
 
 
 def _schedule(root, planning, args):
-    from .schedule import Schedule
+    from ...schedule import Schedule
 
     service = Schedule(root)
     field = next((name for name in ("forecast", "completed") if hasattr(args, name)), None)
@@ -148,7 +148,7 @@ def add_commands(commands):
 
 
 def _dependency_command(root, args):
-    from .dependencies import Dependencies
+    from ...dependencies import Dependencies
 
     service = Dependencies(root)
     if args.command == "task-dependency":
@@ -177,7 +177,7 @@ def _dependency_command(root, args):
 
 
 def run(root, args):
-    from .planning import Planning
+    from ...planning import Planning
 
     planning = Planning(root)
     command = args.command
@@ -186,13 +186,13 @@ def run(root, args):
     if command in {"task-dependency", "task-scenario"}:
         return _dependency_command(root, args)
     if command in {"gantt-feedback", "gantt-reviewed"}:
-        from .gantt_feedback import GanttFeedback
+        from ...gantt_feedback import GanttFeedback
         feedback = GanttFeedback(root)
         if command == "gantt-reviewed":
             return feedback.acknowledge(args.record_id, args.token)
         return brief.page(feedback.pending(args.plan), args.limit, args.offset)
     if command in {"gantt-row", "gantt-edit"}:
-        from .gantt import Gantt
+        from ...gantt import Gantt
         gantt = Gantt(root)
         if command == "gantt-edit":
             data = json.load(sys.stdin)
@@ -202,16 +202,16 @@ def run(root, args):
             if kind == "task":
                 saved = gantt.edit({**data, "actor": "ai"}, accepted_manual_revision=args.accept_manual)
             else:
-                from .gantt_groups import GanttGroups
+                from ...gantt_groups import GanttGroups
                 saved = GanttGroups(root).edit(data.pop("planId", None), kind, data.get("id"),
                                                {**data, "actor": "ai"}, accepted_manual_revision=args.accept_manual)
             return {key: saved[key] for key in ("id", "path", "revision", "latestTotal")}
         if args.kind != "task":
-            from .gantt_groups import GanttGroups
+            from ...gantt_groups import GanttGroups
             if not args.plan:
                 raise ValueError("Укажите --plan для выбранной сводной строки.")
             if args.work_events:
-                from .gantt_group_cards import work_events
+                from ...gantt_group_cards import work_events
                 return work_events(root, args.plan, args.kind, args.row_id, limit=args.limit, offset=args.offset)
             service = GanttGroups(root)
             if args.changes:
@@ -252,11 +252,11 @@ def run(root, args):
         return {key: plan[key] for key in ("id", "title", "path", "revision")} | {"taskId": args.task_id}
     if command in {"plan-show", "plan-close"}:
         if command == "plan-close":
-            from .cycles import Cycles
+            from ...cycles import Cycles
             cycles = Cycles(root)
             plan = cycles.preview(args.plan_id) if args.apply is None else cycles.close(args.plan_id, args.apply)
         else:
-            from .cycles import resolve_active_plan_id
+            from ...cycles import resolve_active_plan_id
             plan_id = resolve_active_plan_id(root, args.plan_id or getattr(args, "plan_flag", None))
             plan = planning.view(plan_id)
         members = (row for row in plan["items"] if args.task is None or row["id"] == args.task)
@@ -266,7 +266,7 @@ def run(root, args):
             brief.clip_fields(item, (field for field in ("title", "projectTitle", "directionTitle") if field in item))
         return {**plan, **page, "planItemsTotal": len(plan["items"])}
 
-    from .plan_dates import Deadlines
+    from ...plan_dates import Deadlines
     deadlines = Deadlines(root)
     if command == "task-history":
         return brief.page(reversed(deadlines.history(args.task_id)), args.limit, args.offset)

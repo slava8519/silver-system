@@ -16,7 +16,7 @@ from second_brain import (
     okr,
     okr_links,
     okr_progress,
-    plan_tree,
+    plan_tree_core,
     planning,
     storage,
     vault_check,
@@ -181,7 +181,7 @@ class Wave1ResolutionAndCascadeTests(unittest.TestCase):
         okr_links.set_connection(kr_svc, kr["id"], proj["id"], kind="project", present=True, revision=kr_svc.show(kr["id"])["revision"])
         plan_svc.add_task(plan["id"], t2_sub["id"])
         plan_view = plan_svc.view(plan["id"])
-        plan_tree.set_parent(plan_svc, plan["id"], t2_sub["id"], t2["id"], plan_view["revision"])
+        plan_tree_core.set_parent(plan_svc, plan["id"], t2_sub["id"], t2["id"], plan_view["revision"])
 
         # Assign weights 0.2, 0.4, 0.4 on KR tasks + 1.0 on KR->Goal
         kr_rev = kr_svc.show(kr["id"])["revision"]

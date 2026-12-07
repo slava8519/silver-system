@@ -1,9 +1,9 @@
 """A period's work breakdown. Task ownership, dates and dependencies stay on the task."""
 
-from . import brief
-from .okr import KeyResults
-from .plan_scope import set_scope
-from .plan_tree_core import (
+from ... import brief
+from ...okr import KeyResults
+from ...plan_scope import set_scope
+from ...plan_tree_core import (
     PARENT_MARKER,
     legacy_parent_links,
     validate_state_parents,
@@ -13,7 +13,7 @@ from .plan_tree_core import (
     parent_links,
     set_parent,
 )
-from .planning import Planning
+from ...planning import Planning
 
 
 def add_commands(commands):

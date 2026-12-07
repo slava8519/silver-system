@@ -1,6 +1,6 @@
 """Command-line navigation through the same direct links as the workspace map."""
 
-from . import brief
+from ... import brief
 
 
 def add_commands(commands):
@@ -24,7 +24,7 @@ def add_commands(commands):
 
 
 def run(root, args):
-    from .relation_map import RelationMap
+    from ...relation_map import RelationMap
 
     service = RelationMap(root)
     if args.map_action == "source":

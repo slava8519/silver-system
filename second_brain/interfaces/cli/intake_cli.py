@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import sys
 
-from . import brief
+from ... import brief
 
 
 def add_commands(commands):
@@ -104,28 +104,28 @@ def excerpt_page(page, column):
 
 
 def run(root, args):
-    from .inbox import Inbox
-    from .people import People
+    from ...inbox import Inbox
+    from ...people import People
 
     if args.command == "inbox-archive":
-        from .inbox_archive import archive_inbox
+        from ...inbox_archive import archive_inbox
         return archive_inbox(root, apply=args.apply, limit=args.limit)
     if args.command == "inbox-text":
-        from .capture import Capture, MAX_TEXT_BYTES
+        from ...capture import Capture, MAX_TEXT_BYTES
         raw = sys.stdin.buffer.read(MAX_TEXT_BYTES + 1)
         if len(raw) > MAX_TEXT_BYTES:
             raise ValueError("Максимальный размер текста — 1 МиБ.")
         return Capture(root).save_text(raw.decode("utf-8"), args.title)
     if args.command == "inbox-file":
-        from .capture import Capture, MAX_FILE_BYTES
+        from ...capture import Capture, MAX_FILE_BYTES
         path = args.file.expanduser()
         if not path.is_file():
             raise ValueError("Укажите путь к обычному файлу.")
         with path.open("rb") as stream:
             return Capture(root).save_file(path.name, stream.read(MAX_FILE_BYTES + 1))
     if args.command in {"inbox-new", "inbox-rules", "inbox-rule", "inbox-triage", "inbox-apply", "inbox-resolve"}:
-        from .batch import Batch
-        from .routing import Routing
+        from ...batch import Batch
+        from ...routing import Routing
 
         if args.command == "inbox-rules":
             rules = Routing(root).rules()
@@ -167,7 +167,7 @@ def run(root, args):
             request["remaining"] = args.remaining
         return Inbox(root).process(request)
     if args.command == "people":
-        from . import org_graph
+        from ... import org_graph
         return org_graph.list_people(
             root,
             match=args.match,

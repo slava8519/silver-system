@@ -7,7 +7,8 @@ from pathlib import Path
 import stat
 from typing import Any
 
-from . import batch, brief, capture, extract_text, inbox, inbox_archive, inbox_chunks, intake_cli, routing
+from . import batch, brief, capture, extract_text, inbox, inbox_archive, inbox_chunks, routing
+from .interfaces.cli import intake_cli
 from .mcp_schemas import int_param, optional_bool, optional_str, pick_id, require_dict, require_str
 
 

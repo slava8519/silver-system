@@ -12,7 +12,7 @@ from typing import Any, Iterable, Iterator, Mapping, Sequence, cast
 from urllib.parse import unquote, urlsplit
 
 from . import archive_reader, cycles, dependencies, evidence, gantt_core, okr_core, okr_criteria, okr_editing, okr_links
-from . import okr_readiness, people, plan_dates, plan_scope, plan_tree, planning, project_feedback, project_membership
+from . import okr_readiness, people, plan_dates, plan_scope, plan_tree_core, planning, project_feedback, project_membership
 from . import project_updates, refresh_projects, reports, routing, state_store, storage, teams
 from .gantt_group_cards import GROUP_FIELDS, GROUP_FOLDER
 from .markdown_sections import fenced_lines
@@ -235,7 +235,7 @@ def _plan_or_kr_body_links(
             cycles.frozen_rows(record, closed)
             return
         plan_scope.decisions(record, root=root)
-        plan_tree.check_parents(plan_tree.parent_links(record["body"], root=root, plan_id=record["id"]))
+        plan_tree_core.check_parents(plan_tree_core.parent_links(record["body"], root=root, plan_id=record["id"]))
     task_ids, task_lines, _, _ = planning.plan_core.membership_lines(
         record["body"], root=root, record=record, card_path=path
     )

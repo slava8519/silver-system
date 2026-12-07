@@ -118,6 +118,9 @@ module = [
     "second_brain.workspace_web",
     "second_brain.intake_web",
     "second_brain.__main__",
+    "second_brain.interfaces",
+    "second_brain.interfaces.cli",
+    "second_brain.interfaces.cli.runner",
 ]
 disallow_untyped_defs = true
 check_untyped_defs = true

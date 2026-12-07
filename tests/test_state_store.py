@@ -14,7 +14,7 @@ from second_brain import (
     okr_progress,
     plan_dates,
     plan_scope,
-    plan_tree,
+    plan_tree_core,
     planning,
     project_membership,
     refresh_projects,
@@ -51,11 +51,11 @@ class StateStoreTests(unittest.TestCase):
         task_md_before = (self.root / child["path"]).read_bytes()
 
         # 1. Plan parent hierarchy -> Settings/State/plans/<id>.json
-        r_parent = plan_tree.set_parent(self.planning, plan["id"], child["id"], parent["id"], plan["revision"])
+        r_parent = plan_tree_core.set_parent(self.planning, plan["id"], child["id"], parent["id"], plan["revision"])
         self.assertNotEqual(r_parent["revision"], plan["revision"])
         self.assertEqual((self.root / plan["path"]).read_bytes(), plan_md_before)
         with self.assertRaises(storage.ConflictError):
-            plan_tree.set_parent(self.planning, plan["id"], child["id"], None, plan["revision"])
+            plan_tree_core.set_parent(self.planning, plan["id"], child["id"], None, plan["revision"])
 
         # 2. Plan scope exclusions -> Settings/State/plans/<id>.json
         r_scope = plan_scope.set_scope(self.root, plan["id"], "task", child["id"], "Вне расчёта", r_parent["revision"])
@@ -148,7 +148,7 @@ class StateStoreTests(unittest.TestCase):
         for t in (parent, child):
             self.planning.add_task(plan["id"], t["id"])
         rev = self.planning.view(plan["id"])["revision"]
-        rev = plan_tree.set_parent(self.planning, plan["id"], child["id"], parent["id"], rev)["revision"]
+        rev = plan_tree_core.set_parent(self.planning, plan["id"], child["id"], parent["id"], rev)["revision"]
         plan_scope.set_scope(self.root, plan["id"], "task", child["id"], "Отложено", rev)
         ready = self.progress.set_readiness(
             child["id"], value="75", date="2026-11-23", kind="fact", actor="ai",

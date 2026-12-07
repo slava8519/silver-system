@@ -488,7 +488,7 @@ class GanttInterfaces(unittest.TestCase):
         self.assertEqual(self.cli(*args, "--limit", "1", "--offset", "1")["latest"], second["latest"])
 
     def test_child_events_are_attributed_scoped_and_separate_in_http_and_cli(self):
-        from second_brain.plan_tree import set_parent
+        from second_brain.plan_tree_core import set_parent
         service, plan, goal, kr, source = self.group_fixture()
         tasks = [self.planning.create_task(title) for title in ("Сверить серию", "Проверить пробу", "Вне цели")]
         parent, child, outside = tasks

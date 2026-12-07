@@ -6,7 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from second_brain import okr_progress_cli, state_store, storage
+from second_brain import state_store, storage
+from second_brain.interfaces.cli import okr_progress_cli
 from second_brain.cycles import Cycles
 from second_brain.gantt import Gantt
 from second_brain.gantt_feedback import GanttFeedback

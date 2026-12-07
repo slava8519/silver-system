@@ -16,15 +16,15 @@ from . import (
     offplan_gantt,
     okr,
     plan_scope,
-    plan_tree,
+    plan_tree_core,
     planning,
     project_activity,
-    project_activity_cli,
     project_feedback,
     project_gantt,
     project_membership,
     text_utils,
 )
+from .interfaces.cli import project_activity_cli
 from .mcp_okr_tools import tool_okr_manage as tool_okr_manage
 from .mcp_planning_common import call_close_with_cascade, int_arg, resolve_plan_id
 from .mcp_schemas import optional_bool, optional_str, pick_id, require_bool, require_str
@@ -37,7 +37,7 @@ def plan_gantt_tree(root: Path, args: dict[str, Any], *, limit: int, offset: int
     plan_id = resolve_plan_id(root, args, "id", "plan_id")
     result_id = optional_str(args, "result_id")
     board = okr.KeyResults(root).board(plan_id)
-    entries = plan_tree.outline(board)
+    entries = plan_tree_core.outline(board)
     if result_id is not None:
         entries = [e for e in entries if e["resultId"] == result_id]
         if not entries:
@@ -185,7 +185,7 @@ def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool =
         if "parent_id" not in args:
             raise ValueError("Provide 'parent_id' (task ID or null to clear).")
         parent_id = require_str(args, "parent_id") if args["parent_id"] is not None else None
-        parent_out: dict[str, Any] = plan_tree.set_parent(
+        parent_out: dict[str, Any] = plan_tree_core.set_parent(
             planning.Planning(root),
             pick_id(args, "id", "plan_id"),
             require_str(args, "task_id"),

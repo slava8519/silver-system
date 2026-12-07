@@ -11,10 +11,10 @@ from . import (
     history_archive,
     mcp_compact,
     project_updates,
-    report_cli,
     reports,
     weekly_report,
 )
+from .interfaces.cli import report_cli
 from .mcp_schemas import int_param, optional_bool, optional_str, pick_id, require_str
 
 

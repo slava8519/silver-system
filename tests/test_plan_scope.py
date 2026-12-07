@@ -3,7 +3,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from second_brain import okr_progress_cli, plan_tree, storage
+from second_brain import storage
+from second_brain.interfaces.cli import okr_progress_cli, plan_tree
 from second_brain.cycles import Cycles
 from second_brain.gantt import Gantt
 from second_brain.okr_progress import Progress, enrich_card

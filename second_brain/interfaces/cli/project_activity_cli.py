@@ -1,7 +1,7 @@
 """Bounded command-line views of the project catalogue and the actual project chart."""
 
-from . import brief
-from .project_activity import ProjectActivity
+from ... import brief
+from ...project_activity import ProjectActivity
 
 
 def add_commands(commands):
@@ -80,11 +80,11 @@ def run(root, args):
         if args.history:
             if args.project or args.revision:
                 raise ValueError("Для просмотра истории достаточно ID плана.")
-            from .project_feedback import ProjectFeedback
+            from ...project_feedback import ProjectFeedback
             return ProjectFeedback(root).history(args.plan_id, pending=args.pending, limit=args.limit, offset=args.offset)
         if args.pending or not args.revision or bool(args.task) != bool(args.project):
             raise ValueError("Для записи укажите --revision, а для выбора работы вместе с --task укажите --project.")
-        from .project_membership import ProjectMembership
+        from ...project_membership import ProjectMembership
         service = ProjectMembership(root)
         if args.task:
             return service.add_task(args.plan_id, args.project, args.task, revision=args.revision, actor="ai")
@@ -93,7 +93,7 @@ def run(root, args):
     if args.command == "activity-list":
         result = activity_page(ProjectActivity(root).catalog(), args)
     else:
-        from .project_gantt import ProjectGantt
+        from ...project_gantt import ProjectGantt
         chart = ProjectGantt(root).view(args.id)
         query = args.match.strip().casefold()
         rows = brief.page((r for r in chart["items"] if _matches(r, query)), args.limit, args.offset)

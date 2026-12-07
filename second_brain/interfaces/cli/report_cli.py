@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import sys
 
-from . import brief
+from ... import brief
 
 
 def add_commands(commands):
@@ -87,7 +87,7 @@ def issue_receipt(result):
 
 
 def run(root, args):
-    from . import reports
+    from ... import reports
 
     if args.command == "report-list":
         return reports.list_issues(root, series_id=args.series, match=args.match, status=args.status,

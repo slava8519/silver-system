@@ -11,12 +11,11 @@ from . import (
     direction_analytics,
     mcp_compact,
     okr,
-    okr_cli,
     okr_editing,
     okr_progress,
-    okr_progress_cli,
     text_utils,
 )
+from .interfaces.cli import okr_cli, okr_progress_cli
 from .mcp_planning_common import call_close_with_cascade, int_arg, resolve_plan_id
 from .mcp_schemas import optional_bool, optional_str, pick_id, request_id, require_bool, require_dict, require_str
 
