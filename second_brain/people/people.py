@@ -10,8 +10,8 @@ import stat
 from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence, cast
 from urllib.parse import quote
 
-from . import entry_matcher, link_sections, state_store, storage
-from .markdown_sections import fenced_lines as fenced_lines
+from .. import entry_matcher, link_sections, state_store, storage
+from ..markdown_sections import fenced_lines as fenced_lines
 from .people_facts import (
     FACT_FIELDS as FACT_FIELDS,
     FACT_KINDS as FACT_KINDS,
@@ -29,8 +29,8 @@ from .people_facts import (
     parse_markup as parse_markup,
     selected_id as selected_id,
 )
-from .text_utils import normalize
-from .types import Record
+from ..text_utils import normalize
+from ..types import Record
 
 
 MANAGER_HEADING = "## Руководитель"

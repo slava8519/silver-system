@@ -3,7 +3,7 @@
 import sqlite3
 
 from . import brief, search, storage
-from .refresh_people import refresh_people
+from .people.api import refresh_people
 from .refresh_planning import refresh_planning
 from .refresh_projects import refresh_projects
 from .workspace import Workspace

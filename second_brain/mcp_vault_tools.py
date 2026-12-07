@@ -12,7 +12,6 @@ from . import (
     inbox_activity,
     lifecycle,
     mcp_compact,
-    org_graph,
     query as vault_query,
     refresh,
     relation_map,
@@ -24,6 +23,7 @@ from . import (
     workspace,
 )
 from .mcp_schemas import format_error, int_param, optional_bool, optional_str, require_str
+from .people.api import owner_context
 
 
 def _int_arg(
@@ -213,7 +213,7 @@ def tool_vault_search(root: Path, args: dict[str, Any]) -> dict[str, Any]:
         result["warnings"] = warnings
     if with_owner_context:
         ctx_limit = min(limit, 20)
-        result["ownerContext"] = brief.owner_context(org_graph.owner_context(root, limit=ctx_limit))
+        result["ownerContext"] = brief.owner_context(owner_context(root, limit=ctx_limit))
     return result
 
 

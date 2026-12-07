@@ -7,7 +7,8 @@ from pathlib import Path
 import re
 import stat
 
-from . import people, state_store, storage
+from . import state_store, storage
+from .people import people
 
 
 EXTENSIONS = {".md", ".txt"}

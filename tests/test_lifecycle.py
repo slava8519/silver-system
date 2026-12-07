@@ -7,18 +7,18 @@ import unittest
 from unittest.mock import patch
 
 from examples.inbox_vault import generate as generate_inbox_vault
-from second_brain import lifecycle, people, state_store, storage, vault_check
+from second_brain import lifecycle, state_store, storage, vault_check
 from second_brain.batch import Batch
 from second_brain.cycles import Cycles
 from second_brain.dependencies import Dependencies
 from second_brain.inbox import Inbox
 from second_brain.okr.api import KeyResults
-from second_brain.people import People
+from second_brain.people import people
+from second_brain.people.api import People, Teams
 from second_brain.plan_tree_core import set_parent
 from second_brain.planning import Planning
 from second_brain.project_membership import ProjectMembership
 from second_brain.routing import Routing
-from second_brain.teams import Teams
 
 
 class LifecycleTests(unittest.TestCase):

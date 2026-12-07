@@ -44,8 +44,7 @@ INCOMING = {
 
 def _add_teams(root, directions):
     """Give the optional people exercise an explicitly fictional owner and three groups."""
-    from second_brain.people import People
-    from second_brain.teams import Teams
+    from second_brain.people.api import People, Teams
 
     teams, inbox = Teams(root), Inbox(root)
     owner = teams.create_person("Александра Орлова", request_id="people-practice/owner")

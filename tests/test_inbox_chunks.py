@@ -6,15 +6,14 @@ import unittest
 from second_brain import (
     inbox_chunks,
     mcp_server,
-    people,
     planning,
     project_updates,
     routing,
     storage,
-    teams,
     vault_check,
 )
 from second_brain.okr import api as okr
+from second_brain.people import people, teams
 
 
 class InboxChunksStage4Tests(unittest.TestCase):

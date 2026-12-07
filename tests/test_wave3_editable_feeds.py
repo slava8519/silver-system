@@ -10,14 +10,14 @@ import unittest
 from second_brain import (
     lifecycle,
     project_updates,
-    refresh_people,
     state_store,
     storage,
     vault_check,
 )
 from second_brain.gantt import Gantt
 from second_brain.inbox import Inbox
-from second_brain.people import People
+from second_brain.people import api as people_api
+from second_brain.people.api import People
 from second_brain.planning import Planning
 
 
@@ -131,7 +131,7 @@ class Wave3PureCommonMarkFeedsTests(unittest.TestCase):
         )
         before_refresh_md = person_path.read_bytes()
         with storage.write_lock(self.root):
-            ref = refresh_people.refresh_people(self.root)
+            ref = people_api.refresh_people(self.root)
         self.assertEqual(ref["historyAdded"], 1)
         self.assertEqual(person_path.read_bytes(), before_refresh_md)
         self.assertNotIn("<!--", person_path.read_text(encoding="utf-8"))

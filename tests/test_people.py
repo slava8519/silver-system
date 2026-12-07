@@ -7,7 +7,7 @@ import unittest
 
 from second_brain import storage
 from second_brain.__main__ import command_line, run
-from second_brain.people import People
+from second_brain.people.api import People
 
 
 class PeopleTests(unittest.TestCase):
@@ -169,7 +169,8 @@ class PeopleTests(unittest.TestCase):
             self.people.detail(self.person["id"])
 
     def test_apply_and_correct_on_legacy_brain_fact_card_preserve_all_facts(self):
-        from second_brain import people as people_mod, state_store
+        from second_brain import state_store
+        from second_brain.people import api as people_mod
 
         path = self.root / self.person["path"]
         _, hdr = storage.parse_record(path, path.read_bytes(), kinds={"person"})

@@ -8,7 +8,7 @@ from urllib.parse import unquote
 from .. import link_sections, plan_core, plan_transaction, state_store, storage
 from .okr_core import check_revision, parse_key_result, require_line, valid_revision
 from .okr_readiness import WEIGHT_MARKER, read_weights, weights_to_state
-from ..teams import marker_bounds, ensure_section
+from ..people.api import marker_bounds, ensure_section
 
 
 _PROJECTS = ("<!-- okr-projects -->", "<!-- /okr-projects -->")

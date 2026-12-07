@@ -1,0 +1,103 @@
+"""Public facade for the people domain."""
+
+from __future__ import annotations
+
+from .org_graph import build_server_instructions as build_server_instructions
+from .org_graph import list_people as list_people
+from .org_graph import org_chain as org_chain
+from .org_graph import org_tree as org_tree
+from .org_graph import owner_anchor as owner_anchor
+from .org_graph import owner_context as owner_context
+from .org_sync import org_sync as org_sync
+from .people import MANAGER_HEADING as MANAGER_HEADING
+from .people import PLACEMENTS as PLACEMENTS
+from .people import People as People
+from .people import person_placement as person_placement
+from .people import read_person_manager as read_person_manager
+from .people_facts import FACT_KINDS as FACT_KINDS
+from .people_facts import FACT_MARKER as FACT_MARKER
+from .people_facts import VERSION_MARKER as VERSION_MARKER
+from .people_facts import fact_id as fact_id
+from .people_facts import format_clean_fact_block as format_clean_fact_block
+from .people_facts import format_marker as format_marker
+from .people_facts import insert_fact_into_section as insert_fact_into_section
+from .people_facts import is_single_line as is_single_line
+from .people_facts import load_state_facts as load_state_facts
+from .people_facts import parse_facts as parse_facts
+from .people_facts import parse_markup as parse_markup
+from .people_facts import selected_id as selected_id
+from .refresh_people import refresh_people as refresh_people
+from .teams import CONTEXT_MARKERS as CONTEXT_MARKERS
+from .teams import LEADS_HEADING as LEADS_HEADING
+from .teams import OWNER_PROFILE_PATH as OWNER_PROFILE_PATH
+from .teams import PARENT_HEADING as PARENT_HEADING
+from .teams import ROSTER_MARKERS as ROSTER_MARKERS
+from .teams import TEAM_KINDS as TEAM_KINDS
+from .teams import Teams as Teams
+from .teams import check_parent_cycle as check_parent_cycle
+from .teams import check_revision as check_revision
+from .teams import ensure_section as ensure_section
+from .teams import identity_link as identity_link
+from .teams import link_marker as link_marker
+from .teams import link_sections as link_sections
+from .teams import marker_bounds as marker_bounds
+from .teams import read_group_leads as read_group_leads
+from .teams import read_group_links as read_group_links
+from .teams import read_group_parent as read_group_parent
+from .teams import read_group_summary as read_group_summary
+from .teams import read_owner_links as read_owner_links
+from .teams import remove_marked_link as remove_marked_link
+from .teams import require_revision as require_revision
+from .teams import strip_legacy_owner_markers as strip_legacy_owner_markers
+from .teams import strip_legacy_team_markers as strip_legacy_team_markers
+
+__all__ = [
+    "CONTEXT_MARKERS",
+    "FACT_KINDS",
+    "FACT_MARKER",
+    "LEADS_HEADING",
+    "MANAGER_HEADING",
+    "OWNER_PROFILE_PATH",
+    "PARENT_HEADING",
+    "PLACEMENTS",
+    "People",
+    "ROSTER_MARKERS",
+    "TEAM_KINDS",
+    "Teams",
+    "VERSION_MARKER",
+    "build_server_instructions",
+    "check_parent_cycle",
+    "check_revision",
+    "ensure_section",
+    "fact_id",
+    "format_clean_fact_block",
+    "format_marker",
+    "identity_link",
+    "insert_fact_into_section",
+    "is_single_line",
+    "link_marker",
+    "link_sections",
+    "list_people",
+    "load_state_facts",
+    "marker_bounds",
+    "org_chain",
+    "org_sync",
+    "org_tree",
+    "owner_anchor",
+    "owner_context",
+    "parse_facts",
+    "parse_markup",
+    "person_placement",
+    "read_group_leads",
+    "read_group_links",
+    "read_group_parent",
+    "read_group_summary",
+    "read_owner_links",
+    "read_person_manager",
+    "refresh_people",
+    "remove_marked_link",
+    "require_revision",
+    "selected_id",
+    "strip_legacy_owner_markers",
+    "strip_legacy_team_markers",
+]

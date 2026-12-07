@@ -8,7 +8,8 @@ from pathlib import Path
 import re
 import stat
 
-from . import inbox_archive, inbox_core, people, state_store, storage
+from . import inbox_archive, inbox_core, state_store, storage
+from .people import people
 from .inbox_core import (
     EXTENSIONS,
     KINDS,

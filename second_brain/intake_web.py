@@ -10,13 +10,13 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote
 
-from . import brief, org_graph, report_web, state_store, storage, web_language
+from . import brief, report_web, state_store, storage, web_language
 from .batch import Batch
 from .citations import line_ref
 from .gantt import Gantt
 from .guide_web import handbook
 from .inbox import Inbox
-from .people import People
+from .people.api import People, list_people
 from .planning import Planning
 from .query import WorkspaceQuery
 from .reports.api import read_issue_source
@@ -95,7 +95,7 @@ def intake_or_people_route(
         payload = Inbox(root).preview(params.get("path", ""), int(params.get("start", 1)), int(params.get("limit", 30)))
         return 200, payload, "application/json; charset=utf-8", None
     if path == "/api/people":
-        payload = org_graph.list_people(
+        payload = list_people(
             root,
             match=params.get("match", ""),
             direction_id=params.get("direction"),

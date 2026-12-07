@@ -6,9 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
 
-from . import org_graph
-from .people import People
-from .teams import Teams
+from .people.api import People, Teams, org_chain, org_tree, owner_context
 
 _READ_PATHS = frozenset({
     "/api/teams",
@@ -34,7 +32,7 @@ def team_read_request(root: Path, path: str, data: Mapping[str, Any]) -> dict[st
     service = Teams(root)
     if path == "/api/org/tree":
         depth = int(data.get("depth", 5))
-        return org_graph.org_tree(
+        return org_tree(
             root,
             root_id=data.get("rootId") or None,
             depth=depth,
@@ -42,7 +40,7 @@ def team_read_request(root: Path, path: str, data: Mapping[str, Any]) -> dict[st
             include_inactive=data.get("includeInactive") in ("1", "true"),
         )
     if path == "/api/org/chain":
-        return org_graph.org_chain(
+        return org_chain(
             root,
             data.get("id", ""),
             include_peers=data.get("includePeers") in ("1", "true"),
@@ -55,7 +53,7 @@ def team_read_request(root: Path, path: str, data: Mapping[str, Any]) -> dict[st
         return cast("dict[str, Any]", service.show(data.get("id"), limit=limit, offset=offset))
     if path == "/api/person/teams":
         return cast("dict[str, Any]", service.for_person(data.get("id"), match=data.get("match", ""), limit=limit, offset=offset))
-    return org_graph.owner_context(root, limit=limit, offset=offset)
+    return owner_context(root, limit=limit, offset=offset)
 
 
 def team_write_request(root: Path, path: str, data: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:

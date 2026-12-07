@@ -5,8 +5,7 @@ import unittest
 
 from examples.inbox_vault import generate
 from second_brain.__main__ import command_line, run
-from second_brain.people import People
-from second_brain.teams import Teams
+from second_brain.people.api import People, Teams
 from second_brain.workspace import Workspace
 
 

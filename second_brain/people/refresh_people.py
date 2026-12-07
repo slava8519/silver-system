@@ -1,7 +1,8 @@
 """Record observed edits of existing shared person facts during a vault refresh."""
 
-from . import entry_matcher, people, state_store, storage
-from .inbox import Inbox
+from .. import entry_matcher, state_store, storage
+from ..inbox import Inbox
+from . import people
 
 
 def refresh_people(root):

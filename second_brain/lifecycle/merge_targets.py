@@ -7,7 +7,8 @@ from pathlib import Path
 import re
 from typing import Any, Mapping
 
-from .. import inbox_core, link_sections, people, state_store, storage, teams
+from .. import inbox_core, link_sections, state_store, storage
+from ..people import api as people_api
 from .common import iter_md_files, rewrite_links_in_text, split_frontmatter
 
 
@@ -23,7 +24,7 @@ def _replace_marker_and_link_on_line(
     new_path: Path,
     new_label: str,
 ) -> str:
-    marker = teams.link_marker(line, entity)
+    marker = people_api.link_marker(line, entity)
     if marker is None:
         return line
     before = line[:marker.start()]
@@ -106,14 +107,14 @@ def _rewrite_receipt_for_merge(
             continue
 
         if stripped.startswith(inbox_core.BATCH_MARKER):
-            event = people.parse_markup(stripped, inbox_core.BATCH_MARKER)
+            event = people_api.parse_markup(stripped, inbox_core.BATCH_MARKER)
             if event.get("op") == "step":
                 step = event.get("result")
                 if isinstance(step, dict) and step.get("kind") == "person" and step.get("person") == merge_id:
                     step["person"] = keep_id
                     if "path" in step:
                         step["path"] = keep_rel
-                    output.append(people.format_marker(inbox_core.BATCH_MARKER, event) + ending)
+                    output.append(people_api.format_marker(inbox_core.BATCH_MARKER, event) + ending)
                     changed = True
                     continue
             output.append(raw_line)
@@ -196,15 +197,15 @@ def prepare_group_updates(
     updates: list[tuple[Any, ...]] = []
     updated_paths: list[str] = []
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    for g_path, g_before, g_record, g_header in teams.Teams(root).groups():
+    for g_path, g_before, g_record, g_header in people_api.Teams(root).groups():
         g_lines = g_record["body"].splitlines(keepends=True)
         is_legacy = (
-            teams.ROSTER_MARKERS[0] in g_record["body"]
-            or teams.ROSTER_MARKERS[1] in g_record["body"]
+            people_api.ROSTER_MARKERS[0] in g_record["body"]
+            or people_api.ROSTER_MARKERS[1] in g_record["body"]
             or "<!-- person-id:" in g_record["body"]
         )
-        links, _ = teams.read_group_links(root, g_path, g_record)
-        leads, _ = teams.read_group_leads(root, g_path, g_record)
+        links, _ = people_api.read_group_links(root, g_path, g_record)
+        leads, _ = people_api.read_group_leads(root, g_path, g_record)
         in_members = merge_id in links
         in_leads = merge_id in leads
         if not in_members and not in_leads:
@@ -217,12 +218,12 @@ def prepare_group_updates(
             if idx < 0:
                 return
             if has_keep:
-                if legacy_marker and teams.link_marker(g_lines[idx], "person") is not None:
-                    teams.remove_marked_link(g_lines, idx, "person")
+                if legacy_marker and people_api.link_marker(g_lines[idx], "person") is not None:
+                    people_api.remove_marked_link(g_lines, idx, "person")
                 else:
                     link_sections.remove_clean_link(g_lines, idx, root=root, card_dir=g_path.parent, norm_rel=merge_rel)
             else:
-                if legacy_marker and teams.link_marker(g_lines[idx], "person") is not None:
+                if legacy_marker and people_api.link_marker(g_lines[idx], "person") is not None:
                     g_lines[idx] = _replace_marker_and_link_on_line(
                         g_lines[idx], root, g_path.parent, "person",
                         merge_id, keep_id, merge_rel, merge_path, keep_path, keep_record["title"],
@@ -249,9 +250,9 @@ def prepare_group_updates(
             else:
                 _rewrite_or_remove_idx(idx, keep_id in leads, legacy_marker=False)
         if is_legacy and in_members:
-            teams.strip_legacy_team_markers(g_lines)
+            people_api.strip_legacy_team_markers(g_lines)
         g_after = g_header + "".join(g_lines).encode("utf-8")
-        storage.parse_record(g_path, g_after, kinds=teams.TEAM_KINDS)
+        storage.parse_record(g_path, g_after, kinds=people_api.TEAM_KINDS)
         updates.append((g_path, g_before, g_after))
         updated_paths.append(g_path.relative_to(root).as_posix())
 
@@ -296,7 +297,7 @@ def prepare_group_updates(
         hist = list(existing_hist) if isinstance(existing_hist, list) else []
         hist.append({
             "updated": stamp,
-            "message": f"Объединён участник · {teams.identity_link(merge_link, merge_id)} → {teams.identity_link(keep_link, keep_id)}",
+            "message": f"Объединён участник · {people_api.identity_link(merge_link, merge_id)} → {people_api.identity_link(keep_link, keep_id)}",
         })
         state_updates["history"] = hist
         s_path, s_before, s_after = state_store.prepare_domains(
@@ -320,11 +321,11 @@ def prepare_person_manager_updates(
     merge_rel = merge_path.relative_to(root).as_posix()
     updates: list[tuple[Any, ...]] = []
     updated_paths: list[str] = []
-    service = people.People(root)
+    service = people_api.People(root)
     for p_path, p_before, p_record in service.cards():
         if p_record["id"] in (keep_id, merge_id):
             continue
-        mgr_id, mgr_idx, _ = people.read_person_manager(root, p_path, p_record)
+        mgr_id, mgr_idx, _ = people_api.read_person_manager(root, p_path, p_record)
         if mgr_id != merge_id:
             continue
         p_header, p_body_bytes = split_frontmatter(p_before)
@@ -359,14 +360,14 @@ def prepare_owner_update(
     merge_record: Mapping[str, Any],
 ) -> list[tuple[Any, ...]]:
     """Prepare Settings/Owner.md + Settings/State/owner/profile.json edit if owner points to merge_id."""
-    owner_path = storage.inside_vault(root, teams.OWNER_PROFILE_PATH)
+    owner_path = storage.inside_vault(root, people_api.OWNER_PROFILE_PATH)
     if not owner_path.is_file():
         return []
     owner_before = owner_path.read_bytes()
     owner_text = owner_before.decode("utf-8")
     owner_lines = owner_text.splitlines(keepends=True)
-    is_legacy = teams.CONTEXT_MARKERS[0] in owner_text or teams.CONTEXT_MARKERS[1] in owner_text or "<!-- owner-id:" in owner_text
-    refs, _ = teams.read_owner_links(root, owner_path, owner_lines)
+    is_legacy = people_api.CONTEXT_MARKERS[0] in owner_text or people_api.CONTEXT_MARKERS[1] in owner_text or "<!-- owner-id:" in owner_text
+    refs, _ = people_api.read_owner_links(root, owner_path, owner_lines)
     keep_id, merge_id = keep_record["id"], merge_record["id"]
     if "owner" not in refs or refs["owner"][0] != merge_id:
         return []
@@ -376,7 +377,7 @@ def prepare_owner_update(
     merge_link = storage.markdown_link(merge_record["title"], merge_path, owner_path.parent)
     keep_link = storage.markdown_link(keep_record["title"], keep_path, owner_path.parent)
     if idx >= 0:
-        if is_legacy and teams.link_marker(owner_lines[idx], "owner") is not None:
+        if is_legacy and people_api.link_marker(owner_lines[idx], "owner") is not None:
             owner_lines[idx] = _replace_marker_and_link_on_line(
                 owner_lines[idx], root, owner_path.parent, "owner",
                 merge_id, keep_id, merge_rel, merge_path, keep_path, keep_record["title"],
@@ -391,13 +392,13 @@ def prepare_owner_update(
             new_lbl = f"[{storage.markdown_label(keep_record['title'])}]("
             owner_lines[idx] = line_txt.replace(old_lbl, new_lbl, 1)
     if is_legacy:
-        teams.strip_legacy_owner_markers(owner_lines)
+        people_api.strip_legacy_owner_markers(owner_lines)
     owner_after = "".join(owner_lines).encode("utf-8")
     existing_state: Mapping[str, Any] = state_store.read_state(root, "owner", "profile") or {}
     hist = list(existing_state.get("history", [])) if isinstance(existing_state.get("history"), list) else []
     hist.append({
         "updated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "message": f"Моя карточка (объединение) · {teams.identity_link(merge_link, merge_id)} → {teams.identity_link(keep_link, keep_id)}",
+        "message": f"Моя карточка (объединение) · {people_api.identity_link(merge_link, merge_id)} → {people_api.identity_link(keep_link, keep_id)}",
     })
     team_entry = existing_state.get("team")
     if team_entry is None and "team" in refs:

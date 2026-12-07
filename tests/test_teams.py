@@ -7,9 +7,8 @@ from urllib.parse import unquote
 
 from second_brain import storage
 from second_brain.inbox import Inbox
-from second_brain.people import People
+from second_brain.people.api import People, Teams
 from second_brain.search import fragment
-from second_brain.teams import Teams
 
 
 class TeamTests(unittest.TestCase):

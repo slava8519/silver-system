@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from second_brain import state_store, storage
 from second_brain.inbox import Inbox
-from second_brain.people import People
+from second_brain.people.api import People
 
 
 class InboxTests(unittest.TestCase):

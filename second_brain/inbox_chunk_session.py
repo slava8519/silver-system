@@ -15,15 +15,14 @@ from . import (
     direction_overview,
     inbox,
     inbox_core,
-    people,
     planning,
     project_layout,
     routing,
     state_store,
     storage,
-    teams,
 )
 from .okr import api as okr_api
+from .people import api as people_api
 
 
 CHUNK_ID_RE = re.compile(r"^chk_[0-9a-f]{12}$")
@@ -247,7 +246,7 @@ def collect_people_context(
     team_member_ids: set[str] = set()
     owner_id: str | None = None
     try:
-        ctx = teams.Teams(root).context(limit=20)
+        ctx = people_api.Teams(root).context(limit=20)
         if ctx.get("owner"):
             owner_id = str(ctx["owner"]["id"])
             team_member_ids.add(owner_id)
@@ -258,7 +257,7 @@ def collect_people_context(
     except (OSError, ValueError):
         pass
 
-    people_svc = people.People(root)
+    people_svc = people_api.People(root)
     people_records: list[Mapping[str, Any]] = [p_rec for _, _, p_rec in people_svc.cards()]
     return people_records, owner_id, team_member_ids, owner_ctx
 

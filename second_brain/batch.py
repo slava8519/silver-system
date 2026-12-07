@@ -7,7 +7,8 @@ from pathlib import Path
 import re
 import stat
 
-from . import inbox, inbox_archive, inbox_core, people, state_store, storage
+from . import inbox, inbox_archive, inbox_core, state_store, storage
+from .people import api as people
 from .inbox_core import (
     DECISION_FIELDS,
     DIRECTION_ACTIONS,

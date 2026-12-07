@@ -10,8 +10,9 @@ import re
 from typing import Any, Mapping
 from urllib.parse import unquote
 
-from .. import cycle_snapshots, people, plan_scope_rules, plan_tree_core, state_store, storage, teams
+from .. import cycle_snapshots, plan_scope_rules, plan_tree_core, state_store, storage
 from ..markdown_sections import fenced_lines
+from ..people import api as people_api
 from ..types import Record
 from .common import (
     ALL_CARD_FOLDERS,
@@ -174,8 +175,8 @@ def _scan_body_references(
                 if unquote(marker_match[2], errors="strict") == record_id:
                     reasons.append(f"marker {marker_match[1]}-id")
 
-        if people.FACT_MARKER in line:
-            fact_meta = _comment_json_payload(line, people.FACT_MARKER)
+        if people_api.FACT_MARKER in line:
+            fact_meta = _comment_json_payload(line, people_api.FACT_MARKER)
             if fact_meta and fact_meta.get("direction") == record_id:
                 reasons.append("fact direction")
 
@@ -336,7 +337,7 @@ def find_references(root: Path, record_id: str) -> list[dict[str, Any]]:
             if item is not None:
                 references.append(item)
 
-        owner_path = storage.inside_vault(root, teams.OWNER_PROFILE_PATH)
+        owner_path = storage.inside_vault(root, people_api.OWNER_PROFILE_PATH)
         if owner_path.is_file():
             item = _scan_file_references(
                 root, owner_path, record_id, target_rel, target_path, is_owner_profile=True

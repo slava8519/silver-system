@@ -3,7 +3,8 @@
 import argparse
 import json
 
-from ... import brief, people as people_mod, storage
+from ... import brief, storage
+from ...people import api as people_api
 
 
 def _parse_contacts_arg(raw):
@@ -22,7 +23,7 @@ def add_commands(commands):
     person = commands.add_parser("person-create", help="создать карточку человека")
     person.add_argument("name", help="имя человека")
     person.add_argument("--request-id", required=True, help="устойчивый ключ одного запроса на создание")
-    person.add_argument("--placement", choices=people_mod.PLACEMENTS, default="root", help="root (People/) или directory (People/Directory/)")
+    person.add_argument("--placement", choices=people_api.PLACEMENTS, default="root", help="root (People/) или directory (People/Directory/)")
     person.add_argument("--role", help="должность")
     person.add_argument("--focus", help="краткая зона ответственности")
     person.add_argument("--contacts", help="контакты (строка или JSON-список/словарь)")
@@ -110,7 +111,7 @@ def add_commands(commands):
     org_sync_cmd = commands.add_parser("org-sync", help="пакетный двухфазный синк оргструктуры из JSON (dry-run по умолчанию)")
     org_sync_cmd.add_argument("--payload-path", dest="payload_path", help="путь к JSON-файлу (если не задан — читается stdin)")
     org_sync_cmd.add_argument("--mode", choices=("upsert", "full"), default=None, help="upsert (ветка) или full (вся компания)")
-    org_sync_cmd.add_argument("--default-placement", dest="default_placement", choices=people_mod.PLACEMENTS, default=None)
+    org_sync_cmd.add_argument("--default-placement", dest="default_placement", choices=people_api.PLACEMENTS, default=None)
     org_sync_cmd.add_argument("--source-path", dest="source_path", help="путь исходного файла для истории")
     org_sync_cmd.add_argument("--apply", dest="plan_hash", metavar="PLAN_HASH", help="применить план по planHash из предпросмотра")
 
@@ -130,11 +131,8 @@ def add_commands(commands):
 
 def run(root, args):
     import sys
-    from ... import org_graph, org_sync as org_sync_mod
-    from ...people import People
-    from ...teams import Teams
 
-    service = Teams(root)
+    service = people_api.Teams(root)
     if args.command == "org-sync":
         units_in = None
         people_in = None
@@ -150,7 +148,7 @@ def run(root, args):
             mode = mode or loaded.get("mode")
             default_placement = default_placement or loaded.get("default_placement")
             source_path = source_path or loaded.get("source_path")
-        return org_sync_mod.org_sync(
+        return people_api.org_sync(
             root,
             units=units_in,
             people_items=people_in,
@@ -162,7 +160,7 @@ def run(root, args):
             plan_hash=args.plan_hash,
         )
     if args.command == "org-tree":
-        return org_graph.org_tree(
+        return people_api.org_tree(
             root,
             root_id=args.root_id,
             depth=args.depth,
@@ -170,7 +168,7 @@ def run(root, args):
             include_inactive=bool(args.include_inactive),
         )
     if args.command == "org-chain":
-        return org_graph.org_chain(root, args.id, include_peers=bool(args.include_peers))
+        return people_api.org_chain(root, args.id, include_peers=bool(args.include_peers))
     if args.command == "team-update":
         ns = vars(args)
         changes = {
@@ -187,7 +185,7 @@ def run(root, args):
             for key in ("role", "focus", "contacts", "manager", "status", "aliases", "external_id", "name")
             if key in ns
         }
-        result = People(root).update(args.id, args.revision, **changes)
+        result = people_api.People(root).update(args.id, args.revision, **changes)
         return brief.named_card({k: result[k] for k in ("id", "name", "path", "placement", "status", "role", "focus", "contacts", "manager", "revision") if k in result})
     if args.command == "team-list":
         if args.person is not None:
@@ -208,7 +206,7 @@ def run(root, args):
             return brief.owner_context(receipt)
         if args.revision is not None:
             raise ValueError("С --revision укажите выбор владельца, команды или снятие выбора.")
-        return brief.owner_context(org_graph.owner_context(root, limit=args.limit, offset=args.offset))
+        return brief.owner_context(people_api.owner_context(root, limit=args.limit, offset=args.offset))
     if args.command == "person-create":
         result = service.create_person(
             args.name,

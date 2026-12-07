@@ -5,9 +5,7 @@ import unittest
 
 from second_brain import storage
 from second_brain.inbox import Inbox
-from second_brain.people import People
-from second_brain.refresh_people import refresh_people
-from second_brain.teams import Teams
+from second_brain.people.api import People, Teams, refresh_people
 
 
 class RefreshPeopleTests(unittest.TestCase):

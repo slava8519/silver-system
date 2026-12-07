@@ -427,9 +427,9 @@ def _run_search_read(root: Path, args: argparse.Namespace) -> tuple[bool, Any]:
             if warnings:
                 result["warnings"] = warnings
             if args.with_owner_context:
-                from ... import org_graph
+                from ...people import api as people_api
 
-                context = org_graph.owner_context(root, limit=min(args.limit, 20))
+                context = people_api.owner_context(root, limit=min(args.limit, 20))
                 result["ownerContext"] = brief.owner_context(context) if args.brief else context
             return True, result
         hits = search.search(root, args.query, args.limit, history=args.history, warnings=warnings)

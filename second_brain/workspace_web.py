@@ -13,7 +13,7 @@ from .direction_overview import direction_overview
 from .history_archive import rotate
 from .inbox import Inbox
 from .inbox_activity import inbox_activity
-from .people import People
+from .people.api import People
 from .planning import Planning
 from .project_updates import close_desk, read_updates, write_update
 from .query import WorkspaceQuery

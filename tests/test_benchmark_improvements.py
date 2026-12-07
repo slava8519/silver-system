@@ -14,7 +14,6 @@ from second_brain import (
     direction_analytics,
     mcp_schemas,
     mcp_server,
-    people,
     plan_scope,
     planning,
     project_updates,
@@ -24,6 +23,7 @@ from second_brain import (
     vault_check,
 )
 from second_brain.okr import okr, okr_links
+from second_brain.people import api as people
 
 
 REPO = Path(__file__).resolve().parents[1]

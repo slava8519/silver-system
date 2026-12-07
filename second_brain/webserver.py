@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import intake_web, planning_web, storage, teams_web, web_language, work_control, workspace_web
 from .capture import Capture, CaptureTooLarge, MAX_FILE_BYTES, MAX_TEXT_BYTES
-from .people import People
+from .people.api import People
 from .query import WorkspaceQuery
 from .workspace import Workspace
 

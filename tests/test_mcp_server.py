@@ -10,7 +10,8 @@ import unittest
 import urllib.error
 import urllib.request
 
-from second_brain import batch, capture, mcp_server, people, planning, storage
+from second_brain import batch, capture, mcp_server, planning, storage
+from second_brain.people import api as people
 
 
 EXPECTED_TOOLS = [

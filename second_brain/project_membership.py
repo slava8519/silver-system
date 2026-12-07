@@ -12,7 +12,7 @@ from .okr.api import (
     require_line,
     strip_legacy_project_markers,
 )
-from .teams import check_revision, require_revision
+from .people.api import check_revision, require_revision
 
 
 _PROJECTS = ("<!-- plan-projects -->", "<!-- /plan-projects -->")

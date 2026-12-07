@@ -105,7 +105,7 @@ def excerpt_page(page, column):
 
 def run(root, args):
     from ...inbox import Inbox
-    from ...people import People
+    from ...people.api import People, list_people
 
     if args.command == "inbox-archive":
         from ...inbox_archive import archive_inbox
@@ -167,8 +167,7 @@ def run(root, args):
             request["remaining"] = args.remaining
         return Inbox(root).process(request)
     if args.command == "people":
-        from ... import org_graph
-        return org_graph.list_people(
+        return list_people(
             root,
             match=args.match,
             direction_id=args.direction,

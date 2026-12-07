@@ -5,8 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from . import brief, direction_analytics, inbox, mcp_compact, org_graph, org_sync, people, teams
+from . import brief, direction_analytics, inbox, mcp_compact
 from .mcp_schemas import int_param, optional_bool, optional_str, request_id, require_bool, require_str
+from .people import api as people_api
 
 
 def _int_arg(
@@ -25,7 +26,7 @@ def people_person_action(root: Path, action: str, args: dict[str, Any]) -> dict[
     if action == "list":
         limit = _int_arg(args, "limit", 20, minimum=1, maximum=100)
         offset = _int_arg(args, "offset", 0, minimum=0)
-        listed: dict[str, Any] = org_graph.list_people(
+        listed: dict[str, Any] = people_api.list_people(
             root,
             match=optional_str(args, "match") or "",
             direction_id=optional_str(args, "direction"),
@@ -44,7 +45,7 @@ def people_person_action(root: Path, action: str, args: dict[str, Any]) -> dict[
         direction = optional_str(args, "direction")
         personal = optional_bool(args, "personal", False)
         include_history = optional_bool(args, "history", False)
-        card = people.People(root).detail(require_str(args, "id"), personal=personal)
+        card = people_api.People(root).detail(require_str(args, "id"), personal=personal)
         facts = (f for f in card["facts"] if not direction or f["direction"] == direction)
         page = brief.page(facts, limit, offset)
         displayed: list[dict[str, Any]] = []
@@ -63,7 +64,7 @@ def people_person_action(root: Path, action: str, args: dict[str, Any]) -> dict[
         )
         return evidence_out
     if action == "correct":
-        updated = people.People(root).correct(
+        updated = people_api.People(root).correct(
             {
                 "id": require_str(args, "id"),
                 "factId": require_str(args, "fact_id"),
@@ -78,7 +79,7 @@ def people_person_action(root: Path, action: str, args: dict[str, Any]) -> dict[
         for key in ("role", "focus", "contacts", "manager", "status", "aliases", "external_id", "name")
         if key in args
     }
-    updated = people.People(root).update(
+    updated = people_api.People(root).update(
         require_str(args, "id"),
         require_str(args, "revision"),
         **changes,
@@ -115,7 +116,7 @@ def people_org_action(
     if action == "org_tree":
         depth = _int_arg(args, "depth", 3, minimum=1, maximum=12)
         compact = optional_bool(args, "compact", default_compact)
-        tree: dict[str, Any] = org_graph.org_tree(
+        tree: dict[str, Any] = people_api.org_tree(
             root,
             root_id=optional_str(args, "root_id"),
             depth=depth,
@@ -128,7 +129,7 @@ def people_org_action(
         return tree
     if action == "org_chain":
         compact = optional_bool(args, "compact", default_compact)
-        chain: dict[str, Any] = org_graph.org_chain(
+        chain: dict[str, Any] = people_api.org_chain(
             root,
             require_str(args, "id"),
             include_peers=optional_bool(args, "include_peers", False),
@@ -138,7 +139,7 @@ def people_org_action(
             return compacted_chain
         return chain
     if action == "org_sync":
-        return org_sync.org_sync(
+        return people_api.org_sync(
             root,
             units=args.get("units"),
             people_items=args.get("people"),
@@ -166,7 +167,7 @@ def people_org_action(
 
 
 def people_team_action(root: Path, action: str, args: dict[str, Any]) -> dict[str, Any]:
-    service = teams.Teams(root)
+    service = people_api.Teams(root)
     if action == "create":
         kind = optional_str(args, "kind") or "person"
         if kind not in ("person", "team"):
@@ -274,7 +275,7 @@ def people_team_action(root: Path, action: str, args: dict[str, Any]) -> dict[st
                 k: result[k] for k in ("owner", "team", "ownerLine", "teamLine", "path", "revision", "total")
             }
             return brief.owner_context(receipt)
-        return brief.owner_context(org_graph.owner_context(root, limit=limit, offset=offset))
+        return brief.owner_context(people_api.owner_context(root, limit=limit, offset=offset))
     raise ValueError(f"Unsupported people_manage action '{action}'.")
 
 

@@ -7,8 +7,9 @@ from pathlib import Path
 from typing import Any
 import uuid
 
-from . import people, storage, teams
-from .text_utils import normalize
+from .. import storage
+from ..text_utils import normalize
+from . import people, teams
 
 
 UNIT_PATH_SPLIT = "/"

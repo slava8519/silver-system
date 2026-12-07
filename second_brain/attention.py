@@ -6,8 +6,9 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, cast
 
-from . import check_snapshots, org_graph, plan_scope_rules, project_layout, storage
+from . import check_snapshots, plan_scope_rules, project_layout, storage
 from .okr import api as okr_api
+from .people import api as people_api
 from .batch import Batch
 from .cycle_snapshots import closed_metadata, frozen_rows
 from .gantt_feedback import GanttFeedback
@@ -213,7 +214,7 @@ def overview_attention(root: Path | str, *, upcoming_limit: int = 5) -> dict[str
 
     owner_anchor: dict[str, Any] | None = None
     try:
-        owner_anchor = org_graph.owner_anchor(vault_root)
+        owner_anchor = people_api.owner_anchor(vault_root)
     except (OSError, ValueError):
         pass
 

@@ -6,8 +6,9 @@ import json
 from pathlib import Path
 from typing import Any, Mapping, cast
 
-from . import brief, people, search_index, storage, teams
-from .text_utils import normalize
+from .. import brief, search_index, storage
+from ..text_utils import normalize
+from . import people, teams
 
 
 def _load_from_sqlite(root: Path) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]] | None:

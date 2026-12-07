@@ -6,7 +6,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from . import people, storage, teams
+from .. import storage
+from . import people, teams
 from .org_sync_apply import build_sync_response, prepare_sync_tx, publish_sync_tx
 from .org_sync_plan import plan_org_sync, split_unit_path
 

@@ -11,7 +11,7 @@ from second_brain.dependencies import Dependencies
 from second_brain.okr.api import KeyResults
 from second_brain.planning import Planning
 from second_brain.project_membership import ProjectMembership
-from second_brain.teams import Teams
+from second_brain.people.api import Teams
 
 
 class EntryMatcherTests(unittest.TestCase):

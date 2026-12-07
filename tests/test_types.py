@@ -14,17 +14,16 @@ from second_brain import (
     cycle_snapshots,
     cycles,
     evidence,
-    people,
     planning,
     project_updates,
     routing,
     search,
     state_store,
     storage,
-    teams,
     types,
 )
 from second_brain.okr import okr, okr_core
+from second_brain.people import people, teams
 
 
 class TypesContractTests(unittest.TestCase):

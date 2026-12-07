@@ -134,13 +134,13 @@ def fragment(root: Path, path: str, start: int, end: int) -> str:
             raise ValueError(f"Укажите существующий диапазон до {_MAX_READ_LINES} строк.")
         return "\n".join(lines[start-1:end])
     if relative.as_posix() == "Settings/Owner.md" or relative.parts[:1] == ("People",):
-        from .teams import Teams
+        from .people.api import Teams
         if ".." in relative.parts:
             raise ValueError("Нужен относительный путь к Markdown-файлу в области поиска.")
         link = Teams(root).link_fragment(relative, start, end)
         if link is not None:
             return link
-        from .people import People
+        from .people.api import People
         if start == end and start > 0:
             for fact in People(root).shared_facts(skipped=lambda path: None):
                 if relative.as_posix() == fact["path"] and start == fact["cardLine"]:
@@ -485,13 +485,13 @@ def read_lines(root: Path, path: str, start: int, end: int, *, numbered: bool = 
     if category in ("owner", "people"):
         if start != end:
             raise ValueError("Для карточки человека или профиля владельца укажите одну строку (start == end).")
-        from .teams import Teams
+        from .people.api import Teams
         link = Teams(resolved_root).link_fragment(PurePosixPath(relative_posix), start, end)
         if link is not None:
             rendered = f"{start}: {link}" if numbered else link
             return {"path": relative_posix, "start": start, "end": start, "totalLines": total, "text": rendered}
         if category == "people":
-            from .people import People
+            from .people.api import People
             for fact in People(resolved_root).shared_facts(skipped=lambda _: None):
                 if relative_posix == fact["path"] and start == fact["cardLine"]:
                     rendered = f"{start}: {fact['text']}" if numbered else fact["text"]

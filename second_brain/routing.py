@@ -8,7 +8,7 @@ import re
 from . import state_store, storage
 from .inbox import Inbox, KINDS, VISIBILITY
 from .storage import markdown_label as _label, markdown_link as _link, replace_bytes as _replace
-from .people import is_single_line
+from .people.api import is_single_line
 
 
 _HEX64 = re.compile(r"[0-9a-f]{64}")

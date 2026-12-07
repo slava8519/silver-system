@@ -6,8 +6,7 @@ import unittest
 
 from second_brain import lifecycle, search, state_store, storage
 from second_brain.inbox import Inbox
-from second_brain.people import People
-from second_brain.teams import Teams
+from second_brain.people.api import People, Teams
 from second_brain.vault_check import check_vault
 
 
@@ -239,7 +238,8 @@ class OrgStructureWave2Tests(unittest.TestCase):
 
     def test_turn0_anchor_budget_hierarchy_manager_subteams_and_privacy(self):
         import json
-        from second_brain import attention, mcp_extensions, mcp_schemas, mcp_server, org_graph
+        from second_brain import attention, mcp_extensions, mcp_schemas, mcp_server
+        from second_brain.people import api as org_graph
 
         direction = storage.read_record(storage.create(self.root, "direction", "НТ"))
         ceo = self.teams.create_person("Директор Компании", request_id="ceo", placement="directory", role="CEO")
@@ -418,7 +418,8 @@ class OrgStructureWave3Tests(unittest.TestCase):
 
     def test_org_tree_org_chain_filtered_list_and_mcp_cli_parity(self):
         import json
-        from second_brain import mcp_server, org_graph
+        from second_brain import mcp_server
+        from second_brain.people import api as org_graph
         from second_brain.__main__ import command_line, run as run_cli
 
         ceo = self.teams.create_person("Алина Шеф", request_id="ceo", placement="directory", role="CEO")

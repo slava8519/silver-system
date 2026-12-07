@@ -6,10 +6,10 @@ import tempfile
 import time
 import unittest
 
-from second_brain import mcp_schemas, org_graph, org_sync, search, storage
+from second_brain import mcp_schemas, search, storage
 from second_brain.inbox import Inbox
-from second_brain.people import People
-from second_brain.teams import Teams
+from second_brain.people import org_graph, org_sync
+from second_brain.people.api import People, Teams
 from second_brain.vault_check import check_vault
 
 

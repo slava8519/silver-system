@@ -7,8 +7,8 @@ import re
 from urllib.parse import unquote
 import uuid
 
-from . import brief, link_sections, people, plan_transaction, state_store, storage
-
+from .. import brief, link_sections, plan_transaction, state_store, storage
+from . import people
 
 TEAM_KINDS = {"team": "People/Groups"}
 OWNER_PROFILE_PATH = "Settings/Owner.md"

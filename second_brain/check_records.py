@@ -12,9 +12,10 @@ from typing import Any, Iterable, Iterator, Mapping, Sequence, cast
 from urllib.parse import unquote, urlsplit
 
 from . import archive_reader, cycles, dependencies, evidence, gantt_core
-from . import people, plan_dates, plan_scope, plan_tree_core, planning, project_feedback, project_membership
-from . import project_updates, refresh_projects, routing, state_store, storage, teams
+from . import plan_dates, plan_scope, plan_tree_core, planning, project_feedback, project_membership
+from . import project_updates, refresh_projects, routing, state_store, storage
 from .okr import api as okr_api
+from .people import api as people_api
 from .reports import api as reports
 from .gantt_group_cards import GROUP_FIELDS, GROUP_FOLDER
 from .markdown_sections import fenced_lines
@@ -213,7 +214,7 @@ def _unresolved_section_links(
 ) -> Iterator[tuple[int, str]]:
     """Yield (line_no, norm_rel) for relative links inside `heading` that don't resolve to a live card."""
     lines = record["body"].splitlines()
-    window = teams.link_sections.section_window(lines, heading)
+    window = people_api.link_sections.section_window(lines, heading)
     if window is None:
         return
     _, body_start, end = window
@@ -221,8 +222,8 @@ def _unresolved_section_links(
     for i in range(body_start, end):
         if i in code or not lines[i].strip():
             continue
-        for _, _, norm in teams.link_sections.extract_line_links(root, path.parent, lines[i]):
-            if norm.startswith("People/") and teams.link_sections.read_card_id(root, norm, allowed_kinds) is None:
+        for _, _, norm in people_api.link_sections.extract_line_links(root, path.parent, lines[i]):
+            if norm.startswith("People/") and people_api.link_sections.read_card_id(root, norm, allowed_kinds) is None:
                 yield int(record["body_start"]) + i, norm
 
 
@@ -307,7 +308,7 @@ def _person_body_links(
             storage.validate_contacts(record["contacts"])
         except ValueError as error:
             report.add("record.contacts", path, record["field_lines"].get("contacts", 1), str(error))
-    mgr_id, mgr_idx, _ = people.read_person_manager(root, path, record)
+    mgr_id, mgr_idx, _ = people_api.read_person_manager(root, path, record)
     if mgr_id is not None:
         mgr_line = base + max(mgr_idx if mgr_idx is not None else 0, 0)
         if mgr_id == record["id"]:
@@ -315,11 +316,11 @@ def _person_body_links(
         else:
             yield mgr_id, "person", mgr_line
     else:
-        for uline, unorm in _unresolved_section_links(root, path, record, people.MANAGER_HEADING, ("person",)):
+        for uline, unorm in _unresolved_section_links(root, path, record, people_api.MANAGER_HEADING, ("person",)):
             report.add("record.reference", path, uline, f"Не удалось найти карточку руководителя по ссылке {unorm}.")
     if org_ctx is not None:
         org_ctx["person_status"][record["id"]] = (record.get("status") or "active", record["title"])
-    for fact in people.parse_facts(record, root=root).values():
+    for fact in people_api.parse_facts(record, root=root).values():
         report.fact_source(path, fact)
         yield fact["direction"], "direction", fact["cardLine"] - 1
 
@@ -337,18 +338,18 @@ def _team_body_links(
             storage.validate_team_status(record["status"])
         except ValueError as error:
             report.add("record.status", path, record["field_lines"].get("status", 1), str(error))
-    parent_id, parent_idx, _, _ = teams.read_group_parent(root, path, record)
+    parent_id, parent_idx, _, _ = people_api.read_group_parent(root, path, record)
     if parent_id is not None:
         p_line = base + max(parent_idx if parent_idx is not None else 0, 0)
         yield parent_id, "team", p_line
         if org_ctx is not None:
             org_ctx["team_parents"][record["id"]] = (parent_id, path, p_line)
     else:
-        for uline, unorm in _unresolved_section_links(root, path, record, teams.PARENT_HEADING, ("team",)):
+        for uline, unorm in _unresolved_section_links(root, path, record, people_api.PARENT_HEADING, ("team",)):
             report.add("record.reference", path, uline, f"Не удалось найти родительское подразделение по ссылке {unorm}.")
-    leads, _ = teams.read_group_leads(root, path, record)
+    leads, _ = people_api.read_group_leads(root, path, record)
     resolved_lead_lines = {base + max(idx, 0) for _, idx in leads.values() if idx >= 0}
-    for uline, unorm in _unresolved_section_links(root, path, record, teams.LEADS_HEADING, ("person",)):
+    for uline, unorm in _unresolved_section_links(root, path, record, people_api.LEADS_HEADING, ("person",)):
         if uline not in resolved_lead_lines:
             report.add("record.reference", path, uline, f"Не удалось найти руководителя по ссылке {unorm}.")
     lead_entries: list[tuple[str, int]] = []
@@ -358,7 +359,7 @@ def _team_body_links(
         lead_entries.append((identifier, lead_line))
     if org_ctx is not None:
         org_ctx["team_leads"].append((record["id"], record.get("status") or "active", path, lead_entries))
-    members, _ = teams.read_group_links(root, path, record)
+    members, _ = people_api.read_group_links(root, path, record)
     for identifier, index in members.values():
         yield identifier, "person", base + max(index, 0)
 
@@ -455,7 +456,7 @@ def _check_state_files(root: Path, report: Any, identities: Mapping[str, Sequenc
             report.add("state.structure", state_path, 0, "Проверьте формат файла структурированного состояния.")
             continue
         if kind == "owner":
-            owner_file = storage.inside_vault(root, teams.OWNER_PROFILE_PATH)
+            owner_file = storage.inside_vault(root, people_api.OWNER_PROFILE_PATH)
             if data["id"] != "profile" or not owner_file.is_file():
                 report.add("state.orphan", state_path, 0, "Не найден профиль владельца для файла структурированного состояния.")
             continue
@@ -480,13 +481,13 @@ _REFS: dict[str, dict[str, str]] = {
 
 
 def _owner(root: Path, report: Any, links: list[tuple[Path, int, str, str]]) -> None:
-    path = root / teams.OWNER_PROFILE_PATH
+    path = root / people_api.OWNER_PROFILE_PATH
     try:
-        storage.inside_vault(root, teams.OWNER_PROFILE_PATH)
+        storage.inside_vault(root, people_api.OWNER_PROFILE_PATH)
         if path.exists():
             if not path.is_file():
                 raise OSError("Недоступен файл профиля.")
-            refs, _ = teams.read_owner_links(root, path, path.read_text(encoding="utf-8").splitlines())
+            refs, _ = people_api.read_owner_links(root, path, path.read_text(encoding="utf-8").splitlines())
             for field, (identifier, index) in refs.items():
                 links.append((path, index + 1, identifier, "person" if field == "owner" else "team"))
     except OSError:
@@ -524,7 +525,7 @@ def check_records(root: Path, report: Any) -> int:
                 record, _ = cast("tuple[Record, bytes]", okr_api.parse_key_result(path, data))
             else:
                 record, _ = storage.parse_record(path, data, kinds=(kind,), optional_scalars=_FIELDS[kind])
-            if not people.is_single_line(record["id"]) or not record["title"].strip():
+            if not people_api.is_single_line(record["id"]) or not record["title"].strip():
                 raise ValueError("Проверьте ID и название.")
         except (ValueError, TypeError, AttributeError):
             checked += 1
@@ -603,7 +604,7 @@ def check_records(root: Path, report: Any) -> int:
     parent_map = {tid: p_info[0] for tid, p_info in org_ctx["team_parents"].items()}
     for tid, (parent_id, t_path, t_line) in org_ctx["team_parents"].items():
         try:
-            teams.check_parent_cycle(parent_map, tid, parent_id)
+            people_api.check_parent_cycle(parent_map, tid, parent_id)
         except ValueError:
             report.add("org.parent_cycle", t_path, t_line, "Обнаружен цикл в подчинении подразделений.")
     for _, t_status, t_path, lead_entries in org_ctx["team_leads"]:

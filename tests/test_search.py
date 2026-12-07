@@ -188,7 +188,7 @@ class SearchTest(unittest.TestCase):
         self.assertIn("Выбор кедра", hit["text"])
 
     def test_person_fact_made_private_leaves_search_and_cached_terms(self):
-        from second_brain.people import People
+        from second_brain.people.api import People
 
         direction = read_record(self.add("direction", "Студия"))["id"]
         people = People(self.root)

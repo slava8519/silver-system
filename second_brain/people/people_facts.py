@@ -8,8 +8,8 @@ import re
 from typing import Any, Mapping, Sequence, cast
 import uuid
 
-from . import entry_matcher, link_sections, state_store, storage
-from .markdown_sections import fenced_lines
+from .. import entry_matcher, link_sections, state_store, storage
+from ..markdown_sections import fenced_lines
 
 
 FACT_KINDS: dict[str, str] = {"role": "Роль", "fact": "Факт", "observation": "Наблюдение"}

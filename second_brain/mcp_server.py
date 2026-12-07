@@ -24,12 +24,12 @@ from . import (
     mcp_record_tools,
     mcp_report_tools,
     mcp_vault_tools,
-    org_graph,
     planning,
     storage,
     web_language,
     webserver,
 )
+from .people.api import build_server_instructions
 from .mcp_schemas import (
     SERVER_INSTRUCTIONS,
     SERVER_NAME,
@@ -374,7 +374,7 @@ class SecondBrainMCPServer:
                     "prompts": {"listChanged": False},
                 },
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
-                "instructions": org_graph.build_server_instructions(self.root, SERVER_INSTRUCTIONS),
+                "instructions": build_server_instructions(self.root, SERVER_INSTRUCTIONS),
             }
             return {"jsonrpc": "2.0", "id": req_id, "result": result}
 

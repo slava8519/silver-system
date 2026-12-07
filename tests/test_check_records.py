@@ -9,7 +9,7 @@ from second_brain.cycles import Cycles
 from second_brain.gantt import Gantt
 from second_brain.planning import Planning
 from second_brain.reports import reports
-from second_brain.teams import Teams
+from second_brain.people.api import Teams
 from second_brain.vault_check import check_vault
 
 
