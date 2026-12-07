@@ -5,7 +5,6 @@ import unittest
 
 from second_brain import (
     mcp_server,
-    planning,
     storage,
     vault_check,
 )
@@ -13,6 +12,7 @@ from second_brain.inbox import api as inbox_chunks
 from second_brain.inbox import api as routing
 from second_brain.okr import api as okr
 from second_brain.people import people, teams
+from second_brain.planning import api as planning
 from second_brain.projects import api as project_updates
 
 

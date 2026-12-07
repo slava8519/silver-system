@@ -5,11 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from examples.gantt_vault import generate
-from second_brain.cycles import Cycles
-from second_brain.dependencies import Dependencies
-from second_brain.gantt import Gantt
-from second_brain.planning import Planning
-from second_brain.schedule import Schedule
+from second_brain.planning.api import Cycles, Dependencies, Gantt, Planning, Schedule
 
 
 class CycleExamples(unittest.TestCase):
@@ -27,7 +23,7 @@ class CycleExamples(unittest.TestCase):
             schedule = Schedule(root)
             backup_id = tasks["Подготовить резервную копию"]["id"]
             options = {"actor": "manual", "reason": "Сверено с актом."}
-            with patch("second_brain.schedule.date") as calendar:
+            with patch("second_brain.planning.schedule.date") as calendar:
                 calendar.today.return_value = date(2026, 11, 23)
                 fact = schedule.preview(backup_id, "completed", "2026-11-20", **options)
                 schedule.apply(backup_id, "completed", "2026-11-20", fact["revision"], **options)

@@ -2,10 +2,10 @@
 
 from datetime import datetime, timezone
 
-from . import plan_transaction, state_store, storage
+from .. import plan_transaction, state_store, storage
 from .cycle_snapshots import closed_metadata, frozen_rows
 from .dependencies import predecessor_line
-from .evidence import linked_source, require_event_date, verify_sources
+from ..evidence import linked_source, require_event_date, verify_sources
 from .gantt_core import (
     CHANGE_MARKER,
     GANTT_END,
@@ -32,7 +32,7 @@ from .gantt_core import (
     section_window,
     write_entry,
 )
-from .okr.api import KeyResults, current_readiness
+from ..okr.api import KeyResults, current_readiness
 from .plan_core import TASK_SCALARS, current_field, validate_due
 from .plan_tree_core import outline as plan_outline
 from .planning import Planning

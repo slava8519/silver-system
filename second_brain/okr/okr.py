@@ -10,13 +10,11 @@ import uuid
 from . import okr_core, okr_criteria, okr_links, okr_readiness
 from .. import (
     evidence,
-    plan_core,
-    plan_scope_rules,
-    planning,
     state_store,
     storage,
 )
-from ..cycle_snapshots import closed_metadata
+from ..planning import plan_core, plan_scope_rules, planning
+from ..planning.cycle_snapshots import closed_metadata
 from .okr_core import (
     AFTER_COUNT_OF,
     BOUND_AFTER,

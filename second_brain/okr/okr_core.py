@@ -7,7 +7,8 @@ import json
 import re
 import uuid
 
-from .. import evidence, plan_core, state_store, storage
+from .. import evidence, state_store, storage
+from ..planning import plan_core
 
 
 KR_KINDS = {"key_result": "Plans/OKR"}

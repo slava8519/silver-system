@@ -5,9 +5,7 @@ import unittest
 
 from second_brain import storage
 from second_brain.interfaces.cli import okr_progress_cli
-from second_brain.gantt import Gantt
-from second_brain.planning import Planning
-from second_brain.refresh_planning import refresh_planning
+from second_brain.planning.api import Gantt, Planning, refresh_planning
 
 
 class ReadinessCount(unittest.TestCase):

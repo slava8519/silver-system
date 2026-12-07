@@ -1,11 +1,11 @@
 """Page through saved readiness and evidence signals for the tasks of one plan."""
 
-from . import brief, storage
-from .projects import project_layout
+from .. import brief, storage
+from ..projects import project_layout
 from .cycles import closed_metadata, frozen_rows
 from .gantt_core import changes_for, row_fields
 from .gantt_feedback import pending_task
-from .okr.api import current_readiness
+from ..okr.api import current_readiness
 from .planning import Planning
 
 

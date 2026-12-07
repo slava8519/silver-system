@@ -6,8 +6,7 @@ from urllib.parse import quote
 
 from examples.planning_vault import generate
 from second_brain import storage
-from second_brain.plan_dates import Deadlines
-from second_brain.planning import Planning
+from second_brain.planning.api import Deadlines, Planning
 
 
 class PlanningExamples(unittest.TestCase):

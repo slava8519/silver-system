@@ -10,7 +10,9 @@ import time
 from typing import Any, Mapping, Sequence
 
 from . import batch, inbox, inbox_core, routing
-from .. import cycles, planning, state_store, storage
+from .. import state_store, storage
+from ..planning import api as planning
+from ..planning.api import closed_metadata
 from ..projects import direction_overview, project_layout
 from ..okr import api as okr_api
 from ..people import api as people_api
@@ -262,7 +264,7 @@ def collect_active_krs(
     kr_svc = okr_api.KeyResults(root)
     active_plans: dict[str, str] = {}
     for _, _, p_rec, _ in plan_svc.entries("plan"):
-        if cycles.closed_metadata(p_rec) is None:
+        if closed_metadata(p_rec) is None:
             active_plans[str(p_rec["id"])] = str(p_rec["title"])
     objectives = {
         g["id"]: g

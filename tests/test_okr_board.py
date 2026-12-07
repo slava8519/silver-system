@@ -3,10 +3,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from second_brain import cycles, state_store, storage
+from second_brain import state_store, storage
 from second_brain.okr.api import KeyResults
-from second_brain.plan_dates import Deadlines
-from second_brain.planning import Planning
+from second_brain.planning import cycle_snapshots
+from second_brain.planning.api import Cycles, Deadlines, Planning
 from second_brain.__main__ import command_line, run
 
 
@@ -17,7 +17,7 @@ class OkrBoardTests(unittest.TestCase):
         self.root = storage.initialize(Path(temp.name) / "Vault")
         self.plan = Planning(self.root)
         self.kr = KeyResults(self.root)
-        self.cycles = cycles.Cycles(self.root)
+        self.cycles = Cycles(self.root)
         self.area = self.card("direction", "ИТ")
         self.personal = self.card("direction", "Личное")
         self.fragrance = self.card("direction", "Парфюмерия")
@@ -164,7 +164,7 @@ class OkrBoardTests(unittest.TestCase):
                 self.assertLess(len(json.dumps(receipt, ensure_ascii=False).encode()), 600)
 
     def test_review_wording_for_owners_only_and_preserve_ambiguous_legacy_history(self):
-        from second_brain.gantt_feedback import GanttFeedback
+        from second_brain.planning.api import GanttFeedback
         from second_brain.okr.api import rename
         review = GanttFeedback(self.root)
         goal = self.goal()
@@ -273,9 +273,9 @@ class OkrBoardTests(unittest.TestCase):
         pid = self.q4["id"]
         self.cycles.close(pid, self.cycles.preview(pid)["revision"])
         path, raw, record, header = self.plan.find("plan", pid)
-        old_meta = cycles.closed_metadata(record)
+        old_meta = cycle_snapshots.closed_metadata(record)
         old_meta.pop("okr")
-        old_header = storage.patch_header(header, record, {cycles.CYCLE_SEAL: cycles.snapshot_digest([old_meta, []])})
+        old_header = storage.patch_header(header, record, {cycle_snapshots.CYCLE_SEAL: cycle_snapshots.snapshot_digest([old_meta, []])})
         path.write_bytes(old_header + record["body"].encode())
         state_store.write_domain(self.root, "plan", pid, "closedSnapshot", {"meta": old_meta, "rows": []})
         before = path.read_bytes()

@@ -11,8 +11,10 @@ import re
 from typing import Iterable
 from urllib.parse import SplitResult, quote, unquote, urlsplit, urlunsplit
 
-from .. import cycle_snapshots, planning, state_store, storage
-from ..gantt_group_cards import GROUP_FIELDS
+from .. import state_store, storage
+from ..planning import api as planning
+from ..planning.api import GROUP_FIELDS
+from ..planning import api as cycle_snapshots
 from ..markdown_sections import fenced_lines
 from ..okr.api import KR_FIELDS
 from ..types import Record

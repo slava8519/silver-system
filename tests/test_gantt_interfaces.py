@@ -12,9 +12,7 @@ import unittest
 
 from examples.gantt_vault import generate
 from second_brain import storage
-from second_brain.gantt import Gantt
-from second_brain.gantt_feedback import GanttFeedback
-from second_brain.planning import Planning
+from second_brain.planning.api import Gantt, GanttFeedback, Planning
 from second_brain.webserver import server
 
 
@@ -53,8 +51,7 @@ class GanttInterfaces(unittest.TestCase):
         return json.loads(result.stdout) if success else result.stderr
 
     def test_snapshot_and_dependency_links_follow_their_rows_after_manual_edits(self):
-        from second_brain.cycles import Cycles
-        from second_brain.dependencies import Dependencies
+        from second_brain.planning.api import Cycles, Dependencies
         plan_id = self.plan["id"]
         a, b = self.planning.view(plan_id)["items"][:2]
         links = Dependencies(self.root)
@@ -488,7 +485,7 @@ class GanttInterfaces(unittest.TestCase):
         self.assertEqual(self.cli(*args, "--limit", "1", "--offset", "1")["latest"], second["latest"])
 
     def test_child_events_are_attributed_scoped_and_separate_in_http_and_cli(self):
-        from second_brain.plan_tree_core import set_parent
+        from second_brain.planning.api import set_parent
         service, plan, goal, kr, source = self.group_fixture()
         tasks = [self.planning.create_task(title) for title in ("Сверить серию", "Проверить пробу", "Вне цели")]
         parent, child, outside = tasks

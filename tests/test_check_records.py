@@ -5,9 +5,7 @@ import unittest
 from examples import inbox_vault, okr_review_vault, report_vault
 from second_brain import storage
 from second_brain.check_records import check_records
-from second_brain.cycles import Cycles
-from second_brain.gantt import Gantt
-from second_brain.planning import Planning
+from second_brain.planning.api import Cycles, Gantt, Planning
 from second_brain.reports import reports
 from second_brain.people.api import Teams
 from second_brain.vault_check import check_vault

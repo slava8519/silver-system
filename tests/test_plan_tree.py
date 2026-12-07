@@ -3,11 +3,8 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from second_brain import storage
-from second_brain.cycles import Cycles
-from second_brain.gantt import Gantt
 from second_brain.okr.api import KeyResults
-from second_brain.plan_tree_core import outline, set_parent
-from second_brain.planning import Planning
+from second_brain.planning.api import Cycles, Gantt, Planning, outline, set_parent
 
 
 class PlanTreeTests(unittest.TestCase):

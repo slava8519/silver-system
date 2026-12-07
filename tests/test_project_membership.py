@@ -4,8 +4,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from second_brain import storage
-from second_brain.cycles import Cycles
 from second_brain.okr.api import KeyResults
+from second_brain.planning.api import Cycles
 from second_brain.projects.api import ProjectActivity, ProjectFeedback, ProjectMembership
 
 

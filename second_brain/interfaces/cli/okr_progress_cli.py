@@ -111,14 +111,13 @@ def progress_page(service, args):
 
 def run(root, args):
     if args.command == "plan-readiness":
-        from ...cycles import resolve_active_plan_id
-        from ...plan_readiness import plan_readiness
+        from ...planning.api import plan_readiness, resolve_active_plan_id
         plan_id = resolve_active_plan_id(root, args.plan or getattr(args, "plan_flag", None))
         return plan_readiness(root, plan_id, limit=args.limit, offset=args.offset,
                               review_on=args.review_on, candidates=args.candidates)
     service = Progress(root)
     if args.command == "okr-progress":
-        from ...cycles import resolve_active_plan_id
+        from ...planning.api import resolve_active_plan_id
         args.plan = resolve_active_plan_id(root, args.plan or getattr(args, "plan_flag", None))
         return progress_page(service, args)
     if args.command == "okr-weight":

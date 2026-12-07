@@ -289,7 +289,7 @@ def _run_subcli(root: Path, args: argparse.Namespace) -> tuple[bool, Any]:
 
 def _run_analytics_cli(root: Path, args: argparse.Namespace) -> tuple[bool, Any]:
     if args.command == "offplan-gantt":
-        from ...offplan_gantt import OffplanGantt
+        from ...planning.api import OffplanGantt
 
         return True, OffplanGantt(root).view(
             direction=args.direction,

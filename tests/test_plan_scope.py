@@ -5,10 +5,8 @@ import unittest
 
 from second_brain import storage
 from second_brain.interfaces.cli import okr_progress_cli, plan_tree
-from second_brain.cycles import Cycles
-from second_brain.gantt import Gantt
 from second_brain.okr.api import Progress, enrich_card
-from second_brain.plan_scope import set_scope
+from second_brain.planning.api import Cycles, Gantt, set_scope
 
 
 class PlanScopeTests(unittest.TestCase):

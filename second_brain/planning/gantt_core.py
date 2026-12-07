@@ -7,8 +7,8 @@ import re
 from typing import Any, Mapping, Sequence
 import uuid
 
-from . import entry_matcher, state_store, storage
-from .evidence import require_event_date, verify_sources
+from .. import entry_matcher, state_store, storage
+from ..evidence import require_event_date, verify_sources
 from .gantt_entries import (
     card_base_dir,
     empty_brief as empty_brief,
@@ -21,7 +21,7 @@ from .gantt_entries import (
     scan_clean_gantt_block,
     text_digest as text_digest,
 )
-from .markdown_sections import fenced_lines, has_marker
+from ..markdown_sections import fenced_lines, has_marker
 from .plan_core import validate_due
 
 

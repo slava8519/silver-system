@@ -11,14 +11,12 @@ import unittest
 
 from second_brain import (
     citations,
-    cycle_snapshots,
-    cycles,
     evidence,
-    planning,
     state_store,
     storage,
     types,
 )
+from second_brain.planning import api as planning, cycle_snapshots, cycles
 from second_brain.projects import api as project_updates
 from second_brain.inbox import api as routing
 from second_brain.okr import okr, okr_core

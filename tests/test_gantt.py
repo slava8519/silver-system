@@ -7,12 +7,14 @@ import unittest
 import uuid
 
 from second_brain import storage
-from second_brain.cycles import Cycles
-from second_brain.gantt import Gantt
-from second_brain.gantt_feedback import GanttFeedback
-from second_brain.plan_dates import Deadlines
-from second_brain.plan_readiness import plan_readiness
-from second_brain.planning import Planning
+from second_brain.planning.api import (
+    Cycles,
+    Deadlines,
+    Gantt,
+    GanttFeedback,
+    Planning,
+    plan_readiness,
+)
 from second_brain.search.api import WorkspaceQuery
 
 

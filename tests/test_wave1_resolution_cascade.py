@@ -10,13 +10,13 @@ import unittest
 from second_brain import (
     lifecycle,
     mcp_server,
-    offplan_gantt,
-    plan_tree_core,
-    planning,
     storage,
     vault_check,
     webserver,
 )
+from second_brain.planning import api as offplan_gantt
+from second_brain.planning import api as plan_tree_core
+from second_brain.planning import api as planning
 from second_brain.projects import api as cascade_close
 from second_brain.projects import api as direction_overview
 from second_brain.okr import okr, okr_links, okr_progress

@@ -8,14 +8,13 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from examples.planning_vault import generate as generate_plans
 from second_brain import state_store, storage
-from second_brain.gantt import Gantt
 from second_brain.inbox.api import Batch, Capture
-from second_brain.planning import Planning
+from second_brain.planning.api import Gantt, Planning
 
 
 def seed_schedule_practice(root):
     """Prepare starting estimates and dated evidence for the synthetic Gantt exercise."""
-    from second_brain.schedule import Schedule
+    from second_brain.planning.api import Schedule
 
     root = root.resolve()
     tasks = {task["title"]: task for task in Planning(root).tasks()}
@@ -49,8 +48,7 @@ def seed_schedule_practice(root):
 
 def seed_milestone_practice(root):
     """Add the three fictional acceptance criteria to a Gantt practice vault."""
-    from second_brain.dependencies import Dependencies
-    from second_brain.schedule import Schedule
+    from second_brain.planning.api import Dependencies, Schedule
 
     root = root.resolve()
     planning, gantt, schedule = Planning(root), Gantt(root), Schedule(root)

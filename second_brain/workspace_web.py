@@ -11,7 +11,7 @@ from .history_archive import rotate
 from .inbox import api as extract_text
 from .inbox.api import Batch, Capture, Inbox, Routing, inbox_activity
 from .people.api import People
-from .planning import Planning
+from .planning.api import Planning
 from .projects.api import close_desk, direction_overview, read_updates, write_update
 from .search.api import RelationMap, WorkspaceQuery, unified_search
 from .vault_check import check_vault

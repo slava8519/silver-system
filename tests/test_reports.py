@@ -14,8 +14,7 @@ from second_brain.citations import line_ref, state_sources
 from second_brain.projects import api as project_updates
 from second_brain.search.api import WorkspaceQuery
 from second_brain.vault_check import check_vault
-from second_brain.cycles import Cycles
-from second_brain.planning import Planning
+from second_brain.planning.api import Cycles, Planning
 from second_brain.reports import reports
 from second_brain.reports.api import weekly_review
 

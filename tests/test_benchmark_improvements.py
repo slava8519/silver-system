@@ -10,17 +10,17 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from second_brain import (
-    cycles,
     mcp_schemas,
     mcp_server,
-    plan_scope,
-    planning,
     skills_install,
     storage,
     vault_check,
 )
 from second_brain.okr import okr, okr_links
 from second_brain.people import api as people
+from second_brain.planning import api as cycles
+from second_brain.planning import api as plan_scope
+from second_brain.planning import api as planning
 from second_brain.projects import api as direction_analytics
 from second_brain.projects import api as project_updates
 

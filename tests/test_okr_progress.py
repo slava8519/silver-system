@@ -9,12 +9,10 @@ from pathlib import Path
 
 from second_brain import storage
 from second_brain.interfaces.cli import okr_progress_cli
-from second_brain.cycles import Cycles
-from second_brain.gantt import Gantt
 from second_brain.inbox.api import Inbox
 from second_brain.projects.api import ProjectGantt
 from second_brain.okr.api import Progress, enrich_board, enrich_card
-from second_brain.refresh_planning import refresh_planning
+from second_brain.planning.api import Cycles, Gantt, refresh_planning
 from second_brain.vault_check import check_vault
 
 

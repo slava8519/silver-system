@@ -5,11 +5,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from second_brain import cycles, state_store, storage
-from second_brain.cycles import Cycles
-from second_brain.gantt import Gantt
-from second_brain.planning import Planning
-from second_brain.schedule import Schedule
+from second_brain import state_store, storage
+from second_brain.planning import cycle_snapshots
+from second_brain.planning.api import Cycles, Gantt, Planning, Schedule
 from second_brain.reports.weekly_evidence import build_weekly_evidence, _recorded
 
 
@@ -32,14 +30,14 @@ class WeeklyEvidenceTests(unittest.TestCase):
                 'revision': gantt.detail(self.task['id'])['revision'],
                 'sources': [{'path': 'Notes/Свидетельство.md', 'line': self.line + offset}],
                 'text': self.note.read_text().splitlines()[self.line + offset - 1].rsplit(' ', 1)[0]}
-        with patch('second_brain.gantt.datetime') as clock:
+        with patch('second_brain.planning.gantt.datetime') as clock:
             clock.now.return_value = datetime.fromisoformat(stamp)
             return gantt.edit({**data, 'entryId': entry_id})['latest']
 
     def close(self, stamp='2026-11-22T22:30:00.500000+00:00'):
         cycles = Cycles(self.root)
         preview = cycles.preview(self.plan['id'])
-        with patch('second_brain.cycles.datetime', wraps=datetime) as clock:
+        with patch('second_brain.planning.cycles.datetime', wraps=datetime) as clock:
             clock.now.return_value = datetime.fromisoformat(stamp)
             return cycles.close(self.plan['id'], preview['revision'])
 
@@ -78,10 +76,10 @@ class WeeklyEvidenceTests(unittest.TestCase):
         snap = state_store.read_state(self.root, "plan", self.plan["id"])["closedSnapshot"]
         meta = snap["meta"]
         row = dict(snap["rows"][0])
-        before = cycles.snapshot_digest([meta, [row]])
+        before = cycle_snapshots.snapshot_digest([meta, [row]])
         del row['revision']
         state_store.write_domain(self.root, "plan", self.plan["id"], "closedSnapshot", {"meta": meta, "rows": [row]})
-        legacy = text.replace(before, cycles.snapshot_digest([meta, [row]]))
+        legacy = text.replace(before, cycle_snapshots.snapshot_digest([meta, [row]]))
         path.write_text(legacy)
         result = self.review()
         snapshot, = result['facts']
@@ -151,7 +149,7 @@ class WeeklyEvidenceTests(unittest.TestCase):
         options = {'actor': 'ai', 'sources': [{'path': 'Notes/Свидетельство.md', 'line': self.line}]}
         self.note.write_text(self.note.read_text().replace('Проверка назначена. 2026-11-20', 'Работа завершена 4 марта.'))
         proposal = schedule.preview(self.task['id'], 'completed', '2020-03-04', **options)
-        with patch('second_brain.schedule.datetime') as clock:
+        with patch('second_brain.planning.schedule.datetime') as clock:
             clock.now.return_value = datetime.fromisoformat('2020-03-08T12:00:00+00:00')
             schedule.apply(self.task['id'], 'completed', '2020-03-04', proposal['revision'], **options)
         self.close('2020-03-08T18:00:00.100000+00:00')
@@ -167,7 +165,7 @@ class WeeklyEvidenceTests(unittest.TestCase):
     def test_owner_confirmation_links_to_the_owner_reason_in_the_task_journal(self):
         schedule = Schedule(self.root)
         args = dict(actor="ai", owner_confirmed=True, reason="Владелец подтвердил приёмку")
-        with patch("second_brain.schedule.datetime") as clock:
+        with patch("second_brain.planning.schedule.datetime") as clock:
             clock.now.return_value = datetime.fromisoformat("2020-03-08T12:00:00+00:00")
             preview = schedule.preview(self.task["id"], "completed", "2020-03-04", **args)
             schedule.apply(self.task["id"], "completed", "2020-03-04", preview["revision"], **args)
@@ -183,7 +181,7 @@ class WeeklyEvidenceTests(unittest.TestCase):
         schedule = Schedule(self.root)
         self.note.write_text(self.note.read_text().replace('Проверка назначена. 2026-11-20', 'Работа завершена 4 марта.'))
         args = dict(actor='ai', sources=[{'path': 'Notes/Свидетельство.md', 'line': self.line}])
-        with patch('second_brain.schedule.datetime') as clock:
+        with patch('second_brain.planning.schedule.datetime') as clock:
             clock.now.return_value = datetime.fromisoformat('2020-03-08T12:00:00+00:00')
             proposal = schedule.preview(self.task['id'], 'completed', '2020-03-04', **args)
             schedule.apply(self.task['id'], 'completed', '2020-03-04', proposal['revision'], **args)
@@ -205,7 +203,7 @@ class WeeklyEvidenceTests(unittest.TestCase):
         self.note.write_text(self.note.read_text().replace('Проверка назначена. 2026-11-20',
                                                           'Проверка не завершена 4 марта.'))
         args = dict(actor='ai', sources=[{'path': 'Notes/Свидетельство.md', 'line': self.line}])
-        with patch('second_brain.evidence._completion_date_in_quote', return_value=True), patch('second_brain.schedule.datetime') as clock:
+        with patch('second_brain.evidence._completion_date_in_quote', return_value=True), patch('second_brain.planning.schedule.datetime') as clock:
             clock.now.return_value = datetime.fromisoformat('2020-03-08T12:00:00+00:00')
             proposal = schedule.preview(self.task['id'], 'completed', '2020-03-04', **args)
             schedule.apply(self.task['id'], 'completed', '2020-03-04', proposal['revision'], **args)

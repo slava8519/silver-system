@@ -109,7 +109,7 @@ def write(root, action, data, *, gantt_view=False):
     _fields(data, required, ("reason", "source", "ownerConfirmed", "count"))
     with storage.write_lock(root):
         if not gantt_view:
-            from .plan_core import membership
+            from .planning.api import membership
             try:
                 result = kr.find(data["resultId"])[2]
                 objective = result.get("objective_id")

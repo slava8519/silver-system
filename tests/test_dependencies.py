@@ -7,9 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from second_brain import storage
-from second_brain.dependencies import Dependencies
-from second_brain.planning import Planning
-from second_brain.schedule import Schedule
+from second_brain.planning.api import Dependencies, Planning, Schedule
 
 
 class DependencyTests(unittest.TestCase):
@@ -224,7 +222,7 @@ class DependencyTests(unittest.TestCase):
         revision = self.links.preview(self.origin, "2020-04-30")["revision"]
         code = """
 from second_brain import storage
-from second_brain.dependencies import Dependencies
+from second_brain.planning.api import Dependencies
 import os, sys
 vault, task, other, revision = sys.argv[1:]
 deps = Dependencies(vault)

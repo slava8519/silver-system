@@ -6,14 +6,13 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, cast
 
-from . import check_snapshots, plan_scope_rules, storage
+from . import check_snapshots, storage
 from .projects import api as project_layout
 from .okr import api as okr_api
 from .people import api as people_api
 from .inbox.api import Batch
-from .cycle_snapshots import closed_metadata, frozen_rows
-from .gantt_feedback import GanttFeedback
-from .planning import Planning
+from .planning import api as plan_scope_rules
+from .planning.api import GanttFeedback, Planning, closed_metadata, frozen_rows
 
 _CLOSED_STATUSES = frozenset(
     {"выполнено", "завершено", "готово", "done", "completed", "отменено", "cancelled", "закрыто", "closed"}

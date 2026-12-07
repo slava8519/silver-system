@@ -7,18 +7,11 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Mapping, cast
 
-from . import (
-    brief,
-    cycles,
-    dependencies,
-    plan_core,
-    planning,
-    state_store,
-    storage,
-)
-from .okr import api as okr_api
-from .projects import direction_overview, project_layout, project_membership
-from .types import Record
+from .. import brief, state_store, storage
+from . import cycles, dependencies, plan_core, planning
+from ..okr import api as okr_api
+from ..projects import direction_overview, project_layout, project_membership
+from ..types import Record
 
 
 def _valid_iso(value: Any) -> str | None:

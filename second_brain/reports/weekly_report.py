@@ -10,7 +10,7 @@ import uuid
 from zoneinfo import ZoneInfo
 
 from .. import brief, storage
-from ..planning import Planning
+from ..planning.api import Planning
 from .weekly_evidence import review_period, build_weekly_evidence
 
 
@@ -79,7 +79,7 @@ _LEGACY_ROW_LINK = re.compile(r" · строка ([1-9][0-9]*)\]\(([^()\s]+)#" +
 
 def legacy_snapshot_links(root, issue, body):
     """Locate earlier reports' heading links by the finding's task in the sealed snapshot."""
-    from ..cycle_snapshots import CYCLE_SEAL, closed_metadata, frozen_rows
+    from ..planning.api import CYCLE_SEAL, closed_metadata, frozen_rows
 
     plans, links = {}, {}
     for line in body.splitlines():

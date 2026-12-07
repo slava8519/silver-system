@@ -3,10 +3,7 @@ import tempfile
 import unittest
 
 from examples.gantt_vault import generate, seed_milestone_practice
-from second_brain.dependencies import Dependencies
-from second_brain.gantt import Gantt
-from second_brain.gantt_feedback import GanttFeedback
-from second_brain.planning import Planning
+from second_brain.planning.api import Dependencies, Gantt, GanttFeedback, Planning
 
 
 def markdown_snapshot(root):

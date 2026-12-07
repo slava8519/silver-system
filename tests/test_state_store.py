@@ -5,20 +5,20 @@ import tempfile
 import unittest
 
 from second_brain import (
-    dependencies,
-    gantt,
     lifecycle,
     mcp_server,
-    plan_dates,
-    plan_scope,
-    plan_tree_core,
-    planning,
-    schedule,
     state_store,
     storage,
     vault_check,
 )
 from second_brain.okr import okr, okr_editing, okr_progress
+from second_brain.planning import api as dependencies
+from second_brain.planning import api as gantt
+from second_brain.planning import api as plan_dates
+from second_brain.planning import api as plan_scope
+from second_brain.planning import api as plan_tree_core
+from second_brain.planning import api as planning
+from second_brain.planning import api as schedule
 from second_brain.projects import api as project_membership
 from second_brain.projects import api as refresh_projects
 

@@ -8,9 +8,8 @@ from codecs import BOM_UTF8
 
 from second_brain import storage
 from second_brain.__main__ import command_line, run
-from second_brain.cycles import Cycles
 from second_brain.okr.api import KeyResults
-from second_brain.planning import Planning
+from second_brain.planning.api import Cycles, Planning
 from second_brain.vault_check import check_vault
 
 

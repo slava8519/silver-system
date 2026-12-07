@@ -2,9 +2,9 @@
 
 import json
 
-from . import state_store, storage
-from .markdown_sections import fenced_lines
-from .okr.okr_core import require_line
+from .. import state_store, storage
+from ..markdown_sections import fenced_lines
+from ..okr.okr_core import require_line
 from .plan_tree_core import outline
 
 

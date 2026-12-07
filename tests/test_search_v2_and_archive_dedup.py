@@ -8,11 +8,9 @@ import unittest
 from contextlib import closing
 
 from second_brain import (
-    gantt_groups,
     history_archive,
     mcp_schemas,
     mcp_server,
-    planning,
     state_store,
     storage,
     vault_check,
@@ -20,6 +18,8 @@ from second_brain import (
 )
 from second_brain.inbox import api as inbox_archive
 from second_brain.inbox.api import Batch
+from second_brain.planning import api as gantt_groups
+from second_brain.planning import api as planning
 from second_brain.reports import api as reports
 from second_brain.search import api as search
 

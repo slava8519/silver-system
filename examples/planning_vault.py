@@ -9,7 +9,7 @@ from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from second_brain import storage
-from second_brain.planning import Planning
+from second_brain.planning.api import Planning
 
 
 def create_examples(root):

@@ -7,18 +7,18 @@ import unittest
 from unittest.mock import patch
 
 from second_brain import (
-    cycles,
     history_archive,
     lifecycle,
     mcp_server,
-    plan_readiness,
-    planning,
     storage,
     vault_check,
     webserver,
 )
 from second_brain.__main__ import command_line, run as run_cli
 from second_brain.okr import okr, okr_links, okr_progress
+from second_brain.planning import api as cycles
+from second_brain.planning import api as plan_readiness
+from second_brain.planning import api as planning
 from second_brain.projects import api as direction_analytics
 from second_brain.projects import api as project_updates
 from second_brain.people.api import People

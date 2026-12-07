@@ -5,12 +5,14 @@ from pathlib import Path
 import re
 from urllib.parse import quote
 
-from .. import gantt_core, state_store, storage
+from .. import state_store, storage
 from . import project_updates
 from ..markdown_sections import fenced_lines, headings
-from ..planning import Planning, validate_due
+from ..planning import gantt_core
+from ..planning.plan_core import validate_due
+from ..planning.planning import Planning
 from ..citations import line_ref
-from ..schedule import schedule_history
+from ..planning.schedule import schedule_history
 
 
 _DATE_PREFIX = re.compile(r"^(\d{4}-\d{2}-\d{2}|\d{2}\.\d{2}\.\d{4})(?:\s*[·:—–]\s*|\.\s+|\s+)(.+)$")

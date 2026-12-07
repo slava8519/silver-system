@@ -2,18 +2,18 @@
 
 from ... import brief
 from ...okr.api import KeyResults
-from ...plan_scope import set_scope
-from ...plan_tree_core import (
+from ...planning.api import (
     PARENT_MARKER,
-    legacy_parent_links,
-    validate_state_parents,
+    Planning,
     check_parents,
     group_title,
+    legacy_parent_links,
     outline,
     parent_links,
     set_parent,
+    set_scope,
+    validate_state_parents,
 )
-from ...planning import Planning
 
 
 def add_commands(commands):

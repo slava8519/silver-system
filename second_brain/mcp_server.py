@@ -24,11 +24,11 @@ from . import (
     mcp_record_tools,
     mcp_report_tools,
     mcp_vault_tools,
-    planning,
     storage,
     web_language,
     webserver,
 )
+from .planning import api as planning
 from .people.api import build_server_instructions
 from .mcp_schemas import (
     SERVER_INSTRUCTIONS,

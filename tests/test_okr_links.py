@@ -6,9 +6,8 @@ from unittest.mock import patch
 
 from second_brain import storage
 from second_brain.__main__ import command_line, run
-from second_brain.cycles import Cycles
 from second_brain.okr.api import KeyResults, Progress, weighted_progress
-from second_brain.planning import Planning
+from second_brain.planning.api import Cycles, Planning
 
 
 class ResultRelations(unittest.TestCase):

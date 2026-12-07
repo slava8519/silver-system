@@ -246,7 +246,7 @@ def run(root, args):
     if args.command.startswith("okr-criterion-"):
         return _criterion_write(service, args)
     if args.command == "okr-plan":
-        from ...cycles import resolve_active_plan_id
+        from ...planning.api import resolve_active_plan_id
         plan_id = resolve_active_plan_id(root, args.id or getattr(args, "plan_flag", None))
         return board_page(service.board(plan_id), args)
     if args.command == "okr-objective-create":

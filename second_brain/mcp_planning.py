@@ -6,24 +6,23 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from . import (
-    brief,
-    cycles,
-    gantt,
-    gantt_feedback,
-    mcp_compact,
-    offplan_gantt,
-    plan_scope,
-    plan_tree_core,
-    planning,
-    text_utils,
-)
+from . import brief, mcp_compact, text_utils
 from .interfaces.cli import project_activity_cli
 from .mcp_okr_tools import tool_okr_manage as tool_okr_manage
 from .mcp_planning_common import call_close_with_cascade, int_arg, resolve_plan_id
 from .mcp_schemas import optional_bool, optional_str, pick_id, require_bool, require_str
 from .mcp_task_tools import tool_task_manage as tool_task_manage
 from .okr import api as okr_api
+from .planning.api import (
+    Cycles,
+    Gantt,
+    GanttFeedback,
+    OffplanGantt,
+    Planning,
+    outline,
+    set_parent,
+    set_scope,
+)
 from .projects import api as projects_api
 
 __all__ = ["tool_plan_gantt", "tool_task_manage", "tool_okr_manage"]
@@ -33,7 +32,7 @@ def plan_gantt_tree(root: Path, args: dict[str, Any], *, limit: int, offset: int
     plan_id = resolve_plan_id(root, args, "id", "plan_id")
     result_id = optional_str(args, "result_id")
     board = okr_api.KeyResults(root).board(plan_id)
-    entries = plan_tree_core.outline(board)
+    entries = outline(board)
     if result_id is not None:
         entries = [e for e in entries if e["resultId"] == result_id]
         if not entries:
@@ -86,7 +85,7 @@ def plan_gantt_activity(
             return compacted_unpackaged
         return res
     if action == "offplan_gantt":
-        offplan_res: dict[str, Any] = offplan_gantt.OffplanGantt(root).view(
+        offplan_res: dict[str, Any] = OffplanGantt(root).view(
             direction=optional_str(args, "direction"),
             include_standalone=optional_bool(args, "include_standalone", False),
             include_completed=optional_bool(args, "include_completed", False),
@@ -116,13 +115,13 @@ def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool =
     compact = optional_bool(args, "compact", default_compact)
     if action == "list":
         query = text_utils.normalize((optional_str(args, "match") or "").strip())
-        rows = planning.Planning(root).plans()
+        rows = Planning(root).plans()
         page = brief.page((item for item in rows if query in text_utils.normalize(item["title"])), limit, offset)
         for item in page["items"]:
             brief.clip_fields(item, ("title",))
         return page
     if action == "view":
-        view: dict[str, Any] = gantt.Gantt(root).view(resolve_plan_id(root, args, "id", "plan_id"))
+        view: dict[str, Any] = Gantt(root).view(resolve_plan_id(root, args, "id", "plan_id"))
         if compact:
             compacted_view: dict[str, Any] = mcp_compact.compact_plan_view(view)
             return compacted_view
@@ -134,7 +133,7 @@ def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool =
             return compacted_proj
         return proj_view
     if action == "create":
-        plan = planning.Planning(root).create_plan(
+        plan = Planning(root).create_plan(
             require_str(args, "title"),
             request_id=optional_str(args, "request_id"),
         )
@@ -158,19 +157,19 @@ def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool =
         )
         return set_out
     if action == "close_preview":
-        preview_out: dict[str, Any] = cycles.Cycles(root).preview(pick_id(args, "id", "plan_id"))
+        preview_out: dict[str, Any] = Cycles(root).preview(pick_id(args, "id", "plan_id"))
         return preview_out
     if action == "close_apply":
-        close_out: dict[str, Any] = cycles.Cycles(root).close(
+        close_out: dict[str, Any] = Cycles(root).close(
             pick_id(args, "id", "plan_id"),
             require_str(args, "revision"),
         )
         return close_out
     if action == "feedback":
         feedback_plan_id = optional_str(args, "plan_id") or optional_str(args, "id")
-        return brief.page(gantt_feedback.GanttFeedback(root).pending(feedback_plan_id), limit, offset)
+        return brief.page(GanttFeedback(root).pending(feedback_plan_id), limit, offset)
     if action == "ack_feedback":
-        ack_out: dict[str, Any] = gantt_feedback.GanttFeedback(root).acknowledge(
+        ack_out: dict[str, Any] = GanttFeedback(root).acknowledge(
             require_str(args, "id"),
             require_str(args, "token"),
         )
@@ -181,8 +180,8 @@ def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool =
         if "parent_id" not in args:
             raise ValueError("Provide 'parent_id' (task ID or null to clear).")
         parent_id = require_str(args, "parent_id") if args["parent_id"] is not None else None
-        parent_out: dict[str, Any] = plan_tree_core.set_parent(
-            planning.Planning(root),
+        parent_out: dict[str, Any] = set_parent(
+            Planning(root),
             pick_id(args, "id", "plan_id"),
             require_str(args, "task_id"),
             parent_id,
@@ -193,7 +192,7 @@ def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool =
         if "reason" not in args:
             raise ValueError("Provide 'reason' (exclusion reason string, or null to restore).")
         reason = require_str(args, "reason") if args["reason"] is not None else None
-        scope_out: dict[str, Any] = plan_scope.set_scope(
+        scope_out: dict[str, Any] = set_scope(
             root,
             pick_id(args, "id", "plan_id"),
             require_str(args, "kind"),

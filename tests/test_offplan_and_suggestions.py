@@ -7,15 +7,15 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from second_brain import (
-    cycles,
     mcp_server,
-    offplan_gantt,
-    planning,
     storage,
     vault_check,
     webserver,
 )
 from second_brain.okr import okr, okr_links
+from second_brain.planning import api as cycles
+from second_brain.planning import api as offplan_gantt
+from second_brain.planning import api as planning
 from second_brain.projects import api as direction_analytics
 from second_brain.projects import api as project_membership
 from second_brain.projects import api as project_updates

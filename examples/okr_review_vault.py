@@ -8,11 +8,8 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from examples.okr_vault import generate as generate_basic
 from second_brain import storage
-from second_brain.gantt import Gantt
 from second_brain.okr.api import KeyResults, Progress
-from second_brain.plan_tree_core import set_parent
-from second_brain.planning import Planning
-from second_brain.schedule import Schedule
+from second_brain.planning.api import Gantt, Planning, Schedule, set_parent
 
 
 def populate(root):

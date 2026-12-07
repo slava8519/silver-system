@@ -2,11 +2,11 @@
 
 from datetime import date, datetime
 
-from . import evidence, storage
+from .. import evidence, storage
 from .cycles import CYCLE_SEAL
 from .gantt import Gantt
 from .gantt_core import changes_for, row_fields, source_keys
-from .okr.api import KeyResults, check_readiness_fact, read_readings
+from ..okr.api import KeyResults, check_readiness_fact, read_readings
 from .schedule import schedule_history
 
 

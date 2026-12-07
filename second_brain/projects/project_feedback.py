@@ -6,7 +6,7 @@ import json
 import re
 
 from .. import brief, state_store, storage
-from ..planning import Planning
+from ..planning.planning import Planning
 
 _MARK = " <!-- brain-project-change: "
 _PREFIX = "plan-projects:"

@@ -8,15 +8,10 @@ from pathlib import Path
 import re
 from typing import AbstractSet, Any
 
-from .. import (
-    cycles,
-    plan_core,
-    plan_scope_rules,
-    planning,
-    storage,
-)
+from .. import storage
 from . import direction_overview, project_membership
 from ..okr import api as okr_api
+from ..planning import api as planning
 from ..text_utils import word_stems
 from ..types import Record
 
@@ -171,10 +166,10 @@ def collect_suggestion_scope(
     plan_kr_task_ids: dict[str, set[str]] = defaultdict(set)
 
     for p_path, _, p_rec, _ in plan_svc.entries("plan"):
-        closed_meta = cycles.closed_metadata(p_rec)
+        closed_meta = planning.closed_metadata(p_rec)
         if closed_meta is not None:
             try:
-                for f_row in cycles.frozen_rows(p_rec, closed_meta):
+                for f_row in planning.frozen_rows(p_rec, closed_meta):
                     if f_row.get("id"):
                         closed_plan_task_ids.add(str(f_row["id"]))
             except storage.ConflictError:
@@ -184,7 +179,7 @@ def collect_suggestion_scope(
 
     if plan_id is not None:
         p_path, _, p_rec, _ = plan_svc.find("plan", plan_id)
-        if cycles.closed_metadata(p_rec) is None:
+        if planning.closed_metadata(p_rec) is None:
             target_plans[p_rec["id"]] = (p_path, p_rec)
     else:
         target_plans = dict(all_active_plans)
@@ -204,7 +199,7 @@ def collect_suggestion_scope(
 
     dir_title_stems = {did: topic_stems(rec["title"]) for did, (_, rec) in directions.items()}
     plan_exclusions = {
-        pid: {(str(d["kind"]), str(d["id"])) for d in plan_scope_rules.decisions(p_rec, root=root)}
+        pid: {(str(d["kind"]), str(d["id"])) for d in planning.decisions(p_rec, root=root)}
         for pid, (_, p_rec) in target_plans.items()
     }
 
@@ -242,7 +237,7 @@ def collect_active_krs(
         if not any_goal:
             continue
         any_plan_id = str(any_goal["planId"])
-        task_ids, _ = plan_core.membership(kr_rec["body"], root=root, record=kr_rec)
+        task_ids, _ = planning.membership(kr_rec["body"], root=root, record=kr_rec)
         task_id_set: set[str] = {str(t) for t in task_ids}
         scope.all_planned_task_ids.update(task_id_set)
         scope.plan_kr_task_ids[any_plan_id].update(task_id_set)

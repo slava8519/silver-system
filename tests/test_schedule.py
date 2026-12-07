@@ -6,11 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from second_brain import storage
-from second_brain.gantt import Gantt
-from second_brain.gantt_feedback import GanttFeedback
-from second_brain.plan_dates import Deadlines
-from second_brain.planning import Planning
-from second_brain.schedule import Schedule
+from second_brain.planning.api import Deadlines, Gantt, GanttFeedback, Planning, Schedule
 from second_brain.vault_check import check_vault
 
 

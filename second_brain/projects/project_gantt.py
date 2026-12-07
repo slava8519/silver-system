@@ -1,8 +1,8 @@
 """A live timeline of the work explicitly assigned to one project."""
 
-from .. import dependencies, storage
+from .. import storage
 from ..okr.api import current_readiness
-from ..planning import Planning
+from ..planning.api import Planning, predecessor_section
 from ..workspace import Workspace
 
 
@@ -47,7 +47,7 @@ class ProjectGantt:
             return view
 
     def _predecessors(self, row, record, cards):
-        _, links, _ = dependencies.predecessor_section(record, root=self.root)
+        _, links, _ = predecessor_section(record, root=self.root)
         predecessors = []
         for key, index in links.items():
             edge = {"id": key, "linkPath": row["path"], "linkLine": record["body_start"] + index}

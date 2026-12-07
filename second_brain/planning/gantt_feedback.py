@@ -3,13 +3,13 @@
 import hashlib
 import json
 
-from . import storage
+from .. import storage
 from .dependencies import dependency_history, predecessor_ids
 from .gantt_core import row_fields
-from .okr.api import manual_wording, read_readings
+from ..okr.api import manual_wording, read_readings
 from .plan_dates import read_history as due_history
 from .planning import Planning
-from .projects.project_feedback import ProjectFeedback
+from ..projects.project_feedback import ProjectFeedback
 from .schedule import schedule_history
 
 

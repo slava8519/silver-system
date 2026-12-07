@@ -5,7 +5,7 @@ from urllib.parse import unquote
 import unittest
 
 from second_brain import storage
-from second_brain.planning import Planning
+from second_brain.planning.api import Planning
 
 
 class PlanningTests(unittest.TestCase):

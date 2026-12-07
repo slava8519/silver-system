@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 from urllib.parse import unquote
 
-from . import link_sections, state_store, storage
+from .. import link_sections, state_store, storage
 
 
 FOLDERS = {"task": "Tasks", "plan": "Plans"}

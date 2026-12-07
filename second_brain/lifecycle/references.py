@@ -10,7 +10,10 @@ import re
 from typing import Any, Mapping
 from urllib.parse import unquote
 
-from .. import cycle_snapshots, plan_scope_rules, plan_tree_core, state_store, storage
+from .. import state_store, storage
+from ..planning import api as cycle_snapshots
+from ..planning import api as plan_scope_rules
+from ..planning import api as plan_tree_core
 from ..markdown_sections import fenced_lines
 from ..people import api as people_api
 from ..types import Record

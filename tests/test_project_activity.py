@@ -3,9 +3,11 @@ import unittest
 from pathlib import Path
 
 from examples.project_activity_vault import generate
-from second_brain import cycles, okr_web, state_store, storage
+from second_brain import okr_web, state_store, storage
 from second_brain.__main__ import command_line, run
 from second_brain.okr.api import KeyResults
+from second_brain.planning import cycle_snapshots
+from second_brain.planning.api import Cycles
 from second_brain.projects.api import ProjectActivity
 
 
@@ -141,13 +143,13 @@ class ProjectActivityTests(unittest.TestCase):
         task = self.planning.create_task("Перенести станцию", project=before, due="2026-10-09")
         period = self.planning.create_plan("Осень")["id"]
         self.planning.add_task(period, task["id"])
-        service = cycles.Cycles(self.root)
+        service = Cycles(self.root)
         service.close(period, service.preview(period)["revision"])
         path, raw, record, header = self.planning.find("plan", period)
-        meta = cycles.closed_metadata(record)
-        rows = [{k: v for k, v in row.items() if k != "snapshotLine"} for row in cycles.frozen_rows(record, meta)]
+        meta = cycle_snapshots.closed_metadata(record)
+        rows = [{k: v for k, v in row.items() if k != "snapshotLine"} for row in cycle_snapshots.frozen_rows(record, meta)]
         meta.pop("okr")
-        new_header = storage.patch_header(header, record, {cycles.CYCLE_SEAL: cycles.snapshot_digest([meta, rows])})
+        new_header = storage.patch_header(header, record, {cycle_snapshots.CYCLE_SEAL: cycle_snapshots.snapshot_digest([meta, rows])})
         path.write_bytes(new_header + record["body"].encode())
         state_store.write_domain(self.root, "plan", period, "closedSnapshot", {"meta": meta, "rows": rows})
         task_path = self.root / task["path"]
@@ -172,7 +174,7 @@ class ProjectActivityTests(unittest.TestCase):
         plan = self.planning.create_plan("Неделя")["id"]
         goal = self.results.create_objective("Собраться", plan_id=plan, direction=area)
         result = self.results.create("Уложить рюкзак", objective_id=goal["id"])
-        service = cycles.Cycles(self.root)
+        service = Cycles(self.root)
         service.close(plan, service.preview(plan)["revision"])
         (self.root / result["path"]).unlink()
         period, = ProjectActivity(self.root).catalog()["plans"]

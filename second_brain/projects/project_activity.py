@@ -3,8 +3,8 @@
 from collections import defaultdict
 from datetime import date
 
-from .. import plan_core, storage
-from ..cycles import closed_metadata, frozen_rows
+from .. import storage
+from ..planning.api import closed_metadata, frozen_rows, membership
 from ..okr.api import KeyResults, context_projects
 from .project_membership import included_projects
 from ..workspace import Workspace
@@ -119,7 +119,7 @@ class ProjectActivity:
         unassigned = []
         project_cache = {key: {k: p[k] for k in ("id", "title", "path")} for key, p in projects.items()}
         for path, _, record, _ in self.results.entries():
-            ids, _ = plan_core.membership(record["body"], root=self.root, record=record, card_path=path)
+            ids, _ = membership(record["body"], root=self.root, record=record, card_path=path)
             live_links.update(ids)
             contexts = context_projects(self.root, record, project_cache)
             goal = goals.get(record.get("objective_id"))
@@ -150,7 +150,7 @@ class ProjectActivity:
                 included = included_projects(self.root, record, projects)
                 goal_rows = by_plan[plan["id"]]
                 results = [r for g in goal_rows for r in g["results"]]
-                direct, _ = plan_core.membership(record["body"], root=self.root, record=record, card_path=path)
+                direct, _ = membership(record["body"], root=self.root, record=record, card_path=path)
                 linked = dict.fromkeys([*direct, *(key for r in results for key in r["taskIds"])])
                 rows = [tasks.get(key, {"id": key, "missing": True}) for key in linked]
                 known = True

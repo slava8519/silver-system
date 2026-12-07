@@ -10,8 +10,7 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlencode
 
 from second_brain import history_archive, storage
-from second_brain.gantt import Gantt
-from second_brain.planning import Planning
+from second_brain.planning.api import Gantt, Planning
 from second_brain.projects import api as project_updates
 from second_brain.webserver import server
 

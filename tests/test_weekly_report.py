@@ -10,10 +10,7 @@ from urllib.parse import unquote
 from second_brain import storage
 from second_brain.__main__ import command_line, run
 from second_brain.inbox.api import Batch
-from second_brain.cycles import Cycles
-from second_brain.gantt import Gantt
-from second_brain.plan_dates import Deadlines
-from second_brain.planning import Planning
+from second_brain.planning.api import Cycles, Deadlines, Gantt, Planning
 from second_brain.reports.weekly_report import _finding, published_issues
 
 
@@ -41,7 +38,7 @@ class WeeklyReports(unittest.TestCase):
             def now(cls, tz=None):
                 return stamp.astimezone(tz)
 
-        with patch("second_brain.cycles.datetime", Clock):
+        with patch("second_brain.planning.cycles.datetime", Clock):
             self.cycles.close(plan["id"], self.cycles.preview(plan["id"])["revision"])
         return plan["id"]
 
@@ -86,7 +83,7 @@ class WeeklyReports(unittest.TestCase):
         item, = inbox.pending()
         archived = inbox.apply({"path": item["path"], "revision": item["revision"], "actions": [
             {"kind": "triage", "line": 2, "quote": quoted, "reason": "Уточнить получателя."}]})["source"]
-        with patch("second_brain.gantt.datetime") as clock:
+        with patch("second_brain.planning.gantt.datetime") as clock:
             clock.now.return_value = datetime(2026, 11, 20, 12, tzinfo=timezone.utc)
             Gantt(self.root).edit({"id": self.task["id"], "revision": self.task["revision"], "actor": "ai",
                                    "field": "latest", "date": "2026-11-20", "text": "Образец проверен.",

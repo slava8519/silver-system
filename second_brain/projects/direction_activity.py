@@ -8,14 +8,11 @@ from typing import Any, Literal, TypedDict, overload
 
 from .. import (
     brief,
-    cycles,
-    gantt_core,
-    plan_core,
-    planning,
     storage,
 )
 from . import project_updates
 from ..okr import api as okr_api
+from ..planning import api as planning
 from ..types import Record
 
 
@@ -35,8 +32,8 @@ def validate_range(start: Any, end: Any, *, required: Literal[False]) -> tuple[s
 
 
 def validate_range(start: Any, end: Any, *, required: bool = True) -> tuple[str | None, str | None]:
-    raw_s = plan_core.validate_due(start)
-    raw_e = plan_core.validate_due(end)
+    raw_s = planning.validate_due(start)
+    raw_e = planning.validate_due(end)
     s = str(raw_s) if raw_s is not None else None
     e = str(raw_e) if raw_e is not None else None
     if required and (not s or not e):
@@ -237,7 +234,7 @@ def packaged_scope(root: Path, plan_id: str | None) -> dict[str, Any]:
         target_plan_ids.add(str(plan_rec["id"]))
     else:
         for _, _, plan_rec, _ in plan_svc.entries("plan"):
-            if cycles.closed_metadata(plan_rec) is None:
+            if planning.closed_metadata(plan_rec) is None:
                 target_plan_ids.add(str(plan_rec["id"]))
 
     objectives = {g["id"]: g for g in kr_svc.iter_objectives() if g["planId"] in target_plan_ids}
@@ -254,7 +251,7 @@ def packaged_scope(root: Path, plan_id: str | None) -> dict[str, Any]:
         if kr_rec.get("objective_id") not in objectives:
             continue
         kr_count += 1
-        task_ids, _ = plan_core.membership(kr_rec["body"], root=root, record=kr_rec)
+        task_ids, _ = planning.membership(kr_rec["body"], root=root, record=kr_rec)
         kr_task_ids.update(task_ids)
         for ctx in okr_api.context_projects(root, kr_rec, project_cache):
             kr_project_ids.add(str(ctx["id"]))
@@ -281,7 +278,7 @@ def packaged_scope(root: Path, plan_id: str | None) -> dict[str, Any]:
                     src = row.get("source")
                     if isinstance(src, dict) and src.get("id") and src.get("line"):
                         cited_sources.add((src["id"], src["line"]))
-                fields = gantt_core.row_fields(task_rec, all_entries=True, with_lines=False, root=root)
+                fields = planning.row_fields(task_rec, all_entries=True, with_lines=False, root=root)
                 for ev in fields.get("latest", ()):
                     for src in ev.get("sources") or ():
                         if isinstance(src, dict) and src.get("id") and src.get("line"):
@@ -415,7 +412,7 @@ def collect_unlinked_tasks(
         matched_text: str | None = f"Завершена задача «{t_rec['title']}»" if in_completed else None
         if not in_completed:
             try:
-                fields = gantt_core.row_fields(t_rec, all_entries=True, with_lines=True, root=root)
+                fields = planning.row_fields(t_rec, all_entries=True, with_lines=True, root=root)
                 latest_in_range = [
                     ev for ev in fields.get("latest", ())
                     if ev.get("date") and (not start or start <= ev["date"]) and (not end or ev["date"] <= end)

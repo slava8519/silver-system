@@ -9,15 +9,13 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from .. import (
-    plan_core,
-    planning,
-    schedule,
     state_store,
     storage,
 )
 from . import cascade_close_plan
 from ..okr import api as okr_api
 from ..okr.api import valid_revision
+from ..planning import api as planning
 from ..types import EvidenceRef
 
 
@@ -75,7 +73,7 @@ def _prepare_task_close(
 
     updated_raw = _patch_record_raw(
         path, raw, header, record, header_changes,
-        kinds=("task",), optional_scalars=plan_core.TASK_SCALARS,
+        kinds=("task",), optional_scalars=planning.TASK_SCALARS,
     )
 
     clean_src = {k: v for k, v in checked_source.items() if k != "href"} if checked_source else None
@@ -93,7 +91,7 @@ def _prepare_task_close(
 
     domains: dict[str, Any] = {"resolution": res_payload}
     if before_completed != target_completed:
-        entries = schedule.read_entries(record, rel, root=root)
+        entries = planning.read_schedule_entries(record, rel, root=root)
         sources_list = [clean_src] if clean_src is not None else []
         req = {
             "field": "completed",
@@ -107,7 +105,7 @@ def _prepare_task_close(
             json.dumps(["cascade-schedule", record["id"], record["revision"], req, stamp],
                        ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
         ).hexdigest()
-        req_hash = schedule.payload_hash(req)
+        req_hash = planning.payload_hash(req)
         new_entry = {
             "field": "completed",
             "before": before_completed,
@@ -120,7 +118,7 @@ def _prepare_task_close(
             "revision": change_rev,
             "requestHash": req_hash,
         }
-        domains["scheduleHistory"] = [schedule.entry_to_state(e) for e in entries] + [schedule.entry_to_state(new_entry)]
+        domains["scheduleHistory"] = [planning.entry_to_state(e) for e in entries] + [planning.entry_to_state(new_entry)]
 
     s_path, s_before, s_after = state_store.prepare_domains(root, "task", record["id"], domains)
     ops: list[tuple[Any, ...]] = []

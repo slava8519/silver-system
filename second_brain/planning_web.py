@@ -7,21 +7,23 @@ from pathlib import Path
 from typing import Any, cast
 
 from . import brief, okr_web, storage, text_utils
-from .cycles import Cycles
-from .dependencies import Dependencies
-from .gantt import Gantt
-from .gantt_feedback import GanttFeedback
-from .gantt_group_cards import work_events
-from .gantt_groups import GanttGroups
-from .offplan_gantt import OffplanGantt
 from .okr.api import KeyResults, Progress, enrich_card
-from .plan_dates import Deadlines
-from .plan_scope import set_scope
-from .plan_tree_core import set_parent
-from .planning import Planning
+from .planning.api import (
+    Cycles,
+    Deadlines,
+    Dependencies,
+    Gantt,
+    GanttFeedback,
+    GanttGroups,
+    OffplanGantt,
+    Planning,
+    Schedule,
+    set_parent,
+    set_scope,
+    work_events,
+)
 from .projects import api as projects_api
 from .projects.api import ProjectActivity, ProjectFeedback, ProjectGantt, ProjectMembership
-from .schedule import Schedule
 from .reports.api import published_issues
 
 _ROW_ACTIONS = frozenset({

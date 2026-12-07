@@ -3,9 +3,10 @@
 from pathlib import Path
 import re
 
-from .. import link_sections, plan_core, plan_transaction, planning, state_store, storage
+from .. import link_sections, plan_transaction, state_store, storage
+from ..planning import plan_core, planning
 from . import project_feedback
-from ..cycle_snapshots import closed_metadata
+from ..planning.cycle_snapshots import closed_metadata
 from ..okr.api import (
     KeyResults,
     connections,

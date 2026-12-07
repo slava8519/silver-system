@@ -3,9 +3,10 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Optional
 
-from .. import brief, planning, storage
+from .. import brief, storage
 from ..text_utils import normalize
-from ..cycle_snapshots import SNAPSHOT_META, SNAPSHOT_ROW, closed_metadata, frozen_rows
+from ..planning import api as planning
+from ..planning.api import SNAPSHOT_META, SNAPSHOT_ROW, closed_metadata, frozen_rows
 from ..okr.api import connections
 from ..projects.project_membership import read_members as project_members
 
@@ -57,7 +58,7 @@ def _plan_links(record, closed, *, root=None):
             for index, project in enumerate(projects, first):
                 yield project["id"], "project", index, {"title": project.get("title")}
         return
-    direct, line_by_id, _, _ = planning.plan_core.membership_lines(body, root=root, record=record)
+    direct, line_by_id, _, _ = planning.membership_lines(body, root=root, record=record)
     for identifier in direct:
         idx = line_by_id.get(identifier, 0)
         yield identifier, "task", start + idx, None

@@ -8,17 +8,14 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from .. import (
-    cycles,
     evidence,
-    plan_core,
-    plan_tree_core,
-    planning,
     state_store,
     storage,
 )
 from . import direction_overview
 from ..okr import api as okr_api
 from ..okr.api import measured_date, require_line
+from ..planning import api as planning
 from ..types import EvidenceRef, Record
 
 
@@ -76,9 +73,9 @@ def collect_descendant_tasks(root: Path, plan_svc: planning.Planning, seed_ids: 
     """Find transitive subtasks of seed_ids across active plans via plan_tree_core.parent_links."""
     children_by_parent: dict[str, list[str]] = defaultdict(list)
     for _, _, p_rec, _ in plan_svc.entries("plan"):
-        if cycles.closed_metadata(p_rec) is not None:
+        if planning.closed_metadata(p_rec) is not None:
             continue
-        parents = plan_tree_core.parent_links(p_rec["body"], root=root, plan_id=p_rec["id"])
+        parents = planning.parent_links(p_rec["body"], root=root, plan_id=p_rec["id"])
         for child_id, parent_id in parents.items():
             children_by_parent[str(parent_id)].append(str(child_id))
 
@@ -182,7 +179,7 @@ def _resolve_kr_target(
         "path": kr_path.relative_to(root).as_posix(),
         "revision": kr_rec["revision"],
     }
-    linked_ids, _ = plan_core.membership(kr_rec["body"], root=root, record=kr_rec, card_path=kr_path)
+    linked_ids, _ = planning.membership(kr_rec["body"], root=root, record=kr_rec, card_path=kr_path)
     seed = list(linked_ids)
     if task_ids:
         seed.extend(task_ids)

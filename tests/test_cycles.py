@@ -5,14 +5,17 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from second_brain import cycles, storage
-from second_brain.cycles import Cycles
-from second_brain.dependencies import Dependencies
-from second_brain.gantt import Gantt
-from second_brain.gantt_feedback import GanttFeedback
-from second_brain.plan_dates import Deadlines
-from second_brain.planning import Planning
-from second_brain.schedule import Schedule
+from second_brain import storage
+from second_brain.planning import cycles
+from second_brain.planning.api import (
+    Cycles,
+    Deadlines,
+    Dependencies,
+    Gantt,
+    GanttFeedback,
+    Planning,
+    Schedule,
+)
 
 
 class CycleTests(unittest.TestCase):

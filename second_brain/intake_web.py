@@ -12,11 +12,10 @@ from urllib.parse import quote, unquote
 
 from . import brief, report_web, state_store, storage, web_language
 from .citations import line_ref
-from .gantt import Gantt
 from .guide_web import handbook
 from .inbox.api import Batch, Inbox, Routing
 from .people.api import People, list_people
-from .planning import Planning
+from .planning.api import Gantt, Planning
 from .reports.api import read_issue_source
 from .search.api import WorkspaceQuery, visible_body_lines
 

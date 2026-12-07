@@ -11,11 +11,8 @@ from .. import state_store, storage
 from ..projects import project_updates
 from ..citations import line_ref
 from ..evidence import resolve_source, verify_sources
-from ..gantt_core import changes_for, read_entries, source_keys
-from ..plan_core import TASK_SCALARS, validate_due
+from ..planning.api import TASK_SCALARS, Planning, changes_for, owner_basis, read_gantt_entries, schedule_history, source_keys, validate_due
 from ..plan_transaction import previous_versions
-from ..planning import Planning
-from ..schedule import owner_basis, schedule_history
 
 
 _DATE_LABELS = (("start", "плановое начало"), ("due", "согласованный срок"),
@@ -99,7 +96,7 @@ def _recorded(updated, cutoff, unchanged=False):
 
 def _as_of_events(record, cutoff, unchanged, start, end, title, warnings, *, root=None):
     lines = record["body"].splitlines(keepends=True)
-    live = {e["id"]: e for e, _, _ in read_entries(lines, "latest", base=record["body_start"], record=record, root=root)}
+    live = {e["id"]: e for e, _, _ in read_gantt_entries(lines, "latest", base=record["body_start"], record=record, root=root)}
     histories = {}
     for change in changes_for(record, lines, root=root):
         if change.get("field") == "latest" and change.get("entryId"):

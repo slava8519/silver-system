@@ -3,12 +3,15 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from second_brain import storage
-from second_brain.cycles import Cycles
-from second_brain.gantt import Gantt
-from second_brain.gantt_feedback import GanttFeedback
-from second_brain.gantt_groups import GanttGroups
 from second_brain.okr.api import Progress
-from second_brain.plan_tree_core import parent_links, set_parent
+from second_brain.planning.api import (
+    Cycles,
+    Gantt,
+    GanttFeedback,
+    GanttGroups,
+    parent_links,
+    set_parent,
+)
 
 
 class GanttGroupTests(unittest.TestCase):
@@ -239,7 +242,7 @@ class GanttGroupTests(unittest.TestCase):
         self.assertEqual(self.service.detail(self.period, "group", "outside")["latest"], [])
 
     def test_manual_page_filters_before_slicing_and_reports_native_deletions(self):
-        from second_brain.gantt_core import read_entries
+        from second_brain.planning.api import read_gantt_entries as read_entries
         kind, identifier = "objective", self.goal["id"]
         ai_brief = "Перенос согласован. • Дальше: сверить сроки."
         self.edit(kind, identifier, ai_brief, actor="ai", sources=[self.source])

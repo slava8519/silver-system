@@ -11,7 +11,8 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from . import search_sections
-from .. import archive_reader, cycle_snapshots, plan_core, state_store, storage
+from .. import archive_reader, state_store, storage
+from ..planning import cycle_snapshots, plan_core
 from ..projects import project_layout
 from ..okr import okr_core
 from ..markdown_sections import headings as markdown_headings, prose_lines
@@ -957,8 +958,7 @@ def catalogue_paths(root, kind, folder, identifiers):
         try:
             # Any unindexed file in this folder may be a malformed card that requires normal error reporting.
             if db.execute(
-                "SELECT 1 FROM documents WHERE path LIKE ? AND type IS NULL LIMIT 1",
-                (prefix + "%",),
+                "SELECT 1 FROM documents WHERE path LIKE ? AND type IS NULL LIMIT 1", (prefix + "%",),
             ).fetchone():
                 return None
             dup = db.execute(

@@ -8,7 +8,7 @@ import secrets
 from .. import archive_reader, entry_matcher, evidence, state_store, storage
 from . import project_layout
 from ..markdown_sections import FENCE, fenced_lines, prose_lines
-from ..plan_core import validate_due
+from ..planning.plan_core import validate_due
 from .project_layout import (
     COMPACT_ENTRY_MARKER,
     ENTRY_END_MARKER,

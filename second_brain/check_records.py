@@ -11,17 +11,15 @@ import re
 from typing import Any, Iterable, Iterator, Mapping, Sequence, cast
 from urllib.parse import unquote, urlsplit
 
-from . import archive_reader, cycles, dependencies, evidence, gantt_core
-from . import plan_dates, plan_scope, plan_tree_core, planning
-from . import state_store, storage
+from . import archive_reader, evidence, state_store, storage
+from .planning import api as planning
+from .planning.api import GROUP_FIELDS, GROUP_FOLDER, schedule_history
 from .projects import project_feedback, project_membership, project_updates, refresh_projects
 from .inbox import api as routing
 from .okr import api as okr_api
 from .people import api as people_api
 from .reports import api as reports
-from .gantt_group_cards import GROUP_FIELDS, GROUP_FOLDER
 from .markdown_sections import fenced_lines
-from .schedule import schedule_history
 from .types import Record
 
 
@@ -32,7 +30,7 @@ _FIELDS: dict[str, tuple[str, ...]] = {
     "person": (*storage.PERSON_OPTIONAL_SCALARS, "contacts"),
     "team": storage.TEAM_OPTIONAL_SCALARS,
     "task": planning.TASK_SCALARS,
-    "plan": (cycles.CYCLE_SEAL,), "objective": ("plan_id",), "key_result": okr_api.KR_FIELDS, "gantt_group": GROUP_FIELDS,
+    "plan": (planning.CYCLE_SEAL,), "objective": ("plan_id",), "key_result": okr_api.KR_FIELDS, "gantt_group": GROUP_FIELDS,
     "report_issue": reports.ISSUE_FIELDS, "report_series": reports.SERIES_FIELDS,
     "weekly_review": ("plan_id",), "report_template": reports.TEMPLATE_FIELDS,
 }
@@ -235,13 +233,13 @@ def _plan_or_kr_body_links(
     kind = record["type"]
     if kind == "plan":
         project_feedback.events_for(root, record, relative)
-        closed = cycles.closed_metadata(record)
+        closed = planning.closed_metadata(record)
         if closed:
-            cycles.frozen_rows(record, closed)
+            planning.frozen_rows(record, closed)
             return
-        plan_scope.decisions(record, root=root)
-        plan_tree_core.check_parents(plan_tree_core.parent_links(record["body"], root=root, plan_id=record["id"]))
-    task_ids, task_lines, _, _ = planning.plan_core.membership_lines(
+        planning.decisions(record, root=root)
+        planning.check_parents(planning.parent_links(record["body"], root=root, plan_id=record["id"]))
+    task_ids, task_lines, _, _ = planning.membership_lines(
         record["body"], root=root, record=record, card_path=path
     )
     for identifier in task_ids:
@@ -263,7 +261,7 @@ def _plan_or_kr_body_links(
 def _task_body_links(
     root: Path, record: Mapping[str, Any], path: Path, report: Any, relative: str, base: int,
 ) -> Iterator[tuple[str, str, int]]:
-    for identifier, index in dependencies.predecessor_section(record, root=root)[1].items():
+    for identifier, index in planning.predecessor_section(record, root=root)[1].items():
         yield identifier, "task", base + max(int(index), 0)
     for key in ("start", "baseline", "due", "forecast", "completed"):
         val = record.get(key)
@@ -272,9 +270,9 @@ def _task_body_links(
     start, due = (storage.iso_date(str(record[k])) if record.get(k) else None for k in ("start", "due"))
     if start and due and start > due:
         report.add("record.date", path, record["field_lines"]["due"], "Согласованный срок раньше начала работы.")
-    gantt_core.row_fields(record, all_entries=True, root=root)
-    plan_dates.read_history(record, relative, root=root)
-    dependencies.dependency_history(record, relative, root=root)
+    planning.row_fields(record, all_entries=True, root=root)
+    planning.read_history(record, relative, root=root)
+    planning.dependency_history(record, relative, root=root)
     completion_sources = (
         (change["line"], source) for change in schedule_history(record, relative, root=root)
         if change["field"] == "completed" for source in change["sources"]
@@ -416,7 +414,7 @@ def _body_links(
     relative = path.relative_to(root).as_posix()
     lines = record["body"].splitlines()
     if kind in ("plan", "objective", "key_result", "gantt_group"):
-        gantt_core.row_fields(record, all_entries=True, root=root)
+        planning.row_fields(record, all_entries=True, root=root)
     if kind in ("objective", "key_result", "task"):
         okr_api.wording_history(record, root=root)
     if kind in ("plan", "key_result"):

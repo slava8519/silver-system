@@ -7,10 +7,11 @@ from pathlib import Path
 import re
 from typing import Any, Sequence
 
-from .. import brief, evidence, gantt_core, plan_core, planning, storage
+from .. import brief, evidence, storage
 from ..inbox import api as inbox_activity
 from ..okr import api as okr
 from ..people import api as people
+from ..planning import api as planning
 from .direction_activity import all_stream_events, resolve_sources, validate_range
 from ..text_utils import normalize
 from ..types import Record
@@ -196,7 +197,7 @@ def match_person_tasks(
     kr_svc = okr.KeyResults(root)
     task_krs: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for _, _, kr_rec, _ in kr_svc.entries():
-        t_ids, _ = plan_core.membership(kr_rec["body"], root=root, record=kr_rec)
+        t_ids, _ = planning.membership(kr_rec["body"], root=root, record=kr_rec)
         for tid in t_ids:
             task_krs[str(tid)].append({"id": kr_rec["id"], "title": kr_rec["title"]})
 
@@ -211,7 +212,7 @@ def match_person_tasks(
         source_hit = False
         event_mention_hit = False
         try:
-            fields = gantt_core.row_fields(t_rec, all_entries=True, with_lines=False, root=root)
+            fields = planning.row_fields(t_rec, all_entries=True, with_lines=False, root=root)
             for ev in fields.get("latest", ()):
                 if any(s.get("id") in fact_source_ids for s in (ev.get("sources") or ()) if isinstance(s, dict)):
                     source_hit = True

@@ -5,26 +5,25 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from . import (
-    brief,
-    dependencies,
-    gantt,
-    gantt_group_cards,
-    gantt_groups,
-    plan_dates,
-    plan_readiness,
-    planning,
-    schedule,
-    text_utils,
-)
+from . import brief, text_utils
 from .mcp_planning_common import call_close_with_cascade, int_arg, resolve_plan_id
 from .mcp_schemas import optional_bool, optional_str, pick_id, require_str
 from .okr import api as okr_api
+from .planning.api import (
+    Deadlines,
+    Dependencies,
+    Gantt,
+    GanttGroups,
+    Planning,
+    Schedule,
+    plan_readiness,
+    work_events as gantt_work_events,
+)
 from .projects import api as cascade_close
 
 
 def task_list(root: Path, args: dict[str, Any], *, limit: int, offset: int) -> dict[str, Any]:
-    plan_svc = planning.Planning(root)
+    plan_svc = Planning(root)
     project_id = optional_str(args, "project")
     direction_id = optional_str(args, "direction")
     query = text_utils.normalize((optional_str(args, "match") or "").strip())
@@ -55,9 +54,9 @@ def task_show(root: Path, args: dict[str, Any], *, limit: int, offset: int) -> d
                 "'plan', 'objective', 'key_result', or 'group'."
             )
         if not manual:
-            detail: dict[str, Any] = gantt.Gantt(root).detail(row_id)
+            detail: dict[str, Any] = Gantt(root).detail(row_id)
             return detail
-        row = gantt.Gantt(root).detail(row_id, all_entries=True)
+        row = Gantt(root).detail(row_id, all_entries=True)
         entries = (e for e in row["latest"] if e["manual"])
         page = brief.page(entries, limit, offset)
         return {
@@ -89,16 +88,16 @@ def task_show(root: Path, args: dict[str, Any], *, limit: int, offset: int) -> d
         if sum(bool(flag) for flag in (manual, changes, work_events)) > 1:
             raise ValueError("Specify at most one of 'manual', 'changes', or 'work_events'.")
         if work_events:
-            events_out: dict[str, Any] = gantt_group_cards.work_events(
+            events_out: dict[str, Any] = gantt_work_events(
                 root, plan_id, kind, row_id, limit=limit, offset=offset
             )
             return events_out
         if changes:
-            history_out: dict[str, Any] = gantt_groups.GanttGroups(root).history(
+            history_out: dict[str, Any] = GanttGroups(root).history(
                 plan_id, kind, row_id, limit=limit, offset=offset
             )
             return history_out
-        group_detail: dict[str, Any] = gantt_groups.GanttGroups(root).detail(
+        group_detail: dict[str, Any] = GanttGroups(root).detail(
             plan_id, kind, row_id, limit=limit, offset=offset, manual=manual
         )
         return group_detail
@@ -110,13 +109,13 @@ def task_schedule(root: Path, args: dict[str, Any], *, limit: int, offset: int) 
     field = optional_str(args, "field")
     if optional_bool(args, "history", False):
         rows = (
-            plan_dates.Deadlines(root).history(task_id)
+            Deadlines(root).history(task_id)
             if field == "due"
-            else schedule.Schedule(root).history(task_id)
+            else Schedule(root).history(task_id)
         )
         return brief.page(reversed(rows), limit, offset)
     if field is None:
-        row = planning.Planning(root).task(task_id)
+        row = Planning(root).task(task_id)
         return {
             k: row[k]
             for k in (
@@ -138,7 +137,7 @@ def task_schedule(root: Path, args: dict[str, Any], *, limit: int, offset: int) 
         raise ValueError("Provide 'value' (YYYY-MM-DD or null) to preview or apply a date change.")
     revision = optional_str(args, "revision")
     if field == "due":
-        deadlines = plan_dates.Deadlines(root)
+        deadlines = Deadlines(root)
         due_result: dict[str, Any] = (
             deadlines.apply(task_id, args["value"], revision)
             if revision is not None
@@ -146,7 +145,7 @@ def task_schedule(root: Path, args: dict[str, Any], *, limit: int, offset: int) 
         )
         return due_result
     if field in ("forecast", "completed"):
-        svc = schedule.Schedule(root)
+        svc = Schedule(root)
         evidence = {
             "actor": optional_str(args, "actor") or "ai",
             "reason": optional_str(args, "reason"),
@@ -164,7 +163,7 @@ def task_schedule(root: Path, args: dict[str, Any], *, limit: int, offset: int) 
 
 def task_dependency(root: Path, args: dict[str, Any], *, limit: int, offset: int) -> dict[str, Any]:
     task_id = pick_id(args, "id", "task_id")
-    svc = dependencies.Dependencies(root)
+    svc = Dependencies(root)
     if optional_bool(args, "history", False):
         return brief.page(reversed(svc.history(task_id)), limit, offset)
     predecessor = optional_str(args, "predecessor")
@@ -185,7 +184,7 @@ def task_readiness(root: Path, args: dict[str, Any], *, limit: int, offset: int)
     has_task = bool(optional_str(args, "id") or optional_str(args, "task_id"))
     if (plan_id is not None or not has_task) and "value" not in args:
         resolved_plan = resolve_plan_id(root, args, "plan_id")
-        plan_out: dict[str, Any] = plan_readiness.plan_readiness(
+        plan_out: dict[str, Any] = plan_readiness(
             root,
             resolved_plan,
             review_on=optional_str(args, "review_on"),
@@ -233,9 +232,9 @@ def task_gantt_edit(root: Path, args: dict[str, Any]) -> dict[str, Any]:
         data["sources"] = args["sources"]
     accepted = optional_str(args, "accepted_manual_revision")
     if kind == "task":
-        edited_task: dict[str, Any] = gantt.Gantt(root).edit(data, accepted_manual_revision=accepted)
+        edited_task: dict[str, Any] = Gantt(root).edit(data, accepted_manual_revision=accepted)
         return edited_task
-    edited_group: dict[str, Any] = gantt_groups.GanttGroups(root).edit(
+    edited_group: dict[str, Any] = GanttGroups(root).edit(
         require_str(args, "plan_id"),
         kind,
         row_id,
@@ -277,7 +276,7 @@ def tool_task_manage(root: Path, args: dict[str, Any]) -> dict[str, Any]:
         kind = optional_str(args, "kind") or "task"
         if kind not in ("task", "milestone"):
             raise ValueError("Task kind must be 'task' or 'milestone'.")
-        created: dict[str, Any] = planning.Planning(root).create_task(
+        created: dict[str, Any] = Planning(root).create_task(
             require_str(args, "title"),
             project=optional_str(args, "project"),
             direction=optional_str(args, "direction"),
@@ -288,7 +287,7 @@ def tool_task_manage(root: Path, args: dict[str, Any]) -> dict[str, Any]:
         return created
     if action == "add_to_plan":
         task_id = pick_id(args, "task_id", "id")
-        plan = planning.Planning(root).add_task(
+        plan = Planning(root).add_task(
             require_str(args, "plan_id"),
             task_id,
             expected_revision=optional_str(args, "revision"),
@@ -303,7 +302,7 @@ def tool_task_manage(root: Path, args: dict[str, Any]) -> dict[str, Any]:
         forecast = require_str(args, "forecast")
         revision = optional_str(args, "revision")
         actor = optional_str(args, "actor") or "ai"
-        svc = dependencies.Dependencies(root)
+        svc = Dependencies(root)
         scenario_out: dict[str, Any] = (
             svc.apply(task_id, forecast, revision, actor=actor)
             if revision is not None

@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 import re
 
-from . import state_store, storage
+from .. import state_store, storage
 from .cycle_snapshots import (
     CYCLE_SEAL,
     SNAPSHOT_DATES,
@@ -20,9 +20,9 @@ from .cycle_snapshots import (
     frozen_rows,
 )
 from .gantt_groups import GanttGroups
-from .okr.api import KeyResults
+from ..okr.api import KeyResults
 from .planning import Planning
-from .projects.project_membership import included_projects
+from ..projects.project_membership import included_projects
 
 
 class Cycles:
