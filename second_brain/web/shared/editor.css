@@ -93,7 +93,7 @@ body:has(.editor-dialog[open]) { overflow: hidden; }
 .editor-properties summary { width: fit-content; }
 .editor-differences { margin: 12px 0; overflow-wrap: anywhere; }
 .editor-differences pre { white-space: pre-wrap; }
-@media (max-width:540px) {
+@media (max-width: 480px) {
   .editor-dialog-head { padding: 8px 12px; }
   .editor-dialog-scroll { padding: 12px 12px 0; }
   .editor-dialog .markdown-source { font-size: 16px; }

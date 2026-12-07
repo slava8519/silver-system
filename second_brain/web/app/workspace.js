@@ -7,8 +7,7 @@ import {editPage, recordPage} from "./record-page.js";
 import {intakeViews} from "../intake/intake.js";
 import {planningView} from "../gantt/gantt.js";
 import {reportsView} from "../reports/reports.js";
-import {mountRelationMap, relationMapHelp} from "../map/relation-map.js";
-import {activityHelp} from "../activity-help.js";
+import {mountRelationMap} from "../map/relation-map.js";
 import {showVaultCheck} from "../overview/vault-check.js";
 
 async function renderRoute(ctx) {
@@ -26,9 +25,9 @@ async function renderRoute(ctx) {
   const params = new URLSearchParams(split < 0 ? "" : raw.slice(split + 1));
   const [page, recordId] = route.split("/");
   chrome.updateBack();
-  const isPlan = ["activity", "activity-help", "okr", "project-gantt", "offplan-gantt", "plan"].includes(page);
+  const isPlan = ["activity", "okr", "project-gantt", "offplan-gantt", "plan"].includes(page);
   document.body.classList.toggle("gantt-screen", (Boolean(recordId) && (page === "plan" || page === "project-gantt")) || page === "offplan-gantt");
-  const nav = page === "check" ? "overview" : page === "map-help" ? "map" : isPlan ? "activity" : page === "person" ? "people" : ["new", "edit", "record"].includes(page) ? "records" : page;
+  const nav = page === "check" ? "overview" : isPlan ? "activity" : page === "person" ? "people" : ["new", "edit", "record"].includes(page) ? "records" : page;
   chrome.closeNavigation();
   chrome.syncNav(nav);
   main.classList.toggle("planning-main", isPlan);
@@ -45,14 +44,10 @@ async function renderRoute(ctx) {
       const view = node("div", "reports-view");
       main.replaceChildren(view);
       await reports(view, recordId || "issues", params);
-    } else if (page === "map-help") {
-      main.replaceChildren(relationMapHelp(params));
     } else if (page === "map") {
       const view = node("div", "relation-map");
       main.replaceChildren(view);
       await mountRelationMap(view, {api, params, node, link, button, pageHead, counted});
-    } else if (page === "activity-help") {
-      main.replaceChildren(activityHelp(params));
     } else if (page === "record" && (recordId || params.has("path"))) {
       main.replaceChildren();
       await recordPage(main, pageCtx, decodeURIComponent(recordId || ""), params, version);

@@ -1,4 +1,4 @@
-import {uiLocale, uiText} from "../shared/i18n.js";
+import {english, uiLocale, uiText} from "../shared/i18n.js";
 import {renderPager} from "../shared/pager.js";
 import {archiveStamp, timestampDateText} from "./gantt-cycle.js";
 import {dateText, dayOf} from "./gantt-axis.js";
@@ -209,12 +209,14 @@ export async function activityCatalog(ui, view, defaultScope = "all") {
   const createProject = link(uiText("Создать проект"), "#new/project", "button button-primary");
   const offplanLink = link(uiText("Гант вне планов"), "#offplan-gantt", "button button-secondary");
   const createPlan = planEditor(ui, saved => ui.go(scope === "okr" ? boardURL(saved.id) : planURL(saved.id)));
-  const help = link(uiText("О разделе"), "#activity-help", "text-link activity-help-link");
+  const helpHref = english ? "/guide?page=guide&lang=en#project-activity" : "/guide?page=guide&lang=ru#проектная-деятельность";
+  const help = link(uiText("О разделе"), helpHref, "text-link activity-help-link");
   const helpIcon = node("span", "about-icon", "i");
   helpIcon.setAttribute("aria-hidden", "true");
   help.prepend(helpIcon);
   const heading = ui.pageHead(data.name, uiText("Проекты и Гант"), help, offplanLink, createProject, createPlan);
   heading.classList.add("activity-heading");
+  const hint = node("p", "muted section-hint", uiText("Проекты объединяют работы ради результата, планы собирают работы и OKR на период."));
   const toolbar = node("div", "activity-toolbar");
   const tabs = node("div", "activity-scopes");
   tabs.setAttribute("role", "group"); tabs.setAttribute("aria-label", uiText("Вид записей"));
@@ -238,7 +240,7 @@ export async function activityCatalog(ui, view, defaultScope = "all") {
   if (directions.size) toolbar.append(labelled(uiText("Направление"), direction));
   const results = node("div", "activity-results");
   const announce = node("p", "okr-sr"); announce.setAttribute("role", "status");
-  view.replaceChildren(heading, toolbar, announce, results);
+  view.replaceChildren(heading, hint, toolbar, announce, results);
 
   function choose(value, focus = buttons.get(value)) {
     scope = value; page = 1; draw();
@@ -251,9 +253,6 @@ export async function activityCatalog(ui, view, defaultScope = "all") {
     if (search.value.trim()) state.set("q", search.value.trim());
     if (scope !== "all" && page > 1) state.set("page", String(page));
     const next = route + (state.size ? "?" + state : "");
-    const helpState = new URLSearchParams(state);
-    if (scope !== "all") helpState.set("view", scope);
-    help.href = "#activity-help" + (helpState.size ? "?" + helpState : "");
     if (next !== location.hash) history.replaceState(history.state, "", next);
   }
   function update() { page = 1; draw(); }

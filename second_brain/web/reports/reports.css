@@ -22,7 +22,7 @@
 .report-template-group { border-top: 1px solid var(--report-rule); margin-top: 20px; padding-top: 17px; }
 .report-group-count { font: 600 15px/1.5 var(--sans); color: var(--report-secondary); vertical-align: middle; }
 .report-template-group > .button { margin-top: 12px; }
-@media (min-width:1000px) {
+@media (min-width: 901px) {
   .report-template-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
 }
 .report-template-card { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: clamp(17px,2.2vw,28px); background: var(--card); border: 1px solid var(--report-rule); border-top: 3px solid var(--work-moss); border-radius: 5px 5px 12px 12px; }
@@ -125,7 +125,7 @@
 .report-schedule { margin-top: 14px; padding: 12px 0; }
 .report-schedule summary { color: var(--forest); font-weight: 600; }
 .report-schedule p { font-size: 14px; color: var(--report-secondary); }
-@media (max-width:740px) {
+@media (max-width: 680px) {
   .report-reading,.report-prompt { grid-template-columns: minmax(0,1fr); }
   .report-side { position: static; padding: 12px 0 2px; }
   .report-issue-detail .report-side { gap: 6px; }
@@ -135,7 +135,7 @@
   .report-side-note { display: flex; gap: 5px 12px; flex-wrap: wrap; padding-top: 2px; border: 0; }
   .report-prompt .copy-box { grid-column: 1; grid-row: auto; margin-top: 8px; }
 }
-@media (max-width:520px) {
+@media (max-width: 480px) {
   .report-fields-row { grid-template-columns: minmax(0,1fr); gap: 10px; }
   .report-row { grid-template-columns: minmax(0,1fr) 16px; gap: 3px 8px; }
   .report-period { grid-row: 2; }

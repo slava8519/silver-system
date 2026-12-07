@@ -30,21 +30,18 @@
     "gantt/gantt-view.js"
   ],
   "data_table_js_files": {
-    "shared/messages/gantt.en.js": 702
+    "shared/messages/gantt.en.js": 666
   },
   "oversized_js_files": {},
   "oversized_js_functions": {},
   "oversized_css_files": {},
   "fanout_exceptions": {},
   "raw_hex_counts": {
-    "about-map.css": 0,
-    "about.css": 0,
-    "activity-help.css": 0,
     "base.css": 0,
+    "docs/about.css": 0,
     "gantt/gantt-panels.css": 6,
     "gantt/gantt.css": 44,
     "gantt/okr.css": 3,
-    "guide.css": 0,
     "intake/intake-people.css": 0,
     "map/relation-map.css": 0,
     "overview/overview.css": 11,

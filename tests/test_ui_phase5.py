@@ -136,7 +136,7 @@ class UIPhase5Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as profile:
             port_file = Path(profile) / "DevToolsActivePort"
             chrome_args = [
-                chrome, "--headless", "--disable-gpu", "--no-first-run", "--no-sandbox",
+                chrome, "--headless", "--disable-gpu", "--no-first-run", "--no-sandbox", "--disable-extensions",
                 "--user-data-dir=" + profile, "--remote-debugging-port=0", "about:blank",
             ]
             url = f"http://127.0.0.1:{self.http.server_port}/#overview"

@@ -105,16 +105,16 @@
 .cycle-current p { margin: 8px 0 3px; }
 .cycle-current ul { margin: 0; padding-left: 18px; }
 
-@media (max-width: 830px) {
+@media (max-width: 900px) {
   .gantt-inspector { grid-template-columns: minmax(0,1fr) minmax(0,1fr); }
   .gantt-inspector .gantt-identity { grid-column: 1/-1; border-bottom: 1px solid var(--work-stroke); }
   .gantt-identity + .gantt-pane { border-left: 0; }
 }
-@media (min-width: 831px) {
+@media (min-width: 901px) {
   .gantt-detail-place { container-type: size; }
   .gantt-inspector > .gantt-pane, .gantt-overview > div { min-height: 0; max-height: 100cqh; overflow: auto; scrollbar-color: var(--border-strong) var(--surface-subtle); }
 }
-@media (max-width: 600px) {
+@media (max-width: 680px) {
   .gantt-inspector, .gantt-overview { grid-template-columns: minmax(0,1fr); }
   .gantt-pane + .gantt-pane, .gantt-overview > div + div { border-left: 0; border-top: 1px solid var(--work-stroke); }
   .gantt-inspector .gantt-identity { border: 0; }
@@ -131,7 +131,7 @@
 @media (max-height: 590px) {
   .gantt-detail-place { flex-basis: 32%; }
 }
-@media (min-width: 1180px) {
+@media (min-width: 1201px) {
   .gantt-picker-dock { display: block; }
   .gantt-display-dock-only { display: inline-flex; }
   .gantt-workspace.gantt-layout-side.has-detail {
@@ -208,7 +208,7 @@
 .gantt-inspector .gantt-evidence { margin-top: 8px; }
 .gantt-inspector .gantt-evidence:empty { display: none; }
 
-@media (max-width: 830px) {
+@media (max-width: 900px) {
   .gantt-detail-place .gantt-inspector { grid-template-columns: minmax(0, 1fr); }
   .gantt-inspector .gantt-identity { display: contents; }
   .gantt-inspector-head { grid-row: 1; position: sticky; top: 0; z-index: 2; background: var(--card); }
@@ -267,7 +267,7 @@
 .gantt-plan-links { display: grid; justify-items: start; gap: 4px; }
 .gantt-decision-fields { display: grid; grid-template-columns: .8fr 1.5fr 1.3fr; gap: 10px; }
 .gantt-form-hint, .gantt-decision-context { margin: 0; color: var(--muted); }
-@media (max-width: 500px) {
+@media (max-width: 480px) {
   .gantt-decision-fields { grid-template-columns: minmax(0,1fr) minmax(0,1.5fr); }
   .gantt-decision-fields > :last-child { grid-column: 1 / -1; }
 }

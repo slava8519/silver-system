@@ -6,8 +6,6 @@ import {mountWorkspace} from "../second_brain/web/workspace.js";
 import {mountWorkspace as mountWorkspaceApp} from "../second_brain/web/app/workspace.js";
 import {mountWorkspaceChrome, notifySaved, syncActiveNav} from "../second_brain/web/app/workspace-chrome.js";
 import {parentView, workspaceBack} from "../second_brain/web/app/workspace-navigation.js";
-import {activityHelp} from "../second_brain/web/activity-help.js";
-import {relationMapHelp} from "../second_brain/web/relation-map-help.js";
 import {openEditorDialog, editorDialogOpen, guardEditor, leaveEditor} from "../second_brain/web/shared/editor-dialog.js";
 
 function setupWorkspaceShell(doc) {
@@ -125,21 +123,21 @@ test("workspace.js is safe to import in Node without DOM and mountWorkspace rout
     assert.equal(getHash(), "#overview");
     assert.ok(doc.title.includes("Обзор хранилища"));
 
-    // Trigger slow workspace render (#overview), then supersede with #map-help before slow resolves
+    // Trigger slow workspace render (#overview), then supersede with #map before slow resolves
     loc.hash = "#overview";
     win.dispatchEvent(new HashChangeEvent("hashchange", {oldURL: "http://127.0.0.1:8765/#overview", newURL: loc.href}));
-    loc.hash = "#map-help";
+    loc.hash = "#map";
     win.dispatchEvent(new HashChangeEvent("hashchange", {oldURL: "http://127.0.0.1:8765/#overview", newURL: loc.href}));
     await new Promise(r => setTimeout(r, 10));
-    assert.ok(main.querySelector(".activity-guide"));
+    assert.ok(main.querySelector(".relation-map"));
     resolveSlow?.({name: "Stale", root: "/x", warnings: [], warningTotal: 0, peopleCount: 0, folders: [], records: []});
     await new Promise(r => setTimeout(r, 10));
-    // Stale overview must NOT overwrite #map-help
-    assert.ok(main.querySelector(".activity-guide"));
+    // Stale overview must NOT overwrite #map
+    assert.ok(main.querySelector(".relation-map"));
 
     // 3. #inbox uses planning-vault while #inbox?path=x uses workspace/context?directions=1
     loc.hash = "#inbox";
-    win.dispatchEvent(new HashChangeEvent("hashchange", {oldURL: "http://127.0.0.1:8765/#map-help", newURL: loc.href}));
+    win.dispatchEvent(new HashChangeEvent("hashchange", {oldURL: "http://127.0.0.1:8765/#map", newURL: loc.href}));
     await new Promise(r => setTimeout(r, 10));
     assert.ok(net.calls.some(c => c.url === "/api/planning-vault"));
 
@@ -340,10 +338,8 @@ test("workspace-navigation parentView covers all route families and workspaceBac
   assert.equal(parentView("#reports/series-detail?id=s1"), "#reports/series");
   assert.equal(parentView("#reports/templates"), "#reports");
   assert.equal(parentView("#reports"), "#overview");
-  assert.equal(parentView("#map-help?q=x"), "#map?q=x");
   assert.equal(parentView("#map?q=x"), "#map");
   assert.equal(parentView("#map"), "#overview");
-  assert.equal(parentView("#activity-help?view=plans"), "#activity?view=plans");
   assert.equal(parentView("#activity"), "#overview");
   assert.equal(parentView("#unknown"), "#overview");
 
@@ -373,44 +369,6 @@ test("workspace-navigation parentView covers all route families and workspaceBac
     assert.equal(anchor.getAttribute("href"), "#record/rec1");
     anchor.click();
     assert.equal(loc.hash, "#record/rec1");
-  } finally {
-    cleanup();
-  }
-});
-
-test("activityHelp and relationMapHelp render guides, preserve query filters, and switch interactive examples", () => {
-  const {doc, hist, cleanup} = installDOM({initialHref: "http://127.0.0.1:8765/#activity-help?view=plans&q=wrk"});
-  try {
-    const actPage = activityHelp(new URLSearchParams("view=plans&q=wrk&ignored=1"));
-    doc.body.append(actPage);
-    assert.equal(actPage.querySelector(".back-link").href, "#activity?view=plans&q=wrk");
-    assert.equal(actPage.querySelectorAll(".guide-timeline > li").length, 4);
-    assert.ok(actPage.querySelector(".guide-selection").textContent.includes("4 работы"));
-
-    const planRadio = actPage.querySelector('input[value="plan"]');
-    planRadio.checked = true;
-    planRadio.dispatch("change", {bubbles: true});
-    assert.equal(actPage.querySelectorAll(".guide-timeline > li").length, 2);
-    assert.ok(actPage.querySelector(".guide-selection").textContent.includes("2 работы"));
-
-    const mapPage = relationMapHelp(new URLSearchParams("q=base"));
-    doc.body.append(mapPage);
-    const mapBack = mapPage.querySelector(".back-link");
-    assert.equal(mapBack.href, "#map?q=base");
-    assert.ok(mapPage.querySelector(".guide-origin").textContent.includes("Проверить"));
-
-    const perfumeRadio = mapPage.querySelector('input[value="perfume"]');
-    perfumeRadio.checked = true;
-    perfumeRadio.dispatch("change", {bubbles: true});
-    assert.ok(mapPage.querySelector(".guide-destination").textContent.includes("Выпуск кедровой серии"));
-
-    // history.back() triggers only when history.state.mapParent matches back.hash
-    hist.pushState({mapParent: "#map?q=base"}, "", "#map-help?q=base");
-    let backCalled = 0;
-    const origBack = hist.back;
-    hist.back = () => { backCalled += 1; return origBack.call(hist); };
-    mapBack.click();
-    assert.equal(backCalled, 1);
   } finally {
     cleanup();
   }

@@ -176,17 +176,17 @@
 .okr-inline-panel .okr-initiative-table thead th:first-child {width:46%;}
 .okr-base-weight {display:inline-block; margin-inline-start:.55em; font-weight:400; color:var(--muted);}
 
-@media (min-width: 761px) {
+@media (min-width: 681px) {
   .okr-goal-summary {position:sticky;top:58px;}
   .okr-inline-panel .okr-initiative-table thead th:nth-child(2) {width:12%;}
   .okr-inline-panel .okr-initiative-table thead th:nth-child(3) {width:25%;}
 }
-@media (max-width: 910px) {
+@media (max-width: 900px) {
   .activity-toolbar,.activity-toolbar:has(.work-field:last-child:nth-child(2)) {grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;}
   .activity-type-filters {grid-column:1/-1;}
   .activity-grid {grid-template-columns:minmax(0,1fr);}
 }
-@media (max-width: 760px) {
+@media (max-width: 680px) {
   .okr-period-head .work-tools { align-items: center; }
   .okr-period-head .work-tools > * { min-width:0; }
   .okr-period-head .work-tools select {max-width:100%;}
@@ -208,8 +208,6 @@
   .okr-table .okr-expanded-row > td {padding:6px;grid-column:1/-1;}
   .okr-inline-panel {padding:10px;}
   .okr-row-actions > summary,.okr-row-menu button {min-height:28px;}
-}
-@media (max-width: 600px) {
   .activity-heading {gap:8px;margin-bottom:13px;}
   .activity-heading .button,.activity-heading .okr-editor > summary {min-height:36px;padding:7px 11px;}
   .activity-toolbar,.activity-toolbar:has(.work-field:last-child:nth-child(2)) {grid-template-columns:1fr;padding:10px 0;}
@@ -221,7 +219,7 @@
   .activity-row h3 {font-size:15px;}
   .activity-more {margin-inline:13px;}
 }
-@media (max-width: 420px) {
+@media (max-width: 480px) {
   .activity-row {grid-template-columns:minmax(0,1fr);}
   .activity-links {display:flex;flex-wrap:wrap;gap:10px;align-items:center;}
   .activity-tab {min-height:36px;}

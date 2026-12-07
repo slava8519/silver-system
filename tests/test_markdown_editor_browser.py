@@ -59,7 +59,7 @@ class MarkdownEditorBrowserTests(unittest.TestCase):
             thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.01})
             thread.start()
             try:
-                chrome_args = [chrome, "--headless", "--disable-gpu", "--no-first-run", "--no-sandbox",
+                chrome_args = [chrome, "--headless", "--disable-gpu", "--no-first-run", "--no-sandbox", "--disable-extensions",
                                "--user-data-dir=" + str(profile), "--remote-debugging-port=0", "about:blank"]
                 with subprocess.Popen(chrome_args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as browser:
                     try:

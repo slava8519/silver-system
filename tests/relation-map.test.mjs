@@ -123,6 +123,8 @@ test("mountRelationMap renders directory, focus, group, search debounce, delegat
     doc.body.append(view);
 
     await mountRelationMap(view, ui);
+    assert.equal(view.querySelector(".activity-help-link").getAttribute("href"), "/guide?page=guide&lang=ru#карта-связей");
+    assert.ok(view.querySelector(".section-hint").textContent.includes("Выберите карточку"));
     assert.ok(view.querySelector(".rm-warnings").textAll().includes("Показано 1 из 2."));
     assert.ok(view.querySelector(".rm-extra").textAll().includes("Без направления · 3"));
 

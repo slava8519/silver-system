@@ -5,6 +5,7 @@ import re
 import unittest
 from urllib.parse import unquote, urlsplit
 
+from second_brain.interfaces.web import intake_web
 from second_brain.interfaces.web.guide_web import PAGES, SINGLE_LANG_PAGES, _link, handbook
 
 
@@ -34,18 +35,30 @@ class HelpStructure(HTMLParser):
 
 class TranslatedHelpTests(unittest.TestCase):
     def test_about_has_the_same_sections_and_deep_links_in_both_languages(self):
+        web_dir = (ROOT / "second_brain/web").resolve()
         structures = []
-        for lang, suffix in (("ru", "about.html"), ("en", "en/about.html")):
+        for lang, path, req_path in (
+            ("ru", "/about.html", "/about.html"),
+            ("en", "/en/about.html", "/en/about.html"),
+            ("en", "/about.html", "/about.html?lang=en"),
+        ):
+            response, effective_lang = intake_web.resolve_static_response(
+                web_dir, path, req_path, None, language=lang
+            )
+            self.assertIsNotNone(response)
+            self.assertEqual(response[0], 200)
+            self.assertEqual(effective_lang, lang)
             page = HelpStructure()
-            page.feed((ROOT / "second_brain/web" / suffix).read_text(encoding="utf-8"))
+            page.feed(response[1].decode("utf-8"))
             self.assertEqual(page.lang, lang)
             self.assertEqual(len(page.ids), len(set(page.ids)))
             self.assertTrue(set(page.fragments).issubset(page.ids))
             structures.append(page)
-        ru, en = structures
-        self.assertEqual(ru.headings, en.headings)
-        self.assertEqual(ru.ids, en.ids)
-        self.assertEqual(ru.fragments, en.fragments)
+        ru, en_route, en_query = structures
+        for en in (en_route, en_query):
+            self.assertEqual(ru.headings, en.headings)
+            self.assertEqual(ru.ids, en.ids)
+            self.assertEqual(ru.fragments, en.fragments)
 
     def test_offline_guides_link_to_each_other_and_cover_the_same_topics(self):
         for name in GUIDES:

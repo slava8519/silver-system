@@ -75,7 +75,7 @@ class OverviewPageTests(unittest.TestCase):
                   or "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
         if not Path(chrome).is_file():
             self.skipTest("Для проверки навигации нужен Chromium.")
-        chrome_args = [chrome, "--headless", "--disable-gpu", "--no-first-run", "--no-sandbox",
+        chrome_args = [chrome, "--headless", "--disable-gpu", "--no-first-run", "--no-sandbox", "--disable-extensions",
                        "--user-data-dir=" + profile]
         url = f"http://127.0.0.1:{self.http.server_port}/#{route}"
         node = shutil.which("node")

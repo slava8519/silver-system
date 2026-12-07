@@ -130,7 +130,7 @@ def post_record_or_report_route(
             raise ValueError("Для архивации подтвердите предпросмотр этого проекта.")
         return 200, cast("dict[str, Any]", rotate(root, data["id"], as_of=data.get("asOf"), apply=data["revision"]))
     if path.startswith("/api/reports/"):
-        return 200, cast("dict[str, Any]", report_web.write(root, path.removeprefix("/api/reports/"), data, language=language))
+        return 200, report_web.write(root, path.removeprefix("/api/reports/"), data, language=language)
     if path == "/api/inbox/text":
         if data.keys() - {"text", "title"}:
             raise ValueError("Для заметки передайте текст и при желании название.")
@@ -278,7 +278,7 @@ def get_workspace_route(
                 result = {**result, "root": str(root)}
         return 200, cast("dict[str, Any]", result)
     if path.startswith("/api/reports/"):
-        return 200, cast("dict[str, Any]", report_web.read(root, path.removeprefix("/api/reports/"), params, language=language))
+        return 200, report_web.read(root, path.removeprefix("/api/reports/"), params, language=language)
     if path == "/api/project-history/archive":
         return 200, cast("dict[str, Any]", rotate(root, params.get("id"), as_of=params.get("asOf")))
     if path == "/api/project-updates":

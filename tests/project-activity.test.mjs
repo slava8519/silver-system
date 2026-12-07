@@ -104,6 +104,8 @@ test("activityCatalog renders tabs, withOKR toggle, direction/search filtering, 
 
     await activityCatalog(ui, view);
     assert.ok(view.querySelector(".activity-grid"));
+    assert.equal(view.querySelector(".activity-help-link").getAttribute("href"), "/guide?page=guide&lang=ru#проектная-деятельность");
+    assert.ok(view.querySelector(".section-hint").textContent.includes("Проекты объединяют работы"));
 
     // Switch to projects tab -> 12-item pager appears
     const tabs = view.querySelectorAll(".activity-tab");

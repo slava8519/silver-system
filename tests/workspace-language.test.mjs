@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -545,12 +546,30 @@ test("all marked workspace copy has an English entry with 0 dead keys across rec
   assert.deepEqual(report.deadKeys, [], `Dead enMessages keys found: ${JSON.stringify(report.deadKeys)}`);
   assert.deepEqual(report.badTranslations, [], `Invalid enMessages translations: ${JSON.stringify(report.badTranslations)}`);
 
-  const page = await readFile(path.join(WEB_DIR, "en", "workspace.html"), "utf8");
-  assert.match(page, /<html lang="en">/);
-  assert.match(page, /href="#content">Skip to content/);
-  assert.match(page, /aria-label="Second Brain — vault overview"/);
-  assert.match(page, /aria-controls="workspace-nav"/);
-  assert.doesNotMatch(page, /[а-яё]/i);
+  const ruPage = await readFile(path.join(WEB_DIR, "workspace.html"), "utf8");
+  assert.match(ruPage, /<html lang="ru">/);
+  const enPage = execFileSync(
+    "python3",
+    [
+      "-c",
+      [
+        "from pathlib import Path",
+        "from second_brain.interfaces.web import intake_web, web_language",
+        "web_dir = Path('second_brain/web').resolve()",
+        "raw = (web_dir / 'workspace.html').read_text(encoding='utf-8')",
+        "print(web_language.translate_html('workspace.html', raw, 'en'), end='')",
+        "resp, lang = intake_web.resolve_static_response(web_dir, '/en/workspace.html', '/en/workspace.html', None, language='ru')",
+        "assert resp is not None and resp[0] == 200 and lang == 'en'",
+        "assert 'src=\"/en/workspace.js\"' in resp[1].decode('utf-8')",
+      ].join("; "),
+    ],
+    { cwd: REPO_ROOT, encoding: "utf8" },
+  );
+  assert.match(enPage, /<html lang="en">/);
+  assert.match(enPage, /href="#content">Skip to content/);
+  assert.match(enPage, /aria-label="Second Brain — vault overview"/);
+  assert.match(enPage, /aria-controls="workspace-nav"/);
+  assert.doesNotMatch(enPage, /[а-яё]/i);
 });
 
 test("shared/messages/*.en.js partitions enMessages disjointly with 0 intra-file or cross-file duplicates", async () => {

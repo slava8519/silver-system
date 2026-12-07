@@ -2,12 +2,12 @@
 type: doc
 schema_version: 1
 updated: 2026-12-07
-status: in_progress
+status: completed
 ---
 
 # План упрощения и консолидации фронтенда и UI `second-brain`
 
-Этот документ фиксирует **активный план (Волны 0–3 завершены; Волна 4 в работе)** по упрощению фронтенда ([second_brain/web/](../second_brain/web/workspace.html)), консолидации пользовательского интерфейса и синхронизации веб-слоя ([second_brain/interfaces/web/](../second_brain/interfaces/web/webserver.py)) после завершения серверных Волн 0–4 из [плана упрощения кодовой базы](codebase-simplification-plan.md). Все шаги сохраняют нулевые runtime-зависимости (`dependencies = []` в [pyproject.toml](../pyproject.toml)), отсутствие шага сборки/бандлера и полную проверяемость через `node --test tests/*.mjs`.
+Этот документ фиксирует **выполненный план (Волны 0–4 завершены)** по упрощению фронтенда ([second_brain/web/](../second_brain/web/workspace.html)), консолидации пользовательского интерфейса и синхронизации веб-слоя ([second_brain/interfaces/web/](../second_brain/interfaces/web/webserver.py)) после завершения серверных Волн 0–4 из [плана упрощения кодовой базы](codebase-simplification-plan.md). Все шаги сохраняют нулевые runtime-зависимости (`dependencies = []` в [pyproject.toml](../pyproject.toml)), отсутствие шага сборки/бандлера и полную проверяемость через `node --test tests/*.mjs`.
 
 Связанные документы: [план упрощения кодовой базы](codebase-simplification-plan.md) · [правила проекта](../AGENTS.md) · [дорожная карта](../ROADMAP.md) · [статус сессий](../NEXT-SESSION.md) · [архитектурные тесты Python](../tests/test_architecture.py) · [тесты языка оболочки](../tests/workspace-language.test.mjs) · [упаковка колеса](../tests/test_packaging.py).
 
@@ -189,7 +189,7 @@ status: in_progress
 
 ---
 
-## 6. Волна 4: Доменные поддиректории, консолидация UI и синхронизация HTML/бэкенда
+## 6. Волна 4 ✅ (07.12.2026): Доменные поддиректории, консолидация UI и синхронизация HTML/бэкенда
 
 ### 6.1. Целевая доменная структура `second_brain/web/`
 
@@ -250,6 +250,8 @@ second_brain/web/
    - Стили страниц `/guide`, `/about.html` и `/source/*` перевести на общие `tokens.css` + `base.css` (в Волне 2), а документационные стили — на `docs/about.css` (в Волне 4).
    - **Обязательный реестр синхронизируемых путей (Волны 2–4):** [intake_web.py:59,315-316](../second_brain/interfaces/web/intake_web.py), [guide_web.py:199](../second_brain/interfaces/web/guide_web.py) (Волна 2: `/app.css` → `/tokens.css` + `/base.css`; Волна 4: `/guide.css` → `/docs/about.css`), [about.html:9-11](../second_brain/web/about.html) и [en/about.html:9-11](../second_brain/web/en/about.html) (Волна 2: `/app.css` → `/tokens.css` + `/base.css`; Волна 4: `/about.css` + `/about-map.css` → `/docs/about.css`), [tests/test_about.py:105-118](../tests/test_about.py), [tests/test_translated_help.py:38-40](../tests/test_translated_help.py), [tests/test_packaging.py:162-165,235-236](../tests/test_packaging.py) (`en/workspace.html`, `app.css`, `gantt.js`), [tests/test_mcp_server.py:197,206](../tests/test_mcp_server.py) (`/app.css`), [tests/test_teams_web.py:124](../tests/test_teams_web.py) (`/org-tree.js` → `/people/org-tree.js` и `/en/people/org-tree.js`), [tests/test_ui_phase5.py:99](../tests/test_ui_phase5.py) (`/ui-polish.css`), [tests/test_web_org.mjs:5-10,177-182](../tests/test_web_org.mjs) (`org-tree.js` → `people/org-tree.js` и `workspace.css` → `intake/intake-people.css`), [tests/workspace-language.test.mjs:7-13,45,57-62](../tests/workspace-language.test.mjs) и относительные импорты в **`20` остальных файлах `tests/*.mjs`** (итого все `22` файла `tests/*.mjs` в Волне 4).
 
+**Шлюз Волны 4 (пройден ✅ `07.12.2026`: W4.1 `de0ba93` → W4.2 `2b33ec0` → W4.3 `040eaf4` → W4.4 на `main`):** `114` файлов в `second_brain/web/` (`0` файлов в `en/`, единые `workspace.html` `49` L и `about.html` `249` L с динамическим переводом в [web_language.py](../second_brain/interfaces/web/web_language.py) / [html_en.py](../second_brain/interfaces/web/html_en.py)); `101` JS (`96` логических модулей `≤ 479` L, `0` исключений функций/fan-out + `5` словарей в `shared/messages/*.en.js`, `gantt.en.js` `666` L); ровно **`11`** канонических CSS-файлов (`2 439` L, пик `gantt/gantt.css` `397 ≤ 450` L) и **`4`** канонических брейкпоинта (`480/481`, `680/681`, `900/901`, `1200/1201` px); `2` точки справки (`/about.html`, `/guide`); прямое unit-покрытие `96 / 96` (`100%` ≥ `85%`); строгий `mypy` на `100%` `second_brain/interfaces/web/` (`0` issues); `Requires-Dist: None`, `node --test`, `unittest` (включая `9` Chromium E2E со стабильным `--disable-extensions`) и `mypy` проходят с `0` ошибок и `0` пропусков.
+
 ---
 
 ## 7. Матрица оркестрации по моделям (`swarm` / `/teamwork`)
@@ -270,7 +272,7 @@ second_brain/web/
 | **Волна 3а ✅** (`69908119`: декомпозиция `gantt.js`, `offplan-gantt.js`, `gantt-detail.js`, `gantt-okr.js`, сплит CSS на `gantt.css`/`gantt-panels.css`/`okr.css`) | `fe-decomp-gantt` | **Gemini 4 Neon (XHigh)** | Последовательно (`3а → 3б`) | Пройдено: файлы `≤ 500` JS / `≤ 450` CSS, функции `≤ 150` L, `gantt.js` `36` L (fan-out `7 ≤ 12`), `0` SCC, `@media print` сохранён |
 | **Волна 3б ✅** (`1d54093b`: декомпозиция `workspace.js`, `reports.js`, `intake.js`, `relation-map.js`, `report-forms.js`, `teams.js`, `project-activity.js`, `project-participation.js`, `batch.js`, `command-palette.js`, `workspace-messages-en.js`, сплит `workspace.css` + HTML + `.offplan-*` + baseline JSON) | `fe-decomp-views` | **Gemini 4 Carbon (High)** | Последовательно с `3а` | Пройдено: `workspace.js` `131` L (fan-out `12 ≤ 12`), `14` CSS `≤ 404` L, все функции `≤ 150` L, `workspace-language.test.mjs` зелёный |
 | **Волна 3в ✅** (расширение `dom-fake.mjs`, прямое покрытие `97/97 = 100.0%` в `tests/*.mjs`, автоматический шлагбаум `>= 85%` в `frontend-architecture.test.mjs`) | `fe-test-expand` | **Gemini 4 Carbon (High)** | **Строго после слияния `3а + 3б`** | Пройдено (`3а` `69908119`, `3б` `1d54093b`, `3в` зафиксировано на `main`): `97/97` (`100.0%`), `node --test` (`196/196`), `unittest` (`739/739`, `0` skipped), `mypy` (`0` issues) |
-| **Волна 4** (перенос в доменные папки `shared/`/`app/`/`gantt/`/..., консолидация UI-виджетов, `2` точек справки, `#offplan-gantt`, `workspace.html` и `4` брейкпоинтов) | `fe-ui-consolidate` | **Gemini 4 Neon (XHigh)** | Последовательно, по одному домену за коммит (`inherit`) | `0` SCC, нет папки `en/`, `PATH="/opt/homebrew/bin:$PATH" node --test tests/*.mjs` + `test_about.py`, `test_translated_help.py`, `test_interface_language.py`, `test_packaging.py`, `test_mcp_server.py`, `test_teams_web.py`, `test_ui_phase5.py` и Chromium E2E (`0` skipped) зелёные |
+| **Волна 4 ✅ (07.12.2026)** (`de0ba93`, `2b33ec0`, `040eaf4`, W4.4 на `main`: доменные папки `shared/`/`app/`/`gantt/`/..., UI-виджеты, `2` точки справки, `#offplan-gantt`, единый `workspace.html` / `about.html`, `11` CSS `≤ 397` L, `4` брейкпоинта, 100% строгий `mypy` `interfaces/web/`) | `fe-ui-consolidate` | **Gemini 4 Neon (XHigh)** | Последовательно (`W4.1 → W4.4`) | Пройдено: `0` SCC, нет `en/`, `96/96` (`100%`) unit-покрытие, `node --test`, `unittest` (`0` skipped, Chromium E2E с `--disable-extensions`), `mypy` (`0` issues) |
 | **Контрольная приёмка** (аудит диффа после Волн 2, 3 и 4) | `reviewer` | **Gemini 4 Neon (XHigh)** | Read-only (`inherit`) | Соответствие [AGENTS.md](../AGENTS.md), барьеру `People/`, `Requires-Dist: None`, `0` регрессий |
 
 ---
@@ -298,4 +300,4 @@ second_brain/web/
 
 1. **Технологические ограничения неизменны:** сохраняются `dependencies = []` и `Requires-Dist: None` ([pyproject.toml](../pyproject.toml)), отсутствие сборщика/бандлера, тестирование на голом Node ESM (`node --test tests/*.mjs`), запрет прямого чтения `People/` и `Settings/Owner.md` и резервация префикса `/en/` для HTML-роутинга в [intake_web.py:310-322](../second_brain/interfaces/web/intake_web.py).
 2. **Обязательный E2E-контур в шлюзах:** все прогоны приёмки выполняются с `PATH="/opt/homebrew/bin:$PATH"`, чтобы `9` браузерных тестов Chromium CDP (`tests/browser/*.mjs`) выполнялись полностью без `skipped`.
-3. **Статус выполнения:** Волны 0–3 завершены, верифицированы и зафиксированы на `main` (`status: in_progress`); следующий этап по матрице из раздела 7 — **Волна 4 (`fe-ui-consolidate`)**. Волны запускаются строго последовательно при чистом `git status`.
+3. **Статус выполнения:** Волны 0–4 завершены, верифицированы и зафиксированы на `main` (`status: completed`). Все технологические ограничения и архитектурные храповики сохраняются в `tests/frontend-architecture.test.mjs`, `tests/workspace-language.test.mjs` и `tests/test_architecture.py`.

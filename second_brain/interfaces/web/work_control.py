@@ -1,5 +1,8 @@
 """Grant the local user permission to stop one running workspace server."""
 
+from __future__ import annotations
+
+from collections.abc import Iterator
 from contextlib import contextmanager
 import hmac
 import os
@@ -7,11 +10,22 @@ from pathlib import Path
 import secrets
 import sys
 from threading import Thread
+from typing import Protocol
 
 
-def watch_parent(httpd):
+class _WorkServer(Protocol):
+    vault_binding: str
+    work_control: str | None
+    stop_proof: str
+
+    @property
+    def server_port(self) -> int: ...
+    def shutdown(self) -> None: ...
+
+
+def watch_parent(httpd: _WorkServer) -> None:
     if os.environ.get("SECOND_BRAIN_PARENT_STDIN") == "1":
-        def wait_for_eof():
+        def wait_for_eof() -> None:
             try:
                 while os.read(0, 4096):
                     pass
@@ -23,7 +37,7 @@ def watch_parent(httpd):
 
 
 @contextmanager
-def enable(httpd):
+def enable(httpd: _WorkServer) -> Iterator[None]:
     instance = secrets.token_hex(16)
     key = secrets.token_bytes(32)
     run = Path.home() / ".second-brain" / "run"

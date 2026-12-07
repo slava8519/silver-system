@@ -53,7 +53,7 @@ a.rm-item:hover strong, a.rm-item:focus-visible strong { text-decoration: underl
 .rm-action { border: 0; background: transparent; padding: 5px 0; font-size: 14px; color: var(--forest); font-weight: 550; text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: .2em; }
 .rm-pager { margin-top: 8px; }
 .rm-error { color: var(--danger); }
-@media (max-width: 650px) {
+@media (max-width: 680px) {
   .rm-children { margin-left: 6px; padding-left: 8px; }
   .rm-item { display: grid; gap: 3px; }
   .rm-focus { display: grid; }

@@ -310,12 +310,12 @@ def resolve_static_response(
         relative = Path(*relative.parts[1:])
     if relative.parts and all(not p.startswith(".") for p in relative.parts):
         file = (web_dir / relative).resolve()
-        if effective_language == "en" and relative.name in ("about.html", "workspace.html") and len(relative.parts) == 1:
-            file = (web_dir / "en" / relative).resolve()
         suffix = file.suffix.lower()
         if web_dir in file.parents and file.is_file() and (suffix == ".html" or suffix in STATIC_ASSET_EXTENSIONS):
             if suffix == ".html":
                 html = file.read_text(encoding="utf-8")
+                if len(relative.parts) == 1:
+                    html = web_language.translate_html(relative.name, html, effective_language)
                 if effective_language == "en":
                     html = html.replace('type="module" src="/', 'type="module" src="/en/')
                 html = web_language.page_controls(html, request_path, effective_language)

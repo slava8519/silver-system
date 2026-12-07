@@ -159,7 +159,7 @@ class PackagingTests(unittest.TestCase):
                 self.assertIn("second_brain/__main__.py", names)
                 self.assertIn("second_brain/web-messages.en.json", names)
                 self.assertIn("second_brain/web/workspace.html", names)
-                self.assertIn("second_brain/web/en/workspace.html", names)
+                self.assertFalse(any(n.startswith("second_brain/web/en/") for n in names))
                 self.assertIn("second_brain/web/workspace.js", names)
                 self.assertIn("second_brain/web/app/workspace.js", names)
                 self.assertIn("second_brain/web/gantt/gantt.js", names)

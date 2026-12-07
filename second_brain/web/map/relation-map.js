@@ -1,5 +1,4 @@
-import {uiText} from "../shared/i18n.js";
-import {relationMapHelp} from "../relation-map-help.js";
+import {english, uiText} from "../shared/i18n.js";
 import {
   MAP_PAGE_SIZE,
   pathWith,
@@ -23,7 +22,7 @@ import {
   setMapOffset
 } from "./relation-map-views.js";
 
-export {relationCardURL, relationMapHelp, relationSourceLabel};
+export {relationCardURL, relationSourceLabel};
 
 export async function mountRelationMap(view, ui) {
   const {api, params, node, link, pageHead} = ui;
@@ -34,15 +33,17 @@ export async function mountRelationMap(view, ui) {
   const panel = node("div", "work-panel rm-panel");
   const warnings = node("aside", "rm-warnings");
   warnings.hidden = true;
-  const help = link(uiText("О разделе"), "", "text-link activity-help-link");
+  const helpHref = english ? "/guide?page=guide&lang=en#relationship-map" : "/guide?page=guide&lang=ru#карта-связей";
+  const help = link(uiText("О разделе"), helpHref, "text-link activity-help-link");
   const helpIcon = node("span", "about-icon", "i");
   helpIcon.setAttribute("aria-hidden", "true");
   help.prepend(helpIcon);
   const header = pageHead("", uiText("Карта связей"), help);
+  const hint = node("p", "muted section-hint", uiText("Выберите карточку, чтобы увидеть её связи и открыть исходную строку Markdown."));
   const search = searchField(ui, uiText("Поиск связей и оснований на карте"), state.get("q"), true);
   view.classList.add("relation-map");
   panel.append(search.label, warnings, content);
-  view.append(header, panel);
+  view.append(header, hint, panel);
 
   function save(next, push = false) {
     const href = pathWith("#map", next);
@@ -51,9 +52,7 @@ export async function mountRelationMap(view, ui) {
       else history.replaceState(history.state, "", href);
     }
     state = next;
-    help.href = pathWith("#map-help", state);
   }
-  help.href = pathWith("#map-help", state);
 
   // Native Back/Forward restores the previous query, open group and page.
   // Modified clicks keep the link's normal open-in-new-tab behavior.
@@ -62,7 +61,7 @@ export async function mountRelationMap(view, ui) {
     if (!anchor || event.defaultPrevented || event.button !== 0 || event.metaKey ||
         event.ctrlKey || event.shiftKey || event.altKey) return;
     const target = anchor.getAttribute("href");
-    if (!/^#map(?:-help)?(?:\?|$)/.test(target) || target === location.hash) return;
+    if (!/^#map(?:\?|$)/.test(target) || target === location.hash) return;
     event.preventDefault();
     if (anchor.dataset.back) {
       history.back();

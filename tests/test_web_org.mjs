@@ -119,7 +119,7 @@ test("intake-people.css includes responsive rules for org tree at 360px mobile a
   assert.match(css, /\.org-node-head\b/);
   assert.match(css, /\.org-breadcrumbs\b/);
   assert.match(css, /\.org-scope-bar\b/);
-  assert.match(css, /@media\s*\(max-width:\s*650px\)[\s\S]*\.org-node-head/);
+  assert.match(css, /@media\s*\(max-width:\s*680px\)[\s\S]*\.org-node-head/);
 });
 
 test("unitMatchesQuery, renderOrgTree onSelectUnit/archived, and renderOrgChainPanel null/team cases", () => {

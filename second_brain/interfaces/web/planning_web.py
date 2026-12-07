@@ -204,9 +204,9 @@ def plan_overview_read(
     if path == "/api/plan/okr-board":
         return {"name": root.name, "root": str(root), **KeyResults(root).board(identifier)}
     if path == "/api/plan/okr-periods":
-        return cast("dict[str, Any]", okr_web.periods(root))
+        return okr_web.periods(root)
     if path in ("/api/plan/okr-sources", "/api/plan/okr-source-lines"):
-        return cast("dict[str, Any]", okr_web.source_page(root, path.removeprefix("/api/plan/okr-"), data))
+        return okr_web.source_page(root, path.removeprefix("/api/plan/okr-"), data)
     if path == "/api/plan/okr/readiness":
         limit, offset = int(data.get("limit", 10)), int(data.get("offset", 0))
         if not 1 <= limit <= 100 or offset < 0:
@@ -321,7 +321,7 @@ def plan_structure_write(root: Path, path: str, data: Mapping[str, Any], *, gant
             ),
         )
     if path in _OKR_WRITE_ACTIONS:
-        return cast("dict[str, Any]", okr_web.write(root, path.rsplit("/", 1)[1], data, gantt_view=gantt_view))
+        return okr_web.write(root, path.rsplit("/", 1)[1], data, gantt_view=gantt_view)
     if path == "/api/plan/close-cascade":
         allowed = {
             "targetKind", "id", "resolution", "date", "reason", "source",

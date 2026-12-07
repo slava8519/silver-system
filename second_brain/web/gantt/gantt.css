@@ -289,13 +289,13 @@ body.gantt-present .gantt-task, body.gantt-present .gantt-fold { min-height: 30p
 .gantt-related { margin-left: auto; color: var(--muted); }
 .gantt-chart-sheet { position: relative; min-width: 685px; }
 .gantt-chart-sheet svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; fill: none; stroke: #625275; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-@media (max-width: 830px) { .gantt-toolbar-end { gap: 3px; } }
-@media (max-width: 1024px), (max-height: 590px) {
+@media (max-width: 900px) { .gantt-toolbar-end { gap: 3px; } }
+@media (max-width: 900px), (max-height: 590px) {
   .gantt-toolbar { padding: 4px 9px; }
   .gantt-toolbar .gantt-okr-filter { max-width: 12rem; }
 }
 @media (max-height: 590px) { .gantt-legend { max-height: 45px; overflow: auto; } }
-@media (max-width: 600px) {
+@media (max-width: 680px) {
   .gantt-fit .gantt-grid, .gantt-fit .gantt-chart-sheet { min-width: 100%; }
   .gantt-fit .gantt-grid tr > :first-child { width: 42%; }
   .gantt-fit .gantt-ticks span, .gantt-fit .gantt-axis-title { font-size: 10px; }

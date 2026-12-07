@@ -1,5 +1,7 @@
 """Read the shipped Markdown guides offline from the local dashboard."""
 
+from __future__ import annotations
+
 from html import escape
 from pathlib import Path
 import posixpath
@@ -12,7 +14,7 @@ from urllib.parse import quote, unquote, urlencode, urlsplit
 from .web_language import switch_link
 
 
-def _docs_dir():
+def _docs_dir() -> Path:
     """Locate shipped Markdown guides in checkouts, editable installs, and installed packages."""
     here = Path(__file__).resolve()
     candidates = [
@@ -43,7 +45,7 @@ INLINE = re.compile(r"`([^`]+)`|\[([^\]\n]+)\]\(([^\s()]+)\)|\*\*([^*]+)\*\*|\*(
 HEADING = re.compile(r"^(#{1,6}) (.+)$")
 
 
-def _link(raw, language):
+def _link(raw: str, language: str) -> str | None:
     url = urlsplit(raw)
     if url.scheme in ("https", "http"):
         if url.scheme == "http" and re.fullmatch(r"(?:127\.0\.0\.1|localhost):\d+", url.netloc):
@@ -74,7 +76,7 @@ def _link(raw, language):
     return href + ("#" + url.fragment if url.fragment else "")
 
 
-def _inline(line, language):
+def _inline(line: str, language: str) -> str:
     text = []
     pos = 0
     for m in INLINE.finditer(line):
@@ -93,7 +95,7 @@ def _inline(line, language):
     return "".join(text) + escape(line[pos:])
 
 
-def _read(page, language):
+def _read(page: str, language: str) -> list[str]:
     if page in SINGLE_LANG_PAGES:
         name = DOCS / (page + ".md")
     else:
@@ -104,8 +106,9 @@ def _read(page, language):
     return lines
 
 
-def _headings(lines):
-    headings, used = [], set()
+def _headings(lines: list[str]) -> list[tuple[int, str]]:
+    headings: list[tuple[int, str]] = []
+    used: set[str] = set()
     fence = False
     for line in lines:
         if line.startswith("```"):
@@ -124,8 +127,14 @@ def _headings(lines):
     return headings
 
 
-def _blocks(lines, headings, others, language):
-    blocks, cursor, heading = [], 0, 0
+def _blocks(
+    lines: list[str],
+    headings: list[tuple[int, str]],
+    others: list[tuple[int, str]],
+    language: str,
+) -> str:
+    blocks: list[str] = []
+    cursor, heading = 0, 0
     while cursor < len(lines):
         line = lines[cursor]
         cursor += 1
@@ -183,7 +192,7 @@ def _blocks(lines, headings, others, language):
     return "\n".join(blocks)
 
 
-def handbook(page, language, request_path):
+def handbook(page: str, language: str, request_path: str) -> str:
     if page not in _ALL_PAGES:
         raise FileNotFoundError()
     en = language == "en"
@@ -196,7 +205,7 @@ def handbook(page, language, request_path):
     back = "Back to the app" if en else "В приложение"
     return f"""<!doctype html><html lang="{language}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#f8f8f3"><title>{escape(title)}</title>
-<link rel="icon" href="data:,"><script src="/theme-init.js"></script><link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/guide.css">
+<link rel="icon" href="data:,"><script src="/theme-init.js"></script><link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/docs/about.css">
 <script type="module" src="/language-switch.js"></script>
 </head><body><main class="handbook"><header><a href="/?lang={language}">← {back}</a>{switch}</header>
 <article>{contents}</article></main></body></html>"""

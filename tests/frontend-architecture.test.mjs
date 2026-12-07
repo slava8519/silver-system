@@ -939,7 +939,7 @@ export async function findDirectFetchViolations(webDir, baseline) {
 }
 
 export async function findForbiddenEnAssets(webDir) {
-  return walkFiles(webDir, rel => rel.startsWith("en/") && (rel.endsWith(".js") || rel.endsWith(".css")));
+  return walkFiles(webDir, rel => rel.startsWith("en/"));
 }
 
 export async function findJsSizeViolations(webDir, baseline) {
@@ -980,7 +980,7 @@ export async function findJsSizeViolations(webDir, baseline) {
 export async function findLayeringAndFanoutViolations(webDir, baseline) {
   const modules = await loadJsModules(webDir);
   const leafSet = new Set(baseline.leaf_primitive_files || []);
-  const entrypoints = new Set(baseline.entrypoint_files || ["workspace.js", "app/workspace.js", "gantt.js", "gantt/gantt.js", "gantt/gantt-view.js"]);
+  const entrypoints = new Set(baseline.entrypoint_files || ["workspace.js", "app/workspace.js", "gantt/gantt.js", "gantt/gantt-view.js"]);
   const maxEntryFanout = Number(baseline.max_entrypoint_fanout ?? DEFAULT_MAX_ENTRYPOINT_FANOUT);
   const maxDomainFanout = Number(baseline.max_domain_fanout ?? DEFAULT_MAX_DOMAIN_FANOUT);
   const fanoutExceptions = baseline.fanout_exceptions || {};
@@ -1495,6 +1495,50 @@ export async function findUiPolishViolations(webDir, baseline) {
   };
 }
 
+export const CANONICAL_CSS_FILES = [
+  "base.css",
+  "docs/about.css",
+  "gantt/gantt-panels.css",
+  "gantt/gantt.css",
+  "gantt/okr.css",
+  "intake/intake-people.css",
+  "map/relation-map.css",
+  "overview/overview.css",
+  "reports/reports.css",
+  "shared/editor.css",
+  "tokens.css",
+];
+
+export const CANONICAL_MAX_WIDTH_BREAKPOINTS = new Set(["480px", "680px", "900px", "1200px"]);
+export const CANONICAL_MIN_WIDTH_BREAKPOINTS = new Set(["481px", "681px", "901px", "1201px"]);
+
+export async function findCssConsolidationViolations(webDir) {
+  const cssFiles = await loadCssFiles(webDir);
+  const actual = [...cssFiles.keys()].sort();
+  const canonicalSet = new Set(CANONICAL_CSS_FILES);
+  const extraCssFiles = actual.filter(f => !canonicalSet.has(f));
+  const missingCssFiles = CANONICAL_CSS_FILES.filter(f => !cssFiles.has(f));
+  const nonCanonicalBreakpoints = [];
+
+  for (const [rel, entry] of cssFiles) {
+    const clean = stripCssComments(entry.source);
+    for (const match of clean.matchAll(/@media\b([^{]+)\{/g)) {
+      const prelude = match[1];
+      const line = countLines(clean.slice(0, match.index + 1));
+      for (const widthMatch of prelude.matchAll(/\b(min|max)-(?:device-)?width\s*:\s*([^)\s,;]+)/gi)) {
+        const kind = widthMatch[1].toLowerCase();
+        const value = widthMatch[2].trim().toLowerCase();
+        const allowed = kind === "max" ? CANONICAL_MAX_WIDTH_BREAKPOINTS : CANONICAL_MIN_WIDTH_BREAKPOINTS;
+        if (!allowed.has(value)) {
+          nonCanonicalBreakpoints.push({ file: rel, line, kind: `${kind}-width`, value, media: prelude.trim() });
+        }
+      }
+    }
+  }
+
+  return { actualCount: actual.length, extraCssFiles, missingCssFiles, nonCanonicalBreakpoints };
+}
+
 export async function findUnscopedDarkThemeRules(webDir) {
   const cssFiles = await loadCssFiles(webDir);
   const violations = [];
@@ -1605,25 +1649,6 @@ export async function findAssetAndModuleParityViolations(webDir, interfacesWebDi
         anchorViolations.push({ file: "workspace.html", missingAnchor: anchor });
       }
     }
-    const enWsHtml = htmlContents.get("en/workspace.html");
-    if (enWsHtml !== undefined) {
-      for (const anchor of ['<div class="masthead-utilities">', 'type="module" src="/workspace.js"', "</head>"]) {
-        if (!enWsHtml.includes(anchor)) {
-          anchorViolations.push({ file: "en/workspace.html", missingAnchor: anchor });
-        }
-      }
-      const ruTags = extractHtmlTags(wsHtml);
-      const enTags = extractHtmlTags(enWsHtml);
-      if (JSON.stringify(ruTags.links) !== JSON.stringify(enTags.links)) {
-        anchorViolations.push({ file: "en/workspace.html", mismatch: "links", ru: ruTags.links, en: enTags.links });
-      }
-      if (JSON.stringify(ruTags.scripts) !== JSON.stringify(enTags.scripts)) {
-        anchorViolations.push({ file: "en/workspace.html", mismatch: "scripts", ru: ruTags.scripts, en: enTags.scripts });
-      }
-      if (JSON.stringify(ruTags.dataPages) !== JSON.stringify(enTags.dataPages)) {
-        anchorViolations.push({ file: "en/workspace.html", mismatch: "data-page", ru: ruTags.dataPages, en: enTags.dataPages });
-      }
-    }
   }
 
   const aboutHtml = htmlContents.get("about.html");
@@ -1631,22 +1656,6 @@ export async function findAssetAndModuleParityViolations(webDir, interfacesWebDi
     for (const anchor of ['<a class="about-home"', "</head>"]) {
       if (!aboutHtml.includes(anchor)) {
         anchorViolations.push({ file: "about.html", missingAnchor: anchor });
-      }
-    }
-    const enAboutHtml = htmlContents.get("en/about.html");
-    if (enAboutHtml !== undefined) {
-      for (const anchor of ['<a class="about-home"', "</head>"]) {
-        if (!enAboutHtml.includes(anchor)) {
-          anchorViolations.push({ file: "en/about.html", missingAnchor: anchor });
-        }
-      }
-      const ruTags = extractHtmlTags(aboutHtml);
-      const enTags = extractHtmlTags(enAboutHtml);
-      if (JSON.stringify(ruTags.links) !== JSON.stringify(enTags.links)) {
-        anchorViolations.push({ file: "en/about.html", mismatch: "links", ru: ruTags.links, en: enTags.links });
-      }
-      if (JSON.stringify(ruTags.scripts) !== JSON.stringify(enTags.scripts)) {
-        anchorViolations.push({ file: "en/about.html", mismatch: "scripts", ru: ruTags.scripts, en: enTags.scripts });
       }
     }
   }
@@ -1872,7 +1881,7 @@ export async function buildBaseline(webDir = WEB_DIR) {
   const oversizedJsFunctions = {};
   const fanoutExceptions = {};
 
-  const entrypoints = ["workspace.js", "app/workspace.js", "gantt.js", "gantt/gantt.js", "gantt/gantt-view.js"];
+  const entrypoints = ["workspace.js", "app/workspace.js", "gantt/gantt.js", "gantt/gantt-view.js"];
   const entrypointSet = new Set(entrypoints);
 
   for (const [rel, mod] of [...modules.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
@@ -1982,7 +1991,7 @@ test("frontend JS module graph has 0 circular imports, 0 dynamic imports, 0 glob
   assert.equal(directFetch.exceedsCount, false, `Direct fetch() file count ${directFetch.matched.length} exceeds ${directFetch.maxFiles}`);
 
   const enAssets = await findForbiddenEnAssets(WEB_DIR);
-  assert.deepEqual(enAssets, [], `JS/CSS files forbidden inside second_brain/web/en/: ${JSON.stringify(enAssets)}`);
+  assert.deepEqual(enAssets, [], `Files forbidden inside second_brain/web/en/: ${JSON.stringify(enAssets)}`);
 });
 
 test("frontend JS/CSS files and JS functions respect size ratchets", async () => {
@@ -2031,6 +2040,12 @@ test("frontend CSS custom properties, !important, raw hex, dead CSS classes, and
 
   const darkThemeLeaks = await findUnscopedDarkThemeRules(WEB_DIR);
   assert.deepEqual(darkThemeLeaks, [], `Dark theme selectors must be scoped inside @media screen: ${JSON.stringify(darkThemeLeaks)}`);
+
+  const cssLayout = await findCssConsolidationViolations(WEB_DIR);
+  assert.equal(cssLayout.actualCount, 11, `Expected strictly 11 CSS files, found ${cssLayout.actualCount}`);
+  assert.deepEqual(cssLayout.extraCssFiles, [], `Unexpected CSS files: ${JSON.stringify(cssLayout.extraCssFiles)}`);
+  assert.deepEqual(cssLayout.missingCssFiles, [], `Missing canonical CSS files: ${JSON.stringify(cssLayout.missingCssFiles)}`);
+  assert.deepEqual(cssLayout.nonCanonicalBreakpoints, [], `Non-canonical @media width breakpoints: ${JSON.stringify(cssLayout.nonCanonicalBreakpoints)}`);
 });
 
 test("frontend unit tests directly cover >= 85% of logical web JS modules", async () => {
@@ -2048,7 +2063,7 @@ test("frontend HTML assets, ESM exports, theme-init order, and backend anchors a
   assert.deepEqual(parity.unresolvedImports, [], `Unresolved ESM imports or exports: ${JSON.stringify(parity.unresolvedImports)}`);
   assert.deepEqual(parity.anchorViolations, [], `HTML/backend anchor parity violations: ${JSON.stringify(parity.anchorViolations)}`);
 
-  for (const rel of ["workspace.html", "en/workspace.html", "about.html", "en/about.html"]) {
+  for (const rel of ["workspace.html", "about.html"]) {
     const html = await readFile(path.join(WEB_DIR, rel), "utf8");
     assert.ok(html.includes('<meta name="theme-color"'), `${rel} missing <meta name="theme-color">`);
     const themeIdx = html.indexOf('<script src="/theme-init.js"></script>');
@@ -2108,6 +2123,7 @@ test("ratchet rejects synthetic JS cycles, dynamic imports, global writes, inner
       ].join("\n"),
       "en/extra.js": "export const bad = true;\n",
       "en/extra.css": ".bad { color: red; }\n",
+      "en/extra.html": "<!doctype html><html></html>\n",
     },
     async webDir => {
       const sccs = await findJsCircularImports(webDir);
@@ -2126,7 +2142,7 @@ test("ratchet rejects synthetic JS cycles, dynamic imports, global writes, inner
       assert.deepEqual(ft.disallowed, ["bad.js"]);
 
       const enAssets = await findForbiddenEnAssets(webDir);
-      assert.deepEqual(enAssets, ["en/extra.css", "en/extra.js"]);
+      assert.deepEqual(enAssets, ["en/extra.css", "en/extra.html", "en/extra.js"]);
     },
   );
 });
@@ -2229,7 +2245,7 @@ test("ratchet rejects synthetic CSS custom property defects, !important, raw hex
       "lib.js": "export const presentSymbol = 1;\n",
       "common.en.js": "export const ok = true;\n",
       "workspace.html": '<!doctype html><html><head><link rel="stylesheet" href="/missing.css"></head><body></body></html>',
-      "en/workspace.html": '<!doctype html><html><head><link rel="stylesheet" href="/style.css"></head><body><div class="masthead-utilities"></div></body></html>',
+      "about.html": '<!doctype html><html><head></head><body></body></html>',
       "py/intake_web.py": 'CSS = "/nonexistent.css"\nJS_OK = "/common.en.js"\nJS_BAD = "/missing.en.js"\n',
     },
     async (webDir, pyDir) => {
@@ -2264,6 +2280,35 @@ test("ratchet rejects synthetic CSS custom property defects, !important, raw hex
       );
       assert.equal(parity.unresolvedImports[0].reason, "missing_named_export");
       assert.ok(parity.anchorViolations.length >= 3);
+
+      const cssLayout = await findCssConsolidationViolations(webDir);
+      assert.deepEqual(cssLayout.extraCssFiles, ["style.css", "ui-polish.css"]);
+      assert.equal(cssLayout.missingCssFiles.length, 11);
+    },
+  );
+});
+
+test("ratchet rejects non-canonical @media width breakpoints while allowing canonical widths and non-width queries", async () => {
+  await withTempFrontend(
+    {
+      ...Object.fromEntries(CANONICAL_CSS_FILES.map(f => [f, "body { margin: 0; }\n"])),
+      "base.css": [
+        "@media (max-width: 480px) { .a { color: red; } }",
+        "@media (min-width: 681px) { .b { color: red; } }",
+        "@media (max-width: 650px) { .c { color: red; } }",
+        "@media (min-width: 1000px) { .d { color: red; } }",
+        "@media (max-height: 590px) { .e { color: red; } }",
+        "@media (prefers-reduced-motion: reduce) { .f { transition: none; } }",
+      ].join("\n"),
+    },
+    async webDir => {
+      const cssLayout = await findCssConsolidationViolations(webDir);
+      assert.deepEqual(cssLayout.extraCssFiles, []);
+      assert.deepEqual(cssLayout.missingCssFiles, []);
+      assert.deepEqual(
+        cssLayout.nonCanonicalBreakpoints.map(b => `${b.kind}:${b.value}`),
+        ["max-width:650px", "min-width:1000px"],
+      );
     },
   );
 });

@@ -1,21 +1,31 @@
 """Language selection for local browser pages and their requests."""
 
+from __future__ import annotations
+
+from collections.abc import Mapping
+from functools import lru_cache
 from html import escape
 from http.cookies import CookieError, SimpleCookie
-from functools import lru_cache
 import json
 from pathlib import Path
 import re
+from typing import Any, Protocol
 from urllib.parse import parse_qsl, urlencode, urlsplit
+
+from .html_en import translate_html as translate_html
 
 LANGUAGES = ("ru", "en")
 _SLOT = re.compile(r"(\{\d+\})")
 
 
+class _HeaderLookup(Protocol):
+    def get(self, name: str, failobj: Any = None) -> Any: ...
+
+
 @lru_cache(maxsize=1)
-def _diagnostics():
-    entries = json.loads((Path(__file__).resolve().parents[2] / "web-messages.en.json").read_text(encoding="utf-8"))
-    patterns = []
+def _diagnostics() -> tuple[dict[str, str], list[tuple[str, re.Pattern[str], str]]]:
+    entries: dict[str, str] = json.loads((Path(__file__).resolve().parents[2] / "web-messages.en.json").read_text(encoding="utf-8"))
+    patterns: list[tuple[str, re.Pattern[str], str]] = []
     for template, translation in entries.items():
         parts = _SLOT.split(template)
         if len(parts) > 1:
@@ -26,7 +36,7 @@ def _diagnostics():
     return entries, patterns
 
 
-def english_message(message):
+def english_message(message: str) -> str:
     """Translate a program diagnostic while preserving interpolated record data."""
     if not message or not re.search("[А-Яа-яЁё]", message):
         return message
@@ -42,7 +52,7 @@ def english_message(message):
     return message
 
 
-def _warning(item):
+def _warning(item: Any) -> Any:
     if isinstance(item, str):
         return english_message(item)
     if isinstance(item, dict) and isinstance(item.get("message"), str):
@@ -50,11 +60,11 @@ def _warning(item):
     return item
 
 
-def english_response(path, data):
+def english_response(path: str, data: Mapping[str, Any]) -> dict[str, Any]:
     """Translate transport-owned fields only. An answer or saved reason is source data."""
     if "error" in data:
-        return {**data, "error": english_message(data["error"])}
-    result = dict(data)
+        return {**data, "error": english_message(str(data["error"]))}
+    result: dict[str, Any] = dict(data)
     if "warnings" in data and isinstance(data["warnings"], list):
         result["warnings"] = [_warning(w) for w in data["warnings"]]
     if path == "/api/people" and data.get("warning"):
@@ -71,16 +81,16 @@ def english_response(path, data):
     return result
 
 
-def request_language(headers, params, binding, default):
+def request_language(headers: _HeaderLookup, params: Mapping[str, str], binding: str, default: str) -> str:
     explicit = params.get("lang")
     if explicit in LANGUAGES:
         return explicit
     header = headers.get("X-Brain-Language")
     if header in LANGUAGES:
-        return header
+        return str(header)
     # A link or fetch from a language-specific tab keeps that tab's language.
     # A fresh visit uses the saved choice for this vault, across local ports.
-    referer = headers.get("Referer", "")
+    referer = str(headers.get("Referer", ""))
     try:
         page = urlsplit(referer)
         if page.scheme == "http" and page.netloc == headers.get("Host"):
@@ -89,9 +99,9 @@ def request_language(headers, params, binding, default):
                 return previous
     except ValueError:
         pass
-    cookie = SimpleCookie()
+    cookie: SimpleCookie = SimpleCookie()
     try:
-        cookie.load(headers.get("Cookie", ""))
+        cookie.load(str(headers.get("Cookie", "")))
         saved = cookie.get(cookie_name(binding))
         if saved and saved.value in LANGUAGES:
             return saved.value
@@ -100,11 +110,11 @@ def request_language(headers, params, binding, default):
     return default
 
 
-def cookie_name(binding):
+def cookie_name(binding: str) -> str:
     return "second_brain_lang_" + binding[:16]
 
 
-def switch_link(request_path, language):
+def switch_link(request_path: str, language: str) -> str:
     parts = urlsplit(request_path)
     other, label = ("en", "English") if language == "ru" else ("ru", "Русский")
     # Keep embed, vault binding, citation coordinates and handbook page.
@@ -115,7 +125,7 @@ def switch_link(request_path, language):
             f'<span class="language-full">{label}</span><span class="language-short" aria-hidden="true">{other.upper()}</span></a>')
 
 
-def page_controls(page, request_path, language):
+def page_controls(page: str, request_path: str, language: str) -> str:
     switch = switch_link(request_path, language)
     masthead = '<div class="masthead-utilities">'
     if masthead in page:

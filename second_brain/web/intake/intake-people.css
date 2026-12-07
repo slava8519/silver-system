@@ -55,10 +55,8 @@
 .batch-reply { margin-top: 18px; padding: 12px 16px; background: var(--surface-tint); border-radius: 8px; }
 .batch-reply p { margin: 0; }
 .batch-reply p + p { margin-top: 6px; }
-@media (max-width: 1050px) {
+@media (max-width: 900px) {
   .intake-properties { grid-template-columns: 1fr; }
-}
-@media (max-width: 820px) {
   .intake-layout { grid-template-columns: 1fr; }
   .intake-layout > section { position: static; }
   .intake-lines { max-height: 42vh; }
@@ -80,7 +78,7 @@
 .capture-receipt code, .capture-uploads li, .capture-feedback { overflow-wrap: anywhere; }
 .capture-feedback:empty, .capture-uploads:empty { display: none; }
 .inbox-materials .type-attachment { color: var(--info-fill); background: var(--info-bg); border-color: var(--info-line); }
-@media (max-width: 690px) {
+@media (max-width: 680px) {
   .inbox-capture, .inbox-bottom { grid-template-columns: 1fr; gap: 12px; }
   .inbox-bottom .batch-start { grid-row: 1; }
   .capture-drop { min-height: 116px; }
@@ -126,7 +124,7 @@
 .org-chain-panel { margin-top: 10px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 24px; }
 .org-chain-group h4 { margin: 0 0 6px; font-size: 14px; }
 .org-chain-list { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 14px; }
-@media (max-width: 650px) {
+@media (max-width: 680px) {
   .team-context-fields { grid-template-columns: minmax(0,1fr); }
   .team-item { grid-template-columns: minmax(0,1fr); }
   .team-item > :nth-child(2) { justify-self: start; }
