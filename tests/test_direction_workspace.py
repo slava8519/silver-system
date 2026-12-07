@@ -8,11 +8,9 @@ import unittest
 from second_brain import (
     archive_reader,
     attention,
-    direction_overview,
     history_archive,
     lifecycle,
     mcp_server,
-    project_updates,
     state_store,
     storage,
     vault_check,
@@ -20,6 +18,8 @@ from second_brain import (
 )
 from second_brain.inbox import api as batch
 from second_brain.inbox import api as routing
+from second_brain.projects import api as direction_overview
+from second_brain.projects import api as project_updates
 from second_brain.reports import report_sources
 from second_brain.search import api as search
 from second_brain.search.api import WorkspaceQuery

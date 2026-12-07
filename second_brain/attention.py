@@ -6,7 +6,8 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, cast
 
-from . import check_snapshots, plan_scope_rules, project_layout, storage
+from . import check_snapshots, plan_scope_rules, storage
+from .projects import api as project_layout
 from .okr import api as okr_api
 from .people import api as people_api
 from .inbox.api import Batch

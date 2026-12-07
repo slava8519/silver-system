@@ -9,7 +9,6 @@ from typing import Any
 from . import (
     brief,
     cycles,
-    direction_analytics,
     gantt,
     gantt_feedback,
     mcp_compact,
@@ -17,10 +16,6 @@ from . import (
     plan_scope,
     plan_tree_core,
     planning,
-    project_activity,
-    project_feedback,
-    project_gantt,
-    project_membership,
     text_utils,
 )
 from .interfaces.cli import project_activity_cli
@@ -29,6 +24,7 @@ from .mcp_planning_common import call_close_with_cascade, int_arg, resolve_plan_
 from .mcp_schemas import optional_bool, optional_str, pick_id, require_bool, require_str
 from .mcp_task_tools import tool_task_manage as tool_task_manage
 from .okr import api as okr_api
+from .projects import api as projects_api
 
 __all__ = ["tool_plan_gantt", "tool_task_manage", "tool_okr_manage"]
 
@@ -71,12 +67,12 @@ def plan_gantt_activity(
             offset=offset,
         )
         return {
-            **project_activity_cli.activity_page(project_activity.ProjectActivity(root).catalog(), proxy),
+            **project_activity_cli.activity_page(projects_api.ProjectActivity(root).catalog(), proxy),
             "limit": limit,
             "offset": offset,
         }
     if action == "unpackaged_activity":
-        res = direction_analytics.unpackaged_activity(
+        res = projects_api.unpackaged_activity(
             root,
             start=optional_str(args, "start"),
             end=optional_str(args, "end"),
@@ -99,7 +95,7 @@ def plan_gantt_activity(
             compacted_offplan: dict[str, Any] = mcp_compact.compact_offplan_gantt(offplan_res)
             return compacted_offplan
         return offplan_res
-    suggestions = direction_analytics.work_suggestions(
+    suggestions = projects_api.work_suggestions(
         root,
         start=optional_str(args, "start"),
         end=optional_str(args, "end"),
@@ -132,7 +128,7 @@ def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool =
             return compacted_view
         return view
     if action == "project_gantt":
-        proj_view: dict[str, Any] = project_gantt.ProjectGantt(root).view(pick_id(args, "id", "project_id"))
+        proj_view: dict[str, Any] = projects_api.ProjectGantt(root).view(pick_id(args, "id", "project_id"))
         if compact:
             compacted_proj: dict[str, Any] = mcp_compact.compact_project_gantt(proj_view)
             return compacted_proj
@@ -148,7 +144,7 @@ def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool =
         project_id = require_str(args, "project_id")
         revision = require_str(args, "revision")
         actor = optional_str(args, "actor") or "ai"
-        membership = project_membership.ProjectMembership(root)
+        membership = projects_api.ProjectMembership(root)
         task_id = optional_str(args, "task_id")
         if task_id is not None:
             added_task: dict[str, Any] = membership.add_task(plan_id, project_id, task_id, revision=revision, actor=actor)
@@ -207,7 +203,7 @@ def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool =
         )
         return scope_out
     if action == "project_history":
-        hist_out: dict[str, Any] = project_feedback.ProjectFeedback(root).history(
+        hist_out: dict[str, Any] = projects_api.ProjectFeedback(root).history(
             resolve_plan_id(root, args, "id", "plan_id"),
             pending=optional_bool(args, "pending", False),
             limit=limit,

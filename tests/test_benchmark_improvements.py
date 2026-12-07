@@ -11,18 +11,18 @@ import unittest
 
 from second_brain import (
     cycles,
-    direction_analytics,
     mcp_schemas,
     mcp_server,
     plan_scope,
     planning,
-    project_updates,
     skills_install,
     storage,
     vault_check,
 )
 from second_brain.okr import okr, okr_links
 from second_brain.people import api as people
+from second_brain.projects import api as direction_analytics
+from second_brain.projects import api as project_updates
 
 
 REPO = Path(__file__).resolve().parents[1]

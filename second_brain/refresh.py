@@ -6,7 +6,7 @@ from . import brief, storage
 from .search import api as search
 from .people.api import refresh_people
 from .refresh_planning import refresh_planning
-from .refresh_projects import refresh_projects
+from .projects.api import refresh_projects
 from .workspace import Workspace
 
 

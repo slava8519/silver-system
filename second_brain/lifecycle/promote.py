@@ -6,7 +6,8 @@ from pathlib import Path
 from typing import Any
 import uuid
 
-from .. import evidence, project_updates, storage
+from .. import evidence, storage
+from ..projects import api as project_updates
 from ..types import Record
 from .common import (
     locate_managed_card,

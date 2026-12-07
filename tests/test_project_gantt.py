@@ -8,7 +8,7 @@ from second_brain.dependencies import Dependencies
 from second_brain.gantt import Gantt
 from second_brain.okr.api import KeyResults, Progress
 from second_brain.planning import Planning
-from second_brain.project_gantt import ProjectGantt
+from second_brain.projects.api import ProjectGantt
 from second_brain.schedule import Schedule
 
 

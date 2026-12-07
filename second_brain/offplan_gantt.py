@@ -11,15 +11,13 @@ from . import (
     brief,
     cycles,
     dependencies,
-    direction_overview,
     plan_core,
     planning,
-    project_layout,
-    project_membership,
     state_store,
     storage,
 )
 from .okr import api as okr_api
+from .projects import direction_overview, project_layout, project_membership
 from .types import Record
 
 

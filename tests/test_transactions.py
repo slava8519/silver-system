@@ -12,7 +12,7 @@ from second_brain.gantt import Gantt
 from second_brain.okr import okr_editing
 from second_brain.okr.api import KeyResults
 from second_brain.planning import Planning
-from second_brain.project_membership import ProjectMembership
+from second_brain.projects.api import ProjectMembership
 
 
 class TransactionTests(unittest.TestCase):
@@ -178,7 +178,7 @@ class TransactionTests(unittest.TestCase):
 
     def test_project_brief_and_routing_roll_back_markdown_on_state_failure(self):
         import hashlib
-        from second_brain import project_updates
+        from second_brain.projects import api as project_updates
         from second_brain.inbox.api import Routing
 
         proj_before = self.project_path.read_bytes()

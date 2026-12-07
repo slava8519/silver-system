@@ -9,7 +9,8 @@ from pathlib import Path
 import re
 from typing import Optional
 
-from . import archive_reader, entry_matcher, evidence, project_updates, state_store, storage
+from . import archive_reader, entry_matcher, evidence, state_store, storage
+from .projects import api as project_updates
 from .archive_reader import ORIGIN, POINTER, original_lines
 from .markdown_sections import fenced_lines, headings
 

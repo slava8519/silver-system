@@ -1,9 +1,9 @@
 """A live timeline of the work explicitly assigned to one project."""
 
-from . import dependencies, storage
-from .okr.api import current_readiness
-from .planning import Planning
-from .workspace import Workspace
+from .. import dependencies, storage
+from ..okr.api import current_readiness
+from ..planning import Planning
+from ..workspace import Workspace
 
 
 class ProjectGantt:

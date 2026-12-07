@@ -11,7 +11,8 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from . import search_sections
-from .. import archive_reader, cycle_snapshots, plan_core, project_layout, state_store, storage
+from .. import archive_reader, cycle_snapshots, plan_core, state_store, storage
+from ..projects import project_layout
 from ..okr import okr_core
 from ..markdown_sections import headings as markdown_headings, prose_lines
 from ..people import teams
@@ -969,8 +970,7 @@ def catalogue_paths(root, kind, folder, identifiers):
             wanted = list(identifiers)
             placeholders = ",".join("?" for _ in wanted)
             rows = db.execute(
-                f"SELECT path FROM documents WHERE type=? AND id IN ({placeholders}) ORDER BY path",
-                (kind, *wanted),
+                f"SELECT path FROM documents WHERE type=? AND id IN ({placeholders}) ORDER BY path", (kind, *wanted),
             ).fetchall()
             return [storage.inside_vault(root, row["path"]) for row in rows]
         except sqlite3.DatabaseError:

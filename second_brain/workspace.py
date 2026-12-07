@@ -101,7 +101,7 @@ class Workspace:
                     if owner["type"] in ARCHIVE_TYPES:
                         return {**owner, "type": "markdown", "resolvedLine": number}
                     result["resolvedLine"] = number
-            from . import project_updates
+            from .projects import project_updates
             try:
                 updates = project_updates.read_record_updates(self.root, path, record, limit=3, include_archived=not current)
             except (OSError, ValueError) as error:

@@ -6,7 +6,7 @@ from .okr.api import KeyResults
 
 def periods(root):
     """Older HTTP clients use the same plan counts under the original field names."""
-    from .project_activity import ProjectActivity
+    from .projects.api import ProjectActivity
     catalog = ProjectActivity(root).catalog()
     fields = ("id", "type", "title", "path", "revision", "status", "closedAt", "archiveDates", "hierarchyRecorded")
     rows = [{**{k: plan[k] for k in fields if k in plan}, "objectives": plan["objectiveCount"], "results": plan["resultCount"]}

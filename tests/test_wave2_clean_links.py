@@ -10,7 +10,7 @@ from second_brain import entry_matcher, state_store, storage, vault_check
 from second_brain.dependencies import Dependencies
 from second_brain.okr.api import KeyResults
 from second_brain.planning import Planning
-from second_brain.project_membership import ProjectMembership
+from second_brain.projects.api import ProjectMembership
 from second_brain.people.api import Teams
 
 

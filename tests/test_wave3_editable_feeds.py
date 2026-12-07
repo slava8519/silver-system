@@ -9,7 +9,6 @@ import unittest
 
 from second_brain import (
     lifecycle,
-    project_updates,
     state_store,
     storage,
     vault_check,
@@ -18,6 +17,7 @@ from second_brain.gantt import Gantt
 from second_brain.inbox.api import Inbox
 from second_brain.people import api as people_api
 from second_brain.people.api import People
+from second_brain.projects import api as project_updates
 from second_brain.planning import Planning
 
 

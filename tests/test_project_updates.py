@@ -3,7 +3,8 @@ import json
 import tempfile
 import unittest
 
-from second_brain import evidence, project_updates as updates, state_store, storage
+from second_brain import evidence, state_store, storage
+from second_brain.projects import project_updates as updates
 from second_brain.__main__ import command_line, run
 from second_brain.reports import api as reports
 from second_brain.search.api import WorkspaceQuery

@@ -7,7 +7,7 @@ from unittest.mock import patch
 from second_brain import state_store, storage
 from second_brain.inbox.api import Batch, Inbox, Routing
 from second_brain.people.api import People
-from second_brain.project_updates import read_updates, write_update
+from second_brain.projects.api import read_updates, write_update
 
 
 class BatchTests(unittest.TestCase):

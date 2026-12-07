@@ -14,10 +14,10 @@ from second_brain import (
     cycle_snapshots,
     cycles,
     history_archive,
-    project_updates,
     state_store,
     storage,
 )
+from second_brain.projects import api as project_updates
 from second_brain.inbox.api import Batch, Inbox
 from second_brain.okr.api import KeyResults
 from second_brain.people import api as people

@@ -6,7 +6,7 @@ from examples.project_activity_vault import generate
 from second_brain import cycles, okr_web, state_store, storage
 from second_brain.__main__ import command_line, run
 from second_brain.okr.api import KeyResults
-from second_brain.project_activity import ProjectActivity
+from second_brain.projects.api import ProjectActivity
 
 
 class ProjectActivityTests(unittest.TestCase):

@@ -10,7 +10,8 @@ import time
 from typing import Any, Mapping, Sequence
 
 from . import batch, inbox, inbox_core, routing
-from .. import cycles, direction_overview, planning, project_layout, state_store, storage
+from .. import cycles, planning, state_store, storage
+from ..projects import direction_overview, project_layout
 from ..okr import api as okr_api
 from ..people import api as people_api
 

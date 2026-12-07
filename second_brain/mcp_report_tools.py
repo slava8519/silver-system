@@ -7,13 +7,12 @@ from typing import Any
 
 from . import (
     brief,
-    direction_analytics,
     history_archive,
     mcp_compact,
-    project_updates,
 )
 from .interfaces.cli import report_cli
 from .mcp_schemas import int_param, optional_bool, optional_str, pick_id, require_str
+from .projects import api as projects_api
 from .reports import api as reports
 
 
@@ -50,7 +49,7 @@ def tool_project_updates(root: Path, args: dict[str, Any], *, default_compact: b
         offset = _int_arg(args, "offset", 0, minimum=0)
         include_archived = optional_bool(args, "include_archived", True)
         compact = optional_bool(args, "compact", default_compact)
-        result: dict[str, Any] = project_updates.read_updates(
+        result: dict[str, Any] = projects_api.read_updates(
             root,
             project_id,
             limit=limit,
@@ -63,7 +62,7 @@ def tool_project_updates(root: Path, args: dict[str, Any], *, default_compact: b
             compacted: dict[str, Any] = mcp_compact.compact_project_updates(result)
             return compacted
     elif action == "write":
-        result = project_updates.write_update(
+        result = projects_api.write_update(
             root,
             project_id,
             field=require_str(args, "field"),
@@ -75,7 +74,7 @@ def tool_project_updates(root: Path, args: dict[str, Any], *, default_compact: b
             accepted_manual_revision=optional_str(args, "accepted_manual_revision"),
         )
     elif action == "close_desk":
-        result = project_updates.close_desk(
+        result = projects_api.close_desk(
             root,
             project_id,
             revision=require_str(args, "revision"),
@@ -263,7 +262,7 @@ def tool_report_manage(root: Path, args: dict[str, Any], *, default_compact: boo
         return review_out
     if action == "period_events":
         compact = optional_bool(args, "compact", default_compact)
-        res = direction_analytics.period_events(
+        res = projects_api.period_events(
             root,
             start=require_str(args, "start"),
             end=require_str(args, "end"),

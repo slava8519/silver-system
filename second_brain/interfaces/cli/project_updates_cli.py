@@ -3,7 +3,8 @@
 import json
 from pathlib import Path
 
-from ... import brief, project_updates
+from ... import brief
+from ...projects import api as project_updates
 
 
 def add_commands(commands):

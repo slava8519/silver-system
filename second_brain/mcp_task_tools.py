@@ -7,7 +7,6 @@ from typing import Any
 
 from . import (
     brief,
-    cascade_close,
     dependencies,
     gantt,
     gantt_group_cards,
@@ -21,6 +20,7 @@ from . import (
 from .mcp_planning_common import call_close_with_cascade, int_arg, resolve_plan_id
 from .mcp_schemas import optional_bool, optional_str, pick_id, require_str
 from .okr import api as okr_api
+from .projects import api as cascade_close
 
 
 def task_list(root: Path, args: dict[str, Any], *, limit: int, offset: int) -> dict[str, Any]:

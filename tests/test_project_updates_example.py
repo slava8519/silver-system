@@ -5,8 +5,7 @@ import unittest
 from examples.gantt_vault import generate
 from second_brain import storage
 from second_brain.inbox.api import Batch
-from second_brain.project_gantt import ProjectGantt
-from second_brain.project_updates import read_updates
+from second_brain.projects.api import ProjectGantt, read_updates
 
 
 class ProjectUpdatesExampleTests(unittest.TestCase):

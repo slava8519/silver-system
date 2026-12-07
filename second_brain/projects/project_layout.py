@@ -8,9 +8,9 @@ from pathlib import Path
 import re
 from typing import Any, Mapping, Sequence, cast
 
-from . import entry_matcher, state_store, storage
-from .markdown_sections import prose_lines
-from .plan_core import validate_due
+from .. import entry_matcher, state_store, storage
+from ..markdown_sections import prose_lines
+from ..plan_core import validate_due
 
 
 SECTION_HEADINGS: dict[str, str] = {"brief": "## Коротко", "desk": "## На столе", "event": "## Последнее"}

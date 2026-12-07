@@ -10,7 +10,8 @@ import re
 from typing import Any, Iterator, Mapping, Sequence
 from urllib.parse import quote, unquote
 
-from . import project_layout, state_store, storage
+from . import state_store, storage
+from .projects import project_layout
 from .markdown_sections import fenced_lines
 
 

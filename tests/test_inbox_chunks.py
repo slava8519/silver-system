@@ -6,7 +6,6 @@ import unittest
 from second_brain import (
     mcp_server,
     planning,
-    project_updates,
     storage,
     vault_check,
 )
@@ -14,6 +13,7 @@ from second_brain.inbox import api as inbox_chunks
 from second_brain.inbox import api as routing
 from second_brain.okr import api as okr
 from second_brain.people import people, teams
+from second_brain.projects import api as project_updates
 
 
 class InboxChunksStage4Tests(unittest.TestCase):

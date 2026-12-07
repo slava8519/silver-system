@@ -22,7 +22,7 @@ from .cycle_snapshots import (
 from .gantt_groups import GanttGroups
 from .okr.api import KeyResults
 from .planning import Planning
-from .project_membership import included_projects
+from .projects.project_membership import included_projects
 
 
 class Cycles:

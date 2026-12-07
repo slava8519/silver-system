@@ -7,7 +7,7 @@ from .. import brief, planning, storage
 from ..text_utils import normalize
 from ..cycle_snapshots import SNAPSHOT_META, SNAPSHOT_ROW, closed_metadata, frozen_rows
 from ..okr.api import connections
-from ..project_membership import read_members as project_members
+from ..projects.project_membership import read_members as project_members
 
 
 GROUPS = {

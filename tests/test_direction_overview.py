@@ -5,8 +5,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from urllib.parse import parse_qs, urlsplit
 
-from second_brain import project_updates, state_store, storage
-from second_brain.direction_overview import direction_overview
+from second_brain import state_store, storage
+from second_brain.projects import api as project_updates
+from second_brain.projects.api import direction_overview
 from second_brain.gantt import Gantt
 from second_brain.planning import Planning
 from second_brain.citations import line_ref

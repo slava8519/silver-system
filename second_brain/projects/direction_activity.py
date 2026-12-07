@@ -6,17 +6,17 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Literal, TypedDict, overload
 
-from . import (
+from .. import (
     brief,
     cycles,
     gantt_core,
     plan_core,
     planning,
-    project_updates,
     storage,
 )
-from .okr import api as okr_api
-from .types import Record
+from . import project_updates
+from ..okr import api as okr_api
+from ..types import Record
 
 
 class PeriodEventGroup(TypedDict):

@@ -6,7 +6,8 @@ from collections import defaultdict
 from pathlib import Path
 from typing import AbstractSet, Any
 
-from . import brief, direction_overview, project_layout, state_store, storage
+from .. import brief, state_store, storage
+from . import direction_overview, project_layout
 from .direction_activity import all_stream_events, validate_range
 from .direction_suggestions_scope import (
     PROJECT_INITIATIVE_RE,
@@ -18,7 +19,7 @@ from .direction_suggestions_scope import (
     topic_match,
     topic_stems,
 )
-from .types import Record
+from ..types import Record
 
 
 def collect_direction_initiative_candidates(

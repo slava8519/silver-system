@@ -8,7 +8,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from second_brain import history_archive, project_updates, state_store, storage
+from second_brain import history_archive, state_store, storage
+from second_brain.projects import project_updates
 from second_brain.search import api as search, search_index
 from second_brain.search.api import WorkspaceQuery
 

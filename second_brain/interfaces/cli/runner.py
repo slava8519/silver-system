@@ -297,19 +297,19 @@ def _run_analytics_cli(root: Path, args: argparse.Namespace) -> tuple[bool, Any]
             include_completed=args.include_completed,
         )
     if args.command == "work-suggestions":
-        from ...direction_analytics import work_suggestions
+        from ...projects.api import work_suggestions
 
         return True, work_suggestions(
             root, start=args.start, end=args.end, direction=args.direction, plan_id=args.plan_id, limit=args.limit
         )
     if args.command == "unpackaged-activity":
-        from ...direction_analytics import unpackaged_activity
+        from ...projects.api import unpackaged_activity
 
         return True, unpackaged_activity(
             root, start=args.start, end=args.end, direction=args.direction, plan_id=args.plan_id, limit=args.limit, offset=args.offset
         )
     if args.command == "period-events":
-        from ...direction_analytics import period_events
+        from ...projects.api import period_events
 
         return True, period_events(
             root,
@@ -323,7 +323,7 @@ def _run_analytics_cli(root: Path, args: argparse.Namespace) -> tuple[bool, Any]
             offset=args.offset,
         )
     if args.command == "person-review":
-        from ...direction_analytics import person_review_packet
+        from ...projects.api import person_review_packet
 
         person_id = args.id or getattr(args, "id_flag", None)
         if not person_id:
@@ -350,7 +350,7 @@ def _run_overview(workspace: Any, root: Path, args: argparse.Namespace) -> dict[
     if args.states:
         if args.brief or args.folders:
             raise ValueError("Для сводок направлений выберите только --states.")
-        from ...direction_overview import direction_overview
+        from ...projects.api import direction_overview
 
         return cast("dict[str, Any]", direction_overview(root, direction=args.direction, limit=args.limit or brief.DEFAULT_LIMIT, offset=args.offset or 0))
     if args.folders:

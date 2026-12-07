@@ -7,13 +7,12 @@ from pathlib import Path
 from typing import Any, cast
 
 from . import attention, brief, lifecycle, report_web
-from .direction_overview import direction_overview
 from .history_archive import rotate
 from .inbox import api as extract_text
 from .inbox.api import Batch, Capture, Inbox, Routing, inbox_activity
 from .people.api import People
 from .planning import Planning
-from .project_updates import close_desk, read_updates, write_update
+from .projects.api import close_desk, direction_overview, read_updates, write_update
 from .search.api import RelationMap, WorkspaceQuery, unified_search
 from .vault_check import check_vault
 from .workspace import Workspace

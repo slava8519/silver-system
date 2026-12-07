@@ -16,7 +16,7 @@ from second_brain.people import people
 from second_brain.people.api import People, Teams
 from second_brain.plan_tree_core import set_parent
 from second_brain.planning import Planning
-from second_brain.project_membership import ProjectMembership
+from second_brain.projects.api import ProjectMembership
 
 
 class LifecycleTests(unittest.TestCase):

@@ -7,7 +7,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from second_brain import history_archive as archive, project_updates, state_store, storage
+from second_brain import history_archive as archive, state_store, storage
+from second_brain.projects import project_updates
 
 
 class HistoryArchiveTests(unittest.TestCase):

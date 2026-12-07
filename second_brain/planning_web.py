@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
 
-from . import brief, cascade_close, direction_analytics, okr_web, storage, text_utils
+from . import brief, okr_web, storage, text_utils
 from .cycles import Cycles
 from .dependencies import Dependencies
 from .gantt import Gantt
@@ -19,10 +19,8 @@ from .plan_dates import Deadlines
 from .plan_scope import set_scope
 from .plan_tree_core import set_parent
 from .planning import Planning
-from .project_activity import ProjectActivity
-from .project_feedback import ProjectFeedback
-from .project_gantt import ProjectGantt
-from .project_membership import ProjectMembership
+from .projects import api as projects_api
+from .projects.api import ProjectActivity, ProjectFeedback, ProjectGantt, ProjectMembership
 from .schedule import Schedule
 from .reports.api import published_issues
 
@@ -190,7 +188,7 @@ def plan_overview_read(
             ),
         }
     if path == "/api/plan/suggestions":
-        return direction_analytics.work_suggestions(
+        return projects_api.work_suggestions(
             root,
             start=data.get("start") or None,
             end=data.get("end") or None,
@@ -329,7 +327,7 @@ def plan_structure_write(root: Path, path: str, data: Mapping[str, Any], *, gant
         }
         if not {"targetKind", "id"} <= data.keys() or data.keys() - allowed:
             raise ValueError("Для каскадного закрытия укажите targetKind и id.")
-        return cascade_close.close_with_cascade(
+        return projects_api.close_with_cascade(
             root,
             target_kind=data["targetKind"],
             target_id=data["id"],
@@ -351,7 +349,7 @@ def plan_structure_write(root: Path, path: str, data: Mapping[str, Any], *, gant
         allowed = {"kind", "id", "resolution", "date", "reason", "source", "ownerConfirmed", "revision"}
         if not {"kind", "id", "resolution"} <= data.keys() or data.keys() - allowed:
             raise ValueError("Укажите kind, id и resolution.")
-        return cascade_close.resolve_item(
+        return projects_api.resolve_item(
             root,
             kind=data["kind"],
             item_id=data["id"],

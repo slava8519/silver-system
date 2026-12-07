@@ -7,7 +7,8 @@ from pathlib import PurePosixPath
 from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .. import project_updates, state_store, storage
+from .. import state_store, storage
+from ..projects import project_updates
 from ..citations import line_ref
 from ..evidence import resolve_source, verify_sources
 from ..gantt_core import changes_for, read_entries, source_keys

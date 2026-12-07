@@ -3,7 +3,8 @@
 import json
 import re
 
-from .. import archive_reader, project_layout
+from .. import archive_reader
+from ..projects import project_layout
 from ..markdown_sections import headings, prose_lines
 
 

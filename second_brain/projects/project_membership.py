@@ -3,16 +3,17 @@
 from pathlib import Path
 import re
 
-from . import link_sections, plan_core, plan_transaction, planning, project_feedback, state_store, storage
-from .cycle_snapshots import closed_metadata
-from .okr.api import (
+from .. import link_sections, plan_core, plan_transaction, planning, state_store, storage
+from . import project_feedback
+from ..cycle_snapshots import closed_metadata
+from ..okr.api import (
     KeyResults,
     connections,
     remove_connection,
     require_line,
     strip_legacy_project_markers,
 )
-from .people.api import check_revision, require_revision
+from ..people.api import check_revision, require_revision
 
 
 _PROJECTS = ("<!-- plan-projects -->", "<!-- /plan-projects -->")

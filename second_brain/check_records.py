@@ -12,8 +12,9 @@ from typing import Any, Iterable, Iterator, Mapping, Sequence, cast
 from urllib.parse import unquote, urlsplit
 
 from . import archive_reader, cycles, dependencies, evidence, gantt_core
-from . import plan_dates, plan_scope, plan_tree_core, planning, project_feedback, project_membership
-from . import project_updates, refresh_projects, state_store, storage
+from . import plan_dates, plan_scope, plan_tree_core, planning
+from . import state_store, storage
+from .projects import project_feedback, project_membership, project_updates, refresh_projects
 from .inbox import api as routing
 from .okr import api as okr_api
 from .people import api as people_api

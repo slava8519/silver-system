@@ -8,8 +8,6 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from second_brain import (
-    cascade_close,
-    direction_overview,
     lifecycle,
     mcp_server,
     offplan_gantt,
@@ -19,6 +17,8 @@ from second_brain import (
     vault_check,
     webserver,
 )
+from second_brain.projects import api as cascade_close
+from second_brain.projects import api as direction_overview
 from second_brain.okr import okr, okr_links, okr_progress
 
 

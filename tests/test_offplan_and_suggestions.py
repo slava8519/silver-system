@@ -8,17 +8,17 @@ import unittest
 
 from second_brain import (
     cycles,
-    direction_analytics,
     mcp_server,
     offplan_gantt,
     planning,
-    project_membership,
-    project_updates,
     storage,
     vault_check,
     webserver,
 )
 from second_brain.okr import okr, okr_links
+from second_brain.projects import api as direction_analytics
+from second_brain.projects import api as project_membership
+from second_brain.projects import api as project_updates
 
 
 class OffplanGanttAndSuggestionsTests(unittest.TestCase):

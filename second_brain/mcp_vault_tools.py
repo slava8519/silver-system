@@ -8,7 +8,6 @@ from typing import Any, Callable
 from . import (
     attention,
     brief,
-    direction_overview,
     lifecycle,
     mcp_compact,
     refresh,
@@ -21,6 +20,7 @@ from . import (
 from .inbox import api as inbox_activity
 from .mcp_schemas import format_error, int_param, optional_bool, optional_str, require_str
 from .people.api import owner_context
+from .projects import api as direction_overview
 from .search import api as search
 from .search.api import RelationMap, WorkspaceQuery
 

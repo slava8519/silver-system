@@ -6,9 +6,7 @@ from unittest.mock import patch
 from second_brain import storage
 from second_brain.cycles import Cycles
 from second_brain.okr.api import KeyResults
-from second_brain.project_activity import ProjectActivity
-from second_brain.project_feedback import ProjectFeedback
-from second_brain.project_membership import ProjectMembership
+from second_brain.projects.api import ProjectActivity, ProjectFeedback, ProjectMembership
 
 
 class ProjectMembershipTests(unittest.TestCase):
@@ -83,7 +81,7 @@ class ProjectMembershipTests(unittest.TestCase):
             choose(wrong, added["revision"])
         with self.assertRaises(storage.ConflictError):
             choose(first, self.plan["revision"])
-        with patch("second_brain.project_feedback.append_event", side_effect=ValueError("Ошибка записи истории")):
+        with patch("second_brain.projects.project_feedback.append_event", side_effect=ValueError("Ошибка записи истории")):
             with self.assertRaises(ValueError):
                 choose(first, added["revision"])
         self.assertEqual(path.read_bytes(), before)
