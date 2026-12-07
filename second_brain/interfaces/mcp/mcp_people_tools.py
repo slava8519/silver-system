@@ -6,11 +6,11 @@ from pathlib import Path
 from typing import Any
 
 from . import mcp_compact
-from .core import brief
-from .inbox import api as inbox
+from ...core import api as brief
+from ...inbox import api as inbox
 from .mcp_schemas import int_param, optional_bool, optional_str, request_id, require_bool, require_str
-from .people import api as people_api
-from .projects import api as direction_analytics
+from ...people import api as people_api
+from ...projects import api as direction_analytics
 
 
 def _int_arg(

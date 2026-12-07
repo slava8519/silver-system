@@ -230,7 +230,8 @@ class OrgStructureWave2Tests(unittest.TestCase):
 
     def test_turn0_anchor_unconfigured_is_clean_noop(self):
         import json
-        from second_brain import mcp_schemas, mcp_server
+        from second_brain import mcp_server
+        from second_brain.interfaces.mcp import mcp_schemas
         from second_brain.vault import api as attention
 
         srv = mcp_server.SecondBrainMCPServer(self.root)
@@ -241,7 +242,8 @@ class OrgStructureWave2Tests(unittest.TestCase):
 
     def test_turn0_anchor_budget_hierarchy_manager_subteams_and_privacy(self):
         import json
-        from second_brain import mcp_extensions, mcp_schemas, mcp_server
+        from second_brain import mcp_server
+        from second_brain.interfaces.mcp import mcp_extensions, mcp_schemas
         from second_brain.vault import api as attention
         from second_brain.people import api as org_graph
 

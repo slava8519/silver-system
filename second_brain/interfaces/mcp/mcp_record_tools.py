@@ -5,10 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
-from .core import brief, state_store, storage, text_utils
+from ...core import api as core
 from .mcp_schemas import int_param, optional_bool, optional_str, require_str
-from .search import api as search_index
-from .vault import api as vault_api
+from ...search import api as search_index
+from ...vault import api as vault_api
 
 
 def _int_arg(
@@ -27,23 +27,23 @@ def tool_record_get(root: Path, args: dict[str, Any]) -> dict[str, Any]:
     record_id = optional_str(args, "id")
     if record_id is not None:
         if optional_bool(args, "brief", False):
-            return brief.record(vault_api.Workspace(root).get_record(record_id, current=True))
-        path = storage.find_record(root, record_id)
-        record = storage.read_record(path)
-        state_store.apply_revision(root, record)
+            return core.record(vault_api.Workspace(root).get_record(record_id, current=True))
+        path = core.find_record(root, record_id)
+        record = core.read_record(path)
+        core.apply_revision(root, record)
         out: dict[str, Any] = {**record, "path": path.relative_to(root).as_posix()}
         if record["type"] == "project":
             out["projectStart"] = record.get("project_start")
         return out
 
     kind = optional_str(args, "type")
-    if kind is not None and kind not in storage.KINDS:
+    if kind is not None and kind not in core.KINDS:
         raise ValueError(f"Unsupported record type '{kind}'.")
     direction = optional_str(args, "direction")
     match_raw = optional_str(args, "match")
     match = None
     if match_raw is not None:
-        match = text_utils.normalize(match_raw.strip())
+        match = core.normalize(match_raw.strip())
         if not match:
             raise ValueError("Укажите фрагмент названия или алиаса.")
     limit = _int_arg(args, "limit", 10, minimum=1, maximum=100)
@@ -56,7 +56,7 @@ def tool_record_get(root: Path, args: dict[str, Any]) -> dict[str, Any]:
             if kind and rec["type"] != kind:
                 continue
             if match and not any(
-                match in text_utils.normalize(name) for name in (rec["title"], *rec["aliases"])
+                match in core.normalize(name) for name in (rec["title"], *rec["aliases"])
             ):
                 continue
             yield {
@@ -70,7 +70,7 @@ def tool_record_get(root: Path, args: dict[str, Any]) -> dict[str, Any]:
     with search_index.optional(root, allow_sync=False) as db:
         if direction:
             if db is None:
-                parent: Any = storage.read_record(storage.find_record(root, direction))
+                parent: Any = core.read_record(core.find_record(root, direction))
             else:
                 parent = search_index.find(db, direction)
             if parent["type"] != "direction":
@@ -78,11 +78,11 @@ def tool_record_get(root: Path, args: dict[str, Any]) -> dict[str, Any]:
         records: Iterable[tuple[Path, Any]] = (
             search_index.records(root, db, kind=kind, direction=direction)
             if db is not None
-            else storage.iter_records(root)
+            else core.iter_records(root)
         )
-        result = brief.page(candidates(records), limit, offset)
+        result = core.page(candidates(records), limit, offset)
         for item in result["items"]:
-            brief.clip_fields(item, ("title",))
+            core.clip_fields(item, ("title",))
         return result
 
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..core import storage
+from ....core import api as storage
 
 
 def tool_record_get() -> dict[str, Any]:

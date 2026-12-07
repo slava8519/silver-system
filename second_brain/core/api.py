@@ -5,6 +5,7 @@ from __future__ import annotations
 from .brief import DEFAULT_LIMIT as DEFAULT_LIMIT
 from .brief import MAX_LIMIT as MAX_LIMIT
 from .brief import clip_fields as clip_fields
+from .brief import named_card as named_card
 from .brief import offset as offset
 from .brief import overview as overview
 from .brief import owner_context as owner_context
@@ -22,6 +23,7 @@ from .markdown_sections import prose_lines as prose_lines
 from .plan_transaction import previous_versions as previous_versions
 from .plan_transaction import publish as publish
 from .plan_transaction import recover as recover
+from .state_store import apply_revision as apply_revision
 from .state_store import effective_revision as effective_revision
 from .state_store import get_domain as get_domain
 from .state_store import read_state as read_state
@@ -78,6 +80,7 @@ __all__ = [
     "TaskRecord",
     "UnmanagedMarkdown",
     "UnsupportedSchema",
+    "apply_revision",
     "clip_fields",
     "create",
     "direction_headers",
@@ -91,6 +94,7 @@ __all__ = [
     "inside_vault",
     "iter_markdown_paths",
     "iter_records",
+    "named_card",
     "normalize",
     "offset",
     "overview",

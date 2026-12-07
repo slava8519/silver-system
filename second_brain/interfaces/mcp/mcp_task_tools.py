@@ -5,11 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .core import brief, text_utils
+from ...core import api as core
 from .mcp_planning_common import call_close_with_cascade, int_arg, resolve_plan_id
 from .mcp_schemas import optional_bool, optional_str, pick_id, require_str
-from .okr import api as okr_api
-from .planning.api import (
+from ...okr import api as okr_api
+from ...planning.api import (
     Deadlines,
     Dependencies,
     Gantt,
@@ -19,24 +19,24 @@ from .planning.api import (
     plan_readiness,
     work_events as gantt_work_events,
 )
-from .projects import api as cascade_close
+from ...projects import api as cascade_close
 
 
 def task_list(root: Path, args: dict[str, Any], *, limit: int, offset: int) -> dict[str, Any]:
     plan_svc = Planning(root)
     project_id = optional_str(args, "project")
     direction_id = optional_str(args, "direction")
-    query = text_utils.normalize((optional_str(args, "match") or "").strip())
+    query = core.normalize((optional_str(args, "match") or "").strip())
     rows = (
         item
         for item in plan_svc.tasks()
         if (not project_id or item["project"] == project_id)
         and (not direction_id or item["direction"] == direction_id)
-        and query in text_utils.normalize(item["title"])
+        and query in core.normalize(item["title"])
     )
-    page = brief.page(rows, limit, offset)
+    page = core.page(rows, limit, offset)
     for item in page["items"]:
-        brief.clip_fields(item, ("title",))
+        core.clip_fields(item, ("title",))
         item.pop("revision", None)
     return page
 
@@ -58,7 +58,7 @@ def task_show(root: Path, args: dict[str, Any], *, limit: int, offset: int) -> d
             return detail
         row = Gantt(root).detail(row_id, all_entries=True)
         entries = (e for e in row["latest"] if e["manual"])
-        page = brief.page(entries, limit, offset)
+        page = core.page(entries, limit, offset)
         return {
             **{
                 k: row[k]
@@ -113,7 +113,7 @@ def task_schedule(root: Path, args: dict[str, Any], *, limit: int, offset: int) 
             if field == "due"
             else Schedule(root).history(task_id)
         )
-        return brief.page(reversed(rows), limit, offset)
+        return core.page(reversed(rows), limit, offset)
     if field is None:
         row = Planning(root).task(task_id)
         return {
@@ -165,7 +165,7 @@ def task_dependency(root: Path, args: dict[str, Any], *, limit: int, offset: int
     task_id = pick_id(args, "id", "task_id")
     svc = Dependencies(root)
     if optional_bool(args, "history", False):
-        return brief.page(reversed(svc.history(task_id)), limit, offset)
+        return core.page(reversed(svc.history(task_id)), limit, offset)
     predecessor = optional_str(args, "predecessor")
     if predecessor is not None:
         linked: dict[str, Any] = svc.link(

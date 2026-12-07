@@ -5,21 +5,16 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable
 
-from . import (
-    mcp_compact,
-    web_language,
-)
-from .core import (
-    brief,
-    storage,
-)
-from .inbox import api as inbox_activity
+from . import mcp_compact
+from ... import web_language
+from ...core import api as core
+from ...inbox import api as inbox_activity
 from .mcp_schemas import format_error, int_param, optional_bool, optional_str, require_str
-from .people.api import owner_context
-from .projects import api as direction_overview
-from .search import api as search
-from .search.api import RelationMap, WorkspaceQuery
-from .vault import api as vault_api
+from ...people.api import owner_context
+from ...projects import api as direction_overview
+from ...search import api as search
+from ...search.api import RelationMap, WorkspaceQuery
+from ...vault import api as vault_api
 
 
 def _int_arg(
@@ -61,7 +56,7 @@ def overview_map(root: Path, args: dict[str, Any], *, limit: int | None, offset:
         return source_out
     if args.get("line") is not None or args.get("revision") is not None:
         raise ValueError("Parameters 'line' and 'revision' require map_action='source'.")
-    map_limit = limit or brief.DEFAULT_LIMIT
+    map_limit = limit or core.DEFAULT_LIMIT
     if map_action == "search":
         if args.get("id") is not None or args.get("group") is not None:
             raise ValueError("Parameters 'id' and 'group' are not supported for map_action='search'.")
@@ -123,7 +118,7 @@ def tool_vault_overview(
     if mode == "brief":
         if kind is not None or day is not None:
             raise ValueError("Parameters 'kind' and 'day' require mode='arrivals'.")
-        return brief.overview(vault_api.Workspace(root).overview(), direction)
+        return core.overview(vault_api.Workspace(root).overview(), direction)
     if mode == "attention":
         if direction is not None or kind is not None or day is not None or offset != 0:
             raise ValueError("Attention overview only accepts optional limit.")
@@ -137,7 +132,7 @@ def tool_vault_overview(
         states_out: dict[str, Any] = direction_overview.direction_overview(
             root,
             direction=direction,
-            limit=limit or brief.DEFAULT_LIMIT,
+            limit=limit or core.DEFAULT_LIMIT,
             offset=offset,
         )
         return states_out
@@ -155,9 +150,9 @@ def tool_vault_overview(
     if mode == "folders":
         if direction is not None or kind is not None or day is not None:
             raise ValueError("Folder listing only accepts limit and offset.")
-        return brief.page(
+        return core.page(
             vault_api.Workspace(root).overview()["folders"],
-            limit or brief.DEFAULT_LIMIT,
+            limit or core.DEFAULT_LIMIT,
             offset,
         )
     if mode == "map":
@@ -209,7 +204,7 @@ def tool_vault_search(root: Path, args: dict[str, Any]) -> dict[str, Any]:
         result["warnings"] = warnings
     if with_owner_context:
         ctx_limit = min(limit, 20)
-        result["ownerContext"] = brief.owner_context(owner_context(root, limit=ctx_limit))
+        result["ownerContext"] = core.owner_context(owner_context(root, limit=ctx_limit))
     return result
 
 
@@ -382,7 +377,7 @@ def tool_vault_check(
     effective_lang: str,
 ) -> dict[str, Any]:
     action = optional_str(args, "action") or "check"
-    limit = _int_arg(args, "limit", brief.DEFAULT_LIMIT, minimum=1, maximum=100)
+    limit = _int_arg(args, "limit", core.DEFAULT_LIMIT, minimum=1, maximum=100)
     offset = _int_arg(args, "offset", 0, minimum=0)
     if action == "check":
         check_out: dict[str, Any] = vault_api.check_vault(
@@ -402,11 +397,11 @@ def tool_vault_check(
         lang = optional_str(args, "language")
         if lang is not None and lang not in web_language.LANGUAGES:
             raise ValueError("Parameter 'language' must be 'ru' or 'en'.")
-        storage.initialize(root, language=lang or default_lang)
+        core.initialize(root, language=lang or default_lang)
         payload: dict[str, Any] = {
             "vault": str(root),
             "initialized": True,
-            "language": storage.vault_language(root),
+            "language": core.vault_language(root),
         }
         if optional_bool(args, "with_skills", False):
             payload["skills"] = vault_api.install_skills(

@@ -6,12 +6,12 @@ from pathlib import Path
 from typing import Any
 
 from . import mcp_compact
-from .core import brief
-from .interfaces.cli import report_cli
+from ...core import api as brief
+from ..cli import report_cli
 from .mcp_schemas import int_param, optional_bool, optional_str, pick_id, require_str
-from .projects import api as projects_api
-from .reports import api as reports
-from .vault.api import rotate
+from ...projects import api as projects_api
+from ...reports import api as reports
+from ...vault.api import rotate
 
 
 def _int_arg(

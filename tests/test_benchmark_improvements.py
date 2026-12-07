@@ -9,10 +9,8 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from second_brain import (
-    mcp_schemas,
-    mcp_server,
-)
+from second_brain import mcp_server
+from second_brain.interfaces.mcp import mcp_schemas
 from second_brain.core import storage
 from second_brain.vault import skills_install
 from second_brain.vault import api as vault_check

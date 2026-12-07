@@ -7,15 +7,12 @@ from types import SimpleNamespace
 from typing import Any
 
 from . import mcp_compact
-from .core import (
-    brief,
-    text_utils,
-)
-from .interfaces.cli import okr_cli, okr_progress_cli
+from ...core import api as core
+from ..cli import okr_cli, okr_progress_cli
 from .mcp_planning_common import call_close_with_cascade, int_arg, resolve_plan_id
 from .mcp_schemas import optional_bool, optional_str, pick_id, request_id, require_bool, require_dict, require_str
-from .okr import api as okr_api
-from .projects import api as direction_analytics
+from ...okr import api as okr_api
+from ...projects import api as direction_analytics
 
 
 def okr_board(
@@ -47,13 +44,13 @@ def okr_board(
 
 
 def okr_list(service: Any, args: dict[str, Any], *, limit: int, offset: int) -> dict[str, Any]:
-    query = text_utils.normalize((optional_str(args, "match") or "").strip())
+    query = core.normalize((optional_str(args, "match") or "").strip())
     rows = (
         row
         for row in service.list(direction=optional_str(args, "direction"))
-        if any(query in text_utils.normalize(row[k]) for k in ("title", "objective"))
+        if any(query in core.normalize(row[k]) for k in ("title", "objective"))
     )
-    page = brief.page(rows, limit, offset)
+    page = core.page(rows, limit, offset)
     page["items"] = [
         {**okr_cli.result_summary(r), "measurement": okr_cli.short_measurement(r["measurement"])}
         for r in page["items"]
@@ -90,12 +87,12 @@ def okr_show(
             return compacted_kr
         return record
     if section == "projects":
-        page = brief.page(record["contextProjects"], limit, offset)
+        page = core.page(record["contextProjects"], limit, offset)
         for project in page["items"]:
-            brief.clip_fields(project, ("title",))
+            core.clip_fields(project, ("title",))
         return {"id": record["id"], "path": record["path"], "revision": record["revision"], **page}
     if section == "criteria":
-        page = brief.page((okr_cli.criterion_summary(c) for c in record["criteria"]), limit, offset)
+        page = core.page((okr_cli.criterion_summary(c) for c in record["criteria"]), limit, offset)
         return {
             "id": record["id"],
             "path": record["path"],
@@ -104,7 +101,7 @@ def okr_show(
             **page,
         }
     if section in ("tasks", "history"):
-        page = brief.page(
+        page = core.page(
             reversed(record["history"]) if section == "history" else record["tasks"],
             limit,
             offset,
@@ -115,7 +112,7 @@ def okr_show(
                 for task in page["items"]
             ]
             for row in rows:
-                brief.clip_fields(row, ("title",))
+                core.clip_fields(row, ("title",))
             page["items"] = rows
         return {
             **okr_cli.result_summary(record),
@@ -153,7 +150,7 @@ def okr_criterion_show(service: Any, args: dict[str, Any], *, limit: int, offset
         }
         if history_kind not in field_map:
             raise ValueError("Parameter 'history' must be 'measurements', 'baselines', 'targets', or 'resolutions'.")
-        detail.update(brief.page(reversed(item[field_map[history_kind]]), limit, offset))
+        detail.update(core.page(reversed(item[field_map[history_kind]]), limit, offset))
     return detail
 
 
@@ -277,7 +274,7 @@ def okr_activity_action(
 
 def tool_okr_manage(root: Path, args: dict[str, Any], *, default_compact: bool = False) -> dict[str, Any]:
     action = require_str(args, "action")
-    limit = int_arg(args, "limit", brief.DEFAULT_LIMIT, minimum=1, maximum=100)
+    limit = int_arg(args, "limit", core.DEFAULT_LIMIT, minimum=1, maximum=100)
     offset = int_arg(args, "offset", 0, minimum=0)
     compact = optional_bool(args, "compact", default_compact)
     service = okr_api.KeyResults(root)

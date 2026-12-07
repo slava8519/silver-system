@@ -7,14 +7,14 @@ from types import SimpleNamespace
 from typing import Any
 
 from . import mcp_compact
-from .core import brief, text_utils
-from .interfaces.cli import project_activity_cli
+from ...core import api as core
+from ..cli import project_activity_cli
 from .mcp_okr_tools import tool_okr_manage as tool_okr_manage
 from .mcp_planning_common import call_close_with_cascade, int_arg, resolve_plan_id
 from .mcp_schemas import optional_bool, optional_str, pick_id, require_bool, require_str
 from .mcp_task_tools import tool_task_manage as tool_task_manage
-from .okr import api as okr_api
-from .planning.api import (
+from ...okr import api as okr_api
+from ...planning.api import (
     Cycles,
     Gantt,
     GanttFeedback,
@@ -24,7 +24,7 @@ from .planning.api import (
     set_parent,
     set_scope,
 )
-from .projects import api as projects_api
+from ...projects import api as projects_api
 
 __all__ = ["tool_plan_gantt", "tool_task_manage", "tool_okr_manage"]
 
@@ -38,9 +38,9 @@ def plan_gantt_tree(root: Path, args: dict[str, Any], *, limit: int, offset: int
         entries = [e for e in entries if e["resultId"] == result_id]
         if not entries:
             raise ValueError("Результат не найден в этом плане.")
-    page = brief.page(entries, limit, offset)
+    page = core.page(entries, limit, offset)
     for row in page["items"]:
-        brief.clip_fields(row, ("title",))
+        core.clip_fields(row, ("title",))
     return {"plan": plan_id, "revision": board["plan"]["revision"], "historical": board["historical"], **page}
 
 
@@ -115,11 +115,11 @@ def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool =
     offset = int_arg(args, "offset", 0, minimum=0)
     compact = optional_bool(args, "compact", default_compact)
     if action == "list":
-        query = text_utils.normalize((optional_str(args, "match") or "").strip())
+        query = core.normalize((optional_str(args, "match") or "").strip())
         rows = Planning(root).plans()
-        page = brief.page((item for item in rows if query in text_utils.normalize(item["title"])), limit, offset)
+        page = core.page((item for item in rows if query in core.normalize(item["title"])), limit, offset)
         for item in page["items"]:
-            brief.clip_fields(item, ("title",))
+            core.clip_fields(item, ("title",))
         return page
     if action == "view":
         view: dict[str, Any] = Gantt(root).view(resolve_plan_id(root, args, "id", "plan_id"))
@@ -168,7 +168,7 @@ def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool =
         return close_out
     if action == "feedback":
         feedback_plan_id = optional_str(args, "plan_id") or optional_str(args, "id")
-        return brief.page(GanttFeedback(root).pending(feedback_plan_id), limit, offset)
+        return core.page(GanttFeedback(root).pending(feedback_plan_id), limit, offset)
     if action == "ack_feedback":
         ack_out: dict[str, Any] = GanttFeedback(root).acknowledge(
             require_str(args, "id"),

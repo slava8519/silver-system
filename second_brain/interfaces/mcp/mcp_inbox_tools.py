@@ -7,8 +7,8 @@ from pathlib import Path
 import stat
 from typing import Any
 
-from .core import brief
-from .inbox.api import (
+from ...core import api as brief
+from ...inbox.api import (
     Batch,
     Capture,
     DEFAULT_MAX_PAGES,
@@ -22,7 +22,7 @@ from .inbox.api import (
     is_extractable,
     prepare_chunk,
 )
-from .interfaces.cli import intake_cli
+from ..cli import intake_cli
 from .mcp_schemas import int_param, optional_bool, optional_str, pick_id, require_dict, require_str
 
 

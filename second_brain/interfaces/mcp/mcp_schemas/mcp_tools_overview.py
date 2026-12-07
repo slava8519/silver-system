@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..search import api as search
+from ....search import api as search
 from .mcp_tools_common import WEB_VIEWS
 
 

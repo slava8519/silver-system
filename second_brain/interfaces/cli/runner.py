@@ -518,7 +518,7 @@ def run(args: argparse.Namespace) -> Any:
             raise ValueError(f"Ожидался каталог хранилища: {root}")
         if not root.exists() and not root.parent.is_dir():
             raise FileNotFoundError(f"Хранилище не найдено: {root}")
-        from ...mcp_server import serve_stdio
+        from ..mcp.mcp_server import serve_stdio
 
         serve_stdio(root, lang=args.lang, web_port=args.web_port)
         return None

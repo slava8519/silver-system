@@ -5,9 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .planning import api as cycles
+from ...planning import api as cycles
 from .mcp_schemas import int_param, optional_bool, optional_str, pick_id
-from .projects import api as cascade_close
+from ...projects import api as cascade_close
 
 
 def int_arg(
