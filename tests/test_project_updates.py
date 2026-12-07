@@ -5,8 +5,8 @@ import unittest
 
 from second_brain import evidence, project_updates as updates, state_store, storage
 from second_brain.__main__ import command_line, run
-from second_brain.query import WorkspaceQuery
 from second_brain.reports import api as reports
+from second_brain.search.api import WorkspaceQuery
 
 
 class ProjectUpdatesTests(unittest.TestCase):
@@ -87,7 +87,7 @@ class ProjectUpdatesTests(unittest.TestCase):
             new = entry["sources"][0]
             self.assertEqual((new["available"], new["path"], new["line"]), (True, "Notes/Проверка.md", line + 1))
         self.assertEqual(reader.open_citation(saved)[1]["start"], line + 1)
-        from second_brain import search
+        from second_brain.search import api as search
         self.assertEqual(search.search(self.root, "Переезд")[0]["text"], claim)
         self.assertTrue(reports.read_issue_source(self.root, issue["id"], 0)["available"])
         before = self.path.read_bytes()
@@ -285,7 +285,7 @@ class ProjectUpdatesTests(unittest.TestCase):
         self.assertIn("text", result["brief"]["truncatedFields"])
 
     def test_one_damaged_block_is_excluded_from_search_and_never_overwritten(self):
-        from second_brain import search
+        from second_brain.search import api as search
         self.save("event", "Опубликованный фрагмент.")
         self.save("brief", "Тайная фраза, оказавшаяся в повреждённом блоке.")
         lines = self.path.read_text().splitlines(keepends=True)

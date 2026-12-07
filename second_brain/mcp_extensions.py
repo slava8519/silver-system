@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import search
+from .search import api as search
 
 
 class MCPProtocolError(Exception):

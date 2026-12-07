@@ -129,6 +129,8 @@ module = [
     "second_brain.people.org_sync",
     "second_brain.people.org_sync_plan",
     "second_brain.people.org_sync_apply",
+    "second_brain.search",
+    "second_brain.search.api",
 ]
 disallow_untyped_defs = true
 check_untyped_defs = true

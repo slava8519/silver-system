@@ -6,7 +6,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from second_brain.search import fragment, rebuild, search
+from second_brain.search.api import fragment, rebuild, search
 from second_brain.storage import create, initialize, read_record
 
 
@@ -35,7 +35,7 @@ class SearchTest(unittest.TestCase):
         identifier = read_record(path)["id"]
         raw = BOM_UTF8 + path.read_bytes()
         path.write_bytes(raw)
-        with patch("second_brain.search_index._VERSION", 8), patch("second_brain.storage.frontmatter_start",
+        with patch("second_brain.search.search_index._VERSION", 8), patch("second_brain.storage.frontmatter_start",
                 side_effect=lambda first: first.rstrip(b"\r\n") == b"---"):
             rebuild(self.root)
             self.assertEqual(search(self.root, "рубиновой"), [])
@@ -146,7 +146,7 @@ class SearchTest(unittest.TestCase):
     def test_warm_unified_search_reads_no_markdown_files_and_filters_direction(self):
         from unittest.mock import patch
         from second_brain import storage
-        from second_brain.search import unified_search
+        from second_brain.search.api import unified_search
 
         area = read_record(self.add("direction", "Системы"))["id"]
         self.add("project", "Стабилизация", "Договорились сверить аудит.", direction=area)
@@ -205,7 +205,7 @@ class SearchTest(unittest.TestCase):
 
     def test_search_recovers_when_only_the_postings_table_is_lost(self):
         import sqlite3
-        from second_brain.search import unified_search
+        from second_brain.search.api import unified_search
 
         self.add("note", "Цвета", "Карандаш лежит в ящике.")
         expected = search(self.root, "карандаш")[0]["text"]

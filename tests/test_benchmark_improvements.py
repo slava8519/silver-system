@@ -17,7 +17,6 @@ from second_brain import (
     plan_scope,
     planning,
     project_updates,
-    search,
     skills_install,
     storage,
     vault_check,

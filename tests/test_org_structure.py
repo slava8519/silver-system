@@ -4,9 +4,10 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from second_brain import lifecycle, search, state_store, storage
+from second_brain import lifecycle, state_store, storage
 from second_brain.inbox.api import Inbox
 from second_brain.people.api import People, Teams
+from second_brain.search import api as search
 from second_brain.vault_check import check_vault
 
 
@@ -347,7 +348,7 @@ class OrgStructureWave3Tests(unittest.TestCase):
 
     def test_fts5_v19_team_and_person_profile_indexing_and_privacy_delta(self):
         from unittest.mock import patch
-        from second_brain import search_index
+        from second_brain.search import search_index
 
         direction = storage.read_record(storage.create(self.root, "direction", "Инфраструктура"))
         lead = self.teams.create_person(

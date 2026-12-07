@@ -13,7 +13,6 @@ from second_brain import (
     lifecycle,
     mcp_server,
     project_updates,
-    search,
     state_store,
     storage,
     vault_check,
@@ -21,8 +20,9 @@ from second_brain import (
 )
 from second_brain.inbox import api as batch
 from second_brain.inbox import api as routing
-from second_brain.query import WorkspaceQuery
 from second_brain.reports import report_sources
+from second_brain.search import api as search
+from second_brain.search.api import WorkspaceQuery
 from second_brain import webserver
 
 

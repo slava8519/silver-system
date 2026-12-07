@@ -13,8 +13,6 @@ from second_brain import (
     mcp_schemas,
     mcp_server,
     planning,
-    search,
-    search_index,
     state_store,
     storage,
     vault_check,
@@ -23,6 +21,7 @@ from second_brain import (
 from second_brain.inbox import api as inbox_archive
 from second_brain.inbox.api import Batch
 from second_brain.reports import api as reports
+from second_brain.search import api as search
 
 
 class SearchV2AndArchiveDedupTests(unittest.TestCase):

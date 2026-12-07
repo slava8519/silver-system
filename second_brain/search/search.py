@@ -8,11 +8,12 @@ import unicodedata
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Optional
 
-from . import search_index, search_sections, storage
+from . import search_index, search_sections
 from .search_index import rebuild
 from .search_sections import source_lines as _source_lines, visible_body_lines
-from .storage import KINDS
-from .text_utils import ENDINGS, STOP_WORDS, WORD_RE, normalize, word_stems
+from .. import storage
+from ..storage import KINDS
+from ..text_utils import ENDINGS, STOP_WORDS, WORD_RE, normalize, word_stems
 
 
 UNIFIED_SCOPES = (
@@ -126,7 +127,7 @@ def search(root: Path, query: str, limit: int = 5, *, record_id: Optional[str] =
 def fragment(root: Path, path: str, start: int, end: int) -> str:
     """Read a note range or one explicitly scoped person, team or profile citation."""
     relative = Path(path)
-    from . import archive_reader
+    from .. import archive_reader
     if archive_reader.archive_path(relative):
         record = archive_reader.read_path(root, relative)
         lines = record["raw"].splitlines()
@@ -134,13 +135,13 @@ def fragment(root: Path, path: str, start: int, end: int) -> str:
             raise ValueError(f"Укажите существующий диапазон до {_MAX_READ_LINES} строк.")
         return "\n".join(lines[start-1:end])
     if relative.as_posix() == "Settings/Owner.md" or relative.parts[:1] == ("People",):
-        from .people.api import Teams
+        from ..people.api import Teams
         if ".." in relative.parts:
             raise ValueError("Нужен относительный путь к Markdown-файлу в области поиска.")
         link = Teams(root).link_fragment(relative, start, end)
         if link is not None:
             return link
-        from .people.api import People
+        from ..people.api import People
         if start == end and start > 0:
             for fact in People(root).shared_facts(skipped=lambda path: None):
                 if relative.as_posix() == fact["path"] and start == fact["cardLine"]:
@@ -384,7 +385,7 @@ def unified_search(root: Path, query: str, *, limit: int = 10, scopes=None,
 
 
 def _validate_read_path(path):
-    from . import archive_reader
+    from .. import archive_reader
     if not isinstance(path, (str, Path)):
         raise ValueError("Укажите относительный путь к файлу хранилища.")
     raw = path.as_posix() if isinstance(path, Path) else path
@@ -475,7 +476,7 @@ def read_lines(root: Path, path: str, start: int, end: int, *, numbered: bool = 
     target = storage.inside_vault(resolved_root, relative_posix)
     text = _read_regular_text(target, relative_posix)
     if category == "archive":
-        from . import archive_reader
+        from .. import archive_reader
         lines = archive_reader.read_path(resolved_root, relative_posix)["raw"].splitlines()
     else:
         lines = text.splitlines()
@@ -485,13 +486,13 @@ def read_lines(root: Path, path: str, start: int, end: int, *, numbered: bool = 
     if category in ("owner", "people"):
         if start != end:
             raise ValueError("Для карточки человека или профиля владельца укажите одну строку (start == end).")
-        from .people.api import Teams
+        from ..people.api import Teams
         link = Teams(resolved_root).link_fragment(PurePosixPath(relative_posix), start, end)
         if link is not None:
             rendered = f"{start}: {link}" if numbered else link
             return {"path": relative_posix, "start": start, "end": start, "totalLines": total, "text": rendered}
         if category == "people":
-            from .people.api import People
+            from ..people.api import People
             for fact in People(resolved_root).shared_facts(skipped=lambda _: None):
                 if relative_posix == fact["path"] and start == fact["cardLine"]:
                     rendered = f"{start}: {fact['text']}" if numbered else fact["text"]

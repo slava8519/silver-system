@@ -11,10 +11,7 @@ from . import (
     direction_overview,
     lifecycle,
     mcp_compact,
-    query as vault_query,
     refresh,
-    relation_map,
-    search,
     skills_install,
     storage,
     vault_check as vault_check_mod,
@@ -24,6 +21,8 @@ from . import (
 from .inbox import api as inbox_activity
 from .mcp_schemas import format_error, int_param, optional_bool, optional_str, require_str
 from .people.api import owner_context
+from .search import api as search
+from .search.api import RelationMap, WorkspaceQuery
 
 
 def _int_arg(
@@ -53,7 +52,7 @@ def _req_int_arg(
 
 def overview_map(root: Path, args: dict[str, Any], *, limit: int | None, offset: int) -> dict[str, Any]:
     map_action = optional_str(args, "map_action") or "home"
-    service = relation_map.RelationMap(root)
+    service = RelationMap(root)
     if map_action == "source":
         if args.get("group") is not None or args.get("query") is not None:
             raise ValueError("Parameters 'group' and 'query' are not supported for map_action='source'.")
@@ -352,7 +351,7 @@ def verify_citations(root: Path, citations: Any, *, lang: str) -> dict[str, Any]
             continue
         if has_card:
             if reader is None:
-                reader = vault_query.WorkspaceQuery(root)
+                reader = WorkspaceQuery(root)
             item = verify_card_citation(reader, index, raw, lang=lang)
         elif has_path:
             item = verify_path_citation(root, index, raw, lang=lang)

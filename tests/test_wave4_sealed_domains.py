@@ -15,7 +15,6 @@ from second_brain import (
     cycles,
     history_archive,
     project_updates,
-    search,
     state_store,
     storage,
 )
@@ -24,6 +23,7 @@ from second_brain.okr.api import KeyResults
 from second_brain.people import api as people
 from second_brain.planning import Planning
 from second_brain.reports import reports
+from second_brain.search import api as search
 from second_brain.vault_check import check_vault
 
 

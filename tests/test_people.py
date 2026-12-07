@@ -56,7 +56,7 @@ class PeopleTests(unittest.TestCase):
                 self.assertEqual(hits[0]["text"], line)
                 self.assertIn(self.person["path"], warning)
                 self.assertEqual(find("куратор")[0], [])
-        from second_brain import search
+        from second_brain.search import api as search
         all_warnings, scoped_warnings = [], []
         hits = search.unified_search(self.root, "запасной термометр", warnings=all_warnings)
         self.assertEqual(hits[0]["text"], line)

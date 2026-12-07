@@ -10,7 +10,7 @@ from urllib.parse import quote
 
 from . import archive_reader, storage
 from .markdown_sections import same_section, section_fingerprint, section_index
-from .search_sections import visible_body_lines
+from .search.search_sections import visible_body_lines
 from .types import Citation, CitationLine, UnlinkedCitation
 
 

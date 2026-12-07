@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from . import intake_web, planning_web, storage, teams_web, web_language, work_control, workspace_web
 from .inbox.api import Capture, CaptureTooLarge, MAX_FILE_BYTES, MAX_TEXT_BYTES
 from .people.api import People
-from .query import WorkspaceQuery
+from .search.api import WorkspaceQuery
 from .workspace import Workspace
 
 WEB = Path(__file__).resolve().parent / "web"

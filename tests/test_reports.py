@@ -11,7 +11,7 @@ from urllib.parse import unquote
 
 from second_brain import project_updates, storage
 from second_brain.citations import line_ref, state_sources
-from second_brain.query import WorkspaceQuery
+from second_brain.search.api import WorkspaceQuery
 from second_brain.vault_check import check_vault
 from second_brain.cycles import Cycles
 from second_brain.planning import Planning

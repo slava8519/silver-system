@@ -9,8 +9,8 @@ import unittest
 
 from second_brain import state_store, storage
 from second_brain.citations import state_sources
-from second_brain.query import WorkspaceQuery
 from second_brain.inbox.api import Routing
+from second_brain.search.api import WorkspaceQuery
 from second_brain.webserver import server
 
 
@@ -217,7 +217,7 @@ class DirectionRoutingTests(unittest.TestCase):
                 worker.join()
 
     def test_named_current_due_and_next_step_are_indexed_with_body(self):
-        from second_brain import search
+        from second_brain.search import api as search
         project = storage.create(self.root, "project", "Блокнот", "Решили выбрать бархат для обложки.",
                                  due="2026-12-10", next_step="Закрепить образец")
         record = storage.read_record(project, include_raw=True)

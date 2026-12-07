@@ -24,7 +24,7 @@ def add_commands(commands):
 
 
 def run(root, args):
-    from ...relation_map import RelationMap
+    from ...search.api import RelationMap
 
     service = RelationMap(root)
     if args.map_action == "source":

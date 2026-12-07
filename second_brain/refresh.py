@@ -2,7 +2,8 @@
 
 import sqlite3
 
-from . import brief, search, storage
+from . import brief, storage
+from .search import api as search
 from .people.api import refresh_people
 from .refresh_planning import refresh_planning
 from .refresh_projects import refresh_projects

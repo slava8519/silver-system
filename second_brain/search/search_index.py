@@ -10,12 +10,13 @@ from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from urllib.parse import unquote
 
-from . import archive_reader, cycle_snapshots, plan_core, project_layout, search_sections, state_store, storage
-from .okr import okr_core
-from .markdown_sections import headings as markdown_headings, prose_lines
-from .people import teams
-from .people.people import People, person_placement, read_person_manager
-from .text_utils import normalize, word_stems
+from . import search_sections
+from .. import archive_reader, cycle_snapshots, plan_core, project_layout, state_store, storage
+from ..okr import okr_core
+from ..markdown_sections import headings as markdown_headings, prose_lines
+from ..people import teams
+from ..people.people import People, person_placement, read_person_manager
+from ..text_utils import normalize, word_stems
 _VERSION = 19  # Org structure: team & shared person profile indexing, org_entities cache, privacy-delta sync.
 MAX_PLAIN_BYTES = 2 * 1024 * 1024
 _THEMATIC_BREAK = re.compile(r"[-*_](?:\s*[-*_]){2,}")
@@ -61,7 +62,6 @@ CREATE VIRTUAL TABLE fragments USING fts5(
     title_terms, alias_terms, heading_terms, body_terms,
     content='fragment_terms', content_rowid='rowid', tokenize='unicode61');
 """
-
 
 def _stamp(path):
     info = path.stat()

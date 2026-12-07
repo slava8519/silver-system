@@ -16,7 +16,6 @@ from second_brain import (
     evidence,
     planning,
     project_updates,
-    search,
     state_store,
     storage,
     types,
@@ -24,6 +23,7 @@ from second_brain import (
 from second_brain.inbox import api as routing
 from second_brain.okr import okr, okr_core
 from second_brain.people import people, teams
+from second_brain.search import api as search
 
 
 class TypesContractTests(unittest.TestCase):

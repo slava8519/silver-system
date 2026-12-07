@@ -9,7 +9,7 @@ import unittest
 
 from examples.working_vault import generate
 from second_brain.people.api import People
-from second_brain.query import WorkspaceQuery
+from second_brain.search.api import WorkspaceQuery
 from second_brain.webserver import server
 
 

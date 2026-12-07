@@ -13,7 +13,7 @@ from second_brain.gantt_feedback import GanttFeedback
 from second_brain.plan_dates import Deadlines
 from second_brain.plan_readiness import plan_readiness
 from second_brain.planning import Planning
-from second_brain.query import WorkspaceQuery
+from second_brain.search.api import WorkspaceQuery
 
 
 class GanttTests(unittest.TestCase):

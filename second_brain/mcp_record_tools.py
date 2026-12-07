@@ -5,8 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
-from . import brief, lifecycle, search_index, state_store, storage, text_utils, workspace
+from . import brief, lifecycle, state_store, storage, text_utils, workspace
 from .mcp_schemas import int_param, optional_bool, optional_str, require_str
+from .search import api as search_index
 
 
 def _int_arg(

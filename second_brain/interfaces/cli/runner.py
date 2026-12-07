@@ -22,8 +22,9 @@ from . import (
     report_cli,
     teams_cli,
 )
-from ... import brief, search, storage, text_utils
+from ... import brief, storage, text_utils
 from ...reports import api as reports
+from ...search import api as search
 
 
 def _attach_json_alias(parser: argparse.ArgumentParser) -> None:
@@ -225,7 +226,7 @@ def summary(root: Path, path: Path, record: Mapping[str, Any]) -> dict[str, Any]
 
 
 def list_records(root: Path, args: argparse.Namespace) -> dict[str, Any] | list[dict[str, Any]]:
-    from ... import search_index
+    from ...search import api as search_index
 
     match = None
     if args.match is not None:

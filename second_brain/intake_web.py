@@ -17,9 +17,8 @@ from .guide_web import handbook
 from .inbox.api import Batch, Inbox, Routing
 from .people.api import People, list_people
 from .planning import Planning
-from .query import WorkspaceQuery
 from .reports.api import read_issue_source
-from .search import visible_body_lines
+from .search.api import WorkspaceQuery, visible_body_lines
 
 STATIC_ASSET_EXTENSIONS = frozenset({".css", ".js", ".jpg", ".jpeg", ".webp", ".png", ".svg", ".ico", ".woff2"})
 STATIC_CACHE_CONTROL = "private, max-age=300"

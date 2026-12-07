@@ -14,9 +14,7 @@ from .inbox.api import Batch, Capture, Inbox, Routing, inbox_activity
 from .people.api import People
 from .planning import Planning
 from .project_updates import close_desk, read_updates, write_update
-from .query import WorkspaceQuery
-from .relation_map import RelationMap
-from .search import unified_search
+from .search.api import RelationMap, WorkspaceQuery, unified_search
 from .vault_check import check_vault
 from .workspace import Workspace
 
