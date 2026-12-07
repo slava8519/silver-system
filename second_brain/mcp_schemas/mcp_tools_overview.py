@@ -1,0 +1,257 @@
+"""MCP tool schemas for vault overview, search, line reading, checks, and web UI."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .. import search
+from .mcp_tools_common import WEB_VIEWS
+
+
+def tool_vault_overview() -> dict[str, Any]:
+    return {
+        "name": "vault_overview",
+        "description": (
+            "Inspect vault card counts, direction states, inbox arrivals, folder inventory, "
+            "relation map, or actionable attention summary with MCP server status (mode='attention')."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "type": "string",
+                    "enum": ["brief", "states", "arrivals", "folders", "map", "attention"],
+                    "default": "brief",
+                },
+                "direction": {"type": "string", "description": "Filter brief or states by direction ID."},
+                "kind": {
+                    "type": "string",
+                    "enum": ["meeting", "report", "thread", "recipe", "image", "attachment", "other"],
+                    "description": "Filter arrivals by material kind.",
+                },
+                "day": {"type": "string", "description": "Filter arrivals by YYYY-MM-DD or 'undated'."},
+                "map_action": {
+                    "type": "string",
+                    "enum": ["home", "search", "focus", "group", "source"],
+                    "default": "home",
+                    "description": "Map operation when mode='map'.",
+                },
+                "id": {"type": "string", "description": "Card or source ID for mode='map'."},
+                "group": {
+                    "type": "string",
+                    "enum": ["directions", "projects", "notes", "tasks", "plans", "unassigned", "broken"],
+                    "description": "Relation group key when map_action='group'.",
+                },
+                "query": {"type": "string", "description": "Search or filter text for mode='map'."},
+                "line": {"type": "integer", "minimum": 1, "description": "Source line for map_action='source'."},
+                "revision": {"type": "string", "description": "Optional source revision for map_action='source'."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                "offset": {"type": "integer", "minimum": 0},
+            },
+        },
+    }
+
+
+def tool_vault_search() -> dict[str, Any]:
+    return {
+        "name": "vault_search",
+        "description": (
+            "Unified FTS5 search across cards, tasks (including Archive/Tasks), plans (including Gantt groups), "
+            "OKRs, reports, inbox, originals, and unmanaged Markdown with line-level citations. "
+            "Russian stemming and ё/е folding are automatic (do not duplicate е/ё or case queries). "
+            "Working cards/notes/reports rank ahead of raw Sources/Originals/ unless scopes=['original']."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Search keywords. Russian stemming and ё/е folding are automatic — pass one clean query without е/ё duplicates.",
+                },
+                "mode": {"type": "string", "enum": ["search"], "default": "search"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                "scopes": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": list(search.UNIFIED_SCOPES)},
+                    "description": "Optional scope filter. Working cards/notes/reports rank ahead of Sources/Originals/ unless scopes=['original']; 'task' includes Archive/Tasks when history is 'include'/'only'.",
+                },
+                "direction": {"type": "string"},
+                "directions": {"type": "array", "items": {"type": "string"}},
+                "history": {
+                    "type": "string",
+                    "enum": list(search.HISTORY_MODES),
+                    "default": "exclude",
+                    "description": "How to search historical sections and archives: 'exclude' (default, current content only), 'include' (both current content and history/archives in one call — use for past events/retrospectives), 'only' (history sections and archives only; excludes notes/originals/reports without history sections).",
+                },
+                "match_mode": {
+                    "type": "string",
+                    "enum": list(search.MATCH_MODES),
+                    "default": "any",
+                    "description": "'any' (default) ranks all-term matches first then falls back to partial matches; 'all' returns only hits matching every query term without partial OR fallback.",
+                },
+                "compact": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "Clip long matched lines to ~300-char query-centered snippets to avoid response spilling (default true; pass false for full raw lines).",
+                },
+                "with_owner_context": {"type": "boolean", "default": False},
+            },
+            "required": ["query"],
+        },
+    }
+
+
+def tool_read_lines() -> dict[str, Any]:
+    return {
+        "name": "read_lines",
+        "description": (
+            "Safely read 1..200 lines (1-based) from one vault Markdown/text file (path, start, end) "
+            "or up to 15 excerpts (max 600 lines total across all items) in one batch call via "
+            "items=[{path, start, end}]. Lines are prefixed with '<line>: ' by default (numbered=true)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "start": {"type": "integer", "minimum": 1},
+                "end": {"type": "integer", "minimum": 1},
+                "numbered": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "Prefix each line with '<line>: ' for exact citation verification (default true).",
+                },
+                "items": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 15,
+                    "description": "Batch of up to 15 excerpts; each item spans at most 200 lines and total requested lines across all items must not exceed 600.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "path": {"type": "string"},
+                            "start": {"type": "integer", "minimum": 1},
+                            "end": {"type": "integer", "minimum": 1},
+                        },
+                        "required": ["path", "start", "end"],
+                    },
+                },
+            },
+        },
+    }
+
+
+def tool_vault_check() -> dict[str, Any]:
+    return {
+        "name": "vault_check",
+        "description": (
+            "Verify vault integrity, batch-verify citations (action='verify_citations'), "
+            "refresh summaries and histories, rebuild search indexes, initialize a vault "
+            "(action='init', optional with_skills=true), "
+            "or install/update bundled skills (action='install_skills')."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "check",
+                        "refresh_all",
+                        "rebuild",
+                        "init",
+                        "install_skills",
+                        "verify_citations",
+                    ],
+                    "default": "check",
+                },
+                "snapshot": {"type": "string"},
+                "with_skills": {"type": "boolean", "default": False},
+                "force": {"type": "boolean", "default": False},
+                "language": {"type": "string", "enum": ["ru", "en"]},
+                "citations": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": "string"},
+                            "ref": {"type": "string"},
+                            "section": {"type": "string"},
+                            "archivePlan": {"type": "string"},
+                            "path": {"type": "string"},
+                            "line": {"type": "integer", "minimum": 1},
+                            "quote": {"type": "string"},
+                        },
+                        "required": ["line"],
+                    },
+                },
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                "offset": {"type": "integer", "minimum": 0},
+            },
+        },
+    }
+
+
+def tool_vault_inspect() -> dict[str, Any]:
+    return {
+        "name": "vault_inspect",
+        "description": (
+            "Read-only vault diagnostics: integrity checks (action='check'), batch citation verification "
+            "(action='verify_citations'), and incoming card reference lookup (action='find_references')."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["check", "verify_citations", "find_references"],
+                    "default": "check",
+                },
+                "id": {"type": "string"},
+                "snapshot": {"type": "string"},
+                "citations": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": "string"},
+                            "ref": {"type": "string"},
+                            "section": {"type": "string"},
+                            "archivePlan": {"type": "string"},
+                            "path": {"type": "string"},
+                            "line": {"type": "integer", "minimum": 1},
+                            "quote": {"type": "string"},
+                        },
+                        "required": ["line"],
+                    },
+                },
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                "offset": {"type": "integer", "minimum": 0},
+            },
+        },
+    }
+
+
+def tool_open_web() -> dict[str, Any]:
+    return {
+        "name": "open_web",
+        "description": (
+            "Start, reuse, or restart (restart=true) the local Second Brain Web UI HTTP server "
+            "in the background and return a URL for the requested view (including Gantt presentation "
+            "mode via present=true). Pass open_browser=true to open it in the system browser."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "view": {"type": "string", "enum": list(WEB_VIEWS), "default": "overview"},
+                "id": {"type": "string"},
+                "present": {"type": "boolean", "default": False},
+                "lang": {"type": "string", "enum": ["ru", "en"]},
+                "open_browser": {"type": "boolean", "default": False},
+                "restart": {"type": "boolean", "default": False},
+            },
+        },
+    }

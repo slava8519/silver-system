@@ -76,6 +76,23 @@ module = [
     "second_brain.link_sections",
     "second_brain.archive_reader",
     "second_brain.brief",
+    "second_brain.lifecycle",
+    "second_brain.lifecycle.*",
+    "second_brain.mcp_schemas",
+    "second_brain.mcp_schemas.*",
+    "second_brain.org_sync",
+    "second_brain.org_sync_plan",
+    "second_brain.org_sync_apply",
+    "second_brain.direction_analytics",
+    "second_brain.direction_activity",
+    "second_brain.direction_review",
+    "second_brain.direction_suggestions_scope",
+    "second_brain.direction_suggestions",
+    "second_brain.inbox_chunks",
+    "second_brain.inbox_chunk_plan",
+    "second_brain.inbox_chunk_session",
+    "second_brain.cascade_close",
+    "second_brain.cascade_close_plan",
 ]
 disallow_untyped_defs = true
 check_untyped_defs = true

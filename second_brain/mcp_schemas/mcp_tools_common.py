@@ -1,0 +1,188 @@
+"""Shared protocol constants, tool annotations, and argument validation helpers for MCP schemas."""
+
+from __future__ import annotations
+
+from typing import Any
+import uuid
+
+from .. import web_language
+
+
+SERVER_NAME = "second-brain"
+SERVER_VERSION = "0.1.0"
+SUPPORTED_PROTOCOL_VERSIONS = ("2025-03-26", "2024-11-05")
+SERVER_INSTRUCTIONS = (
+    "Use the second-brain MCP tools directly for vault search, reading lines "
+    "(including batch read_lines via items=[...]), cards, inbox, people, plans, "
+    "tasks, OKRs, reports, and integrity checks. "
+    "Prefer read-only tools (vault_overview, vault_search, read_lines, record_get, "
+    "inbox_read, people_read, plan_read, okr_read, report_read, vault_inspect) whenever "
+    "inspecting or analyzing data; call *_manage, record_write, or record_lifecycle only "
+    "when actually modifying the vault. "
+    "Use vault_search (unified FTS5 across all scopes with section heading context, "
+    "optional direction/directions filter, and optional with_owner_context) followed by "
+    "read_lines or record_get to answer questions with verified line citations. "
+    "Use vault_overview(mode='attention') for a single-call morning summary and MCP server status. "
+    "Core vault invariants: never invent dates, progress, authorship, or citations; verify "
+    "quoted source lines with read_lines or vault_inspect(action='verify_citations'); always "
+    "read the current revision before writes. "
+    "PRIVACY BARRIER: NEVER read People/*.md or Settings/Owner.md directly via filesystem or shell "
+    "tools (read_file, cat, grep, rg) — always go through people_read (personal=false by default) "
+    "or CLI `second-brain person` / `owner-context`; keep People/ personal observations private "
+    "unless the owner explicitly asks for personal context. "
+    "For colleagues, departments, responsibilities, or escalation chains across the company, use "
+    "people_read(action='org_tree' | 'org_chain' | 'list') and vault_search(scopes=['person', 'team']). "
+    "To open or restart the local Web UI in the system browser, call "
+    "open_web(open_browser=true) or open_web(restart=true, open_browser=true) "
+    "instead of shell commands or an embedded webview browser. "
+    "If second-brain Python code was updated on disk, tell the user to restart "
+    "the MCP server in the client so new modules are loaded."
+)
+
+READ_ONLY_ANNOTATIONS: dict[str, bool] = {
+    "readOnlyHint": True,
+    "destructiveHint": False,
+    "idempotentHint": True,
+    "openWorldHint": False,
+}
+OPEN_WEB_ANNOTATIONS: dict[str, bool] = {
+    "readOnlyHint": True,
+    "destructiveHint": False,
+    "idempotentHint": False,
+    "openWorldHint": False,
+}
+WRITE_ANNOTATIONS: dict[str, bool] = {
+    "readOnlyHint": False,
+    "destructiveHint": False,
+    "idempotentHint": False,
+    "openWorldHint": False,
+}
+DESTRUCTIVE_ANNOTATIONS: dict[str, bool] = {
+    "readOnlyHint": False,
+    "destructiveHint": True,
+    "idempotentHint": False,
+    "openWorldHint": False,
+}
+TOOL_ANNOTATIONS: dict[str, dict[str, bool]] = {
+    "vault_overview": READ_ONLY_ANNOTATIONS,
+    "vault_search": READ_ONLY_ANNOTATIONS,
+    "read_lines": READ_ONLY_ANNOTATIONS,
+    "record_get": READ_ONLY_ANNOTATIONS,
+    "inbox_read": READ_ONLY_ANNOTATIONS,
+    "people_read": READ_ONLY_ANNOTATIONS,
+    "plan_read": READ_ONLY_ANNOTATIONS,
+    "okr_read": READ_ONLY_ANNOTATIONS,
+    "report_read": READ_ONLY_ANNOTATIONS,
+    "vault_inspect": READ_ONLY_ANNOTATIONS,
+    "record_write": WRITE_ANNOTATIONS,
+    "record_lifecycle": DESTRUCTIVE_ANNOTATIONS,
+    "inbox_manage": WRITE_ANNOTATIONS,
+    "people_manage": WRITE_ANNOTATIONS,
+    "project_updates": WRITE_ANNOTATIONS,
+    "plan_gantt": WRITE_ANNOTATIONS,
+    "task_manage": WRITE_ANNOTATIONS,
+    "okr_manage": WRITE_ANNOTATIONS,
+    "report_manage": WRITE_ANNOTATIONS,
+    "vault_check": WRITE_ANNOTATIONS,
+    "open_web": OPEN_WEB_ANNOTATIONS,
+}
+WEB_VIEWS = (
+    "overview",
+    "inbox",
+    "activity",
+    "plan",
+    "project-gantt",
+    "offplan-gantt",
+    "okr",
+    "reports",
+    "records",
+    "record",
+    "people",
+    "person",
+    "map",
+    "check",
+)
+
+
+def require_dict(value: Any, label: str = "arguments") -> dict[str, Any]:
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError(f"Expected object for {label}.")
+    return value
+
+
+def require_str(args: dict[str, Any], key: str) -> str:
+    value = args.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"Missing or invalid string parameter '{key}'.")
+    return value
+
+
+def optional_str(args: dict[str, Any], key: str) -> str | None:
+    if key not in args or args[key] is None:
+        return None
+    value = args[key]
+    if not isinstance(value, str):
+        raise ValueError(f"Parameter '{key}' must be a string.")
+    return value
+
+
+def optional_bool(args: dict[str, Any], key: str, default: bool = False) -> bool:
+    if key not in args or args[key] is None:
+        return default
+    value = args[key]
+    if type(value) is not bool:
+        raise ValueError(f"Parameter '{key}' must be a boolean.")
+    return bool(value)
+
+
+def require_bool(args: dict[str, Any], key: str) -> bool:
+    if key not in args or type(args[key]) is not bool:
+        raise ValueError(f"Missing or invalid boolean parameter '{key}'.")
+    return bool(args[key])
+
+
+def int_param(
+    args: dict[str, Any],
+    key: str,
+    default: int | None = None,
+    *,
+    minimum: int | None = None,
+    maximum: int | None = None,
+    required: bool = False,
+) -> int | None:
+    if key not in args or args[key] is None:
+        if required:
+            raise ValueError(f"Missing required integer parameter '{key}'.")
+        return default
+    value = args[key]
+    if type(value) is not int:
+        raise ValueError(f"Parameter '{key}' must be an integer.")
+    int_val = int(value)
+    if minimum is not None and int_val < minimum:
+        raise ValueError(f"Parameter '{key}' must be >= {minimum}.")
+    if maximum is not None and int_val > maximum:
+        raise ValueError(f"Parameter '{key}' must be <= {maximum}.")
+    return int_val
+
+
+def pick_id(args: dict[str, Any], *keys: str) -> str:
+    for key in keys:
+        value = args.get(key)
+        if isinstance(value, str) and value.strip():
+            return value
+    raise ValueError(f"Missing required identifier ({'/'.join(keys)}).")
+
+
+def request_id(args: dict[str, Any]) -> str:
+    if args.get("request_id") is None:
+        return str(uuid.uuid4())
+    return require_str(args, "request_id")
+
+
+def format_error(exc: BaseException, lang: str = "ru") -> str:
+    text = str(exc) or exc.__class__.__name__
+    if lang == "en":
+        text = web_language.english_message(text)
+    return text
