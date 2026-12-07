@@ -87,7 +87,7 @@ def issue_receipt(result):
 
 
 def run(root, args):
-    from ... import reports
+    from ...reports import api as reports
 
     if args.command == "report-list":
         return reports.list_issues(root, series_id=args.series, match=args.match, status=args.status,

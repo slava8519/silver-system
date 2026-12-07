@@ -13,7 +13,8 @@ from urllib.parse import unquote, urlsplit
 
 from . import archive_reader, cycles, dependencies, evidence, gantt_core, okr_core, okr_criteria, okr_editing, okr_links
 from . import okr_readiness, people, plan_dates, plan_scope, plan_tree_core, planning, project_feedback, project_membership
-from . import project_updates, refresh_projects, reports, routing, state_store, storage, teams
+from . import project_updates, refresh_projects, routing, state_store, storage, teams
+from .reports import api as reports
 from .gantt_group_cards import GROUP_FIELDS, GROUP_FOLDER
 from .markdown_sections import fenced_lines
 from .schedule import schedule_history

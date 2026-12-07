@@ -14,7 +14,6 @@ from second_brain import (
     lifecycle,
     mcp_server,
     project_updates,
-    report_sources,
     routing,
     search,
     state_store,
@@ -23,6 +22,7 @@ from second_brain import (
     workspace,
 )
 from second_brain.query import WorkspaceQuery
+from second_brain.reports import report_sources
 from second_brain import webserver
 
 

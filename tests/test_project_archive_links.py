@@ -2,7 +2,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from second_brain import archive_reader, evidence, history_archive, project_updates, query, report_sources, search, state_store, storage
+from second_brain import archive_reader, evidence, history_archive, project_updates, query, search, state_store, storage
+from second_brain.reports import report_sources
 from second_brain.vault_check import check_vault
 
 

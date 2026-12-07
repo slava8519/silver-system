@@ -21,11 +21,10 @@ from second_brain import (
     storage,
     vault_check,
     webserver,
-    weekly_evidence,
-    weekly_report,
 )
 from second_brain.__main__ import command_line, run as run_cli
 from second_brain.people import People
+from second_brain.reports import weekly_evidence, weekly_report
 
 
 class Stage3AnalyticsTests(unittest.TestCase):

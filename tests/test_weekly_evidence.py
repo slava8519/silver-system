@@ -10,7 +10,7 @@ from second_brain.cycles import Cycles
 from second_brain.gantt import Gantt
 from second_brain.planning import Planning
 from second_brain.schedule import Schedule
-from second_brain.weekly_evidence import build_weekly_evidence, _recorded
+from second_brain.reports.weekly_evidence import build_weekly_evidence, _recorded
 
 
 class WeeklyEvidenceTests(unittest.TestCase):

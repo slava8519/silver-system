@@ -25,7 +25,7 @@ from .project_feedback import ProjectFeedback
 from .project_gantt import ProjectGantt
 from .project_membership import ProjectMembership
 from .schedule import Schedule
-from .weekly_report import published_issues
+from .reports.api import published_issues
 
 _ROW_ACTIONS = frozenset({
     "/api/plan/task/edit",

@@ -6,8 +6,9 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from second_brain import reports, report_web, storage
-from second_brain.report_defaults import BUILTIN_TEMPLATES, BUILTIN_TEMPLATES_EN
+from second_brain import report_web, storage
+from second_brain.reports import api as reports
+from second_brain.reports.report_defaults import BUILTIN_TEMPLATES, BUILTIN_TEMPLATES_EN
 
 
 class ReportLanguageTests(unittest.TestCase):

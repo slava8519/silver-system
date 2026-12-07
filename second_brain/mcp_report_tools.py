@@ -11,11 +11,10 @@ from . import (
     history_archive,
     mcp_compact,
     project_updates,
-    reports,
-    weekly_report,
 )
 from .interfaces.cli import report_cli
 from .mcp_schemas import int_param, optional_bool, optional_str, pick_id, require_str
+from .reports import api as reports
 
 
 def _int_arg(
@@ -248,7 +247,7 @@ def tool_report_manage(root: Path, args: dict[str, Any], *, default_compact: boo
         )
     if action == "weekly_review":
         limit_wr = _int_arg(args, "limit", brief.DEFAULT_LIMIT, minimum=1, maximum=100)
-        review_out: dict[str, Any] = weekly_report.weekly_review(
+        review_out: dict[str, Any] = reports.weekly_review(
             root,
             pick_id(args, "plan_id", "id"),
             start=optional_str(args, "start"),

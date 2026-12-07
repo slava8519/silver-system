@@ -105,7 +105,7 @@ class WorkspaceTests(unittest.TestCase):
         self.assertNotIn("resolvedLine", doc)
 
     def test_template_versions_have_separate_files_and_a_shared_id(self):
-        from second_brain import reports
+        from second_brain.reports import api as reports
         fields = dict(title="Заметки периода", audience="Владелец", guidance="Сверить факты", body="Первая версия.")
         first = reports.save_template(self.root, **fields)
         reports.save_template(self.root, **{**fields, "body": "Уточнённая версия."},

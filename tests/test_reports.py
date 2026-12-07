@@ -9,13 +9,14 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import unquote
 
-from second_brain import project_updates, reports, storage
+from second_brain import project_updates, storage
 from second_brain.citations import line_ref, state_sources
 from second_brain.query import WorkspaceQuery
 from second_brain.vault_check import check_vault
 from second_brain.cycles import Cycles
 from second_brain.planning import Planning
-from second_brain.weekly_report import weekly_review
+from second_brain.reports import reports
+from second_brain.reports.api import weekly_review
 
 
 class Reports(unittest.TestCase):

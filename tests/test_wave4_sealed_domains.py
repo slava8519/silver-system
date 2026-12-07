@@ -17,7 +17,6 @@ from second_brain import (
     inbox_core,
     people,
     project_updates,
-    reports,
     search,
     state_store,
     storage,
@@ -26,6 +25,7 @@ from second_brain.batch import Batch
 from second_brain.inbox import Inbox
 from second_brain.okr import KeyResults
 from second_brain.planning import Planning
+from second_brain.reports import reports
 from second_brain.vault_check import check_vault
 
 

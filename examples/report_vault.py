@@ -6,7 +6,8 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from second_brain import reports, storage
+from second_brain import storage
+from second_brain.reports import api as reports
 
 
 def populate(root):

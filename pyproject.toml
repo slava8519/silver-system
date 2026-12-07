@@ -121,6 +121,8 @@ module = [
     "second_brain.interfaces",
     "second_brain.interfaces.cli",
     "second_brain.interfaces.cli.runner",
+    "second_brain.reports",
+    "second_brain.reports.api",
 ]
 disallow_untyped_defs = true
 check_untyped_defs = true

@@ -19,7 +19,7 @@ from .inbox import Inbox
 from .people import People
 from .planning import Planning
 from .query import WorkspaceQuery
-from .reports import read_issue_source
+from .reports.api import read_issue_source
 from .routing import Routing
 from .search import visible_body_lines
 

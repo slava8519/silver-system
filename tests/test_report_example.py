@@ -3,7 +3,8 @@ import tempfile
 import unittest
 
 from examples.report_vault import generate
-from second_brain import reports, storage
+from second_brain import storage
+from second_brain.reports import api as reports
 
 
 class ReportExampleTest(unittest.TestCase):

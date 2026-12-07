@@ -2,8 +2,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from second_brain import reports, storage
-from second_brain.report_defaults import BUILTIN_TEMPLATES
+from second_brain import storage
+from second_brain.reports import api as reports
+from second_brain.reports.report_defaults import BUILTIN_TEMPLATES
 
 
 ADDITIONAL_FORMATS = ("meeting-summary", "decision-brief", "test-results", "project-status", "retrospective")

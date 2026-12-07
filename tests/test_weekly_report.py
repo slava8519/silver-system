@@ -14,7 +14,7 @@ from second_brain.cycles import Cycles
 from second_brain.gantt import Gantt
 from second_brain.plan_dates import Deadlines
 from second_brain.planning import Planning
-from second_brain.weekly_report import _finding, published_issues
+from second_brain.reports.weekly_report import _finding, published_issues
 
 
 class WeeklyReports(unittest.TestCase):

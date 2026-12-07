@@ -22,7 +22,8 @@ from . import (
     report_cli,
     teams_cli,
 )
-from ... import brief, search, storage, text_utils, weekly_report
+from ... import brief, search, storage, text_utils
+from ...reports import api as reports
 
 
 def _attach_json_alias(parser: argparse.ArgumentParser) -> None:
@@ -208,7 +209,7 @@ def command_line() -> argparse.ArgumentParser:
     report_cli.add_commands(commands)
     plan_tree.add_commands(commands)
     teams_cli.add_commands(commands)
-    weekly_report.add_command(commands)
+    reports.add_weekly_command(commands)
     _attach_json_alias(parser)
     return parser
 
@@ -281,7 +282,7 @@ def _run_subcli(root: Path, args: argparse.Namespace) -> tuple[bool, Any]:
     if getattr(args, "reports", False):
         return True, report_cli.run(root, args)
     if args.command == "weekly-review":
-        return True, weekly_report.run(root, args)
+        return True, reports.run_weekly(root, args)
     return False, None
 
 

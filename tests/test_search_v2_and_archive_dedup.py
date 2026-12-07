@@ -14,7 +14,6 @@ from second_brain import (
     mcp_schemas,
     mcp_server,
     planning,
-    reports,
     search,
     search_index,
     state_store,
@@ -23,6 +22,7 @@ from second_brain import (
     web_language,
 )
 from second_brain.batch import Batch
+from second_brain.reports import api as reports
 
 
 class SearchV2AndArchiveDedupTests(unittest.TestCase):

@@ -3,9 +3,10 @@ import json
 import tempfile
 import unittest
 
-from second_brain import evidence, project_updates as updates, reports, state_store, storage
+from second_brain import evidence, project_updates as updates, state_store, storage
 from second_brain.__main__ import command_line, run
 from second_brain.query import WorkspaceQuery
+from second_brain.reports import api as reports
 
 
 class ProjectUpdatesTests(unittest.TestCase):
