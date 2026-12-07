@@ -1,5 +1,9 @@
 import {english, uiLocale, uiText} from "./workspace-language.js";
-import {progressText} from "./gantt-axis.js";
+import {dateText, progressText} from "./gantt-axis.js";
+
+export function observationDateText(value) {
+  return dateText(value);
+}
 
 export const boardURL = id => id ? "#okr?" + new URLSearchParams({plan: id}) : "#activity";
 export function resultURL(id, plan, section) {

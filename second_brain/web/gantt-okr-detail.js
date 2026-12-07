@@ -1,10 +1,9 @@
 import {uiText} from "./workspace-language.js";
 import {planScopeButton, planScopeLabel} from "./gantt-scope.js";
 import {archiveStamp, timestampDateText} from "./gantt-cycle.js";
-import {dateText} from "./gantt-axis.js";
 import {cardLinks} from "./gantt-detail.js";
 import {assignmentEditor, initiativeButton, linkEditor, rowActions, taskScope, wordingButton} from "./gantt-okr-forms.js";
-import {boardURL, checkOutcome, checkSummary, contributionPoints, effectiveWeightLabels, fractionPercent, planName, primaryOf, quantity, reading, readiness, symbols, threshold, weightDescription} from "./gantt-okr-values.js";
+import {boardURL, checkOutcome, checkSummary, contributionPoints, effectiveWeightLabels, fractionPercent, observationDateText, planName, primaryOf, quantity, reading, readiness, symbols, threshold, weightDescription} from "./gantt-okr-values.js";
 import {evidence} from "./gantt-okr-source.js";
 import {criterionEditor, observationEditor, readinessEditor, relationsEditor, thresholdEditor, weightEditor} from "./gantt-okr-tracking.js";
 
@@ -23,7 +22,7 @@ function checkReading(ui, entry, criterion, root) {
   const box = ui.node("div", "okr-check-value");
   if (!entry) { box.append("—"); return box; }
   const value = criterion.kind === "boolean" ? (entry.value ? uiText("Да") : uiText("Нет")) : quantity(entry.value, criterion.unit);
-  box.append(ui.node("strong", "", value), ui.node("small", "okr-sub", dateText(entry.date)));
+  box.append(ui.node("strong", "", value), ui.node("small", "okr-sub", observationDateText(entry.date)));
   if (entry.source) box.append(evidence(ui, root, entry.source));
   return box;
 }
@@ -158,7 +157,7 @@ export function initiativesPanel(ui, card, rows, plan, historical, options, plan
       const state = row.readiness;
       const actual = cell(ui,r,uiText("Готовность"),readiness(state));
       if (state) {
-        actual.append(node("small","okr-sub",(state.kind === "estimate" ? uiText("Оценка") : uiText("Факт")) + " · " + dateText(state.date)));
+        actual.append(node("small","okr-sub",(state.kind === "estimate" ? uiText("Оценка") : uiText("Факт")) + " · " + observationDateText(state.date)));
         if (state.reason) {
           const note = node("details","okr-proof"); note.append(node("summary","text-link",uiText("Основание")),node("p","",state.reason));
           actual.append(note);
@@ -230,7 +229,7 @@ export async function cardPage(ui, view, id, planId, planURL) {
     }
     const last = primaryOf(card)?.measurement || card.measurement;
     if (card.unit || primaryOf(card)) {
-      metric(uiText("Последний замер"), reading(card), last ? dateText(last.date) : uiText("Замер ещё не внесён"));
+      metric(uiText("Последний замер"), reading(card), last ? observationDateText(last.date) : uiText("Замер ещё не внесён"));
       metric(primaryOf(card) ? uiText("Порог") : uiText("Ориентир"),threshold(card),
         !primaryOf(card) && card.target != null ? uiText("Условие сравнения не задано") : "");
     }

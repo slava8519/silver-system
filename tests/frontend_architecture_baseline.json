@@ -10,7 +10,7 @@
   "max_direct_fetch_files": 1,
   "max_non_print_important_outside_hidden_reduced_motion": 0,
   "max_print_important_decls": 19,
-  "max_non_print_important_decls": 5,
+  "max_non_print_important_decls": 4,
   "allowed_innerhtml_files": [],
   "allowed_fetch_files": [
     "shared/api.js"
@@ -34,25 +34,14 @@
     "workspace-messages-en.js": 1556
   },
   "oversized_js_files": {
-    "gantt-detail.js": 532,
-    "gantt.js": 1442,
-    "offplan-gantt.js": 784,
     "reports.js": 527,
     "workspace.js": 584
   },
   "oversized_js_functions": {
     "batch.js:batchViews": 219,
     "command-palette.js:mountCommandPalette": 216,
-    "gantt-detail.js:rowInspector": 481,
-    "gantt-okr.js:boardPage": 217,
-    "gantt-okr.js:boardPage.draw": 199,
-    "gantt.js:planningView": 1358,
-    "gantt.js:planningView.open": 1353,
-    "gantt.js:planningView.open.drawChart": 640,
     "intake.js:intakeViews": 481,
     "intake.js:intakeViews.intakeForm": 234,
-    "offplan-gantt.js:offplanGanttView": 402,
-    "offplan-gantt.js:offplanGanttView.renderTimeline": 250,
     "project-activity.js:activityCatalog": 237,
     "project-participation.js:planProjects": 154,
     "relation-map.js:mountRelationMap": 379,
@@ -62,15 +51,8 @@
     "teams.js:teamViews": 377,
     "workspace.js:<iife>": 556
   },
-  "oversized_css_files": {
-    "gantt.css": 779
-  },
+  "oversized_css_files": {},
   "fanout_exceptions": {
-    "gantt-cycle.js": 9,
-    "gantt-detail.js": 12,
-    "gantt-okr-detail.js": 9,
-    "gantt-okr.js": 9,
-    "gantt.js": 19,
     "reports.js": 10,
     "workspace.js": 27
   },
@@ -80,10 +62,10 @@
     "activity-help.css": 0,
     "base.css": 0,
     "editor.css": 1,
-    "gantt-inspector.css": 4,
-    "gantt-layers.css": 2,
-    "gantt.css": 54,
+    "gantt-panels.css": 6,
+    "gantt.css": 44,
     "guide.css": 0,
+    "okr.css": 3,
     "overview.css": 11,
     "relation-map.css": 0,
     "reports.css": 4,

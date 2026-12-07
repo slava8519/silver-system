@@ -17,9 +17,9 @@ function action(text, primary, run) {
 }
 
 export function openEditorDialog({title, context, content, trigger = document.activeElement,
-  initialFocus, isDirty, isBusy = () => false, onClose}) {
+  initialFocus, isDirty, isBusy = () => false, onClose, size = "full"}) {
   if (active) throw Error(uiText("Редактор уже открыт."));
-  const dialog = node("dialog", "editor-dialog");
+  const dialog = node("dialog", size === "compact" ? "editor-dialog editor-dialog--compact" : "editor-dialog");
   dialog.setAttribute("aria-labelledby", "editor-dialog-title");
   const head = node("header", "editor-dialog-head");
   const name = node("h2", "", title);
