@@ -7,7 +7,7 @@ from datetime import date as date_cls
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from .. import (
+from ..core import (
     evidence,
     state_store,
     storage,
@@ -16,7 +16,7 @@ from . import direction_overview
 from ..okr import api as okr_api
 from ..okr.api import measured_date, require_line
 from ..planning import api as planning
-from ..types import EvidenceRef, Record
+from ..core.types import EvidenceRef, Record
 
 
 TaskEntry = tuple[Path, bytes, dict[str, Any], bytes]

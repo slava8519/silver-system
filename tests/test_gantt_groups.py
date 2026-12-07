@@ -2,7 +2,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from second_brain import storage
+from second_brain.core import storage
 from second_brain.okr.api import Progress
 from second_brain.planning.api import (
     Cycles,
@@ -50,7 +50,7 @@ class GanttGroupTests(unittest.TestCase):
         self.assertEqual(self.service.detail(self.period, kind, identifier)["revision"], saved["revision"])
 
     def test_parent_journal_stays_in_its_section_and_recovers_legacy_rows(self):
-        from second_brain import state_store
+        from second_brain.core import state_store
         parent = self.plans.create_task("Исследование")["id"]
         child = self.plans.create_task("Образец")["id"]
         for task in (parent, child):
@@ -98,7 +98,7 @@ class GanttGroupTests(unittest.TestCase):
         self.assertEqual(state_store.read_state(self.root, "plan", legacy_plan)["parents"], {child: parent})
 
     def test_readding_last_weight_keeps_brief_and_legacy_weight_readable(self):
-        from second_brain import state_store
+        from second_brain.core import state_store
         progress = Progress(self.root)
         kr = self.kr["id"]
 

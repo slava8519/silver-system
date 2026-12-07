@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from second_brain import storage
+from second_brain.core import storage
 from second_brain.interfaces.cli import okr_progress_cli
 from second_brain.planning.api import Gantt, Planning, refresh_planning
 

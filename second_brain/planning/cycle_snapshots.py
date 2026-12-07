@@ -6,7 +6,7 @@ import json
 from pathlib import Path, PurePosixPath
 import re
 
-from .. import state_store, storage
+from ..core import state_store, storage
 
 
 SNAPSHOT_META = "<!-- brain-cycle: "

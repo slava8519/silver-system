@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from .. import (
+from ..core import (
     state_store,
     storage,
 )
@@ -16,7 +16,7 @@ from . import cascade_close_plan
 from ..okr import api as okr_api
 from ..okr.api import valid_revision
 from ..planning import api as planning
-from ..types import EvidenceRef
+from ..core.types import EvidenceRef
 
 
 def _patch_record_raw(

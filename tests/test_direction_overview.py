@@ -5,10 +5,10 @@ from tempfile import TemporaryDirectory
 import unittest
 from urllib.parse import parse_qs, urlsplit
 
-from second_brain import state_store, storage
+from second_brain.core import state_store, storage
 from second_brain.projects import api as project_updates
 from second_brain.projects.api import direction_overview
-from second_brain.citations import line_ref
+from second_brain.core.citations import line_ref
 from second_brain.planning.api import Gantt, Planning, Schedule
 
 

@@ -30,7 +30,7 @@ class IntakeInterfaces(unittest.TestCase):
         self.cli("rebuild")
         fact = next(self.people.shared_facts())
         reader = WorkspaceQuery(self.root)
-        from second_brain.citations import line_ref
+        from second_brain.core.citations import line_ref
         citation = {"id": f"person:{fact['personId']}:{fact['id']}", "line": fact["cardLine"], "ref": line_ref(fact["text"])}
         def open_role():
             return reader.open_citation(citation)[1]
@@ -78,7 +78,7 @@ class IntakeInterfaces(unittest.TestCase):
         self.assertIn({"path": "People", "count": 1, "files": 1}, folders["items"])
 
     def test_browser_citation_after_manual_edit_and_private_view(self):
-        from second_brain.citations import line_ref
+        from second_brain.core.citations import line_ref
         reader = WorkspaceQuery(self.root)
         shared_facts = list(self.people.shared_facts())
         self.assertEqual(len(shared_facts), 2)

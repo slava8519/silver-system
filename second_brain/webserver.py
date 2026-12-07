@@ -13,7 +13,8 @@ import threading
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import intake_web, planning_web, storage, teams_web, web_language, work_control, workspace_web
+from . import intake_web, planning_web, teams_web, web_language, work_control, workspace_web
+from .core.api import ConflictError, vault_language
 from .inbox.api import Capture, CaptureTooLarge, MAX_FILE_BYTES, MAX_TEXT_BYTES
 from .people.api import People
 from .search.api import WorkspaceQuery
@@ -257,7 +258,7 @@ class Handler(BaseHTTPRequestHandler):
         self.save_language = not post and document and params.get("lang") in web_language.LANGUAGES
         binding = self.headers.get("X-Brain-Vault")
         if binding is not None and binding != self.server.vault_binding:
-            raise storage.ConflictError("На этом порту открыто другое хранилище. Обновите страницу.")
+            raise ConflictError("На этом порту открыто другое хранилище. Обновите страницу.")
         if post:
             self._dispatch_post(path, params, binding)
         else:
@@ -268,7 +269,7 @@ class Handler(BaseHTTPRequestHandler):
             self._dispatch(post)
         except CaptureTooLarge as error:
             self._send(413, {"error": str(error)})
-        except storage.ConflictError as error:
+        except ConflictError as error:
             self._send(409, {"error": str(error)})
         except FileNotFoundError:
             self._send(404, {"error": "Карточка или хранилище больше не доступны."})
@@ -304,7 +305,7 @@ def server(root: str | Path, port: int = 8765, *, mode: str = "work", language: 
     httpd.vault, httpd.reader = vault, reader
     httpd.people = people
     httpd.vault_binding = hashlib.sha256(str(vault.root).encode()).hexdigest()
-    httpd.language = language or storage.vault_language(vault.root)
+    httpd.language = language or vault_language(vault.root)
     httpd.work_mode = True
     httpd.work_control = None
     return httpd

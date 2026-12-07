@@ -3,7 +3,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from examples.planning_vault import generate
-from second_brain import storage
+from second_brain.core import storage
 from second_brain.__main__ import command_line, run
 
 

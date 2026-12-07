@@ -7,12 +7,12 @@ from pathlib import PurePosixPath
 from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .. import state_store, storage
+from ..core import state_store, storage
 from ..projects import project_updates
-from ..citations import line_ref
-from ..evidence import resolve_source, verify_sources
+from ..core.citations import line_ref
+from ..core.evidence import resolve_source, verify_sources
 from ..planning.api import TASK_SCALARS, Planning, changes_for, owner_basis, read_gantt_entries, schedule_history, source_keys, validate_due
-from ..plan_transaction import previous_versions
+from ..core.plan_transaction import previous_versions
 
 
 _DATE_LABELS = (("start", "плановое начало"), ("due", "согласованный срок"),

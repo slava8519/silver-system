@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from second_brain import state_store, storage
+from second_brain.core import state_store, storage
 from second_brain.planning import cycle_snapshots
 from second_brain.planning.api import Cycles, Gantt, Planning, Schedule
 from second_brain.reports.weekly_evidence import build_weekly_evidence, _recorded
@@ -203,7 +203,7 @@ class WeeklyEvidenceTests(unittest.TestCase):
         self.note.write_text(self.note.read_text().replace('Проверка назначена. 2026-11-20',
                                                           'Проверка не завершена 4 марта.'))
         args = dict(actor='ai', sources=[{'path': 'Notes/Свидетельство.md', 'line': self.line}])
-        with patch('second_brain.evidence._completion_date_in_quote', return_value=True), patch('second_brain.planning.schedule.datetime') as clock:
+        with patch('second_brain.core.evidence._completion_date_in_quote', return_value=True), patch('second_brain.planning.schedule.datetime') as clock:
             clock.now.return_value = datetime.fromisoformat('2020-03-08T12:00:00+00:00')
             proposal = schedule.preview(self.task['id'], 'completed', '2020-03-04', **args)
             schedule.apply(self.task['id'], 'completed', '2020-03-04', proposal['revision'], **args)

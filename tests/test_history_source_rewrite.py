@@ -4,7 +4,7 @@ import tempfile
 import threading
 import unittest
 
-from second_brain import archive_reader, citations, evidence, storage
+from second_brain.core import archive_reader, citations, evidence, storage
 from second_brain.vault import api as history_archive
 from second_brain.reports import report_sources
 from second_brain.search import api as query

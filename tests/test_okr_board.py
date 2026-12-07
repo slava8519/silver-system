@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from second_brain import state_store, storage
+from second_brain.core import state_store, storage
 from second_brain.okr.api import KeyResults
 from second_brain.planning import cycle_snapshots
 from second_brain.planning.api import Cycles, Deadlines, Planning
@@ -86,7 +86,7 @@ class OkrBoardTests(unittest.TestCase):
             self.goal("Другая цель", request_id="g1")
 
     def test_manual_wording_edits_history_and_existing_task_references(self):
-        from second_brain import state_store
+        from second_brain.core import state_store
         from second_brain.okr.api import rename
         goal = self.goal()
         task = self.plan.create_task("Старое название")
@@ -157,7 +157,7 @@ class OkrBoardTests(unittest.TestCase):
                 receipt = cli("okr-rename", "task", saved["id"], "Новая формулировка", "--result",
                               result["id"], "--revision", saved["revision"])
                 self.assertEqual(receipt["id"], saved["id"])
-                from second_brain import state_store
+                from second_brain.core import state_store
                 state_doc = state_store.read_state(self.root, "task", saved["id"])
                 self.assertIn(" · ИИ · ", state_doc["wordingHistory"][-1]["text"])
                 self.assertNotIn("<!-- okr-wording", (self.root / receipt["path"]).read_text())

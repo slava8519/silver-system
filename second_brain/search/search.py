@@ -11,9 +11,9 @@ from typing import Optional
 from . import search_index, search_sections
 from .search_index import rebuild
 from .search_sections import source_lines as _source_lines, visible_body_lines
-from .. import storage
-from ..storage import KINDS
-from ..text_utils import ENDINGS, STOP_WORDS, WORD_RE, normalize, word_stems
+from ..core import storage
+from ..core.storage import KINDS
+from ..core.text_utils import ENDINGS, STOP_WORDS, WORD_RE, normalize, word_stems
 
 
 UNIFIED_SCOPES = (
@@ -127,7 +127,7 @@ def search(root: Path, query: str, limit: int = 5, *, record_id: Optional[str] =
 def fragment(root: Path, path: str, start: int, end: int) -> str:
     """Read a note range or one explicitly scoped person, team or profile citation."""
     relative = Path(path)
-    from .. import archive_reader
+    from ..core import archive_reader
     if archive_reader.archive_path(relative):
         record = archive_reader.read_path(root, relative)
         lines = record["raw"].splitlines()
@@ -385,7 +385,7 @@ def unified_search(root: Path, query: str, *, limit: int = 10, scopes=None,
 
 
 def _validate_read_path(path):
-    from .. import archive_reader
+    from ..core import archive_reader
     if not isinstance(path, (str, Path)):
         raise ValueError("Укажите относительный путь к файлу хранилища.")
     raw = path.as_posix() if isinstance(path, Path) else path
@@ -476,7 +476,7 @@ def read_lines(root: Path, path: str, start: int, end: int, *, numbered: bool = 
     target = storage.inside_vault(resolved_root, relative_posix)
     text = _read_regular_text(target, relative_posix)
     if category == "archive":
-        from .. import archive_reader
+        from ..core import archive_reader
         lines = archive_reader.read_path(resolved_root, relative_posix)["raw"].splitlines()
     else:
         lines = text.splitlines()

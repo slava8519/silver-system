@@ -11,7 +11,7 @@ import threading
 import unittest
 
 from examples.gantt_vault import generate
-from second_brain import storage
+from second_brain.core import storage
 from second_brain.planning.api import Gantt, GanttFeedback, Planning
 from second_brain.webserver import server
 
@@ -289,7 +289,7 @@ class GanttInterfaces(unittest.TestCase):
         pending = self.cli("plan-project", pid, "--history", "--pending", "--limit", "1")
         self.assertTrue(pending["truncated"])
         event, = pending["items"]
-        from second_brain import state_store
+        from second_brain.core import state_store
         self.assertEqual((event["action"], event["actor"], event["taskId"]), ("add-task", "manual", chosen["id"]))
         self.assertEqual(event["path"], state_store.relative_path(self.root, "plan", pid))
         self.assertEqual(event["line"], 0)

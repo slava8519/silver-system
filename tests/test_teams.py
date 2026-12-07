@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import unquote
 
-from second_brain import storage
+from second_brain.core import storage
 from second_brain.inbox.api import Inbox
 from second_brain.people.api import People, Teams
 from second_brain.search.api import fragment
@@ -45,7 +45,7 @@ class TeamTests(unittest.TestCase):
         self.assertEqual(after["team"]["id"], group["id"])
         self.assertIn("[Новая команда]", fragment(self.root, after["path"], after["teamLine"], after["teamLine"]))
         self.assertIn("[Новая команда]", owner_path.read_text().splitlines()[after["teamLine"]-1])
-        from second_brain import state_store
+        from second_brain.core import state_store
         owner_hist = "\n".join(ev["message"] for ev in state_store.read_state(self.root, "owner", "profile")["history"])
         self.assertIn("[Старая команда]", owner_hist)
         # A vault previously renamed with an older release can retry the same name.
@@ -230,7 +230,7 @@ class TeamTests(unittest.TestCase):
         self.assertEqual(self.teams.member(group["id"], p1["id"], present=False, revision=renamed["revision"]), removed)
         self.assertEqual(self.teams.rename(group["id"], "Семья", removed["revision"]), removed)
         self.assertEqual(group_path.read_bytes(), after)
-        from second_brain import state_store
+        from second_brain.core import state_store
         team_hist = "\n".join(ev["message"] for ev in state_store.read_state(self.root, "team", group["id"])["history"])
         self.assertEqual(team_hist.count(p1["id"]), 2)
         self.assertIn("Добавлен участник", team_hist)
@@ -318,7 +318,7 @@ class TeamTests(unittest.TestCase):
         saved = self.teams.set_context(revision=current["revision"], team=None)
         self.assertIsNone(saved["team"])
         self.assertIn("Внутреннее замечание.", owner_path.read_text())
-        from second_brain import state_store
+        from second_brain.core import state_store
         owner_hist = "\n".join(ev["message"] for ev in state_store.read_state(self.root, "owner", "profile")["history"])
         self.assertNotIn("замечание", owner_hist)
 

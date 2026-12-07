@@ -8,7 +8,7 @@ import tempfile
 from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from second_brain import storage
+from second_brain.core import storage
 from second_brain.planning.api import Planning
 
 

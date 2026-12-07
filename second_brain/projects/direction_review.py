@@ -7,14 +7,14 @@ from pathlib import Path
 import re
 from typing import Any, Sequence
 
-from .. import brief, evidence, storage
+from ..core import brief, evidence, storage
 from ..inbox import api as inbox_activity
 from ..okr import api as okr
 from ..people import api as people
 from ..planning import api as planning
 from .direction_activity import all_stream_events, resolve_sources, validate_range
-from ..text_utils import normalize
-from ..types import Record
+from ..core.text_utils import normalize
+from ..core.types import Record
 
 
 def name_patterns(name: str, aliases: Sequence[str] | None) -> list[re.Pattern[str]]:

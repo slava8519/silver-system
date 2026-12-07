@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from .text_utils import normalize, word_stems
+from .core.text_utils import normalize, word_stems
 
 
 SEARCH_SNIPPET_LEN = 300

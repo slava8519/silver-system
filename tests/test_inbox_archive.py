@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from second_brain import storage
+from second_brain.core import storage
 from second_brain.inbox import inbox_archive
 from second_brain.inbox.api import Batch, Capture, Inbox
 

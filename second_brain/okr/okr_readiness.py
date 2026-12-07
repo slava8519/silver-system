@@ -6,9 +6,9 @@ import hashlib
 import json
 import re
 
-from .. import evidence, plan_transaction, state_store, storage
+from ..core import evidence, plan_transaction, state_store, storage
 from ..planning import plan_core, plan_scope_rules
-from ..markdown_sections import fenced_lines, has_marker
+from ..core.markdown_sections import fenced_lines, has_marker
 from .okr_core import (
     GROUPED_INTEGER,
     UNGROUP_TRANS,

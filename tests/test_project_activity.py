@@ -3,7 +3,8 @@ import unittest
 from pathlib import Path
 
 from examples.project_activity_vault import generate
-from second_brain import okr_web, state_store, storage
+from second_brain import okr_web
+from second_brain.core import state_store, storage
 from second_brain.__main__ import command_line, run
 from second_brain.okr.api import KeyResults
 from second_brain.planning import cycle_snapshots

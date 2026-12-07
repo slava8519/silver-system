@@ -6,10 +6,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from second_brain import state_store, storage
+from second_brain.core import state_store, storage
 from second_brain.interfaces.cli import okr_progress_cli
 from second_brain.okr.api import Progress
-from second_brain.plan_transaction import _journal
+from second_brain.core.plan_transaction import _journal
 from second_brain.planning.api import Cycles, Gantt, GanttFeedback, Planning
 
 
@@ -60,7 +60,7 @@ class PlanReadinessTests(unittest.TestCase):
         self.assertEqual(first["sourcePaths"][known["source"]["pathIndex"]], self.source["path"])
         self.assertEqual(known["source"]["line"], self.source["line"])
         self.assertNotIn("task-readiness:", (self.root / it["path"]).read_text())
-        from second_brain import state_store
+        from second_brain.core import state_store
         state = state_store.read_state(self.root, "task", it["id"])
         self.assertEqual((state["readiness"][0]["value"], state["readiness"][0]["kind"]), ("0", "estimate"))
 
@@ -151,7 +151,7 @@ class PlanReadinessTests(unittest.TestCase):
                                                     "afterHash": hashlib.sha256(edited).hexdigest()}]))
         previous = self.page()["items"][0]
         self.assertEqual((previous["id"], previous["value"]), (task["id"], "50"))
-        from second_brain import state_store
+        from second_brain.core import state_store
         expected_rev = state_store.effective_revision(self.root, "task", task["id"], hashlib.sha256(original).hexdigest())
         self.assertEqual(self.plans.task(task["id"])["revision"], expected_rev)
         path.write_bytes(edited + b"External edit\n")

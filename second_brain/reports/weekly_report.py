@@ -9,7 +9,7 @@ from urllib.parse import quote, unquote, urlencode, urlsplit
 import uuid
 from zoneinfo import ZoneInfo
 
-from .. import brief, storage
+from ..core import brief, storage
 from ..planning.api import Planning
 from .weekly_evidence import review_period, build_weekly_evidence
 

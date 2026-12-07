@@ -4,7 +4,7 @@ import unittest
 
 from examples.okr_vault import _populate, generate
 from examples.planning_vault import generate as generate_plans
-from second_brain import storage
+from second_brain.core import storage
 from second_brain.okr.api import KeyResults
 from second_brain.planning.api import Planning
 from second_brain.search.api import WorkspaceQuery

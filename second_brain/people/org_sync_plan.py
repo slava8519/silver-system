@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import Any
 import uuid
 
-from .. import storage
-from ..text_utils import normalize
+from ..core import storage
+from ..core.text_utils import normalize
 from . import people, teams
 
 

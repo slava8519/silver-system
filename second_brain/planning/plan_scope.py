@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from .. import state_store, storage
+from ..core import state_store, storage
 from .cycle_snapshots import closed_metadata
 from ..okr.api import KeyResults, require_line, valid_revision
 from .plan_scope_rules import (

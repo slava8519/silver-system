@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 import re
 
-from .. import state_store, storage
+from ..core import state_store, storage
 from .cycle_snapshots import (
     CYCLE_SEAL,
     SNAPSHOT_DATES,

@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from examples.gantt_vault import generate
-from second_brain import storage
+from second_brain.core import storage
 from second_brain.inbox.api import Inbox
 from second_brain.planning.api import Gantt, Planning
 from second_brain.projects import api as project_updates

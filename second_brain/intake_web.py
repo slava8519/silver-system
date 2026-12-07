@@ -10,8 +10,9 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote
 
-from . import brief, report_web, state_store, storage, web_language
-from .citations import line_ref
+from . import report_web, web_language
+from .core import brief, state_store, storage
+from .core.citations import line_ref
 from .guide_web import handbook
 from .inbox.api import Batch, Inbox, Routing
 from .people.api import People, list_people

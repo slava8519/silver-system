@@ -11,7 +11,7 @@ from typing import Any, Iterator, Mapping, Sequence
 from urllib.parse import quote, unquote
 
 from . import state_store, storage
-from .projects import project_layout
+from ..projects import project_layout
 from .markdown_sections import fenced_lines
 
 

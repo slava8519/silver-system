@@ -11,14 +11,14 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from . import search_sections
-from .. import archive_reader, state_store, storage
+from ..core import archive_reader, state_store, storage
 from ..planning import cycle_snapshots, plan_core
 from ..projects import project_layout
 from ..okr import okr_core
-from ..markdown_sections import headings as markdown_headings, prose_lines
+from ..core.markdown_sections import headings as markdown_headings, prose_lines
 from ..people import teams
 from ..people.people import People, person_placement, read_person_manager
-from ..text_utils import normalize, word_stems
+from ..core.text_utils import normalize, word_stems
 _VERSION = 19  # Org structure: team & shared person profile indexing, org_entities cache, privacy-delta sync.
 MAX_PLAIN_BYTES = 2 * 1024 * 1024
 _THEMATIC_BREAK = re.compile(r"[-*_](?:\s*[-*_]){2,}")

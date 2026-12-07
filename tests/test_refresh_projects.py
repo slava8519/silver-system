@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from second_brain import state_store, storage
+from second_brain.core import state_store, storage
 from second_brain.vault import api as history_archive
 from second_brain.inbox.api import Batch
 from second_brain.projects import api as project_updates
@@ -271,7 +271,7 @@ class RefreshProjectsTests(unittest.TestCase):
                 raw = path.read_text()
                 self.assertNotIn("<!-- brain-project-refresh:", raw)
                 if legacy:
-                    from second_brain import state_store
+                    from second_brain.core import state_store
                     saved_state = state_store.read_state(self.root, "project", key)
                     state = saved_state["refreshState"]
                     state_store.delete_state(self.root, "project", key)
@@ -303,7 +303,7 @@ class RefreshProjectsTests(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), before)
 
     def test_later_local_decisions_keep_source_labels_and_refresh_in_one_pass(self):
-        from second_brain import state_store
+        from second_brain.core import state_store
         key, path = self.card("Палитра", "Решили заказать обложку.", status="Готов")
         self.run_refresh()
         decisions = ["2026-11-19. Решили заказать оттиск.", "2026-11-20. Решили заказать переплёт."]
@@ -327,7 +327,7 @@ class RefreshProjectsTests(unittest.TestCase):
     def test_migration_corrects_old_source_labels_when_no_new_decision_is_needed(self):
         key, path = self.card("Переплёт", "## Журнал\nРешили утвердить макет.", status="Готов")
         self.run_refresh()
-        from second_brain import state_store
+        from second_brain.core import state_store
         raw = path.read_text()
         self.assertNotIn("<!-- brain-project-refresh:", raw)
         saved_state = state_store.read_state(self.root, "project", key)
@@ -349,7 +349,7 @@ class RefreshProjectsTests(unittest.TestCase):
         self.assertIn(f"[Источник, строка {number}]", lines[row["line"]])
 
     def test_self_citation_after_rotation_and_rename_uses_the_retained_line_and_current_archive_plan(self):
-        from second_brain import state_store
+        from second_brain.core import state_store
         quote = "Согласование получено."
         key, path = self.card("Обложка", "## Журнал\n- 2024-01-10 — обсудили макет\n  Подробности встречи.\n"
             "  Решение зафиксировано.\n\n## Последнее\n<!-- /brain-project-section -->\n\n## Решения\n" + quote)
@@ -375,7 +375,7 @@ class RefreshProjectsTests(unittest.TestCase):
         self.assertEqual((current["available"], current["line"], current["quote"]), (True, number, quote))
 
     def test_edit_does_not_relabel_a_revoked_source_with_the_same_words_in_another_section(self):
-        from second_brain import state_store
+        from second_brain.core import state_store
         quote = "Согласование получено."
         key, path = self.card("Обложка", "## Последнее\n<!-- /brain-project-section -->\n\n"
                               "## Первый этап\n" + quote + "\n## Другой этап\n" + quote)

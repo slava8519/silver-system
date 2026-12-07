@@ -1,6 +1,6 @@
 """Record observed edits of existing shared person facts during a vault refresh."""
 
-from .. import entry_matcher, state_store, storage
+from ..core import entry_matcher, state_store, storage
 from ..inbox.inbox import Inbox
 from . import people
 

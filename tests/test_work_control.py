@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from urllib.parse import urlsplit
 
-from second_brain import storage
+from second_brain.core import storage
 
 
 class WorkControlTests(unittest.TestCase):

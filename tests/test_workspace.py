@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from second_brain import state_store, storage
+from second_brain.core import state_store, storage
 from second_brain.vault import api as history_archive
 from second_brain.vault.api import Workspace
 

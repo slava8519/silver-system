@@ -7,7 +7,7 @@ import re
 from urllib.parse import unquote
 import uuid
 
-from .. import brief, link_sections, plan_transaction, state_store, storage
+from ..core import brief, link_sections, plan_transaction, state_store, storage
 from . import people
 
 TEAM_KINDS = {"team": "People/Groups"}

@@ -10,7 +10,7 @@ import time
 from typing import Any, Mapping, Sequence
 
 from . import batch, inbox, inbox_core, routing
-from .. import state_store, storage
+from ..core import state_store, storage
 from ..planning import api as planning
 from ..planning.api import closed_metadata
 from ..projects import direction_overview, project_layout

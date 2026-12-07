@@ -1,6 +1,6 @@
 """HTTP adapters for the same sourced OKR operations used by brain-plan."""
 
-from . import archive_reader, brief, citations, storage
+from .core import archive_reader, brief, citations, storage
 from .okr.api import KeyResults
 
 

@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from second_brain import storage
+from second_brain.core import storage
 from second_brain.__main__ import command_line, run
 from second_brain.okr.api import KeyResults, Progress, weighted_progress
 from second_brain.planning.api import Cycles, Planning
@@ -102,7 +102,7 @@ class ResultRelations(unittest.TestCase):
         self.assertEqual(task_file.read_bytes(), original)
         renewed = self.okr.link(one["id"], task["id"], removed["revision"])
         self.assertNotIn(task["id"], renewed["taskWeights"])
-        from second_brain import state_store
+        from second_brain.core import state_store
         kr_state = state_store.read_state(self.root, "key_result", one["id"])
         self.assertTrue(any("вес 0.5" in ev.get("note", "") for ev in kr_state.get("linksHistory", [])))
         task_file.unlink()

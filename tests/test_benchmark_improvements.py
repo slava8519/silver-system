@@ -12,8 +12,8 @@ import unittest
 from second_brain import (
     mcp_schemas,
     mcp_server,
-    storage,
 )
+from second_brain.core import storage
 from second_brain.vault import skills_install
 from second_brain.vault import api as vault_check
 from second_brain.okr import okr, okr_links

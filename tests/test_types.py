@@ -9,7 +9,7 @@ import tempfile
 from typing import Any, get_args
 import unittest
 
-from second_brain import (
+from second_brain.core import (
     citations,
     evidence,
     state_store,

@@ -12,7 +12,7 @@ import unittest
 from urllib.parse import unquote, urlsplit
 from zipfile import ZipFile
 
-from second_brain import storage
+from second_brain.core import storage
 from tools import build_package, install
 
 

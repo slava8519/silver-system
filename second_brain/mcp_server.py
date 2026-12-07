@@ -24,10 +24,10 @@ from . import (
     mcp_record_tools,
     mcp_report_tools,
     mcp_vault_tools,
-    storage,
     web_language,
     webserver,
 )
+from .core.api import vault_language
 from .planning import api as planning
 from .people.api import build_server_instructions
 from .mcp_schemas import (
@@ -86,7 +86,7 @@ class SecondBrainMCPServer:
         webserver.stop_background(httpd, thread)
 
     def _effective_lang(self) -> str:
-        resolved: str = self.lang or storage.vault_language(self.root)
+        resolved: str = self.lang or vault_language(self.root)
         return resolved
 
     def _ensure_web_server(self, lang: str | None = None, *, restart: bool = False) -> tuple[str, int, bool, bool]:

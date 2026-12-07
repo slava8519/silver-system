@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
-from .. import brief, state_store, storage
+from ..core import brief, state_store, storage
 from .gantt_core import read_entries
 from ..okr.api import KeyResults
 from .plan_tree_core import group_title, outline

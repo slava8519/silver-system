@@ -2,7 +2,7 @@
 
 from datetime import date, datetime
 
-from .. import evidence, storage
+from ..core import evidence, storage
 from .cycles import CYCLE_SEAL
 from .gantt import Gantt
 from .gantt_core import changes_for, row_fields, source_keys

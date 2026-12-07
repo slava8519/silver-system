@@ -3,10 +3,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from second_brain import (
-    mcp_server,
-    storage,
-)
+from second_brain import mcp_server
+from second_brain.core import storage
 from second_brain.vault import api as vault_check
 from second_brain.inbox import api as inbox_chunks
 from second_brain.inbox import api as routing

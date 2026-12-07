@@ -7,7 +7,7 @@ import json
 import re
 import uuid
 
-from .. import evidence, plan_transaction, state_store, storage
+from ..core import evidence, plan_transaction, state_store, storage
 from .okr_core import (check_observation_date, check_quote, check_revision, dated_observation, latest_observation,
                        measured_date, parse_number, observation_replayed, parse_key_result, require_line, valid_revision)
 

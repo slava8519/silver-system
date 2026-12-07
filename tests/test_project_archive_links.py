@@ -2,7 +2,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from second_brain import archive_reader, evidence, state_store, storage
+from second_brain.core import archive_reader, evidence, state_store, storage
 from second_brain.vault import api as history_archive
 from second_brain.projects import api as project_updates
 from second_brain.reports import report_sources

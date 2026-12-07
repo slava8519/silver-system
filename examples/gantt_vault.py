@@ -7,7 +7,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from examples.planning_vault import generate as generate_plans
-from second_brain import state_store, storage
+from second_brain.core import state_store, storage
 from second_brain.inbox.api import Batch, Capture
 from second_brain.planning.api import Gantt, Planning
 

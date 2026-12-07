@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from second_brain import storage
+from second_brain.core import storage
 
 
 class StorageTests(unittest.TestCase):

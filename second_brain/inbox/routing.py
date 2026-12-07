@@ -5,9 +5,9 @@ import json
 from pathlib import Path
 import re
 
-from .. import state_store, storage
+from ..core import state_store, storage
 from .inbox import Inbox, KINDS, VISIBILITY
-from ..storage import markdown_label as _label, markdown_link as _link, replace_bytes as _replace
+from ..core.storage import markdown_label as _label, markdown_link as _link, replace_bytes as _replace
 from ..people.api import is_single_line
 
 
@@ -391,7 +391,7 @@ class Routing:
     def apply_project_event_locked(self, action, source):
         """Store only the reviewed public excerpt from the immutable Inbox original."""
         from ..projects import project_updates
-        from ..evidence import require_event_date
+        from ..core.evidence import require_event_date
 
         project_id, line, quote = action["project"], action["line"], action["quote"]
         if action.get("visibility", "shared") != "shared":
@@ -447,7 +447,7 @@ class Routing:
     def apply_direction_event_locked(self, action, source):
         """Store a reviewed public event or desk item directly on a direction card."""
         from ..projects import project_updates
-        from ..evidence import require_event_date
+        from ..core.evidence import require_event_date
 
         kind = action.get("kind")
         if kind not in ("direction_event", "direction_desk"):

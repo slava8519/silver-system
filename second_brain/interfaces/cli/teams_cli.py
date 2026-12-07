@@ -3,7 +3,7 @@
 import argparse
 import json
 
-from ... import brief, storage
+from ...core import brief, storage
 from ...people import api as people_api
 
 

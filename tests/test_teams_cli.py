@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from second_brain.__main__ import command_line, run
-from second_brain.brief import EXCERPT_LENGTH
+from second_brain.core.brief import EXCERPT_LENGTH
 
 
 class TeamsCLI(unittest.TestCase):

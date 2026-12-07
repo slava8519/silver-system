@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from second_brain import storage
+from second_brain.core import storage
 from second_brain.interfaces.cli import okr_progress_cli, plan_tree
 from second_brain.okr.api import Progress, enrich_card
 from second_brain.planning.api import Cycles, Gantt, set_scope
@@ -155,7 +155,7 @@ class PlanScopeTests(unittest.TestCase):
         self.assertEqual(self.board()["progress"]["value"], "44")
         text = (self.root / board["plan"]["path"]).read_text()
         self.assertEqual(text.count(" <!-- plan-scope: "), 0)
-        from second_brain import state_store
+        from second_brain.core import state_store
         state = state_store.read_state(self.root, "plan", self.plan)
         self.assertEqual(len(state["scopeHistory"]), 2)
         self.assertEqual(state["scopeHistory"][0]["reason"], reason)
@@ -227,7 +227,7 @@ class PlanScopeTests(unittest.TestCase):
         self.assertNotIn("exclusions", self.board()["plan"])
         text = (self.root / self.board()["plan"]["path"]).read_text()
         self.assertNotIn(" <!-- plan-scope: ", text)
-        from second_brain import state_store
+        from second_brain.core import state_store
         history = state_store.read_state(self.root, "plan", self.plan)["scopeHistory"]
         self.assertEqual((history[-1]["title"], history[-1]["reason"]), ("Лаборатория", None))
 

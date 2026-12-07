@@ -8,12 +8,12 @@ from pathlib import Path
 import re
 from typing import AbstractSet, Any
 
-from .. import storage
+from ..core import storage
 from . import direction_overview, project_membership
 from ..okr import api as okr_api
 from ..planning import api as planning
-from ..text_utils import word_stems
-from ..types import Record
+from ..core.text_utils import word_stems
+from ..core.types import Record
 
 
 GENERIC_WORK_STEMS = frozenset({

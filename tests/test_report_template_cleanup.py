@@ -2,7 +2,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from second_brain import storage
+from second_brain.core import storage
 from second_brain.reports import api as reports
 from second_brain.reports.report_defaults import BUILTIN_TEMPLATES
 

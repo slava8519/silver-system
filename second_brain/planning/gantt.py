@@ -2,10 +2,10 @@
 
 from datetime import datetime, timezone
 
-from .. import plan_transaction, state_store, storage
+from ..core import plan_transaction, state_store, storage
 from .cycle_snapshots import closed_metadata, frozen_rows
 from .dependencies import predecessor_line
-from ..evidence import linked_source, require_event_date, verify_sources
+from ..core.evidence import linked_source, require_event_date, verify_sources
 from .gantt_core import (
     CHANGE_MARKER,
     GANTT_END,

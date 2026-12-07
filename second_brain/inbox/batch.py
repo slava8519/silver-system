@@ -8,7 +8,7 @@ import re
 import stat
 
 from . import inbox, inbox_archive, inbox_core
-from .. import state_store, storage
+from ..core import state_store, storage
 from ..people import api as people
 from .inbox_core import (
     DECISION_FIELDS,

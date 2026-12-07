@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from examples.inbox_vault import generate as generate_inbox_vault
-from second_brain import state_store, storage
+from second_brain.core import state_store, storage
 from second_brain.vault import api as lifecycle
 from second_brain.vault import api as vault_check
 from second_brain.inbox.api import Batch, Inbox, Routing
@@ -281,7 +281,7 @@ class LifecycleTests(unittest.TestCase):
         # Rename task1 and verify Plans/ and Tasks/ links update while vault_check stays ok.
         t1_renamed = lifecycle.rename_record(self.root, task1["id"], task1["revision"], "Новая задача")
         self.assertEqual(t1_renamed["to"], "Tasks/Новая задача.md")
-        from second_brain import state_store
+        from second_brain.core import state_store
         self.assertEqual(
             set(t1_renamed["updatedLinks"]),
             {

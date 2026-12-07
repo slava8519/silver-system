@@ -3,9 +3,9 @@
 import json
 import re
 
-from .. import archive_reader
+from ..core import archive_reader
 from ..projects import project_layout
-from ..markdown_sections import headings, prose_lines
+from ..core.markdown_sections import headings, prose_lines
 
 
 _ARCHIVE_LINK = re.compile(r"^\[(?:Открыть запись в архиве|[0-9]{4}-(?:Q[1-4]|[0-9]{2}))\]\([^)]*/Archive/(?:ProjectHistory|DirectionHistory)/")

@@ -22,7 +22,7 @@ from . import (
     report_cli,
     teams_cli,
 )
-from ... import brief, storage, text_utils
+from ...core import brief, storage, text_utils
 from ...reports import api as reports
 from ...search import api as search
 

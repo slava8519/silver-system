@@ -9,9 +9,9 @@ import unittest
 
 from second_brain import (
     mcp_server,
-    storage,
     webserver,
 )
+from second_brain.core import storage
 from second_brain.vault import api as lifecycle
 from second_brain.vault import api as vault_check
 from second_brain.planning import api as offplan_gantt

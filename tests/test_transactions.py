@@ -7,7 +7,7 @@ import types
 import unittest
 from unittest.mock import MagicMock, patch
 
-from second_brain import fs_ops, state_store, storage
+from second_brain.core import fs_ops, state_store, storage
 from second_brain.vault import api as lifecycle
 from second_brain.okr import okr_editing
 from second_brain.okr.api import KeyResults

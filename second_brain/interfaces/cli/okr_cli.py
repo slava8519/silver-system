@@ -1,6 +1,6 @@
 """CLI for optional objectives and measured key results."""
 
-from ... import brief, text_utils
+from ...core import brief, text_utils
 
 
 def add_commands(commands):

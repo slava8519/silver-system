@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .. import link_sections, plan_transaction, state_store, storage
+from ..core import link_sections, plan_transaction, state_store, storage
 from . import people, teams
 from .org_sync_plan import OrgSyncState
 

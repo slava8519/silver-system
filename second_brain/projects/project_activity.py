@@ -3,7 +3,7 @@
 from collections import defaultdict
 from datetime import date
 
-from .. import storage
+from ..core import storage
 from ..planning.api import closed_metadata, frozen_rows, membership
 from ..okr.api import KeyResults, context_projects
 from .project_membership import included_projects

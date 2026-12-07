@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from second_brain import storage
+from second_brain.core import storage
 from second_brain.__main__ import command_line, run
 
 

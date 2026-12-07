@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import stat
 
-from .. import state_store, storage
+from ..core import state_store, storage
 from ..people import people
 
 

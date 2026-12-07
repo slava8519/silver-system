@@ -2,13 +2,13 @@
   "max_file_lines": 650,
   "max_function_lines": 150,
   "oversized_files": {
+    "core/storage.py": 972,
     "inbox/extract_text.py": 1127,
     "mcp_compact.py": 689,
     "okr/okr_criteria.py": 661,
     "people/teams.py": 1485,
     "reports/reports.py": 1097,
-    "search/search_index.py": 1006,
-    "storage.py": 972
+    "search/search_index.py": 1006
   },
   "oversized_functions": {},
   "private_accesses": {},

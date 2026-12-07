@@ -10,7 +10,8 @@ import unittest
 import urllib.error
 import urllib.request
 
-from second_brain import mcp_server, storage
+from second_brain import mcp_server
+from second_brain.core import storage
 from second_brain.planning import api as planning
 from second_brain.inbox import api as batch
 from second_brain.people import api as people
@@ -2050,7 +2051,7 @@ class MCPServerTests(unittest.TestCase):
         latency_line = next(i for i, text in enumerate(lines, 1) if "120ms" in text)
         failover_line = next(i for i, text in enumerate(lines, 1) if "30 seconds" in text)
 
-        from second_brain.citations import line_ref
+        from second_brain.core.citations import line_ref
         valid_ref = line_ref(lines[latency_line - 1])
         stale_ref = "0" * 64
 

@@ -3,7 +3,7 @@
 import hashlib
 import json
 
-from .. import storage
+from ..core import storage
 from .dependencies import dependency_history, predecessor_ids
 from .gantt_core import row_fields
 from ..okr.api import manual_wording, read_readings

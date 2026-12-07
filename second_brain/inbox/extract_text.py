@@ -17,7 +17,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from . import capture
-from .. import storage
+from ..core import storage
 
 IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".heic", ".heif", ".tif", ".tiff", ".bmp", ".gif"})
 PDF_EXTENSIONS = frozenset({".pdf"})

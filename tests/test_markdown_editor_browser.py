@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import threading
 import unittest
 
-from second_brain import storage
+from second_brain.core import storage
 from second_brain.planning.api import Cycles, Dependencies, Gantt, Planning
 from second_brain.reports import api as reports
 from second_brain.webserver import server

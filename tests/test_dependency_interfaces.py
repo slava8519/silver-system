@@ -5,7 +5,7 @@ import tempfile
 import threading
 import unittest
 
-from second_brain import storage
+from second_brain.core import storage
 from second_brain.__main__ import command_line, run
 from second_brain.webserver import server
 
@@ -76,7 +76,7 @@ class DependencyInterfaces(unittest.TestCase):
         self.assertEqual(self.cli("task-dependency", work["id"])["successorsTotal"], 0)
         history = self.cli("task-dependency", milestone["id"], "--history")
         self.assertEqual([(h["action"], h["actor"]) for h in history["items"]], [("remove", "manual"), ("add", "ai")])
-        from second_brain import state_store
+        from second_brain.core import state_store
         for change in history["items"]:
             self.assertEqual((change["predecessor"], change["predecessorTitle"], change["path"], change["line"]),
                              (work["id"], work["title"], milestone["path"], 0))

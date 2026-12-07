@@ -7,7 +7,7 @@ import tempfile
 
 # Allow 'python3 examples/working_vault.py ...' from a source checkout.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from second_brain import storage
+from second_brain.core import storage
 from second_brain.inbox.api import Inbox
 from second_brain.vault.api import Workspace
 

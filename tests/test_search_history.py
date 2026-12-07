@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from second_brain import state_store, storage
+from second_brain.core import state_store, storage
 from second_brain.vault import api as history_archive
 from second_brain.projects import project_updates
 from second_brain.search import api as search, search_index
@@ -42,7 +42,7 @@ class HistorySearchTests(unittest.TestCase):
                     item, = search.unified_search(self.root, "носитель", direction=direction, history=archived, limit=1)
                     self.assertIn(wanted, item["text"])
                     self.assertEqual(file.read_text().splitlines()[item["start"] - 1], item["text"])
-                    from second_brain.citations import line_ref
+                    from second_brain.core.citations import line_ref
                     self.assertEqual(self.reader.open_citation({"id": identifier, "line": item["start"],
                                                                "ref": line_ref(item["text"])})[1]["start"], item["start"])
                 self.assertIn(wanted, search.search(self.root, "носитель", record_id=identifier, history=archived)[0]["text"])
@@ -57,8 +57,8 @@ class HistorySearchTests(unittest.TestCase):
         self.assertEqual(search.search(self.root, "помандер")[0]["path"], note.relative_to(self.root).as_posix())
 
     def test_old_summary_is_citable_only_as_history_and_cache_upgrades(self):
-        from second_brain import state_store
-        from second_brain.citations import line_ref
+        from second_brain.core import state_store
+        from second_brain.core.citations import line_ref
         path = storage.create(self.root, "project", "Склад")
         card = storage.read_record(path)
         first = project_updates.write_update(self.root, card["id"], field="brief", text="Выбран циркон.",
@@ -106,7 +106,7 @@ class HistorySearchTests(unittest.TestCase):
                 self.assertIn(word, path.read_text().splitlines()[item["start"] - 1])
 
     def test_setext_heading_excludes_table_bodies_and_list_continuations(self):
-        from second_brain.markdown_sections import headings
+        from second_brain.core.markdown_sections import headings
 
         lines = ["| Поле | Проба |", "| --- | --- |", "| `1|2` | [[Тема|Итог]] |", "---", "",
                  "- Задание", "  продолжение", "  ---", "", "```", "Пример", "===", "```", "",
@@ -131,7 +131,7 @@ class HistorySearchTests(unittest.TestCase):
             self.assertTrue(search.search(self.root, "кианит", history=True))
             self.assertFalse(reads.called)
         path.write_text(path.read_text() + "\n## Текущая работа\nУтверждён формат.\n")
-        with patch("second_brain.archive_reader.read_path", side_effect=AssertionError("cold part reindexed")):
+        with patch("second_brain.core.archive_reader.read_path", side_effect=AssertionError("cold part reindexed")):
             self.assertTrue(search.search(self.root, "формат"))
             self.assertEqual(search.search(self.root, "кианит", history=True), [hit])
         scoped_hit, = search.unified_search(self.root, "кианит", direction=area, history=True)

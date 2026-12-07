@@ -6,7 +6,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
 
-from . import brief, okr_web, storage, text_utils
+from . import okr_web
+from .core import brief, storage, text_utils
 from .okr.api import KeyResults, Progress, enrich_card
 from .planning.api import (
     Cycles,

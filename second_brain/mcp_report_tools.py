@@ -5,10 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from . import (
-    brief,
-    mcp_compact,
-)
+from . import mcp_compact
+from .core import brief
 from .interfaces.cli import report_cli
 from .mcp_schemas import int_param, optional_bool, optional_str, pick_id, require_str
 from .projects import api as projects_api

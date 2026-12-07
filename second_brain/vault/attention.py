@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from . import check_snapshots
-from .. import storage
+from ..core import storage
 from ..projects import api as project_layout
 from ..okr import api as okr_api
 from ..people import api as people_api

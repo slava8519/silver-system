@@ -6,10 +6,12 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import (
-    brief,
     mcp_compact,
-    storage,
     web_language,
+)
+from .core import (
+    brief,
+    storage,
 )
 from .inbox import api as inbox_activity
 from .mcp_schemas import format_error, int_param, optional_bool, optional_str, require_str

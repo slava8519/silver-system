@@ -3,7 +3,7 @@
 from pathlib import Path
 import re
 
-from .. import link_sections, plan_transaction, state_store, storage
+from ..core import link_sections, plan_transaction, state_store, storage
 from ..planning import plan_core, planning
 from . import project_feedback
 from ..planning.cycle_snapshots import closed_metadata

@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from second_brain import storage
+from second_brain.core import storage
 from second_brain.planning.api import Deadlines, Planning
 
 
@@ -38,7 +38,7 @@ class DeadlineTests(unittest.TestCase):
         self.assertTrue(receipt["changed"])
         self.assertFalse(receipt["replayed"])
         now = self.snapshot()
-        from second_brain import state_store
+        from second_brain.core import state_store
         state_rel = Path(state_store.relative_path(self.root, "task", self.task_id))
         self.assertEqual({name for name in now if now[name] != before.get(name)}, {Path(self.task["path"]), state_rel})
         for i in ids:
@@ -110,7 +110,7 @@ class DeadlineTests(unittest.TestCase):
         proposal = self.dates.preview(self.task_id, "2027-04-06")
         def commit():
             return self.dates.apply(self.task_id, proposal["after"], proposal["revision"])
-        with patch("second_brain.storage.os.replace", side_effect=InterruptedError):
+        with patch("second_brain.core.storage.os.replace", side_effect=InterruptedError):
             with self.assertRaises(InterruptedError):
                 commit()
         self.assertEqual(previous, self.file.read_bytes())

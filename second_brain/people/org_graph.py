@@ -6,9 +6,9 @@ import json
 from pathlib import Path
 from typing import Any, Mapping, cast
 
-from .. import brief, storage
+from ..core import brief, storage
 from ..search import search_index
-from ..text_utils import normalize
+from ..core.text_utils import normalize
 from . import people, teams
 
 

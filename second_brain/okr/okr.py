@@ -8,7 +8,7 @@ import re
 import uuid
 
 from . import okr_core, okr_criteria, okr_links, okr_readiness
-from .. import (
+from ..core import (
     evidence,
     state_store,
     storage,

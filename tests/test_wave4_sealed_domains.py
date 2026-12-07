@@ -9,7 +9,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from second_brain import (
+from second_brain.core import (
     archive_reader,
     state_store,
     storage,

@@ -3,12 +3,12 @@
 from pathlib import Path
 import re
 
-from .. import archive_reader, evidence, storage
+from ..core import archive_reader, evidence, storage
 from ..projects import project_layout
 from ..inbox import api as inbox
 from ..people import api as people
-from ..citations import line_ref, source_link, state_sources, open_card_citation, source_fragment
-from ..markdown_sections import quote_is_visible
+from ..core.citations import line_ref, source_link, state_sources, open_card_citation, source_fragment
+from ..core.markdown_sections import quote_is_visible
 from .search_sections import visible_body_lines
 
 

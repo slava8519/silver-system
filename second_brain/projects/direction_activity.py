@@ -6,14 +6,14 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Literal, TypedDict, overload
 
-from .. import (
+from ..core import (
     brief,
     storage,
 )
 from . import project_updates
 from ..okr import api as okr_api
 from ..planning import api as planning
-from ..types import Record
+from ..core.types import Record
 
 
 class PeriodEventGroup(TypedDict):

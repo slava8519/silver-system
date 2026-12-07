@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
-from . import brief, state_store, storage, text_utils
+from .core import brief, state_store, storage, text_utils
 from .mcp_schemas import int_param, optional_bool, optional_str, require_str
 from .search import api as search_index
 from .vault import api as vault_api

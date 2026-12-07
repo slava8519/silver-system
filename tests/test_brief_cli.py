@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 
-from second_brain import storage
+from second_brain.core import storage
 
 
 class BriefCommandTests(unittest.TestCase):

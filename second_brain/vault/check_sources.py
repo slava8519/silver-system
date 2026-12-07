@@ -8,7 +8,7 @@ import re
 import stat
 from urllib.parse import unquote
 
-from .. import brief, storage
+from ..core import brief, storage
 from ..inbox import inbox_core
 from ..people import people
 

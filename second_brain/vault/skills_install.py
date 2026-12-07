@@ -12,7 +12,7 @@ import sysconfig
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
-from .. import storage
+from ..core import storage
 
 
 MANIFEST_PATH = ".agents/second-brain-manifest.json"

@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from second_brain import storage
+from second_brain.core import storage
 from second_brain.__main__ import command_line, run
 from second_brain.people.api import People
 
@@ -157,7 +157,7 @@ class PeopleTests(unittest.TestCase):
         path = self.root / self.person["path"]
         data = path.read_text()
         self.assertNotIn("<!--", data)
-        from second_brain import state_store
+        from second_brain.core import state_store
         state_path = state_store.state_path(self.root, "person", self.person["id"])
         state_data = state_path.read_text()
         state_path.write_text(state_data.replace('"visibility": "personal"', '"visibility": "typo"'))
@@ -169,7 +169,7 @@ class PeopleTests(unittest.TestCase):
             self.people.detail(self.person["id"])
 
     def test_apply_and_correct_on_legacy_brain_fact_card_preserve_all_facts(self):
-        from second_brain import state_store
+        from second_brain.core import state_store
         from second_brain.people import api as people_mod
 
         path = self.root / self.person["path"]

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from codecs import BOM_UTF8
 
-from second_brain import storage
+from second_brain.core import storage
 from second_brain.__main__ import command_line, run
 from second_brain.okr.api import KeyResults
 from second_brain.planning.api import Cycles, Planning
@@ -195,7 +195,7 @@ class CriteriaTests(unittest.TestCase):
                 self.observe(kr, 0, 10, date, {**proof, "quote": quote})
         # Before the count syntax was supported, the adjacent unit allowed
         # the denominator to be saved in either journal.
-        from second_brain import state_store
+        from second_brain.core import state_store
         state_file = state_store.state_path(self.root, "key_result", kr["id"])
         state_file.write_text(state_file.read_text(encoding="utf-8").replace('"value": "6"', '"value": "10"'), encoding="utf-8")
         existing = self.service.show(kr["id"])
@@ -369,7 +369,7 @@ class CriteriaTests(unittest.TestCase):
         raw = path.read_bytes()
         self.assertIn("Ручные уточнения владельца.\r\n".encode(), raw)
         self.assertNotIn(b"\n", raw.replace(b"\r\n", b""))
-        from second_brain import state_store
+        from second_brain.core import state_store
         state_file = state_store.state_path(self.root, "key_result", kr["id"])
         state_file.write_text(state_file.read_text(encoding="utf-8").replace('"value": "2"', '"value": "20"', 1), encoding="utf-8")
         with self.assertRaises(storage.ConflictError):

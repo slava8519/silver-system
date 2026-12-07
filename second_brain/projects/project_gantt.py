@@ -1,6 +1,6 @@
 """A live timeline of the work explicitly assigned to one project."""
 
-from .. import storage
+from ..core import storage
 from ..okr.api import current_readiness
 from ..planning.api import Planning, predecessor_section
 from ..vault.workspace import Workspace

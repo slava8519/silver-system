@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 from urllib.parse import unquote
 
-from .. import link_sections, plan_transaction, state_store, storage
+from ..core import link_sections, plan_transaction, state_store, storage
 from ..planning import plan_core
 from .okr_core import check_revision, parse_key_result, require_line, valid_revision
 from .okr_readiness import WEIGHT_MARKER, read_weights, weights_to_state

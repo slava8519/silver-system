@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from second_brain import storage
+from second_brain.core import storage
 from second_brain.okr.api import KeyResults
 from second_brain.planning.api import Cycles, Planning
 from second_brain.projects.api import ProjectMembership
@@ -49,7 +49,7 @@ class RelationMapTests(unittest.TestCase):
             self.service.query("focus", id=good)
 
     def test_duplicate_reports_paths_and_leaves_independent_records_and_relations_open(self):
-        from second_brain import brief
+        from second_brain.core import brief
         from second_brain.vault.api import Workspace
         area = self.card("direction", "Огород")
         unique = self.card("project", "Полив", direction=area)

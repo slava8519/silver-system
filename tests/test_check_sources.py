@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from second_brain import state_store, storage
+from second_brain.core import state_store, storage
 from second_brain.vault.check_sources import check_sources
 from second_brain.inbox.api import Batch, Inbox
 

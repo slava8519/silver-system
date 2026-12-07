@@ -3,8 +3,8 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Optional
 
-from .. import brief, storage
-from ..text_utils import normalize
+from ..core import brief, storage
+from ..core.text_utils import normalize
 from ..planning import api as planning
 from ..planning.api import SNAPSHOT_META, SNAPSHOT_ROW, closed_metadata, frozen_rows
 from ..okr.api import connections

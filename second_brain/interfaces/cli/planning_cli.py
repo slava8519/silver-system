@@ -4,7 +4,7 @@ import argparse
 import json
 import sys
 
-from ... import brief, text_utils
+from ...core import brief, text_utils
 
 
 def _paging(parser):

@@ -5,7 +5,7 @@ import hashlib
 import json
 import re
 
-from .. import brief, state_store, storage
+from ..core import brief, state_store, storage
 from ..planning.planning import Planning
 
 _MARK = " <!-- brain-project-change: "

@@ -10,8 +10,8 @@ import re
 from urllib.parse import quote
 import unicodedata
 import uuid
-from .. import brief, evidence, state_store, storage
-from ..markdown_sections import fenced_lines
+from ..core import brief, evidence, state_store, storage
+from ..core.markdown_sections import fenced_lines
 from . import report_sources
 from .report_defaults import BUILTIN_TEMPLATES, BUILTIN_TEMPLATES_EN
 from .weekly_report import issue_catalog, legacy_snapshot_links

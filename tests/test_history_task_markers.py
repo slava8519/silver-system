@@ -2,7 +2,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from second_brain import storage
+from second_brain.core import storage
 from second_brain.vault import history_archive
 
 

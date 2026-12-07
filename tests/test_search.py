@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from second_brain.search.api import fragment, rebuild, search
-from second_brain.storage import create, initialize, read_record
+from second_brain.core.storage import create, initialize, read_record
 
 
 class SearchTest(unittest.TestCase):
@@ -35,7 +35,7 @@ class SearchTest(unittest.TestCase):
         identifier = read_record(path)["id"]
         raw = BOM_UTF8 + path.read_bytes()
         path.write_bytes(raw)
-        with patch("second_brain.search.search_index._VERSION", 8), patch("second_brain.storage.frontmatter_start",
+        with patch("second_brain.search.search_index._VERSION", 8), patch("second_brain.core.storage.frontmatter_start",
                 side_effect=lambda first: first.rstrip(b"\r\n") == b"---"):
             rebuild(self.root)
             self.assertEqual(search(self.root, "рубиновой"), [])
@@ -118,7 +118,7 @@ class SearchTest(unittest.TestCase):
     def test_incremental_refresh_preserves_unrelated_rows_and_rolls_back_failure(self):
         from sqlite3 import connect
         from unittest.mock import patch
-        from second_brain import storage
+        from second_brain.core import storage
 
         stable = self.add("note", "Справочник", "Постоянное основание.")
         changed = self.add("note", "Выводы", "Первая редакция.")
@@ -145,7 +145,7 @@ class SearchTest(unittest.TestCase):
 
     def test_warm_unified_search_reads_no_markdown_files_and_filters_direction(self):
         from unittest.mock import patch
-        from second_brain import storage
+        from second_brain.core import storage
         from second_brain.search.api import unified_search
 
         area = read_record(self.add("direction", "Системы"))["id"]
@@ -165,7 +165,7 @@ class SearchTest(unittest.TestCase):
 
     def test_parallel_refresh_after_move_returns_new_path_and_never_changes_markdown(self):
         from concurrent.futures import ThreadPoolExecutor
-        from second_brain import storage
+        from second_brain.core import storage
 
         path = self.add("note", "Замер", "Уникальный отсчёт.")
         identifier = read_record(path)["id"]

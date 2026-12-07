@@ -5,13 +5,13 @@ from pathlib import Path
 import re
 from urllib.parse import quote
 
-from .. import state_store, storage
+from ..core import state_store, storage
 from . import project_updates
-from ..markdown_sections import fenced_lines, headings
+from ..core.markdown_sections import fenced_lines, headings
 from ..planning import gantt_core
 from ..planning.plan_core import validate_due
 from ..planning.planning import Planning
-from ..citations import line_ref
+from ..core.citations import line_ref
 from ..planning.schedule import schedule_history
 
 

@@ -7,7 +7,7 @@ from pathlib import Path
 import stat
 from typing import Any
 
-from . import brief
+from .core import brief
 from .inbox.api import (
     Batch,
     Capture,

@@ -5,7 +5,7 @@ from unittest.mock import patch
 from urllib.parse import quote
 
 from examples.planning_vault import generate
-from second_brain import storage
+from second_brain.core import storage
 from second_brain.planning.api import Deadlines, Planning
 
 

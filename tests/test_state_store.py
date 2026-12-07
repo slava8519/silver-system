@@ -4,8 +4,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from second_brain import (
-    mcp_server,
+from second_brain import mcp_server
+from second_brain.core import (
     state_store,
     storage,
 )

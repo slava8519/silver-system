@@ -1,6 +1,6 @@
 """Page through saved readiness and evidence signals for the tasks of one plan."""
 
-from .. import brief, storage
+from ..core import brief, storage
 from ..projects import project_layout
 from .cycles import closed_metadata, frozen_rows
 from .gantt_core import changes_for, row_fields

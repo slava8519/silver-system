@@ -8,8 +8,8 @@ from pathlib import Path
 import re
 from typing import Any, Callable, Iterable, Mapping, Sequence, cast
 
-from .. import entry_matcher, state_store, storage
-from ..evidence import linked_source
+from ..core import entry_matcher, state_store, storage
+from ..core.evidence import linked_source
 from .plan_core import validate_due
 
 _FOOTER_LINK = r"\[(?:\\.|[^\]\\])*\]\([^)]+\)"

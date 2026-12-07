@@ -5,9 +5,9 @@ from tempfile import TemporaryDirectory
 import threading
 import unittest
 
-from second_brain import (
+from second_brain import mcp_server
+from second_brain.core import (
     archive_reader,
-    mcp_server,
     state_store,
     storage,
 )
@@ -301,7 +301,7 @@ class DirectionWorkspaceStage2Tests(unittest.TestCase):
         hits_before = search.search(self.root, "Альфа", record_id=self.dir_it, history=True)
         self.assertEqual(len(hits_before), 1)
         dir_rec = storage.read_record(self.dir_it_path, include_raw=True)
-        from second_brain.citations import source_fragment
+        from second_brain.core.citations import source_fragment
         frag_before = source_fragment(self.root, self.dir_it_path, dir_rec, hits_before[0]["start"])
         saved_citation = {
             "id": self.dir_it,

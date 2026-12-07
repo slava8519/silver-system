@@ -6,7 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from . import brief, mcp_compact, text_utils
+from . import mcp_compact
+from .core import brief, text_utils
 from .interfaces.cli import project_activity_cli
 from .mcp_okr_tools import tool_okr_manage as tool_okr_manage
 from .mcp_planning_common import call_close_with_cascade, int_arg, resolve_plan_id

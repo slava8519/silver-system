@@ -7,8 +7,8 @@ from tempfile import TemporaryDirectory
 import threading
 import unittest
 
-from second_brain import state_store, storage
-from second_brain.citations import state_sources
+from second_brain.core import state_store, storage
+from second_brain.core.citations import state_sources
 from second_brain.inbox.api import Routing
 from second_brain.search.api import WorkspaceQuery
 from second_brain.webserver import server
@@ -183,7 +183,7 @@ class DirectionRoutingTests(unittest.TestCase):
         self.routing.apply_project({**action, "expected_revision": saved["revision"],
                                     "quote": source.decode(), "value": "готово"}, digest)
         storage.create(self.root, "project", "Берег", "Старый статус здесь тоже сохранён.", status="приёмка")
-        from second_brain.citations import state_sources
+        from second_brain.core.citations import state_sources
         reader = WorkspaceQuery(self.root)
         record = storage.read_record(path, include_raw=True)
         self.assertEqual(record["status"], "готово")

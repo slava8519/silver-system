@@ -11,7 +11,7 @@ import sys
 from urllib.parse import urlencode
 
 from . import inbox_core
-from .. import brief, storage
+from ..core import brief, storage
 from .inbox_core import EXTENSIONS, ARCHIVE_SUFFIX, file_digest
 
 

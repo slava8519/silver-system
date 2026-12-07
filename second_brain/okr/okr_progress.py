@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 
-from .. import brief, evidence, state_store, storage
+from ..core import brief, evidence, state_store, storage
 from ..planning import plan_core, plan_scope_rules
 from ..planning.cycle_snapshots import closed_metadata
 from .okr import KeyResults

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Mapping
 from urllib.parse import quote
 
-from ... import entry_matcher, link_sections, plan_transaction, state_store, storage
+from ...core import entry_matcher, link_sections, plan_transaction, state_store, storage
 from ...people import api as people
 from .common import (
     archive_target,

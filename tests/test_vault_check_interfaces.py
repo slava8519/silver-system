@@ -13,7 +13,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from second_brain import state_store, storage
+from second_brain.core import state_store, storage
 from second_brain.inbox.api import Batch
 from second_brain.vault.api import check_after_intake, check_vault
 from second_brain.webserver import server

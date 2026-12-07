@@ -3,7 +3,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from examples.gantt_vault import generate
-from second_brain import storage
+from second_brain.core import storage
 from second_brain.inbox.api import Batch
 from second_brain.projects.api import ProjectGantt, read_updates
 

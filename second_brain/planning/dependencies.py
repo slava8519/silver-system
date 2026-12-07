@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 from urllib.parse import unquote
 
-from .. import link_sections, plan_transaction, state_store, storage
+from ..core import link_sections, plan_transaction, state_store, storage
 from . import plan_core, schedule
 from .plan_core import validate_due
 from .planning import Planning

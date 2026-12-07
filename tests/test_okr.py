@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from urllib.parse import unquote
 import unittest
 
-from second_brain import state_store, storage
+from second_brain.core import state_store, storage
 from second_brain.okr.api import KeyResults
 from second_brain.planning.api import Planning
 from second_brain.search.api import WorkspaceQuery
@@ -51,7 +51,7 @@ class KeyResultsTests(unittest.TestCase):
         md = unquote((self.root / result["path"]).read_text())
         self.assertIn("../../" + task["path"], md)
         self.assertNotIn("<!-- task-id:", md)
-        from second_brain import state_store
+        from second_brain.core import state_store
         state = state_store.read_state(self.root, "key_result", result["id"])
         self.assertEqual([m["id"] for m in state["members"]], [task["id"]])
         for plan in plans:

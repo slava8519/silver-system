@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from second_brain import storage
+from second_brain.core import storage
 from second_brain.planning.api import Dependencies, Planning, Schedule
 
 
@@ -74,7 +74,7 @@ class DependencyTests(unittest.TestCase):
         result = self.links.apply(self.origin, "2020-04-30", preview["revision"])
         self.assertEqual(result["changed"], 2)
         after = self.snapshot()
-        from second_brain import state_store
+        from second_brain.core import state_store
         changed = {p.relative_to(self.root).as_posix() for p in after if before.get(p) != after[p]}
         expected = ({self.plans.task(key)["path"] for key in (self.origin, self.mark)}
                     | {state_store.relative_path(self.root, "task", key) for key in (self.origin, self.mark)})
@@ -221,7 +221,7 @@ class DependencyTests(unittest.TestCase):
     def test_process_death_hides_partial_update_until_next_writer_recovers_it(self):
         revision = self.links.preview(self.origin, "2020-04-30")["revision"]
         code = """
-from second_brain import storage
+from second_brain.core import storage
 from second_brain.planning.api import Dependencies
 import os, sys
 vault, task, other, revision = sys.argv[1:]

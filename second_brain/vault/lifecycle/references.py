@@ -10,13 +10,13 @@ import re
 from typing import Any, Mapping
 from urllib.parse import unquote
 
-from ... import state_store, storage
+from ...core import state_store, storage
 from ...planning import api as cycle_snapshots
 from ...planning import api as plan_scope_rules
 from ...planning import api as plan_tree_core
-from ...markdown_sections import fenced_lines
+from ...core.markdown_sections import fenced_lines
 from ...people import api as people_api
-from ...types import Record
+from ...core.types import Record
 from .common import (
     ALL_CARD_FOLDERS,
     INLINE_OR_LINK,

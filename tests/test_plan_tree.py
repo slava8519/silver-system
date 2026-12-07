@@ -2,7 +2,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from second_brain import storage
+from second_brain.core import storage
 from second_brain.okr.api import KeyResults
 from second_brain.planning.api import Cycles, Gantt, Planning, outline, set_parent
 

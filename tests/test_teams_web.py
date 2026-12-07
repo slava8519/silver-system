@@ -5,7 +5,7 @@ import tempfile
 import threading
 import unittest
 
-from second_brain import storage
+from second_brain.core import storage
 from second_brain.webserver import server
 
 

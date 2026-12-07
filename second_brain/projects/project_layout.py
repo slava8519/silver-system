@@ -8,8 +8,8 @@ from pathlib import Path
 import re
 from typing import Any, Mapping, Sequence, cast
 
-from .. import entry_matcher, state_store, storage
-from ..markdown_sections import prose_lines
+from ..core import entry_matcher, state_store, storage
+from ..core.markdown_sections import prose_lines
 from ..planning.plan_core import validate_due
 
 

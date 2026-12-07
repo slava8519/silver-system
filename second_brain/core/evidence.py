@@ -7,7 +7,7 @@ import re
 from typing import Any, Iterator, Mapping, Sequence, cast
 
 from . import archive_reader, citations, storage
-from .inbox import inbox_core
+from ..inbox import inbox_core
 from .markdown_sections import same_section
 from .types import EvidenceRef
 

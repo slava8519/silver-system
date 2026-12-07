@@ -5,7 +5,7 @@ from itertools import count
 import os
 from pathlib import Path, PureWindowsPath
 
-from .. import storage
+from ..core import storage
 
 
 MAX_FILE_BYTES = 32 * 1024 * 1024

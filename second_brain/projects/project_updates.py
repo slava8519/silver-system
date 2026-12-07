@@ -5,9 +5,9 @@ from hashlib import sha256
 from pathlib import Path
 import secrets
 
-from .. import archive_reader, entry_matcher, evidence, state_store, storage
+from ..core import archive_reader, entry_matcher, evidence, state_store, storage
 from . import project_layout
-from ..markdown_sections import FENCE, fenced_lines, prose_lines
+from ..core.markdown_sections import FENCE, fenced_lines, prose_lines
 from ..planning.plan_core import validate_due
 from .project_layout import (
     COMPACT_ENTRY_MARKER,

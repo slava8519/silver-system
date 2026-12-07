@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from second_brain import storage
+from second_brain.core import storage
 from second_brain.planning.api import Deadlines, Gantt, GanttFeedback, Planning, Schedule
 from second_brain.vault.api import check_vault
 
@@ -248,7 +248,7 @@ class ScheduleTests(unittest.TestCase):
         preview = self.schedule.preview(self.identifier, "forecast", None, actor="manual")
         def commit():
             return self.schedule.apply(self.identifier, "forecast", None, preview["revision"], actor="manual")
-        with patch("second_brain.storage.os.replace", side_effect=InterruptedError):
+        with patch("second_brain.core.storage.os.replace", side_effect=InterruptedError):
             with self.assertRaises(InterruptedError):
                 commit()
         self.assertEqual(self.path.read_bytes(), raw)
@@ -261,7 +261,7 @@ class ScheduleTests(unittest.TestCase):
         entry, = self.schedule.history(self.identifier)
         self.assertEqual((entry["before"], entry["after"], entry["line"]), ("2020-04-25", None, 0))
         self.assertNotIn(b"<!-- brain-schedule:", saved)
-        from second_brain import state_store
+        from second_brain.core import state_store
         state_entry, = state_store.read_state(self.root, "task", self.identifier)["scheduleHistory"]
         self.assertEqual((state_entry["before"], state_entry["after"]), ("2020-04-25", None))
 

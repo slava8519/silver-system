@@ -3,10 +3,14 @@
 from pathlib import PurePosixPath, PureWindowsPath
 import re
 
-from .. import archive_reader, evidence, storage
+from ..core import archive_reader, evidence, storage
 from ..projects import project_updates
-from .. import citations
-from ..markdown_sections import quote_is_visible, section_at as _section_at, section_index as _section_index
+from ..core import citations
+from ..core.markdown_sections import (
+    quote_is_visible,
+    section_at as _section_at,
+    section_index as _section_index,
+)
 from ..search.api import ProjectEntrySources
 
 

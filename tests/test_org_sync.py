@@ -5,7 +5,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from second_brain import mcp_server, storage
+from second_brain import mcp_server
+from second_brain.core import storage
 from second_brain.__main__ import command_line, run as run_cli
 from second_brain.inbox.api import Inbox
 from second_brain.people import org_graph, org_sync

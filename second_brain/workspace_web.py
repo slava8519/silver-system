@@ -6,7 +6,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
 
-from . import brief, report_web
+from . import report_web
+from .core import brief
 from .inbox import api as extract_text
 from .inbox.api import Batch, Capture, Inbox, Routing, inbox_activity
 from .people.api import People

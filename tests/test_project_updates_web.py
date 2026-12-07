@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
 
-from second_brain import storage
+from second_brain.core import storage
 from second_brain.projects import api as project_updates
 from second_brain.webserver import server
 

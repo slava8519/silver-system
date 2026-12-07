@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 from . import inbox_activity, inbox_core
-from .. import brief, storage
+from ..core import brief, storage
 from ..vault import check_sources
 
 

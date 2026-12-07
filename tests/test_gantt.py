@@ -6,7 +6,7 @@ import json
 import unittest
 import uuid
 
-from second_brain import storage
+from second_brain.core import storage
 from second_brain.planning.api import (
     Cycles,
     Deadlines,
@@ -50,7 +50,7 @@ class GanttTests(unittest.TestCase):
         # Older releases stored the positional ID in both the event and its history.
         raw = raw.replace(event["id"], "markdown-1").replace("## Последнее\n", "## Последнее\n\nНовая запись.\n")
         self.path.write_text(raw)
-        from second_brain import state_store
+        from second_brain.core import state_store
         state_file = state_store.state_path(self.root, "task", self.task["id"])
         state_file.write_text(state_file.read_text().replace(event["id"], "markdown-1"))
         rows = {e["text"]: e for e in self.detail()["latest"]}
@@ -131,7 +131,7 @@ class GanttTests(unittest.TestCase):
         # and the original digest. It must still be attributed to that source.
         self.assertNotIn("<!--", self.path.read_text())
         old_text = "Строка\vдва"
-        from second_brain import state_store
+        from second_brain.core import state_store
         st = state_store.read_state(self.root, "task", self.task["id"])
         meta = dict(st["ganttEntries"][event["id"]])
         footer = meta["footer"]

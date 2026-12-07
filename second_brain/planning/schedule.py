@@ -5,8 +5,8 @@ import hashlib
 import json
 import re
 
-from .. import plan_transaction, state_store, storage
-from ..evidence import linked_source, resolve_source, verify_sources
+from ..core import plan_transaction, state_store, storage
+from ..core.evidence import linked_source, resolve_source, verify_sources
 from .plan_core import TASK_SCALARS, current_field, validate_due
 from .planning import Planning
 

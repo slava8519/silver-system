@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from second_brain import storage
+from second_brain.core import storage
 from second_brain.planning import cycles
 from second_brain.planning.api import (
     Cycles,
@@ -61,7 +61,7 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(closed["status"], "closed")
         self.assertEqual(datetime.fromisoformat(closed["closedAt"]).utcoffset(), timedelta(0))
         after = self.files()
-        from second_brain import state_store
+        from second_brain.core import state_store
         plan_state = state_store.state_path(self.root, "plan", self.week["id"])
         self.assertEqual({p for p in before if before[p] != after[p]}, {self.plan_file, plan_state})
         self.assertNotIn(b"<!--", after[self.plan_file])

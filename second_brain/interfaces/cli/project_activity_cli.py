@@ -1,6 +1,6 @@
 """Bounded command-line views of the project catalogue and the actual project chart."""
 
-from ... import brief
+from ...core import brief
 from ...projects.api import ProjectActivity, ProjectFeedback, ProjectGantt, ProjectMembership
 
 

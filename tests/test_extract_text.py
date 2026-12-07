@@ -10,7 +10,8 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from second_brain import mcp_server, storage, webserver
+from second_brain import mcp_server, webserver
+from second_brain.core import storage
 from second_brain.vault import api as vault_check
 from second_brain.inbox import extract_text
 from second_brain.search import api as search

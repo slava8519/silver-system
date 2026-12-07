@@ -6,9 +6,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from . import (
+from . import mcp_compact
+from .core import (
     brief,
-    mcp_compact,
     text_utils,
 )
 from .interfaces.cli import okr_cli, okr_progress_cli

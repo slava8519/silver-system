@@ -10,9 +10,11 @@ from contextlib import closing
 from second_brain import (
     mcp_schemas,
     mcp_server,
+    web_language,
+)
+from second_brain.core import (
     state_store,
     storage,
-    web_language,
 )
 from second_brain.vault import api as history_archive
 from second_brain.vault import api as vault_check
