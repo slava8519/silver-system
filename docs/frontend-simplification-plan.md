@@ -2,12 +2,12 @@
 type: doc
 schema_version: 1
 updated: 2026-12-07
-status: proposed
+status: in_progress
 ---
 
 # План упрощения и консолидации фронтенда и UI `second-brain`
 
-Этот документ фиксирует **архитектурное предложение (design proposal)** по упрощению фронтенда ([second_brain/web/](../second_brain/web/workspace.html)), консолидации пользовательского интерфейса и синхронизации веб-слоя ([second_brain/interfaces/web/](../second_brain/interfaces/web/webserver.py)) после завершения серверных Волн 0–4 из [плана упрощения кодовой базы](codebase-simplification-plan.md). Все шаги сохраняют нулевые runtime-зависимости (`dependencies = []` в [pyproject.toml](../pyproject.toml)), отсутствие шага сборки/бандлера и полную проверяемость через `node --test tests/*.mjs`.
+Этот документ фиксирует **активный план (Волна 0 завершена; Волны 1–4 в работе)** по упрощению фронтенда ([second_brain/web/](../second_brain/web/workspace.html)), консолидации пользовательского интерфейса и синхронизации веб-слоя ([second_brain/interfaces/web/](../second_brain/interfaces/web/webserver.py)) после завершения серверных Волн 0–4 из [плана упрощения кодовой базы](codebase-simplification-plan.md). Все шаги сохраняют нулевые runtime-зависимости (`dependencies = []` в [pyproject.toml](../pyproject.toml)), отсутствие шага сборки/бандлера и полную проверяемость через `node --test tests/*.mjs`.
 
 Связанные документы: [план упрощения кодовой базы](codebase-simplification-plan.md) · [правила проекта](../AGENTS.md) · [дорожная карта](../ROADMAP.md) · [статус сессий](../NEXT-SESSION.md) · [архитектурные тесты Python](../tests/test_architecture.py) · [тесты языка оболочки](../tests/workspace-language.test.mjs) · [упаковка колеса](../tests/test_packaging.py).
 
@@ -44,22 +44,22 @@ status: proposed
 
 ---
 
-## 2. Волна 0 (быстрая победа): Очистка мёртвого кода, стилей и i18n-рассинхрона
+## 2. Волна 0 (быстрая победа): Очистка мёртвого кода, стилей и i18n-рассинхрона ✅ Выполнена (07.12.2026)
 
-Волна 0 удаляет очевидный мусор и закрывает верифицированные баги без изменения архитектуры модулей и без ломки существующих контрактов:
+Волна 0 удалила очевидный мусор и закрыла верифицированные баги без изменения архитектуры модулей и без ломки существующих контрактов:
 
-1. **Удалить `9` мёртвых ключей в [workspace-messages-en.js](../second_brain/web/workspace-messages-en.js):** `'Готовность плана · '`, `'Группировка задач'`, `'Имя или другое название'`, `'Карточка проекта ↗'`, `'Команды человека'`, `'Открыть строку в Obsidian ↗'`, `'Панель сбоку'`, `'Панель снизу'`, `'Создайте его в рабочей админке или через Codex.'`. Предварительно подтвердить, что ни один ключ не собирается динамически.
-2. **Удалить `7` мёртвых CSS-селекторов** из `overview.css`, `workspace.css`, `gantt.css`, `reports.css` и `ui-polish.css`.
-3. **Починить `4` неопределённых, `2` неиспользуемых и расхождение `--gantt-grid-line` / `--gantt-grid-lines` в CSS:**
-   - заменить `--accent` → `--forest`, `--border` → `--work-stroke` / `--line`, `--surface-alt` → `--surface-tint`, `--work-accent` → `--forest` / `--work-stroke` в [workspace.css](../second_brain/web/workspace.css);
-   - убрать нечитаемые `--work-cream` ([workspace.css:4](../second_brain/web/workspace.css)) и 14 определений `--track-line` (или перевести дорожку трека на реальную переменную);
-   - устранить путаницу единственного/множественного числа `--gantt-grid-line` ([gantt.css:689](../second_brain/web/gantt.css), [ui-polish.css:323,529](../second_brain/web/ui-polish.css)) vs `--gantt-grid-lines` ([gantt.js:900,906](../second_brain/web/gantt.js), [gantt.css:690](../second_brain/web/gantt.css)) — переименовав цветовой токен `--gantt-grid-line` в `--gantt-grid-line-color` во всех **4** местах (`gantt.css:689`, `ui-polish.css:323,529` **и `gantt.js:900`**), чтобы CSS и JS были однозначны.
-4. **Срочно закрыть дрейф `auto`-темы в [ui-polish.css:501-562](../second_brain/web/ui-polish.css):** синхронизировать блок `@media (prefers-color-scheme: dark)` (**`57` селекторов**) с полным набором правил `:root[data-theme="dark"]` (`278–499`, **`201` селектор** — добавить недостающие `144` селектора) до окончательного демонтажа `ui-polish.css` в Волне 2.
-5. **Закрыть `16` недостающих переводов ошибок в [web-messages.en.json](../second_brain/web-messages.en.json):** покрыть все `77` кириллических error/warning-литералов (`81` строка) из `second_brain/interfaces/web/*.py` — к `14` пропущенным `raise`/error-строкам (включая маршруты `/api/stream/desk`, `/api/lifecycle/promote-to-project`, `/api/project-brief`, `/api/inbox/ocr`, `/api/search`, `/api/plan/close-cascade`, `/api/teams/update`, `/api/people/update`, а также `ConflictError` при несовпадении `X-Brain-Vault` и `ValueError` в [webserver.py](../second_brain/interfaces/web/webserver.py)) добавить `weeklyReviewError` ([planning_web.py:249](../second_brain/interfaces/web/planning_web.py) + перевод в `web_language.english_response`) и `closed_message` ([okr_web.py:119](../second_brain/interfaces/web/okr_web.py)).
-6. **Зафиксировать решение по невызываемому `/api/plan/resolution` ([planning_web.py:351](../second_brain/interfaces/web/planning_web.py)):** либо подтвердить, что он сохраняется как внешний/MCP-совместимый HTTP-контракт с покрытием в `tests/test_wave1_resolution_cascade.py`, либо удалить в отдельном согласованном решении (сейчас `0` вызовов из `second_brain/web/` и HTTP-тестов).
-7. **Вынести общий тестовый DOM-мок `tests/helpers/dom-fake.mjs`:** убрать копирование `FakeElement` / `makeElement` / `class Element` из `7` тестовых файлов (`ui-polish.test.mjs`, `gantt-present.test.mjs`, `gantt-detail.test.mjs`, `offplan-gantt.test.mjs`, `report-document.test.mjs`, `report-template-catalog.test.mjs`, `test_web_org.mjs`), сохранив `100%` зелёного прогона.
+1. ✅ **Удалены `9` мёртвых ключей и `1` дубликат `"Убрать"` в [workspace-messages-en.js](../second_brain/web/workspace-messages-en.js):** `'Готовность плана · '`, `'Группировка задач'`, `'Имя или другое название'`, `'Карточка проекта ↗'`, `'Команды человека'`, `'Открыть строку в Obsidian ↗'`, `'Панель сбоку'`, `'Панель снизу'`, `'Создайте его в рабочей админке или через Codex.'` (осталось `1 553` уникальных ключа, `0` дубликатов).
+2. ✅ **Удалены `7` мёртвых CSS-селекторов** из `overview.css`, `workspace.css`, `gantt.css`, `reports.css` и `ui-polish.css`.
+3. ✅ **Исправлены `4` неопределённые, `2` неиспользуемые переменные и `--gantt-grid-line-color` в CSS/JS:**
+   - в [workspace.css](../second_brain/web/workspace.css) заменены `--accent` → `--forest`, `--border` → `--work-stroke`, `--surface-alt` → `--surface-tint`, `--work-accent` → `--forest`;
+   - удалены `--work-cream` ([workspace.css](../second_brain/web/workspace.css)) и `14` определений `--track-line` (`gantt.css`, `gantt-inspector.css`, `ui-polish.css`);
+   - `--gantt-grid-line` переименован в `--gantt-grid-line-color` во всех **4** местах (`gantt.css`, `ui-polish.css` в dark и auto блоках, `gantt.js`), при сохранении `--gantt-grid-lines`.
+4. ✅ **Закрыт дрейф `auto`-темы в [ui-polish.css](../second_brain/web/ui-polish.css) и [app.css](../second_brain/web/app.css):** блок `@media screen and (prefers-color-scheme: dark)` (`:root:not([data-theme="light"])`) синхронизирован 1:1 с `:root[data-theme="dark"]` (`200` селекторов, исправлены `143` недостающих активных селектора, `box-shadow` у `.gantt-layer-picker`, `border-color` у `.markdown-bar`), а `@media print` дополнен сбросом `:root:not([data-theme="light"])`.
+5. ✅ **Закрыты `16` недостающих переводов ошибок в [web-messages.en.json](../second_brain/web-messages.en.json) и `weeklyReviewError` в [web_language.py](../second_brain/interfaces/web/web_language.py):** добавлен AST-тест паритета и HTTP-проверки в [tests/test_interface_language.py](../tests/test_interface_language.py).
+6. ✅ **Сохранён `/api/plan/resolution` ([planning_web.py:351](../second_brain/interfaces/web/planning_web.py)) как внешний/MCP-совместимый HTTP-контракт** с полным HTTP-тестом `test_http_plan_resolution_contract_and_errors` (`200`/`400`/`404`/`409` + `vault_check`) в [tests/test_wave1_resolution_cascade.py](../tests/test_wave1_resolution_cascade.py).
+7. ✅ **Вынесен общий тестовый DOM-мок [tests/helpers/dom-fake.mjs](../tests/helpers/dom-fake.mjs) и покрыт тестами [tests/dom-fake.test.mjs](../tests/dom-fake.test.mjs):** на него переведены все `7` целевых файлов (`ui-polish.test.mjs`, `gantt-present.test.mjs`, `gantt-detail.test.mjs`, `offplan-gantt.test.mjs`, `report-document.test.mjs`, `report-template-catalog.test.mjs`, `test_web_org.mjs`), а также исправлен baseline-тест в [tests/browser/markdown-editor.mjs:196](../tests/browser/markdown-editor.mjs) (чистая CommonMark-ссылка зависимости без `predecessor-id:`).
 
-**Шлюз Волны 0:** `PATH="/opt/homebrew/bin:$PATH" node --test tests/*.mjs` (`115/115` pass), `PATH="/opt/homebrew/bin:$PATH" python3 -m unittest discover -s tests -v` (`0` ошибок, **`0` skipped** — все `9` Chromium E2E тестов выполняются), визуальная проверка `auto`-темы на `#plan/<id>`, `#offplan-gantt` и `#reports`.
+**Шлюз Волны 0 (пройден ✅):** `PATH="/opt/homebrew/bin:$PATH" node --test tests/*.mjs` (`120/120` pass, `0` fail, `0` skipped), `PATH="/opt/homebrew/bin:$PATH" python3 -m unittest discover -s tests -v` (`739/739` pass, `0` fail, **`0` skipped** — все `9` Chromium E2E тестов выполнены), headless Chromium `auto`-theme check на `#overview`, `#plan/<id>`, `#okr?plan=<id>`, `#offplan-gantt`, `#reports` и `@media print` подтвердил 1:1 совпадение computed styles с `data-theme="dark"` и белый фон печати.
 
 ---
 
@@ -264,7 +264,7 @@ second_brain/web/
 
 | Волна / подволна | Роль воркера | Рекомендуемая модель | Режим выполнения | Шлюз приёмки (gate) |
 |---|---|---|---|---|
-| **Волна 0** (мёртвые ключи/CSS, баг `auto`-темы, `--gantt-grid-line`, `16` переводов `web-messages.en.json`, `dom-fake.mjs`) | `fe-cleanup` | **Gemini 4 Neon (XHigh)** | Последовательно (`inherit`) | `node --test tests/*.mjs` (`115+` pass) + `unittest` с `PATH="/opt/homebrew/bin:$PATH"` (`0` skipped) |
+| **Волна 0 ✅** (мёртвые ключи/CSS, баг `auto`-темы, `--gantt-grid-line-color`, `16` переводов `web-messages.en.json`, `dom-fake.mjs` + `dom-fake.test.mjs`, `/api/plan/resolution` HTTP-тест, `markdown-editor.mjs` fix) | `fe-cleanup` | **Gemini 4 Neon (XHigh)** | Последовательно (`inherit`) | Пройдено: `node --test tests/*.mjs` (`120/120`), `unittest` (`739/739`, `0` skipped) |
 | **Волна 1** (`tests/frontend-architecture.test.mjs`, JS+CSS `var(--*)` и `24` allowlist i18n, baseline JSON, `AGENTS.md`, опц. `tsconfig.json`) | `fe-arch-guards` | **Gemini 4 Neon (XHigh)** | Последовательно (`inherit`) | Шлагбаум зелёный на baseline и ловит искусственные нарушения (SCC, размер, `var(--*)`, i18n) |
 | **Волна 2** (`shared/*` примитивы, `tokens.css` + `base.css` из `app.css`, единая тёмная тема + `about`/`guide`/`source`, снос `ui-polish.css`, `.source-lines`) | `fe-core-tokens` | **Gemini 4 Neon (XHigh)** | Последовательно (`inherit`) | `0` `ui-polish.css` и `0` `app.css`, `0` битых токенов, `node --test` + `test_about` + `test_packaging`/`test_mcp_server` + все `9` Chromium E2E тестов (`0` skipped) |
 | **Волна 3а** (декомпозиция `gantt.js`, `offplan-gantt.js`, `gantt-detail.js`, `gantt-okr.js`, сплит CSS на `gantt.css`/`gantt-panels.css`/`okr.css` без правки `workspace.css`/`workspace.html`) | `fe-decomp-gantt` | **Gemini 4 Neon (XHigh)** | Параллельно с `3б` только по непересекающимся файлам (`workspace: "share"`), иначе `3а → 3б` | Файлы `≤ 500` JS / `≤ 450` CSS, функции `≤ 150` L, `gantt` fan-out `≤ 12`, `0` SCC, `@media print` сохранён |
@@ -298,4 +298,4 @@ second_brain/web/
 
 1. **Технологические ограничения неизменны:** сохраняются `dependencies = []` и `Requires-Dist: None` ([pyproject.toml](../pyproject.toml)), отсутствие сборщика/бандлера, тестирование на голом Node ESM (`node --test tests/*.mjs`), запрет прямого чтения `People/` и `Settings/Owner.md` и резервация префикса `/en/` для HTML-роутинга в [intake_web.py:310-322](../second_brain/interfaces/web/intake_web.py).
 2. **Обязательный E2E-контур в шлюзах:** все прогоны приёмки выполняются с `PATH="/opt/homebrew/bin:$PATH"`, чтобы `9` браузерных тестов Chromium CDP (`tests/browser/*.mjs`) выполнялись полностью без `skipped`.
-3. **Предусловие старта Волны 0:** данный документ фиксирует целевой план (`status: proposed`); при переходе к реализации Волны 0 координатор обязан убедиться, что `git status` чист (текущие изменения зафиксированы), а волны запускаются строго по матрице из раздела 7.
+3. **Статус выполнения:** Волна 0 завершена и принята (`status: in_progress`); следующий этап по матрице из раздела 7 — **Волна 1 (`fe-arch-guards`)**. Волны запускаются строго последовательно при чистом `git status`.

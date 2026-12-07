@@ -1,7 +1,6 @@
 :root {
   --work-ink: #293c2e;
   --work-moss: #496947;
-  --work-cream: #efeee2;
   --work-stroke: #d9ddcf;
 }
 .masthead { background: #f7f8f1; position: sticky; top: 0; z-index: 6; }
@@ -95,11 +94,10 @@ input[type=checkbox] { accent-color: var(--forest); }
 .project-updates .work-heading { font-size: 23px; margin: 0 0 6px; }
 .project-updates-heading { display: flex; gap: 12px; align-items: baseline; }
 .project-updates p { margin-block: 4px 8px; }
-.project-brief-text { font-size: 17px; line-height: 1.5; }
 .project-event-list { list-style: none; padding: 0; margin: 0 0 8px; }
 .project-event-list li { padding: 5px 0 9px 13px; border-left: 2px solid var(--work-stroke); }
 .stream-desk-list { list-style: none; padding: 0; margin: 0 0 10px; display: grid; gap: 8px; }
-.stream-desk-item { padding: 6px 0 6px 12px; border-left: 2px solid var(--work-accent, var(--work-stroke)); }
+.stream-desk-item { padding: 6px 0 6px 12px; border-left: 2px solid var(--forest); }
 .stream-desk-row { display: flex; gap: 10px; justify-content: space-between; align-items: baseline; flex-wrap: wrap; }
 .stream-desk-content { flex: 1 1 12rem; min-width: 0; }
 .stream-desk-actions { display: flex; gap: 10px; align-items: baseline; font-size: 13px; flex-shrink: 0; }
@@ -215,10 +213,6 @@ summary.folder-row:is(:hover,:focus-visible) { background: #edf2e6; }
   .intake-lines { max-height: 42vh; }
 }
 @media (max-width: 650px) {
-  .work-stats.with-people { grid-template-columns: 1fr 1fr; }
-  .with-people .work-stat { display: flex; }
-  .with-people .work-stat:nth-child(3) { border-left: 0; }
-  .with-people .work-stat:nth-child(n+3) { border-top: 1px solid #cdd4c1; }
   .intake-properties { grid-template-columns: 1fr; }
 }
 .inbox-capture, .inbox-bottom { display: grid; gap: 18px; grid-template-columns: minmax(0,1.25fr) minmax(0,.85fr); }
@@ -339,7 +333,7 @@ body.gantt-present .masthead { display: none; }
 .offplan-row-meta { font-size: .8rem; color: var(--muted, #5c6860); margin-top: .15rem; }
 .offplan-task-indent { padding-left: 1.5rem; }
 .offplan-task-meta { font-size: .78rem; color: var(--muted, #5c6860); }
-.offplan-project-bar { background: var(--accent, #2e6b47); opacity: .88; height: .7rem; border-radius: 999px; }
+.offplan-project-bar { background: var(--forest); opacity: .88; height: .7rem; border-radius: 999px; }
 .offplan-task-bar { height: .55rem; opacity: .78; border-radius: 999px; }
 .offplan-nodates { font-size: .78rem; color: var(--muted, #5c6860); padding-left: .4rem; }
 .offplan-dir-toggle { font-weight: 600; }
@@ -347,10 +341,10 @@ body.gantt-present .masthead { display: none; }
 .offplan-project-row.is-closed { opacity: .65; }
 .offplan-suggestions { margin-top: 1.25rem; }
 .offplan-suggestions-heading { margin-top: 0; font-size: 1.05rem; }
-.offplan-suggestions-group + .offplan-suggestions-group { margin-top: 1rem; padding-top: .85rem; border-top: 1px solid var(--border, rgba(0,0,0,.1)); }
+.offplan-suggestions-group + .offplan-suggestions-group { margin-top: 1rem; padding-top: .85rem; border-top: 1px solid var(--work-stroke); }
 .offplan-suggestion-list { list-style: none; padding: 0; margin: .5rem 0 0; display: grid; gap: .6rem; }
-.offplan-suggestion-item { display: flex; justify-content: space-between; align-items: flex-start; gap: .75rem; flex-wrap: wrap; padding: .6rem .75rem; border: 1px solid var(--border, rgba(0,0,0,.12)); border-radius: 8px; }
+.offplan-suggestion-item { display: flex; justify-content: space-between; align-items: flex-start; gap: .75rem; flex-wrap: wrap; padding: .6rem .75rem; border: 1px solid var(--work-stroke); border-radius: 8px; }
 .offplan-suggestion-body { flex: 1 1 260px; min-width: 0; }
 .offplan-suggestion-title { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; }
 .offplan-suggestion-actions { display: flex; gap: .45rem; align-items: center; }
-.offplan-badge { display: inline-block; font-size: .72rem; font-weight: 600; padding: .1rem .45rem; border-radius: 999px; background: var(--surface-alt, rgba(46,107,71,.12)); color: var(--accent, #2e6b47); }
+.offplan-badge { display: inline-block; font-size: .72rem; font-weight: 600; padding: .1rem .45rem; border-radius: 999px; background: var(--surface-tint); color: var(--forest); }

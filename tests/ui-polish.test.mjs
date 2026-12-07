@@ -18,114 +18,11 @@ import {
   searchResultRoute
 } from "../second_brain/web/command-palette.js";
 import {buildAttentionModel, renderOverviewAttention} from "../second_brain/web/overview-attention.js";
-
-function makeElement(tag, className = "", textContent = "") {
-  const listeners = new Map();
-  const classes = new Set(className ? className.split(/\s+/).filter(Boolean) : []);
-  const el = {
-    tagName: tag.toUpperCase(),
-    get className() { return [...classes].join(" "); },
-    set className(v) { classes.clear(); for (const c of String(v || "").split(/\s+/).filter(Boolean)) classes.add(c); },
-    classList: {
-      add(...names) { names.forEach(n => classes.add(n)); },
-      remove(...names) { names.forEach(n => classes.delete(n)); },
-      toggle(name, force) { const next = force === undefined ? !classes.has(name) : Boolean(force); next ? classes.add(name) : classes.delete(name); return next; },
-      contains(name) { return classes.has(name); }
-    },
-    textContent,
-    children: [],
-    attrs: {},
-    dataset: {},
-    style: {},
-    isConnected: true,
-    open: false,
-    parentElement: null,
-    get childElementCount() { return this.children.length; },
-    get firstElementChild() { return this.children[0] || null; },
-    setAttribute(k, v) { this.attrs[k] = String(v); },
-    getAttribute(k) { return this.attrs[k] ?? null; },
-    append(...items) {
-      for (const item of items) {
-        if (!item) continue;
-        if (typeof item === "object") item.parentElement = this;
-        this.children.push(item);
-      }
-    },
-    prepend(...items) {
-      for (const item of items.reverse()) {
-        if (!item) continue;
-        if (typeof item === "object") item.parentElement = this;
-        this.children.unshift(item);
-      }
-    },
-    replaceChildren(...items) {
-      this.children = [];
-      this.append(...items);
-    },
-    remove() {
-      this.isConnected = false;
-      if (this.parentElement) {
-        const idx = this.parentElement.children.indexOf(this);
-        if (idx >= 0) this.parentElement.children.splice(idx, 1);
-      }
-    },
-    addEventListener(type, fn) {
-      if (!listeners.has(type)) listeners.set(type, []);
-      listeners.get(type).push(fn);
-    },
-    dispatch(type, event = {}) {
-      const ev = {preventDefault() { this.defaultPrevented = true; }, defaultPrevented: false, target: this, currentTarget: this, ...event};
-      for (const fn of listeners.get(type) || []) fn(ev);
-      return ev;
-    },
-    click() { return this.dispatch("click"); },
-    focus() { el._focused = true; },
-    showModal() { this.open = true; },
-    close() { this.open = false; },
-    querySelectorAll(sel) {
-      const out = [];
-      const cls = sel.startsWith(".") ? sel.slice(1) : null;
-      const walk = node => {
-        for (const ch of node.children || []) {
-          if (typeof ch !== "object") continue;
-          if (cls && ch.classList?.contains(cls)) out.push(ch);
-          walk(ch);
-        }
-      };
-      walk(this);
-      return out;
-    }
-  };
-  return el;
-}
-
-function makeUI(doc) {
-  const node = (tag, cls = "", text = "") => {
-    const el = makeElement(tag, cls, text);
-    el.ownerDocument = doc;
-    return el;
-  };
-  const button = (text, cls, action) => {
-    const b = node("button", cls, text);
-    b.type = "button";
-    b.addEventListener("click", action);
-    return b;
-  };
-  const link = (text, href, cls = "") => {
-    const a = node("a", cls, text);
-    a.href = href;
-    return a;
-  };
-  return {node, button, link};
-}
+import {createDocument, createMemoryStorage, makeElement, makeUI} from "./helpers/dom-fake.mjs";
 
 test("theme helpers cycle modes, persist preferences, and update document metadata", () => {
-  const store = new Map();
-  const storage = {
-    getItem: k => store.has(k) ? store.get(k) : null,
-    setItem: (k, v) => store.set(k, v),
-    removeItem: k => store.delete(k)
-  };
+  const storage = createMemoryStorage();
+  const store = storage.map;
   assert.equal(readThemePreference(storage), "auto");
   assert.equal(nextThemeMode("auto"), "light");
   assert.equal(nextThemeMode("light"), "dark");
@@ -136,10 +33,9 @@ test("theme helpers cycle modes, persist preferences, and update document metada
   assert.equal(readThemePreference(storage), "dark");
 
   const meta = makeElement("meta");
-  const doc = {
-    documentElement: {dataset: {}},
-    querySelector: sel => sel === 'meta[name="theme-color"]' ? meta : null
-  };
+  meta.setAttribute("name", "theme-color");
+  const doc = createDocument();
+  doc.head.append(meta);
   const darkRes = applyTheme("dark", doc, () => ({matches: false}));
   assert.deepEqual(darkRes, {mode: "dark", dark: true});
   assert.equal(doc.documentElement.dataset.theme, "dark");
@@ -228,22 +124,7 @@ test("command palette filters quick commands, queries /api/search, and navigates
   assert.ok(filterQuickCommands(cmds, "отчеты").some(c => c.id === "nav-reports"));
   assert.ok(filterQuickCommands(cmds, "тема").some(c => c.id === "act-theme"));
 
-  const body = makeElement("body");
-  const docListeners = new Map();
-  const doc = {
-    body,
-    activeElement: null,
-    querySelector: () => null,
-    addEventListener(type, fn) {
-      if (!docListeners.has(type)) docListeners.set(type, []);
-      docListeners.get(type).push(fn);
-    },
-    dispatch(type, event) {
-      const ev = {preventDefault() { this.defaultPrevented = true; }, defaultPrevented: false, ...event};
-      for (const fn of docListeners.get(type) || []) fn(ev);
-      return ev;
-    }
-  };
+  const doc = createDocument();
   const ui = makeUI(doc);
   const container = makeElement("div");
   container.ownerDocument = doc;
@@ -328,8 +209,8 @@ test("attention dashboard builds urgent signals, upcoming tasks, and calm state"
 });
 
 test("showToast renders non-blocking toasts, caps stack at 3, and dismisses cleanly", () => {
-  const body = makeElement("body");
-  const doc = {body, createElement: tag => makeElement(tag)};
+  const doc = createDocument();
+  const body = doc.body;
   const t1 = showToast("Первое", {kind: "ok", duration: 0, doc});
   showToast("Второе", {duration: 0, doc});
   showToast("Третье", {duration: 0, doc});

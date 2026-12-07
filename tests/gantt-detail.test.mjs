@@ -5,25 +5,10 @@ import {taskInspector} from "../second_brain/web/gantt-detail.js";
 import {snapshotInspector} from "../second_brain/web/gantt-cycle.js";
 import {evidence} from "../second_brain/web/gantt-okr-source.js";
 import {planSourceLink} from "../second_brain/web/note-links.js";
+import {createDocument, makeElement, makeUI} from "./helpers/dom-fake.mjs";
 
-class Element {
-  constructor(tag, cls, text) { this.tag = tag; this.className = cls; this.children = text ? [text] : []; }
-  set textContent(text) { this.children = [text]; }
-  get textContent() { return this.children.map(c => typeof c === "string" ? c : c.textContent).join(""); }
-  get childNodes() { return this.children.map(c => typeof c === "string" ? {nodeType: 3, textContent: c} : c); }
-  get tagName() { return this.tag.toUpperCase(); }
-  get lastElementChild() { return this.children.filter(c => c instanceof Element).at(-1); }
-  append(...children) { this.children.push(...children); }
-  replaceChildren(...children) { this.children = children; }
-  setAttribute(key, value) { this[key] = value; }
-  addEventListener(event, fn) { this[event] = fn; }
-  *all() {
-    yield this;
-    for (const child of this.children) if (child instanceof Element) yield* child.all();
-  }
-}
-const node = (tag, cls, text) => new Element(tag, cls, text);
-const ui = {node, button: label => node("button", "", label), link: (label, href) => Object.assign(node("a", "", label), {href})};
+const node = (tag, cls, text) => makeElement(tag, cls, text);
+const ui = makeUI(null, {button: label => node("button", "", label)});
 const path = "Tasks/Operations/Launch.md";
 const row = {id: "launch", title: "Запуск", path, kind: "task"};
 const plan = {items: [row]};
@@ -50,7 +35,7 @@ test("Gantt source actions link directly to the verified source route", () => {
 });
 const readiness = {value:"0", date:"2026-11-03", kind:"estimate", reason:"Проверка ещё впереди."};
 function render(extra = {}, options = {}) {
-  globalThis.document = {createElement: node};
+  globalThis.document = createDocument();
   const task = {...row, latest:[], latestTotal:0, relations: {predecessors:[], successors:[]}, ...extra};
   return taskInspector({...ui, ...options}, {row, root, plan, task}).element;
 }
@@ -80,12 +65,12 @@ test("named fields and journal operations remain readable with Markdown and evid
 test("compact sections start on the brief and the selected work can switch to history or dates", () => {
   const panel = render({}, {button: (label, cls, click) => Object.assign(node("button", cls, label), {click})});
   const tabs = [...panel.all()].filter(e => e.className === "gantt-inspector-tab");
-  assert.equal(panel["data-pane"], "brief");
+  assert.equal(panel.getAttribute("data-pane"), "brief");
   for (const tab of tabs) {
     tab.click();
-    assert.equal(panel["data-pane"], tab.value);
-    assert.deepEqual(tabs.filter(t => t["aria-pressed"] === "true"), [tab]);
-    assert.ok([...panel.all()].some(e => e.id === tab["aria-controls"]));
+    assert.equal(panel.getAttribute("data-pane"), tab.value);
+    assert.deepEqual(tabs.filter(t => t.getAttribute("aria-pressed") === "true"), [tab]);
+    assert.ok([...panel.all()].some(e => e.id === tab.getAttribute("aria-controls")));
   }
 });
 
@@ -140,7 +125,7 @@ test("task, KR and closed plan open the cited Inbox original in a new browser ta
       assert.equal(url.searchParams.get("start"), "4");
       assert.equal(a.target, "_blank");
       assert.equal(a.rel, "noopener");
-      assert.equal(a.click, undefined);
+      assert.equal(a.hasEventListener("click"), false);
     }
     for (const broken of [{unavailable:true}, {id:"another-id"}, {line:0}]) {
       const panel = evidence(ui, root, {...source, ...broken, href:"https://other.example/"});
@@ -164,7 +149,7 @@ test("native Markdown evidence opens its verified document URL in the browser", 
 });
 
 test("aggregate rows edit their own journal and frozen rows expose only the recorded slice", () => {
-  globalThis.document = {createElement:node};
+  globalThis.document = createDocument();
   const group = {kind:"key_result", label:"КР", id:"quality", progress:{value:44,hasEstimates:true}, rows:[row]};
   const task = {id:"quality", title:"Стабильность", path:"Plans/Result.md", brief:{text:"Результат сверили."},
     latest:[{text:"Проверен график",date:"2026-11-20"}],latestTotal:1};
@@ -211,7 +196,7 @@ test("brief fields split plain semicolon-delimited items and preserve inline Mar
 });
 
 test("nested work events load only when expanded and keep task links and evidence separate from the row journal", async () => {
-  globalThis.document = {createElement:node};
+  globalThis.document = createDocument();
   const calls = [], chosen = [];
   const group = {kind:"plan", label:"План", id:"period", rows:[row]};
   const controls = {...ui, button:(label, cls, click) => Object.assign(node("button",cls,label), {click})};
@@ -228,7 +213,7 @@ test("nested work events load only when expanded and keep task links and evidenc
   assert.equal(nested.open,false);
   assert.deepEqual(calls,[]);
   nested.isConnected = nested.open = true;
-  nested.toggle();
+  nested.dispatch("toggle");
   await new Promise(resolve => setImmediate(resolve));
   const find = (tag, text) => [...nested.all()].find(n => n.tag === tag && n.textContent === text);
   assert.deepEqual(calls,[0]);
@@ -239,7 +224,7 @@ test("nested work events load only when expanded and keep task links and evidenc
   await find("button","Показать ещё").click();
   assert.deepEqual(calls,[0,1]);
   assert.ok(find("button","Показать ещё").hidden);
-  nested.open = false; nested.toggle(); nested.open = true; nested.toggle();
+  nested.open = false; nested.dispatch("toggle"); nested.open = true; nested.dispatch("toggle");
   assert.deepEqual(calls,[0,1]);
   const frozen = taskInspector(controls,{...base,task:{...base.task,readOnly:true}}).element;
   assert.ok(![...frozen.all()].some(n => n.className === "gantt-work-events"));

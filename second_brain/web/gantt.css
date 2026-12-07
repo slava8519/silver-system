@@ -127,7 +127,6 @@ body.gantt-present .gantt-events > .gantt-event > .gantt-event-head > .gantt-act
 body.gantt-present .gantt-dependencies > .gantt-pane-heading > .gantt-action,
 body.gantt-present .gantt-dependencies > .gantt-action { display: none; }
 .gantt-okr-filter { min-width: 7.5rem; width: clamp(9.5rem,14.5vw,15.5rem); max-width: 100%; text-overflow: ellipsis; }
-.gantt-tree-unlinked { margin-inline-start: 6px; font-size: 11px; color: #61705f; }
 .gantt-tree-kind { color: #53674e; font-size: 11px; flex-shrink: 0; }
 .gantt-tree-toggle, .gantt-tree-reference { border: 0; background: transparent; color: #415d43; cursor: pointer; }
 .gantt-tree-toggle { float: left; height: 26px; width: 24px; }
@@ -248,15 +247,15 @@ body.gantt-present .gantt-task, body.gantt-present .gantt-fold { min-height: 30p
 .legend-completed { transform: rotate(-45deg); }
 .legend-now { height: 13px; border-left: 1.5px solid #b93c37; }
 
-.gantt-board { --track-bg:#e4edf5; --track-line:#738da2; --track-fill:#285d84; }
-.gantt-board :is(.has-completion,.has-finished) { --track-bg:#ddebdc; --track-line:#6f987a; --track-fill:#2e7147; }
-.gantt-board .has-delay { --track-bg:#f7e7cf; --track-line:#a97b3f; --track-fill:#935a16; }
-.gantt-board .has-overdue { --track-bg:#f6deda; --track-line:#ae665c; --track-fill:#ab3933; }
-.gantt-board :is(.has-closed,.has-cancelled) { --track-bg:#ebeeed; --track-line:#89948f; --track-fill:#687570; }
+.gantt-board { --track-bg:#e4edf5; --track-fill:#285d84; }
+.gantt-board :is(.has-completion,.has-finished) { --track-bg:#ddebdc; --track-fill:#2e7147; }
+.gantt-board .has-delay { --track-bg:#f7e7cf; --track-fill:#935a16; }
+.gantt-board .has-overdue { --track-bg:#f6deda; --track-fill:#ab3933; }
+.gantt-board :is(.has-closed,.has-cancelled) { --track-bg:#ebeeed; --track-fill:#687570; }
 .has-overdue .gantt-percent { color:#9e2c29; }
 .has-overdue .gantt-percent::before { content:"!"; margin-inline-end:4px; }
 :is(.has-closed,.has-cancelled) .gantt-percent::before { content:"×"; margin-inline-end:4px; }
-.gantt-board .gantt-group { --track-bg:#dce3e7; --track-line:#788e98; --track-fill:#3d5b6b; }
+.gantt-board .gantt-group { --track-bg:#dce3e7; --track-fill:#3d5b6b; }
 .gantt-grid .gantt-percent, .gantt-list-grid .gantt-percent { width:6.25rem; padding:4px 10px; box-sizing:border-box; text-align:right; white-space:nowrap; overflow-wrap:normal; font:500 13px/1.3 var(--sans); font-variant-numeric:tabular-nums; border-right:1px solid #cbd5c5; }
 .gantt-percent { color:#334c5e; }
 :is(.has-completion,.has-finished) .gantt-percent { color:#245e3a; }
@@ -490,7 +489,7 @@ body.gantt-present .gantt-task, body.gantt-present .gantt-fold { min-height: 30p
 }
 
 .okr-editor { margin: 10px 0 0; }
-.okr-editor > summary, .okr-unlinked > summary { cursor: pointer; width: fit-content; max-width: 100%; padding: 5px 0; }
+.okr-editor > summary { cursor: pointer; width: fit-content; max-width: 100%; padding: 5px 0; }
 .okr-form { display: grid; gap: 12px; margin-top: 9px; max-width: 640px; padding: clamp(12px,2vw,18px); border: 1px solid var(--work-stroke); border-radius: 9px; background: #f5f6ee; }
 .okr-form > :empty { display: none; }
 .okr-metric-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
@@ -505,8 +504,6 @@ body.gantt-present .gantt-task, body.gantt-present .gantt-fold { min-height: 30p
 .okr-pager button { border: 0; padding: 3px; background: transparent; cursor: pointer; }
 .okr-pager button:disabled { opacity: .45; cursor: default; }
 .okr-picker > p:empty { display: none; }
-.okr-panel { max-width: 900px; margin-bottom: 16px; overflow-wrap: anywhere; }
-.okr-panel .record-row:last-child { padding-bottom: 0; }
 .okr-work-list { margin: 0; padding: 0; list-style: none; }
 .okr-period-head { margin: 4px 0 20px; align-items: end; }
 .okr-period-head .work-vault { margin-bottom: 4px; }
@@ -686,7 +683,7 @@ body.gantt-present .gantt-task, body.gantt-present .gantt-fold { min-height: 30p
   .activity-tab {min-height:36px;}
 }
 
-.gantt-grid { --gantt-grid-line: #e3e8e5; --gantt-month-line: #cbd3cf; }
+.gantt-grid { --gantt-grid-line-color: #e3e8e5; --gantt-month-line: #cbd3cf; }
 .gantt-grid .gantt-lane { background-image: var(--gantt-grid-lines); background-repeat: no-repeat; }
 .gantt-axis-months { position: relative; height: 20px; overflow: hidden; text-align: left; }
 .gantt-axis-month {

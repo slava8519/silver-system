@@ -64,6 +64,8 @@ def english_response(path, data):
     if path == "/api/record" and "warnings" in (data.get("projectUpdates") or {}):
         updates = data["projectUpdates"]
         result["projectUpdates"] = {**updates, "warnings": [_warning(w) for w in updates["warnings"]]}
+    if path == "/api/plan" and isinstance(data.get("weeklyReviewError"), str):
+        result["weeklyReviewError"] = english_message(data["weeklyReviewError"])
     if path == "/api/plan/scenario/preview" and "rows" in data:
         result["rows"] = [{**row, "reason": english_message(row["reason"])} for row in data["rows"]]
     return result

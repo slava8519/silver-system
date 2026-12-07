@@ -89,7 +89,7 @@
 }
 .gantt-percent-edit:is(:hover, :focus-visible) { background: #e4ece2; text-decoration-style: solid; }
 .gantt-readiness-edit { margin-inline-start: 8px; }
-.gantt-board .gantt-excluded { --track-bg: #e9ece9; --track-fill: #7b847d; --track-line: #a0a99e; }
+.gantt-board .gantt-excluded { --track-bg: #e9ece9; --track-fill: #7b847d; }
 .gantt-excluded :is(.gantt-task-title, .gantt-group-label, .gantt-tree-reference) {
   color: #566159; text-decoration: line-through;
 }

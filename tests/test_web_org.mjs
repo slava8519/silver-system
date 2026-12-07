@@ -8,70 +8,9 @@ import {
   renderOrgChainPanel,
   renderOrgTree,
 } from "../second_brain/web/org-tree.js";
+import {makeUI} from "./helpers/dom-fake.mjs";
 
-function makeElement(tag, className = "", textContent = "") {
-  const listeners = new Map();
-  const classes = new Set(className ? className.split(/\s+/).filter(Boolean) : []);
-  const el = {
-    tagName: tag.toUpperCase(),
-    get className() { return [...classes].join(" "); },
-    set className(v) { classes.clear(); for (const c of String(v || "").split(/\s+/).filter(Boolean)) classes.add(c); },
-    classList: {
-      add(...names) { names.forEach(n => classes.add(n)); },
-      remove(...names) { names.forEach(n => classes.delete(n)); },
-      contains(name) { return classes.has(name); },
-    },
-    textContent,
-    children: [],
-    attrs: {},
-    dataset: {},
-    style: {},
-    open: false,
-    setAttribute(k, v) { this.attrs[k] = String(v); },
-    getAttribute(k) { return this.attrs[k] ?? null; },
-    append(...items) {
-      for (const item of items) {
-        if (item !== undefined && item !== null) this.children.push(item);
-      }
-    },
-    addEventListener(type, fn) {
-      if (!listeners.has(type)) listeners.set(type, []);
-      listeners.get(type).push(fn);
-    },
-    click() {
-      const ev = {preventDefault() { this.defaultPrevented = true; }, defaultPrevented: false};
-      for (const fn of listeners.get("click") || []) fn(ev);
-      return ev;
-    },
-    textAll() {
-      const own = typeof this.textContent === "string" ? this.textContent : "";
-      const kids = this.children.map(c => (typeof c === "string" ? c : c.textAll())).join(" ");
-      return (own + " " + kids).trim();
-    },
-    findAll(pred) {
-      const out = [];
-      const walk = cur => {
-        if (pred(cur)) out.push(cur);
-        for (const ch of cur.children || []) {
-          if (ch && typeof ch === "object") walk(ch);
-        }
-      };
-      walk(this);
-      return out;
-    },
-  };
-  return el;
-}
-
-const ui = {
-  node: (tag, cls = "", txt = "") => makeElement(tag, cls, txt),
-  link: (txt, href, cls = "") => {
-    const a = makeElement("a", cls, txt);
-    a.href = href;
-    return a;
-  },
-  counted: (n, forms) => `${n} ${n === 1 ? forms[0] : (n >= 2 && n <= 4 ? forms[1] : forms[2])}`,
-};
+const ui = makeUI();
 
 const sampleTree = {
   totalUnits: 3,

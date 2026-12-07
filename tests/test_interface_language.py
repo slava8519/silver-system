@@ -1,8 +1,10 @@
+import ast
 from contextlib import contextmanager
 from http.client import HTTPConnection
 from http.cookies import SimpleCookie
 import json
 from pathlib import Path
+import re
 import tempfile
 import threading
 import unittest
@@ -30,6 +32,17 @@ def get(port, path, headers=None):
     connection = HTTPConnection("127.0.0.1", port, timeout=5)
     try:
         connection.request("GET", path, headers=headers or {})
+        response = connection.getresponse()
+        return response.status, response.headers, response.read().decode()
+    finally:
+        connection.close()
+
+
+def post(port, path, payload, headers=None):
+    connection = HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        merged = {"Content-Type": "application/json", **(headers or {})}
+        connection.request("POST", path, body=json.dumps(payload).encode("utf-8"), headers=merged)
         response = connection.getresponse()
         return response.status, response.headers, response.read().decode()
     finally:
@@ -88,3 +101,80 @@ class InterfaceLanguageTests(unittest.TestCase):
         self.assertEqual(web_language.english_message("Хранилище не найдено: Мои записи"), "Vault not found: Мои записи")
         self.assertEqual(web_language.request_language({"Host": "localhost:123", "Referer": "http://example.test/?lang=en"},
                                                        {"lang": "../../en"}, "a" * 64, "ru"), "ru")
+
+    def test_web_adapter_diagnostics_have_english_translations(self):
+        cyrillic = re.compile(r"[А-Яа-яЁё]")
+        web_dir = Path(__file__).resolve().parents[1] / "second_brain" / "interfaces" / "web"
+
+        def render_node(node):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                return node.value if cyrillic.search(node.value) else None
+            if isinstance(node, ast.JoinedStr):
+                parts = []
+                for value in node.values:
+                    if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                        parts.append(value.value)
+                    else:
+                        parts.append("sample")
+                joined = "".join(parts)
+                return joined if cyrillic.search(joined) else None
+            return None
+
+        missing = []
+        for py_path in sorted(web_dir.glob("*.py")):
+            tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
+            for node in ast.walk(tree):
+                candidates = []
+                if isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call):
+                    candidates.extend(node.exc.args)
+                elif isinstance(node, ast.Call):
+                    for kw in node.keywords:
+                        if kw.arg == "closed_message":
+                            candidates.append(kw.value)
+                    if isinstance(node.func, ast.Attribute) and node.func.attr == "_send":
+                        for arg in node.args:
+                            if isinstance(arg, ast.Dict):
+                                for k, v in zip(arg.keys, arg.values):
+                                    if isinstance(k, ast.Constant) and k.value == "error":
+                                        candidates.append(v)
+                elif isinstance(node, ast.Assign):
+                    for target in node.targets:
+                        if (
+                            isinstance(target, ast.Subscript)
+                            and isinstance(target.slice, ast.Constant)
+                            and target.slice.value == "weeklyReviewError"
+                        ):
+                            candidates.append(node.value)
+                for cand in candidates:
+                    sample = render_node(cand)
+                    if sample is None:
+                        continue
+                    translated = web_language.english_message(sample)
+                    if cyrillic.search(translated):
+                        missing.append(f"{py_path.name}:{cand.lineno}: {sample!r} -> {translated!r}")
+        self.assertEqual(missing, [], "Untranslated web adapter diagnostics:\n" + "\n".join(missing))
+
+    def test_english_response_and_http_diagnostics_cover_plan_and_adapter_errors(self):
+        translated_plan = web_language.english_response(
+            "/api/plan",
+            {"status": "closed", "weeklyReviewError": "Не удалось прочитать выпуски из Reports."},
+        )
+        self.assertEqual(
+            translated_plan["weeklyReviewError"],
+            "Could not read report issues from Reports.",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = storage.initialize(Path(tmp) / "Vault", language="ru")
+            with running(root) as port:
+                status, _, body = post(port, "/api/plan/resolution", {}, {"X-Brain-Language": "en"})
+                self.assertEqual((status, json.loads(body)["error"]), (400, "Specify kind, id, and resolution."))
+                status, _, body = post(port, "/api/stream/desk", {"action": "bad"}, {"X-Brain-Language": "en"})
+                self.assertEqual(
+                    (status, json.loads(body)["error"]),
+                    (400, "Specify action as add or close for /api/stream/desk."),
+                )
+                status, _, body = get(port, "/api/workspace", {"X-Brain-Language": "en", "X-Brain-Vault": "wrong"})
+                self.assertEqual(
+                    (status, json.loads(body)["error"]),
+                    (409, "Another vault is open on this port. Refresh the page."),
+                )

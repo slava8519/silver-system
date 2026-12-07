@@ -40,11 +40,13 @@ class Wave1ResolutionAndCascadeTests(unittest.TestCase):
         self.assertFalse(resp.get("isError"), f"MCP tool {name} failed: {resp}")
         return resp["structuredContent"]
 
-    def _http(self, server, method: str, path: str, payload: dict | None = None):
+    def _http(self, server, method: str, path: str, payload: dict | None = None, headers: dict[str, str] | None = None):
         conn = HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
         body = json.dumps(payload).encode("utf-8") if payload is not None else None
-        headers = {"Content-Type": "application/json"} if payload is not None else {}
-        conn.request(method, path, body=body, headers=headers)
+        req_headers = {"Content-Type": "application/json"} if payload is not None else {}
+        if headers:
+            req_headers.update(headers)
+        conn.request(method, path, body=body, headers=req_headers)
         resp = conn.getresponse()
         raw = resp.read().decode("utf-8")
         conn.close()
@@ -357,6 +359,161 @@ class Wave1ResolutionAndCascadeTests(unittest.TestCase):
         # Rename the cited decision note -> resolution.source.path rewrites cleanly & vault_check stays 0!
         note_rec = storage.read_record(note)
         lifecycle.rename_record(self.root, note_rec["id"], note_rec["revision"], "Протокол приёмки ЕКЦ финал")
+        report = vault_check.check_vault(self.root)
+        self.assertEqual(report["issues"]["total"], 0, f"Unexpected vault_check issues: {report['issues']}")
+
+    def test_http_plan_resolution_contract_and_errors(self):
+        plan_svc = planning.Planning(self.root)
+        proj_path = storage.create(
+            self.root, "project", "Запуск нового стенда",
+            direction=self.dir_it, status="В работе", next_step="Подготовить конфиг",
+        )
+        proj = storage.read_record(proj_path)
+        task = plan_svc.create_task("Проверить квоты кластера", direction=self.dir_it, project=proj["id"])
+        note_path = storage.create(
+            self.root, "note", "Решение по стенду",
+            "2026-11-20 — по квотам сделано 40% проверок.\n"
+            "2026-11-28 — заказчик принял результаты проверки квот.\n",
+            direction=self.dir_it,
+        )
+        okr_progress.Progress(self.root).set_readiness(
+            task["id"],
+            value="40",
+            date="2026-11-20",
+            kind="fact",
+            actor="ai",
+            revision=task["revision"],
+            source=self._source(note_path, "2026-11-20 — по квотам сделано 40%"),
+        )
+        task_after = plan_svc.task(task["id"])
+        source = self._source(note_path, "заказчик принял результаты проверки квот")
+
+        server, _thread = webserver.start_background(self.root, port=0)
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+
+        # Validation errors (400)
+        st, err = self._http(server, "POST", "/api/plan/resolution", {"kind": "task", "id": task["id"]})
+        self.assertEqual(st, 400)
+        self.assertIn("error", err)
+
+        st, err = self._http(
+            server,
+            "POST",
+            "/api/plan/resolution",
+            {"kind": "task", "id": task["id"], "resolution": "cancelled", "extra": True},
+            headers={"X-Brain-Language": "en"},
+        )
+        self.assertEqual(st, 400)
+        self.assertEqual(err["error"], "Specify kind, id, and resolution.")
+
+        st, err = self._http(
+            server,
+            "POST",
+            "/api/plan/resolution",
+            {"kind": "key_result", "id": task["id"], "resolution": "measured"},
+        )
+        self.assertEqual(st, 400)
+        self.assertIn("error", err)
+
+        st, err = self._http(
+            server,
+            "POST",
+            "/api/plan/resolution",
+            {"kind": "task", "id": task["id"], "resolution": "bogus"},
+        )
+        self.assertEqual(st, 400)
+        self.assertIn("error", err)
+
+        st, err = self._http(
+            server,
+            "POST",
+            "/api/plan/resolution",
+            {"kind": "task", "id": task["id"], "resolution": "accepted_by_stakeholder", "reason": "Ок"},
+        )
+        self.assertEqual(st, 400)
+        self.assertIn("error", err)
+
+        # Conflict (409) & Not Found (404)
+        st, err = self._http(
+            server,
+            "POST",
+            "/api/plan/resolution",
+            {
+                "kind": "task",
+                "id": task["id"],
+                "resolution": "cancelled",
+                "reason": "Устаревшая версия",
+                "revision": "0" * 64,
+            },
+        )
+        self.assertEqual(st, 409)
+        self.assertIn("error", err)
+
+        st, err = self._http(
+            server,
+            "POST",
+            "/api/plan/resolution",
+            {
+                "kind": "task",
+                "id": "missing-task-id",
+                "resolution": "cancelled",
+                "reason": "Не существует",
+            },
+        )
+        self.assertEqual(st, 404)
+        self.assertIn("error", err)
+
+        # Valid task resolution (200)
+        st, task_res = self._http(
+            server,
+            "POST",
+            "/api/plan/resolution",
+            {
+                "kind": "task",
+                "id": task["id"],
+                "resolution": "accepted_by_stakeholder",
+                "date": "2026-11-28",
+                "reason": "Заказчик принял проверку квот",
+                "source": source,
+                "revision": task_after["revision"],
+            },
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(task_res["action"], "set_resolution")
+        self.assertEqual(task_res["kind"], "task")
+        self.assertEqual(task_res["resolution"], "accepted_by_stakeholder")
+        self.assertEqual(task_res["item"]["id"], task["id"])
+        self.assertEqual(task_res["item"]["resolution"], "accepted_by_stakeholder")
+        self.assertEqual(task_res["item"]["completed"], "2026-11-28")
+        self.assertEqual(task_res["item"]["factualReadiness"], "40")
+        self.assertNotEqual(task_res["item"]["revision"], task_after["revision"])
+
+        # Valid project resolution (200)
+        st, proj_res = self._http(
+            server,
+            "POST",
+            "/api/plan/resolution",
+            {
+                "kind": "project",
+                "id": proj["id"],
+                "resolution": "cancelled",
+                "date": "2026-11-29",
+                "reason": "Стенд перенесён",
+                "revision": proj["revision"],
+            },
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(proj_res["action"], "set_resolution")
+        self.assertEqual(proj_res["kind"], "project")
+        self.assertEqual(proj_res["item"]["id"], proj["id"])
+        self.assertEqual(proj_res["item"]["status"], "cancelled")
+        self.assertEqual(proj_res["item"]["resolution"], "cancelled")
+        self.assertTrue(proj_res["item"]["clearedNextStep"])
+        proj_card = storage.read_record(proj_path)
+        self.assertEqual(proj_card["status"], "cancelled")
+        self.assertEqual(proj_card["resolution"], "cancelled")
+
         report = vault_check.check_vault(self.root)
         self.assertEqual(report["issues"]["total"], 0, f"Unexpected vault_check issues: {report['issues']}")
 

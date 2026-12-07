@@ -193,7 +193,13 @@ try {
     assert.ok(highlighted?.includes(marker), "Expected the exact cited row: " + marker);
     return url;
   }
-  await checkSource(".gantt-link-source", "predecessor-id: " + predecessor);
+  const dependencySource = await checkSource(
+    ".gantt-link-source",
+    "- [Подготовить блоттеры](%D0%9F%D0%BE%D0%B4%D0%B3%D0%BE%D1%82%D0%BE%D0%B2%D0%B8%D1%82%D1%8C%20%D0%B1%D0%BB%D0%BE%D1%82%D1%82%D0%B5%D1%80%D1%8B.md)"
+  );
+  assert.equal(new URL(dependencySource).searchParams.get("member"), predecessor);
+  const dependencyHtml = await evaluate(`(async () => await (await fetch(${quote(dependencySource)})).text())()`);
+  assert.equal(dependencyHtml.includes("predecessor-id:"), false);
   await visit("#plan/" + closed + "?task=" + task);
   const snapshot = await checkSource(".cycle-row a[href*='kind=snapshot']", "Сравнить пробы");
   await visit("#plan/" + closed + "?task=" + predecessor);

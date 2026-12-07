@@ -10,6 +10,7 @@ import {
   planningView,
   presentationMetrics
 } from "../second_brain/web/gantt.js";
+import {createMemoryStorage, installDOM, makeElement, makeUI} from "./helpers/dom-fake.mjs";
 
 test("hasPresentationParam only matches explicit present=1 in the hash query", () => {
   assert.equal(hasPresentationParam("#plan/q1?present=1"), true);
@@ -116,304 +117,35 @@ test("copyText uses navigator.clipboard first and falls back cleanly when restri
   assert.equal(manualRemoved, true);
 });
 
-function createHarness({initialHref = "http://127.0.0.1:8765/#plan/q1", clipboardImpl} = {}) {
-  class ClassList {
-    constructor() { this.set = new Set(); }
-    add(...names) { for (const n of names) this.set.add(n); }
-    remove(...names) { for (const n of names) this.set.delete(n); }
-    toggle(name, force) {
-      const next = force === undefined ? !this.set.has(name) : Boolean(force);
-      if (next) this.set.add(name); else this.set.delete(name);
-      return next;
-    }
-    contains(name) { return this.set.has(name); }
-  }
-  class FakeElement {
-    constructor(tag, cls = "", text) {
-      this.tagName = tag.toUpperCase();
-      this.className = cls;
-      this.classList = new ClassList();
-      for (const name of String(cls).split(/\s+/).filter(Boolean)) this.classList.add(name);
-      this.children = [];
-      this.attributes = {};
-      this.dataset = {};
-      this.style = {setProperty() {}};
-      this.listeners = new Map();
-      this.parentNode = null;
-      this.parentElement = null;
-      this.isConnected = false;
-      this.hidden = false;
-      this.disabled = false;
-      this.value = "";
-      this.popoverOpen = false;
-      this.scrollTop = 0;
-      this.scrollLeft = 0;
-      this.offsetWidth = 100;
-      this.clientWidth = 800;
-      this.scrollWidth = 800;
-      if (text !== undefined) this.textContent = String(text);
-    }
-    set textContent(v) { this.children = [String(v)]; }
-    get textContent() { return this.children.map(c => typeof c === "string" ? c : c.textContent).join(""); }
-    get childNodes() { return this.children.map(c => typeof c === "string" ? {nodeType: 3, textContent: c} : c); }
-    get childElementCount() { return this.children.filter(c => c instanceof FakeElement).length; }
-    get firstElementChild() { return this.children.find(c => c instanceof FakeElement) || null; }
-    get lastElementChild() { return this.children.filter(c => c instanceof FakeElement).at(-1) || null; }
-    get nextElementSibling() {
-      if (!this.parentElement) return null;
-      const elems = this.parentElement.children.filter(c => c instanceof FakeElement);
-      return elems[elems.indexOf(this) + 1] || null;
-    }
-    setAttribute(k, v) {
-      this.attributes[k] = String(v);
-      if (k === "class") {
-        this.className = String(v);
-        this.classList = new ClassList();
-        for (const n of this.className.split(/\s+/).filter(Boolean)) this.classList.add(n);
-      }
-    }
-    getAttribute(k) { return this.attributes[k] ?? null; }
-    append(...items) {
-      for (const item of items) {
-        if (item == null) continue;
-        if (item instanceof FakeElement) {
-          item.remove();
-          item.parentNode = this;
-          item.parentElement = this;
-          item._setConnected(this.isConnected);
-        }
-        this.children.push(item);
-      }
-    }
-    prepend(...items) {
-      for (const item of [...items].reverse()) {
-        if (item == null) continue;
-        if (item instanceof FakeElement) {
-          item.remove();
-          item.parentNode = this;
-          item.parentElement = this;
-          item._setConnected(this.isConnected);
-        }
-        this.children.unshift(item);
-      }
-    }
-    after(...items) {
-      if (!this.parentElement) return;
-      const idx = this.parentElement.children.indexOf(this);
-      const added = [];
-      for (const item of items) {
-        if (item instanceof FakeElement) {
-          item.remove();
-          item.parentNode = this.parentElement;
-          item.parentElement = this.parentElement;
-          item._setConnected(this.parentElement.isConnected);
-        }
-        added.push(item);
-      }
-      this.parentElement.children.splice(idx + 1, 0, ...added);
-    }
-    remove() {
-      if (this.parentElement) {
-        const idx = this.parentElement.children.indexOf(this);
-        if (idx >= 0) this.parentElement.children.splice(idx, 1);
-      }
-      this.parentNode = null;
-      this.parentElement = null;
-      this._setConnected(false);
-    }
-    replaceChildren(...items) {
-      for (const child of [...this.children]) {
-        if (child instanceof FakeElement) {
-          child.parentNode = null;
-          child.parentElement = null;
-          child._setConnected(false);
-        }
-      }
-      this.children = [];
-      this.append(...items);
-    }
-    _setConnected(connected) {
-      this.isConnected = connected;
-      for (const child of this.children) {
-        if (child instanceof FakeElement) child._setConnected(connected);
-      }
-    }
-    addEventListener(type, fn, options) {
-      if (options?.signal?.aborted) return;
-      if (!this.listeners.has(type)) this.listeners.set(type, new Set());
-      this.listeners.get(type).add(fn);
-      options?.signal?.addEventListener("abort", () => this.listeners.get(type)?.delete(fn), {once: true});
-    }
-    removeEventListener(type, fn) { this.listeners.get(type)?.delete(fn); }
-    dispatchEvent(event) {
-      event.target ??= this;
-      let cur = this;
-      while (cur) {
-        event.currentTarget = cur;
-        for (const fn of [...(cur.listeners.get(event.type) || [])]) fn(event);
-        cur = cur.parentElement;
-      }
-      return !event.defaultPrevented;
-    }
-    click() {
-      const event = {type: "click", detail: 1, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }};
-      this.dispatchEvent(event);
-    }
-    focus() { doc.activeElement = this; }
-    select() {}
-    setSelectionRange() {}
-    scrollIntoView() {}
-    getBoundingClientRect() { return {left: 0, top: 0, right: 100, bottom: 30, width: 100, height: 30}; }
-    matches(sel) {
-      if (sel === ":popover-open") return this.popoverOpen;
-      if (sel.startsWith(".")) return this.classList.contains(sel.slice(1));
-      return false;
-    }
-    contains(other) {
-      for (const el of this.walk()) if (el === other) return true;
-      return false;
-    }
-    showPopover() { this.popoverOpen = true; }
-    hidePopover() { this.popoverOpen = false; }
-    closest(sel) {
-      let cur = this;
-      while (cur) {
-        if (sel.split(",").some(part => {
-          part = part.trim();
-          if (part.startsWith(".")) return cur.classList.contains(part.slice(1));
-          if (part === "button") return cur.tagName === "BUTTON";
-          if (part === "tr") return cur.tagName === "TR";
-          return false;
-        })) return cur;
-        cur = cur.parentElement;
-      }
-      return null;
-    }
-    *walk() {
-      yield this;
-      for (const child of this.children) if (child instanceof FakeElement) yield* child.walk();
-    }
-    querySelectorAll(sel) {
-      const parts = sel.split(",").map(s => s.trim());
-      return [...this.walk()].filter(el => parts.some(p => {
-        if (p.startsWith(".")) return el.classList.contains(p.slice(1));
-        if (p === "[data-selection]") return el.dataset.selection !== undefined;
-        if (p === "[data-task]") return el.dataset.task !== undefined;
-        if (p === "tr[data-task]") return el.tagName === "TR" && el.dataset.task !== undefined;
-        if (p === "[data-layer]") return el.dataset.layer !== undefined;
-        if (p === "[data-group]") return el.dataset.group !== undefined;
-        if (p === '[data-control="present"]') return el.dataset.control === "present";
-        if (p === '[data-control="copy-link"]') return el.dataset.control === "copy-link";
-        if (p === '[data-control="inspector-dock"]') return el.dataset.control === "inspector-dock";
-        if (p === '[data-control="print"]') return el.dataset.control === "print";
-        if (p === '[data-control="group"]') return el.dataset.control === "group";
-        if (p === '[data-control="display"]') return el.dataset.control === "display";
-        if (p === "h2") return el.tagName === "H2";
-        if (p === "th") return el.tagName === "TH";
-        if (p === "svg") return el.tagName === "SVG";
-        if (p === "dialog[open]") return el.tagName === "DIALOG" && el.attributes.open !== undefined;
-        if (p === ".gantt-inspector") return el.classList.contains("gantt-inspector");
-        if (p === ".gantt-pane-heading h2") return el.tagName === "H2" && el.parentElement?.classList.contains("gantt-pane-heading");
-        return false;
-      }));
-    }
-    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
-    createTHead() { const el = new FakeElement("thead"); this.append(el); return el; }
-    createTBody() { const el = new FakeElement("tbody"); this.append(el); return el; }
-    insertRow() { const tr = new FakeElement("tr"); this.append(tr); return tr; }
-    insertCell() { const td = new FakeElement("td"); this.append(td); return td; }
-    get selectedIndex() { return 0; }
-  }
-  const windowListeners = new Map();
-  const doc = {
-    documentElement: {lang: "ru", clientWidth: 1280},
-    body: new FakeElement("body"),
-    activeElement: null,
-    hidden: false,
-    createElement: tag => new FakeElement(tag),
-    createElementNS: (_ns, tag) => new FakeElement(tag),
-    querySelector: sel => doc.body.querySelector(sel),
-    execCommand: () => false
-  };
-  doc.body._setConnected(true);
-  const main = new FakeElement("main");
-  const view = new FakeElement("div", "planning-view");
+function createHarness({initialHref = "http://127.0.0.1:8765/#plan/q1", clipboardImpl, storage} = {}) {
+  const {doc, win, loc, replaced, getHash, flushMutations, cleanup} = installDOM({
+    initialHref,
+    connected: false,
+    clipboard: clipboardImpl,
+    storage,
+    trackTimers: true,
+  });
+  const main = makeElement("main", "", undefined, {ownerDocument: doc, connected: false});
+  const view = makeElement("div", "planning-view", undefined, {ownerDocument: doc, connected: false});
   main.append(view);
   doc.body.append(main);
 
-  let currentURL = new URL(initialHref);
-  const replaced = [];
   const navigated = [];
-  const win = {
-    innerWidth: 1280,
-    innerHeight: 800,
-    matchMedia: () => ({matches: false}),
-    addEventListener(type, fn, options) {
-      if (options?.signal?.aborted) return;
-      if (!windowListeners.has(type)) windowListeners.set(type, new Set());
-      windowListeners.get(type).add(fn);
-      options?.signal?.addEventListener("abort", () => windowListeners.get(type)?.delete(fn), {once: true});
+  const go = hash => { navigated.push(hash); loc.hash = hash; };
+  const ui = makeUI(doc, {
+    connected: false,
+    counted: (n, forms) => `${n} ${forms[0]}`,
+    pageHead: (caption, title, ...rest) => {
+      const h = makeElement("header", "work-head", undefined, {ownerDocument: doc, connected: false});
+      h.append(
+        makeElement("p", "work-vault", caption, {ownerDocument: doc, connected: false}),
+        makeElement("h1", "work-title", title, {ownerDocument: doc, connected: false}),
+        ...rest,
+      );
+      return h;
     },
-    dispatchEvent(event) {
-      for (const fn of [...(windowListeners.get(event.type) || [])]) fn(event);
-    }
-  };
-  const loc = {
-    get href() { return currentURL.href; },
-    get hash() { return currentURL.hash; },
-    set hash(v) { currentURL.hash = v; },
-    get origin() { return currentURL.origin; },
-    get pathname() { return currentURL.pathname; },
-    get search() { return currentURL.search; }
-  };
-  const hist = {
-    state: null,
-    replaceState(_state, _title, url) {
-      currentURL = new URL(url, currentURL);
-      replaced.push(currentURL.hash);
-    }
-  };
-
-  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
-  const originalSetTimeout = globalThis.setTimeout;
-  const timers = new Set();
-  globalThis.setTimeout = (fn, ms, ...args) => {
-    const id = originalSetTimeout(fn, ms, ...args);
-    timers.add(id);
-    id.unref?.();
-    return id;
-  };
-  globalThis.document = doc;
-  globalThis.window = win;
-  globalThis.location = loc;
-  globalThis.history = hist;
-  Object.defineProperty(globalThis, "navigator", {value: {clipboard: clipboardImpl}, configurable: true});
-  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
-  const observers = [];
-  globalThis.MutationObserver = class {
-    constructor(cb) { this.cb = cb; this.target = null; observers.push(this); }
-    observe(target) { this.target = target; }
-    disconnect() { this.target = null; }
-  };
-
-  const node = (tag, cls = "", text) => new FakeElement(tag, cls, text);
-  const button = (text, cls, fn) => {
-    const b = node("button", cls, text);
-    b.type = "button";
-    if (fn) b.addEventListener("click", fn);
-    return b;
-  };
-  const link = (text, href, cls = "") => { const a = node("a", cls, text); a.href = href; return a; };
-  const option = (value, text) => { const o = node("option", "", text); o.value = value; return o; };
-  const labelled = (caption, input) => { const l = node("label"); l.append(node("span", "", caption), input); return l; };
-  const notice = text => node("p", "field-error", text);
-  const counted = (n, forms) => `${n} ${forms[0]}`;
-  const pageHead = (caption, title, ...rest) => {
-    const h = node("header", "work-head");
-    h.append(node("p", "work-vault", caption), node("h1", "work-title", title), ...rest);
-    return h;
-  };
-  const go = hash => { navigated.push(hash); currentURL.hash = hash; };
+    go,
+  });
 
   const planData = {
     id: "q1", title: "Квартальный план", scope: "plan", status: "active", revision: "rev-1",
@@ -451,25 +183,8 @@ function createHarness({initialHref = "http://127.0.0.1:8765/#plan/q1", clipboar
     throw Error("Unexpected API call: " + path);
   };
 
-  const open = planningView({node, link, button, option, labelled, notice, api, go, counted, pageHead});
-  const cleanup = () => {
-    for (const id of timers) clearTimeout(id);
-    timers.clear();
-    globalThis.setTimeout = originalSetTimeout;
-    delete globalThis.document;
-    delete globalThis.window;
-    delete globalThis.location;
-    delete globalThis.history;
-    if (originalNavigator) Object.defineProperty(globalThis, "navigator", originalNavigator);
-    else delete globalThis.navigator;
-    delete globalThis.ResizeObserver;
-    delete globalThis.MutationObserver;
-  };
-  return {
-    doc, win, loc, main, view, open, replaced, navigated, cleanup,
-    getHash: () => currentURL.hash,
-    flushMutations: () => { for (const o of [...observers]) if (o.target) o.cb(); }
-  };
+  const open = planningView({...ui, api});
+  return {doc, win, loc, main, view, open, replaced, navigated, cleanup, getHash, flushMutations};
 }
 
 test("opening plan Gantt with present=1 activates presentation mode, preserves scope/task, and exits on Escape or toggle", async () => {

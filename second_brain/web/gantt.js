@@ -897,7 +897,7 @@ export function planningView(ui) {
         } else axis.append(node("div", "gantt-axis-title", title));
         // One shared gradient gives every lane the exact tick positions,
         // including the unequal spacing of calendar months in the annual view.
-        const grid = new Map(scaleTicks.map(tick => [tick.at, "var(--gantt-grid-line)"]));
+        const grid = new Map(scaleTicks.map(tick => [tick.at, "var(--gantt-grid-line-color)"]));
         for (const month of months) grid.set(month.at, "var(--gantt-month-line)");
         const stops = [...grid].sort(([a], [b]) => a - b).map(([at, color]) => {
           const left = at * 100 + "%", right = "calc(" + left + " + 1px)";

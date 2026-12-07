@@ -3,19 +3,7 @@ import test from "node:test";
 import {formatMarkdown} from "../second_brain/web/markdown-format.js";
 import {recordDocument, recordSection} from "../second_brain/web/record-document.js";
 import {reportDocument, reportPlainText} from "../second_brain/web/report-document.js";
-
-// Only the text-node and element operations used by the Markdown reader.
-class Element {
-  constructor(tag) {
-    this.tagName = tag.toUpperCase();
-    this.children = [];
-  }
-  append(...nodes) { this.children.push(...nodes); }
-  set textContent(text) { this.children = [text]; }
-  get textContent() { return this.children.map(child => child instanceof Element ? child.textContent : child).join(""); }
-  get lastElementChild() { return this.children.filter(child => child instanceof Element).at(-1); }
-  elements(tag) { return this.children.filter(child => child.tagName === tag.toUpperCase()); }
-}
+import {createDocument, makeElement} from "./helpers/dom-fake.mjs";
 
 const body = [
   "## Повестка поездки",
@@ -29,7 +17,7 @@ const body = [
 ].join("\n");
 
 test("agenda keeps four list levels and returns to the right parent after dedenting", () => {
-  globalThis.document = {createElement: name => new Element(name)};
+  globalThis.document = createDocument();
   const doc = reportDocument(body);
   const top = doc.elements("ul")[0].elements("li");
   const second = top[0].elements("ul")[0].elements("li");
@@ -47,7 +35,7 @@ test("agenda keeps four list levels and returns to the right parent after dedent
 });
 
 test("chat copy keeps the original indentation, task markers, link target and plain headings", () => {
-  globalThis.document = {createElement: name => new Element(name)};
+  globalThis.document = createDocument();
   assert.equal(reportPlainText(body), body
     .replace("## Повестка", "Повестка")
     .replace("**Выезд**", "Выезд")
@@ -56,7 +44,7 @@ test("chat copy keeps the original indentation, task markers, link target and pl
 });
 
 test("highlight, emphasis combinations and exact backtick spans survive the editor preview and plain-text copy", () => {
-  globalThis.document = {createElement: name => new Element(name)};
+  globalThis.document = createDocument();
   const body = [
     "==**Важно**: <img src=x>==, ~~отложено~~, ***сегодня*** и **_завтра_**.",
     "`==буквально==` и `` `a|b` ``.", "", "\\==без выделения\\==",
@@ -83,9 +71,9 @@ test("highlight, emphasis combinations and exact backtick spans survive the edit
 });
 
 test("formatting one word of an emphasized phrase respects the boundaries of code, links and nested marks", () => {
-  globalThis.document = {createElement: name => new Element(name)};
+  globalThis.document = createDocument();
   const source = "**Жирный и *курсив***. ***Оба** и курсив*. ==`a == b`==. **[Сайт](https://example.org/x**y)**";
-  const link = (label, href) => Object.assign(new Element("a"), {textContent:label, href});
+  const link = (label, href) => Object.assign(makeElement("a"), {textContent:label, href});
   const [paragraph] = reportDocument(source, link).elements("p");
   const [bold, linked] = paragraph.elements("strong");
   assert.equal(bold.textContent, "Жирный и курсив");
@@ -97,7 +85,7 @@ test("formatting one word of an emphasized phrase respects the boundaries of cod
 });
 
 test("a long inline code delimiter at the beginning of a line stays inline after formatting", () => {
-  globalThis.document = {createElement: name => new Element(name)};
+  globalThis.document = createDocument();
   const literal = "`a``";
   const edit = formatMarkdown("code", literal, 0, literal.length);
   const body = [edit.replacement + " <!-- скрыто -->", "Дальше", "", "```js", "**в блоке**", "```"].join("\n");
@@ -109,7 +97,7 @@ test("a long inline code delimiter at the beginning of a line stays inline after
 });
 
 test("heading levels stay distinct inside a card and consecutive quoted lines stay together", () => {
-  globalThis.document = {createElement: name => new Element(name)};
+  globalThis.document = createDocument();
   const source = "# Раздел\n  ## Подраздел\n### Детали\n > Первая строка\n> **вторая**\n>\n> Новый абзац\nДальше";
   const doc = reportDocument(source);
   assert.deepEqual(doc.elements("h2").map(el => [el.className, el.textContent]),
@@ -123,7 +111,7 @@ test("heading levels stay distinct inside a card and consecutive quoted lines st
 });
 
 test("copying a report omits editor comments and preserves literal Markdown examples", () => {
-  globalThis.document = {createElement: name => new Element(name)};
+  globalThis.document = createDocument();
   const body = [
     "## Выпуск", "", "    - Готово. <!-- личная пометка", "ещё один черновик --> Проверено.",
     "<!--", "не отправлять", "-->", "В примере `<!-- текст -->`.",
@@ -141,7 +129,7 @@ test("copying a report omits editor comments and preserves literal Markdown exam
 });
 
 test("Setext and ATX sections share navigation, title omission and readable text", () => {
-  globalThis.document = {createElement: name => new Element(name)};
+  globalThis.document = createDocument();
   const source = [
     "Название", "===", "", "Итог", "**проверки**", "---", "Принято.", "",
     "| Этап | Итог |", "| --- | --- |", "| Работа | 7 |", "---", "",
@@ -162,7 +150,7 @@ test("Setext and ATX sections share navigation, title omission and readable text
 });
 
 test("card reader formats a note and opens headings, named wiki links and original evidence in the workspace", () => {
-  globalThis.document = {createElement: name => new Element(name)};
+  globalThis.document = createDocument();
   const record = {id:"kit", path:"Directions/Workshop/Набор.md", title:"Набор", vaultName:"Демо"};
   const link = (label, href) => {
     const a = document.createElement("a");
@@ -183,10 +171,7 @@ test("card reader formats a note and opens headings, named wiki links and origin
     "[плохая ссылка](javascript:alert(1)) [наружу](../../../file.md) [[.hidden/Secret|скрытая]]",
   ].join("\n");
   const doc = recordDocument(record, markdown, {link}, {omitTitle:record.title});
-  function all(node, tag) {
-    return node.children.filter(child => child instanceof Element).flatMap(child =>
-      [...(child.tagName === tag ? [child] : []), ...all(child, tag)]);
-  }
+  const all = (node, tag) => node.all(tag);
   assert.deepEqual(all(doc, "H2").map(el => el.textContent), ["Окна проверки"]);
   assert.equal(recordSection({querySelectorAll:() => all(doc,"H2")}, "окна-проверки").textContent, "Окна проверки");
   const block = recordSection({querySelectorAll:() => all(doc, "P")}, "^window");
@@ -220,9 +205,9 @@ test("card reader formats a note and opens headings, named wiki links and origin
 
 
 test("reports open source routes in a new tab and open Markdown references in the reader", () => {
-  globalThis.document = {createElement: name => new Element(name)};
+  globalThis.document = createDocument();
   const issue = {path:"Reports/Weekly/Issue.md", vaultName:"Демо"};
-  const link = (label, href) => Object.assign(new Element("a"), {textContent:label, href});
+  const link = (label, href) => Object.assign(makeElement("a"), {textContent:label, href});
   const body = "[цитата](/report-source/123?index=1) [Гант](/#plan/period) [заметка](../../Notes/Proof.md#Итог) [[Proof]]";
   const doc = recordDocument(issue, body, {link}, {reportLinks:true});
   const [source, gantt, note, short] = doc.elements("p")[0].elements("a");

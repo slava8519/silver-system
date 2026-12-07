@@ -225,7 +225,7 @@ summary.folder-row:is(:hover, :focus-visible),
 .record-prose h2 { font-size: 1.32em; padding-bottom: 4px; border-bottom: 1px solid var(--border-subtle); }
 .record-prose h3 { font-size: 1.12em; }
 .record-prose code { background: var(--surface-code); color: var(--work-ink); font-family: var(--mono); }
-.record-prose pre, .report-raw { background: var(--surface-code); color: var(--ink); border: 1px solid var(--work-stroke); font-family: var(--mono); }
+.record-prose pre { background: var(--surface-code); color: var(--ink); border: 1px solid var(--work-stroke); font-family: var(--mono); }
 .record-prose blockquote { border-left: 3px solid var(--work-moss); background: var(--surface-subtle); padding: 8px 12px; border-radius: 0 6px 6px 0; color: var(--muted); }
 .markdown-table th { background: var(--surface-tint); color: var(--work-ink); }
 .obsidian-open-link {
@@ -320,17 +320,17 @@ summary.folder-row:is(:hover, :focus-visible),
 :root[data-theme="dark"] .gantt-dock-option[aria-pressed="true"] { background: #233b2c; color: #eef5ef; }
 :root[data-theme="dark"] .gantt-mode-switch { background: var(--surface-tint); }
 :root[data-theme="dark"] .gantt-mode-switch button { color: var(--muted); }
-:root[data-theme="dark"] .gantt-grid { --gantt-grid-line: #232d27; --gantt-month-line: #344339; }
+:root[data-theme="dark"] .gantt-grid { --gantt-grid-line-color: #232d27; --gantt-month-line: #344339; }
 :root[data-theme="dark"] .gantt-board {
-  --track-bg: var(--info-bg); --track-line: var(--info-line); --track-fill: var(--info-fill);
+  --track-bg: var(--info-bg); --track-fill: var(--info-fill);
   scrollbar-color: #3a4c40 #161d19;
 }
-:root[data-theme="dark"] .gantt-board :is(.has-completion, .has-finished) { --track-bg: var(--ok-bg); --track-line: var(--ok-border); --track-fill: var(--ok); }
-:root[data-theme="dark"] .gantt-board .has-delay { --track-bg: var(--warn-bg); --track-line: var(--warn-border); --track-fill: var(--warn); }
-:root[data-theme="dark"] .gantt-board .has-overdue { --track-bg: var(--danger-bg); --track-line: var(--danger-border); --track-fill: var(--danger); }
-:root[data-theme="dark"] .gantt-board :is(.has-closed, .has-cancelled) { --track-bg: #262e2a; --track-line: #49544f; --track-fill: #7d8b85; }
-:root[data-theme="dark"] .gantt-board .gantt-group { --track-bg: #222e33; --track-line: #445963; --track-fill: #6a92a4; }
-:root[data-theme="dark"] .gantt-board .gantt-excluded { --track-bg: #222825; --track-fill: #5c6860; --track-line: #3f4a43; }
+:root[data-theme="dark"] .gantt-board :is(.has-completion, .has-finished) { --track-bg: var(--ok-bg); --track-fill: var(--ok); }
+:root[data-theme="dark"] .gantt-board .has-delay { --track-bg: var(--warn-bg); --track-fill: var(--warn); }
+:root[data-theme="dark"] .gantt-board .has-overdue { --track-bg: var(--danger-bg); --track-fill: var(--danger); }
+:root[data-theme="dark"] .gantt-board :is(.has-closed, .has-cancelled) { --track-bg: #262e2a; --track-fill: #7d8b85; }
+:root[data-theme="dark"] .gantt-board .gantt-group { --track-bg: #222e33; --track-fill: #6a92a4; }
+:root[data-theme="dark"] .gantt-board .gantt-excluded { --track-bg: #222825; --track-fill: #5c6860; }
 :root[data-theme="dark"] .gantt-board table thead th { background: var(--surface-subtle); color: var(--muted); }
 :root[data-theme="dark"] .gantt-board th,
 :root[data-theme="dark"] .gantt-board td,
@@ -357,7 +357,6 @@ summary.folder-row:is(:hover, :focus-visible),
 :root[data-theme="dark"] .gantt-fold small,
 :root[data-theme="dark"] .gantt-legend-item,
 :root[data-theme="dark"] .gantt-tree-kind,
-:root[data-theme="dark"] .gantt-tree-unlinked,
 :root[data-theme="dark"] .gantt-overview-count,
 :root[data-theme="dark"] .gantt-context,
 :root[data-theme="dark"] .gantt-empty,
@@ -498,12 +497,24 @@ summary.folder-row:is(:hover, :focus-visible),
 :root[data-theme="dark"] .guide-example fieldset { background: var(--surface-tint); }
 
 /* Mirror dark theme overrides when data-theme is unset (auto) and OS prefers dark */
-@media (prefers-color-scheme: dark) {
+@media screen and (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .work-stats,
   :root:not([data-theme="light"]) .gantt-mode-switch button[aria-pressed="true"],
-  :root:not([data-theme="light"]) .activity-tab[aria-pressed="true"] { background: #233b2c; color: #eef5ef; }
+  :root:not([data-theme="light"]) .activity-tab[aria-pressed="true"] {
+    background: #233b2c;
+    color: #eef5ef;
+  }
   :root:not([data-theme="light"]) .work-stat + .work-stat { border-left-color: #365240; }
   :root:not([data-theme="light"]) .work-stat:hover { background: #2d4a38; }
+  :root:not([data-theme="light"]) .direction-label { color: var(--work-moss); }
+  :root:not([data-theme="light"]) .direction-latest { border-color: var(--work-stroke); }
+  :root:not([data-theme="light"]) .overview-commands { background: var(--surface-tint); border-color: var(--work-stroke); }
+  :root:not([data-theme="light"]) .overview-command-intro { color: var(--muted); }
+  :root:not([data-theme="light"]) .overview-command-row,
+  :root:not([data-theme="light"]) .overview-command-more { border-top-color: var(--work-stroke); }
+  :root:not([data-theme="light"]) .overview-command-copy { background: var(--card); border-color: var(--border-strong); color: var(--forest); }
+  :root:not([data-theme="light"]) .overview-command-copy:hover { background: var(--surface-hover); }
+
   :root:not([data-theme="light"]) .gantt-workspace,
   :root:not([data-theme="light"]) .gantt-stage { background: var(--paper); color: var(--ink); }
   :root:not([data-theme="light"]) .gantt-intro,
@@ -514,7 +525,9 @@ summary.folder-row:is(:hover, :focus-visible),
   :root:not([data-theme="light"]) .gantt-toolbar select,
   :root:not([data-theme="light"]) .gantt-tool,
   :root:not([data-theme="light"]) .gantt-time-group,
-  :root:not([data-theme="light"]) .gantt-share-input { background: var(--card); border-color: var(--border-strong); color: var(--ink); }
+  :root:not([data-theme="light"]) .gantt-share-input {
+    background: var(--card); border-color: var(--border-strong); color: var(--ink);
+  }
   :root:not([data-theme="light"]) .gantt-tool-ghost { background: transparent; border-color: transparent; color: var(--muted); }
   :root:not([data-theme="light"]) .gantt-tool-ghost:hover { background: var(--surface-hover); border-color: transparent; color: var(--ink); }
   :root:not([data-theme="light"]) .gantt-tool-accent { background: var(--surface-active); border-color: var(--ok-border); color: var(--forest); }
@@ -524,10 +537,28 @@ summary.folder-row:is(:hover, :focus-visible),
   :root:not([data-theme="light"]) .gantt-time-group > :is(select, button) + :is(select, button) { border-left-color: var(--work-stroke); }
   :root:not([data-theme="light"]) .gantt-time-group > :is(select, button):hover { background: var(--surface-hover); }
   :root:not([data-theme="light"]) body.gantt-present .gantt-present-toggle { background: #233b2c; border-color: #3a6448; color: #eef5ef; }
+  :root:not([data-theme="light"]) body.gantt-present .gantt-present-toggle:hover { background: #2d4a38; border-color: #4c7f5c; }
   :root:not([data-theme="light"]) .gantt-total { background: var(--surface-tint); border-color: var(--work-stroke); color: var(--forest); }
   :root:not([data-theme="light"]) .gantt-dock-option[aria-pressed="true"] { background: #233b2c; color: #eef5ef; }
-  :root:not([data-theme="light"]) .gantt-grid { --gantt-grid-line: #232d27; --gantt-month-line: #344339; }
+  :root:not([data-theme="light"]) .gantt-mode-switch { background: var(--surface-tint); }
+  :root:not([data-theme="light"]) .gantt-mode-switch button { color: var(--muted); }
+  :root:not([data-theme="light"]) .gantt-grid { --gantt-grid-line-color: #232d27; --gantt-month-line: #344339; }
+  :root:not([data-theme="light"]) .gantt-board {
+    --track-bg: var(--info-bg); --track-fill: var(--info-fill);
+    scrollbar-color: #3a4c40 #161d19;
+  }
+  :root:not([data-theme="light"]) .gantt-board :is(.has-completion, .has-finished) { --track-bg: var(--ok-bg); --track-fill: var(--ok); }
+  :root:not([data-theme="light"]) .gantt-board .has-delay { --track-bg: var(--warn-bg); --track-fill: var(--warn); }
+  :root:not([data-theme="light"]) .gantt-board .has-overdue { --track-bg: var(--danger-bg); --track-fill: var(--danger); }
+  :root:not([data-theme="light"]) .gantt-board :is(.has-closed, .has-cancelled) { --track-bg: #262e2a; --track-fill: #7d8b85; }
+  :root:not([data-theme="light"]) .gantt-board .gantt-group { --track-bg: #222e33; --track-fill: #6a92a4; }
+  :root:not([data-theme="light"]) .gantt-board .gantt-excluded { --track-bg: #222825; --track-fill: #5c6860; }
   :root:not([data-theme="light"]) .gantt-board table thead th { background: var(--surface-subtle); color: var(--muted); }
+  :root:not([data-theme="light"]) .gantt-board th,
+  :root:not([data-theme="light"]) .gantt-board td,
+  :root:not([data-theme="light"]) .gantt-grid :is(th, td):first-child,
+  :root:not([data-theme="light"]) .gantt-grid .gantt-percent,
+  :root:not([data-theme="light"]) .gantt-list-grid .gantt-percent { border-color: var(--work-stroke); }
   :root:not([data-theme="light"]) .gantt-grid tr > :first-child,
   :root:not([data-theme="light"]) .gantt-list-grid tr > :first-child { background: var(--card); }
   :root:not([data-theme="light"]) .gantt-group,
@@ -537,33 +568,160 @@ summary.folder-row:is(:hover, :focus-visible),
   :root:not([data-theme="light"]) .gantt-root:not(.is-selected),
   :root:not([data-theme="light"]) .gantt-board tr.gantt-root:not(.is-selected) > :first-child { background: #233129; }
   :root:not([data-theme="light"]) .gantt-board tr[data-task]:hover,
-  :root:not([data-theme="light"]) .gantt-board tr[data-task]:hover > :first-child { background: var(--surface-hover); }
+  :root:not([data-theme="light"]) .gantt-board tr[data-task]:hover > :first-child,
+  :root:not([data-theme="light"]) .gantt-board tr.gantt-group:hover > :first-child { background: var(--surface-hover); }
   :root:not([data-theme="light"]) .gantt-board tr.is-selected,
   :root:not([data-theme="light"]) .gantt-board tr.is-selected > :first-child { background: var(--surface-active); }
   :root:not([data-theme="light"]) .gantt-task,
-  :root:not([data-theme="light"]) .gantt-fold { color: var(--ink); }
+  :root:not([data-theme="light"]) .gantt-fold,
+  :root:not([data-theme="light"]) .gantt-axis-title { color: var(--ink); }
+  :root:not([data-theme="light"]) .gantt-ticks span,
+  :root:not([data-theme="light"]) .gantt-fold small,
+  :root:not([data-theme="light"]) .gantt-legend-item,
+  :root:not([data-theme="light"]) .gantt-tree-kind,
+  :root:not([data-theme="light"]) .gantt-overview-count,
+  :root:not([data-theme="light"]) .gantt-context,
+  :root:not([data-theme="light"]) .gantt-empty,
+  :root:not([data-theme="light"]) .gantt-byline,
+  :root:not([data-theme="light"]) .gantt-facts dt,
+  :root:not([data-theme="light"]) .gantt-difference { color: var(--muted); }
+  :root:not([data-theme="light"]) .gantt-ticks span::before { border-left-color: var(--work-stroke); }
+  :root:not([data-theme="light"]) .gantt-percent { color: #8cb8d6; }
+  :root:not([data-theme="light"]) :is(.has-completion, .has-finished) .gantt-percent { color: var(--ok); }
+  :root:not([data-theme="light"]) .has-delay .gantt-percent { color: var(--warn); }
+  :root:not([data-theme="light"]) .has-overdue .gantt-percent { color: var(--danger); }
+  :root:not([data-theme="light"]) .gantt-percent-edit:is(:hover, :focus-visible) { background: var(--surface-hover); }
   :root:not([data-theme="light"]) .gantt-detail-place {
-    --inspector-muted: var(--muted); --inspector-line: var(--work-stroke);
-    background: var(--card); border-color: var(--border-strong);
+    --inspector-muted: var(--muted);
+    --inspector-line: var(--work-stroke);
+    background: var(--card);
+    border-color: var(--border-strong);
   }
   :root:not([data-theme="light"]) .gantt-overview,
   :root:not([data-theme="light"]) .gantt-overview-fold .gantt-overview { background: var(--surface-subtle); }
-  :root:not([data-theme="light"]) .gantt-layer-picker { background: var(--card); color: var(--ink); border-color: var(--border-strong); }
+  :root:not([data-theme="light"]) .gantt-action,
+  :root:not([data-theme="light"]) .gantt-tree-toggle,
+  :root:not([data-theme="light"]) .gantt-tree-reference { color: var(--forest); }
+  :root:not([data-theme="light"]) .gantt-close { color: var(--muted); border-color: var(--work-stroke); }
+  :root:not([data-theme="light"]) .gantt-date-preview,
+  :root:not([data-theme="light"]) .gantt-conflict { background: var(--surface-tint); }
+  :root:not([data-theme="light"]) .gantt-layer-picker {
+    background: var(--card); color: var(--ink); border-color: var(--border-strong);
+    box-shadow: var(--shadow-elevated);
+  }
+  :root:not([data-theme="light"]) .gantt-layer-picker legend { color: var(--muted); }
+  :root:not([data-theme="light"]) .gantt-layer-picker label:hover { background: var(--surface-hover); }
   :root:not([data-theme="light"]) .gantt-cursor-stamp { background: var(--surface-subtle); color: var(--danger); }
-  :root:not([data-theme="light"]) .reports-view { --report-rule: var(--work-stroke); --report-secondary: var(--muted); }
-  :root:not([data-theme="light"]) .markdown-bar,
+  :root:not([data-theme="light"]) .gantt-now,
+  :root:not([data-theme="light"]) .legend-now { border-left-color: var(--danger); }
+  :root:not([data-theme="light"]) .gantt-milestone-label { color: var(--milestone); background: var(--milestone-bg); }
+  :root:not([data-theme="light"]) .gantt-scope-label { color: var(--muted); background: var(--surface-tint); border-color: var(--work-stroke); }
+  :root:not([data-theme="light"]) .gantt-undated,
+  :root:not([data-theme="light"]) .gantt-earlier,
+  :root:not([data-theme="light"]) .gantt-later,
+  :root:not([data-theme="light"]) .gantt-outside,
+  :root:not([data-theme="light"]) .gantt-invalid { background: var(--surface-tint); color: var(--muted); }
+  :root:not([data-theme="light"]) .gantt-kpi-pill { background: var(--surface-tint); border-color: var(--work-stroke); color: var(--ink); }
+  :root:not([data-theme="light"]) .gantt-kpi-label { color: var(--muted); }
+  :root:not([data-theme="light"]) .gantt-kpi-pill.is-progress { background: var(--surface-active); border-color: var(--ok-border); color: var(--forest); }
+  :root:not([data-theme="light"]) .gantt-kpi-pill.is-done { background: var(--ok-bg); border-color: var(--ok-border); color: var(--ok); }
+  :root:not([data-theme="light"]) .gantt-kpi-pill.is-milestones { background: var(--milestone-bg); border-color: var(--milestone-border); color: var(--milestone); }
+  :root:not([data-theme="light"]) .gantt-kpi-pill.is-delay { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn); }
+  :root:not([data-theme="light"]) .gantt-kpi-pill.is-overdue { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger); }
+  :root:not([data-theme="light"]) .gantt-range.is-unknown,
+  :root:not([data-theme="light"]) .gantt-tree-span.is-unknown,
+  :root:not([data-theme="light"]) .legend-unknown { background: repeating-linear-gradient(135deg, #222b25 0 3px, #3b4b40 3px 5px); border-color: #4d5f53; }
+  :root:not([data-theme="light"]) .gantt-reading-fields .gantt-reading-risk { color: var(--warn); }
+  :root:not([data-theme="light"]) .gantt-reading-fields .gantt-reading-decision { color: var(--milestone); }
+  :root:not([data-theme="light"]) .gantt-chart-sheet svg { stroke: #b498d4; }
+  :root:not([data-theme="light"]) .gantt-start,
+  :root:not([data-theme="light"]) .legend-start { background: var(--card); border-color: var(--work-moss); }
+  :root:not([data-theme="light"]) .gantt-due,
+  :root:not([data-theme="light"]) .legend-due { background: #64a5b2; }
+  :root:not([data-theme="light"]) .gantt-completed,
+  :root:not([data-theme="light"]) .legend-completed { border-color: var(--ok); }
+  :root:not([data-theme="light"]) .gantt-forecast,
+  :root:not([data-theme="light"]) .legend-forecast { background: var(--warn); }
+
+  /* OKR, Activity, Reports, Editor, Relation Map dark overrides */
   :root:not([data-theme="light"]) .okr-form,
+  :root:not([data-theme="light"]) .plan-project-form,
+  :root:not([data-theme="light"]) .report-instructions,
+  :root:not([data-theme="light"]) .report-preview,
   :root:not([data-theme="light"]) .report-prompt { background: var(--surface-tint); border-color: var(--work-stroke); }
-  :root:not([data-theme="light"]) .markdown-palette { background: var(--surface-subtle); border-color: var(--border-strong); }
   :root:not([data-theme="light"]) .okr-table thead th,
-  :root:not([data-theme="light"]) .okr-detail-table thead th { background: var(--surface-subtle); color: var(--muted); }
+  :root:not([data-theme="light"]) .okr-detail-table thead th,
+  :root:not([data-theme="light"]) .cycle-preview-table thead th { background: var(--surface-subtle); color: var(--muted); }
   :root:not([data-theme="light"]) .okr-goal { background: var(--surface-tint); color: var(--work-ink); }
+  :root:not([data-theme="light"]) .okr-table td,
+  :root:not([data-theme="light"]) .okr-detail-table td { color: var(--ink); }
+  :root:not([data-theme="light"]) .okr-table tbody tr + tr,
+  :root:not([data-theme="light"]) .okr-table tbody,
+  :root:not([data-theme="light"]) .activity-row + .activity-row { border-color: var(--work-stroke); }
+  :root:not([data-theme="light"]) .okr-table tbody tr:hover .okr-kr,
+  :root:not([data-theme="light"]) .report-row:hover { background: var(--surface-hover); }
+  :root:not([data-theme="light"]) .okr-sub,
+  :root:not([data-theme="light"]) .okr-empty-cell,
+  :root:not([data-theme="light"]) .okr-period-progress,
+  :root:not([data-theme="light"]) .okr-coverage,
+  :root:not([data-theme="light"]) .okr-overview dt,
+  :root:not([data-theme="light"]) .okr-base-weight,
+  :root:not([data-theme="light"]) .activity-facts,
+  :root:not([data-theme="light"]) .activity-count,
+  :root:not([data-theme="light"]) .activity-relations small,
+  :root:not([data-theme="light"]) .plan-project-facts,
+  :root:not([data-theme="light"]) .cycle-count { color: var(--muted); }
+  :root:not([data-theme="light"]) .okr-expand,
+  :root:not([data-theme="light"]) .activity-open { background: var(--surface-tint); border-color: var(--border-strong); color: var(--forest); }
+  :root:not([data-theme="light"]) .okr-expand:hover,
+  :root:not([data-theme="light"]) .activity-open:hover { background: var(--surface-hover); }
+  :root:not([data-theme="light"]) .okr-row-action,
+  :root:not([data-theme="light"]) .okr-row-menu .gantt-scope-action { background: var(--card); border-color: var(--border-strong); color: var(--forest); }
+  :root:not([data-theme="light"]) .okr-table .okr-expanded-row > td { background: var(--surface-subtle); }
+  :root:not([data-theme="light"]) .okr-met { color: var(--ok); background: var(--ok-bg); }
+  :root:not([data-theme="light"]) .okr-unmet { color: var(--warn); background: var(--warn-bg); }
+  :root:not([data-theme="light"]) .okr-readiness-meter { background: var(--surface-tint); }
+  :root:not([data-theme="light"]) .okr-readiness-meter > span { background: var(--work-moss); }
+  :root:not([data-theme="light"]) .activity-scopes { background: var(--surface-tint); }
+  :root:not([data-theme="light"]) .activity-tab,
+  :root:not([data-theme="light"]) .activity-okr-filter,
+  :root:not([data-theme="light"]) .activity-heading .okr-editor > summary { color: var(--forest); border-color: var(--border-strong); }
+  :root:not([data-theme="light"]) .activity-tab:hover:not([aria-pressed="true"]),
+  :root:not([data-theme="light"]) .activity-heading .okr-editor > summary:hover { background: var(--surface-hover); }
+  :root:not([data-theme="light"]) .reports-view { --report-rule: var(--work-stroke); --report-secondary: var(--muted); }
+  :root:not([data-theme="light"]) .report-prose :is(h2, h3, h4, h5, h6) { color: var(--work-ink); }
+  :root:not([data-theme="light"]) .report-prose mark { color: #1b1708; background: #d6b858; }
+  :root:not([data-theme="light"]) .report-prose code { background: var(--surface-code); color: var(--work-ink); }
+  :root:not([data-theme="light"]) .report-next { background: var(--surface-tint); color: var(--forest); }
+  :root:not([data-theme="light"]) .report-version,
+  :root:not([data-theme="light"]) .report-status { color: var(--ok); }
+  :root:not([data-theme="light"]) .markdown-bar { background: var(--surface-tint); border-color: var(--border-strong); }
+  :root:not([data-theme="light"]) .markdown-modes { background: var(--surface-subtle); }
+  :root:not([data-theme="light"]) .markdown-palette { background: var(--surface-subtle); border-color: var(--border-strong); }
+  :root:not([data-theme="light"]) .markdown-mode:hover,
+  :root:not([data-theme="light"]) .markdown-format-button:hover,
+  :root:not([data-theme="light"]) .markdown-format-toggle[aria-expanded="false"]:hover,
+  :root:not([data-theme="light"]) .markdown-format-choice:is(:hover, :focus-visible) { background: var(--surface-hover); }
+  :root:not([data-theme="light"]) .markdown-format-toggle { border-color: var(--border-strong); }
+  :root:not([data-theme="light"]) .markdown-format-choice code { color: var(--work-moss); }
+  :root:not([data-theme="light"]) .markdown-editor .markdown-source,
+  :root:not([data-theme="light"]) .markdown-preview { border-color: var(--border-strong); }
   :root:not([data-theme="light"]) .rm-toggle { background: var(--surface-tint); border-color: var(--work-stroke); }
+  :root:not([data-theme="light"]) .rm-toggle:hover { background: var(--surface-hover); }
+  :root:not([data-theme="light"]) .rm-row { border-bottom-color: var(--work-stroke); }
+  :root:not([data-theme="light"]) .rm-warnings { background: var(--warn-bg); border-top-color: var(--warn-border); color: var(--warn); }
+  :root:not([data-theme="light"]) .rm-search input { border-color: var(--border-strong); }
+  :root:not([data-theme="light"]) .activity-guide h1,
+  :root:not([data-theme="light"]) .activity-guide h2,
+  :root:not([data-theme="light"]) .guide-selection { color: var(--work-ink); }
+  :root:not([data-theme="light"]) .guide-origin { background: var(--surface-tint); color: var(--forest); }
+  :root:not([data-theme="light"]) .guide-destination { background: var(--surface-subtle); color: var(--muted); border-color: var(--work-stroke); }
+  :root:not([data-theme="light"]) .guide-example fieldset { background: var(--surface-tint); }
 }
 
 /* Always print on crisp light paper regardless of active UI theme. */
 @media print {
-  :root, :root[data-theme="dark"] {
+  :root, :root[data-theme="dark"], :root:not([data-theme="light"]) {
     color-scheme: light !important;
     --paper: #ffffff;
     --card: #ffffff;

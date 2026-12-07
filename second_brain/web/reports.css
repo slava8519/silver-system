@@ -75,7 +75,7 @@
 .report-prose li + li { margin-top: 5px; }
 .report-prose li :is(ul,ol) { margin-block: 4px 8px; }
 .report-prose blockquote,.report-source blockquote,.report-source-editor blockquote { border-left: 2px solid #8b9e7d; padding-left: 12px; margin: 6px 0; color: var(--report-secondary); }
-.report-prose pre,.report-raw { background: #f2f3eb; padding: 12px; border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.report-prose pre { background: #f2f3eb; padding: 12px; border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .report-prose hr { border: 0; border-top: 1px solid var(--report-rule); }
 .record-prose { --report-secondary: var(--muted); --report-rule: var(--work-stroke); max-width: 86ch; line-height: 1.53; }
 .record-prose :is(p,ul,ol) { margin-block: .5em; }

@@ -83,7 +83,7 @@
   --info-line: #49718f;
   --info-fill: #5ca0cf;
 }
-@media (prefers-color-scheme: dark) {
+@media screen and (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
     --paper: #141916;
