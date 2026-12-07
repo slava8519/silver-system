@@ -1,0 +1,409 @@
+"""MCP okr_manage tool handlers."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+from . import (
+    brief,
+    direction_analytics,
+    mcp_compact,
+    okr,
+    okr_cli,
+    okr_editing,
+    okr_progress,
+    okr_progress_cli,
+    text_utils,
+)
+from .mcp_planning_common import call_close_with_cascade, int_arg, resolve_plan_id
+from .mcp_schemas import optional_bool, optional_str, pick_id, request_id, require_bool, require_dict, require_str
+
+
+def okr_board(
+    service: Any,
+    root: Path,
+    args: dict[str, Any],
+    *,
+    limit: int,
+    offset: int,
+    compact: bool,
+) -> dict[str, Any]:
+    plan_id = resolve_plan_id(root, args, "plan_id", "id")
+    board: dict[str, Any] = service.board(plan_id)
+    view = optional_str(args, "view")
+    if view is None:
+        if compact:
+            compacted: dict[str, Any] = mcp_compact.compact_okr_board(board)
+            return compacted
+        return board
+    proxy = SimpleNamespace(
+        view=view,
+        objective=optional_str(args, "objective_id"),
+        result=optional_str(args, "result_id"),
+        limit=limit,
+        offset=offset,
+    )
+    board_out: dict[str, Any] = okr_cli.board_page(board, proxy)
+    return board_out
+
+
+def okr_list(service: Any, args: dict[str, Any], *, limit: int, offset: int) -> dict[str, Any]:
+    query = text_utils.normalize((optional_str(args, "match") or "").strip())
+    rows = (
+        row
+        for row in service.list(direction=optional_str(args, "direction"))
+        if any(query in text_utils.normalize(row[k]) for k in ("title", "objective"))
+    )
+    page = brief.page(rows, limit, offset)
+    page["items"] = [
+        {**okr_cli.result_summary(r), "measurement": okr_cli.short_measurement(r["measurement"])}
+        for r in page["items"]
+    ]
+    return page
+
+
+def okr_show(
+    service: Any,
+    args: dict[str, Any],
+    *,
+    limit: int,
+    offset: int,
+    compact: bool,
+) -> dict[str, Any]:
+    section = optional_str(args, "section")
+    target_id = pick_id(args, "id", "result_id")
+    try:
+        record: dict[str, Any] = service.show(target_id)
+    except FileNotFoundError:
+        try:
+            obj: dict[str, Any] = service.show_objective(target_id)
+        except FileNotFoundError:
+            raise FileNotFoundError(f"Ключевой результат или цель не найдены: {target_id}") from None
+        if section is not None:
+            raise ValueError("Параметр 'section' применим только к ключевому результату, не к цели.")
+        if compact:
+            compacted_obj: dict[str, Any] = mcp_compact.compact_objective_show(obj)
+            return compacted_obj
+        return obj
+    if section is None:
+        if compact:
+            compacted_kr: dict[str, Any] = mcp_compact.compact_okr_show(record)
+            return compacted_kr
+        return record
+    if section == "projects":
+        page = brief.page(record["contextProjects"], limit, offset)
+        for project in page["items"]:
+            brief.clip_fields(project, ("title",))
+        return {"id": record["id"], "path": record["path"], "revision": record["revision"], **page}
+    if section == "criteria":
+        page = brief.page((okr_cli.criterion_summary(c) for c in record["criteria"]), limit, offset)
+        return {
+            "id": record["id"],
+            "path": record["path"],
+            "revision": record["revision"],
+            **okr_cli.assessment_summary(record),
+            **page,
+        }
+    if section in ("tasks", "history"):
+        page = brief.page(
+            reversed(record["history"]) if section == "history" else record["tasks"],
+            limit,
+            offset,
+        )
+        if section == "tasks":
+            rows = [
+                {key: task[key] for key in ("id", "title", "path", "missing") if key in task}
+                for task in page["items"]
+            ]
+            for row in rows:
+                brief.clip_fields(row, ("title",))
+            page["items"] = rows
+        return {
+            **okr_cli.result_summary(record),
+            **okr_cli.assessment_summary(record),
+            "revision": record["revision"],
+            "measurement": record["measurement"],
+            section: page["items"],
+            section + "Total": page["total"],
+            "projectsTotal": len(record["contextProjects"]),
+            "truncated": page["truncated"],
+        }
+    raise ValueError("Parameter 'section' must be 'tasks', 'history', 'criteria', or 'projects'.")
+
+
+def okr_criterion_show(service: Any, args: dict[str, Any], *, limit: int, offset: int) -> dict[str, Any]:
+    card = service.show(pick_id(args, "id", "result_id"))
+    criterion_id = require_str(args, "criterion_id")
+    item = next((c for c in card["criteria"] if c["id"] == criterion_id), None)
+    if item is None:
+        raise FileNotFoundError("Критерий не найден в указанном КР.")
+    detail: dict[str, Any] = {
+        "id": card["id"],
+        "path": card["path"],
+        "revision": card["revision"],
+        "criterion": okr_cli.criterion_summary(item),
+        **okr_cli.assessment_summary(card),
+    }
+    history_kind = optional_str(args, "history")
+    if history_kind is not None:
+        field_map = {
+            "measurements": "history",
+            "baselines": "baselineHistory",
+            "targets": "targetHistory",
+            "resolutions": "resolutionHistory",
+        }
+        if history_kind not in field_map:
+            raise ValueError("Parameter 'history' must be 'measurements', 'baselines', 'targets', or 'resolutions'.")
+        detail.update(brief.page(reversed(item[field_map[history_kind]]), limit, offset))
+    return detail
+
+
+def okr_criterion_action(service: Any, action: str, args: dict[str, Any]) -> dict[str, Any]:
+    if action == "criterion_add":
+        baseline = args.get("baseline")
+        if baseline is not None and not isinstance(baseline, dict):
+            raise ValueError("Parameter 'baseline' must be an object with 'value', 'date', and 'source'.")
+        added: dict[str, Any] = service.add_criterion(
+            pick_id(args, "id", "result_id"),
+            title=require_str(args, "title"),
+            kind=require_str(args, "kind"),
+            primary=optional_bool(args, "primary", False),
+            unit=optional_str(args, "unit"),
+            operator=optional_str(args, "operator"),
+            target=args.get("target"),
+            baseline=baseline,
+            weight=args.get("weight"),
+            revision=require_str(args, "revision"),
+            request_id=request_id(args),
+        )
+        return added
+    if action == "criterion_target":
+        if "target" not in args or args["target"] is None:
+            raise ValueError("Missing required parameter 'target'.")
+        targeted: dict[str, Any] = service.set_criterion_target(
+            pick_id(args, "id", "result_id"),
+            require_str(args, "criterion_id"),
+            operator=require_str(args, "operator"),
+            target=args["target"],
+            revision=require_str(args, "revision"),
+        )
+        return targeted
+    if action == "criterion_weight":
+        weighted: dict[str, Any] = service.set_criterion_weight(
+            pick_id(args, "id", "result_id"),
+            require_str(args, "criterion_id"),
+            weight=args.get("weight"),
+            revision=require_str(args, "revision"),
+        )
+        return weighted
+    if action == "criterion_resolve":
+        source = args.get("source")
+        if source is not None and not isinstance(source, dict):
+            raise ValueError("Parameter 'source' must be an object with 'path', 'line', and optional 'quote'.")
+        resolved: dict[str, Any] = service.resolve_criterion(
+            pick_id(args, "id", "result_id"),
+            require_str(args, "criterion_id"),
+            resolution=require_str(args, "resolution"),
+            date=require_str(args, "date"),
+            source=source,
+            reason=optional_str(args, "reason"),
+            actor=optional_str(args, "actor") or "manual",
+            owner_confirmed=optional_bool(args, "owner_confirmed", True),
+            revision=require_str(args, "revision"),
+        )
+        return resolved
+    if "value" not in args or args["value"] is None:
+        raise ValueError("Missing required parameter 'value'.")
+    value = args["value"]
+    if isinstance(value, str):
+        value = {
+            "true": True,
+            "да": True,
+            "yes": True,
+            "false": False,
+            "нет": False,
+            "no": False,
+        }.get(value.casefold(), value)
+    source = require_dict(args.get("source"), "source")
+    if not source:
+        raise ValueError("Parameter 'source' is required.")
+    observed: dict[str, Any] = service.observe_criterion(
+        pick_id(args, "id", "result_id"),
+        require_str(args, "criterion_id"),
+        value=value,
+        date=require_str(args, "date"),
+        source=source,
+        baseline=optional_bool(args, "baseline", False),
+        revision=require_str(args, "revision"),
+    )
+    return observed
+
+
+def okr_activity_action(
+    root: Path,
+    action: str,
+    args: dict[str, Any],
+    *,
+    limit: int,
+    offset: int,
+    compact: bool,
+) -> dict[str, Any]:
+    if action == "unpackaged_activity":
+        res = direction_analytics.unpackaged_activity(
+            root,
+            start=optional_str(args, "start"),
+            end=optional_str(args, "end"),
+            direction=optional_str(args, "direction"),
+            plan_id=optional_str(args, "plan_id") or optional_str(args, "id"),
+            limit=limit,
+            offset=offset,
+        )
+        if compact:
+            compacted_unpackaged: dict[str, Any] = mcp_compact.compact_unpackaged_activity(res)
+            return compacted_unpackaged
+        return res
+    suggestions = direction_analytics.work_suggestions(
+        root,
+        start=optional_str(args, "start"),
+        end=optional_str(args, "end"),
+        direction=optional_str(args, "direction"),
+        plan_id=optional_str(args, "plan_id") or optional_str(args, "id"),
+        limit=limit,
+    )
+    if compact:
+        compacted_suggestions: dict[str, Any] = mcp_compact.compact_work_suggestions(suggestions)
+        return compacted_suggestions
+    return suggestions
+
+
+def tool_okr_manage(root: Path, args: dict[str, Any], *, default_compact: bool = False) -> dict[str, Any]:
+    action = require_str(args, "action")
+    limit = int_arg(args, "limit", brief.DEFAULT_LIMIT, minimum=1, maximum=100)
+    offset = int_arg(args, "offset", 0, minimum=0)
+    compact = optional_bool(args, "compact", default_compact)
+    service = okr.KeyResults(root)
+    if action == "board":
+        return okr_board(service, root, args, limit=limit, offset=offset, compact=compact)
+    if action == "list":
+        return okr_list(service, args, limit=limit, offset=offset)
+    if action == "show":
+        return okr_show(service, args, limit=limit, offset=offset, compact=compact)
+    if action == "create_objective":
+        created_obj: dict[str, Any] = service.create_objective(
+            require_str(args, "title"),
+            plan_id=require_str(args, "plan_id"),
+            direction=require_str(args, "direction"),
+            request_id=optional_str(args, "request_id"),
+        )
+        return created_obj
+    if action == "create_kr":
+        created_kr: dict[str, Any] = service.create(
+            require_str(args, "title"),
+            objective=optional_str(args, "objective"),
+            objective_id=optional_str(args, "objective_id"),
+            direction=optional_str(args, "direction"),
+            unit=optional_str(args, "unit"),
+            target=args.get("target"),
+            task_ids=args.get("task_ids") or (),
+            request_id=optional_str(args, "request_id"),
+        )
+        return created_kr
+    if action == "link":
+        linked: dict[str, Any] = service.link(
+            require_str(args, "id"),
+            require_str(args, "task_id"),
+            require_str(args, "revision"),
+        )
+        return linked
+    if action == "unlink":
+        unlinked: dict[str, Any] = service.unlink(
+            require_str(args, "id"),
+            require_str(args, "task_id"),
+            require_str(args, "revision"),
+        )
+        return unlinked
+    if action == "measure":
+        source = require_dict(args.get("source"), "source")
+        if not source:
+            raise ValueError("Parameter 'source' is required.")
+        measured: dict[str, Any] = service.measure(
+            require_str(args, "id"),
+            value=args.get("value"),
+            date=require_str(args, "date"),
+            source=source,
+            revision=require_str(args, "revision"),
+        )
+        return measured
+    if action == "weight":
+        if "weight" not in args:
+            raise ValueError("Parameter 'weight' is required (number or null).")
+        weighted: dict[str, Any] = okr_progress.Progress(root).set_weight(
+            pick_id(args, "id", "result_id"),
+            task_id=optional_str(args, "task_id"),
+            weight=args["weight"],
+            revision=require_str(args, "revision"),
+        )
+        return weighted
+    if action == "progress":
+        proxy = SimpleNamespace(
+            plan=resolve_plan_id(root, args, "plan_id", "id"),
+            objective=optional_str(args, "objective_id"),
+            result=optional_str(args, "result_id"),
+            limit=limit,
+            offset=offset,
+        )
+        prog_out: dict[str, Any] = okr_progress_cli.progress_page(okr_progress.Progress(root), proxy)
+        return prog_out
+    if action == "assign":
+        assigned: dict[str, Any] = service.assign_objective(
+            pick_id(args, "id", "result_id"),
+            require_str(args, "objective_id"),
+            require_str(args, "revision"),
+        )
+        return assigned
+    if action == "context_project":
+        ctx_out: dict[str, Any] = service.context_project(
+            pick_id(args, "id", "result_id"),
+            require_str(args, "project_id"),
+            present=require_bool(args, "present"),
+            revision=require_str(args, "revision"),
+        )
+        return ctx_out
+    if action == "rename":
+        renamed: dict[str, Any] = okr_editing.rename(
+            service,
+            require_str(args, "id"),
+            kind=require_str(args, "kind"),
+            title=require_str(args, "title"),
+            revision=require_str(args, "revision"),
+            result_id=optional_str(args, "result_id"),
+            actor=optional_str(args, "actor") or "ai",
+        )
+        return renamed
+    if action == "create_initiative":
+        initiative: dict[str, Any] = okr_editing.create_initiative(
+            service,
+            pick_id(args, "id", "result_id"),
+            title=require_str(args, "title"),
+            project=optional_str(args, "project_id"),
+            revision=require_str(args, "revision"),
+            request_id=request_id(args),
+        )
+        return initiative
+    if action == "criterion_show":
+        return okr_criterion_show(service, args, limit=limit, offset=offset)
+    if action in (
+        "criterion_add",
+        "criterion_target",
+        "criterion_weight",
+        "criterion_resolve",
+        "criterion_measure",
+    ):
+        return okr_criterion_action(service, action, args)
+    if action == "close_with_cascade":
+        return call_close_with_cascade(root, args, default_kind="key_result")
+    if action in ("unpackaged_activity", "work_suggestions"):
+        return okr_activity_action(root, action, args, limit=limit, offset=offset, compact=compact)
+    raise ValueError(f"Unsupported okr_manage action '{action}'.")

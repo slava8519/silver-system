@@ -1,0 +1,189 @@
+"""MCP record_get, record_write, and record_lifecycle tool handlers."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Iterable, Iterator
+
+from . import brief, lifecycle, search_index, state_store, storage, text_utils, workspace
+from .mcp_schemas import int_param, optional_bool, optional_str, require_str
+
+
+def _int_arg(
+    args: dict[str, Any],
+    key: str,
+    default: int,
+    *,
+    minimum: int | None = None,
+    maximum: int | None = None,
+) -> int:
+    value = int_param(args, key, default, minimum=minimum, maximum=maximum)
+    return default if value is None else value
+
+
+def tool_record_get(root: Path, args: dict[str, Any]) -> dict[str, Any]:
+    record_id = optional_str(args, "id")
+    if record_id is not None:
+        if optional_bool(args, "brief", False):
+            return brief.record(workspace.Workspace(root).get_record(record_id, current=True))
+        path = storage.find_record(root, record_id)
+        record = storage.read_record(path)
+        state_store.apply_revision(root, record)
+        out: dict[str, Any] = {**record, "path": path.relative_to(root).as_posix()}
+        if record["type"] == "project":
+            out["projectStart"] = record.get("project_start")
+        return out
+
+    kind = optional_str(args, "type")
+    if kind is not None and kind not in storage.KINDS:
+        raise ValueError(f"Unsupported record type '{kind}'.")
+    direction = optional_str(args, "direction")
+    match_raw = optional_str(args, "match")
+    match = None
+    if match_raw is not None:
+        match = text_utils.normalize(match_raw.strip())
+        if not match:
+            raise ValueError("Укажите фрагмент названия или алиаса.")
+    limit = _int_arg(args, "limit", 10, minimum=1, maximum=100)
+    offset = _int_arg(args, "offset", 0, minimum=0)
+
+    def candidates(records: Iterable[tuple[Path, Any]]) -> Iterator[dict[str, Any]]:
+        for rec_path, rec in records:
+            if direction and rec["direction"] != direction:
+                continue
+            if kind and rec["type"] != kind:
+                continue
+            if match and not any(
+                match in text_utils.normalize(name) for name in (rec["title"], *rec["aliases"])
+            ):
+                continue
+            yield {
+                "id": rec["id"],
+                "type": rec["type"],
+                "title": rec["title"],
+                "direction": rec["direction"],
+                "path": rec_path.relative_to(root).as_posix(),
+            }
+
+    with search_index.optional(root, allow_sync=False) as db:
+        if direction:
+            if db is None:
+                parent: Any = storage.read_record(storage.find_record(root, direction))
+            else:
+                parent = search_index.find(db, direction)
+            if parent["type"] != "direction":
+                raise ValueError("Для --direction требуется ID направления.")
+        records: Iterable[tuple[Path, Any]] = (
+            search_index.records(root, db, kind=kind, direction=direction)
+            if db is not None
+            else storage.iter_records(root)
+        )
+        result = brief.page(candidates(records), limit, offset)
+        for item in result["items"]:
+            brief.clip_fields(item, ("title",))
+        return result
+
+
+def tool_record_write(root: Path, args: dict[str, Any]) -> dict[str, Any]:
+    action = require_str(args, "action")
+    ws = workspace.Workspace(root)
+    field_map = (
+        ("title", "title"),
+        ("body", "body"),
+        ("aliases", "aliases"),
+        ("direction", "direction"),
+        ("status", "status"),
+        ("due", "due"),
+        ("project_start", "projectStart"),
+        ("next_step", "nextStep"),
+    )
+    if action == "create":
+        payload: dict[str, Any] = {"type": require_str(args, "type"), "title": require_str(args, "title")}
+        for src_key, dst_key in field_map:
+            if src_key != "title" and src_key in args and args[src_key] is not None:
+                payload[dst_key] = args[src_key]
+        if "request_id" in args and args["request_id"] is not None:
+            payload["requestId"] = args["request_id"]
+        record: dict[str, Any] = ws.create_record(payload)
+    elif action == "edit":
+        payload = {"id": require_str(args, "id"), "revision": require_str(args, "revision")}
+        changed = False
+        for src_key, dst_key in field_map:
+            if src_key in args:
+                payload[dst_key] = args[src_key]
+                changed = True
+        if not changed:
+            raise ValueError("Укажите, какое поле карточки обновить.")
+        record = ws.edit_record(payload)
+    else:
+        raise ValueError(f"Unsupported record_write action '{action}'.")
+
+    receipt: dict[str, Any] = {key: record[key] for key in ("id", "type", "title", "direction", "path", "revision")}
+    warnings = record.get("projectUpdates", {}).get("warnings")
+    if warnings:
+        receipt["warnings"] = warnings
+    return receipt
+
+
+def tool_record_lifecycle(root: Path, args: dict[str, Any]) -> dict[str, Any]:
+    action = require_str(args, "action")
+    dry_run = optional_bool(args, "dry_run", False)
+    force = optional_bool(args, "force", False)
+    if action == "find_references":
+        record_id = require_str(args, "id")
+        refs = lifecycle.find_references(root, record_id)
+        return {"id": record_id, "references": refs, "total": len(refs)}
+    if action == "archive":
+        return lifecycle.archive_record(
+            root,
+            require_str(args, "id"),
+            require_str(args, "revision"),
+            force=force,
+            dry_run=dry_run,
+        )
+    if action == "delete":
+        return lifecycle.delete_record(
+            root,
+            require_str(args, "id"),
+            require_str(args, "revision"),
+            force=force,
+            dry_run=dry_run,
+        )
+    if action == "rename":
+        return lifecycle.rename_record(
+            root,
+            require_str(args, "id"),
+            require_str(args, "revision"),
+            require_str(args, "new_title"),
+            dry_run=dry_run,
+        )
+    if action == "merge_people":
+        return lifecycle.merge_people(
+            root,
+            require_str(args, "keep_id"),
+            require_str(args, "merge_id"),
+            require_str(args, "keep_revision"),
+            require_str(args, "merge_revision"),
+            dry_run=dry_run,
+        )
+    if action == "promote_to_project":
+        title = optional_str(args, "title") or optional_str(args, "new_title")
+        if not title:
+            raise ValueError("Parameter 'title' is required for promote_to_project.")
+        return lifecycle.promote_to_project(
+            root,
+            require_str(args, "id"),
+            require_str(args, "revision"),
+            title,
+            entry_ids=args.get("entry_ids"),
+            desk_texts=args.get("desk_texts"),
+            summary=optional_str(args, "summary"),
+            status=optional_str(args, "status"),
+            due=optional_str(args, "due"),
+            project_start=optional_str(args, "project_start"),
+            next_step=optional_str(args, "next_step"),
+            close_desk_items=optional_bool(args, "close_desk_items", True),
+            dry_run=dry_run,
+            request_id=optional_str(args, "request_id"),
+        )
+    raise ValueError(f"Unsupported record_lifecycle action '{action}'.")

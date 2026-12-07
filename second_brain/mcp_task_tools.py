@@ -1,0 +1,321 @@
+"""MCP task_manage tool handlers."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from . import (
+    brief,
+    cascade_close,
+    dependencies,
+    gantt,
+    gantt_group_cards,
+    gantt_groups,
+    okr_progress,
+    plan_dates,
+    plan_readiness,
+    planning,
+    schedule,
+    text_utils,
+)
+from .mcp_planning_common import call_close_with_cascade, int_arg, resolve_plan_id
+from .mcp_schemas import optional_bool, optional_str, pick_id, require_str
+
+
+def task_list(root: Path, args: dict[str, Any], *, limit: int, offset: int) -> dict[str, Any]:
+    plan_svc = planning.Planning(root)
+    project_id = optional_str(args, "project")
+    direction_id = optional_str(args, "direction")
+    query = text_utils.normalize((optional_str(args, "match") or "").strip())
+    rows = (
+        item
+        for item in plan_svc.tasks()
+        if (not project_id or item["project"] == project_id)
+        and (not direction_id or item["direction"] == direction_id)
+        and query in text_utils.normalize(item["title"])
+    )
+    page = brief.page(rows, limit, offset)
+    for item in page["items"]:
+        brief.clip_fields(item, ("title",))
+        item.pop("revision", None)
+    return page
+
+
+def task_show(root: Path, args: dict[str, Any], *, limit: int, offset: int) -> dict[str, Any]:
+    row_id = pick_id(args, "id", "task_id")
+    kind = optional_str(args, "kind") or "task"
+    manual = optional_bool(args, "manual", False)
+    changes = optional_bool(args, "changes", False)
+    work_events = optional_bool(args, "work_events", False)
+    if kind == "task":
+        if optional_str(args, "plan_id") is not None or changes or work_events:
+            raise ValueError(
+                "Parameters 'plan_id', 'changes', and 'work_events' apply only when kind is "
+                "'plan', 'objective', 'key_result', or 'group'."
+            )
+        if not manual:
+            detail: dict[str, Any] = gantt.Gantt(root).detail(row_id)
+            return detail
+        row = gantt.Gantt(root).detail(row_id, all_entries=True)
+        entries = (e for e in row["latest"] if e["manual"])
+        page = brief.page(entries, limit, offset)
+        return {
+            **{
+                k: row[k]
+                for k in (
+                    "id",
+                    "title",
+                    "kind",
+                    "revision",
+                    "path",
+                    "start",
+                    "due",
+                    "forecast",
+                    "completed",
+                    "brief",
+                    "baseline",
+                    "baselineLine",
+                    "readiness",
+                )
+                if k in row
+            },
+            "latest": page["items"],
+            "latestTotal": page["total"],
+            "truncated": page["truncated"],
+        }
+    if kind in ("plan", "objective", "key_result", "group"):
+        plan_id = require_str(args, "plan_id")
+        if sum(bool(flag) for flag in (manual, changes, work_events)) > 1:
+            raise ValueError("Specify at most one of 'manual', 'changes', or 'work_events'.")
+        if work_events:
+            events_out: dict[str, Any] = gantt_group_cards.work_events(
+                root, plan_id, kind, row_id, limit=limit, offset=offset
+            )
+            return events_out
+        if changes:
+            history_out: dict[str, Any] = gantt_groups.GanttGroups(root).history(
+                plan_id, kind, row_id, limit=limit, offset=offset
+            )
+            return history_out
+        group_detail: dict[str, Any] = gantt_groups.GanttGroups(root).detail(
+            plan_id, kind, row_id, limit=limit, offset=offset, manual=manual
+        )
+        return group_detail
+    raise ValueError("Show kind must be 'task', 'plan', 'objective', 'key_result', or 'group'.")
+
+
+def task_schedule(root: Path, args: dict[str, Any], *, limit: int, offset: int) -> dict[str, Any]:
+    task_id = pick_id(args, "id", "task_id")
+    field = optional_str(args, "field")
+    if optional_bool(args, "history", False):
+        rows = (
+            plan_dates.Deadlines(root).history(task_id)
+            if field == "due"
+            else schedule.Schedule(root).history(task_id)
+        )
+        return brief.page(reversed(rows), limit, offset)
+    if field is None:
+        row = planning.Planning(root).task(task_id)
+        return {
+            k: row[k]
+            for k in (
+                "id",
+                "title",
+                "path",
+                "baseline",
+                "baselineLine",
+                "due",
+                "dueLine",
+                "forecast",
+                "forecastLine",
+                "completed",
+                "completedLine",
+            )
+            if k in row
+        }
+    if "value" not in args:
+        raise ValueError("Provide 'value' (YYYY-MM-DD or null) to preview or apply a date change.")
+    revision = optional_str(args, "revision")
+    if field == "due":
+        deadlines = plan_dates.Deadlines(root)
+        due_result: dict[str, Any] = (
+            deadlines.apply(task_id, args["value"], revision)
+            if revision is not None
+            else deadlines.preview(task_id, args["value"])
+        )
+        return due_result
+    if field in ("forecast", "completed"):
+        svc = schedule.Schedule(root)
+        evidence = {
+            "actor": optional_str(args, "actor") or "ai",
+            "reason": optional_str(args, "reason"),
+            "sources": args.get("sources"),
+            "owner_confirmed": optional_bool(args, "owner_confirmed", False),
+        }
+        sched_result: dict[str, Any] = (
+            svc.apply(task_id, field, args["value"], revision, **evidence)
+            if revision is not None
+            else svc.preview(task_id, field, args["value"], **evidence)
+        )
+        return sched_result
+    raise ValueError("Schedule field must be 'due', 'forecast', or 'completed'.")
+
+
+def task_dependency(root: Path, args: dict[str, Any], *, limit: int, offset: int) -> dict[str, Any]:
+    task_id = pick_id(args, "id", "task_id")
+    svc = dependencies.Dependencies(root)
+    if optional_bool(args, "history", False):
+        return brief.page(reversed(svc.history(task_id)), limit, offset)
+    predecessor = optional_str(args, "predecessor")
+    if predecessor is not None:
+        linked: dict[str, Any] = svc.link(
+            task_id,
+            predecessor,
+            remove=optional_bool(args, "remove", False),
+            actor=optional_str(args, "actor") or "ai",
+        )
+        return linked
+    links_out: dict[str, Any] = svc.links(task_id)
+    return links_out
+
+
+def task_readiness(root: Path, args: dict[str, Any], *, limit: int, offset: int) -> dict[str, Any]:
+    plan_id = optional_str(args, "plan_id")
+    has_task = bool(optional_str(args, "id") or optional_str(args, "task_id"))
+    if (plan_id is not None or not has_task) and "value" not in args:
+        resolved_plan = resolve_plan_id(root, args, "plan_id")
+        plan_out: dict[str, Any] = plan_readiness.plan_readiness(
+            root,
+            resolved_plan,
+            review_on=optional_str(args, "review_on"),
+            candidates=optional_bool(args, "candidates", False),
+            limit=limit,
+            offset=offset,
+        )
+        return plan_out
+    task_id = pick_id(args, "id", "task_id")
+    svc = okr_progress.Progress(root)
+    if "value" not in args:
+        readiness_out: dict[str, Any] = svc.readiness(task_id, limit=limit, offset=offset)
+        return readiness_out
+    updated: dict[str, Any] = svc.set_readiness(
+        task_id,
+        value=args["value"],
+        date=require_str(args, "date"),
+        kind=require_str(args, "kind"),
+        revision=require_str(args, "revision"),
+        actor=optional_str(args, "actor") or "ai",
+        reason=optional_str(args, "reason"),
+        source=args.get("source"),
+        owner_confirmed=optional_bool(args, "owner_confirmed", False),
+        count=args.get("count"),
+    )
+    return updated
+
+
+def task_gantt_edit(root: Path, args: dict[str, Any]) -> dict[str, Any]:
+    row_id = pick_id(args, "id", "task_id")
+    kind = optional_str(args, "kind") or "task"
+    field = require_str(args, "field")
+    actor = optional_str(args, "actor") or "ai"
+    revision = require_str(args, "revision")
+    data: dict[str, Any] = {"id": row_id, "field": field, "actor": actor, "revision": revision}
+    if "text" in args and args["text"] is not None:
+        data["text"] = args["text"]
+    if "value" in args:
+        data["value"] = args["value"]
+    if "date" in args:
+        data["date"] = args["date"]
+    if "entry_id" in args and args["entry_id"] is not None:
+        data["entryId"] = args["entry_id"]
+    if "sources" in args and args["sources"] is not None:
+        data["sources"] = args["sources"]
+    accepted = optional_str(args, "accepted_manual_revision")
+    if kind == "task":
+        edited_task: dict[str, Any] = gantt.Gantt(root).edit(data, accepted_manual_revision=accepted)
+        return edited_task
+    edited_group: dict[str, Any] = gantt_groups.GanttGroups(root).edit(
+        require_str(args, "plan_id"),
+        kind,
+        row_id,
+        data,
+        accepted_manual_revision=accepted,
+    )
+    return edited_group
+
+
+def task_set_resolution(root: Path, args: dict[str, Any]) -> dict[str, Any]:
+    kind = optional_str(args, "kind") or "task"
+    item_id = pick_id(args, "id", "task_id", "project")
+    source = args.get("source")
+    if source is not None and not isinstance(source, dict):
+        raise ValueError("Parameter 'source' must be an object with 'path', 'line', and optional 'quote'.")
+    return cascade_close.resolve_item(
+        root,
+        kind=kind,
+        item_id=item_id,
+        resolution=require_str(args, "resolution"),
+        date=optional_str(args, "date"),
+        reason=optional_str(args, "reason"),
+        source=source,
+        actor=optional_str(args, "actor") or "manual",
+        owner_confirmed=optional_bool(args, "owner_confirmed", True),
+        revision=optional_str(args, "revision"),
+    )
+
+
+def tool_task_manage(root: Path, args: dict[str, Any]) -> dict[str, Any]:
+    action = require_str(args, "action")
+    limit = int_arg(args, "limit", 10, minimum=1, maximum=100)
+    offset = int_arg(args, "offset", 0, minimum=0)
+    if action == "list":
+        return task_list(root, args, limit=limit, offset=offset)
+    if action == "show":
+        return task_show(root, args, limit=limit, offset=offset)
+    if action == "create":
+        kind = optional_str(args, "kind") or "task"
+        if kind not in ("task", "milestone"):
+            raise ValueError("Task kind must be 'task' or 'milestone'.")
+        created: dict[str, Any] = planning.Planning(root).create_task(
+            require_str(args, "title"),
+            project=optional_str(args, "project"),
+            direction=optional_str(args, "direction"),
+            due=optional_str(args, "due"),
+            request_id=optional_str(args, "request_id"),
+            kind=kind,
+        )
+        return created
+    if action == "add_to_plan":
+        task_id = pick_id(args, "task_id", "id")
+        plan = planning.Planning(root).add_task(
+            require_str(args, "plan_id"),
+            task_id,
+            expected_revision=optional_str(args, "revision"),
+        )
+        return {k: plan[k] for k in ("id", "title", "path", "revision")} | {"taskId": task_id}
+    if action == "schedule":
+        return task_schedule(root, args, limit=limit, offset=offset)
+    if action == "dependency":
+        return task_dependency(root, args, limit=limit, offset=offset)
+    if action == "scenario":
+        task_id = pick_id(args, "id", "task_id")
+        forecast = require_str(args, "forecast")
+        revision = optional_str(args, "revision")
+        actor = optional_str(args, "actor") or "ai"
+        svc = dependencies.Dependencies(root)
+        scenario_out: dict[str, Any] = (
+            svc.apply(task_id, forecast, revision, actor=actor)
+            if revision is not None
+            else svc.preview(task_id, forecast, actor=actor)
+        )
+        return scenario_out
+    if action == "readiness":
+        return task_readiness(root, args, limit=limit, offset=offset)
+    if action == "gantt_edit":
+        return task_gantt_edit(root, args)
+    if action == "set_resolution":
+        return task_set_resolution(root, args)
+    if action == "close_with_cascade":
+        return call_close_with_cascade(root, args, default_kind="task")
+    raise ValueError(f"Unsupported task_manage action '{action}'.")

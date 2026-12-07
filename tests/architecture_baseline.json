@@ -4,33 +4,13 @@
   "oversized_files": {
     "extract_text.py": 1127,
     "mcp_compact.py": 689,
-    "mcp_planning.py": 783,
-    "mcp_server.py": 1551,
     "okr_criteria.py": 661,
-    "people.py": 830,
     "reports.py": 1097,
     "search_index.py": 1006,
     "storage.py": 972,
-    "teams.py": 1485,
-    "webserver.py": 1192
+    "teams.py": 1485
   },
-  "oversized_functions": {
-    "__main__.py:command_line": 162,
-    "__main__.py:run": 217,
-    "attention.py:overview_attention": 185,
-    "check_records.py:_body_links": 169,
-    "gantt_core.py:read_entries": 238,
-    "mcp_planning.py:tool_okr_manage": 301,
-    "mcp_planning.py:tool_task_manage": 251,
-    "mcp_server.py:SecondBrainMCPServer.tool_inbox_manage": 151,
-    "mcp_server.py:SecondBrainMCPServer.tool_people_manage": 196,
-    "offplan_gantt.py:OffplanGantt.view": 238,
-    "org_graph.py:org_chain": 196,
-    "people.py:parse_facts": 164,
-    "project_layout.py:parse_layout": 220,
-    "webserver.py:Handler._dispatch": 297,
-    "webserver.py:Handler._plan_data": 258
-  },
+  "oversized_functions": {},
   "private_accesses": {},
   "schema_version": 1
 }

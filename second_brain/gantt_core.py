@@ -1,120 +1,44 @@
 """Pure Gantt card brief/event parser and entry writer shared across Gantt modules."""
 
-import hashlib
-import json
+from __future__ import annotations
+
 from pathlib import Path, PurePosixPath
 import re
+from typing import Any, Mapping, Sequence
 import uuid
 
 from . import entry_matcher, state_store, storage
-from .evidence import linked_source, require_event_date, verify_sources
+from .evidence import require_event_date, verify_sources
+from .gantt_entries import (
+    card_base_dir,
+    empty_brief as empty_brief,
+    gantt_entries_state,
+    match_clean_brief_entry,
+    match_clean_latest_entries,
+    normalize_lines as normalize_lines,
+    parse_gantt_comment_block,
+    parse_payload as parse_payload,
+    scan_clean_gantt_block,
+    text_digest as text_digest,
+)
 from .markdown_sections import fenced_lines, has_marker
 from .plan_core import validate_due
 
 
-HEADINGS = {"brief": "Коротко", "latest": "Последнее"}
+HEADINGS: dict[str, str] = {"brief": "Коротко", "latest": "Последнее"}
 GANTT_OPEN, GANTT_END = "<!-- brain-gantt: ", "<!-- /brain-gantt -->"
 REFS_MARKER = "<!-- brain-gantt-references -->"
 CHANGE_MARKER = "<!-- brain-gantt-change: "
 MAX_LATEST, MAX_HISTORY = 12, 5
 STRUCTURAL_ROW = re.compile(r"( <!-- (?:brain-plan-parent|okr-edge-weight|task-readiness): )\{.*\} -->\s*$")
-_FOOTER_LINK = r"\[(?:\\.|[^\]\\])*\]\([^)]+\)"
-_FOOTER_RE = re.compile(
-    rf"^(?:\d{{4}}-\d{{2}}-\d{{2}}|(?:\d{{4}}-\d{{2}}-\d{{2}}\s*·\s*)?{_FOOTER_LINK}(?:\s*·\s*{_FOOTER_LINK})*)$"
-)
 
 
-def _is_footer_line(line):
-    stripped = line.strip()
-    if not stripped or not _FOOTER_RE.fullmatch(stripped):
-        return False
-    if len(stripped) == 10 and stripped[4] == "-" and stripped[7] == "-":
-        try:
-            return validate_due(stripped) is not None
-        except ValueError:
-            return False
-    return True
-
-
-def _footer_date(footer):
-    if not footer:
-        return None
-    stripped = footer.strip()
-    if len(stripped) >= 10 and stripped[4] == "-" and stripped[7] == "-":
-        candidate = stripped[:10]
-        if len(stripped) == 10 or stripped[10:].lstrip().startswith("·"):
-            try:
-                return validate_due(candidate)
-            except ValueError:
-                return None
-    return None
-
-
-def _gantt_entries_state(root, record):
-    if root is None or not isinstance(record, dict) or not record.get("id"):
-        return {}
-    kind = record.get("type")
-    if not kind:
-        return {}
-    present, raw = state_store.get_domain(root, kind, record["id"], "ganttEntries")
-    if present:
-        if not isinstance(raw, dict):
-            location = state_store.relative_path(root, kind, record["id"])
-            raise storage.ConflictError(f"Повреждены записи Ганта в файле состояния {location}.")
-        return dict(raw)
-    if kind == "task":
-        arc = state_store.read_archive_state(root, "task", record["id"])
-        if isinstance(arc, dict) and isinstance(arc.get("ganttEntries"), dict):
-            return dict(arc["ganttEntries"])
-    return {}
-
-
-def _card_base_dir(root, record):
-    raw_path = record.get("_path") if isinstance(record, dict) else None
-    if root is not None and raw_path:
-        try:
-            rel = Path(raw_path).resolve().parent.relative_to(Path(root).resolve()).as_posix()
-            return "" if rel == "." else rel
-        except ValueError:
-            pass
-    kind = record.get("type") if isinstance(record, dict) else None
-    return {
-        "task": "Tasks",
-        "plan": "Plans",
-        "objective": "Plans/OKR/Objectives",
-        "key_result": "Plans/OKR",
-        "gantt_group": "Plans/Groups",
-    }.get(kind, "")
-
-
-def parse_payload(line, prefix, number):
-    try:
-        if not line.endswith(" -->"):
-            raise ValueError
-        value = json.loads(line[len(prefix):-4])
-        if not isinstance(value, dict):
-            raise ValueError
-        return value
-    except ValueError as error:
-        raise storage.ConflictError(f"Повреждена служебная отметка Ганта, строка {number}.") from error
-
-
-def text_digest(text):
-    return hashlib.sha256(text.encode()).hexdigest()
-
-
-def normalize_lines(lines):
-    # Older cards can contain a pasted vertical tab. splitlines(keepends=True)
-    # preserves it; only physical Markdown newlines were used for the digest.
-    return "".join(lines).replace("\r\n", "\n").replace("\r", "\n").strip()
-
-
-def source_keys(sources):
+def source_keys(sources: Sequence[Mapping[str, Any]]) -> set[tuple[Any, Any, Any]]:
     # A file rename or inserted lines leave the cited passage and its stable ID intact.
     return {(s["id"], s["ref"], s["quote"]) for s in sources}
 
 
-def section_window(lines, field, code, base):
+def section_window(lines: Sequence[str], field: str, code: set[int], base: int) -> tuple[int, int] | None:
     title = "## " + HEADINGS[field]
     starts = [n for n, line in enumerate(lines) if n not in code and line.rstrip() == title]
     if len(starts) > 1:
@@ -126,21 +50,26 @@ def section_window(lines, field, code, base):
     return begin, end
 
 
-def empty_brief():
-    return {"text": "", "author": None, "manual": False, "updated": None, "sources": []}
-
-
-def initial_empty_brief(entry, lines, code, *, record=None, root=None):
+def initial_empty_brief(
+    entry: Mapping[str, Any],
+    lines: Sequence[str],
+    code: set[int],
+    *,
+    record: Mapping[str, Any] | None = None,
+    root: Path | str | None = None,
+) -> bool:
     """Recognize only the exact empty first save written by earlier editors."""
     if entry["author"] != "manual" or entry["text"] or entry["sources"] or not entry["updated"]:
         return False
-    expected = {"field": "brief", "actor": "manual", "updated": entry["updated"], "entryId": None,
-                "before": "", "after": "", "beforeAuthor": None, "beforeManual": False,
-                "beforeSources": [], "sources": [], "beforeDate": None, "date": None}
+    expected = {
+        "field": "brief", "actor": "manual", "updated": entry["updated"], "entryId": None,
+        "before": "", "after": "", "beforeAuthor": None, "beforeManual": False,
+        "beforeSources": [], "sources": [], "beforeDate": None, "date": None,
+    }
     return [c for c in changes_for(record, lines, code, root=root) if c.get("field") == "brief"] == [expected]
 
 
-def journal_regions(lines):
+def journal_regions(lines: Sequence[str]) -> tuple[set[int], int]:
     protected, append_at = fenced_lines(lines)
     # Older writers could append a structural row inside the final journal
     # section. It still belongs to the plan or KR, even before its next edit.
@@ -151,7 +80,16 @@ def journal_regions(lines):
     return protected, append_at
 
 
-def read_entries(lines, field, *, code=None, base=1, bounds=None, record=None, root=None):
+def read_entries(
+    lines: Sequence[str],
+    field: str,
+    *,
+    code: set[int] | None = None,
+    base: int = 1,
+    bounds: tuple[int, int] | None = None,
+    record: Mapping[str, Any] | None = None,
+    root: Path | str | None = None,
+) -> list[tuple[dict[str, Any], int, int]]:
     """Read managed text (legacy comments OR pure CommonMark + Settings/State/) and owner prose."""
     if code is None:
         code, _ = journal_regions(lines)
@@ -160,11 +98,11 @@ def read_entries(lines, field, *, code=None, base=1, bounds=None, record=None, r
     if bounds is None:
         return []
     pos, end = bounds
-    entries = []
-    clean_items = []  # (entries_idx, text, footer)
-    claimed_ids = set()
-    native = []
-    saved_ids = set()
+    entries: list[tuple[dict[str, Any], int, int]] = []
+    clean_items: list[tuple[int, str, str, str]] = []
+    claimed_ids: set[str] = set()
+    native: list[dict[str, Any]] = []
+    saved_ids: set[str] = set()
     while pos < end:
         if pos in code or not lines[pos].strip():
             pos += 1
@@ -172,48 +110,11 @@ def read_entries(lines, field, *, code=None, base=1, bounds=None, record=None, r
         begin = pos
         line = lines[pos].rstrip("\r\n")
         if line.startswith(GANTT_OPEN):
-            meta = parse_payload(line, GANTT_OPEN, base + pos)
-            refs = next((n for n in range(pos + 1, end) if n not in code and lines[n].rstrip() == REFS_MARKER), end)
-            close = next((n for n in range(refs + 1, end) if n not in code and lines[n].rstrip() == GANTT_END), end)
-            if close == end or any(n not in code and (lines[n].startswith(GANTT_OPEN) or
-                                   (n != refs and lines[n].rstrip() in (REFS_MARKER, GANTT_END))) for n in range(pos + 1, close)):
-                raise storage.ConflictError(f"Проверьте границы текста в разделе «{HEADINGS[field]}», строка {base + pos}.")
-            text = normalize_lines(lines[pos + 1:refs])
-            footer = normalize_lines(lines[refs + 1:close])
-            modified = text_digest(text + "\0" + footer) != meta.get("digest")
-            references_edited = meta.get("footerDigest") is not None and text_digest(footer) != meta["footerDigest"]
-            if modified and code:
-                text = normalize_lines(lines[n] for n in range(pos + 1, refs) if n not in code)
-                footer = normalize_lines(lines[n] for n in range(refs + 1, close) if n not in code)
-            try:
-                author = "manual" if modified else meta["author"]
-                if author not in ("manual", "ai"):
-                    raise ValueError
-                entry = {"text": text, "author": author, "manual": author == "manual",
-                         "updated": None if modified else meta["updated"],
-                         "sources": [] if modified else [linked_source(s, allow_originals=True) for s in meta["sources"]]}
-                if not modified and author == "ai" and meta.get("acceptedByOwner") is True:
-                    entry.update(manual=True, acceptedByOwner=True)
-                if field == "latest":
-                    entry.update(id=meta["id"], date=validate_due(meta.get("date")))
-                    if not isinstance(entry["id"], str) or not entry["id"]:
-                        raise ValueError
-                if references_edited:
-                    # The footer is visible in Obsidian. Preserve hand-edited references as prose.
-                    date_part, _, refs = footer.partition(" · ")
-                    if field == "latest":
-                        try:
-                            entry["date"] = validate_due(date_part or None)
-                        except ValueError:
-                            entry["date"], refs = None, footer
-                    else:
-                        refs = footer
-                    if refs:
-                        entry["text"] = "\n\n".join(filter(None, (text, refs)))
-            except (KeyError, TypeError, ValueError) as error:
-                raise storage.ConflictError(f"Проверьте служебные поля Ганта, строка {base + pos}.") from error
-            if field == "brief" and initial_empty_brief(entry, lines, code, record=record, root=root):
-                entry = empty_brief()
+            entry, pos = parse_gantt_comment_block(
+                lines, field, pos, end, code, base,
+                headings=HEADINGS, gantt_open=GANTT_OPEN, refs_marker=REFS_MARKER, gantt_end=GANTT_END,
+                is_initial_empty_fn=lambda e: initial_empty_brief(e, lines, code, record=record, root=root),
+            )
             if field == "brief":
                 claimed_ids.add("brief")
             elif field == "latest":
@@ -221,57 +122,12 @@ def read_entries(lines, field, *, code=None, base=1, bounds=None, record=None, r
                     raise storage.ConflictError("В разделе «Последнее» повторяется ID записи.")
                 saved_ids.add(entry["id"])
                 claimed_ids.add(entry["id"])
-            pos = close + 1
             entries.append((entry, begin, pos))
         else:
-            footer = ""
-            raw_for_digest = None
-            if field == "brief":
-                while pos < end and (pos in code or not lines[pos].startswith(GANTT_OPEN)):
-                    if pos not in code and lines[pos].strip() in (GANTT_END, REFS_MARKER):
-                        raise storage.ConflictError(f"Проверьте границы полей Ганта, строка {base + pos}.")
-                    pos += 1
-                while pos > begin and not lines[pos - 1].strip():
-                    pos -= 1
-                non_code = [n for n in range(begin, pos) if n not in code]
-                if len(non_code) > 1 and _is_footer_line(lines[non_code[-1]]):
-                    footer_pos = non_code[-1]
-                    footer = lines[footer_pos].strip()
-                    text = normalize_lines(lines[n] for n in non_code[:-1])
-                    raw_for_digest = normalize_lines(lines[begin:footer_pos])
-                else:
-                    text = normalize_lines(lines[n] for n in non_code)
-                    raw_for_digest = normalize_lines(lines[begin:pos])
-            else:
-                # In ## Последнее, split clean CommonMark entries by blank lines or trailing footer lines.
-                footer_idx = None
-                while pos < end:
-                    if pos not in code:
-                        stripped = lines[pos].strip()
-                        if stripped in (GANTT_END, REFS_MARKER):
-                            raise storage.ConflictError(f"Проверьте границы полей Ганта, строка {base + pos}.")
-                        if lines[pos].startswith(GANTT_OPEN):
-                            break
-                        if not stripped:
-                            break
-                        if pos > begin and _is_footer_line(lines[pos]):
-                            footer = stripped
-                            footer_idx = pos
-                            pos += 1
-                            break
-                    pos += 1
-                text_end = footer_idx if footer_idx is not None else pos
-                non_code = [n for n in range(begin, text_end) if n not in code]
-                text = normalize_lines(lines[n] for n in non_code)
-                raw_for_digest = normalize_lines(lines[begin:text_end])
-                if not text and footer:
-                    text, footer = footer, ""
-                    raw_for_digest = text
-                while pos > begin and not lines[pos - 1].strip():
-                    pos -= 1
-            entry = {**empty_brief(), "text": text, "author": "manual", "manual": True}
-            if field == "latest":
-                entry["date"] = _footer_date(footer)
+            entry, text, footer, raw_for_digest, pos = scan_clean_gantt_block(
+                lines, field, begin, end, code, base,
+                gantt_open=GANTT_OPEN, refs_marker=REFS_MARKER, gantt_end=GANTT_END,
+            )
             clean_items.append((len(entries), text, footer, raw_for_digest))
             entries.append((entry, begin, pos))
     if field == "brief" and len(entries) > 1:
@@ -279,104 +135,16 @@ def read_entries(lines, field, *, code=None, base=1, bounds=None, record=None, r
 
     # Match clean CommonMark items against Settings/State/<kind>/<id>.json["ganttEntries"] (§9.2.В).
     if clean_items:
-        gantt_state = _gantt_entries_state(root, record)
+        gantt_state = gantt_entries_state(root, record)
         unclaimed = {
             eid: meta for eid, meta in gantt_state.items()
             if eid not in claimed_ids and isinstance(meta, dict) and meta.get("field") == field and not meta.get("deleted")
         }
-        base_dir = _card_base_dir(root, record)
+        base_dir = card_base_dir(root, record)
         if field == "brief":
-            entries_idx, c_text, c_footer, c_raw = clean_items[0]
-            sto = unclaimed.get("brief")
-            if sto is not None:
-                if sto.get("textSnapshot") == "" and not c_footer and _is_footer_line(c_text):
-                    c_footer, c_text, c_raw = c_text, "", ""
-                digests = {text_digest(c_raw + "\0" + c_footer), entry_matcher.text_digest(c_raw, c_footer)}
-                expected = {d for d in (sto.get("digest"), sto.get("textDigest")) if isinstance(d, str) and d}
-                if digests & expected:
-                    author = sto.get("author")
-                    if author not in ("manual", "ai"):
-                        raise storage.ConflictError("Проверьте служебные поля Ганта в файле состояния.")
-                    row = {
-                        "text": c_text,
-                        "author": author,
-                        "manual": author == "manual",
-                        "updated": sto.get("updated"),
-                        "sources": [linked_source(s, allow_originals=True) for s in sto.get("sources", [])],
-                    }
-                    if author == "ai" and sto.get("acceptedByOwner") is True:
-                        row.update(manual=True, acceptedByOwner=True)
-                    entries[entries_idx] = (row, entries[entries_idx][1], entries[entries_idx][2])
+            match_clean_brief_entry(entries, clean_items[0], unclaimed)
         else:
-            if unclaimed:
-                visible_payload = []
-                for _, c_text, c_footer, c_raw in clean_items:
-                    f_date = _footer_date(c_footer)
-                    visible_payload.append({
-                        "field": "latest",
-                        "text": c_raw,
-                        "footer": c_footer,
-                        "date": f_date if f_date is not None else entry_matcher.extract_date_prefix(c_text),
-                        "footerLinks": entry_matcher.extract_footer_links(f"{c_text}\n{c_footer}", base_dir=base_dir),
-                    })
-                stored_payload = []
-                for eid, meta in unclaimed.items():
-                    meta_links = meta.get("footerLinks")
-                    if not isinstance(meta_links, list):
-                        meta_links = entry_matcher.extract_footer_links(meta.get("footer", ""), base_dir=base_dir)
-                    stored_payload.append({
-                        "_entryId": eid,
-                        "_meta": meta,
-                        "field": "latest",
-                        "date": meta.get("date"),
-                        "digest": meta.get("digest"),
-                        "textDigest": meta.get("textDigest"),
-                        "textSnapshot": meta.get("textSnapshot", ""),
-                        "footer": meta.get("footer", ""),
-                        "footerLinks": meta_links,
-                    })
-                matches, _ = entry_matcher.match_visible_entries(visible_payload, stored_payload)
-                for v_idx, sto, edited in matches:
-                    entries_idx, c_text, c_footer, _ = clean_items[v_idx]
-                    row, b_idx, e_idx = entries[entries_idx]
-                    if sto is None:
-                        native.append(row)
-                        continue
-                    eid = sto["_entryId"]
-                    meta = sto["_meta"]
-                    if eid in saved_ids:
-                        raise storage.ConflictError("В разделе «Последнее» повторяется ID записи.")
-                    saved_ids.add(eid)
-                    if not edited:
-                        author = meta.get("author")
-                        if author not in ("manual", "ai"):
-                            raise storage.ConflictError("Проверьте служебные поля Ганта в файле состояния.")
-                        row = {
-                            "id": eid,
-                            "text": c_text,
-                            "author": author,
-                            "manual": author == "manual",
-                            "updated": meta.get("updated"),
-                            "date": validate_due(meta.get("date")),
-                            "sources": [linked_source(s, allow_originals=True) for s in meta.get("sources", [])],
-                        }
-                        if author == "ai" and meta.get("acceptedByOwner") is True:
-                            row.update(manual=True, acceptedByOwner=True)
-                    else:
-                        f_date = _footer_date(c_footer)
-                        row = {
-                            "id": eid,
-                            "text": c_text,
-                            "author": "manual",
-                            "manual": True,
-                            "updated": None,
-                            "date": f_date if f_date is not None else validate_due(meta.get("date")),
-                            "sources": [linked_source(s, allow_originals=True) for s in meta.get("sources", [])],
-                        }
-                    entries[entries_idx] = (row, b_idx, e_idx)
-            else:
-                for entries_idx, _, _, _ in clean_items:
-                    native.append(entries[entries_idx][0])
+            native = match_clean_latest_entries(entries, clean_items, unclaimed, base_dir, saved_ids)
 
     if native:
         for change in changes_for(record, lines, code, root=root):
@@ -391,12 +159,20 @@ def read_entries(lines, field, *, code=None, base=1, bounds=None, record=None, r
     return entries
 
 
-def _clean_block_and_meta(entry, field, root, task_path, newline):
-    meta = {key: value for key, value in entry.items() if key not in ("text", "manual")}
+def _clean_block_and_meta(
+    entry: Mapping[str, Any],
+    field: str,
+    root: Path,
+    task_path: Path,
+    newline: str,
+) -> tuple[str, dict[str, Any]]:
+    meta: dict[str, Any] = {key: value for key, value in entry.items() if key not in ("text", "manual")}
     meta["field"] = field
     meta["sources"] = [{k: v for k, v in source.items() if k != "href"} for source in meta["sources"]]
-    refs = [storage.markdown_link(f"{PurePosixPath(s['path']).stem} · {s['line']}", root / s["path"], task_path.parent)
-            for s in meta["sources"]]
+    refs = [
+        storage.markdown_link(f"{PurePosixPath(s['path']).stem} · {s['line']}", root / s["path"], task_path.parent)
+        for s in meta["sources"]
+    ]
     footer = " · ".join(filter(None, [meta.get("date"), *refs]))
     base_dir = task_path.parent.relative_to(root).as_posix()
     meta["footer"] = footer
@@ -413,16 +189,22 @@ def _clean_block_and_meta(entry, field, root, task_path, newline):
     return newline.join([*out, ""]), meta
 
 
-def render_block(entry, root, task_path, newline):
+def render_block(entry: Mapping[str, Any], root: Path, task_path: Path, newline: str) -> str:
     field = "latest" if "id" in entry else "brief"
     rendered, _ = _clean_block_and_meta(entry, field, root, task_path, newline)
     return rendered
 
 
-def parse_changes(lines, code=None, base=1, *, with_lines=False):
+def parse_changes(
+    lines: Sequence[str],
+    code: set[int] | None = None,
+    base: int = 1,
+    *,
+    with_lines: bool = False,
+) -> list[dict[str, Any]]:
     if code is None:
         code, _ = fenced_lines(lines)
-    changes = []
+    changes: list[dict[str, Any]] = []
     for n, line in enumerate(lines):
         if n not in code and line.startswith(CHANGE_MARKER):
             change = parse_payload(line.strip(), CHANGE_MARKER, base + n)
@@ -432,32 +214,55 @@ def parse_changes(lines, code=None, base=1, *, with_lines=False):
     return changes
 
 
-def changes_for(record, lines, code=None, base=1, *, root=None, with_lines=False):
+def changes_for(
+    record: Mapping[str, Any] | None,
+    lines: Sequence[str],
+    code: set[int] | None = None,
+    base: int = 1,
+    *,
+    root: Path | str | None = None,
+    with_lines: bool = False,
+) -> list[dict[str, Any]]:
     if root is not None and record is not None:
-        present, raw = state_store.get_domain(root, record["type"], record["id"], "ganttHistory")
+        root_path = Path(root)
+        present, raw = state_store.get_domain(root_path, record["type"], record["id"], "ganttHistory")
         if present:
-            location = state_store.relative_path(root, record["type"], record["id"])
+            location = state_store.relative_path(root_path, record["type"], record["id"])
             if not isinstance(raw, list) or any(not isinstance(item, dict) for item in raw):
                 raise storage.ConflictError(f"Повреждена служебная история Ганта в файле состояния {location}.")
             return [dict(item) for item in raw]
     return parse_changes(lines, code, base, with_lines=with_lines)
 
 
-def prepare_history(root, record, lines, change, *, gantt_entries=None):
+def prepare_history(
+    root: Path | str,
+    record: Mapping[str, Any],
+    lines: Sequence[str],
+    change: dict[str, Any],
+    *,
+    gantt_entries: dict[str, Any] | None = None,
+) -> tuple[Path, bytes | None, bytes]:
     existing = changes_for(record, lines, root=root)
-    updates = {"ganttHistory": [*existing, change]}
+    updates: dict[str, Any] = {"ganttHistory": [*existing, change]}
     if gantt_entries is not None:
         updates["ganttEntries"] = gantt_entries
-    return state_store.prepare_domains(root, record["type"], record["id"], updates)
+    return state_store.prepare_domains(Path(root), record["type"], record["id"], updates)
 
 
-def deleted_brief():
+def deleted_brief() -> dict[str, Any]:
     return {**empty_brief(), "author": "manual", "manual": True, "deleted": True}
 
 
-def row_fields(record, *, all_entries=False, with_lines=False, all_history=False, root=None):
+def row_fields(
+    record: Mapping[str, Any],
+    *,
+    all_entries: bool = False,
+    with_lines: bool = False,
+    all_history: bool = False,
+    root: Path | str | None = None,
+) -> dict[str, Any]:
     lines = record["body"].splitlines(keepends=True)
-    base = record["body_start"]
+    base = int(record["body_start"])
     code, _ = journal_regions(lines)
     changes = changes_for(record, lines, code, base, root=root, with_lines=with_lines)
     brief = read_entries(lines, "brief", code=code, base=base, record=record, root=root)
@@ -469,7 +274,7 @@ def row_fields(record, *, all_entries=False, with_lines=False, all_history=False
         summary = deleted_brief()
     else:
         summary = empty_brief()
-    latest = []
+    latest: list[dict[str, Any]] = []
     for entry, start, _ in read_entries(lines, "latest", code=code, base=base, record=record, root=root):
         if with_lines:
             entry["line"] = base + start + int(lines[start].startswith(GANTT_OPEN))
@@ -485,11 +290,27 @@ def row_fields(record, *, all_entries=False, with_lines=False, all_history=False
                 known.add(identifier)
     else:
         latest = latest[:MAX_LATEST]
-    return {"brief": summary, "latest": latest, "latestTotal": total,
-            "history": (changes if all_history else changes[-MAX_HISTORY:])[::-1], "historyTotal": len(changes)}
+    return {
+        "brief": summary,
+        "latest": latest,
+        "latestTotal": total,
+        "history": (changes if all_history else changes[-MAX_HISTORY:])[::-1],
+        "historyTotal": len(changes),
+    }
 
 
-def write_entry(root, path, data, lines, newline, updated, accepted_manual_revision, *, record=None, state_out=None):
+def write_entry(
+    root: Path,
+    path: Path,
+    data: Mapping[str, Any],
+    lines: list[str],
+    newline: str,
+    updated: str,
+    accepted_manual_revision: str | None,
+    *,
+    record: Mapping[str, Any] | None = None,
+    state_out: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
     field, actor, entry_id = data["field"], data["actor"], data.get("entryId")
     text = data.get("text")
     if not isinstance(text, str):
@@ -506,8 +327,8 @@ def write_entry(root, path, data, lines, newline, updated, accepted_manual_revis
     code, append_at = journal_regions(lines)
     bounds = section_window(lines, field, code, 1)
     entries = read_entries(lines, field, bounds=bounds, code=code, record=record, root=root) if bounds else []
-    gantt_state = _gantt_entries_state(root, record)
-    old = None
+    gantt_state = gantt_entries_state(root, record)
+    old: tuple[dict[str, Any], int, int] | None = None
     previous = empty_brief()
     if field == "brief":
         if entry_id is not None:
@@ -529,14 +350,14 @@ def write_entry(root, path, data, lines, newline, updated, accepted_manual_revis
     if actor == "ai" and previous["manual"] and not accepted:
         raise storage.ConflictError("Поле защищено решением владельца. Согласуйте новую формулировку.")
     if actor == "manual" and "sources" not in data:
-        sources = [{k: v for k, v in src.items() if k != "href"} for src in previous["sources"]]
+        sources: list[dict[str, Any]] = [{k: v for k, v in src.items() if k != "href"} for src in previous["sources"]]
     else:
-        sources = verify_sources(root, data.get("sources", []), allow_originals=True)
+        sources = [dict(src) for src in verify_sources(root, data.get("sources", []), allow_originals=True)]
     if actor == "ai" and not sources:
         raise ValueError("Для записи ИИ требуется ссылка на строку источника.")
     if field == "brief" and not text and not sources and previous["author"] is None:
         return None
-    entry = {"text": text, "author": actor, "manual": actor == "manual", "sources": sources, "updated": updated}
+    entry: dict[str, Any] = {"text": text, "author": actor, "manual": actor == "manual", "sources": sources, "updated": updated}
     if accepted:
         entry.update(manual=True, acceptedByOwner=True)
     if field == "latest":
@@ -544,7 +365,7 @@ def write_entry(root, path, data, lines, newline, updated, accepted_manual_revis
         existing_id = entry_id if (old is None or is_managed_old) else None
         entry.update(id=existing_id or str(uuid.uuid4()), date=validate_due(data.get("date", previous.get("date"))))
 
-    def same_as(candidate):
+    def same_as(candidate: Mapping[str, Any]) -> bool:
         return (candidate["text"] == text and candidate["author"] == actor
                 and candidate.get("date") == entry.get("date") and source_keys(candidate["sources"]) == source_keys(sources))
 
@@ -574,12 +395,12 @@ def write_entry(root, path, data, lines, newline, updated, accepted_manual_revis
 
     block_lines = block.splitlines(keepends=True) if block else []
     if old:
-        protected = [lines[n] for n in range(old[1], old[2]) if n in code] if previous["updated"] is None else []
+        protected_lines = [lines[n] for n in range(old[1], old[2]) if n in code] if previous["updated"] is None else []
         need_sep = (
             field == "latest" and bool(block_lines) and old[2] < len(lines)
             and bool(lines[old[2]].strip()) and not lines[old[2]].startswith(("# ", "## "))
         )
-        lines[old[1]:old[2]] = [*block_lines, *([newline] if need_sep else []), *protected]
+        lines[old[1]:old[2]] = [*block_lines, *([newline] if need_sep else []), *protected_lines]
     elif bounds:
         if block_lines:
             need_sep = (
@@ -591,10 +412,17 @@ def write_entry(root, path, data, lines, newline, updated, accepted_manual_revis
         if block_lines:
             section = newline + "## " + HEADINGS[field] + newline + newline + block
             lines[append_at:append_at] = section.splitlines(keepends=True)
-    change = {"entryId": entry.get("id"), "before": previous["text"], "after": text,
-              "beforeAuthor": previous["author"], "beforeManual": previous["manual"],
-              "beforeSources": previous["sources"], "sources": sources,
-              "beforeDate": previous.get("date"), "date": entry.get("date")}
+    change_out: dict[str, Any] = {
+        "entryId": entry.get("id"),
+        "before": previous["text"],
+        "after": text,
+        "beforeAuthor": previous["author"],
+        "beforeManual": previous["manual"],
+        "beforeSources": previous["sources"],
+        "sources": sources,
+        "beforeDate": previous.get("date"),
+        "date": entry.get("date"),
+    }
     if accepted:
-        change.update(acceptedByOwner=True, acceptedManualRevision=accepted_manual_revision)
-    return change
+        change_out.update(acceptedByOwner=True, acceptedManualRevision=accepted_manual_revision)
+    return change_out

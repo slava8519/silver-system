@@ -1,0 +1,459 @@
+"""MCP vault overview, search, read_lines, check, and inspect tool handlers."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Callable
+
+from . import (
+    attention,
+    brief,
+    direction_overview,
+    inbox_activity,
+    lifecycle,
+    mcp_compact,
+    org_graph,
+    query as vault_query,
+    refresh,
+    relation_map,
+    search,
+    skills_install,
+    storage,
+    vault_check as vault_check_mod,
+    web_language,
+    workspace,
+)
+from .mcp_schemas import format_error, int_param, optional_bool, optional_str, require_str
+
+
+def _int_arg(
+    args: dict[str, Any],
+    key: str,
+    default: int,
+    *,
+    minimum: int | None = None,
+    maximum: int | None = None,
+) -> int:
+    value = int_param(args, key, default, minimum=minimum, maximum=maximum)
+    return default if value is None else value
+
+
+def _req_int_arg(
+    args: dict[str, Any],
+    key: str,
+    *,
+    minimum: int | None = None,
+    maximum: int | None = None,
+) -> int:
+    value = int_param(args, key, required=True, minimum=minimum, maximum=maximum)
+    if value is None:
+        raise ValueError(f"Missing required integer parameter '{key}'.")
+    return value
+
+
+def overview_map(root: Path, args: dict[str, Any], *, limit: int | None, offset: int) -> dict[str, Any]:
+    map_action = optional_str(args, "map_action") or "home"
+    service = relation_map.RelationMap(root)
+    if map_action == "source":
+        if args.get("group") is not None or args.get("query") is not None:
+            raise ValueError("Parameters 'group' and 'query' are not supported for map_action='source'.")
+        source_out: dict[str, Any] = service.read_source(
+            require_str(args, "id"),
+            _req_int_arg(args, "line", minimum=1),
+            optional_str(args, "revision"),
+        )
+        return source_out
+    if args.get("line") is not None or args.get("revision") is not None:
+        raise ValueError("Parameters 'line' and 'revision' require map_action='source'.")
+    map_limit = limit or brief.DEFAULT_LIMIT
+    if map_action == "search":
+        if args.get("id") is not None or args.get("group") is not None:
+            raise ValueError("Parameters 'id' and 'group' are not supported for map_action='search'.")
+        search_out: dict[str, Any] = service.query(
+            action="search",
+            query=require_str(args, "query"),
+            limit=map_limit,
+            offset=offset,
+        )
+        return search_out
+    if map_action == "focus":
+        if args.get("group") is not None or args.get("query") is not None:
+            raise ValueError("Parameters 'group' and 'query' are not supported for map_action='focus'.")
+        focus_out: dict[str, Any] = service.query(
+            action="focus",
+            id=require_str(args, "id"),
+            limit=map_limit,
+            offset=offset,
+        )
+        return focus_out
+    if map_action == "group":
+        group_out: dict[str, Any] = service.query(
+            action="group",
+            id=optional_str(args, "id"),
+            group=require_str(args, "group"),
+            query=optional_str(args, "query") or "",
+            limit=map_limit,
+            offset=offset,
+        )
+        return group_out
+    if map_action == "home":
+        if args.get("id") is not None or args.get("group") is not None:
+            raise ValueError("Parameters 'id' and 'group' are not supported for map_action='home'.")
+        home_out: dict[str, Any] = service.query(
+            action="home",
+            query=optional_str(args, "query") or "",
+            limit=map_limit,
+            offset=offset,
+        )
+        return home_out
+    raise ValueError(f"Unsupported map_action '{map_action}'.")
+
+
+def tool_vault_overview(
+    root: Path,
+    args: dict[str, Any],
+    *,
+    server_diagnostics: Callable[[], dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    mode = optional_str(args, "mode") or "brief"
+    direction = optional_str(args, "direction")
+    kind = optional_str(args, "kind")
+    day = optional_str(args, "day")
+    limit = int_param(args, "limit", None, minimum=1, maximum=100)
+    offset = _int_arg(args, "offset", 0, minimum=0)
+    map_keys = ("map_action", "id", "group", "query", "line", "revision")
+    if mode != "map" and any(args.get(k) is not None for k in map_keys):
+        raise ValueError("Parameters 'map_action', 'id', 'group', 'query', 'line', and 'revision' require mode='map'.")
+    if mode == "brief":
+        if kind is not None or day is not None:
+            raise ValueError("Parameters 'kind' and 'day' require mode='arrivals'.")
+        return brief.overview(workspace.Workspace(root).overview(), direction)
+    if mode == "attention":
+        if direction is not None or kind is not None or day is not None or offset != 0:
+            raise ValueError("Attention overview only accepts optional limit.")
+        return {
+            **attention.overview_attention(root, upcoming_limit=limit or 5),
+            "server": server_diagnostics() if server_diagnostics is not None else {},
+        }
+    if mode == "states":
+        if kind is not None or day is not None:
+            raise ValueError("Parameters 'kind' and 'day' require mode='arrivals'.")
+        states_out: dict[str, Any] = direction_overview.direction_overview(
+            root,
+            direction=direction,
+            limit=limit or brief.DEFAULT_LIMIT,
+            offset=offset,
+        )
+        return states_out
+    if mode == "arrivals":
+        if direction is not None:
+            raise ValueError("Parameter 'direction' is not supported for mode='arrivals'.")
+        arrivals_out: dict[str, Any] = inbox_activity.inbox_activity(
+            root,
+            kind=kind,
+            day=day,
+            limit=limit or 3,
+            offset=offset,
+        )
+        return arrivals_out
+    if mode == "folders":
+        if direction is not None or kind is not None or day is not None:
+            raise ValueError("Folder listing only accepts limit and offset.")
+        return brief.page(
+            workspace.Workspace(root).overview()["folders"],
+            limit or brief.DEFAULT_LIMIT,
+            offset,
+        )
+    if mode == "map":
+        if direction is not None or kind is not None or day is not None:
+            raise ValueError("Parameters 'direction', 'kind', and 'day' are not supported for mode='map'.")
+        return overview_map(root, args, limit=limit, offset=offset)
+    raise ValueError(f"Unsupported overview mode '{mode}'.")
+
+
+def tool_vault_search(root: Path, args: dict[str, Any]) -> dict[str, Any]:
+    query = require_str(args, "query")
+    mode = optional_str(args, "mode") or "search"
+    if mode != "search":
+        raise ValueError(f"Unsupported search mode '{mode}'. Use mode='search'.")
+    direction = optional_str(args, "direction")
+    directions = args.get("directions")
+    if direction is not None and directions is not None:
+        raise ValueError("Specify either 'direction' or 'directions', not both.")
+    if directions is not None:
+        if (
+            not isinstance(directions, list)
+            or not directions
+            or not all(isinstance(d, str) and d.strip() for d in directions)
+        ):
+            raise ValueError("Parameter 'directions' must be a non-empty array of strings.")
+    raw_history = args.get("history", "exclude")
+    history = "exclude" if raw_history is None else raw_history
+    match_mode = optional_str(args, "match_mode") or "any"
+    with_owner_context = optional_bool(args, "with_owner_context", False)
+    compact = optional_bool(args, "compact", True)
+    scopes = args.get("scopes")
+    limit = _int_arg(args, "limit", 10, minimum=1, maximum=100)
+    warnings: list[Any] = []
+    hits = search.unified_search(
+        root,
+        query,
+        limit=limit,
+        scopes=scopes,
+        direction=direction,
+        directions=directions,
+        history=history,
+        match_mode=match_mode,
+        warnings=warnings,
+    )
+    if compact:
+        hits = mcp_compact.compact_search_hits(hits, query)
+    result: dict[str, Any] = {"items": hits, "total": len(hits)}
+    if warnings:
+        result["warnings"] = warnings
+    if with_owner_context:
+        ctx_limit = min(limit, 20)
+        result["ownerContext"] = brief.owner_context(org_graph.owner_context(root, limit=ctx_limit))
+    return result
+
+
+def tool_read_lines(root: Path, args: dict[str, Any], *, lang: str) -> dict[str, Any]:
+    items = args.get("items")
+    numbered = optional_bool(args, "numbered", True)
+    has_single = any(args.get(k) is not None for k in ("path", "start", "end"))
+    if items is not None:
+        if has_single:
+            raise ValueError("Specify either 'items' or ('path', 'start', 'end'), not both.")
+        if not isinstance(items, list) or not 1 <= len(items) <= 15:
+            raise ValueError("Parameter 'items' must be a list of 1 to 15 read requests.")
+        parsed: list[tuple[str, int, int]] = []
+        total_requested = 0
+        for idx, entry in enumerate(items):
+            if not isinstance(entry, dict):
+                raise ValueError(f"Item #{idx + 1} in 'items' must be an object.")
+            path = require_str(entry, "path")
+            start = _req_int_arg(entry, "start", minimum=1)
+            end = _req_int_arg(entry, "end", minimum=1)
+            if end < start:
+                raise ValueError(f"Item #{idx + 1}: 'end' must be >= 'start'.")
+            total_requested += end - start + 1
+            parsed.append((path, start, end))
+        if total_requested > 600:
+            raise ValueError("Total requested lines across batch 'items' must not exceed 600.")
+        results: list[dict[str, Any]] = []
+        errors = 0
+        for path, start, end in parsed:
+            try:
+                results.append(search.read_lines(root, path, start, end, numbered=numbered))
+            except (ValueError, FileNotFoundError, OSError, UnicodeError) as exc:
+                errors += 1
+                results.append({
+                    "path": path,
+                    "start": start,
+                    "end": end,
+                    "error": format_error(exc, lang),
+                })
+        return {"items": results, "total": len(results), "errors": errors}
+    path = require_str(args, "path")
+    start = _req_int_arg(args, "start", minimum=1)
+    end = _req_int_arg(args, "end", minimum=1)
+    single_out: dict[str, Any] = search.read_lines(root, path, start, end, numbered=numbered)
+    return single_out
+
+
+def verify_card_citation(reader: Any, index: int, raw: dict[str, Any], *, lang: str) -> dict[str, Any]:
+    try:
+        record, source = reader.open_citation(raw)
+        item: dict[str, Any] = {
+            "index": index,
+            "available": True,
+            "kind": "card",
+            "id": record["id"],
+            "title": record["title"],
+            "path": source["path"],
+            "start": source["start"],
+            "end": source.get("end", source["start"]),
+            "lines": source["lines"],
+        }
+        if "evidence" in source:
+            item["evidence"] = source["evidence"]
+        return item
+    except (ValueError, FileNotFoundError, OSError, UnicodeError) as exc:
+        return {
+            "index": index,
+            "available": False,
+            "kind": "card",
+            "id": raw.get("id"),
+            "line": raw.get("line"),
+            "error": format_error(exc, lang),
+        }
+
+
+def verify_path_citation(root: Path, index: int, raw: dict[str, Any], *, lang: str) -> dict[str, Any]:
+    try:
+        rel_path = require_str(raw, "path")
+        line = _req_int_arg(raw, "line", minimum=1)
+        quote_text = optional_str(raw, "quote")
+        excerpt = search.read_lines(root, rel_path, line, line)
+        actual = excerpt["text"]
+        item: dict[str, Any] = {
+            "index": index,
+            "available": True,
+            "kind": "path",
+            "path": excerpt["path"],
+            "line": excerpt["start"],
+            "text": actual,
+        }
+        if quote_text is not None:
+            q_norm = " ".join(quote_text.split())
+            a_norm = " ".join(actual.split())
+            matched = bool(q_norm) and (quote_text in actual or q_norm in a_norm)
+            item["quoteMatched"] = matched
+            if not matched:
+                item["available"] = False
+                item["error"] = (
+                    "Saved quotation does not match the current line text."
+                    if lang == "en"
+                    else "Сохранённая цитата не совпадает с текущим текстом строки."
+                )
+        return item
+    except (ValueError, FileNotFoundError, OSError, UnicodeError) as exc:
+        return {
+            "index": index,
+            "available": False,
+            "kind": "path",
+            "path": raw.get("path"),
+            "line": raw.get("line"),
+            "error": format_error(exc, lang),
+        }
+
+
+def verify_citations(root: Path, citations: Any, *, lang: str) -> dict[str, Any]:
+    if not isinstance(citations, list) or not 1 <= len(citations) <= 20:
+        raise ValueError("Parameter 'citations' must be a list of 1 to 20 citation objects.")
+    reader = None
+    results: list[dict[str, Any]] = []
+    verified = 0
+    failed = 0
+    for index, raw in enumerate(citations):
+        if not isinstance(raw, dict):
+            failed += 1
+            results.append({"index": index, "available": False, "error": "Citation entry must be an object."})
+            continue
+        has_card = raw.get("id") is not None or raw.get("ref") is not None
+        has_path = raw.get("path") is not None
+        if has_card and has_path:
+            failed += 1
+            results.append({
+                "index": index,
+                "available": False,
+                "error": "Provide either ('id', 'line', 'ref') or ('path', 'line', optional 'quote'), not both.",
+            })
+            continue
+        if has_card:
+            if reader is None:
+                reader = vault_query.WorkspaceQuery(root)
+            item = verify_card_citation(reader, index, raw, lang=lang)
+        elif has_path:
+            item = verify_path_citation(root, index, raw, lang=lang)
+        else:
+            failed += 1
+            results.append({
+                "index": index,
+                "available": False,
+                "error": "Citation must specify either ('id', 'line', 'ref') or ('path', 'line').",
+            })
+            continue
+        if item["available"]:
+            verified += 1
+        else:
+            failed += 1
+        results.append(item)
+    return {
+        "items": results,
+        "total": len(results),
+        "verified": verified,
+        "failed": failed,
+        "allVerified": failed == 0,
+    }
+
+
+def tool_vault_check(
+    root: Path,
+    args: dict[str, Any],
+    *,
+    default_lang: str | None,
+    effective_lang: str,
+) -> dict[str, Any]:
+    action = optional_str(args, "action") or "check"
+    limit = _int_arg(args, "limit", brief.DEFAULT_LIMIT, minimum=1, maximum=100)
+    offset = _int_arg(args, "offset", 0, minimum=0)
+    if action == "check":
+        check_out: dict[str, Any] = vault_check_mod.check_vault(
+            root,
+            limit=limit,
+            offset=offset,
+            snapshot=optional_str(args, "snapshot"),
+        )
+        return check_out
+    if action == "refresh_all":
+        refreshed: dict[str, Any] = refresh.refresh_all(root, limit=limit, offset=offset)
+        return refreshed
+    if action == "rebuild":
+        search.rebuild(root)
+        return {"vault": str(root), "index": "rebuilt"}
+    if action == "init":
+        lang = optional_str(args, "language")
+        if lang is not None and lang not in web_language.LANGUAGES:
+            raise ValueError("Parameter 'language' must be 'ru' or 'en'.")
+        storage.initialize(root, language=lang or default_lang)
+        payload: dict[str, Any] = {
+            "vault": str(root),
+            "initialized": True,
+            "language": storage.vault_language(root),
+        }
+        if optional_bool(args, "with_skills", False):
+            payload["skills"] = skills_install.install_skills(
+                root,
+                language=lang or default_lang,
+                force=optional_bool(args, "force", False),
+            )
+        return payload
+    if action == "install_skills":
+        lang = optional_str(args, "language")
+        if lang is not None and lang not in web_language.LANGUAGES:
+            raise ValueError("Parameter 'language' must be 'ru' or 'en'.")
+        installed: dict[str, Any] = skills_install.install_skills(
+            root,
+            language=lang or default_lang,
+            force=optional_bool(args, "force", False),
+        )
+        return installed
+    if action == "verify_citations":
+        return verify_citations(root, args.get("citations"), lang=effective_lang)
+    raise ValueError(f"Unsupported vault_check action '{action}'.")
+
+
+def tool_vault_inspect(
+    root: Path,
+    args: dict[str, Any],
+    *,
+    default_lang: str | None,
+    effective_lang: str,
+) -> dict[str, Any] | list[dict[str, Any]]:
+    action = optional_str(args, "action") or "check"
+    if action == "check":
+        snapshot = optional_str(args, "snapshot")
+        if snapshot == "new":
+            raise ValueError("Creating a check snapshot writes to disk; omit snapshot or use vault_check.")
+        return tool_vault_check(
+            root,
+            {**args, "action": "check"},
+            default_lang=default_lang,
+            effective_lang=effective_lang,
+        )
+    if action == "verify_citations":
+        return verify_citations(root, args.get("citations"), lang=effective_lang)
+    if action == "find_references":
+        return lifecycle.find_references(root, require_str(args, "id"))
+    raise ValueError(f"Unsupported vault_inspect action '{action}'.")

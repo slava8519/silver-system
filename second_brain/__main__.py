@@ -1,16 +1,20 @@
 """Run the file-based second brain from the project directory."""
 
+from __future__ import annotations
+
 import argparse
+from collections.abc import Iterable, Iterator, Mapping
 import json
 from pathlib import Path
 import sqlite3
 import sys
+from typing import Any, cast
 
 from . import brief, intake_cli, okr_cli, okr_progress_cli, plan_tree, planning_cli, project_activity_cli
 from . import project_updates_cli, relation_map_cli, report_cli, search, storage, teams_cli, text_utils, weekly_report
 
 
-def _attach_json_alias(parser):
+def _attach_json_alias(parser: argparse.ArgumentParser) -> None:
     for action in parser._actions:
         if isinstance(action, argparse._SubParsersAction):
             for subparser in action.choices.values():
@@ -25,21 +29,14 @@ def _attach_json_alias(parser):
                 _attach_json_alias(subparser)
 
 
-def command_line():
-    parser = argparse.ArgumentParser(description="Локальное хранилище Markdown")
-    parser.add_argument("--vault", required=True, type=Path, help="путь к хранилищу")
-    parser.add_argument(
-        "--json",
-        dest="json_output",
-        action="store_true",
-        default=False,
-        help="вернуть вывод в JSON (для большинства команд включено по умолчанию)",
-    )
-    commands = parser.add_subparsers(dest="command", required=True)
+def _add_core_commands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     init = commands.add_parser("init", help="подготовить пустое хранилище или дополнить существующее")
     init.add_argument("--lang", choices=("ru", "en"), help="language for new starter pages / язык новых стартовых страниц")
-    init.add_argument("--with-skills", action="store_true",
-                      help="также установить навыки .agents/skills/, AGENTS.md и CLAUDE.md из пакета")
+    init.add_argument(
+        "--with-skills",
+        action="store_true",
+        help="также установить навыки .agents/skills/, AGENTS.md и CLAUDE.md из пакета",
+    )
     skills_cmd = commands.add_parser("install-skills", help="установить или обновить навыки агентов из пакета")
     skills_cmd.add_argument("--lang", choices=("ru", "en"), help="язык стартовых инструкций AGENTS.md")
     skills_cmd.add_argument("--force", action="store_true", help="перезаписать локально изменённые файлы навыков")
@@ -54,13 +51,27 @@ def command_line():
     overview.add_argument("--attention", action="store_true", help="показать утреннюю сводку внимания (входящие, задачи, архивация, проверка)")
     overview.add_argument("--states", action="store_true", help="показать сводки направлений и последние события с источниками")
     overview.add_argument("--arrivals", action="store_true", help="показать последние поступления в Inbox по дням")
-    overview.add_argument("--kind", choices=("meeting", "report", "thread", "recipe", "image", "attachment", "other"),
-                          help="вид материала для --arrivals")
+    overview.add_argument(
+        "--kind",
+        choices=("meeting", "report", "thread", "recipe", "image", "attachment", "other"),
+        help="вид материала для --arrivals",
+    )
     overview.add_argument("--day", help="материалы за день поступления ГГГГ-ММ-ДД или undated")
     overview.add_argument("--direction", metavar="ID", help="выбрать направление для --brief или --states")
     overview.add_argument("--folders", action="store_true", help="показать пути папок и число карточек и файлов в каждой")
     overview.add_argument("--limit", type=brief.result_limit, help="число результатов на странице (1–100)")
     overview.add_argument("--offset", type=brief.offset, help="сколько результатов пропустить")
+    commands.add_parser("rebuild", help="пересобрать поисковый индекс из файлов")
+    check = commands.add_parser("check", help="проверить целостность хранилища и связи с источниками")
+    check.add_argument("--limit", type=brief.result_limit, default=brief.DEFAULT_LIMIT, help="сколько замечаний показать после полного обхода (1–100)")
+    check.add_argument("--offset", type=brief.offset, default=0, help="сколько замечаний пропустить в выдаче")
+    check.add_argument("--snapshot", metavar="new|ID", help="сохранить результат или прочитать его страницу по ID")
+    refresh = commands.add_parser("refresh-all", help="обновить все сводки и истории по подтверждённым записям")
+    refresh.add_argument("--limit", type=brief.result_limit, default=brief.DEFAULT_LIMIT, help="сколько замечаний показать после полного обхода (1–100)")
+    refresh.add_argument("--offset", type=brief.offset, default=0, help="сколько замечаний пропустить в выдаче")
+
+
+def _add_record_search_commands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     create = commands.add_parser("create", help="создать направление, проект или заметку")
     create.add_argument("kind", choices=("direction", "project", "note"))
     create.add_argument("title")
@@ -92,25 +103,18 @@ def command_line():
         create.add_argument("--" + option, dest=field, default=argparse.SUPPRESS)
         group = update.add_mutually_exclusive_group()
         group.add_argument("--" + option, dest=field, default=argparse.SUPPRESS)
-        group.add_argument("--clear-" + option, action="store_const", const=None, dest=field,
-                           default=argparse.SUPPRESS, help="очистить поле " + option)
+        group.add_argument("--clear-" + option, action="store_const", const=None, dest=field, default=argparse.SUPPRESS, help="очистить поле " + option)
     lookup = commands.add_parser("search", help="найти фрагменты с путями и номерами строк")
     lookup.add_argument("query")
     lookup.add_argument("--limit", type=int, default=5)
     lookup.add_argument("--history", action="store_true", help="искать только в журналах и прежних состояниях карточек")
-    lookup.add_argument("--include-history", action="store_true",
-                        help="искать одновременно по актуальным записям и по истории/архивам")
-    lookup.add_argument("--history-mode", choices=search.HISTORY_MODES,
-                        help="явный режим истории: exclude, include или only")
-    lookup.add_argument("--match-mode", choices=search.MATCH_MODES, default="any",
-                        help="режим совпадения: any (сначала все слова, затем частичные) или all (только все слова)")
-    lookup.add_argument("--direction", "--directions", dest="direction", action="append", metavar="ID",
-                        help="ограничить поиск направлением (повторяемый параметр)")
-    lookup.add_argument("--scope", "--scopes", dest="scope", action="append", choices=search.UNIFIED_SCOPES,
-                        help="ограничить поиск областью (повторяемый параметр)")
+    lookup.add_argument("--include-history", action="store_true", help="искать одновременно по актуальным записям и по истории/архивам")
+    lookup.add_argument("--history-mode", choices=search.HISTORY_MODES, help="явный режим истории: exclude, include или only")
+    lookup.add_argument("--match-mode", choices=search.MATCH_MODES, default="any", help="режим совпадения: any (сначала все слова, затем частичные) или all (только все слова)")
+    lookup.add_argument("--direction", "--directions", dest="direction", action="append", metavar="ID", help="ограничить поиск направлением (повторяемый параметр)")
+    lookup.add_argument("--scope", "--scopes", dest="scope", action="append", choices=search.UNIFIED_SCOPES, help="ограничить поиск областью (повторяемый параметр)")
     lookup.add_argument("--brief", action="store_true", help="вернуть структурированный компактный ответ со ссылками")
-    lookup.add_argument("--with-owner-context", action="store_true",
-                        help="добавить выбранные владельцем карточку, команду и страницу её участников")
+    lookup.add_argument("--with-owner-context", action="store_true", help="добавить выбранные владельцем карточку, команду и страницу её участников")
     read = commands.add_parser("read", help="открыть строки источника из выдачи поиска (до 200 строк)")
     read.add_argument("path")
     read.add_argument("start", nargs="?", type=int)
@@ -118,16 +122,9 @@ def command_line():
     read.add_argument("--start", dest="start_flag", type=int, metavar="N", help="начальная строка с 1")
     read.add_argument("--end", dest="end_flag", type=int, metavar="N", help="конечная строка включительно")
     read.add_argument("--numbered", action="store_true", help="добавить префиксы номеров строк 'N: '")
-    commands.add_parser("rebuild", help="пересобрать поисковый индекс из файлов")
-    check = commands.add_parser("check", help="проверить целостность хранилища и связи с источниками")
-    check.add_argument("--limit", type=brief.result_limit, default=brief.DEFAULT_LIMIT,
-                       help="сколько замечаний показать после полного обхода (1–100)")
-    check.add_argument("--offset", type=brief.offset, default=0, help="сколько замечаний пропустить в выдаче")
-    check.add_argument("--snapshot", metavar="new|ID", help="сохранить результат или прочитать его страницу по ID")
-    refresh = commands.add_parser("refresh-all", help="обновить все сводки и истории по подтверждённым записям")
-    refresh.add_argument("--limit", type=brief.result_limit, default=brief.DEFAULT_LIMIT,
-                         help="сколько замечаний показать после полного обхода (1–100)")
-    refresh.add_argument("--offset", type=brief.offset, default=0, help="сколько замечаний пропустить в выдаче")
+
+
+def _add_analytics_capture_commands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     offplan = commands.add_parser("offplan-gantt", help="показать внеплановые проекты (и опционально самостоятельные задачи)")
     offplan.add_argument("--direction", metavar="ID", help="ограничить направлением")
     offplan.add_argument("--include-standalone", action="store_true", help="добавить самостоятельные задачи вне планов")
@@ -174,6 +171,22 @@ def command_line():
     quick_cmd.add_argument("--title", help="необязательное название для текстовой записи")
     quick_cmd.add_argument("--ocr", action="store_true", help="сразу распознать текст, если передано изображение или PDF")
     quick_cmd.add_argument("--lang", choices=("ru", "en"), help="язык заголовков OCR-результата")
+
+
+def command_line() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Локальное хранилище Markdown")
+    parser.add_argument("--vault", required=True, type=Path, help="путь к хранилищу")
+    parser.add_argument(
+        "--json",
+        dest="json_output",
+        action="store_true",
+        default=False,
+        help="вернуть вывод в JSON (для большинства команд включено по умолчанию)",
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    _add_core_commands(commands)
+    _add_record_search_commands(commands)
+    _add_analytics_capture_commands(commands)
     intake_cli.add_commands(commands)
     planning_cli.add_commands(commands)
     okr_cli.add_commands(commands)
@@ -189,27 +202,32 @@ def command_line():
     return parser
 
 
-def summary(root, path, record):
-    return {"id": record["id"], "type": record["type"], "title": record["title"],
-            "direction": record["direction"], "path": path.relative_to(root).as_posix()}
+def summary(root: Path, path: Path, record: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "id": record["id"],
+        "type": record["type"],
+        "title": record["title"],
+        "direction": record["direction"],
+        "path": path.relative_to(root).as_posix(),
+    }
 
 
-def list_records(root, args):
+def list_records(root: Path, args: argparse.Namespace) -> dict[str, Any] | list[dict[str, Any]]:
     from . import search_index
+
     match = None
     if args.match is not None:
         match = text_utils.normalize(args.match.strip())
         if not match:
             raise ValueError("Укажите фрагмент названия или алиаса.")
 
-    def candidates(records):
+    def candidates(records: Iterable[tuple[Path, Mapping[str, Any]]]) -> Iterator[dict[str, Any]]:
         for path, record in records:
             if args.direction and record["direction"] != args.direction:
                 continue
             if args.type and record["type"] != args.type:
                 continue
-            if match and not any(match in text_utils.normalize(name)
-                                 for name in (record["title"], *record["aliases"])):
+            if match and not any(match in text_utils.normalize(name) for name in (record["title"], *record["aliases"])):
                 continue
             yield summary(root, path, record)
 
@@ -221,8 +239,7 @@ def list_records(root, args):
                 direction = search_index.find(db, args.direction)
             if direction["type"] != "direction":
                 raise ValueError("Для --direction требуется ID направления.")
-        records = (search_index.records(root, db, kind=args.type, direction=args.direction)
-                   if db is not None else storage.iter_records(root))
+        records = search_index.records(root, db, kind=args.type, direction=args.direction) if db is not None else storage.iter_records(root)
         if args.type or match or args.limit or args.offset is not None:
             result = brief.page(candidates(records), args.limit or brief.DEFAULT_LIMIT, args.offset or 0)
             for item in result["items"]:
@@ -231,181 +248,149 @@ def list_records(root, args):
         return list(candidates(records))
 
 
-def run(args):
-    root = args.vault.expanduser().absolute().resolve()
-    if args.command == "work":
-        from .webserver import serve
-        return serve(root, args.port, language=args.lang)
-    if args.command == "init":
-        storage.initialize(root, language=args.lang)
-        result = {"vault": str(root)}
-        if getattr(args, "with_skills", False):
-            from . import skills_install
-            result["skills"] = skills_install.install_skills(root, language=args.lang)
-        return result
-    if args.command == "install-skills":
-        from . import skills_install
-        return skills_install.install_skills(root, language=args.lang, force=args.force)
-    if args.command == "mcp":
-        if root.exists() and not root.is_dir():
-            raise ValueError(f"Ожидался каталог хранилища: {root}")
-        if not root.exists() and not root.parent.is_dir():
-            raise FileNotFoundError(f"Хранилище не найдено: {root}")
-        from .mcp_server import serve_stdio
-        serve_stdio(root, lang=args.lang, web_port=args.web_port)
-        return None
-    if not root.is_dir():
-        raise FileNotFoundError(f"Хранилище не найдено: {root}")
-    if args.command == "check":
-        from .vault_check import check_vault
-        return check_vault(root, limit=args.limit, offset=args.offset, snapshot=args.snapshot)
+def _run_subcli(root: Path, args: argparse.Namespace) -> tuple[bool, Any]:
     if getattr(args, "intake", False):
-        return intake_cli.run(root, args)
+        return True, intake_cli.run(root, args)
     if getattr(args, "planning", False):
-        return planning_cli.run(root, args)
+        return True, planning_cli.run(root, args)
     if getattr(args, "plan_tree", False):
-        return plan_tree.run(root, args)
+        return True, plan_tree.run(root, args)
     if getattr(args, "okr", False):
-        return okr_cli.run(root, args)
+        return True, okr_cli.run(root, args)
     if getattr(args, "okr_progress", False):
-        return okr_progress_cli.run(root, args)
+        return True, okr_progress_cli.run(root, args)
     if getattr(args, "project_activity", False):
-        return project_activity_cli.run(root, args)
+        return True, project_activity_cli.run(root, args)
     if args.command in ("project-updates", "project-update", "project-history-archive"):
-        return project_updates_cli.run(root, args)
-    if args.command == "refresh-all":
-        from .refresh import refresh_all
-        return refresh_all(root, limit=args.limit, offset=args.offset)
-    if args.command == "extract-text":
-        from . import extract_text
-        return extract_text.extract_inbox_text(
-            root,
-            args.path,
-            force=args.force,
-            max_pages=args.max_pages,
-            language=args.lang,
-        )
-    if args.command == "quick-capture":
-        from . import capture, extract_text
-        svc = capture.Capture(root)
-        if args.file is not None:
-            file_path = args.file.expanduser()
-            if not file_path.is_file() or file_path.is_symlink():
-                raise ValueError(f"Ожидался обычный файл: {file_path}")
-            saved = svc.save_file(file_path.name, file_path.read_bytes())
-            if args.ocr and extract_text.is_extractable(saved["path"]):
-                saved["extracted"] = extract_text.extract_inbox_text(root, saved["path"], language=args.lang)
-            return saved
-        raw_text = sys.stdin.read() if args.stdin else args.text
-        return svc.save_text(raw_text, args.title)
+        return True, project_updates_cli.run(root, args)
     if args.command == "map":
-        return relation_map_cli.run(root, args)
+        return True, relation_map_cli.run(root, args)
     if getattr(args, "teams", False):
-        return teams_cli.run(root, args)
+        return True, teams_cli.run(root, args)
     if getattr(args, "reports", False):
-        return report_cli.run(root, args)
+        return True, report_cli.run(root, args)
     if args.command == "weekly-review":
-        return weekly_report.run(root, args)
+        return True, weekly_report.run(root, args)
+    return False, None
+
+
+def _run_analytics_cli(root: Path, args: argparse.Namespace) -> tuple[bool, Any]:
     if args.command == "offplan-gantt":
         from .offplan_gantt import OffplanGantt
-        return OffplanGantt(root).view(
+
+        return True, OffplanGantt(root).view(
             direction=args.direction,
             include_standalone=args.include_standalone,
             include_completed=args.include_completed,
         )
     if args.command == "work-suggestions":
         from .direction_analytics import work_suggestions
-        return work_suggestions(
+
+        return True, work_suggestions(
             root, start=args.start, end=args.end, direction=args.direction, plan_id=args.plan_id, limit=args.limit
         )
     if args.command == "unpackaged-activity":
         from .direction_analytics import unpackaged_activity
-        return unpackaged_activity(
-            root, start=args.start, end=args.end, direction=args.direction, plan_id=args.plan_id,
-            limit=args.limit, offset=args.offset,
+
+        return True, unpackaged_activity(
+            root, start=args.start, end=args.end, direction=args.direction, plan_id=args.plan_id, limit=args.limit, offset=args.offset
         )
     if args.command == "period-events":
         from .direction_analytics import period_events
-        return period_events(
-            root, start=args.start, end=args.end, direction=args.direction,
-            include_directions=not args.no_directions, include_projects=not args.no_projects,
-            include_desk=args.include_desk, limit=args.limit, offset=args.offset,
+
+        return True, period_events(
+            root,
+            start=args.start,
+            end=args.end,
+            direction=args.direction,
+            include_directions=not args.no_directions,
+            include_projects=not args.no_projects,
+            include_desk=args.include_desk,
+            limit=args.limit,
+            offset=args.offset,
         )
     if args.command == "person-review":
         from .direction_analytics import person_review_packet
+
         person_id = args.id or getattr(args, "id_flag", None)
         if not person_id:
             raise ValueError("Укажите ID человека (позиционно или через --id).")
-        return person_review_packet(
-            root, person_id, start=args.start, end=args.end, personal=args.personal, limit=args.limit
-        )
-    if args.command in ("create", "update", "overview"):
-        from .workspace import Workspace
-        workspace = Workspace(root)
-        if args.command == "overview":
-            if args.attention:
-                if args.brief or args.folders or args.states or args.arrivals or args.direction or args.kind or args.day or args.offset is not None:
-                    raise ValueError("Для сводки внимания укажите только --attention и необязательный --limit.")
-                from .attention import overview_attention
-                return overview_attention(root, upcoming_limit=args.limit or 5)
-            if args.arrivals:
-                if args.brief or args.folders or args.states or args.direction:
-                    raise ValueError("Для истории поступлений выберите только --arrivals.")
-                from .inbox_activity import inbox_activity
-                return inbox_activity(root, kind=args.kind, day=args.day, limit=args.limit or 3, offset=args.offset or 0)
-            if args.kind or args.day:
-                raise ValueError("Для вида и дня поступления укажите --arrivals.")
-            if args.states:
-                if args.brief or args.folders:
-                    raise ValueError("Для сводок направлений выберите только --states.")
-                from .direction_overview import direction_overview
-                return direction_overview(root, direction=args.direction, limit=args.limit or brief.DEFAULT_LIMIT,
-                                          offset=args.offset or 0)
-            if args.folders:
-                if args.direction:
-                    raise ValueError("Папки относятся ко всему хранилищу. Уберите --direction.")
-                return brief.page(workspace.overview()["folders"], args.limit or brief.DEFAULT_LIMIT, args.offset or 0)
-            if args.limit or args.offset is not None:
-                raise ValueError("Для постраничного просмотра укажите --states или --folders.")
-            if args.direction and not args.brief:
-                raise ValueError("Для сводки по одному направлению укажите --brief.")
-            result = workspace.overview()
-            return brief.overview(result, args.direction) if args.brief else result
-        fields = {key: getattr(args, key) for key in ("title", "body", "direction")
-                  if getattr(args, key) is not None}
-        fields.update({key: vars(args)[key] for key in ("status", "projectStart", "due", "nextStep") if key in vars(args)})
-        if args.alias is not None:
-            fields["aliases"] = args.alias
-        if args.command == "create":
-            record = workspace.create_record({**fields, "type": args.kind, "requestId": args.request_id})
-        else:
-            if args.detach:
-                fields["direction"] = None
-            if not fields:
-                raise ValueError("Укажите, какое поле карточки обновить.")
-            record = workspace.edit_record({**fields, "id": args.id, "revision": args.revision})
-        receipt = {key: record[key] for key in ("id", "type", "title", "direction", "path")}
-        if args.command == "update":
-            receipt["revision"] = record["revision"]
-        warnings = record.get("projectUpdates", {}).get("warnings")
-        if warnings:
-            receipt["warnings"] = warnings
-        return receipt
-    if args.command == "list":
-        return list_records(root, args)
-    if args.command == "show":
-        if args.brief:
-            from .workspace import Workspace
-            return brief.record(Workspace(root).get_record(args.id, current=True))
-        path = storage.find_record(root, args.id)
-        record = storage.read_record(path)
-        if record["type"] == "project":
-            record["projectStart"] = record.get("project_start")
-        return {**record, "path": path.relative_to(root).as_posix()}
+        return True, person_review_packet(root, person_id, start=args.start, end=args.end, personal=args.personal, limit=args.limit)
+    return False, None
+
+
+def _run_overview(workspace: Any, root: Path, args: argparse.Namespace) -> dict[str, Any]:
+    if args.attention:
+        if args.brief or args.folders or args.states or args.arrivals or args.direction or args.kind or args.day or args.offset is not None:
+            raise ValueError("Для сводки внимания укажите только --attention и необязательный --limit.")
+        from .attention import overview_attention
+
+        return overview_attention(root, upcoming_limit=args.limit or 5)
+    if args.arrivals:
+        if args.brief or args.folders or args.states or args.direction:
+            raise ValueError("Для истории поступлений выберите только --arrivals.")
+        from .inbox_activity import inbox_activity
+
+        return cast("dict[str, Any]", inbox_activity(root, kind=args.kind, day=args.day, limit=args.limit or 3, offset=args.offset or 0))
+    if args.kind or args.day:
+        raise ValueError("Для вида и дня поступления укажите --arrivals.")
+    if args.states:
+        if args.brief or args.folders:
+            raise ValueError("Для сводок направлений выберите только --states.")
+        from .direction_overview import direction_overview
+
+        return cast("dict[str, Any]", direction_overview(root, direction=args.direction, limit=args.limit or brief.DEFAULT_LIMIT, offset=args.offset or 0))
+    if args.folders:
+        if args.direction:
+            raise ValueError("Папки относятся ко всему хранилищу. Уберите --direction.")
+        return brief.page(workspace.overview()["folders"], args.limit or brief.DEFAULT_LIMIT, args.offset or 0)
+    if args.limit or args.offset is not None:
+        raise ValueError("Для постраничного просмотра укажите --states или --folders.")
+    if args.direction and not args.brief:
+        raise ValueError("Для сводки по одному направлению укажите --brief.")
+    result = workspace.overview()
+    return brief.overview(result, args.direction) if args.brief else cast("dict[str, Any]", result)
+
+
+def _run_workspace_crud(root: Path, args: argparse.Namespace) -> dict[str, Any]:
+    from .workspace import Workspace
+
+    workspace = Workspace(root)
+    if args.command == "overview":
+        return _run_overview(workspace, root, args)
+    fields: dict[str, Any] = {key: getattr(args, key) for key in ("title", "body", "direction") if getattr(args, key) is not None}
+    fields.update({key: vars(args)[key] for key in ("status", "projectStart", "due", "nextStep") if key in vars(args)})
+    if args.alias is not None:
+        fields["aliases"] = args.alias
+    if args.command == "create":
+        record = workspace.create_record({**fields, "type": args.kind, "requestId": args.request_id})
+    else:
+        if args.detach:
+            fields["direction"] = None
+        if not fields:
+            raise ValueError("Укажите, какое поле карточки обновить.")
+        record = workspace.edit_record({**fields, "id": args.id, "revision": args.revision})
+    receipt: dict[str, Any] = {key: record[key] for key in ("id", "type", "title", "direction", "path")}
+    if args.command == "update":
+        receipt["revision"] = record["revision"]
+    warnings = record.get("projectUpdates", {}).get("warnings")
+    if warnings:
+        receipt["warnings"] = warnings
+    return receipt
+
+
+def _run_search_read(root: Path, args: argparse.Namespace) -> tuple[bool, Any]:
     if args.command == "search":
-        warnings = []
-        if (args.direction or args.scope or args.brief or args.with_owner_context
-                or args.include_history or args.history_mode is not None or args.match_mode != "any"):
+        warnings: list[str] = []
+        if (
+            args.direction
+            or args.scope
+            or args.brief
+            or args.with_owner_context
+            or args.include_history
+            or args.history_mode is not None
+            or args.match_mode != "any"
+        ):
             if args.brief and not 1 <= args.limit <= 100:
                 raise ValueError("Число результатов для --brief должно быть от 1 до 100.")
             history_mode = args.history_mode or ("include" if args.include_history else ("only" if args.history else "exclude"))
@@ -426,31 +411,116 @@ def run(args):
                     brief.clip_fields(item, ("title", "text"))
                     clipped.append(item)
                 hits = clipped
-            result = {"items": hits, "total": len(hits)}
+            result: dict[str, Any] = {"items": hits, "total": len(hits)}
             if warnings:
                 result["warnings"] = warnings
             if args.with_owner_context:
                 from . import org_graph
+
                 context = org_graph.owner_context(root, limit=min(args.limit, 20))
                 result["ownerContext"] = brief.owner_context(context) if args.brief else context
-            return result
+            return True, result
         hits = search.search(root, args.query, args.limit, history=args.history, warnings=warnings)
         for warning in warnings:
             print(warning, file=sys.stderr)
-        return hits
+        return True, hits
     if args.command == "read":
         start = args.start if args.start is not None else args.start_flag
         end = args.end if args.end is not None else args.end_flag
         if start is None or end is None:
             raise ValueError("Укажите диапазон строк start и end (позиционно или через --start и --end).")
         data = search.read_lines(root, args.path, start, end, numbered=args.numbered)
-        return data if getattr(args, "json_output", False) else data["text"]
+        return True, data if getattr(args, "json_output", False) else data["text"]
     if args.command == "rebuild":
         search.rebuild(root)
-        return {"vault": str(root), "index": "rebuilt"}
+        return True, {"vault": str(root), "index": "rebuilt"}
+    return False, None
 
 
-def main():
+def _run_vault_commands(root: Path, args: argparse.Namespace) -> tuple[bool, Any]:
+    if args.command == "check":
+        from .vault_check import check_vault
+
+        return True, check_vault(root, limit=args.limit, offset=args.offset, snapshot=args.snapshot)
+    if args.command == "refresh-all":
+        from .refresh import refresh_all
+
+        return True, refresh_all(root, limit=args.limit, offset=args.offset)
+    if args.command == "extract-text":
+        from . import extract_text
+
+        return True, extract_text.extract_inbox_text(
+            root, args.path, force=args.force, max_pages=args.max_pages, language=args.lang
+        )
+    if args.command == "quick-capture":
+        from . import capture, extract_text
+
+        svc = capture.Capture(root)
+        if args.file is not None:
+            file_path = args.file.expanduser()
+            if not file_path.is_file() or file_path.is_symlink():
+                raise ValueError(f"Ожидался обычный файл: {file_path}")
+            saved = svc.save_file(file_path.name, file_path.read_bytes())
+            if args.ocr and extract_text.is_extractable(saved["path"]):
+                saved["extracted"] = extract_text.extract_inbox_text(root, saved["path"], language=args.lang)
+            return True, saved
+        raw_text = sys.stdin.read() if args.stdin else args.text
+        return True, svc.save_text(raw_text, args.title)
+    if args.command == "list":
+        return True, list_records(root, args)
+    if args.command == "show":
+        if args.brief:
+            from .workspace import Workspace
+
+            return True, brief.record(Workspace(root).get_record(args.id, current=True))
+        path = storage.find_record(root, args.id)
+        record = storage.read_record(path)
+        payload: dict[str, Any] = {**record, "path": path.relative_to(root).as_posix()}
+        if payload["type"] == "project":
+            payload["projectStart"] = payload.get("project_start")
+        return True, payload
+    return False, None
+
+
+def run(args: argparse.Namespace) -> Any:
+    root = args.vault.expanduser().absolute().resolve()
+    if args.command == "work":
+        from .webserver import serve
+
+        return serve(root, args.port, language=args.lang)
+    if args.command == "init":
+        storage.initialize(root, language=args.lang)
+        result: dict[str, Any] = {"vault": str(root)}
+        if getattr(args, "with_skills", False):
+            from . import skills_install
+
+            result["skills"] = skills_install.install_skills(root, language=args.lang)
+        return result
+    if args.command == "install-skills":
+        from . import skills_install
+
+        return skills_install.install_skills(root, language=args.lang, force=args.force)
+    if args.command == "mcp":
+        if root.exists() and not root.is_dir():
+            raise ValueError(f"Ожидался каталог хранилища: {root}")
+        if not root.exists() and not root.parent.is_dir():
+            raise FileNotFoundError(f"Хранилище не найдено: {root}")
+        from .mcp_server import serve_stdio
+
+        serve_stdio(root, lang=args.lang, web_port=args.web_port)
+        return None
+    if not root.is_dir():
+        raise FileNotFoundError(f"Хранилище не найдено: {root}")
+    for handler in (_run_subcli, _run_analytics_cli, _run_vault_commands, _run_search_read):
+        handled, outcome = handler(root, args)
+        if handled:
+            return outcome
+    if args.command in ("create", "update", "overview"):
+        return _run_workspace_crud(root, args)
+    return None
+
+
+def main() -> int:
     args = command_line().parse_args()
     try:
         result = run(args)
@@ -461,14 +531,37 @@ def main():
         return 0
     if isinstance(result, str):
         print(result)
-    elif (getattr(args, "brief", False) or getattr(args, "attention", False) or getattr(args, "folders", False) or getattr(args, "states", False) or getattr(args, "intake", False)
-          or getattr(args, "planning", False) or getattr(args, "okr", False) or getattr(args, "teams", False)
-          or getattr(args, "plan_tree", False) or getattr(args, "okr_progress", False)
-          or getattr(args, "reports", False) or getattr(args, "project_activity", False)
-          or args.command in ("map", "weekly-review", "project-updates", "project-update", "project-history-archive",
-                              "refresh-all", "check", "offplan-gantt", "work-suggestions",
-                              "unpackaged-activity", "period-events", "person-review", "read")
-          or (args.command == "list" and isinstance(result, dict))):
+    elif (
+        getattr(args, "brief", False)
+        or getattr(args, "attention", False)
+        or getattr(args, "folders", False)
+        or getattr(args, "states", False)
+        or getattr(args, "intake", False)
+        or getattr(args, "planning", False)
+        or getattr(args, "okr", False)
+        or getattr(args, "teams", False)
+        or getattr(args, "plan_tree", False)
+        or getattr(args, "okr_progress", False)
+        or getattr(args, "reports", False)
+        or getattr(args, "project_activity", False)
+        or args.command
+        in (
+            "map",
+            "weekly-review",
+            "project-updates",
+            "project-update",
+            "project-history-archive",
+            "refresh-all",
+            "check",
+            "offplan-gantt",
+            "work-suggestions",
+            "unpackaged-activity",
+            "period-events",
+            "person-review",
+            "read",
+        )
+        or (args.command == "list" and isinstance(result, dict))
+    ):
         print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
     else:
         print(json.dumps(result, ensure_ascii=False, indent=2))
