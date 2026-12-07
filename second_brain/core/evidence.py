@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path, PurePosixPath
 import re
+import stat
 from typing import Any, Iterator, Mapping, Sequence, cast
+from urllib.parse import quote
 
 from . import archive_reader, citations, storage
 from ..inbox import inbox_core
@@ -20,6 +23,9 @@ _DATE_PATTERNS = (
     re.compile(r"(?<!\d)(?P<day>\d{1,2})\s+(?P<month>" + "|".join(_MONTHS) + r")\s+(?P<year>\d{4})(?!\d)", re.I),
 )
 _ORIGINAL = re.compile(r"Sources/Originals/([0-9a-f]{64})\.(?:txt|md)\Z")
+_NESTED_ORIGINAL_ROOTS = (("Sources", "Originals"), ("Sources", "Extracted"))
+_NESTED_ORIGINAL_EXTS = frozenset({".md", ".txt"})
+_MAX_ORIGINAL_BYTES = 16 * 1024 * 1024
 _DAY_MONTH = re.compile(r"(?<!\w)(\d{1,2})\s+(" + "|".join(_MONTHS) + r")\b", re.I)
 _RESULT = re.compile(
     r"\b(?:(?:заверш[её]н|выполнен|закончен|сделан|принят|сдан|готов|подписан|"
@@ -46,20 +52,79 @@ _WITHDRAWAL = re.compile(
     r"(?:task|work)\s+(?:was\s+)?reopened|completion\s+(?:was\s+)?(?:withdrawn|revoked))\b", re.I)
 
 
-def is_original_path(relative: str) -> bool:
-    return _ORIGINAL.fullmatch(relative) is not None
+def _is_nested_original(relative: str) -> bool:
+    if not relative or "\\" in relative or any(ord(c) < 32 for c in relative):
+        return False
+    path = PurePosixPath(relative)
+    if path.as_posix() != relative or path.is_absolute():
+        return False
+    parts = path.parts
+    if len(parts) < 3 or parts[:2] not in _NESTED_ORIGINAL_ROOTS:
+        return False
+    if any(part in ("", ".", "..") or part.startswith(".") for part in parts):
+        return False
+    return path.suffix.lower() in _NESTED_ORIGINAL_EXTS
 
 
-def original_lines(root: Path, relative: PurePosixPath, *, cache: dict[Path, Any] | None = None) -> list[str]:
-    expected = root / relative
+def is_original_path(relative: str | PurePosixPath | Path) -> bool:
+    rel_posix = relative.as_posix() if isinstance(relative, (PurePosixPath, Path)) else relative
+    return _ORIGINAL.fullmatch(rel_posix) is not None or _is_nested_original(rel_posix)
+
+
+def _read_nested_original(root: Path, relative: PurePosixPath, *, cache: dict[Path, Any] | None = None) -> tuple[str, list[str]]:
+    target = storage.inside_vault(root, relative)
+    cache_key = target.with_name(target.name + "\0nested")
+    if cache is not None and cache_key in cache:
+        return cast("tuple[str, list[str]]", cache[cache_key])
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(target, flags)
+    except OSError as exc:
+        if target.is_symlink():
+            raise ValueError("Путь к оригиналу содержит символическую ссылку.") from exc
+        if not target.exists():
+            raise FileNotFoundError("Оригинал источника не найден.") from exc
+        raise ValueError("Не удалось открыть оригинал источника.") from exc
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("Ожидался обычный файл оригинала.")
+        if info.st_size > _MAX_ORIGINAL_BYTES:
+            raise ValueError("Файл оригинала слишком большой.")
+        raw = stream.read(_MAX_ORIGINAL_BYTES + 1)
+    if len(raw) > _MAX_ORIGINAL_BYTES or b"\x00" in raw:
+        raise ValueError("Файл оригинала нельзя прочитать как текст.")
+    digest = str(inbox_core.bytes_digest(raw))
+    lines = cast("list[str]", inbox_core.decode_lines(raw))
+    result = (digest, lines)
+    if cache is not None:
+        cache[cache_key] = result
+        cache[target] = lines
+    return result
+
+
+def original_lines(root: Path, relative: str | PurePosixPath | Path, *, cache: dict[Path, Any] | None = None) -> list[str]:
+    if isinstance(relative, str):
+        rel_path = PurePosixPath(relative)
+    elif isinstance(relative, Path):
+        rel_path = PurePosixPath(relative.as_posix())
+    else:
+        rel_path = relative
+    rel_posix = rel_path.as_posix()
+    expected = root / rel_path
     if cache is not None and expected in cache:
         return cast("list[str]", cache[expected])
-    path, lines = inbox_core.original_text(root, relative.stem)
-    if path != expected:
-        raise storage.ConflictError("Путь не совпадает с сохранённым оригиналом.")
-    if cache is not None:
-        cache[path] = lines
-    return cast("list[str]", lines)
+    if _ORIGINAL.fullmatch(rel_posix) is not None:
+        path, lines = inbox_core.original_text(root, rel_path.stem)
+        if path != expected:
+            raise storage.ConflictError("Путь не совпадает с сохранённым оригиналом.")
+        if cache is not None:
+            cache[path] = lines
+        return cast("list[str]", lines)
+    if _is_nested_original(rel_posix):
+        _, lines = _read_nested_original(root, rel_path, cache=cache)
+        return lines
+    raise ValueError("Укажите сохранённый текст в Sources/Originals/ или Sources/Extracted/.")
 
 
 def date_spans(line: str) -> dict[tuple[int, int], str]:
@@ -98,9 +163,14 @@ def linked_source(source: Mapping[str, Any], *, allow_originals: bool = False) -
             or not isinstance(source["quote"], str)):
         raise ValueError("Неполная ссылка на источник в карточке.")
     if path.parts[0] == "Sources":
-        if source["id"] != path.stem:
-            raise ValueError("ID оригинала не совпадает с путём.")
-        return cast(EvidenceRef, {**source, "href": f'/original/{path.stem}?start={source["line"]}'})
+        if _ORIGINAL.fullmatch(path.as_posix()) is not None:
+            if source["id"] != path.stem:
+                raise ValueError("ID оригинала не совпадает с путём.")
+            return cast(EvidenceRef, {**source, "href": f'/original/{path.stem}?start={source["line"]}'})
+        if not re.fullmatch("[0-9a-f]{64}", source["id"]):
+            raise ValueError("ID оригинала должен быть SHA-256 файла.")
+        encoded = quote(path.as_posix(), safe="/")
+        return cast(EvidenceRef, {**source, "href": f'/original/?path={encoded}&start={source["line"]}'})
     return cast(EvidenceRef, {**source, "href": citations.source_link(source, source["line"], source["ref"], section=source.get("section"))})
 
 
@@ -116,11 +186,15 @@ def verify_source_line(
     if type(number) is not int or number < 1:
         raise ValueError("Укажите положительный номер строки источника.")
     if relative.parts[0] == "Sources":
-        lines = original_lines(root, relative, cache=records)
+        if _ORIGINAL.fullmatch(relative.as_posix()) is not None:
+            lines = original_lines(root, relative, cache=records)
+            identifier = relative.stem
+        else:
+            identifier, lines = _read_nested_original(root, relative, cache=records)
         if number > len(lines):
             raise ValueError("Укажите существующую строку оригинала.")
         line_text = lines[number - 1]
-        return _verified(item, relative.stem, citations.line_ref(line_text), line_text)
+        return _verified(item, identifier, citations.line_ref(line_text), line_text)
     record: Mapping[str, Any]
     if records is not None and path in records:
         record = records[path]

@@ -17,6 +17,7 @@ from .search import (
     refresh_index as refresh_index,
     search as search,
     unified_search as unified_search,
+    unified_search_page as unified_search_page,
     visible_body_lines as visible_body_lines,
 )
 from .search_index import (
@@ -41,5 +42,6 @@ __all__ = [
     "refresh_index",
     "search",
     "unified_search",
+    "unified_search_page",
     "visible_body_lines",
 ]

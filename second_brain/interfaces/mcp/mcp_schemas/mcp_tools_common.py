@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
+from importlib import metadata as _pkg_metadata
 from typing import Any
 import uuid
 
 from ...web import web_language
 
 
+def _resolve_server_version() -> str:
+    try:
+        return _pkg_metadata.version("second-brain")
+    except _pkg_metadata.PackageNotFoundError:
+        return "0.2.0"
+
+
 SERVER_NAME = "second-brain"
-SERVER_VERSION = "0.1.0"
+SERVER_VERSION = _resolve_server_version()
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-03-26", "2024-11-05")
 SERVER_INSTRUCTIONS = (
     "Use the second-brain MCP tools directly for vault search, reading lines "
@@ -20,8 +28,11 @@ SERVER_INSTRUCTIONS = (
     "inspecting or analyzing data; call *_manage, record_write, or record_lifecycle only "
     "when actually modifying the vault. "
     "Use vault_search (unified FTS5 across all scopes with section heading context, "
-    "optional direction/directions filter, and optional with_owner_context) followed by "
-    "read_lines or record_get to answer questions with verified line citations. "
+    "uppercase OR-groups, atomic dates, pagination via offset/totalMatching/truncated, "
+    "path/path_prefix/hits_per_file for multi-hit lookup inside long transcripts, "
+    "automatic migration-snapshot deduplication, and optional direction/directions or with_owner_context) "
+    "followed by focused read_lines windows (byte-budgeted with nextStart) or record_get to answer "
+    "questions with verified line citations. "
     "Use vault_overview(mode='attention') for a single-call morning summary and MCP server status. "
     "Core vault invariants: never invent dates, progress, authorship, or citations; verify "
     "quoted source lines with read_lines or vault_inspect(action='verify_citations'); always "

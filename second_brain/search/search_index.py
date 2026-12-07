@@ -10,7 +10,7 @@ from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from urllib.parse import unquote
 
-from . import search_sections
+from . import org_index, search_sections, snapshot_filter
 from ..core import archive_reader, state_store, storage
 from ..planning import cycle_snapshots, plan_core
 from ..projects import project_layout
@@ -19,7 +19,7 @@ from ..core.markdown_sections import headings as markdown_headings, prose_lines
 from ..people import teams
 from ..people.people import People, person_placement, read_person_manager
 from ..core.text_utils import normalize, word_stems
-_VERSION = 19  # Org structure: team & shared person profile indexing, org_entities cache, privacy-delta sync.
+_VERSION = 20  # Original snapshot classification (is_snapshot, source_original, orig_fm_type).
 MAX_PLAIN_BYTES = 2 * 1024 * 1024
 _THEMATIC_BREAK = re.compile(r"[-*_](?:\s*[-*_]){2,}")
 _MD_ONLY = frozenset({".md"})
@@ -33,7 +33,8 @@ CREATE TABLE metadata(signature TEXT NOT NULL);
 CREATE TABLE documents(
     key INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, stamp TEXT NOT NULL,
     id TEXT, type TEXT, title TEXT, aliases TEXT, alias_terms TEXT, direction TEXT,
-    revision TEXT, brief_names TEXT, project_id TEXT, archive_signature TEXT, person_warning INTEGER NOT NULL);
+    revision TEXT, brief_names TEXT, project_id TEXT, archive_signature TEXT, person_warning INTEGER NOT NULL,
+    source_original TEXT, orig_fm_type TEXT, is_snapshot INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX documents_id ON documents(id);
 CREATE INDEX documents_type_id ON documents(type, id);
 CREATE TABLE org_entities(
@@ -189,7 +190,7 @@ def _signature(db):
     if db.execute("PRAGMA user_version").fetchone()[0] != _VERSION:
         return None
     # A partially lost database can retain metadata and its matching signature.
-    db.execute("""SELECT documents.key,lines.key,fragments.rowid FROM documents,lines,fragments LIMIT 0""")
+    db.execute("""SELECT documents.key,documents.is_snapshot,lines.key,fragments.rowid FROM documents,lines,fragments LIMIT 0""")
     db.execute("""SELECT path FROM org_entities LIMIT 0""")
     db.execute("""SELECT source_id FROM private_source_refs LIMIT 0""")
     row = db.execute("SELECT signature FROM metadata").fetchone()
@@ -569,107 +570,6 @@ def _load_private_refs(db):
     return masked
 
 
-def _upsert_org_entity(db, relative, record):
-    kind = record["type"]
-    if kind == "person" and not record.get("_skipped"):
-        contacts_json = (
-            json.dumps(record["contacts"], ensure_ascii=False)
-            if record.get("contacts") is not None
-            else None
-        )
-        db.execute(
-            """INSERT OR REPLACE INTO org_entities(
-                   path, entity_type, id, title, aliases, role, focus, contacts,
-                   status, placement, group_kind, summary, external_id,
-                   parent_id, manager_id, lead_ids, member_ids
-               ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (
-                relative, "person", record["id"], record["title"],
-                json.dumps(record.get("aliases") or [], ensure_ascii=False),
-                record.get("role"), record.get("focus"), contacts_json,
-                record.get("status") or "active", record.get("_placement") or "root",
-                None, None, record.get("external_id"),
-                None, record.get("_manager_id"), "[]", "[]",
-            ),
-        )
-    elif kind == "team":
-        meta = record.get("_org_meta") or {}
-        db.execute(
-            """INSERT OR REPLACE INTO org_entities(
-                   path, entity_type, id, title, aliases, role, focus, contacts,
-                   status, placement, group_kind, summary, external_id,
-                   parent_id, manager_id, lead_ids, member_ids
-               ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (
-                relative, "team", record["id"], record["title"],
-                json.dumps(record.get("aliases") or [], ensure_ascii=False),
-                None, None, None,
-                record.get("status") or "active", None,
-                record.get("group_kind"), meta.get("summary"), record.get("external_id"),
-                meta.get("parentId"), None,
-                json.dumps(meta.get("leadIds") or [], ensure_ascii=False),
-                json.dumps(meta.get("memberIds") or [], ensure_ascii=False),
-            ),
-        )
-
-
-def _refresh_team_fts_suffixes(db):
-    """Keep team title FTS terms_suffix enriched with ancestor names, leads, and members."""
-    people_names = {}
-    team_rows = {}
-    for row in db.execute(
-        "SELECT entity_type, id, title, parent_id, lead_ids, member_ids FROM org_entities"
-    ):
-        if row["entity_type"] == "person":
-            people_names[row["id"]] = row["title"]
-        elif row["entity_type"] == "team":
-            team_rows[row["id"]] = {
-                "title": row["title"],
-                "parent_id": row["parent_id"],
-                "lead_ids": json.loads(row["lead_ids"]) if row["lead_ids"] else [],
-                "member_ids": json.loads(row["member_ids"]) if row["member_ids"] else [],
-            }
-    if not team_rows:
-        return
-    for row in db.execute(
-        """SELECT l.key AS rowid, d.id AS team_id, l.terms_suffix
-           FROM lines l JOIN documents d ON d.key=l.document
-           WHERE d.type='team' AND l.kind='title'"""
-    ).fetchall():
-        tid = row["team_id"]
-        unit = team_rows.get(tid)
-        if unit is None:
-            continue
-        parts = []
-        seen = {tid}
-        cur = unit["parent_id"]
-        while cur and cur not in seen and cur in team_rows:
-            seen.add(cur)
-            parts.append(team_rows[cur]["title"])
-            cur = team_rows[cur]["parent_id"]
-        for pid in (*unit["lead_ids"], *unit["member_ids"]):
-            pname = people_names.get(pid)
-            if pname:
-                parts.append(pname)
-        desired = (" " + normalize(" ".join(parts))) if parts else ""
-        if desired == row["terms_suffix"]:
-            continue
-        rowid = row["rowid"]
-        db.execute(
-            """INSERT INTO fragments(fragments,rowid,title_terms,alias_terms,heading_terms,body_terms)
-               SELECT 'delete',rowid,title_terms,alias_terms,heading_terms,body_terms FROM fragment_terms
-               WHERE rowid=?""",
-            (rowid,),
-        )
-        db.execute("UPDATE lines SET terms_suffix=? WHERE key=?", (desired, rowid))
-        db.execute(
-            """INSERT INTO fragments(rowid,title_terms,alias_terms,heading_terms,body_terms)
-               SELECT rowid,title_terms,alias_terms,heading_terms,body_terms FROM fragment_terms
-               WHERE rowid=?""",
-            (rowid,),
-        )
-
-
 def _index_file(db, root, relative, stamp, archive_owners, state_map, *, arc_map=None, include_extended=False, private_sources=None):
     path = storage.inside_vault(root, relative)
     md_stamp = stamp.split("|", 1)[0]
@@ -689,13 +589,25 @@ def _index_file(db, root, relative, stamp, archive_owners, state_map, *, arc_map
                 for name, marker in archive_reader.pointers(record, root=root).items()
             }
             archive_signature = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
+        raw_text = record.get("raw") or record.get("text") or ""
+        source_original = (
+            None
+            if record["type"] in ("original", "inbox", "project_history", "direction_history", "task_history")
+            else snapshot_filter.extract_source_original(raw_text)
+        )
+        orig_fm_type = (
+            snapshot_filter.extract_original_fm_type(raw_text)
+            if record["type"] == "original"
+            else None
+        )
         db.execute("""UPDATE documents SET id=?,type=?,title=?,aliases=?,alias_terms=?,direction=?,
-                      revision=?,brief_names=?,project_id=?,archive_signature=? WHERE key=?""",
+                      revision=?,brief_names=?,project_id=?,archive_signature=?,
+                      source_original=?,orig_fm_type=? WHERE key=?""",
                    (record["id"], record["type"], record["title"], json.dumps(aliases, ensure_ascii=False),
                     normalize(" ".join(aliases)), record.get("direction"), record["revision"], names,
-                    record.get("project_id"), archive_signature, key))
+                    record.get("project_id"), archive_signature, source_original, orig_fm_type, key))
         if record["type"] in ("person", "team"):
-            _upsert_org_entity(db, relative, record)
+            org_index.upsert_org_entity(db, relative, record)
         if record["type"] == "person" and facts:
             pers_rows = [
                 (relative, fact["sourceId"], fact["line"])
@@ -786,7 +698,7 @@ def _sync(db, root, files, state_map, arc_map, signature, *, include_extended=Fa
     if people_changed:
         _update_documents(db, root, files, previous, people_changed, state_map, arc_map=arc_map,
                           include_extended=include_extended)
-        _refresh_team_fts_suffixes(db)
+        org_index.refresh_team_fts_suffixes(db)
 
     private_sources = None
     changed_sids = set()
@@ -808,6 +720,9 @@ def _sync(db, root, files, state_map, arc_map, signature, *, include_extended=Fa
     if other_changed:
         _update_documents(db, root, files, previous, other_changed, state_map, arc_map=arc_map,
                           include_extended=include_extended, private_sources=private_sources)
+
+    if include_extended and (people_changed or other_changed):
+        snapshot_filter.refresh_snapshot_flags(db)
 
     if archives:
         # Routine edits of a card's active journal leave its cold parts indexed.

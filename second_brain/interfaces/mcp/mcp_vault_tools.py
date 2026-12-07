@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable
 
-from . import mcp_compact
+from . import mcp_budgets, mcp_compact
 from ..web import web_language
 from ...core import api as core
 from ...inbox import api as inbox_activity
@@ -183,34 +183,63 @@ def tool_vault_search(root: Path, args: dict[str, Any]) -> dict[str, Any]:
     match_mode = optional_str(args, "match_mode") or "any"
     with_owner_context = optional_bool(args, "with_owner_context", False)
     compact = optional_bool(args, "compact", True)
+    include_snapshots = optional_bool(args, "include_snapshots", False)
+    path_filter = optional_str(args, "path")
+    path_prefix = optional_str(args, "path_prefix")
     scopes = args.get("scopes")
     limit = _int_arg(args, "limit", 10, minimum=1, maximum=100)
+    offset = _int_arg(args, "offset", 0, minimum=0)
+    default_hpf = 5 if path_filter is not None else 1
+    hits_per_file = _int_arg(args, "hits_per_file", default_hpf, minimum=1, maximum=10)
+    max_chars = int_param(
+        args,
+        "max_chars",
+        None,
+        minimum=mcp_budgets.MIN_BUDGET_CHARS,
+        maximum=mcp_budgets.MAX_BUDGET_CHARS,
+    )
     warnings: list[Any] = []
-    hits = search.unified_search(
+    page = search.unified_search_page(
         root,
         query,
         limit=limit,
+        offset=offset,
         scopes=scopes,
         direction=direction,
         directions=directions,
         history=history,
         match_mode=match_mode,
+        path=path_filter,
+        path_prefix=path_prefix,
+        hits_per_file=hits_per_file,
+        include_snapshots=include_snapshots,
         warnings=warnings,
     )
-    if compact:
-        hits = mcp_compact.compact_search_hits(hits, query)
-    result: dict[str, Any] = {"items": hits, "total": len(hits)}
-    if warnings:
-        result["warnings"] = warnings
-    if with_owner_context:
-        ctx_limit = min(limit, 20)
-        result["ownerContext"] = core.owner_context(owner_context(root, limit=ctx_limit))
-    return result
+    owner_payload = (
+        core.owner_context(owner_context(root, limit=min(limit, 20)))
+        if with_owner_context
+        else None
+    )
+    return mcp_budgets.compact_search_response(
+        page,
+        query,
+        compact=compact,
+        max_chars=max_chars,
+        warnings=warnings or None,
+        owner_context_payload=owner_payload,
+    )
 
 
 def tool_read_lines(root: Path, args: dict[str, Any], *, lang: str) -> dict[str, Any]:
     items = args.get("items")
     numbered = optional_bool(args, "numbered", True)
+    max_chars = int_param(
+        args,
+        "max_chars",
+        None,
+        minimum=mcp_budgets.MIN_BUDGET_CHARS,
+        maximum=mcp_budgets.MAX_BUDGET_CHARS,
+    )
     has_single = any(args.get(k) is not None for k in ("path", "start", "end"))
     if items is not None:
         if has_single:
@@ -244,12 +273,16 @@ def tool_read_lines(root: Path, args: dict[str, Any], *, lang: str) -> dict[str,
                     "end": end,
                     "error": format_error(exc, lang),
                 })
-        return {"items": results, "total": len(results), "errors": errors}
+        return mcp_budgets.apply_read_lines_budget(
+            {"items": results, "total": len(results), "errors": errors},
+            max_chars=max_chars,
+            is_batch=True,
+        )
     path = require_str(args, "path")
     start = _req_int_arg(args, "start", minimum=1)
     end = _req_int_arg(args, "end", minimum=1)
     single_out: dict[str, Any] = search.read_lines(root, path, start, end, numbered=numbered)
-    return single_out
+    return mcp_budgets.apply_read_lines_budget(single_out, max_chars=max_chars, is_batch=False)
 
 
 def verify_card_citation(reader: Any, index: int, raw: dict[str, Any], *, lang: str) -> dict[str, Any]:

@@ -58,7 +58,10 @@ def tool_vault_search() -> dict[str, Any]:
         "description": (
             "Unified FTS5 search across cards, tasks (including Archive/Tasks), plans (including Gantt groups), "
             "OKRs, reports, inbox, originals, and unmanaged Markdown with line-level citations. "
-            "Russian stemming and ё/е folding are automatic (do not duplicate е/ё or case queries). "
+            "Russian stemming and ё/е folding are automatic (do not duplicate е/ё or case queries); "
+            "supports uppercase OR-groups ('A B OR C D'), quoted phrases, atomic dates (23.07.26 / 2026-07-23), "
+            "pagination (offset, totalMatching, truncated), per-file multi-hit lookup (path / path_prefix / hits_per_file), "
+            "and automatic migration-snapshot deduplication. "
             "Working cards/notes/reports rank ahead of raw Sources/Originals/ unless scopes=['original']."
         ),
         "inputSchema": {
@@ -66,10 +69,16 @@ def tool_vault_search() -> dict[str, Any]:
             "properties": {
                 "query": {
                     "type": "string",
-                    "description": "Search keywords. Russian stemming and ё/е folding are automatic — pass one clean query without е/ё duplicates.",
+                    "description": "Search keywords. Russian stemming and ё/е folding are automatic; supports uppercase OR-groups ('A B OR C D'), quoted phrases, and atomic dates (23.07.26 / 2026-07-23).",
                 },
                 "mode": {"type": "string", "enum": ["search"], "default": "search"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "default": 0,
+                    "description": "Result offset for pagination (use nextOffset when truncated=true).",
+                },
                 "scopes": {
                     "type": "array",
                     "items": {"type": "string", "enum": list(search.UNIFIED_SCOPES)},
@@ -77,6 +86,21 @@ def tool_vault_search() -> dict[str, Any]:
                 },
                 "direction": {"type": "string"},
                 "directions": {"type": "array", "items": {"type": "string"}},
+                "path": {
+                    "type": "string",
+                    "description": "Restrict search to one vault-relative file path (defaults hits_per_file to 5 to surface multiple passages in long transcripts).",
+                },
+                "path_prefix": {
+                    "type": "string",
+                    "description": "Restrict search to files under a relative folder prefix (mutually exclusive with path).",
+                },
+                "hits_per_file": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10,
+                    "default": 1,
+                    "description": "Maximum matching lines returned per file (1..10; default 1, or 5 when path is provided).",
+                },
                 "history": {
                     "type": "string",
                     "enum": list(search.HISTORY_MODES),
@@ -87,12 +111,23 @@ def tool_vault_search() -> dict[str, Any]:
                     "type": "string",
                     "enum": list(search.MATCH_MODES),
                     "default": "any",
-                    "description": "'any' (default) ranks all-term matches first then falls back to partial matches; 'all' returns only hits matching every query term without partial OR fallback.",
+                    "description": "'any' (default) ranks all-term/branch matches first then falls back to partial matches; 'all' returns only hits matching every term of at least one OR-branch.",
+                },
+                "include_snapshots": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Include migration/card snapshots in Sources/Originals/ that duplicate live cards (default false so scopes=['original'] returns raw transcripts and extracted attachments).",
                 },
                 "compact": {
                     "type": "boolean",
                     "default": True,
-                    "description": "Clip long matched lines to ~300-char query-centered snippets to avoid response spilling (default true; pass false for full raw lines).",
+                    "description": "Return compact hits with adaptive query-centered snippets and a ~8.5 KB byte budget to avoid tool-output spilling (default true; pass false for full raw lines).",
+                },
+                "max_chars": {
+                    "type": "integer",
+                    "minimum": 1000,
+                    "maximum": 40000,
+                    "description": "Optional UTF-8 response byte budget (default ~8500 when compact=true; sets truncated/nextOffset if reached).",
                 },
                 "with_owner_context": {"type": "boolean", "default": False},
             },
@@ -107,7 +142,9 @@ def tool_read_lines() -> dict[str, Any]:
         "description": (
             "Safely read 1..200 lines (1-based) from one vault Markdown/text file (path, start, end) "
             "or up to 15 excerpts (max 600 lines total across all items) in one batch call via "
-            "items=[{path, start, end}]. Lines are prefixed with '<line>: ' by default (numbered=true)."
+            "items=[{path, start, end}]. Lines are prefixed with '<line>: ' by default (numbered=true). "
+            "Responses stay within a UTF-8 byte budget (max_chars, default ~9000) to avoid output spilling "
+            "and return truncated=true with nextStart when trimmed."
         ),
         "inputSchema": {
             "type": "object",
@@ -119,6 +156,12 @@ def tool_read_lines() -> dict[str, Any]:
                     "type": "boolean",
                     "default": True,
                     "description": "Prefix each line with '<line>: ' for exact citation verification (default true).",
+                },
+                "max_chars": {
+                    "type": "integer",
+                    "minimum": 1000,
+                    "maximum": 40000,
+                    "description": "Optional UTF-8 response byte budget (default 9000; trimmed excerpts return truncated=true and nextStart).",
                 },
                 "items": {
                     "type": "array",

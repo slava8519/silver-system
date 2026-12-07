@@ -14,7 +14,7 @@ WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
 STOP_WORDS = set("""
     а без бы был была было были в во где для до его ее за и из или к как какой
     какая какие какое каких какому на над о об от по под при с со у чем чему
-    через что этот эта это the a an is at by for of on to what where which
+    через что этот эта это the a an and is at by for not of on or to what where which
 """.split())
 
 # Prefix queries cover common Russian case and verb endings without a dictionary.

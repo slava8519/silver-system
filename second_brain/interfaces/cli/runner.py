@@ -108,12 +108,17 @@ def _add_record_search_commands(commands: argparse._SubParsersAction[argparse.Ar
     lookup = commands.add_parser("search", help="найти фрагменты с путями и номерами строк")
     lookup.add_argument("query")
     lookup.add_argument("--limit", type=int, default=5)
+    lookup.add_argument("--offset", type=int, default=0, help="смещение выдачи для постраничного обхода")
     lookup.add_argument("--history", action="store_true", help="искать только в журналах и прежних состояниях карточек")
     lookup.add_argument("--include-history", action="store_true", help="искать одновременно по актуальным записям и по истории/архивам")
     lookup.add_argument("--history-mode", choices=search.HISTORY_MODES, help="явный режим истории: exclude, include или only")
     lookup.add_argument("--match-mode", choices=search.MATCH_MODES, default="any", help="режим совпадения: any (сначала все слова, затем частичные) или all (только все слова)")
     lookup.add_argument("--direction", "--directions", dest="direction", action="append", metavar="ID", help="ограничить поиск направлением (повторяемый параметр)")
     lookup.add_argument("--scope", "--scopes", dest="scope", action="append", choices=search.UNIFIED_SCOPES, help="ограничить поиск областью (повторяемый параметр)")
+    lookup.add_argument("--path", metavar="PATH", help="ограничить поиск одним относительным файлом")
+    lookup.add_argument("--path-prefix", metavar="PREFIX", help="ограничить поиск префиксом папки")
+    lookup.add_argument("--hits-per-file", type=int, default=None, help="максимум совпадений на файл (1..10)")
+    lookup.add_argument("--include-snapshots", action="store_true", help="включать миграционные снимки карточек в Sources/Originals/")
     lookup.add_argument("--brief", action="store_true", help="вернуть структурированный компактный ответ со ссылками")
     lookup.add_argument("--with-owner-context", action="store_true", help="добавить выбранные владельцем карточку, команду и страницу её участников")
     read = commands.add_parser("read", help="открыть строки источника из выдачи поиска (до 200 строк)")
@@ -355,20 +360,32 @@ def _run_search_read(root: Path, args: argparse.Namespace) -> tuple[bool, Any]:
             or args.include_history
             or args.history_mode is not None
             or args.match_mode != "any"
+            or args.offset > 0
+            or args.path is not None
+            or args.path_prefix is not None
+            or args.hits_per_file is not None
+            or args.include_snapshots
         ):
             if args.brief and not 1 <= args.limit <= 100:
                 raise ValueError("Число результатов для --brief должно быть от 1 до 100.")
             history_mode = args.history_mode or ("include" if args.include_history else ("only" if args.history else "exclude"))
-            hits = search.unified_search(
+            hpf = args.hits_per_file if args.hits_per_file is not None else (5 if args.path else 1)
+            page = search.unified_search_page(
                 root,
                 args.query,
                 limit=args.limit,
+                offset=args.offset,
                 scopes=args.scope,
                 directions=args.direction,
                 history=history_mode,
                 match_mode=args.match_mode,
+                path=args.path,
+                path_prefix=args.path_prefix,
+                hits_per_file=hpf,
+                include_snapshots=args.include_snapshots,
                 warnings=warnings,
             )
+            hits = page["items"]
             if args.brief:
                 clipped = []
                 for hit in hits:
@@ -376,7 +393,13 @@ def _run_search_read(root: Path, args: argparse.Namespace) -> tuple[bool, Any]:
                     core.clip_fields(item, ("title", "text"))
                     clipped.append(item)
                 hits = clipped
-            result: dict[str, Any] = {"items": hits, "total": len(hits)}
+            result: dict[str, Any] = {
+                "items": hits,
+                "total": len(hits),
+                "totalMatching": page["totalMatching"],
+                "offset": page["offset"],
+                "truncated": page["truncated"],
+            }
             if warnings:
                 result["warnings"] = warnings
             if args.with_owner_context:

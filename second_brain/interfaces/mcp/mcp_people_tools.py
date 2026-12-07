@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from . import mcp_compact
+from . import mcp_budgets, mcp_compact
 from ...core import api as brief
 from ...inbox import api as inbox
 from .mcp_schemas import int_param, optional_bool, optional_str, request_id, require_bool, require_str
@@ -142,7 +142,8 @@ def people_org_action(
             return compacted_chain
         return chain
     if action == "org_sync":
-        return people_api.org_sync(
+        compact = optional_bool(args, "compact", True)
+        synced = people_api.org_sync(
             root,
             units=args.get("units"),
             people_items=args.get("people"),
@@ -153,6 +154,7 @@ def people_org_action(
             dry_run=optional_bool(args, "dry_run", True),
             plan_hash=optional_str(args, "plan_hash"),
         )
+        return mcp_budgets.compact_org_sync_response(synced, compact=compact)
     limit = _int_arg(args, "limit", 20, minimum=1, maximum=100)
     compact = optional_bool(args, "compact", default_compact)
     pkt = direction_analytics.person_review_packet(

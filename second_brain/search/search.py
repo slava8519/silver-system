@@ -1,14 +1,17 @@
 """Search the current Markdown files and return citations relative to the vault."""
 
+from __future__ import annotations
+
 import os
 import re
 import sqlite3
 import stat
 import unicodedata
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Optional
+from typing import Any, Optional
 
-from . import search_index, search_sections
+from . import line_reader, query_parser, search_index, search_sections
+from .line_reader import MAX_READ_LINES as _MAX_READ_LINES, read_lines as read_lines
 from .search_index import rebuild
 from .search_sections import source_lines as _source_lines, visible_body_lines
 from ..core import storage
@@ -52,10 +55,6 @@ _SCOPE_TYPES = {
 }
 HISTORY_MODES = ("exclude", "include", "only")
 MATCH_MODES = ("any", "all")
-_READ_MD_FOLDERS = frozenset({*KINDS.values(), "Tasks", "Plans", "Reports"})
-_READ_TEXT_EXTENSIONS = frozenset({".md", ".txt"})
-_MAX_READ_LINES = 200
-_MAX_READ_BYTES = 16 * 1024 * 1024
 
 
 def _match_query(query, *, joiner=" OR "):
@@ -179,28 +178,88 @@ def _normalize_history_mode(history):
     raise ValueError("Укажите для history значение exclude, include, only или логическое значение.")
 
 
-def _count_exact_stems(query_stems_set, *texts):
-    if not query_stems_set:
-        return 0
-    found = set()
-    needed = len(query_stems_set)
-    for text in texts:
-        if text:
-            for stem in word_stems(text):
-                if stem in query_stems_set:
-                    found.add(stem)
-                    if len(found) == needed:
-                        return needed
-    return len(found)
+def _validate_filter_path(value: Any, label: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"Укажите непустой относительный путь для {label}.")
+    raw = value.strip()
+    if "\\" in raw or any(ord(c) < 32 for c in raw):
+        raise ValueError(f"Некорректный путь для {label}.")
+    if PureWindowsPath(raw).drive or PurePosixPath(raw).is_absolute():
+        raise ValueError(f"Нужен относительный путь внутри хранилища для {label}.")
+    parts = [p for p in raw.strip("/").split("/") if p]
+    if not parts or any(part in (".", "..") or part.startswith(".") for part in parts):
+        raise ValueError(f"Путь для {label} не должен содержать '.', '..' или скрытые папки.")
+    return unicodedata.normalize("NFC", "/".join(parts))
 
 
-def _unified_results(db, expression, limit, doc_types, direction_ids, name, history_clause, *,
-                     query_term_count=1, strict_pass=False, demote_originals=True):
+def _dedupe_original_twins(rows: list[dict[str, Any]], *, include_snapshots: bool) -> tuple[list[dict[str, Any]], int]:
+    """Collapse byte-identical original hits sharing (revision, line), preferring readable Import paths."""
+    if include_snapshots:
+        return rows, 0
+    best_by_key: dict[tuple[str, int], int] = {}
+    out: list[dict[str, Any]] = []
+    removed = 0
+    for row in rows:
+        rev = row.get("_doc_revision")
+        if row["type"] == "original" and rev:
+            key = (rev, row["start"])
+            prev_idx = best_by_key.get(key)
+            if prev_idx is not None:
+                removed += 1
+                prev = out[prev_idx]
+                prefer_new = (
+                    row["path"].startswith("Sources/Originals/Import/")
+                    and not prev["path"].startswith("Sources/Originals/Import/")
+                    and row["score"] >= prev["score"] - 0.5
+                )
+                if prefer_new:
+                    out[prev_idx] = row
+                continue
+            best_by_key[key] = len(out)
+        out.append(row)
+    return out, removed
+
+
+def _strip_internal_fields(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {k: v for k, v in row.items() if not k.startswith("_")}
+        for row in rows
+    ]
+
+
+def _unified_results(
+    db: sqlite3.Connection,
+    expression: str,
+    fetch_limit: int,
+    doc_types: tuple[str, ...],
+    direction_ids: tuple[str, ...] | None,
+    name: str,
+    history_clause: str,
+    *,
+    strict_pass: bool = False,
+    demote_originals: bool = True,
+    path_filter: str | None = None,
+    path_prefix: str | None = None,
+    hits_per_file: int = 1,
+    include_snapshots: bool = False,
+) -> tuple[list[dict[str, Any]], int]:
     db.row_factory = sqlite3.Row
     placeholders = ",".join("?" for _ in doc_types)
+    extra_clauses: list[str] = []
+    extra_params: list[Any] = []
+    if not include_snapshots:
+        extra_clauses.append("(d.type != 'original' OR d.is_snapshot = 0)")
+    if path_filter is not None:
+        extra_clauses.append("nfc(d.path) = ?")
+        extra_params.append(path_filter)
+    elif path_prefix is not None:
+        extra_clauses.append("(nfc(d.path) = ? OR nfc(d.path) LIKE ?)")
+        extra_params.extend([path_prefix, path_prefix + "/%"])
+    extra_sql = (" AND " + " AND ".join(extra_clauses)) if extra_clauses else ""
+
     if direction_ids is None:
         dir_clause = "1"
-        dir_params = ()
+        dir_params: tuple[Any, ...] = ()
     else:
         dir_placeholders = ",".join("?" for _ in direction_ids)
         dir_clause = f"(resolved_direction IN ({dir_placeholders}) OR (type = 'direction' AND id IN ({dir_placeholders})))"
@@ -210,13 +269,13 @@ def _unified_results(db, expression, limit, doc_types, direction_ids, name, hist
         score_expr = """
             (CASE WHEN exact_brief THEN 100.0 ELSE 0.0 END)
             + (CASE
-                WHEN exact_hits >= ? THEN (CASE WHEN is_orig AND ? THEN 75.0 ELSE 100.0 END)
+                WHEN exact_full THEN (CASE WHEN is_orig AND ? THEN 75.0 ELSE 100.0 END)
                 ELSE (CASE WHEN is_orig AND ? THEN 20.0 + 10.0 * exact_hits ELSE 30.0 + 15.0 * exact_hits END)
               END)
             + (CASE WHEN body_hit THEN 5.0 ELSE 0.0 END)
             + (-raw_rank)
         """
-        score_params = (query_term_count, demote_flag, demote_flag)
+        score_params: tuple[Any, ...] = (demote_flag, demote_flag)
     else:
         score_expr = """
             (
@@ -229,7 +288,7 @@ def _unified_results(db, expression, limit, doc_types, direction_ids, name, hist
         score_params = (demote_flag,)
     rows = db.execute(f"""
         WITH candidates AS (
-            SELECT d.key AS doc_key, d.path, d.id, d.type, d.title,
+            SELECT d.key AS doc_key, d.path, d.id, d.type, d.title, d.revision AS doc_revision,
                    COALESCE(
                        l.direction,
                        d.direction,
@@ -241,6 +300,7 @@ def _unified_results(db, expression, limit, doc_types, direction_ids, name, hist
                    bm25(fragments, 4.0, 7.0, 1.5, 2.0) AS raw_rank,
                    (bm25(fragments, 0.0, 0.0, 0.0, 1.0) < 0.0) AS body_hit,
                    exact_stems(d.title, d.alias_terms, l.heading, l.text) AS exact_hits,
+                   exact_full_fn(d.title, d.alias_terms, l.heading, l.text) AS exact_full,
                    body_stems(l.text) AS body_exact,
                    (d.type = 'original') AS is_orig,
                    (l.brief AND instr(d.brief_names, ?) > 0) AS exact_brief
@@ -250,27 +310,34 @@ def _unified_results(db, expression, limit, doc_types, direction_ids, name, hist
             WHERE fragments MATCH ?
               AND {history_clause}
               AND d.type IN ({placeholders})
+              {extra_sql}
         ),
         filtered AS (
-            SELECT path, id, type, title, resolved_direction, line, text,
-                   raw_rank, body_hit, exact_hits, is_orig, exact_brief,
+            SELECT path, id, type, title, doc_revision, resolved_direction, line, text,
+                   raw_rank, body_hit, exact_hits, exact_full, is_orig, exact_brief,
                    row_number() OVER (
                        PARTITION BY doc_key
-                       ORDER BY exact_brief DESC, body_exact DESC, body_hit DESC,
+                       ORDER BY exact_brief DESC, exact_full DESC, body_exact DESC, body_hit DESC,
                                 exact_hits DESC, raw_rank ASC, line ASC
                    ) AS position
             FROM candidates
             WHERE {dir_clause}
+        ),
+        ranked AS (
+            SELECT path, id, type, title, doc_revision, resolved_direction AS direction,
+                   line AS start, line AS end, text,
+                   ({score_expr}) AS score
+            FROM filtered
+            WHERE position <= ?
         )
-        SELECT path, id, type, title, resolved_direction AS direction,
-               line AS start, line AS end, text,
-               ({score_expr}) AS score
-        FROM filtered
-        WHERE position = 1
-        ORDER BY score DESC, path ASC
+        SELECT path, id, type, title, doc_revision, direction, start, end, text, score,
+               COUNT(*) OVER () AS raw_total
+        FROM ranked
+        ORDER BY score DESC, path ASC, start ASC
         LIMIT ?
-    """, (name, expression, *doc_types, *dir_params, *score_params, limit))
-    return [
+    """, (name, expression, *doc_types, *extra_params, *dir_params, *score_params, hits_per_file, fetch_limit)).fetchall()
+    raw_total = int(rows[0]["raw_total"]) if rows else 0
+    items = [
         {
             "path": row["path"],
             "id": row["id"],
@@ -281,25 +348,47 @@ def _unified_results(db, expression, limit, doc_types, direction_ids, name, hist
             "end": row["end"],
             "text": row["text"],
             "score": round(max(float(row["score"]), 0.000001), 6),
+            "_doc_revision": row["doc_revision"],
         }
         for row in rows
     ]
+    return items, raw_total
 
 
-def unified_search(root: Path, query: str, *, limit: int = 10, scopes=None,
-                   direction: Optional[str] = None, directions=None,
-                   history="exclude", match_mode: str = "any", warnings=None) -> list[dict]:
-    """Search across all indexed vault scopes with line-level citations."""
+def _validate_unified_args(
+    query: Any,
+    limit: Any,
+    offset: Any,
+    scopes: Any,
+    direction: Optional[str],
+    directions: Any,
+    history: Any,
+    match_mode: Any,
+    path: Optional[str],
+    path_prefix: Optional[str],
+    hits_per_file: Any,
+    include_snapshots: Any,
+) -> tuple[str, tuple[str, ...] | None, tuple[str, ...], bool, str | None, str | None]:
     if not isinstance(query, str):
         raise ValueError("Укажите текстовый поисковый запрос.")
     if type(limit) is not int or not 1 <= limit <= 100:
         raise ValueError("Количество результатов должно быть от 1 до 100.")
+    if type(offset) is not int or offset < 0:
+        raise ValueError("Смещение offset должно быть целым неотрицательным числом.")
+    if type(hits_per_file) is not int or not 1 <= hits_per_file <= 10:
+        raise ValueError("Параметр hits_per_file должен быть целым числом от 1 до 10.")
+    if type(include_snapshots) is not bool:
+        raise ValueError("Укажите логическое значение для include_snapshots.")
     history_mode = _normalize_history_mode(history)
     if not isinstance(match_mode, str) or match_mode not in MATCH_MODES:
         raise ValueError("Укажите для match_mode значение any или all.")
     if direction is not None and directions is not None:
         raise ValueError("Укажите либо direction, либо directions, но не оба сразу.")
-    direction_ids = None
+    if path is not None and path_prefix is not None:
+        raise ValueError("Укажите либо path, либо path_prefix, но не оба сразу.")
+    norm_path = _validate_filter_path(path, "path") if path is not None else None
+    norm_prefix = _validate_filter_path(path_prefix, "path_prefix") if path_prefix is not None else None
+    direction_ids: tuple[str, ...] | None = None
     if direction is not None:
         if not isinstance(direction, str) or not direction.strip():
             raise ValueError("Укажите непустой ID направления.")
@@ -309,7 +398,7 @@ def unified_search(root: Path, query: str, *, limit: int = 10, scopes=None,
                 or not directions or not all(isinstance(d, str) and d.strip() for d in directions)):
             raise ValueError("Укажите непустой список ID направлений.")
         direction_ids = tuple(dict.fromkeys(directions))
-    selected_scopes = None
+    selected_scopes: tuple[str, ...] | None = None
     if scopes is not None:
         if isinstance(scopes, (str, bytes)):
             raise ValueError("Передайте список областей поиска.")
@@ -317,19 +406,11 @@ def unified_search(root: Path, query: str, *, limit: int = 10, scopes=None,
         unknown = [scope for scope in selected_scopes if scope not in _SCOPE_TYPES]
         if unknown:
             raise ValueError(f"Неизвестная область поиска: {', '.join(map(str, unknown))}.")
-        if not selected_scopes:
-            return []
-    query_terms = list(dict.fromkeys(word_stems(query)))
-    or_expr = _match_query(query, joiner=" OR ")
-    if not or_expr:
-        return []
-    and_expr = _match_query(query, joiner=" AND ")
-    multi_term = and_expr != or_expr
     if selected_scopes is None:
         doc_types = tuple(dict.fromkeys(t for scope in UNIFIED_SCOPES for t in _SCOPE_TYPES[scope]))
     else:
         doc_types = tuple(dict.fromkeys(t for scope in selected_scopes for t in _SCOPE_TYPES[scope]))
-    demote_originals = selected_scopes != ("original",)
+    demote_originals = selected_scopes != ("original",) and norm_path is None
     history_scopes = {"project_history", "direction_history"}
     if history_mode == "only":
         history_clause = "l.history = 1"
@@ -339,41 +420,108 @@ def unified_search(root: Path, query: str, *, limit: int = 10, scopes=None,
         history_clause = "(l.history = 0 OR d.type IN ('project_history', 'direction_history'))"
     else:
         history_clause = "l.history = 0"
-    root = Path(root).expanduser().resolve()
-    name = "\x1f" + " ".join(query_terms) + "\x1f"
-    query_stems_set = frozenset(query_terms)
-    query_term_count = len(query_terms)
+    return history_clause, direction_ids, doc_types, demote_originals, norm_path, norm_prefix
 
-    def run_query(db):
-        db.create_function("exact_stems", 4, lambda t, a, h, b: _count_exact_stems(query_stems_set, t, a, h, b))
-        db.create_function("body_stems", 1, lambda b: _count_exact_stems(query_stems_set, b))
+
+def unified_search_page(
+    root: Path,
+    query: str,
+    *,
+    limit: int = 10,
+    offset: int = 0,
+    scopes: Any = None,
+    direction: Optional[str] = None,
+    directions: Any = None,
+    history: Any = "exclude",
+    match_mode: str = "any",
+    path: Optional[str] = None,
+    path_prefix: Optional[str] = None,
+    hits_per_file: int = 1,
+    include_snapshots: bool = False,
+    warnings: Any = None,
+) -> dict[str, Any]:
+    """Search across all indexed vault scopes and return a paginated result with totalMatching."""
+    history_clause, direction_ids, doc_types, demote_originals, norm_path, norm_prefix = _validate_unified_args(
+        query, limit, offset, scopes, direction, directions, history, match_mode,
+        path, path_prefix, hits_per_file, include_snapshots,
+    )
+    if not doc_types:
+        return {"items": [], "total": 0, "totalMatching": 0, "offset": offset, "truncated": False}
+    parsed = query_parser.parse_query(query)
+    if not parsed.strict_expr:
+        return {"items": [], "total": 0, "totalMatching": 0, "offset": offset, "truncated": False}
+
+    root = Path(root).expanduser().resolve()
+    name = "\x1f" + " ".join(parsed.all_terms) + "\x1f"
+    fetch_cap = max(500, offset + limit + 50)
+
+    def run_query(db: sqlite3.Connection) -> dict[str, Any]:
+        last_row: list[Any] = [None, (0, False)]
+
+        def score_row(t: Any, a: Any, h: Any, b: Any) -> tuple[int, bool]:
+            key = (t, a, h, b)
+            if last_row[0] == key:
+                return last_row[1]
+            res = query_parser.score_branch_hits(parsed, (t, a, h, b))
+            last_row[0] = key
+            last_row[1] = res
+            return res
+
+        db.create_function("exact_stems", 4, lambda t, a, h, b: score_row(t, a, h, b)[0])
+        db.create_function("exact_full_fn", 4, lambda t, a, h, b: 1 if score_row(t, a, h, b)[1] else 0)
+        db.create_function("body_stems", 1, lambda b: query_parser.score_branch_hits(parsed, (b,))[0])
+        db.create_function("nfc", 1, lambda s: unicodedata.normalize("NFC", s) if isinstance(s, str) else s)
         if warnings is not None and direction_ids is None:
             skipped = search_index.skipped_people(db)
             if skipped:
                 warnings.append(people_warning(skipped))
-        if not multi_term:
+        def fetch(expr: str, *, strict: bool) -> tuple[list[dict[str, Any]], int]:
             return _unified_results(
-                db, or_expr, limit, doc_types, direction_ids, name, history_clause,
-                query_term_count=query_term_count, strict_pass=False, demote_originals=demote_originals,
+                db,
+                expr,
+                fetch_cap,
+                doc_types,
+                direction_ids,
+                name,
+                history_clause,
+                strict_pass=strict,
+                demote_originals=demote_originals,
+                path_filter=norm_path,
+                path_prefix=norm_prefix,
+                hits_per_file=hits_per_file,
+                include_snapshots=include_snapshots,
             )
-        strict_hits = _unified_results(
-            db, and_expr, limit, doc_types, direction_ids, name, history_clause,
-            query_term_count=query_term_count, strict_pass=True, demote_originals=demote_originals,
-        )
-        if match_mode == "all" or len(strict_hits) >= limit:
-            return strict_hits[:limit]
-        seen_paths = {hit["path"] for hit in strict_hits}
-        fallback = _unified_results(
-            db, or_expr, limit + len(seen_paths), doc_types, direction_ids, name, history_clause,
-            query_term_count=query_term_count, strict_pass=False, demote_originals=demote_originals,
-        )
-        for hit in fallback:
-            if hit["path"] not in seen_paths:
-                seen_paths.add(hit["path"])
-                strict_hits.append(hit)
-                if len(strict_hits) >= limit:
-                    break
-        return strict_hits
+
+        if not parsed.multi_term:
+            raw_hits, raw_total = fetch(parsed.strict_expr, strict=False)
+            combined, removed = _dedupe_original_twins(raw_hits, include_snapshots=include_snapshots)
+            total_matching = max(len(combined), raw_total - removed)
+        else:
+            strict_raw, strict_total = fetch(parsed.strict_expr, strict=True)
+            strict_hits, strict_removed = _dedupe_original_twins(strict_raw, include_snapshots=include_snapshots)
+            if match_mode == "all" or (parsed.has_or and strict_hits):
+                combined = strict_hits
+                total_matching = max(len(combined), strict_total - strict_removed)
+            else:
+                fb_raw, fb_total = fetch(parsed.fallback_expr, strict=False)
+                fb_deduped, fb_removed = _dedupe_original_twins(fb_raw, include_snapshots=include_snapshots)
+                seen = {(h["path"], h["start"]) if hits_per_file > 1 else (h["path"], 0) for h in strict_hits}
+                combined = list(strict_hits)
+                for hit in fb_deduped:
+                    key = (hit["path"], hit["start"]) if hits_per_file > 1 else (hit["path"], 0)
+                    if key not in seen:
+                        seen.add(key)
+                        combined.append(hit)
+                total_matching = max(len(combined), fb_total - fb_removed)
+        page_items = _strip_internal_fields(combined[offset : offset + limit])
+        truncated = (offset + len(page_items)) < total_matching
+        return {
+            "items": page_items,
+            "total": len(page_items),
+            "totalMatching": total_matching,
+            "offset": offset,
+            "truncated": truncated,
+        }
 
     try:
         with search_index.unified_current(root) as (db, _):
@@ -384,132 +532,39 @@ def unified_search(root: Path, query: str, *, limit: int = 10, scopes=None,
         return run_query(db)
 
 
-def _validate_read_path(path):
-    from ..core import archive_reader
-    if not isinstance(path, (str, Path)):
-        raise ValueError("Укажите относительный путь к файлу хранилища.")
-    raw = path.as_posix() if isinstance(path, Path) else path
-    if not raw or "\\" in raw or any(ord(c) < 32 for c in raw):
-        raise ValueError("Укажите относительный путь к файлу хранилища.")
-    if PureWindowsPath(raw).drive or PurePosixPath(raw).is_absolute():
-        raise ValueError("Нужен относительный путь внутри хранилища.")
-    parts = raw.split("/")
-    if any(part in ("", ".", "..") or part.startswith(".") for part in parts):
-        raise ValueError("Путь не должен содержать скрытых папок, точек или '..'.")
-    relative = PurePosixPath(raw)
-    suffix = relative.suffix.lower()
-    if archive_reader.archive_path(raw):
-        return raw, "archive"
-    if raw == "Settings/Owner.md":
-        return raw, "owner"
-    if parts[0] == "People" and len(parts) >= 2 and suffix == ".md":
-        return raw, "people"
-    if parts[0] in _READ_MD_FOLDERS and len(parts) >= 2 and suffix == ".md":
-        return raw, "text"
-    if parts[0] == "Inbox" and len(parts) >= 2 and suffix in _READ_TEXT_EXTENSIONS:
-        return raw, "text"
-    if parts[:2] == ["Archive", "Tasks"] and len(parts) >= 3 and suffix == ".md":
-        return raw, "text"
-    if parts[:2] in (["Sources", "Originals"], ["Sources", "Extracted"]) and len(parts) >= 3 and suffix in _READ_TEXT_EXTENSIONS:
-        return raw, "text"
-    if parts[:2] == ["Sources", "Arrivals"]:
-        raise ValueError(
-            "Файлы Sources/Arrivals/ содержат только служебные метаданные даты поступления; "
-            "для чтения текста используйте originalPath/path в Sources/Originals/ или Inbox/."
-        )
-    raise ValueError(
-        "Путь находится за пределами разрешённых разделов чтения "
-        "(Directions/, Projects/, Notes/, Tasks/, Plans/, Reports/, People/, Inbox/, "
-        "Sources/Originals/, Sources/Extracted/, Archive/ProjectHistory/, Archive/DirectionHistory/, Archive/Tasks/, "
-        "Settings/Owner.md). Если это импортированный исходник, ищите его копию в "
-        "Sources/Originals/ через vault_search(scopes=[\"original\"])."
+def unified_search(
+    root: Path,
+    query: str,
+    *,
+    limit: int = 10,
+    offset: int = 0,
+    scopes: Any = None,
+    direction: Optional[str] = None,
+    directions: Any = None,
+    history: Any = "exclude",
+    match_mode: str = "any",
+    path: Optional[str] = None,
+    path_prefix: Optional[str] = None,
+    hits_per_file: int = 1,
+    include_snapshots: bool = False,
+    warnings: Any = None,
+) -> list[dict]:
+    """Search across all indexed vault scopes with line-level citations."""
+    page = unified_search_page(
+        root,
+        query,
+        limit=limit,
+        offset=offset,
+        scopes=scopes,
+        direction=direction,
+        directions=directions,
+        history=history,
+        match_mode=match_mode,
+        path=path,
+        path_prefix=path_prefix,
+        hits_per_file=hits_per_file,
+        include_snapshots=include_snapshots,
+        warnings=warnings,
     )
-
-
-def _read_regular_text(target, relative_posix):
-    if not target.exists() and not target.is_symlink():
-        raise FileNotFoundError(f"Файл не найден: {relative_posix}")
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    try:
-        fd = os.open(target, flags)
-    except OSError as error:
-        if target.is_symlink():
-            raise ValueError("Путь к фрагменту содержит символическую ссылку.") from error
-        if not target.exists():
-            raise FileNotFoundError(f"Файл не найден: {relative_posix}") from error
-        raise ValueError(f"Не удалось открыть файл: {relative_posix}") from error
-    with os.fdopen(fd, "rb") as stream:
-        info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode):
-            raise ValueError(f"Ожидался обычный файл: {relative_posix}")
-        if info.st_size > _MAX_READ_BYTES:
-            raise ValueError("Файл слишком большой для построчного чтения.")
-        data = stream.read(_MAX_READ_BYTES + 1)
-    if len(data) > _MAX_READ_BYTES:
-        raise ValueError("Файл слишком большой для построчного чтения.")
-    if b"\x00" in data:
-        raise ValueError("Двоичный файл нельзя читать построчно.")
-    try:
-        text = data.decode("utf-8-sig")
-    except UnicodeDecodeError as error:
-        raise ValueError("Файл не является корректным текстом UTF-8.") from error
-    if "\0" in text:
-        raise ValueError("Двоичный файл нельзя читать построчно.")
-    return text
-
-
-def read_lines(root: Path, path: str, start: int, end: int, *, numbered: bool = False) -> dict:
-    """Safely read 1..200 lines from an allowed vault path or confirmed shared fact."""
-    if type(start) is not int or type(end) is not int:
-        raise ValueError("Укажите целые номера строк start и end.")
-    if type(numbered) is not bool:
-        raise ValueError("Укажите логическое значение для numbered.")
-    if start < 1 or end < start or end - start + 1 > _MAX_READ_LINES:
-        raise ValueError(f"Укажите диапазон от 1 до {_MAX_READ_LINES} строк, начиная с первой или позднее.")
-    root_path = Path(root).expanduser()
-    if root_path.is_symlink():
-        raise ValueError("Путь к хранилищу не должен быть символической ссылкой.")
-    resolved_root = root_path.resolve()
-    if not resolved_root.is_dir():
-        raise FileNotFoundError(f"Хранилище не найдено: {resolved_root}")
-    relative_posix, category = _validate_read_path(path)
-    target = storage.inside_vault(resolved_root, relative_posix)
-    text = _read_regular_text(target, relative_posix)
-    if category == "archive":
-        from ..core import archive_reader
-        lines = archive_reader.read_path(resolved_root, relative_posix)["raw"].splitlines()
-    else:
-        lines = text.splitlines()
-    total = len(lines)
-    if start > total:
-        raise ValueError(f"В файле только {total} строк.")
-    if category in ("owner", "people"):
-        if start != end:
-            raise ValueError("Для карточки человека или профиля владельца укажите одну строку (start == end).")
-        from ..people.api import Teams
-        link = Teams(resolved_root).link_fragment(PurePosixPath(relative_posix), start, end)
-        if link is not None:
-            rendered = f"{start}: {link}" if numbered else link
-            return {"path": relative_posix, "start": start, "end": start, "totalLines": total, "text": rendered}
-        if category == "people":
-            from ..people.api import People
-            for fact in People(resolved_root).shared_facts(skipped=lambda _: None):
-                if relative_posix == fact["path"] and start == fact["cardLine"]:
-                    rendered = f"{start}: {fact['text']}" if numbered else fact["text"]
-                    return {"path": relative_posix, "start": start, "end": start, "totalLines": total,
-                            "text": rendered}
-        raise ValueError("Укажите одну подтверждённую общую строку карточки человека.")
-    actual_end = min(end, total)
-    slice_lines = lines[start - 1 : actual_end]
-    rendered = (
-        "\n".join(f"{num}: {line}" for num, line in enumerate(slice_lines, start))
-        if numbered
-        else "\n".join(slice_lines)
-    )
-    return {
-        "path": relative_posix,
-        "start": start,
-        "end": actual_end,
-        "totalLines": total,
-        "text": rendered,
-    }
+    items: list[dict] = page["items"]
+    return items

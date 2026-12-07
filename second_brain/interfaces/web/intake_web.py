@@ -6,12 +6,12 @@ from collections.abc import Mapping
 import hashlib
 from html import escape
 import mimetypes
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import quote, unquote
 
 from . import report_web, web_language
-from ...core import api as core
+from ...core import api as core, evidence
 from ...core.citations import line_ref
 from .guide_web import handbook
 from .source_html import render_source_lines
@@ -141,8 +141,23 @@ def intake_or_people_route(
         return 200, raw, "application/octet-stream", archived.name
     if path.startswith("/original/"):
         source_id = path[len("/original/"):]
-        start = int(params.get("start", 1))
-        original = Inbox(root).original(source_id, start=start, limit=30)
+        start = max(1, int(params.get("start", 1)))
+        rel_param = params.get("path")
+        if not source_id and rel_param:
+            rel_clean = unquote(rel_param)
+            if not evidence.is_original_path(rel_clean):
+                raise ValueError("Укажите сохранённый текст в Sources/Originals/ или Sources/Extracted/.")
+            all_lines = evidence.original_lines(root, PurePosixPath(rel_clean))
+            total_lines = len(all_lines)
+            page_slice = [
+                {"n": n, "text": all_lines[n - 1]}
+                for n in range(start, min(total_lines + 1, start + 30))
+            ]
+            original: dict[str, Any] = {"path": rel_clean, "lines": page_slice, "total": total_lines}
+            query_prefix = f"path={quote(rel_clean, safe='/')}&"
+        else:
+            original = Inbox(root).original(source_id, start=start, limit=30)
+            query_prefix = ""
         rows = render_source_lines(
             ((line["n"], line["text"]) for line in original["lines"]),
             include_range=False,
@@ -154,7 +169,7 @@ def intake_or_people_route(
             (start + 30, text_choice(language, "Следующие строки", "Next lines")),
         ):
             if number != start and number <= original["total"]:
-                pages.append(f'<a href="?start={number}">{label}</a>')
+                pages.append(f'<a href="?{query_prefix}start={number}">{label}</a>')
         origin = ""
         if "attachmentId" in original:
             origin = (

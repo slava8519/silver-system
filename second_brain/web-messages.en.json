@@ -877,5 +877,16 @@
   "Укажите карточку, текст сводки и прочитанную версию.": "Specify the card, summary text, and revision you read.",
   "Для распознавания укажите путь к изображению или PDF во входящих.": "Specify the path to an image or PDF in Inbox for text extraction.",
   "Параметр force должен быть логическим.": "The force parameter must be a boolean.",
-  "Файл состояния работы не найден.": "Task state file not found."
+  "Файл состояния работы не найден.": "Task state file not found.",
+  "Укажите сохранённый текст в Sources/Originals/ или Sources/Extracted/.": "Specify an archived text file in Sources/Originals/ or Sources/Extracted/.",
+  "Путь к оригиналу содержит символическую ссылку.": "The original file path contains a symbolic link.",
+  "Не удалось открыть оригинал источника.": "Could not open the source original file.",
+  "Ожидался обычный файл оригинала.": "Expected a regular original file.",
+  "Файл оригинала слишком большой.": "The original file is too large.",
+  "Файл оригинала нельзя прочитать как текст.": "The original file cannot be read as text.",
+  "ID оригинала должен быть SHA-256 файла.": "The original ID must be the file's SHA-256 digest.",
+  "Смещение offset должно быть целым неотрицательным числом.": "Parameter offset must be a non-negative integer.",
+  "Параметр hits_per_file должен быть целым числом от 1 до 10.": "Parameter hits_per_file must be an integer between 1 and 10.",
+  "Укажите логическое значение для include_snapshots.": "Specify a boolean value for include_snapshots.",
+  "Укажите либо path, либо path_prefix, но не оба сразу.": "Specify either path or path_prefix, not both."
 }
