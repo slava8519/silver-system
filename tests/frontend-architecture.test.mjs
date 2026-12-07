@@ -10,6 +10,7 @@ const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, "..");
 export const WEB_DIR = path.join(REPO_ROOT, "second_brain", "web");
 export const INTERFACES_WEB_DIR = path.join(REPO_ROOT, "second_brain", "interfaces", "web");
+export const TESTS_DIR = __dirname;
 export const BASELINE_PATH = path.join(__dirname, "frontend_architecture_baseline.json");
 
 export const DEFAULT_MAX_JS_FILE_LINES = 500;
@@ -1653,6 +1654,215 @@ export async function findAssetAndModuleParityViolations(webDir, interfacesWebDi
   return { missingAssets, unresolvedImports, anchorViolations };
 }
 
+export function isMessageDictionaryPath(rel) {
+  return rel === "workspace-messages-en.js" || /^(?:shared\/)?messages\/[a-z0-9-]+\.en\.js$/.test(rel);
+}
+
+function hasAnyExports(mod) {
+  return Boolean(mod && (mod.exports.named.size > 0 || mod.exports.hasDefault || mod.exports.starReexports.length > 0));
+}
+
+function parseTestImportsAndUsage(source) {
+  const tokens = tokenizeJs(source);
+  let hasTestCall = false;
+  for (let i = 0; i < tokens.length - 1; i++) {
+    const t = tokens[i];
+    if (t.type === "ident" && (t.value === "test" || t.value === "it") && tokens[i + 1]?.type === "punct" && tokens[i + 1].value === "(") {
+      hasTestCall = true;
+      break;
+    }
+  }
+
+  const directImports = [];
+  const excludedTokenIndices = new Set();
+  const markRange = (start, end) => {
+    for (let k = start; k <= end; k++) excludedTokenIndices.add(k);
+  };
+
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.type !== "ident" || t.value !== "import") continue;
+    const next = tokens[i + 1];
+    if (next?.type === "punct" && next.value === ".") continue;
+
+    // Dynamic import("spec")
+    if (next?.type === "punct" && next.value === "(") {
+      if (tokens[i + 2]?.type === "string" && tokens[i + 3]?.type === "punct" && tokens[i + 3].value === ")") {
+        const spec = decodeJsStringToken(tokens[i + 2]);
+        let eqIdx = -1;
+        if (tokens[i - 1]?.type === "ident" && tokens[i - 1].value === "await" && tokens[i - 2]?.type === "punct" && tokens[i - 2].value === "=") {
+          eqIdx = i - 2;
+        } else if (tokens[i - 1]?.type === "punct" && tokens[i - 1].value === "=") {
+          eqIdx = i - 1;
+        }
+        const bindings = [];
+        let declStart = i;
+        if (eqIdx > 0) {
+          let p = eqIdx - 1;
+          if (tokens[p]?.type === "ident") {
+            const local = tokens[p].value;
+            if (tokens[p - 1]?.type === "ident" && ["const", "let", "var"].includes(tokens[p - 1].value)) {
+              declStart = p - 1;
+            } else {
+              declStart = p;
+            }
+            bindings.push({ exported: "*", local });
+          } else if (tokens[p]?.type === "punct" && tokens[p].value === "}") {
+            let depth = 0;
+            let openIdx = -1;
+            for (let k = p; k >= 0; k--) {
+              if (tokens[k].type === "punct" && tokens[k].value === "}") depth++;
+              else if (tokens[k].type === "punct" && tokens[k].value === "{") {
+                depth--;
+                if (depth === 0) { openIdx = k; break; }
+              }
+            }
+            if (openIdx >= 0) {
+              declStart = tokens[openIdx - 1]?.type === "ident" && ["const", "let", "var"].includes(tokens[openIdx - 1].value)
+                ? openIdx - 1
+                : openIdx;
+              let k = openIdx + 1;
+              while (k < p) {
+                if (tokens[k].type === "ident") {
+                  const exported = tokens[k].value;
+                  if (tokens[k + 1]?.type === "punct" && tokens[k + 1].value === ":" && tokens[k + 2]?.type === "ident") {
+                    bindings.push({ exported, local: tokens[k + 2].value });
+                    k += 3;
+                    continue;
+                  }
+                  bindings.push({ exported, local: exported });
+                }
+                k++;
+              }
+            }
+          }
+        }
+        markRange(declStart, i + 3);
+        directImports.push({ specifier: spec, bindings, isSideEffectOnly: bindings.length === 0 });
+        i = i + 3;
+      }
+      continue;
+    }
+
+    // Static import
+    let j = i + 1;
+    if (tokens[j]?.type === "string") {
+      const spec = decodeJsStringToken(tokens[j]);
+      markRange(i, j);
+      directImports.push({ specifier: spec, bindings: [], isSideEffectOnly: true });
+      i = j;
+      continue;
+    }
+    const bindings = [];
+    while (j < tokens.length && !(tokens[j].type === "ident" && tokens[j].value === "from") && !(tokens[j].type === "punct" && tokens[j].value === ";")) {
+      if (tokens[j].type === "punct" && tokens[j].value === "{") {
+        j++;
+        while (j < tokens.length && !(tokens[j].type === "punct" && tokens[j].value === "}")) {
+          if (tokens[j].type === "ident" && tokens[j].value !== "type") {
+            const exported = tokens[j].value;
+            if (tokens[j + 1]?.type === "ident" && tokens[j + 1].value === "as" && tokens[j + 2]?.type === "ident") {
+              bindings.push({ exported, local: tokens[j + 2].value });
+              j += 3;
+            } else {
+              bindings.push({ exported, local: exported });
+              j++;
+            }
+          } else {
+            j++;
+          }
+        }
+        j++;
+      } else if (tokens[j].type === "punct" && tokens[j].value === "*") {
+        if (tokens[j + 1]?.type === "ident" && tokens[j + 1].value === "as" && tokens[j + 2]?.type === "ident") {
+          bindings.push({ exported: "*", local: tokens[j + 2].value });
+          j += 3;
+        } else {
+          j++;
+        }
+      } else if (tokens[j].type === "ident" && tokens[j].value !== "as" && tokens[j - 1]?.value !== "as") {
+        bindings.push({ exported: "default", local: tokens[j].value });
+        j++;
+      } else {
+        j++;
+      }
+    }
+    if (tokens[j]?.type === "ident" && tokens[j].value === "from" && tokens[j + 1]?.type === "string") {
+      const spec = decodeJsStringToken(tokens[j + 1]);
+      markRange(i, j + 1);
+      directImports.push({ specifier: spec, bindings, isSideEffectOnly: bindings.length === 0 });
+      i = j + 1;
+    }
+  }
+
+  const usedIdents = new Set();
+  for (let i = 0; i < tokens.length; i++) {
+    if (excludedTokenIndices.has(i)) continue;
+    if (tokens[i].type === "ident") usedIdents.add(tokens[i].value);
+  }
+  return { hasTestCall, directImports, usedIdents };
+}
+
+export async function findDirectUnitCoverage(testsDir, webDir, baseline = {}) {
+  const minPct = Number(baseline.min_direct_unit_coverage_pct ?? 85);
+  const webModules = await loadJsModules(webDir);
+  const totalModules = [...webModules.keys()].filter(rel => !isMessageDictionaryPath(rel)).sort();
+  const logicalSet = new Set(totalModules);
+
+  let entries;
+  try {
+    entries = await readdir(testsDir, { withFileTypes: true });
+  } catch {
+    entries = [];
+  }
+  const testFiles = entries
+    .filter(e => e.isFile() && e.name.endsWith(".mjs") && e.name !== "frontend-architecture.test.mjs" && e.name !== "dom-fake.test.mjs")
+    .map(e => e.name)
+    .sort();
+
+  const coveredSet = new Set();
+  for (const fileName of testFiles) {
+    const testPath = path.join(testsDir, fileName);
+    const source = await readFile(testPath, "utf8");
+    const parsed = parseTestImportsAndUsage(source);
+    if (!parsed.hasTestCall) continue;
+
+    for (const imp of parsed.directImports) {
+      if (!imp.specifier || (!imp.specifier.startsWith("./") && !imp.specifier.startsWith("../"))) continue;
+      const cleanSpec = imp.specifier.split(/[?#]/)[0];
+      const absTarget = path.resolve(testsDir, cleanSpec);
+      const relTarget = path.relative(webDir, absTarget).split(path.sep).join("/");
+      if (!logicalSet.has(relTarget)) continue;
+      const targetMod = webModules.get(relTarget);
+
+      if (imp.isSideEffectOnly) {
+        if (!hasAnyExports(targetMod)) {
+          coveredSet.add(relTarget);
+        }
+        continue;
+      }
+
+      const validUsedBinding = imp.bindings.some(b => {
+        if (!parsed.usedIdents.has(b.local)) return false;
+        if (b.exported === "*") return hasAnyExports(targetMod);
+        return moduleHasExport(webModules, relTarget, b.exported);
+      });
+      if (validUsedBinding) coveredSet.add(relTarget);
+    }
+  }
+
+  const covered = totalModules.filter(rel => coveredSet.has(rel));
+  const uncovered = totalModules.filter(rel => !coveredSet.has(rel));
+  const coveragePct = totalModules.length === 0 ? 100 : (covered.length / totalModules.length) * 100;
+  return {
+    totalModules,
+    covered,
+    uncovered,
+    coveragePct,
+    minPct,
+    passes: coveragePct >= minPct,
+  };
+}
+
 export async function buildBaseline(webDir = WEB_DIR) {
   const modules = await loadJsModules(webDir);
   const cssFiles = await loadCssFiles(webDir);
@@ -1711,6 +1921,7 @@ export async function buildBaseline(webDir = WEB_DIR) {
     max_css_file_lines: DEFAULT_MAX_CSS_FILE_LINES,
     max_entrypoint_fanout: DEFAULT_MAX_ENTRYPOINT_FANOUT,
     max_domain_fanout: DEFAULT_MAX_DOMAIN_FANOUT,
+    min_direct_unit_coverage_pct: 85,
     max_innerhtml_files: 0,
     max_direct_fetch_files: 1,
     max_non_print_important_outside_hidden_reduced_motion: 0,
@@ -1821,6 +2032,15 @@ test("frontend CSS custom properties, !important, raw hex, dead CSS classes, and
 
   const darkThemeLeaks = await findUnscopedDarkThemeRules(WEB_DIR);
   assert.deepEqual(darkThemeLeaks, [], `Dark theme selectors must be scoped inside @media screen: ${JSON.stringify(darkThemeLeaks)}`);
+});
+
+test("frontend unit tests directly cover >= 85% of logical web JS modules", async () => {
+  const baseline = await loadBaseline();
+  const cov = await findDirectUnitCoverage(TESTS_DIR, WEB_DIR, baseline);
+  assert.ok(
+    cov.coveragePct >= cov.minPct,
+    `Direct JS module unit coverage ${cov.covered.length}/${cov.totalModules.length} (${cov.coveragePct.toFixed(1)}%) is below ${cov.minPct}%. Uncovered (${cov.uncovered.length}): ${cov.uncovered.join(", ")}`,
+  );
 });
 
 test("frontend HTML assets, ESM exports, theme-init order, and backend anchors are in sync", async () => {
@@ -2047,4 +2267,56 @@ test("ratchet rejects synthetic CSS custom property defects, !important, raw hex
       assert.ok(parity.anchorViolations.length >= 3);
     },
   );
+});
+
+test("ratchet rejects <85% unit coverage, transitive web imports, unused/side-effect imports of exported modules, non-message .en.js exclusions, and testless helpers", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "sb-fe-cov-"));
+  const webDir = path.join(root, "web");
+  const testsDir = path.join(root, "tests");
+  await mkdir(path.join(webDir, "messages"), { recursive: true });
+  await mkdir(testsDir, { recursive: true });
+  try {
+    await writeFile(path.join(webDir, "messages", "common.en.js"), "export const common = {};\n", "utf8");
+    await writeFile(path.join(webDir, "evil.en.js"), "export function evil() { return 1; }\n", "utf8");
+    await writeFile(path.join(webDir, "used.js"), "export function usedFn() { return 1; }\n", "utf8");
+    await writeFile(path.join(webDir, "unused.js"), "export function unusedFn() { return 2; }\n", "utf8");
+    await writeFile(path.join(webDir, "side-with-export.js"), "export function exportedFn() { return 3; }\n", "utf8");
+    await writeFile(path.join(webDir, "transitive.js"), "export function transFn() { return 4; }\n", "utf8");
+    await writeFile(path.join(webDir, "entry.js"), 'import { transFn } from "./transitive.js";\nexport function run() { return transFn(); }\n', "utf8");
+    await writeFile(path.join(webDir, "iife.js"), "document.documentElement.dataset.ready = '1';\n", "utf8");
+    await writeFile(path.join(webDir, "helper-only.js"), "export function helperOnly() { return 5; }\n", "utf8");
+
+    await writeFile(
+      path.join(testsDir, "unit.test.mjs"),
+      [
+        'import test from "node:test";',
+        'import assert from "node:assert/strict";',
+        'import { usedFn } from "../web/used.js";',
+        'import { unusedFn } from "../web/unused.js";',
+        'import "../web/side-with-export.js";',
+        'import { run } from "../web/entry.js";',
+        'await import("../web/iife.js?case=1");',
+        'test("genuine checks", () => {',
+        '  assert.equal(usedFn() + run(), 5);',
+        '});',
+      ].join("\n") + "\n",
+      "utf8",
+    );
+    await writeFile(
+      path.join(testsDir, "not-a-test.mjs"),
+      [
+        'import { helperOnly } from "../web/helper-only.js";',
+        'export const v = helperOnly();',
+      ].join("\n") + "\n",
+      "utf8",
+    );
+
+    const cov = await findDirectUnitCoverage(testsDir, webDir, { min_direct_unit_coverage_pct: 85 });
+    assert.equal(cov.totalModules.length, 8, `evil.en.js must not be excluded; messages/common.en.js must be excluded: ${cov.totalModules.join(", ")}`);
+    assert.deepEqual(cov.covered, ["entry.js", "iife.js", "used.js"]);
+    assert.deepEqual(cov.uncovered, ["evil.en.js", "helper-only.js", "side-with-export.js", "transitive.js", "unused.js"]);
+    assert.equal(cov.passes, false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

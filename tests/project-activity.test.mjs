@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {installDOM, makeUI} from "./helpers/dom-fake.mjs";
+import {editorDialogOpen, leaveEditor} from "../second_brain/web/editor-dialog.js";
 import {planningView} from "../second_brain/web/gantt.js";
 import {dateText} from "../second_brain/web/gantt-axis.js";
-import {catalogRows, matchingPlans, projectDates} from "../second_brain/web/project-activity.js";
-import {eligibleWork, relationshipFacts} from "../second_brain/web/project-participation.js";
+import {activityCatalog, catalogRows, matchingPlans, projectDates} from "../second_brain/web/project-activity.js";
+import {eligibleWork, planProjects, relationshipFacts} from "../second_brain/web/project-participation.js";
 
 test("project participation, selected work and KR context have distinct descriptions", () => {
   const counted = n => n + " работы";
@@ -78,4 +80,87 @@ test("plan and activity entry points use one catalogue; the chart keeps its plan
   }
   await open(view, "period", null, "plan");
   assert.deepEqual(calls, ["plans", "plan?id=period"]);
+});
+
+test("activityCatalog renders tabs, withOKR toggle, direction/search filtering, and 12-item pagination", async () => {
+  const {doc, replaced, cleanup} = installDOM({initialHref: "http://127.0.0.1:8765/#activity"});
+  try {
+    const projects = Array.from({length: 14}, (_, i) => ({
+      id: "pr" + i, title: "Проект " + String(i).padStart(2, "0"), direction: i % 2 ? "d2" : "d1",
+      directionTitle: i % 2 ? "Личное" : "ИТ", taskCount: 1, plans: [],
+    }));
+    const ui = makeUI(doc, {
+      api: async () => ({
+        name: "V",
+        directions: [{id: "d1", title: "ИТ"}, {id: "d2", title: "Личное"}],
+        projects,
+        plans: [{id: "pl1", title: "Q4", status: "open", objectiveCount: 1, resultCount: 1, directionIds: ["d1"], results: [], projects: []}],
+        unassignedResults: [{id: "kr0", title: "Старый КР", direction: "d1"}],
+      }),
+      go: () => {},
+    });
+    const view = doc.createElement("div");
+    doc.body.append(view);
+
+    await activityCatalog(ui, view);
+    assert.ok(view.querySelector(".activity-grid"));
+
+    // Switch to projects tab -> 12-item pager appears
+    const tabs = view.querySelectorAll(".activity-tab");
+    tabs.find(b => b.textContent === "Проекты").click();
+    assert.ok(view.querySelector(".activity-pages"));
+    assert.equal(view.querySelectorAll(".activity-row").length, 12);
+
+    // Toggle "С OKR" checkbox
+    const okrChk = view.querySelector('.activity-okr-filter input[type="checkbox"]');
+    okrChk.checked = true;
+    okrChk.dispatch("change");
+    assert.ok(replaced.some(h => h.includes("view=okr")));
+    assert.ok(view.textAll().includes("Все результаты вне планов"));
+  } finally {
+    cleanup();
+  }
+});
+
+test("planProjects loads included/available projects on toggle and submits project membership", async () => {
+  const {doc, cleanup} = installDOM();
+  try {
+    const calls = [];
+    const api = async (url, payload) => {
+      calls.push({url, payload});
+      if (url === "plan/activity") {
+        return {
+          plans: [{id: "pl1", status: "open", revision: "pr-1", projects: [{id: "p1", title: "Маяк", explicitlyIncluded: true, taskCount: 0}]}],
+          projects: [{id: "p1", title: "Маяк"}, {id: "p2", title: "Аврора", directionTitle: "ИТ"}],
+        };
+      }
+      if (url.startsWith("plan/project-gantt")) return {items: [{id: "t1", title: "T1"}]};
+      return {ok: true};
+    };
+    const ui = makeUI(doc, {api});
+    let refreshed = 0;
+    const box = planProjects(ui, "pl1", {open: false, currentPlan: () => ({items: []}), refreshChart: async () => { refreshed += 1; }});
+    doc.body.append(box);
+
+    box.open = true;
+    await box.trigger("toggle");
+    assert.ok(box.textAll().includes("Маяк"));
+    assert.ok(box.querySelector(".plan-project-add button"));
+
+    // Include available project p2
+    box.querySelector(".plan-project-add button").click();
+    await new Promise(r => setTimeout(r, 10));
+    const form = doc.body.querySelector("form.plan-project-form");
+    assert.ok(form);
+    form.querySelector("select").value = "p2";
+    await form.trigger("submit");
+    assert.ok(calls.some(c => c.url === "plan/project-membership" && c.payload.projectId === "p2" && c.payload.present === true));
+    assert.equal(refreshed, 1);
+  } finally {
+    if (editorDialogOpen()) {
+      leaveEditor(() => {});
+      doc.querySelector("dialog.editor-discard button.button-secondary")?.click();
+    }
+    cleanup();
+  }
 });

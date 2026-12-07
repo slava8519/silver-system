@@ -6,6 +6,7 @@
   "max_css_file_lines": 450,
   "max_entrypoint_fanout": 12,
   "max_domain_fanout": 8,
+  "min_direct_unit_coverage_pct": 85,
   "max_innerhtml_files": 0,
   "max_direct_fetch_files": 1,
   "max_non_print_important_outside_hidden_reduced_motion": 0,

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {showVaultCheck} from "../second_brain/web/vault-check.js";
+import {checkSummary, issueLocation, showVaultCheck} from "../second_brain/web/vault-check.js";
 
 function node(tag, className, textContent) {
   return {tag, className, textContent, children: [], append(...items) { this.children.push(...items); }, setAttribute() {}};
@@ -51,4 +51,43 @@ test("check navigation and browser history retain the scan until an explicit rer
   assert.equal(pinned.length, 1);
   assert.ok(fallback.children[2].children.some(item => item.textContent === warning));
   assert.equal(links.find(row => row.label === "Дальше").href, "#check?offset=10");
+});
+
+test("checkSummary, issueLocation, openSource, and API error branch behave cleanly", async () => {
+  const counted = n => String(n);
+  assert.ok(checkSummary({status: "incomplete", issues: {total: 3}}, counted).includes("частично"));
+  assert.ok(checkSummary({status: "ok", scope: "source", issues: {total: 0}}, counted).includes("разбора"));
+  assert.ok(checkSummary({status: "ok", issues: {total: 0}}, counted).includes("без замечаний"));
+  assert.equal(issueLocation({path: "Notes/A.md", line: 7}), "Notes/A.md · строка 7");
+  assert.equal(issueLocation({path: "Notes/A.md", line: 0}), "Notes/A.md");
+
+  let opened = null;
+  const ui = {
+    node,
+    section: () => node("section"),
+    pageHead: (...items) => items,
+    button: (label, _cls, action) => ({label, action, children: [], setAttribute() {}, append(...x) { this.children.push(...x); }}),
+    link: () => node("a"),
+    counted,
+    rerun: () => {},
+    pin: () => {},
+    openSource: (path, line) => { opened = {path, line}; },
+    api: async () => ({
+      status: "issues",
+      checkedAt: "2026-12-01T10:00:00Z",
+      snapshot: "s1",
+      checked: {cards: 1, receipts: 0, originals: 0, rules: 0},
+      issues: {items: [{path: "Notes/A.md", line: 4, message: "Bad"}], total: 1, truncated: false},
+    }),
+  };
+  const view = node("main");
+  await showVaultCheck(view, new URLSearchParams(), ui);
+  const openBtn = view.children[2].children[2].children[0].children.find(c => c.label === "Открыть в Obsidian");
+  assert.ok(openBtn);
+  openBtn.action();
+  assert.deepEqual(opened, {path: "Notes/A.md", line: 4});
+
+  const errView = node("main");
+  await showVaultCheck(errView, new URLSearchParams(), {...ui, api: async () => { throw new Error("Check failed"); }});
+  assert.equal(errView.children[1].textContent, "Check failed");
 });

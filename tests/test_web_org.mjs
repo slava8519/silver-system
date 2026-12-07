@@ -7,6 +7,7 @@ import {
   renderOrgBreadcrumbs,
   renderOrgChainPanel,
   renderOrgTree,
+  unitMatchesQuery,
 } from "../second_brain/web/org-tree.js";
 import {makeUI} from "./helpers/dom-fake.mjs";
 
@@ -119,4 +120,35 @@ test("intake-people.css includes responsive rules for org tree at 360px mobile a
   assert.match(css, /\.org-breadcrumbs\b/);
   assert.match(css, /\.org-scope-bar\b/);
   assert.match(css, /@media\s*\(max-width:\s*650px\)[\s\S]*\.org-node-head/);
+});
+
+test("unitMatchesQuery, renderOrgTree onSelectUnit/archived, and renderOrgChainPanel null/team cases", () => {
+  assert.equal(unitMatchesQuery({name: "Alpha"}, ""), true);
+  assert.equal(unitMatchesQuery({name: "Alpha", groupKind: "division"}, "division"), true);
+  assert.equal(unitMatchesQuery({name: "Alpha", leads: [{role: "CTO"}]}, "cto"), true);
+  assert.equal(unitMatchesQuery({name: "Alpha"}, "omega"), false);
+
+  let selected = null;
+  const archivedTree = {
+    totalUnits: 1,
+    totalPeople: 0,
+    unassignedCount: 0,
+    roots: [{
+      id: "u-arch", name: "Архивный отдел", groupKind: "department", status: "archived",
+      leads: [{id: "missing-1", missing: true}], memberCount: 0, totalSubtreeCount: 0, children: [],
+    }],
+  };
+  const treeEl = renderOrgTree(archivedTree, ui, {onSelectUnit: u => { selected = u.id; }});
+  assert.ok(treeEl.textAll().includes("Архив"));
+  assert.equal(treeEl.querySelectorAll(".org-lead-badge").length, 0);
+  treeEl.querySelector("a.org-unit-link").click();
+  assert.equal(selected, "u-arch");
+
+  assert.equal(renderOrgChainPanel(null, ui).children.length, 0);
+  const teamChain = renderOrgChainPanel({
+    entityType: "team",
+    escalationChain: [{id: "m1", missing: true}],
+    directReports: [],
+  }, ui);
+  assert.ok(teamChain.textAll().includes("m1"));
 });

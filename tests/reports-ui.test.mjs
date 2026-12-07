@@ -1,0 +1,336 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {createMemoryStorage, installDOM, makeUI} from "./helpers/dom-fake.mjs";
+import {
+  cadenceNames,
+  createReportCatalog,
+  period,
+  publicationLabel,
+  reportRequestText,
+  route,
+} from "../second_brain/web/reports-catalog.js";
+import {readIssue} from "../second_brain/web/reports-issue.js";
+import {readTemplate} from "../second_brain/web/reports-template.js";
+import {readSeries} from "../second_brain/web/reports-series.js";
+import {seriesForm, templateForm} from "../second_brain/web/report-forms.js";
+import {createReportEditor} from "../second_brain/web/report-draft-store.js";
+import {sourceList} from "../second_brain/web/report-source-list.js";
+import {issueForm} from "../second_brain/web/report-issue-form.js";
+import {editorDialogOpen, leaveEditor} from "../second_brain/web/editor-dialog.js";
+
+test("reports-catalog handles publicationLabel, route, pagination, search requestSubmit, and prompt", async () => {
+  const {doc, cleanup} = installDOM({initialHref: "http://127.0.0.1:8765/#reports"});
+  try {
+    assert.equal(publicationLabel({publicationState: "changed"}), "Опубликован · локальная правка");
+    assert.equal(publicationLabel({publicationState: "unknown"}), "Опубликован · редакция не сверена");
+    assert.equal(publicationLabel({editorialStatus: "draft"}), "Черновик");
+    assert.equal(route("issues", {status: "draft", empty: ""}), "#reports?status=draft");
+    assert.equal(route("template", {id: "t1"}), "#reports/template?id=t1");
+    assert.ok(period("2026-12-01", "2026-12-07").length > 3);
+    assert.ok(reportRequestText({root: "/v"}, {title: "Отчёт"}, "ИТ").includes("Отчёт"));
+
+    const calls = [];
+    const api = async url => {
+      calls.push(url);
+      if (url.startsWith("reports/templates")) {
+        const q = new URLSearchParams(url.split("?")[1]);
+        const offset = Number(q.get("offset") || 0);
+        if (q.get("limit") === "20") {
+          return offset === 0
+            ? {items: [{id: "t1", title: "T1", origin: "custom"}], nextOffset: 1}
+            : {items: [{id: "t2", title: "T2", origin: "builtin"}], nextOffset: null};
+        }
+        return {items: [], total: 0, nextOffset: null};
+      }
+      if (url.startsWith("reports/issues")) {
+        return {
+          items: [{id: "i1", title: "Выпуск 1", editorialStatus: "draft", start: "2026-12-01", end: "2026-12-07"}],
+          total: 1, nextOffset: null, conflicts: [], warnings: [],
+        };
+      }
+      return {};
+    };
+    const navigated = [];
+    const ui = makeUI(doc, {api, go: h => navigated.push(h)});
+    const catalog = createReportCatalog(ui);
+
+    const all = await catalog.all("templates");
+    assert.equal(all.length, 2);
+
+    const view = doc.createElement("div");
+    doc.body.append(view);
+    await catalog.catalog(view, "issues", {name: "V", root: "/v"}, new URLSearchParams());
+    assert.ok(view.querySelector(".report-row"));
+
+    // Filter change triggers search.requestSubmit() -> ui.go(...)
+    const statusSel = view.querySelector('select[name="status"]');
+    statusSel.value = "draft";
+    statusSel.dispatch("change");
+    assert.equal(navigated.at(-1), "#reports?status=draft");
+  } finally {
+    cleanup();
+  }
+});
+
+test("readIssue, readTemplate, and readSeries render details, lazy published text, template history, and finalize 409 conflict", async () => {
+  const {doc, cleanup} = installDOM();
+  try {
+    let finalizeConflict = true;
+    let currentRevision = "ir-1";
+    const api = async (url, payload) => {
+      if (url.startsWith("reports/issue?")) {
+        return {
+          id: "i1", title: "Итоги недели", kind: "report_issue", editorialStatus: "draft",
+          approvalState: "changed", publicationState: "unknown",
+          start: "2026-12-01", end: "2026-12-07", path: "Reports/I1.md",
+          publishedPath: "Published/I1.md", publishedBody: "Опубликовано",
+          body: "## Итоги недели\nТекст", revision: currentRevision,
+          templateId: "t1", templateVersion: 2, seriesId: "s1", seriesTitle: "Недельная",
+          sources: [{path: "Notes/A.md", line: 3, available: false, quote: "Цитата"}],
+        };
+      }
+      if (url === "reports/finalize") {
+        if (finalizeConflict) {
+          finalizeConflict = false;
+          currentRevision = "ir-external";
+          const err = new Error("Conflict");
+          err.status = 409;
+          throw err;
+        }
+        return {revision: "ir-2", editorialStatus: "final"};
+      }
+      if (url.startsWith("reports/template?")) {
+        return {
+          id: "t1", title: "Еженедельный", version: 2, path: "Templates/T1.md",
+          audience: "Команда", guidance: "Г".repeat(1450), body: "## Пункты",
+          history: [{version: 1}, {version: 2}],
+        };
+      }
+      if (url.startsWith("reports/series?")) {
+        return {id: "s1", title: "Недельная", cadence: "weekly", templateId: "t1", start: "2026-01-01", nextStart: "2099-01-01", nextEnd: "2099-01-07"};
+      }
+      if (url.startsWith("reports/issues")) return {items: [], total: 0, nextOffset: null};
+      return {ok: true, payload};
+    };
+    const navigated = [];
+    const ui = makeUI(doc, {api, go: h => navigated.push(h)});
+    const catalog = createReportCatalog(ui);
+    const formUI = {...ui, ...catalog, route, cadenceNames, period};
+    const view = doc.createElement("div");
+    doc.body.append(view);
+
+    await readIssue(ui, catalog, view, "i1", {name: "V", root: "/v"});
+    assert.ok(view.querySelector(".report-paper"));
+    // Lazy publishedBody toggle
+    const pubDetails = view.querySelectorAll("details.report-sources")[0];
+    pubDetails.open = true;
+    pubDetails.dispatch("toggle");
+    assert.ok(pubDetails.textAll().includes("Опубликовано"));
+
+    // Finalize 409 conflict displays reload action; clicking it navigates to issue reload
+    const finBtn = view.querySelector(".report-side button.button-primary");
+    await finBtn.trigger("click");
+    assert.ok(view.querySelector(".report-side").textAll().includes("Перечитать выпуск"));
+    assert.equal(finBtn.disabled, true);
+    view.querySelector(".report-side button.button-secondary:last-child, .report-side div button")?.click();
+    assert.equal(navigated.at(-1), "#reports/issue?id=i1");
+
+    // readTemplate long guidance collapse + sorted history
+    view.replaceChildren();
+    await readTemplate(ui, catalog, formUI, view, "t1", null, {name: "V", root: "/v"});
+    assert.ok(view.querySelector("details.report-long-guidance"));
+    assert.equal(view.querySelector('ul.report-history a[aria-current="true"]').textContent, "Версия 2 · текущая");
+
+    // readSeries future period hint
+    view.replaceChildren();
+    await readSeries(ui, catalog, view, "s1", {name: "V", root: "/v"});
+    assert.ok(view.textAll().includes("Период ещё не начался."));
+  } finally {
+    if (editorDialogOpen()) leaveEditor(() => {});
+    cleanup();
+  }
+});
+
+test("report-draft-store, report-source-list, templateForm, seriesForm, and issueForm handle drafts, SecurityError beforeunload, sources, and submissions", async () => {
+  const session = createMemoryStorage();
+  const {doc, win, cleanup} = installDOM({sessionStorage: session, trackTimers: true});
+  try {
+    const calls = [];
+    const api = async (url, payload) => {
+      calls.push({url, payload});
+      if (url === "reports/templates?offset=0&limit=20") {
+        return {items: [{id: "t1", title: "Шаблон 1", origin: "custom", version: 2, revision: "tr-2"}], nextOffset: null};
+      }
+      if (url === "reports/series?offset=0&limit=20") {
+        return {items: [{id: "s1", title: "Серия 1", templateId: "t1", nextStart: "2026-12-01", nextEnd: "2026-12-07"}], nextOffset: null};
+      }
+      if (url.startsWith("reports/template?")) {
+        return {id: "t1", title: "Шаблон 1", version: 2, revision: "tr-2", audience: "Все", guidance: "Правила", body: "## План"};
+      }
+      if (url.startsWith("plan/okr-sources")) {
+        return {items: [{id: "n1", title: "Note", path: "Notes/N1.md"}], total: 1};
+      }
+      if (url.startsWith("plan/okr-source-lines")) {
+        return {items: [{line: 2, ref: "l2", quote: "Факт подтверждён"}], total: 1};
+      }
+      return {id: "created-1", version: 1, ...payload};
+    };
+    const navigated = [];
+    const ui = makeUI(doc, {api, go: h => navigated.push(h)});
+    const catalog = createReportCatalog(ui);
+    const formUI = {...ui, ...catalog, route, cadenceNames, period};
+    const view = doc.createElement("div");
+    doc.body.append(view);
+
+    // 1. sourceList manual validation + picker toggle + pending open error
+    const slForm = doc.createElement("form");
+    doc.body.append(slForm);
+    let slChanges = 0;
+    const getSources = sourceList(ui, slForm, [{path: "Notes/Old.md", line: 1, claim: "Старый"}], () => { slChanges += 1; });
+    assert.equal(getSources().length, 1);
+    slForm.querySelector(".report-source-head button").click();
+    assert.throws(() => getSources(true), /Приложите выбранный источник/);
+    // Switch to manual mode
+    slForm.querySelectorAll("button.intake-action").find(b => b.textContent.includes("вручную")).click();
+    const [pIn, lIn, qIn, cIn] = slForm.querySelectorAll(".report-source-fields input");
+    pIn.value = "Notes/New.md";
+    lIn.value = "5";
+    qIn.value = "Цитата";
+    cIn.value = "Тезис";
+    slForm.querySelector(".work-tools button").click();
+    assert.equal(getSources().length, 2);
+    assert.ok(slChanges >= 2);
+
+    // 2. createReportEditor SecurityError on sessionStorage protects beforeunload & clears on submit
+    Object.defineProperty(globalThis, "sessionStorage", {
+      value: {getItem() { throw new Error("SecurityError"); }, setItem() { throw new Error("SecurityError"); }},
+      configurable: true,
+    });
+    const ed = createReportEditor(formUI, view, {name: "V", root: "/v"}, "Тест", ["k"]);
+    const f = ed.field("title", "Заголовок", "input", "A", true);
+    ed.form.append(f.label);
+    ed.finish("Создать", "series", () => ({title: f.input.value}), () => "#reports/series");
+    f.input.dispatch("input");
+    const unloadEv = {type: "beforeunload", defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }};
+    win.dispatchEvent(unloadEv);
+    assert.equal(unloadEv.defaultPrevented, true);
+    await ed.form.trigger("submit");
+    assert.equal(navigated.at(-1), "#reports/series");
+
+    // Restore working sessionStorage
+    Object.defineProperty(globalThis, "sessionStorage", {value: session, configurable: true});
+
+    // 3. templateForm create mode & seriesForm
+    view.replaceChildren();
+    await templateForm(view, formUI, {name: "V", root: "/v"}, new URLSearchParams());
+    const tf = view.querySelector("form.report-form");
+    tf.querySelector('input[name="title"]').value = "Новый шаблон";
+    tf.querySelector('textarea[name="body"]').value = "## Тело";
+    await tf.trigger("submit");
+    assert.ok(calls.some(c => c.url === "reports/template"));
+
+    view.replaceChildren();
+    await seriesForm(view, formUI, {name: "V", root: "/v"}, new URLSearchParams());
+    const sf = view.querySelector("form.report-form");
+    sf.querySelector('input[name="title"]').value = "Еженедельная серия";
+    sf.querySelector('input[name="start"]').value = "2026-12-01";
+    await sf.trigger("submit");
+    assert.ok(calls.some(c => c.url === "reports/series"));
+
+    // 4. issueForm series switching, partial date validation, unchanged template validation, and alternateSubmit (final)
+    view.replaceChildren();
+    await issueForm(view, formUI, {name: "V", root: "/v"}, new URLSearchParams());
+    const isForm = view.querySelector("form.report-form");
+    const seriesSel = isForm.querySelector('select[name="seriesId"]');
+    seriesSel.value = "s1";
+    seriesSel.dispatch("change");
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(isForm.querySelector('select[name="templateId"]').disabled, true);
+    assert.equal(isForm.querySelector('input[name="start"]').readOnly, true);
+
+    // Switch back to one-off and test partial start/end validation
+    seriesSel.value = "";
+    seriesSel.dispatch("change");
+    await new Promise(r => setTimeout(r, 20));
+    isForm.querySelector('input[name="title"]').value = "Отчёт за неделю";
+    isForm.querySelector('input[name="start"]').value = "2026-12-01";
+    await isForm.trigger("submit");
+    assert.ok(isForm.querySelector(".report-feedback").textAll().includes("укажите обе даты"));
+
+    // Fix dates, keep template body unchanged -> blocks submit
+    isForm.querySelector('input[name="end"]').value = "2026-12-07";
+    await isForm.trigger("submit");
+    assert.ok(isForm.querySelector(".report-feedback").textAll().includes("Заполните текст выпуска"));
+
+    // Edit body and submit with alternateSubmit ("Сохранить готовый выпуск" -> omits draft:true)
+    isForm.querySelector('textarea[name="body"]').value = "## Готовый текст отчёта";
+    const readyBtn = isForm.querySelectorAll('button[type="submit"]')[1];
+    isForm.requestSubmit(readyBtn);
+    await new Promise(r => setTimeout(r, 20));
+    const issueCall = calls.find(c => c.url === "reports/issue");
+    assert.ok(issueCall);
+    assert.equal("draft" in issueCall.payload, false);
+  } finally {
+    if (editorDialogOpen()) leaveEditor(() => {});
+    cleanup();
+  }
+});
+
+test("issueForm warns on template revision drift from restored draft and updates revision on confirmation", async () => {
+  const session = createMemoryStorage();
+  const {doc, cleanup} = installDOM({sessionStorage: session, trackTimers: true});
+  try {
+    const cacheKey = "second-brain:report-form:" + JSON.stringify(["/v-drift", ["issue", ""]]);
+    session.setItem(cacheKey, JSON.stringify({
+      fields: {seriesId: "", templateId: "t1", title: "Черновик", body: "## Мой текст", start: "", end: "", asOf: ""},
+      selection: {templateId: "t1", version: 2, revision: "tr-old"},
+      sources: [],
+      scope: "",
+    }));
+    const calls = [];
+    const api = async (url, payload) => {
+      calls.push({url, payload});
+      if (url === "reports/templates?offset=0&limit=20") {
+        return {items: [{id: "t1", title: "Шаблон 1", origin: "custom", version: 2, revision: "tr-new"}], nextOffset: null};
+      }
+      if (url === "reports/series?offset=0&limit=20") {
+        return {items: [], nextOffset: null};
+      }
+      if (url.startsWith("reports/template?")) {
+        return {id: "t1", title: "Шаблон 1", version: 2, revision: "tr-new", audience: "Все", guidance: "Обновлённые правила", body: "## План"};
+      }
+      return {id: "created-drift", ...payload};
+    };
+    const navigated = [];
+    const ui = makeUI(doc, {api, go: h => navigated.push(h)});
+    const catalog = createReportCatalog(ui);
+    const formUI = {...ui, ...catalog, route, cadenceNames, period};
+    const view = doc.createElement("div");
+    doc.body.append(view);
+
+    await issueForm(view, formUI, {name: "V", root: "/v-drift"}, new URLSearchParams());
+    const instructions = view.querySelector("details.report-instructions");
+    assert.equal(instructions.open, true);
+    const driftNotice = instructions.querySelector(".field-error");
+    assert.ok(driftNotice);
+    assert.ok(driftNotice.textContent.includes("Файл шаблона изменился после начала работы"));
+    const acceptBtn = instructions.querySelectorAll("button").find(b => b.textContent === "Использовать проверенные правила");
+    assert.ok(acceptBtn);
+
+    acceptBtn.click();
+    assert.equal(instructions.querySelector(".field-error"), null);
+    assert.equal(instructions.querySelectorAll("button").length, 0);
+    assert.ok(instructions.textAll().includes("Обновлённые правила"));
+    assert.equal(JSON.parse(session.getItem(cacheKey)).selection.revision, "tr-new");
+
+    const form = view.querySelector("form.report-form");
+    await form.trigger("submit");
+    const issueCall = calls.find(c => c.url === "reports/issue");
+    assert.ok(issueCall);
+    assert.equal(issueCall.payload.templateRevision, "tr-new");
+  } finally {
+    if (editorDialogOpen()) leaveEditor(() => {});
+    cleanup();
+  }
+});
