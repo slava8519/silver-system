@@ -1,4 +1,5 @@
 import {uiLocale, uiText} from "./workspace-language.js";
+import {obsidianOpenUrl} from "./shared/obsidian.js";
 const pageSize = 5;
 const typeNames = {direction: uiText("Направление"), project: uiText("Проект"), note: uiText("Заметка"), task: uiText("Задача"), plan: uiText("План")};
 const countForms = {
@@ -57,7 +58,7 @@ export function relationSourceLabel(line) {
 
 export function relationCardURL(card, root) {
   const id = encodeURIComponent(card.id);
-  const markdown = () => "obsidian://open?" + new URLSearchParams({path: root + "/" + card.path});
+  const markdown = () => obsidianOpenUrl({root, path: card.path});
   if (card.type === "plan") return card.status === "unavailable" ? markdown() : "#plan/" + id;
   if (card.type !== "task") return "#record/" + id;
   const query = new URLSearchParams({task: card.id});

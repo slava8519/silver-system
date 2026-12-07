@@ -115,6 +115,7 @@ module = [
     "second_brain.interfaces.web.teams_web",
     "second_brain.interfaces.web.workspace_web",
     "second_brain.interfaces.web.intake_web",
+    "second_brain.interfaces.web.source_html",
     "second_brain.__main__",
     "second_brain.interfaces",
     "second_brain.interfaces.cli",

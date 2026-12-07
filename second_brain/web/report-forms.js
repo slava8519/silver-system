@@ -1,4 +1,7 @@
 import {uiText} from "./workspace-language.js";
+import {randomRequestId} from "./shared/api.js";
+import {isConflictError} from "./shared/conflict.js";
+import {readSessionJson, writeStorage} from "./shared/storage.js";
 import {markdownEditor} from "./markdown-editor.js";
 import {documentForm} from "./document-form.js";
 import {sourcePicker} from "./gantt-okr-source.js";
@@ -19,8 +22,10 @@ function editor(ui, view, vault, heading, key) {
   const feedback = node("div", "report-feedback");
   view.append(form);
   const cacheKey = "second-brain:report-form:" + JSON.stringify([vault.root, key]);
-  let draft;
-  try { draft = JSON.parse(drafts.get(cacheKey) ?? sessionStorage.getItem(cacheKey)); } catch { /* Browser storage is optional. */ }
+  let draft = null;
+  try {
+    draft = drafts.has(cacheKey) ? JSON.parse(drafts.get(cacheKey)) : readSessionJson(cacheKey, null);
+  } catch { /* Browser storage is optional. */ }
   const fields = {};
   function field(name, label, tag = "input", value = "", required = false) {
     const input = node(tag);
@@ -31,7 +36,7 @@ function editor(ui, view, vault, heading, key) {
     if (name === "body") return {input, label:markdownEditor(ui, input, {label, render:text => ui.prose(vault, text)})};
     return {input, label: labelled(label, input)};
   }
-  let requestId = draft?.requestId || crypto.randomUUID();
+  let requestId = draft?.requestId || randomRequestId();
   let sentSignature = draft?.sentSignature;
   let attempts = draft?.attempts || [];
   let retryRevision = draft?.retryRevision;
@@ -41,11 +46,10 @@ function editor(ui, view, vault, heading, key) {
       const values = Object.fromEntries(Object.entries(fields).map(([key, input]) => [key, input.value]));
       const saved = JSON.stringify({fields:values, requestId, sentSignature, attempts, retryRevision, ...extra?.()});
       drafts.set(cacheKey, saved);
-      try {
-        sessionStorage.setItem(cacheKey, saved);
+      if (writeStorage(cacheKey, saved, globalThis.sessionStorage)) {
         unpersisted.delete(cacheKey);
         if (!unpersisted.size) window.removeEventListener("beforeunload", protectDrafts);
-      } catch {
+      } else {
         unpersisted.add(cacheKey);
         window.addEventListener("beforeunload", protectDrafts);
       }
@@ -91,25 +95,25 @@ function editor(ui, view, vault, heading, key) {
           if (knownIssue.found) retryRevision = knownIssue.revision;
           if (changed && knownIssue.found) attempts = [knownIssue.attempt];
         } else if (changed) {
-          requestId = crypto.randomUUID();
+          requestId = randomRequestId();
           attempts = []; retryRevision = undefined;
         }
         sentOneOff = endpoint === "issue" && !body.seriesId;
-        if (sentOneOff && (!attempts.length || changed)) attempts = [...attempts, crypto.randomUUID()];
+        if (sentOneOff && (!attempts.length || changed)) attempts = [...attempts, randomRequestId()];
         sentSignature = signature;
         const submitted = remember();
         const result = await api("reports/" + endpoint, body.id ? body : {...body, requestId,
           ...(sentOneOff && {draftAttempt:attempts.at(-1), retryRevision})});
         if (drafts.get(cacheKey) !== submitted) return;
         drafts.delete(cacheKey);
-        try { sessionStorage.removeItem(cacheKey); } catch { /* Storage may be disabled. */ }
+        writeStorage(cacheKey, null, globalThis.sessionStorage);
         unpersisted.delete(cacheKey);
         if (!unpersisted.size) window.removeEventListener("beforeunload", protectDrafts);
         if (form.isConnected) go(target(result));
       } catch (error) {
         if (!form.isConnected) return;
         feedback.replaceChildren(notice(error.message));
-        if (sentOneOff && (!error.status || error.status >= 500 || error.status === 409)) {
+        if (sentOneOff && (!error.status || error.status >= 500 || isConflictError(error))) {
           knownIssue = await receipt().catch(() => null);
           if (!form.isConnected) return;
         }
@@ -119,7 +123,7 @@ function editor(ui, view, vault, heading, key) {
           feedback.append(open);
         } else if (sentOneOff && !error.status && knownIssue) {
           feedback.append(notice(uiText("Выпуск пока не найден. Можно повторить сохранение.")));
-        } else if (error.status === 409 && settings.conflict) {
+        } else if (isConflictError(error) && settings.conflict) {
           try { await settings.conflict(feedback); } catch (readError) { feedback.append(notice(readError.message)); }
         }
         feedback.scrollIntoView({block: "nearest"});

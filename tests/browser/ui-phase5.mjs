@@ -31,6 +31,50 @@ async function waitFor(predicate, label, timeoutMs = 15_000) {
   }
 }
 
+async function measurePrintContrast(evalValue, selectors) {
+  return evalValue(`(() => {
+    const parseRgb = str => {
+      const m = str && str.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/);
+      if (!m) return null;
+      return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: m[4] === undefined ? 1 : Number(m[4]) };
+    };
+    const luminance = ({r, g, b}) => {
+      const ch = v => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); };
+      return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b);
+    };
+    const effectiveBg = el => {
+      let cur = el;
+      while (cur && cur.nodeType === 1) {
+        const c = parseRgb(getComputedStyle(cur).backgroundColor);
+        if (c && c.a > 0.05) return c;
+        cur = cur.parentElement;
+      }
+      return { r: 255, g: 255, b: 255, a: 1 };
+    };
+    const rootStyle = getComputedStyle(document.documentElement);
+    const items = [];
+    for (const sel of ${JSON.stringify(selectors)}) {
+      const el = document.querySelector(sel);
+      if (!el) continue;
+      const cs = getComputedStyle(el);
+      if (cs.display === "none") continue;
+      const fg = parseRgb(cs.color);
+      const bg = effectiveBg(el);
+      const l1 = Math.max(luminance(fg), luminance(bg));
+      const l2 = Math.min(luminance(fg), luminance(bg));
+      items.push({ sel, fg: cs.color, bg: "rgb(" + bg.r + ", " + bg.g + ", " + bg.b + ")", contrast: Number(((l1 + 0.05) / (l2 + 0.05)).toFixed(2)) });
+    }
+    return {
+      resolvedTheme: document.documentElement.dataset.resolvedTheme,
+      colorScheme: rootStyle.colorScheme,
+      bodyBg: getComputedStyle(document.body).backgroundColor,
+      surfaceCode: rootStyle.getPropertyValue("--surface-code").trim(),
+      mastheadBg: rootStyle.getPropertyValue("--masthead-bg").trim(),
+      items
+    };
+  })()`);
+}
+
 try {
   await command("Page.navigate", {url});
   await waitFor("Boolean(document.querySelector('main#content:not([aria-busy=true])'))", "initial overview");
@@ -75,6 +119,19 @@ try {
   await waitFor("Boolean(document.querySelector('main#content:not([aria-busy=true])'))", "reloaded overview");
   const persistedTheme = await evalValue("document.documentElement.dataset.theme");
   assert.equal(persistedTheme, "dark");
+
+  // Verify @media print under dark mode resets tokens and keeps high contrast
+  await command("Emulation.setEmulatedMedia", {media: "print"});
+  const overviewPrint = await measurePrintContrast(evalValue, ["p.work-vault", ".work-stat"]);
+  assert.equal(overviewPrint.resolvedTheme, "dark");
+  assert.equal(overviewPrint.colorScheme, "light");
+  assert.equal(overviewPrint.bodyBg, "rgb(255, 255, 255)");
+  assert.equal(overviewPrint.surfaceCode, "#f0f2ea");
+  assert.equal(overviewPrint.mastheadBg, "#f7f8f1");
+  for (const item of overviewPrint.items) {
+    assert.ok(item.contrast >= 4.5, "Overview print contrast too low: " + JSON.stringify(item));
+  }
+  await command("Emulation.setEmulatedMedia", {media: ""});
 
   // 3. Open Command Palette via button/Cmd+K, search real vault note, open via Enter
   await evalValue(`(() => {
@@ -212,9 +269,43 @@ try {
   await evalValue(`window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))`);
   await waitFor("!document.querySelector('.gantt-workspace')?.classList.contains('has-detail')", "escape closes inspector");
 
+  // Verify Gantt @media print under dark mode keeps light surfaces and readable contrast
+  await command("Emulation.setEmulatedMedia", {media: "print"});
+  const ganttPrint = await measurePrintContrast(evalValue, [".gantt-group-label", ".gantt-percent", ".gantt-percent-edit", ".gantt-kpi-label", ".gantt-cursor-stamp"]);
+  assert.equal(ganttPrint.resolvedTheme, "dark");
+  assert.equal(ganttPrint.colorScheme, "light");
+  for (const item of ganttPrint.items) {
+    assert.ok(item.contrast >= 4.5, "Gantt print contrast too low: " + JSON.stringify(item));
+  }
+  await command("Emulation.setEmulatedMedia", {media: ""});
+
   // Trigger refresh -> toast appears
   await evalValue(`document.querySelector('.gantt-plan-actions .button-secondary')?.click()`);
   await waitFor("Boolean(document.querySelector('.toast-stack .toast-item'))", "toast notification");
+
+  // Verify /about.html and /guide @media print under dark mode
+  await command("Page.navigate", {url: new URL("/about.html", url).toString()});
+  await waitFor("Boolean(document.querySelector('.about-article code'))", "about page");
+  await command("Emulation.setEmulatedMedia", {media: "print"});
+  const aboutPrint = await measurePrintContrast(evalValue, [".about-brand", ".about-article code", ".about-article pre", ".map-process", ".map-vault"]);
+  assert.equal(aboutPrint.resolvedTheme, "dark");
+  assert.equal(aboutPrint.colorScheme, "light");
+  assert.equal(aboutPrint.bodyBg, "rgb(255, 255, 255)");
+  for (const item of aboutPrint.items) {
+    assert.ok(item.contrast >= 4.5, "/about.html print contrast too low: " + JSON.stringify(item));
+  }
+  await command("Emulation.setEmulatedMedia", {media: ""});
+
+  await command("Page.navigate", {url: new URL("/guide", url).toString()});
+  await waitFor("Boolean(document.querySelector('.handbook pre'))", "guide page");
+  await command("Emulation.setEmulatedMedia", {media: "print"});
+  const guidePrint = await measurePrintContrast(evalValue, [".handbook h1", ".handbook pre", ".handbook code"]);
+  assert.equal(guidePrint.resolvedTheme, "dark");
+  assert.equal(guidePrint.colorScheme, "light");
+  for (const item of guidePrint.items) {
+    assert.ok(item.contrast >= 4.5, "/guide print contrast too low: " + JSON.stringify(item));
+  }
+  await command("Emulation.setEmulatedMedia", {media: ""});
 
   const cleanDiagnostics = diagnostics.filter(line => !line.includes("favicon"));
   assert.deepEqual(cleanDiagnostics, [], "Unexpected browser console/page errors:\n" + cleanDiagnostics.join("\n"));

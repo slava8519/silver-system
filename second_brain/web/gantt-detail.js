@@ -1,4 +1,6 @@
 import {uiLocale, uiText} from "./workspace-language.js";
+import {isConflictError} from "./shared/conflict.js";
+import {obsidianOpenUrl} from "./shared/obsidian.js";
 import {openEditorDialog} from "./editor-dialog.js";
 import {markdownEditor} from "./markdown-editor.js";
 import {resultURL} from "./gantt-okr-values.js";
@@ -19,7 +21,7 @@ function authorText(entry) {
 
 export function cardLinks(ui, root) {
   return function markdownLink(name, path, source, line, subpath) {
-    const href = "obsidian://open?path=" + encodeURIComponent(root + "/" + path + (subpath || ""));
+    const href = obsidianOpenUrl({root, path, subpath});
     return ui.link(name, href, "text-link");
   };
 }
@@ -441,7 +443,7 @@ export function rowInspector(ui, settings) {
   }
   async function displayError(error, feedback) {
     feedback.replaceChildren(notice(error.message));
-    if (error.status !== 409) return;
+    if (!isConflictError(error)) return;
     const current = await journal.current().catch(() => null);
     if (!current || !feedback.isConnected) return;
     const info = node("details", "gantt-conflict");

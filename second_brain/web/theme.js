@@ -1,4 +1,5 @@
 import {uiText} from "./workspace-language.js";
+import {readStorage, writeStorage} from "./shared/storage.js";
 
 export const THEME_STORAGE_KEY = "second-brain:theme";
 export const THEME_MODES = ["auto", "light", "dark"];
@@ -12,20 +13,13 @@ export function nextThemeMode(current) {
   return THEME_MODES[(index + 1) % THEME_MODES.length];
 }
 
-export function readThemePreference(storage = globalThis.localStorage) {
-  try {
-    return normalizeTheme(storage?.getItem?.(THEME_STORAGE_KEY));
-  } catch {
-    return "auto";
-  }
+export function readThemePreference(storage) {
+  return normalizeTheme(readStorage(THEME_STORAGE_KEY, storage));
 }
 
-export function writeThemePreference(mode, storage = globalThis.localStorage) {
+export function writeThemePreference(mode, storage) {
   const normalized = normalizeTheme(mode);
-  try {
-    if (normalized === "auto") storage?.removeItem?.(THEME_STORAGE_KEY);
-    else storage?.setItem?.(THEME_STORAGE_KEY, normalized);
-  } catch {}
+  writeStorage(THEME_STORAGE_KEY, normalized === "auto" ? null : normalized, storage);
   return normalized;
 }
 
@@ -42,12 +36,13 @@ export function resolvedDark(mode, matchMedia = globalThis.window?.matchMedia) {
 
 export function applyTheme(mode, doc = globalThis.document, matchMedia = globalThis.window?.matchMedia) {
   const normalized = normalizeTheme(mode);
+  const dark = resolvedDark(normalized, matchMedia);
   const root = doc?.documentElement;
   if (root?.dataset) {
     if (normalized === "auto") delete root.dataset.theme;
     else root.dataset.theme = normalized;
+    root.dataset.resolvedTheme = dark ? "dark" : "light";
   }
-  const dark = resolvedDark(normalized, matchMedia);
   const meta = doc?.querySelector?.('meta[name="theme-color"]');
   meta?.setAttribute?.("content", dark ? "#141916" : "#f8f8f3");
   return {mode: normalized, dark};

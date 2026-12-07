@@ -1,4 +1,5 @@
 import {uiText} from "./workspace-language.js";
+import {randomRequestId} from "./shared/api.js";
 import {showToast} from "./toast.js";
 import {openEditorDialog} from "./editor-dialog.js";
 import {
@@ -17,11 +18,6 @@ import {
   windowTitle,
 } from "./gantt-axis.js";
 import {boardURL} from "./gantt-okr-values.js";
-
-function randomRequestId(prefix) {
-  const token = globalThis.crypto?.randomUUID?.() || (Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8));
-  return prefix + "-" + token;
-}
 
 function offplanFitWindow(data, today) {
   const pseudoRows = [];

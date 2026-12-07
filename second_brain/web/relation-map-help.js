@@ -1,4 +1,6 @@
 import {uiText} from "./workspace-language.js";
+import {el, link, node} from "./shared/dom.js";
+
 const examples = {
   work: {
     question: uiText("В какие планы входит проверка восстановления базы?"),
@@ -23,69 +25,85 @@ const examples = {
   }
 };
 
+function dlEntry(title, body) {
+  return el("div", null, el("dt", {text: title}), el("dd", {text: body}));
+}
+
 export function relationMapHelp(params) {
-  const page = document.createElement("article");
-  page.className = "activity-guide";
-  page.innerHTML = `
-    <a class="back-link" href="#map">${uiText("← К карте связей")}</a>
-    <header><h1>${uiText("Как читать карту связей")}</h1>
-      <p>${uiText("Карта показывает, с чем связана выбранная карточка и где записана каждая связь. Например, от задачи можно пройти к её проекту или найти планы, в которые её включили.")}</p>
-    </header>
-    <section class="guide-links">
-      <h2>${uiText("С чего начать")}</h2>
-      <dl>
-        <div><dt>${uiText("Помните название")}</dt><dd>${uiText("Введите его или другое имя карточки в поиск по карте. При совпадении названий сверьте тип и путь.")}</dd></div>
-        <div><dt>${uiText("Знаете направление")}</dt><dd>${uiText("Выберите его на карте. Проекты, заметки и самостоятельные задачи собраны в отдельные группы. Число у группы показывает, сколько в ней связей. Откройте группу, чтобы просмотреть остальные записи.")}</dd></div>
-        <div><dt>${uiText("Ищете основание")}</dt><dd>${uiText("У связи откройте источник. Путь и номер строки указывают, в какой Markdown-карточке сохранена ссылка. Она может находиться и в карточке на другом конце связи.")}</dd></div>
-      </dl>
-    </section>
-    <section class="guide-links">
-      <h2>${uiText("Что означает связь")}</h2>
-      <dl>
-        <div><dt>${uiText("Проект или направление")}</dt><dd>${uiText("Принадлежность хранится в самой карточке. Задача может относиться к проекту либо непосредственно к направлению. Роли людей и состав команд можно проверить в разделе «Люди».")}</dd></div>
-        <div><dt>${uiText("Участие в плане")}</dt><dd>${uiText("Карта показывает прямой выбор работы или проекта в плане. Для закрытого плана источником служит сохранённый снимок его состава. Гант и доска OKR дают подробности по зависимостям работ и ключевым результатам.")}</dd></div>
-        <div><dt>${uiText("Записи без направления")}</dt><dd>${uiText("Проект или заметку можно оставить без направления. Записи, в которых ссылка на направление указана, но её адресат недоступен, собраны отдельно. Источник поможет проверить такую ссылку.")}</dd></div>
-      </dl>
-    </section>
-    <section class="guide-example">
-      <h2>${uiText("Три маршрута по учебному хранилищу")}</h2>
-      <fieldset><legend class="sr-only">${uiText("Пример связи")}</legend>
-        <label><input type="radio" name="map-example" value="work" checked><span>${uiText("ИТ")}</span></label>
-        <label><input type="radio" name="map-example" value="personal"><span>${uiText("Личное")}</span></label>
-        <label><input type="radio" name="map-example" value="perfume"><span>${uiText("Парфюмерия")}</span></label>
-      </fieldset>
-      <div aria-live="polite">
-        <p class="guide-selection"></p>
-        <div class="guide-route">
-          <strong class="guide-origin"></strong><span class="guide-arrow" aria-hidden="true"></span>
-          <span class="guide-path"></span><span class="guide-arrow" aria-hidden="true"></span>
-          <strong class="guide-destination"></strong>
-        </div>
-        <p class="map-example-explanation"></p>
-      </div>
-    </section>
-    <section class="guide-changes">
-      <h2>${uiText("Как вернуться")}</h2>
-      <p>${uiText("Ссылка «К карте связей» вернёт вас туда, откуда вы открыли справку. При переходах по карте кнопка «Назад» браузера возвращает предыдущую карточку, группу или результаты поиска.")}</p>
-    </section>`;
   const query = params.toString();
-  const back = page.querySelector(".back-link");
-  if (query) back.href = "#map?" + query;
+  const back = link(uiText("← К карте связей"), query ? "#map?" + query : "#map", "back-link");
   back.addEventListener("click", event => {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey ||
         event.shiftKey || event.altKey || history.state?.mapParent !== back.hash) return;
     event.preventDefault();
     history.back();
   });
+
+  const selection = node("p", "guide-selection");
+  const origin = node("strong", "guide-origin");
+  const relPath = node("span", "guide-path");
+  const destination = node("strong", "guide-destination");
+  const explanation = node("p", "map-example-explanation");
+
+  const fieldset = el("fieldset", null,
+    el("legend", {className: "sr-only", text: uiText("Пример связи")}),
+    el("label", null, el("input", {type: "radio", name: "map-example", value: "work", checked: true}), node("span", "", uiText("ИТ"))),
+    el("label", null, el("input", {type: "radio", name: "map-example", value: "personal"}), node("span", "", uiText("Личное"))),
+    el("label", null, el("input", {type: "radio", name: "map-example", value: "perfume"}), node("span", "", uiText("Парфюмерия")))
+  );
+
+  const page = el("article", {className: "activity-guide"},
+    back,
+    el("header", null,
+      el("h1", {text: uiText("Как читать карту связей")}),
+      el("p", {text: uiText("Карта показывает, с чем связана выбранная карточка и где записана каждая связь. Например, от задачи можно пройти к её проекту или найти планы, в которые её включили.")})
+    ),
+    el("section", {className: "guide-links"},
+      el("h2", {text: uiText("С чего начать")}),
+      el("dl", null,
+        dlEntry(uiText("Помните название"), uiText("Введите его или другое имя карточки в поиск по карте. При совпадении названий сверьте тип и путь.")),
+        dlEntry(uiText("Знаете направление"), uiText("Выберите его на карте. Проекты, заметки и самостоятельные задачи собраны в отдельные группы. Число у группы показывает, сколько в ней связей. Откройте группу, чтобы просмотреть остальные записи.")),
+        dlEntry(uiText("Ищете основание"), uiText("У связи откройте источник. Путь и номер строки указывают, в какой Markdown-карточке сохранена ссылка. Она может находиться и в карточке на другом конце связи."))
+      )
+    ),
+    el("section", {className: "guide-links"},
+      el("h2", {text: uiText("Что означает связь")}),
+      el("dl", null,
+        dlEntry(uiText("Проект или направление"), uiText("Принадлежность хранится в самой карточке. Задача может относиться к проекту либо непосредственно к направлению. Роли людей и состав команд можно проверить в разделе «Люди».")),
+        dlEntry(uiText("Участие в плане"), uiText("Карта показывает прямой выбор работы или проекта в плане. Для закрытого плана источником служит сохранённый снимок его состава. Гант и доска OKR дают подробности по зависимостям работ и ключевым результатам.")),
+        dlEntry(uiText("Записи без направления"), uiText("Проект или заметку можно оставить без направления. Записи, в которых ссылка на направление указана, но её адресат недоступен, собраны отдельно. Источник поможет проверить такую ссылку."))
+      )
+    ),
+    el("section", {className: "guide-example"},
+      el("h2", {text: uiText("Три маршрута по учебному хранилищу")}),
+      fieldset,
+      el("div", {"aria-live": "polite"},
+        selection,
+        el("div", {className: "guide-route"},
+          origin,
+          el("span", {className: "guide-arrow", "aria-hidden": "true"}),
+          relPath,
+          el("span", {className: "guide-arrow", "aria-hidden": "true"}),
+          destination
+        ),
+        explanation
+      )
+    ),
+    el("section", {className: "guide-changes"},
+      el("h2", {text: uiText("Как вернуться")}),
+      el("p", {text: uiText("Ссылка «К карте связей» вернёт вас туда, откуда вы открыли справку. При переходах по карте кнопка «Назад» браузера возвращает предыдущую карточку, группу или результаты поиска.")})
+    )
+  );
+
   function showExample(key) {
     const example = examples[key];
-    page.querySelector(".guide-selection").textContent = example.question;
-    page.querySelector(".guide-origin").textContent = example.start;
-    page.querySelector(".guide-path").textContent = example.relation;
-    page.querySelector(".guide-destination").textContent = example.target;
-    page.querySelector(".map-example-explanation").textContent = example.explanation;
+    selection.textContent = example.question;
+    origin.textContent = example.start;
+    relPath.textContent = example.relation;
+    destination.textContent = example.target;
+    explanation.textContent = example.explanation;
   }
-  page.querySelector("fieldset").addEventListener("change", event => showExample(event.target.value));
+  fieldset.addEventListener("change", event => showExample(event.target.value));
   showExample("work");
   return page;
 }

@@ -1,11 +1,11 @@
-import {uiLocale, uiText} from "./workspace-language.js";
+import {uiText} from "./workspace-language.js";
+import {formatUtcDate} from "./shared/date-format.js";
 const kinds = {
   meeting: [uiText("Созвоны"), uiText("Созвон")], report: [uiText("Отчёты"), uiText("Отчёт")], thread: [uiText("Треды"), uiText("Тред")],
   recipe: [uiText("Рецепты"), uiText("Рецепт")], image: [uiText("Изображения"), uiText("Изображение")],
   attachment: [uiText("Вложения"), uiText("Вложение")], other: [uiText("Другие материалы"), uiText("Материал")]
 };
-const dateFormat = new Intl.DateTimeFormat(uiLocale, {day: "numeric", month: "long", year: "numeric", timeZone: "UTC"});
-const displayDate = value => dateFormat.format(new Date(value + "T00:00:00Z"));
+const displayDate = value => formatUtcDate(value, "long");
 
 export async function mountInboxActivity(panel, {node, link, button, option, notice, api}) {
   const head = node("div", "arrival-head");

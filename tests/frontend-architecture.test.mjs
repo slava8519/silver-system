@@ -1494,6 +1494,22 @@ export async function findUiPolishViolations(webDir, baseline) {
   };
 }
 
+export async function findUnscopedDarkThemeRules(webDir) {
+  const cssFiles = await loadCssFiles(webDir);
+  const violations = [];
+  for (const [rel, entry] of cssFiles) {
+    for (const rule of entry.rules) {
+      if (!rule.selectors.some(s => s.includes("data-resolved-theme"))) continue;
+      const isPrint = rule.atRules.some(at => /@media\b[^]*\bprint\b/i.test(at));
+      const isScreen = rule.atRules.some(at => /@media\b[^]*\bscreen\b/i.test(at));
+      if (!isPrint && !isScreen) {
+        violations.push({ file: rel, line: rule.startLine, header: rule.header });
+      }
+    }
+  }
+  return violations;
+}
+
 // --- Group 5: HTML / Asset / Export / Backend-Anchor Parity ---
 
 function extractHtmlTags(html) {
@@ -1695,13 +1711,13 @@ export async function buildBaseline(webDir = WEB_DIR) {
     max_css_file_lines: DEFAULT_MAX_CSS_FILE_LINES,
     max_entrypoint_fanout: DEFAULT_MAX_ENTRYPOINT_FANOUT,
     max_domain_fanout: DEFAULT_MAX_DOMAIN_FANOUT,
-    max_innerhtml_files: 2,
+    max_innerhtml_files: 0,
     max_direct_fetch_files: 1,
     max_non_print_important_outside_hidden_reduced_motion: 0,
     max_print_important_decls: 19,
     max_non_print_important_decls: 5,
-    allowed_innerhtml_files: ["activity-help.js", "relation-map-help.js"],
-    allowed_fetch_files: ["workspace.js"],
+    allowed_innerhtml_files: [],
+    allowed_fetch_files: ["shared/api.js"],
     leaf_primitive_files: [
       "workspace-language.js",
       "toast.js",
@@ -1795,16 +1811,38 @@ test("frontend CSS custom properties, !important, raw hex, dead CSS classes, and
   assert.deepEqual(deadClasses.dead, [], `Dead CSS classes detected: ${JSON.stringify(deadClasses.dead)}`);
 
   const uiPolish = await findUiPolishViolations(WEB_DIR, baseline);
+  assert.equal(uiPolish.exists, false, "ui-polish.css must remain deleted after Wave 2");
   assert.equal(uiPolish.lineViolation, null, `ui-polish.css line count exceeded: ${JSON.stringify(uiPolish.lineViolation)}`);
   assert.equal(uiPolish.ruleViolation, null, `ui-polish.css rule count exceeded: ${JSON.stringify(uiPolish.ruleViolation)}`);
   assert.deepEqual(uiPolish.newCrossFileSelectors, [], `New cross-file patch selectors in ui-polish.css forbidden: ${JSON.stringify(uiPolish.newCrossFileSelectors)}`);
+
+  const cssFiles = await loadCssFiles(WEB_DIR);
+  assert.equal(cssFiles.has("app.css"), false, "app.css must remain deleted after Wave 2");
+
+  const darkThemeLeaks = await findUnscopedDarkThemeRules(WEB_DIR);
+  assert.deepEqual(darkThemeLeaks, [], `Dark theme selectors must be scoped inside @media screen: ${JSON.stringify(darkThemeLeaks)}`);
 });
 
-test("frontend HTML assets, ESM exports, and backend anchors are in sync", async () => {
+test("frontend HTML assets, ESM exports, theme-init order, and backend anchors are in sync", async () => {
   const parity = await findAssetAndModuleParityViolations(WEB_DIR, INTERFACES_WEB_DIR);
   assert.deepEqual(parity.missingAssets, [], `Missing referenced CSS/JS assets: ${JSON.stringify(parity.missingAssets)}`);
   assert.deepEqual(parity.unresolvedImports, [], `Unresolved ESM imports or exports: ${JSON.stringify(parity.unresolvedImports)}`);
   assert.deepEqual(parity.anchorViolations, [], `HTML/backend anchor parity violations: ${JSON.stringify(parity.anchorViolations)}`);
+
+  for (const rel of ["workspace.html", "en/workspace.html", "about.html", "en/about.html"]) {
+    const html = await readFile(path.join(WEB_DIR, rel), "utf8");
+    assert.ok(html.includes('<meta name="theme-color"'), `${rel} missing <meta name="theme-color">`);
+    const themeIdx = html.indexOf('<script src="/theme-init.js"></script>');
+    const linkIdx = html.indexOf('<link rel="stylesheet"');
+    assert.ok(themeIdx >= 0 && linkIdx > themeIdx, `${rel} must load /theme-init.js before <link rel="stylesheet">`);
+  }
+  for (const pyRel of ["intake_web.py", "guide_web.py"]) {
+    const pySrc = await readFile(path.join(INTERFACES_WEB_DIR, pyRel), "utf8");
+    assert.ok(pySrc.includes('<meta name="theme-color"'), `${pyRel} missing <meta name="theme-color">`);
+    const themeIdx = pySrc.indexOf('<script src="/theme-init.js"></script>');
+    const linkIdx = pySrc.indexOf('<link rel="stylesheet"');
+    assert.ok(themeIdx >= 0 && linkIdx > themeIdx, `${pyRel} must emit /theme-init.js before <link rel="stylesheet">`);
+  }
 });
 
 // --- Synthetic Negative Unit Tests (Isolated mkdtemp Fixtures) ---
@@ -1959,6 +1997,7 @@ test("ratchet rejects synthetic CSS custom property defects, !important, raw hex
         ".okr-form [hidden] { display: none !important; }",
         "[hidden] .child { color: red !important; }",
         ".gantt-dead-probe { display: block; }",
+        ':root[data-resolved-theme="dark"] .btn { color: #ffffff; }',
       ].join("\n"),
       "ui-polish.css": [
         ".btn { color: #000000; }",
@@ -1991,6 +2030,9 @@ test("ratchet rejects synthetic CSS custom property defects, !important, raw hex
 
       const dead = await findDeadCssClasses(webDir, pyDir);
       assert.deepEqual(dead.dead.map(d => d.className), ["gantt-dead-probe"]);
+
+      const darkLeaks = await findUnscopedDarkThemeRules(webDir);
+      assert.deepEqual(darkLeaks.map(d => d.header), [':root[data-resolved-theme="dark"] .btn']);
 
       const uiPolish = await findUiPolishViolations(webDir, baseline);
       assert.ok(uiPolish.ruleViolation);

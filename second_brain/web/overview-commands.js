@@ -1,4 +1,6 @@
 import {uiText} from "./workspace-language.js";
+import {copyWithManualFallback} from "./shared/clipboard.js";
+import {button as domButton, node as domNode} from "./shared/dom.js";
 const requests = [
   uiText("Обнови все сводки и истории"),
   uiText("Разбери всё новое в Inbox"),
@@ -11,7 +13,8 @@ const requests = [
   uiText("Проверь, безопасно ли обновить программу «Второй мозг», и при необходимости составь план обновления")
 ];
 
-export function renderOverviewCommands({node, button}, vaultPath) {
+export function renderOverviewCommands(ui = {}, vaultPath) {
+  const {node = domNode, button = domButton} = ui || {};
   const panel = node("section", "work-panel overview-commands");
   const heading = node("h2", "work-heading", uiText("Запросы для чата"));
   heading.id = "overview-commands-heading";
@@ -35,7 +38,6 @@ export function renderOverviewCommands({node, button}, vaultPath) {
     if (!hasPath || copying) return;
     copying = true;
     const text = request + uiText("\n\nПуть к хранилищу\n") + vaultPath;
-    const doc = panel.ownerDocument;
     status.textContent = "";
     status.dataset.state = "";
     manual.hidden = true;
@@ -45,40 +47,19 @@ export function renderOverviewCommands({node, button}, vaultPath) {
     control.textContent = uiText("Копирование…");
     control.setAttribute("aria-busy", "true");
     try {
-      let copied = false;
-      try {
-        const clipboard = doc.defaultView?.navigator?.clipboard;
-        if (clipboard?.writeText) {
-          await clipboard.writeText(text);
-          copied = true;
-        }
-      } catch {
-        // Embedded views and browser permissions can restrict clipboard access.
-      }
-      if (!copied) {
-        if (panel.isConnected === false) return;
-        const field = node("textarea", "overview-command-path");
-        field.readOnly = true;
-        field.value = text;
-        field.rows = 4;
-        field.setAttribute("aria-label", uiText("Запрос для ручного копирования"));
-        manual.append(field);
-        manual.hidden = false;
-        field.focus();
-        field.select();
-        try {
-          copied = doc.execCommand?.("copy") === true;
-        } catch {
-          // The selected text remains available through the system copy action.
-        }
-        if (!copied) {
-          status.dataset.state = "manual";
-          status.textContent = uiText("Скопируйте выделенный запрос вручную.");
-          return;
-        }
-        manual.hidden = true;
-        manual.replaceChildren();
-        control.focus();
+      const result = await copyWithManualFallback(text, {
+        host: panel,
+        manualHost: manual,
+        control,
+        fieldClass: "overview-command-path",
+        ariaLabel: uiText("Запрос для ручного копирования"),
+        nodeFn: node
+      });
+      if (result.method === "aborted") return;
+      if (!result.ok) {
+        status.dataset.state = "manual";
+        status.textContent = uiText("Скопируйте выделенный запрос вручную.");
+        return;
       }
       lastCopied = control;
       control.textContent = uiText("Скопировано");

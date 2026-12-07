@@ -39,11 +39,13 @@ test("theme helpers cycle modes, persist preferences, and update document metada
   const darkRes = applyTheme("dark", doc, () => ({matches: false}));
   assert.deepEqual(darkRes, {mode: "dark", dark: true});
   assert.equal(doc.documentElement.dataset.theme, "dark");
+  assert.equal(doc.documentElement.dataset.resolvedTheme, "dark");
   assert.equal(meta.getAttribute("content"), "#141916");
 
   const lightRes = applyTheme("light", doc, () => ({matches: true}));
   assert.deepEqual(lightRes, {mode: "light", dark: false});
   assert.equal(doc.documentElement.dataset.theme, "light");
+  assert.equal(doc.documentElement.dataset.resolvedTheme, "light");
   assert.equal(meta.getAttribute("content"), "#f8f8f3");
 
   writeThemePreference("auto", storage);
@@ -51,6 +53,11 @@ test("theme helpers cycle modes, persist preferences, and update document metada
   const autoDark = applyTheme("auto", doc, () => ({matches: true}));
   assert.deepEqual(autoDark, {mode: "auto", dark: true});
   assert.equal("theme" in doc.documentElement.dataset, false);
+  assert.equal(doc.documentElement.dataset.resolvedTheme, "dark");
+  const autoLight = applyTheme("auto", doc, () => ({matches: false}));
+  assert.deepEqual(autoLight, {mode: "auto", dark: false});
+  assert.equal("theme" in doc.documentElement.dataset, false);
+  assert.equal(doc.documentElement.dataset.resolvedTheme, "light");
   assert.equal(resolvedDark("auto", () => ({matches: false})), false);
 
   const prevStorage = globalThis.localStorage;
@@ -68,6 +75,19 @@ test("theme helpers cycle modes, persist preferences, and update document metada
   } finally {
     globalThis.localStorage = prevStorage;
     globalThis.document = prevDoc;
+  }
+
+  const prevLocalDesc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  try {
+    Object.defineProperty(globalThis, "localStorage", {
+      get() { throw new DOMException("Access denied", "SecurityError"); },
+      configurable: true,
+    });
+    assert.equal(readThemePreference(), "auto");
+    assert.equal(writeThemePreference("dark"), "dark");
+  } finally {
+    if (prevLocalDesc) Object.defineProperty(globalThis, "localStorage", prevLocalDesc);
+    else delete globalThis.localStorage;
   }
 });
 

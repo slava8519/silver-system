@@ -1,4 +1,5 @@
 import {uiText} from "./workspace-language.js";
+import {renderConflictAction} from "./shared/conflict.js";
 import {openEditorDialog} from "./editor-dialog.js";
 
 export function planScopeLabel(exclusion) {
@@ -49,10 +50,13 @@ export function planScopeButton(ui, {plan, kind, id, title, exclusion, refresh})
         dialog.close();
         await refresh(decision ? uiText("Строка возвращена в расчёт.") : uiText("Строка исключена из расчёта."));
       } catch (error) {
-        feedback.replaceChildren(ui.notice(error.message));
-        if (error.status === 409) feedback.append(ui.button(uiText("Перечитать план"), "gantt-action", () => {
-          dialog.requestClose(() => refresh(uiText("План перечитан.")));
-        }));
+        renderConflictAction(feedback, error, {
+          reloadLabel: uiText("Перечитать план"),
+          buttonClass: "gantt-action",
+          onReload: () => dialog.requestClose(() => refresh(uiText("План перечитан."))),
+          noticeFn: ui.notice,
+          buttonFn: ui.button
+        });
       } finally { submit.disabled = reason.disabled = false; }
     });
   });

@@ -1,4 +1,5 @@
-import {uiLocale, uiText} from "./workspace-language.js";
+import {uiText} from "./workspace-language.js";
+import {formatLocalDateTime} from "./shared/date-format.js";
 import {openEditorDialog} from "./editor-dialog.js";
 import {dateLabels, dateText, dayOf, isoDay} from "./gantt-axis.js";
 import {cardLinks} from "./gantt-detail.js";
@@ -7,10 +8,8 @@ import {readinessText} from "./gantt-detail-text.js";
 import {planScopeLabel} from "./gantt-scope.js";
 import {evidence} from "./gantt-okr-source.js";
 
-const stamp = new Intl.DateTimeFormat(uiLocale, {dateStyle: "long", timeStyle: "short"});
-
 export function closedStamp(value) {
-  return stamp.format(new Date(value));
+  return formatLocalDateTime(value);
 }
 
 export function closedDay(value) {

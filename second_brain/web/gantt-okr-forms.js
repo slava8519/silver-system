@@ -1,4 +1,6 @@
 import {uiText} from "./workspace-language.js";
+import {randomRequestId} from "./shared/api.js";
+import {renderConflictAction} from "./shared/conflict.js";
 import {openEditorDialog} from "./editor-dialog.js";
 
 // Each editor is built on demand so a board with many results keeps its reading view light.
@@ -31,10 +33,13 @@ export function editor(ui, caption, submitText, build) {
       try {
         await save();
       } catch (error) {
-        status.replaceChildren(notice(error.message));
-        if (error.status === 409) {
-          status.append(button(uiText("Перечитать данные"), "button button-secondary", () => ui.go(location.hash)));
-        }
+        renderConflictAction(status, error, {
+          reloadLabel: uiText("Перечитать данные"),
+          buttonClass: "button button-secondary",
+          onReload: () => ui.go(location.hash),
+          noticeFn: notice,
+          buttonFn: button
+        });
       } finally {
         submit.disabled = cancel.disabled = false;
       }
@@ -55,7 +60,7 @@ export function field(ui, form, title, name, type = "text") {
 export function planEditor(ui, done) {
   return editor(ui, uiText("Создать план периода"), uiText("Создать план"), form => {
     const title = field(ui, form, uiText("Название плана или периода"), "title");
-    const requestId = crypto.randomUUID();
+    const requestId = randomRequestId();
     return async () => done(await ui.api("plan/create", {title: title.value.trim(), requestId}));
   });
 }
@@ -70,7 +75,7 @@ export function objectiveEditor(ui, planId, directions, done) {
     for (const row of directions) direction.append(ui.option(row.id, row.title));
     if (directions.length === 1) direction.value = directions[0].id;
     form.append(ui.labelled(uiText("Направление цели"), direction));
-    const requestId = crypto.randomUUID();
+    const requestId = randomRequestId();
     return async () => done(await ui.api("plan/objective/create", {
       planId, title: title.value.trim(), direction: direction.value, requestId
     }));
@@ -155,7 +160,7 @@ export function resultEditor(ui, objectives, tasks, done) {
     target.required = false;
     form.append(metrics);
     const selected = taskPicker(ui, form, tasks, true);
-    const requestId = crypto.randomUUID();
+    const requestId = randomRequestId();
     return async () => done(await ui.api("plan/okr/create", {
       objectiveId: objective.value, title: title.value.trim(), ...(unit.value.trim() ? {unit: unit.value.trim()} : {}), ...(target.value.trim() ? {target: target.value.trim()} : {}),
       taskIds: [...selected], requestId
@@ -222,10 +227,13 @@ function actionDialog(ui, caption, context, trigger, submitLabel, build, done) {
         if (trigger.isConnected) trigger.after(ui.notice(uiText("Сохранено. Не удалось обновить страницу. ") + error.message));
       }
     } catch (error) {
-      errors.replaceChildren(ui.notice(error.message));
-      if (error.status === 409) errors.append(ui.button(uiText("Перечитать карточку"), "text-link", () => {
-        dialog.requestClose(() => ui.go(location.hash));
-      }));
+      renderConflictAction(errors, error, {
+        reloadLabel: uiText("Перечитать карточку"),
+        buttonClass: "text-link",
+        onReload: () => dialog.requestClose(() => ui.go(location.hash)),
+        noticeFn: ui.notice,
+        buttonFn: ui.button
+      });
     } finally { submit.disabled = false; }
   });
 }
@@ -260,7 +268,7 @@ export function initiativeButton(ui, card, projects, done) {
       project.append(ui.option("", uiText("Без проекта · в направлении КР")));
       for (const entry of projects) project.append(ui.option(entry.id, entry.title));
       if (projects.length) form.append(ui.labelled(uiText("Проект"), project));
-      const requestId = crypto.randomUUID();
+      const requestId = randomRequestId();
       return {focus:title, save:() => ui.api("plan/okr/initiative", {id:card.id, revision:card.revision,
         title:title.value.trim(), requestId, ...(project.value ? {projectId:project.value} : {})})};
     }, done);

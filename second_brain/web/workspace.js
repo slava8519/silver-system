@@ -1,4 +1,8 @@
-import {english, uiText} from "./workspace-language.js";
+import {uiText} from "./workspace-language.js";
+import {api, randomRequestId} from "./shared/api.js";
+import {button, counted, labelled, link, node, notice, option, pageHead, recordURL, section} from "./shared/dom.js";
+import {obsidianOpenUrl} from "./shared/obsidian.js";
+import {renderSourceLines} from "./shared/source-lines.js";
 import { workspaceBack } from "./workspace-navigation.js";
 import { intakeViews } from "./intake.js";
 import { planningView } from "./gantt.js";
@@ -49,101 +53,14 @@ import { showVaultCheck } from "./vault-check.js";
   const fields = { status: uiText("Статус"), projectStart: uiText("Согласованное начало"), due: uiText("Срок"), nextStep: uiText("Следующий шаг") };
   let data, byId, directions, pageVersion = 0;
 
-  function node(tag, className = "", text) {
-    const element = document.createElement(tag);
-    if (className) element.className = className;
-    if (text !== undefined) element.textContent = text;
-    return element;
-  }
-
-  function link(text, href, className = "") {
-    const a = node("a", className, text);
-    a.href = href;
-    return a;
-  }
-
-  function button(text, className, action) {
-    const control = node("button", className, text);
-    control.type = "button";
-    control.addEventListener("click", action);
-    return control;
-  }
-
-  function option(value, text) {
-    const o = node("option", "", text);
-    o.value = value;
-    return o;
-  }
-
-  function section(title, className = "work-panel") {
-    const box = node("section", className);
-    box.append(node("h2", "work-heading", title));
-    return box;
-  }
-
-  function labelled(caption, input, className = "work-field") {
-    const label = node("label", className);
-    label.append(node("span", "", caption), input);
-    return label;
-  }
-
-  function notice(text) {
-    const p = node("p", "field-error", text);
-    p.setAttribute("role", "alert");
-    return p;
-  }
-
   function go(hash) {
     if (location.hash === hash) render();
     else location.hash = hash;
   }
 
-  function recordURL(id, params) {
-    return "#record/" + encodeURIComponent(id) + (params ? "?" + new URLSearchParams(params) : "");
-  }
-
-  async function api(path, payload, vaultBinding) {
-    let response;
-    try {
-      const file = payload instanceof Blob;
-      const headers = {"X-Brain-Language": document.documentElement.lang || "ru"};
-      if (vaultBinding) headers["X-Brain-Vault"] = vaultBinding;
-      response = await fetch("/api/" + path, payload === undefined ? {cache: "no-store", headers} : {
-        method: "POST", headers: {...headers, "Content-Type": file ? "application/octet-stream" : "application/json"},
-        body: file ? payload : JSON.stringify(payload)
-      });
-    } catch {
-      throw new Error(uiText("Не удалось связаться с локальным сервером."));
-    }
-    const result = await response.json();
-    if (!response.ok) {
-      const error = new Error(result.error || uiText("Не удалось выполнить запрос."));
-      error.status = response.status;
-      throw error;
-    }
-    return result;
-  }
-
-  function counted(number, forms) {
-    if (english) return number + " " + forms[number === 1 ? 0 : 2];
-    const n = number % 100;
-    const form = n >= 11 && n <= 19 ? 2 : n % 10 === 1 ? 0 : n % 10 >= 2 && n % 10 <= 4 ? 1 : 2;
-    return number + " " + forms[form];
-  }
-
   function scopeName(record) {
     if (!record.direction) return uiText("Без направления");
     return byId.get(record.direction)?.title || uiText("Направление не найдено");
-  }
-
-  function pageHead(caption, title, ...actions) {
-    const header = node("header", "work-head");
-    const copy = node("div");
-    copy.append(node("p", "work-vault", caption), node("h1", "work-title", title));
-    const toolbar = node("div", "work-tools");
-    toolbar.append(...actions);
-    header.append(copy, toolbar);
-    return header;
   }
 
   function newRecordURL(kind = "note", direction = "") {
@@ -325,7 +242,7 @@ import { showVaultCheck } from "./vault-check.js";
       finally { edit.disabled = false; }
     }
     if (record.root && record.path) {
-      const obsidianHref = "obsidian://open?path=" + encodeURIComponent(record.root + "/" + record.path);
+      const obsidianHref = obsidianOpenUrl({root: record.root, path: record.path});
       const obsidianLink = link(uiText("Открыть в Obsidian ↗"), obsidianHref, "button button-secondary obsidian-open-link");
       obsidianLink.title = record.path;
       actions.push(obsidianLink);
@@ -427,19 +344,10 @@ import { showVaultCheck } from "./vault-check.js";
     const sourceSummary = node("summary", "text-link", uiText("Исходник") + (selectedLine ? uiText(" · строка ") + selectedLine : ""));
     sourceSummary.title = record.path;
     sourceBox.append(sourceSummary, node("p", "record-path", record.path));
-    const lines = node("div", "source-lines");
-    lines.tabIndex = 0;
-    lines.setAttribute("role", "region");
-    lines.setAttribute("aria-label", uiText("Строки файла ") + record.path);
+    const sourceLines = renderSourceLines({raw: record.raw, path: record.path, selectedLine});
+    const lines = sourceLines.element;
     function showSource() {
-      if (!sourceBox.open || lines.childElementCount) return;
-      record.raw.split(/\r?\n/).forEach((line,index) => {
-        const n = index + 1;
-        const row = node("div","source-line" + (n === selectedLine ? " highlight" : ""));
-        if (n === selectedLine) row.setAttribute("aria-current", "true");
-        row.append(node("span","line-number",n),node("code","line-text",line || " "));
-        lines.append(row);
-      });
+      if (sourceBox.open) sourceLines.populate();
     }
     showSource();
     sourceBox.addEventListener("toggle", showSource);
@@ -453,8 +361,7 @@ import { showVaultCheck } from "./vault-check.js";
     }
     if (!record.body && !record.aliases?.length && record.type !== "project") panel.append(node("p","muted",uiText("Текст карточки пока пуст.")));
     if (selectedLine) {
-      const highlight = lines.querySelector(".highlight");
-      if (highlight) lines.scrollTop = highlight.offsetTop - (lines.clientHeight - highlight.offsetHeight) / 2;
+      sourceLines.scrollToHighlight();
     } else if (params.get("section")) {
       const heading = recordSection(main, params.get("section"));
       if (heading) heading.scrollIntoView({block:"start"});
@@ -529,7 +436,7 @@ import { showVaultCheck } from "./vault-check.js";
     }
     const initial = valuesOf(record || {direction:initialDir});
     for (const [key, field] of Object.entries(controls)) field.value = initial[key];
-    let requestId = crypto.randomUUID(), sentSignature;
+    let requestId = randomRequestId(), sentSignature;
     documentForm({node, button, notice}, {form, fields:controls, original:record, valuesOf,
       read:record && read,
       dialog:record && {title:uiText("Редактировать карточку"), context:record.title, initialFocus:body, trigger},
@@ -545,7 +452,7 @@ import { showVaultCheck } from "./vault-check.js";
         }
         payload.type = type.value;
         const signature = JSON.stringify(payload);
-        if (sentSignature && sentSignature !== signature) requestId = crypto.randomUUID();
+        if (sentSignature && sentSignature !== signature) requestId = randomRequestId();
         sentSignature = signature;
         return api("records/create", {...payload, requestId});
       },

@@ -1,5 +1,5 @@
-import {uiLocale, uiText} from "./workspace-language.js";
-const dateFormat = new Intl.DateTimeFormat(uiLocale, {day: "numeric", month: "short", year: "numeric", timeZone: "UTC"});
+import {uiText} from "./workspace-language.js";
+import {formatUtcDate} from "./shared/date-format.js";
 
 function sourceLink(ui, entry) {
   const source = entry.source;
@@ -65,7 +65,7 @@ function directionCard(ui, area) {
     : area.hasUndated && event?.date ? uiText("Последнее по дате") : uiText("Последнее событие");
   label.append(node("h4", "direction-label", headingText));
   if (event?.date) {
-    const stamp = node("time", "direction-date", dateFormat.format(new Date(event.date + "T00:00:00Z")));
+    const stamp = node("time", "direction-date", formatUtcDate(event.date, "short"));
     stamp.dateTime = event.date;
     label.append(stamp);
   } else if (event) label.append(node("span", "direction-date", uiText("Дата не указана")));

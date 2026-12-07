@@ -1,5 +1,8 @@
 import {uiText} from "./workspace-language.js";
 import {showToast} from "./toast.js";
+import {copyText} from "./shared/clipboard.js";
+import {svgIcon} from "./shared/dom.js";
+import {readStorage, writeStorage} from "./shared/storage.js";
 import {editorDialogOpen, openEditorDialog} from "./editor-dialog.js";
 import {calendarYear, dateText, dayOf, fitWindow, intervalEnd, isoDay, monthBands, progressText, progressValue, scheduleMarks, scheduleState, shortDay, tickAlignments, ticks, timelineDates, todayDay, visibleFill, windowTitle} from "./gantt-axis.js";
 import {cardLinks, rowInspector} from "./gantt-detail.js";
@@ -8,7 +11,9 @@ import {archiveStamp, closedDay, closedStamp, cyclePreview, snapshotInspector} f
 
 import {branchDates, initialFolds, kindPrefix, revealTask, treeRows} from "./gantt-tree.js";
 import {okrLink, openOKR} from "./gantt-okr.js";
-import {iconSvg, isDefaultLayers, layerPicker, positionPicker, readLayers} from "./gantt-layers.js";
+import {isDefaultLayers, layerPicker, positionPicker, readLayers} from "./gantt-layers.js";
+
+export {copyText};
 import {describeRow, recordedSpan, selectionParams} from "./gantt-rows.js";
 import {planScopeButton, planScopeLabel} from "./gantt-scope.js";
 import {activityCatalog} from "./project-activity.js";
@@ -53,17 +58,6 @@ export function presentationMetrics(plan, rows, statusDay) {
   };
 }
 
-function readStored(key) {
-  try { return globalThis.localStorage?.getItem(key) ?? null; } catch { return null; }
-}
-
-function writeStored(key, value) {
-  try {
-    if (value == null) globalThis.localStorage?.removeItem(key);
-    else globalThis.localStorage?.setItem(key, String(value));
-  } catch {}
-}
-
 export function hasPresentationParam(hash = "") {
   const query = String(hash).split("?")[1] || "";
   return new URLSearchParams(query).get("present") === "1";
@@ -81,39 +75,6 @@ export function ganttShareURL(currentHref, hash) {
   url.searchParams.delete("binding");
   url.hash = hash || "";
   return url.href;
-}
-
-export async function copyText(text, {clipboard = globalThis.navigator?.clipboard, doc = globalThis.document, focusTarget = null} = {}) {
-  if (clipboard?.writeText) {
-    try {
-      await clipboard.writeText(text);
-      return {ok: true, method: "clipboard"};
-    } catch { /* Embedded views and browser permissions can restrict clipboard access. */ }
-  }
-  if (doc?.createElement && doc?.body) {
-    const field = doc.createElement("textarea");
-    field.value = text;
-    field.setAttribute?.("readonly", "");
-    if (field.style) {
-      field.style.position = "fixed";
-      field.style.opacity = "0";
-      field.style.pointerEvents = "none";
-    }
-    doc.body.append(field);
-    field.focus?.({preventScroll: true});
-    field.select?.();
-    field.setSelectionRange?.(0, text.length);
-    let copied = false;
-    try {
-      copied = doc.execCommand?.("copy") === true;
-    } catch {
-      copied = false;
-    }
-    field.remove?.();
-    focusTarget?.focus?.({preventScroll: true});
-    if (copied) return {ok: true, method: "execCommand"};
-  }
-  return {ok: false, method: "manual"};
 }
 
 function urlFor(id, task, scope, group = false, present = false) {
@@ -183,8 +144,8 @@ export function planningView(ui) {
     let scope = new URLSearchParams(location.hash.split("?")[1]).get("okr") || "", scopeRows = plan.items;
     let dragging = false, overviewOpen = false;
     let savedRefresh = null;
-    let titleColWidth = clampColumnWidth(readStored(COL_WIDTH_STORAGE_KEY) ?? DEFAULT_TITLE_COL_WIDTH);
-    let inspectorDock = readStored(INSPECTOR_DOCK_STORAGE_KEY) === "bottom" ? "bottom" : "side";
+    let titleColWidth = clampColumnWidth(readStorage(COL_WIDTH_STORAGE_KEY) ?? DEFAULT_TITLE_COL_WIDTH);
+    let inspectorDock = readStorage(INSPECTOR_DOCK_STORAGE_KEY) === "bottom" ? "bottom" : "side";
     const folded = initialFolds(plan, scope, selected);
     const stage = node("section", "gantt-stage");
     function applyLayoutPrefs() {
@@ -211,7 +172,7 @@ export function planningView(ui) {
         onChange: next => {
           if (inspectorDock === next) return;
           inspectorDock = next;
-          writeStored(INSPECTOR_DOCK_STORAGE_KEY, inspectorDock);
+          writeStorage(INSPECTOR_DOCK_STORAGE_KEY, inspectorDock);
           applyLayoutPrefs();
           syncPicker({dock: inspectorDock});
           fitTickLabels();
@@ -292,7 +253,7 @@ export function planningView(ui) {
     copyLinkButton.dataset.control = "copy-link";
     copyLinkButton.setAttribute("aria-label", uiText("Скопировать ссылку"));
     copyLinkButton.title = uiText("Скопировать ссылку");
-    copyLinkButton.append(iconSvg([
+    copyLinkButton.append(svgIcon([
       "M6.5 9.5l3-3",
       "M8.5 4.5l1.1-1.1a2.5 2.5 0 0 1 3.5 3.5L12 8",
       "M7.5 11.5l-1.1 1.1a2.5 2.5 0 0 1-3.5-3.5L4 8"
@@ -304,7 +265,7 @@ export function planningView(ui) {
     printButton.setAttribute("aria-label", uiText("Печать / PDF"));
     printButton.title = uiText("Печать / PDF");
     printButton.append(
-      iconSvg(["M4.5 6V2.5h7V6", "M4.5 11H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-1.5", "M4.5 9.5h7v4h-7z"], 14),
+      svgIcon(["M4.5 6V2.5h7V6", "M4.5 11H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-1.5", "M4.5 9.5h7v4h-7z"], 14),
       node("span", "", "PDF")
     );
     const presentButton = button("", "gantt-tool gantt-tool-ghost gantt-present-toggle", () => setPresenting(!presenting, {focus: true}));
@@ -369,7 +330,7 @@ export function planningView(ui) {
         presentButton.setAttribute("aria-label", uiText("Режим показа"));
         presentButton.title = uiText("Режим показа");
         presentButton.replaceChildren(
-          iconSvg(["M2 3.5h12v7.5H2z", "M5.5 13.5h5", "M8 11v2.5"], 14),
+          svgIcon(["M2 3.5h12v7.5H2z", "M5.5 13.5h5", "M8 11v2.5"], 14),
           node("span", "", uiText("Показ"))
         );
       }
@@ -743,7 +704,7 @@ export function planningView(ui) {
           toggle.setAttribute("aria-label", depthLabel);
           toggle.setAttribute("aria-pressed", String(collapsed));
           toggle.title = depthLabel;
-          toggle.append(iconSvg(collapsed
+          toggle.append(svgIcon(collapsed
             ? ["M5 6.5L8 3.5l3 3", "M5 9.5L8 12.5l3-3"]
             : ["M5 3.5L8 6.5l3-3", "M5 12.5L8 9.5l3 3"], 15));
           mainTools.append(toggle);
@@ -821,7 +782,7 @@ export function planningView(ui) {
           titleColWidth = clampColumnWidth(next);
           stage.style.setProperty("--gantt-title-col", titleColWidth + "%");
           resizer.setAttribute("aria-valuenow", String(Math.round(titleColWidth)));
-          writeStored(COL_WIDTH_STORAGE_KEY, titleColWidth);
+          writeStorage(COL_WIDTH_STORAGE_KEY, titleColWidth);
           fitTickLabels();
           drawLinks();
         };
@@ -830,7 +791,7 @@ export function planningView(ui) {
           titleColWidth = DEFAULT_TITLE_COL_WIDTH;
           stage.style.setProperty("--gantt-title-col", titleColWidth + "%");
           resizer.setAttribute("aria-valuenow", String(Math.round(titleColWidth)));
-          writeStored(COL_WIDTH_STORAGE_KEY, null);
+          writeStorage(COL_WIDTH_STORAGE_KEY, null);
           fitTickLabels();
           drawLinks();
         });
@@ -860,7 +821,7 @@ export function planningView(ui) {
             resizer.removeEventListener("pointermove", move);
             resizer.removeEventListener("pointerup", end);
             resizer.removeEventListener("pointercancel", end);
-            writeStored(COL_WIDTH_STORAGE_KEY, titleColWidth);
+            writeStorage(COL_WIDTH_STORAGE_KEY, titleColWidth);
           };
           resizer.addEventListener("pointermove", move);
           resizer.addEventListener("pointerup", end);

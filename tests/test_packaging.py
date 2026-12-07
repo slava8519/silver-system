@@ -162,7 +162,10 @@ class PackagingTests(unittest.TestCase):
                 self.assertIn("second_brain/web/en/workspace.html", names)
                 self.assertIn("second_brain/web/workspace.js", names)
                 self.assertIn("second_brain/web/gantt.js", names)
-                self.assertIn("second_brain/web/app.css", names)
+                self.assertIn("second_brain/web/tokens.css", names)
+                self.assertIn("second_brain/web/base.css", names)
+                self.assertNotIn("second_brain/web/app.css", names)
+                self.assertNotIn("second_brain/web/ui-polish.css", names)
                 self.assertTrue(any(n.endswith(".data/data/share/second-brain/docs/guide.md") for n in names))
                 self.assertTrue(any(n.endswith(".data/data/share/second-brain/docs/guide.en.md") for n in names))
                 self.assertTrue(any(n.endswith(".data/data/share/second-brain/docs/macos-setup.md") for n in names))
@@ -232,7 +235,8 @@ with webserver.server(Path({str(vault)!r}), port=0, mode="work") as httpd:
     try:
         for path, code, needle in (
             ("/", 200, "workspace.js"),
-            ("/app.css", 200, "body"),
+            ("/tokens.css", 200, "--paper"),
+            ("/base.css", 200, "body"),
             ("/en/workspace.html", 200, "Second Brain"),
             ("/guide?page=guide&lang=en", 200, "User guide"),
             ("/guide?page=guide&lang=ru", 200, "Справочник"),

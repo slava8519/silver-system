@@ -1,4 +1,5 @@
 import {uiText} from "./workspace-language.js";
+import {button, node} from "./shared/dom.js";
 let active = null;
 
 export function editorDialogOpen() {
@@ -11,32 +12,22 @@ export function leaveEditor(continueNavigation) {
   else continueNavigation();
 }
 
-function element(tag, className, text) {
-  const el = document.createElement(tag);
-  el.className = className;
-  if (text !== undefined) el.textContent = text;
-  return el;
-}
-
 function action(text, primary, run) {
-  const button = element("button", "button button-" + (primary ? "primary" : "secondary"), text);
-  button.type = "button";
-  button.addEventListener("click", run);
-  return button;
+  return button(text, "button button-" + (primary ? "primary" : "secondary"), run);
 }
 
 export function openEditorDialog({title, context, content, trigger = document.activeElement,
   initialFocus, isDirty, isBusy = () => false, onClose}) {
   if (active) throw Error(uiText("Редактор уже открыт."));
-  const dialog = element("dialog", "editor-dialog");
+  const dialog = node("dialog", "editor-dialog");
   dialog.setAttribute("aria-labelledby", "editor-dialog-title");
-  const head = element("header", "editor-dialog-head");
-  const name = element("h2", "", title);
+  const head = node("header", "editor-dialog-head");
+  const name = node("h2", "", title);
   name.id = "editor-dialog-title";
   name.tabIndex = -1;
   head.append(name);
-  if (context) head.append(element("p", "", context));
-  const scroll = element("div", "editor-dialog-scroll");
+  if (context) head.append(node("p", "", context));
+  const scroll = node("div", "editor-dialog-scroll");
   scroll.append(content);
   dialog.append(head, scroll);
   document.body.append(dialog);
@@ -99,9 +90,9 @@ export function guardEditor({content, container = content, isDirty, isBusy, onCl
     if (isBusy() || confirmation || active !== session) return;
     if (!dirty()) { close(); after?.(); return; }
     const previousFocus = document.activeElement;
-    confirmation = element("dialog", "editor-discard");
+    confirmation = node("dialog", "editor-discard");
     confirmation.setAttribute("aria-labelledby", "editor-discard-title");
-    const question = element("h3", "", uiText("Закрыть без сохранения?"));
+    const question = node("h3", "", uiText("Закрыть без сохранения?"));
     question.id = "editor-discard-title";
     const resume = () => {
       confirmation.close();
@@ -110,7 +101,7 @@ export function guardEditor({content, container = content, isDirty, isBusy, onCl
       if (previousFocus?.isConnected) previousFocus.focus({preventScroll:true});
     };
     const keep = action(uiText("Вернуться к правке"), true, resume);
-    const actions = element("div", "work-tools");
+    const actions = node("div", "work-tools");
     actions.append(keep, action(uiText("Закрыть без сохранения"), false, () => { close(); after?.(); }));
     confirmation.append(question, actions);
     container.append(confirmation);

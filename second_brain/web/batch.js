@@ -1,4 +1,5 @@
 import {uiText} from "./workspace-language.js";
+import {isConflictError} from "./shared/conflict.js";
 const projectFields = {
   status: uiText("Статус"), due: uiText("Срок"), next_step: uiText("Следующий шаг"),
   event: uiText("События проекта"), summary: uiText("Коротко по событиям проекта")
@@ -113,7 +114,7 @@ export function batchViews({node, link, button, section, labelled, notice, api, 
         updated.querySelector("summary").focus();
       } catch (error) {
         feedback.append(notice(error.message));
-        if (error.status !== 409) { save.disabled = false; return; }
+        if (!isConflictError(error)) { save.disabled = false; return; }
         try {
           const result = await api("inbox/rules?offset=" + pageOffset + "&limit=" + pageSize);
           const latest = result.items.find(row => row.direction === rule.direction);

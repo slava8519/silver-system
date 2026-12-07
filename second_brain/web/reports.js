@@ -1,4 +1,6 @@
-import {uiLocale, uiText} from "./workspace-language.js";
+import {uiText} from "./workspace-language.js";
+import {isConflictError, renderConflictAction} from "./shared/conflict.js";
+import {formatUtcDateRange, todayLocalIso} from "./shared/date-format.js";
 import {documentForm} from "./document-form.js";
 import {markdownEditor} from "./markdown-editor.js";
 import {cardLinks} from "./gantt-detail.js";
@@ -18,11 +20,8 @@ function publicationLabel(issue) {
 }
 
 const issueFilters = {draft: uiText("Черновики"), final: uiText("Готовые"), posted: uiText("Опубликованные")};
-const dates = new Intl.DateTimeFormat(uiLocale, {day: "numeric", month: "short", year: "numeric", timeZone: "UTC"});
 function period(start, end) {
-  if (!start) return "";
-  const a = new Date(start + "T00:00:00Z"), b = new Date((end || start) + "T00:00:00Z");
-  return dates.formatRange ? dates.formatRange(a, b) : (start === end ? dates.format(a) : dates.format(a) + " — " + dates.format(b));
+  return formatUtcDateRange(start, end);
 }
 function route(name, args = {}) {
   const query = new URLSearchParams(Object.entries(args).filter(([,v]) => v !== null && v !== undefined && v !== ""));
@@ -405,7 +404,7 @@ export function reportsView(ui) {
           finalize.replaceWith(done);
           done.focus({preventScroll: true});
         } catch (error) {
-          if (error.status === 409) {
+          if (isConflictError(error)) {
             // The first request may have succeeded even if its response never reached this tab.
             try {
               const current = await get("issue", {id});
@@ -415,8 +414,14 @@ export function reportsView(ui) {
                 return;
               }
             } catch { /* The owner can retry the read using the action below. */ }
-            feedback.append(notice(error.message));
-            feedback.append(button(uiText("Перечитать выпуск"), secondary, () => ui.go(route("issue", {id}))));
+            renderConflictAction(feedback, error, {
+              reloadLabel: uiText("Перечитать выпуск"),
+              buttonClass: secondary,
+              replace: false,
+              noticeFn: notice,
+              buttonFn: button,
+              onReload: () => ui.go(route("issue", {id}))
+            });
           } else {
             feedback.append(notice(error.message));
             finalize.disabled = false;
@@ -477,7 +482,7 @@ export function reportsView(ui) {
     const meta = node("p", "report-meta", cadenceNames[series.cadence] + " · ");
     meta.append(link(template.title, route("template", {id: template.id}), "text-link")); box.append(meta);
     box.append(node("p", "report-next", uiText("Следующий период · ") + period(series.nextStart, series.nextEnd)));
-    if (series.nextStart && series.nextStart > new Intl.DateTimeFormat("sv-SE").format(new Date())) {
+    if (series.nextStart && series.nextStart > todayLocalIso()) {
       box.append(node("small", "muted", uiText("Период ещё не начался.")));
     }
     box.append(node("h3", "report-subhead", uiText("Выпуски серии")));

@@ -1,4 +1,5 @@
 import {uiText} from "./workspace-language.js";
+export {copyControls} from "./shared/clipboard.js";
 // Vault Markdown is rendered with text nodes and a fixed set of elements.
 // A code span ends at a backtick run exactly as long as its opening run.
 const codeSpan = /(?<!`)(?<ticks>`+)(?!`)(?<code>.+?)(?<!`)\k<ticks>(?!`)/;
@@ -335,43 +336,4 @@ export function reportPlainText(markdown) {
     lines.push(span.textContent);
   }
   return lines.join("\n");
-}
-
-export function copyControls(ui, options, additionalActions = []) {
-  const {node, button, labelled} = ui;
-  const group = node("div", "report-copy");
-  const actions = node("div", "work-tools");
-  const feedback = node("div", "report-status");
-  feedback.setAttribute("role", "status");
-  const manual = node("div");
-  for (const {label, ariaLabel, text, primary, success} of options) {
-    const control = button(label, "button button-" + (primary ? "primary" : "secondary"), async () => {
-      const value = text();
-      feedback.textContent = "";
-      manual.replaceChildren();
-      try {
-        await navigator.clipboard.writeText(value);
-      } catch {
-        if (!group.isConnected) return;
-        const field = node("textarea");
-        field.readOnly = true;
-        field.rows = 4;
-        field.value = value;
-        manual.append(labelled(uiText("Текст для ручного копирования"), field));
-        field.focus();
-        field.select();
-        let copied = false;
-        try { copied = document.execCommand("copy"); } catch { /* The selection stays available. */ }
-        if (!copied) { feedback.textContent = uiText("Скопируйте выделенный текст."); return; }
-        manual.replaceChildren();
-        control.focus();
-      }
-      feedback.textContent = success;
-    });
-    if (ariaLabel) control.setAttribute("aria-label", ariaLabel);
-    actions.append(control);
-  }
-  actions.append(...additionalActions);
-  group.append(actions, feedback, manual);
-  return group;
 }

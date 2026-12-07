@@ -1,4 +1,6 @@
 import {uiText} from "./workspace-language.js";
+import {randomRequestId} from "./shared/api.js";
+import {renderConflictAction} from "./shared/conflict.js";
 import {renderOrgBreadcrumbs, renderOrgChainPanel, renderOrgTree} from "./org-tree.js";
 const teamURL = id => "#people?" + new URLSearchParams({team:id});
 const personURL = id => "#person/" + encodeURIComponent(id);
@@ -35,10 +37,13 @@ export function teamViews(ui) {
           go(typeof destination === "string" ? destination : origin);
         }
       } catch (error) {
-        feedback.replaceChildren(notice(error.message));
-        if (error.status === 409) {
-          feedback.append(button(uiText("Перечитать страницу"), "intake-action", reload));
-        }
+        renderConflictAction(feedback, error, {
+          reloadLabel: uiText("Перечитать страницу"),
+          buttonClass: "intake-action",
+          onReload: reload,
+          noticeFn: notice,
+          buttonFn: button
+        });
       } finally {
         control.disabled = false;
       }
@@ -67,7 +72,7 @@ export function teamViews(ui) {
     const name = team ? uiText("Создать команду") : uiText("Создать карточку человека");
     let key, lastName;
     return namedForm(name, team ? uiText("Название команды") : uiText("Имя человека"), uiText("Создать"), "", async value => {
-      if (value !== lastName) { key = crypto.randomUUID(); lastName = value; }
+      if (value !== lastName) { key = randomRequestId(); lastName = value; }
       const card = await api((team ? "teams" : "people") + "/create", {name:value, requestId:key});
       return team ? teamURL(card.id) : personURL(card.id);
     });

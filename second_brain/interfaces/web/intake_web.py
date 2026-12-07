@@ -14,6 +14,7 @@ from . import report_web, web_language
 from ...core import api as core
 from ...core.citations import line_ref
 from .guide_web import handbook
+from .source_html import render_source_lines
 from ...inbox.api import Batch, Inbox, Routing
 from ...people.api import People, list_people
 from ...planning.api import Gantt, Planning
@@ -56,7 +57,9 @@ def source_document_html(
     return (
         f"""<!doctype html>
 <html lang="{language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{escape(title)} · {brand}</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/app.css">
+<meta name="theme-color" content="#f8f8f3">
+<title>{escape(title)} · {brand}</title><link rel="icon" href="data:,"><script src="/theme-init.js"></script>
+<link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/base.css">
 <script type="module" src="/language-switch.js"></script></head>
 <body><main><p><a class="back-link" href="{escape(back, quote=True)}">← {escape(label)}</a> · {switch}</p>
 <article class="panel"><h1 class="panel-heading">{escape(title)}</h1>{content}</article></main></body></html>""".encode()
@@ -140,10 +143,10 @@ def intake_or_people_route(
         source_id = path[len("/original/"):]
         start = int(params.get("start", 1))
         original = Inbox(root).original(source_id, start=start, limit=30)
-        rows = "".join(
-            f'<div class="source-line"><span class="line-number">{line["n"]}</span>'
-            f'<code class="line-text">{escape(line["text"])}</code></div>'
-            for line in original["lines"]
+        rows = render_source_lines(
+            ((line["n"], line["text"]) for line in original["lines"]),
+            include_range=False,
+            wrap_container=False,
         )
         pages = []
         for number, label in (
@@ -237,15 +240,10 @@ def show_source_document(
         )
         return (409 if isinstance(error, core.ConflictError) else 404), document, "text/html; charset=utf-8"
 
-    rows: list[str] = []
-    for n, line in visible:
-        attrs = 'class="source-line highlight" id="cited-line"' if n == source["start"] else 'class="source-line"'
-        rows.append(f'<div {attrs}><span class="line-number">{n}</span><code class="line-text">{escape(line)}</code></div>')
-    context = (
+    content = (
         f'<p class="source-path">{escape(source["path"])}</p>'
-        f'<p class="source-range">{text_choice(language, "Строка", "Line")} {source["start"]}</p><div class="source-lines">'
+        + render_source_lines(visible, cited_line=source["start"], language=language)
     )
-    content = context + "".join(rows) + "</div>"
     if source.get("section") and not params.get("section"):
         content = (
             text_choice(

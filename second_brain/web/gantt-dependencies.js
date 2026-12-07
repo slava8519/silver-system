@@ -1,4 +1,6 @@
 import {uiText} from "./workspace-language.js";
+import {randomRequestId} from "./shared/api.js";
+import {isConflictError} from "./shared/conflict.js";
 import {openEditorDialog} from "./editor-dialog.js";
 import {dateText} from "./gantt-axis.js";
 import {planSourceLink} from "./note-links.js";
@@ -7,7 +9,7 @@ export function newWorkForm(ui, plan, trigger, finish) {
   const {node, option, labelled, button, notice, api} = ui;
   const project = plan.scope === "project";
   const form = node("form", "gantt-form");
-  const requestId = crypto.randomUUID();
+  const requestId = randomRequestId();
   const title = node("input"); title.name = project ? "taskTitle" : "milestoneTitle"; title.required = true;
   const due = node("input"); due.type = "date"; due.name = "due";
   const kind = node("select"), scope = node("select");
@@ -217,7 +219,7 @@ export function scenarioForm(ui, settings) {
       } else feedback.textContent = uiText("Записывать изменения не требуется.");
     } catch (error) {
       reset();
-      feedback.replaceChildren(notice(error.status === 409 ? error.message + uiText(" Рассчитайте сценарий ещё раз.") : error.message));
+      feedback.replaceChildren(notice(isConflictError(error) ? error.message + uiText(" Рассчитайте сценарий ещё раз.") : error.message));
     } finally { for (const control of form.elements) control.disabled = false; }
   });
 }

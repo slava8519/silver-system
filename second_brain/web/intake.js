@@ -1,4 +1,6 @@
 import {uiText} from "./workspace-language.js";
+import {isConflictError} from "./shared/conflict.js";
+import {readSessionJson, writeSessionJson} from "./shared/storage.js";
 import { batchViews } from "./batch.js";
 import { capturePanel } from "./capture.js";
 import { teamViews } from "./teams.js";
@@ -353,17 +355,12 @@ export function intakeViews(helpers) {
     let current = await api(endpoint);
     const draftKey = "second-brain:person-correction:" + JSON.stringify([binding, id, personal, direction]);
     let draft = correctionDrafts.get(draftKey);
-    if (!draft) {
-      try { draft = JSON.parse(sessionStorage.getItem(draftKey)); } catch { /* Browser storage is optional. */ }
-    }
+    if (!draft) draft = readSessionJson(draftKey, null);
     function remember(value) {
       draft = value;
       if (value) correctionDrafts.set(draftKey, value);
       else correctionDrafts.delete(draftKey);
-      try {
-        if (value) sessionStorage.setItem(draftKey, JSON.stringify(value));
-        else sessionStorage.removeItem(draftKey);
-      } catch { /* The draft stays available for navigation inside this workspace. */ }
+      writeSessionJson(draftKey, value || null);
     }
     const listURL = "#people" + (direction ? "?" + paramsFor(scope) : "");
     const changeScope = personal ? scope : {...scope, personal:1};
@@ -470,7 +467,7 @@ export function intakeViews(helpers) {
           renderFacts();
         } catch (error) {
           feedback.append(notice(error.message));
-          if (error.status !== 409) { save.disabled = false; return; }
+          if (!isConflictError(error)) { save.disabled = false; return; }
           try {
             const latest = await api(endpoint);
             const updated = latest.facts.find(f => f.id === fact.id);

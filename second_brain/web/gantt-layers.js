@@ -1,41 +1,22 @@
 import {uiText} from "./workspace-language.js";
 import {timelineDates} from "./gantt-axis.js";
+import {svgIcon} from "./shared/dom.js";
+import {readJsonStorage, writeJsonStorage} from "./shared/storage.js";
 
 const storageKey = "second-brain.gantt.layers.v1";
 export const defaultLayerKeys = ["range", "now", "due"];
 const keys = new Set([...defaultLayerKeys, ...Object.keys(timelineDates), "project", "relations", "notes", "legend"]);
 
-export function iconSvg(paths, size = 15) {
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("class", "gantt-icon");
-  svg.setAttribute("width", String(size));
-  svg.setAttribute("height", String(size));
-  svg.setAttribute("viewBox", "0 0 16 16");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "1.5");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("aria-hidden", "true");
-  for (const d of paths) {
-    const path = document.createElementNS(ns, "path");
-    path.setAttribute("d", d);
-    svg.append(path);
-  }
-  return svg;
-}
+export const iconSvg = svgIcon;
 
 export function readLayers() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(storageKey));
-    if (Array.isArray(saved)) return new Set(saved.filter(key => keys.has(key)));
-  } catch { /* Storage is optional in an embedded editor. */ }
+  const saved = readJsonStorage(storageKey, null);
+  if (Array.isArray(saved)) return new Set(saved.filter(key => keys.has(key)));
   return new Set(defaultLayerKeys);
 }
 
 export function saveLayers(layers) {
-  try { localStorage.setItem(storageKey, JSON.stringify([...layers])); } catch { /* Keep the session preference. */ }
+  writeJsonStorage(storageKey, [...layers]);
 }
 
 export function isDefaultLayers(layers) {

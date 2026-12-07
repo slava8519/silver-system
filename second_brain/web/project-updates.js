@@ -1,4 +1,5 @@
 import {uiText} from "./workspace-language.js";
+import {isConflictError} from "./shared/conflict.js";
 import {openEditorDialog} from "./editor-dialog.js";
 import {markdownEditor} from "./markdown-editor.js";
 import {dateText} from "./gantt-axis.js";
@@ -302,7 +303,7 @@ function briefEditor(ui, project, trigger, afterSave) {
     } catch (error) {
       if (!form.isConnected) return;
       messages.append(notice(error.message));
-      if (error.status === 409) {
+      if (isConflictError(error)) {
         try {
           const fresh = await api("project-updates?" + new URLSearchParams({id:project.id, limit:1}));
           messages.append(node("p", "", uiText("Текущая сводка: ") + (fresh.brief?.text || uiText("пока не записана"))));

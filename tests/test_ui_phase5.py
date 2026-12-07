@@ -96,7 +96,7 @@ class UIPhase5Tests(unittest.TestCase):
         self.assertEqual(att_after["lastCheck"]["snapshot"], checked["snapshot"])
         self.assertEqual(att_after["lastCheck"]["status"], "ok")
 
-        for asset in ("/ui-polish.css", "/theme-init.js", "/theme.js", "/toast.js", "/command-palette.js", "/overview-attention.js"):
+        for asset in ("/tokens.css", "/base.css", "/theme-init.js", "/theme.js", "/toast.js", "/command-palette.js", "/overview-attention.js"):
             body = self.get(asset)
             self.assertGreater(len(body), 50, asset)
 

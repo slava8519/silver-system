@@ -1,4 +1,5 @@
 import {uiText} from "./workspace-language.js";
+import {isConflictError} from "./shared/conflict.js";
 import {guardEditor, openEditorDialog} from "./editor-dialog.js";
 
 // A card and a report have different write operations, but share a draft, revision
@@ -71,7 +72,7 @@ export function documentForm(ui, {form, fields, original, read, valuesOf, save, 
     } catch (error) {
       if (!form.isConnected) return;
       feedback.replaceChildren(notice(error.message));
-      if (read && error.status === 409) {
+      if (read && isConflictError(error)) {
         try { await compare(); }
         catch (readError) { feedback.append(notice(readError.message)); }
       }

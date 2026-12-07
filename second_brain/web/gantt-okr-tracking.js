@@ -1,4 +1,5 @@
 import {uiText} from "./workspace-language.js";
+import {randomRequestId} from "./shared/api.js";
 import {editor, field} from "./gantt-okr-forms.js";
 import {sourcePicker} from "./gantt-okr-source.js";
 import {symbols} from "./gantt-okr-values.js";
@@ -44,7 +45,7 @@ export function criterionEditor(ui, result, done) {
       unit.readOnly = Boolean(active && primary?.checked);
     }
     kind.addEventListener("change", fields); primary?.addEventListener("change", fields); fields();
-    const requestId = crypto.randomUUID();
+    const requestId = randomRequestId();
     return async () => {
       const payload = {id: result.id, revision: result.revision, requestId, title: title.value.trim(), kind: kind.value};
       if (kind.value === "numeric") Object.assign(payload, {unit: unit.value.trim(), operator: operator.value, target: target.value.trim(), primary: Boolean(primary?.checked)});

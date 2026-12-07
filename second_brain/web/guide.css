@@ -1,13 +1,13 @@
 .handbook { max-width: 860px; padding: 1.5rem clamp(1rem, 3vw, 2rem) 4rem; margin: auto; line-height: 1.6; }
 .handbook header { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }
-.handbook > header { position: sticky; top: 0; z-index: 1; background: var(--paper, #f8f8f3); padding-block: .6rem; }
+.handbook > header { position: sticky; top: 0; z-index: var(--z-sticky); background: var(--paper); padding-block: .6rem; }
 .handbook article :is(h1,h2,h3,h4,span)[id] { scroll-margin-top: 3.5rem; }
 .handbook h1, .handbook h2, .handbook h3 { line-height: 1.2; margin: 1.6em 0 .45em; }
 .handbook p { margin: .75em 0; }
 .handbook article { overflow-wrap: anywhere; }
 .handbook pre, .guide-table { max-width: 100%; overflow: auto; }
-.handbook pre { background: #e9ede2; padding: 1rem; border-radius: .4rem; }
-.handbook td, .handbook th { border-bottom: 1px solid #c9cfc5; padding: .5em; text-align: left; }
+.handbook pre { background: var(--surface-code); padding: var(--space-4); border-radius: var(--radius-md); }
+.handbook td, .handbook th { border-bottom: 1px solid var(--line); padding: .5em; text-align: left; }
 .handbook table { border-collapse: collapse; }
 .handbook .guide-table { overflow-wrap: normal; }
-.handbook a { color: #355b3a; text-underline-offset: .15em; }
+.handbook a { color: var(--forest); text-underline-offset: .15em; }

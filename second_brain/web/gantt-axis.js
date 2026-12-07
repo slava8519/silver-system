@@ -1,13 +1,8 @@
-import {uiLocale, uiText} from "./workspace-language.js";
+import {uiText} from "./workspace-language.js";
+import {createNumberFormatter, formatUtcDate} from "./shared/date-format.js";
 // Date-only fields are calendar days. A DST transition must occupy the same width as any other day.
 const dayMs = 86400000;
-const print = (parts) => new Intl.DateTimeFormat(uiLocale, {...parts, timeZone: "UTC"});
-const fullDate = print({day: "numeric", month: "short", year: "numeric"});
-const dayMonth = print({day: "numeric", month: "short"});
-const monthYear = print({month: "long", year: "numeric"});
-const monthName = print({month: "short"});
-const numericDate = print({day: "2-digit", month: "2-digit"});
-const percentNumber = new Intl.NumberFormat(uiLocale, {maximumFractionDigits:2});
+const percentNumber = createNumberFormatter({maximumFractionDigits:2});
 
 export const dateLabels = Object.freeze({
   start: uiText("Начало"), due: uiText("Согласованный срок"), forecast: uiText("Прогноз"), completed: uiText("Факт завершения")
@@ -93,10 +88,10 @@ export function todayDay() {
 export function dateText(value) {
   const day = dayOf(value);
   if (day === null) return value ? uiText("Проверить дату") : uiText("Без даты");
-  return fullDate.format(day * dayMs);
+  return formatUtcDate(day * dayMs, "short");
 }
 
-export function shortDay(day) { return dayMonth.format(day * dayMs); }
+export function shortDay(day) { return formatUtcDate(day * dayMs, "dayMonth"); }
 export function isoDay(day) { return new Date(day * dayMs).toISOString().slice(0, 10); }
 
 export function calendarYear(day, offset = 0) {
@@ -137,7 +132,7 @@ export function monthBands({start, size, zoom}) {
   for (let first = start; first < end;) {
     const date = new Date(first * dayMs);
     const year = date.getUTCFullYear();
-    const label = monthName.format(date);
+    const label = formatUtcDate(date, "monthName");
     date.setUTCDate(1);
     date.setUTCMonth(date.getUTCMonth() + 1);
     const next = Math.min(end, date.getTime() / dayMs);
@@ -152,7 +147,7 @@ export function ticks({start, size, zoom}) {
     const year = new Date(start * dayMs).getUTCFullYear();
     return Array.from({length: 12}, (_, month) => {
       const day = Date.UTC(year, month, 1) / dayMs;
-      return {day, at: (day - start) / size, label: monthName.format(day * dayMs)};
+      return {day, at: (day - start) / size, label: formatUtcDate(day * dayMs, "monthName")};
     });
   }
   if (weeklyScale(size)) {
@@ -160,7 +155,7 @@ export function ticks({start, size, zoom}) {
     const monday = start + (8 - new Date(start * dayMs).getUTCDay()) % 7;
     const marks = [];
     for (let day = monday; day < start + size; day += step) {
-      marks.push({day, at: (day - start) / size, label: numericDate.format(day * dayMs)});
+      marks.push({day, at: (day - start) / size, label: formatUtcDate(day * dayMs, "numeric")});
     }
     return marks;
   }
@@ -169,7 +164,7 @@ export function ticks({start, size, zoom}) {
   for (let day = start; day < start + size; day += step) {
     const at = (day - start) / size;
     const label = size <= 35 ? String(new Date(day * dayMs).getUTCDate()) :
-      (size > 700 ? fullDate : dayMonth).format(day * dayMs);
+      formatUtcDate(day * dayMs, size > 700 ? "short" : "dayMonth");
     ticks.push({day, at, label});
   }
   return ticks;
@@ -178,10 +173,10 @@ export function ticks({start, size, zoom}) {
 export function windowTitle({start, size}) {
   const first = new Date(start * dayMs), last = new Date((start + size - 1) * dayMs);
   if (first.getUTCFullYear() === last.getUTCFullYear()) {
-    if (first.getUTCMonth() === last.getUTCMonth()) return monthYear.format(first);
-    return dayMonth.format(first) + " — " + fullDate.format(last);
+    if (first.getUTCMonth() === last.getUTCMonth()) return formatUtcDate(first, "monthYear");
+    return formatUtcDate(first, "dayMonth") + " — " + formatUtcDate(last, "short");
   }
-  return fullDate.format(first) + " — " + fullDate.format(last);
+  return formatUtcDate(first, "short") + " — " + formatUtcDate(last, "short");
 }
 
 // Choose a side of the actual tick, keeping its caption in the same month.

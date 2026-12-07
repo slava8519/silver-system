@@ -1,4 +1,5 @@
 import {uiText} from "./workspace-language.js";
+import {renderConflictAction} from "./shared/conflict.js";
 import {openEditorDialog} from "./editor-dialog.js";
 
 export function relationshipFacts(row, counted) {
@@ -78,9 +79,13 @@ export function planProjects(ui, planId, {open, currentPlan, refreshChart}) {
           heading.focus({preventScroll:true});
         } catch (error) {
           if (!form.isConnected) { status.replaceChildren(notice(error.message)); return; }
-          errorBox.append(notice(error.message));
-          if (error.status === 409) {
-            errorBox.append(button(uiText("Перечитать состав"), "text-link plan-project-action", async () => {
+          renderConflictAction(errorBox, error, {
+            reloadLabel: uiText("Перечитать состав"),
+            buttonClass: "text-link plan-project-action",
+            replace: false,
+            noticeFn: notice,
+            buttonFn: button,
+            onReload: async () => {
               try {
                 dialog.close();
                 await refreshChart();
@@ -89,8 +94,8 @@ export function planProjects(ui, planId, {open, currentPlan, refreshChart}) {
               } catch (refreshError) {
                 status.replaceChildren(notice(refreshError.message));
               }
-            }));
-          }
+            }
+          });
         } finally {
           saving = save.disabled = cancel.disabled = false;
           if (select) select.disabled = false;

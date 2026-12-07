@@ -195,8 +195,8 @@ def handbook(page, language, request_path):
     switch = switch_link(request_path, language)
     back = "Back to the app" if en else "В приложение"
     return f"""<!doctype html><html lang="{language}"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>{escape(title)}</title>
-<link rel="icon" href="data:,"><link rel="stylesheet" href="/app.css"><link rel="stylesheet" href="/guide.css">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#f8f8f3"><title>{escape(title)}</title>
+<link rel="icon" href="data:,"><script src="/theme-init.js"></script><link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/guide.css">
 <script type="module" src="/language-switch.js"></script>
 </head><body><main class="handbook"><header><a href="/?lang={language}">← {back}</a>{switch}</header>
 <article>{contents}</article></main></body></html>"""

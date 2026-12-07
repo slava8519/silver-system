@@ -1,6 +1,10 @@
 """HTTP arguments and the cited Markdown fragment for the reports workspace."""
 
+from __future__ import annotations
+
 from html import escape
+
+from .source_html import render_source_lines
 
 
 def _fields(data, required=(), optional=()):
@@ -87,12 +91,8 @@ def source_html(source, language="ru"):
                    if language == "en" else "Не удалось подтвердить строку в текущем файле. В выпуске сохранена цитата.")
         return (content + f"<p>{message}</p>"
                 + f'<blockquote>{escape(source["quote"])}</blockquote>')
-    rows = []
-    for row in source["lines"]:
-        attributes = ('class="source-line highlight" id="cited-line"' if row["n"] == source["line"]
-                      else 'class="source-line"')
-        rows.append(f'<div {attributes}><span class="line-number">{row["n"]}</span>'
-                    f'<code class="line-text">{escape(row["text"])}</code></div>')
-    label = "Line" if language == "en" else "Строка"
-    return (content + f'<p class="source-range">{label} {source["line"]}</p><div class="source-lines">'
-            + "".join(rows) + "</div>")
+    return content + render_source_lines(
+        ((row["n"], row["text"]) for row in source["lines"]),
+        cited_line=source["line"],
+        language=language,
+    )

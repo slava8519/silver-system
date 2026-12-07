@@ -194,7 +194,7 @@ class MCPServerTests(unittest.TestCase):
             # Verify static asset Cache-Control + ETag + 304 Not Modified, and API no-store.
             conn = http.client.HTTPConnection("127.0.0.1", web_info["port"], timeout=5)
             try:
-                conn.request("GET", "/app.css")
+                conn.request("GET", "/base.css")
                 css = conn.getresponse()
                 css_body = css.read()
                 self.assertEqual(css.status, 200)
@@ -203,7 +203,7 @@ class MCPServerTests(unittest.TestCase):
                 self.assertTrue(etag)
                 self.assertIn(b"body", css_body)
 
-                conn.request("GET", "/app.css", headers={"If-None-Match": etag})
+                conn.request("GET", "/base.css", headers={"If-None-Match": etag})
                 css_304 = conn.getresponse()
                 self.assertEqual(css_304.read(), b"")
                 self.assertEqual(css_304.status, 304)

@@ -1,4 +1,5 @@
 import {uiText} from "./workspace-language.js";
+import {obsidianOpenUrl} from "./shared/obsidian.js";
 import {reportDocument} from "./report-document.js";
 import {localNote, planSourceLink} from "./note-links.js";
 
@@ -54,7 +55,7 @@ export function recordDocument(record, markdown, ui, {omitTitle, nativeLink, rep
         return native;
       }
       if (!record.vaultName) return label;
-      url = "obsidian://open?" + new URLSearchParams({vault:record.vaultName, file:target.path + (target.subpath || "")});
+      url = obsidianOpenUrl({vault: record.vaultName, file: target.path, subpath: target.subpath});
     }
     const a = ui.link(label, url, "text-link");
     a.title = target.path + (target.subpath || "");
