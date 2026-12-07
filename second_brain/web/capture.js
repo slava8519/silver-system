@@ -2,32 +2,39 @@ import {uiText} from "./workspace-language.js";
 import {showToast} from "./toast.js";
 
 const OCR_EXT = /\.(?:png|jpe?g|webp|heic|heif|tiff?|bmp|gif|pdf)$/i;
-// A paste on the open Inbox can start at the page, a field, or the file picker.
-document.addEventListener("paste", event => {
-  const composer = document.querySelector(".inbox-capture");
-  if (!composer || !event.clipboardData) return;
-  const data = event.clipboardData;
-  const plain = data.getData("text/plain");
-  const editable = event.target.closest?.("input:not([type=file]),textarea,[contenteditable=true]");
-  let files = Array.from(data.files);
-  if (!files.length) files = Array.from(data.items).filter(item => item.kind === "file").map(item => item.getAsFile()).filter(Boolean);
-  // Office may also supply a bitmap of the selected text or cells.
-  if (editable && plain) files = files.filter(file => !file.type.startsWith("image/"));
-  if (files.length) composer.dispatchEvent(new CustomEvent("inbox-files", {detail: files}));
-  if (editable && plain) return; // Keep native insertion, selection replacement and undo.
-  if (!files.length && !plain) return;
-  const draft = composer.querySelector("textarea");
-  if (plain && draft.readOnly) return;
-  event.preventDefault();
-  if (plain) {
-    const end = draft.value.length;
-    draft.setRangeText((end ? "\n" : "") + plain, end, end, "end");
-    draft.focus();
-  }
-});
+const boundPasteDocs = new WeakSet();
+
+function bindPasteListener(doc) {
+  if (!doc || boundPasteDocs.has(doc) || typeof doc.addEventListener !== "function") return;
+  boundPasteDocs.add(doc);
+  // A paste on the open Inbox can start at the page, a field, or the file picker.
+  doc.addEventListener("paste", event => {
+    const composer = doc.querySelector?.(".inbox-capture");
+    if (!composer || !event.clipboardData) return;
+    const data = event.clipboardData;
+    const plain = data.getData("text/plain");
+    const editable = event.target?.closest?.("input:not([type=file]),textarea,[contenteditable=true]");
+    let files = Array.from(data.files);
+    if (!files.length) files = Array.from(data.items).filter(item => item.kind === "file").map(item => item.getAsFile()).filter(Boolean);
+    // Office may also supply a bitmap of the selected text or cells.
+    if (editable && plain) files = files.filter(file => !file.type.startsWith("image/"));
+    if (files.length) composer.dispatchEvent(new CustomEvent("inbox-files", {detail: files}));
+    if (editable && plain) return; // Keep native insertion, selection replacement and undo.
+    if (!files.length && !plain) return;
+    const draft = composer.querySelector("textarea");
+    if (plain && draft.readOnly) return;
+    event.preventDefault();
+    if (plain) {
+      const end = draft.value.length;
+      draft.setRangeText((end ? "\n" : "") + plain, end, end, "end");
+      draft.focus();
+    }
+  });
+}
 
 export function capturePanel({node, button, section, labelled, notice, api}, onSaved) {
   const grid = node("div", "inbox-capture");
+  bindPasteListener(grid.ownerDocument || globalThis.document);
   const textPanel = section(uiText("Записать текст"));
   const form = node("form", "capture-form");
   const title = node("input");

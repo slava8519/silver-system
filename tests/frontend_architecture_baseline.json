@@ -31,31 +31,12 @@
     "gantt/gantt-view.js"
   ],
   "data_table_js_files": {
-    "workspace-messages-en.js": 1556
+    "messages/gantt.en.js": 702
   },
-  "oversized_js_files": {
-    "reports.js": 527,
-    "workspace.js": 584
-  },
-  "oversized_js_functions": {
-    "batch.js:batchViews": 219,
-    "command-palette.js:mountCommandPalette": 216,
-    "intake.js:intakeViews": 481,
-    "intake.js:intakeViews.intakeForm": 234,
-    "project-activity.js:activityCatalog": 237,
-    "project-participation.js:planProjects": 154,
-    "relation-map.js:mountRelationMap": 379,
-    "report-forms.js:issueForm": 151,
-    "reports.js:reportsView": 476,
-    "reports.js:reportsView.readIssue": 168,
-    "teams.js:teamViews": 377,
-    "workspace.js:<iife>": 556
-  },
+  "oversized_js_files": {},
+  "oversized_js_functions": {},
   "oversized_css_files": {},
-  "fanout_exceptions": {
-    "reports.js": 10,
-    "workspace.js": 27
-  },
+  "fanout_exceptions": {},
   "raw_hex_counts": {
     "about-map.css": 0,
     "about.css": 0,
@@ -65,11 +46,11 @@
     "gantt-panels.css": 6,
     "gantt.css": 44,
     "guide.css": 0,
+    "intake-people.css": 0,
     "okr.css": 3,
     "overview.css": 11,
     "relation-map.css": 0,
-    "reports.css": 4,
-    "workspace.css": 0
+    "reports.css": 4
   },
   "ui_polish_max_lines": 0,
   "ui_polish_max_rules": 0,

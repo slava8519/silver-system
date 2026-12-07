@@ -97,13 +97,12 @@ export function filterQuickCommands(commands, query) {
   );
 }
 
-export function mountCommandPalette(container, ui) {
-  const {node, button, api, go, onToggleTheme} = ui;
+function createPaletteElements(container, node, button, onOpen, onClose) {
   const doc = container?.ownerDocument || globalThis.document;
   const isMac = /Mac|iPhone|iPad/i.test(globalThis.navigator?.platform || globalThis.navigator?.userAgent || "");
   const shortcutText = isMac ? "⌘K" : "Ctrl+K";
 
-  const trigger = button("", "palette-trigger", () => open());
+  const trigger = button("", "palette-trigger", () => onOpen());
   trigger.dataset.control = "command-palette";
   trigger.setAttribute("aria-label", uiText("Быстрый поиск (") + shortcutText + ")");
   trigger.title = uiText("Быстрый поиск (") + shortcutText + ")";
@@ -124,7 +123,7 @@ export function mountCommandPalette(container, ui) {
   input.spellcheck = false;
   input.placeholder = uiText("Поиск по всему хранилищу или переход к разделу…");
   input.setAttribute("aria-label", uiText("Поисковый запрос"));
-  const closeBtn = button("Esc", "palette-esc", () => close());
+  const closeBtn = button("Esc", "palette-esc", () => onClose());
   closeBtn.setAttribute("aria-label", uiText("Закрыть поиск"));
   head.append(node("span", "palette-search-icon", "⌕"), input, closeBtn);
 
@@ -133,26 +132,114 @@ export function mountCommandPalette(container, ui) {
   const status = node("p", "palette-status");
   status.setAttribute("role", "status");
   const foot = node("div", "palette-foot");
-  foot.append(
-    node("span", "", uiText("↑↓ выбор · Enter открыть · Esc закрыть"))
-  );
+  foot.append(node("span", "", uiText("↑↓ выбор · Enter открыть · Esc закрыть")));
   shell.append(head, list, status, foot);
   dialog.append(shell);
   doc?.body?.append?.(dialog);
+  return {doc, trigger, dialog, input, list, status};
+}
 
+function renderPaletteEntries(node, list, status, items, message, onHover, onExecute) {
+  list.replaceChildren();
+  status.textContent = message;
+  if (!items.length) return -1;
+  let lastGroup = "";
+  items.forEach((entry, index) => {
+    if (entry.group && entry.group !== lastGroup) {
+      lastGroup = entry.group;
+      list.append(node("div", "palette-group-title", entry.group));
+    }
+    const option = node("button", "palette-option");
+    option.type = "button";
+    option.setAttribute("role", "option");
+    option.setAttribute("aria-selected", String(index === 0));
+    if (index === 0) option.classList.add("is-active");
+    const main = node("div", "palette-option-main");
+    const titleRow = node("div", "palette-option-top");
+    titleRow.append(node("span", "palette-option-title", entry.title));
+    if (entry.badge) titleRow.append(node("span", "palette-badge", entry.badge));
+    main.append(titleRow);
+    if (entry.meta) main.append(node("div", "palette-option-meta", entry.meta));
+    if (entry.snippet) main.append(node("div", "palette-option-snippet", entry.snippet));
+    option.append(main);
+    option.addEventListener("mouseenter", () => onHover(index));
+    option.addEventListener("click", () => onExecute(entry));
+    list.append(option);
+  });
+  return 0;
+}
+
+function mapSearchHits(items, go) {
+  return (items || []).map(item => {
+    const route = searchResultRoute(item);
+    const locationText = [item.path, item.start ? uiText("строка ") + item.start : ""].filter(Boolean).join(" · ");
+    return {
+      title: item.title || item.path || uiText("Без названия"),
+      badge: route.kindLabel,
+      meta: item.planTitle ? item.planTitle + " · " + locationText : locationText,
+      snippet: item.text || "",
+      group: uiText("Записи хранилища"),
+      run: () => {
+        if (route.external) globalThis.window?.open?.(route.href, "_blank", "noopener");
+        else go(route.href);
+      }
+    };
+  });
+}
+
+function bindPaletteEvents(doc, dialog, input, state, actions) {
+  input.addEventListener("input", () => {
+    if (state.timer !== null) clearTimeout(state.timer);
+    const value = input.value;
+    if (!value.trim()) { actions.runQuery(""); return; }
+    state.timer = setTimeout(() => { state.timer = null; actions.runQuery(value); }, 130);
+  });
+  dialog.addEventListener("keydown", event => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      actions.setActive(state.activeIndex + 1);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      actions.setActive(state.activeIndex - 1);
+    } else if (event.key === "Enter") {
+      if (state.activeIndex >= 0 && state.entries[state.activeIndex]) {
+        event.preventDefault();
+        actions.execute(state.entries[state.activeIndex]);
+      }
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      actions.close(true);
+    }
+  });
+  dialog.addEventListener("click", event => {
+    if (event.target === dialog) actions.close(true);
+  });
+  doc?.addEventListener?.("keydown", event => {
+    if (event.defaultPrevented || event.isComposing) return;
+    const isK = event.code === "KeyK" || String(event.key || "").toLowerCase() === "k";
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && isK) {
+      if (dialog.open) { event.preventDefault(); actions.close(true); return; }
+      if (editorDialogOpen() || doc?.querySelector?.("dialog[open]") || event.target?.closest?.(".markdown-editor")) return;
+      event.preventDefault();
+      actions.open();
+    }
+  });
+}
+
+export function mountCommandPalette(container, ui) {
+  const {node, button, api, go, onToggleTheme} = ui;
   const commands = quickCommands({go, onToggleTheme});
-  let entries = [];
-  let activeIndex = 0;
-  let searchSeq = 0;
-  let timer = null;
-  let returnFocus = null;
+  const state = {entries: [], activeIndex: 0, searchSeq: 0, timer: null, returnFocus: null};
+  const {doc, trigger, dialog, input, list, status} = createPaletteElements(
+    container, node, button, () => open(), () => close()
+  );
 
   function setActive(index) {
-    if (!entries.length) { activeIndex = -1; return; }
-    activeIndex = ((index % entries.length) + entries.length) % entries.length;
+    if (!state.entries.length) { state.activeIndex = -1; return; }
+    state.activeIndex = ((index % state.entries.length) + state.entries.length) % state.entries.length;
     const buttons = list.querySelectorAll?.(".palette-option") || [];
     buttons.forEach((btn, i) => {
-      const active = i === activeIndex;
+      const active = i === state.activeIndex;
       btn.classList?.toggle?.("is-active", active);
       btn.setAttribute?.("aria-selected", String(active));
       if (active) btn.scrollIntoView?.({block: "nearest"});
@@ -165,87 +252,40 @@ export function mountCommandPalette(container, ui) {
     entry.run();
   }
 
-  function renderEntries(items, message = "") {
-    entries = items;
-    list.replaceChildren();
-    status.textContent = message;
-    if (!items.length) {
-      activeIndex = -1;
-      return;
-    }
-    let lastGroup = "";
-    items.forEach((entry, index) => {
-      if (entry.group && entry.group !== lastGroup) {
-        lastGroup = entry.group;
-        list.append(node("div", "palette-group-title", entry.group));
-      }
-      const option = node("button", "palette-option");
-      option.type = "button";
-      option.setAttribute("role", "option");
-      option.setAttribute("aria-selected", String(index === 0));
-      if (index === 0) option.classList.add("is-active");
-      const main = node("div", "palette-option-main");
-      const titleRow = node("div", "palette-option-top");
-      titleRow.append(node("span", "palette-option-title", entry.title));
-      if (entry.badge) titleRow.append(node("span", "palette-badge", entry.badge));
-      main.append(titleRow);
-      if (entry.meta) main.append(node("div", "palette-option-meta", entry.meta));
-      if (entry.snippet) main.append(node("div", "palette-option-snippet", entry.snippet));
-      option.append(main);
-      option.addEventListener("mouseenter", () => setActive(index));
-      option.addEventListener("click", () => execute(entry));
-      list.append(option);
-    });
-    activeIndex = 0;
+  function display(items, message = "") {
+    state.entries = items;
+    state.activeIndex = renderPaletteEntries(node, list, status, items, message, setActive, execute);
   }
 
   async function runQuery(raw) {
     const q = String(raw || "").trim();
-    const seq = ++searchSeq;
+    const seq = ++state.searchSeq;
     const matchedCmds = filterQuickCommands(commands, q).map(cmd => ({
       title: cmd.title,
       badge: cmd.group,
       group: q ? uiText("Команды и разделы") : cmd.group,
       run: cmd.run
     }));
-    if (!q) {
-      renderEntries(matchedCmds, "");
-      return;
-    }
+    if (!q) { display(matchedCmds, ""); return; }
     if (q.length < 2) {
-      renderEntries(matchedCmds, matchedCmds.length ? "" : uiText("Введите хотя бы 2 символа для поиска по записям."));
+      display(matchedCmds, matchedCmds.length ? "" : uiText("Введите хотя бы 2 символа для поиска по записям."));
       return;
     }
     status.textContent = uiText("Ищем по хранилищу…");
     try {
       const response = await api("search?" + new URLSearchParams({q, limit: "12"}));
-      if (seq !== searchSeq || !dialog.open) return;
-      const hits = (response.items || []).map(item => {
-        const route = searchResultRoute(item);
-        const locationText = [item.path, item.start ? uiText("строка ") + item.start : ""].filter(Boolean).join(" · ");
-        return {
-          title: item.title || item.path || uiText("Без названия"),
-          badge: route.kindLabel,
-          meta: item.planTitle ? item.planTitle + " · " + locationText : locationText,
-          snippet: item.text || "",
-          group: uiText("Записи хранилища"),
-          run: () => {
-            if (route.external) globalThis.window?.open?.(route.href, "_blank", "noopener");
-            else go(route.href);
-          }
-        };
-      });
-      const combined = [...hits, ...matchedCmds.slice(0, 4)];
-      renderEntries(combined, combined.length ? "" : uiText("Ничего не найдено по запросу «") + q + uiText("»."));
+      if (seq !== state.searchSeq || !dialog.open) return;
+      const combined = [...mapSearchHits(response.items, go), ...matchedCmds.slice(0, 4)];
+      display(combined, combined.length ? "" : uiText("Ничего не найдено по запросу «") + q + uiText("»."));
     } catch (error) {
-      if (seq !== searchSeq) return;
-      renderEntries(matchedCmds, error?.message || uiText("Не удалось выполнить поиск."));
+      if (seq !== state.searchSeq) return;
+      display(matchedCmds, error?.message || uiText("Не удалось выполнить поиск."));
     }
   }
 
   function open() {
     if (dialog.open || editorDialogOpen() || doc?.querySelector?.("dialog[open]")) return;
-    returnFocus = doc?.activeElement || trigger;
+    state.returnFocus = doc?.activeElement || trigger;
     input.value = "";
     if (typeof dialog.showModal === "function") dialog.showModal();
     else dialog.open = true;
@@ -254,62 +294,16 @@ export function mountCommandPalette(container, ui) {
   }
 
   function close(restoreFocus = true) {
-    if (timer !== null) { clearTimeout(timer); timer = null; }
-    searchSeq += 1;
+    if (state.timer !== null) { clearTimeout(state.timer); state.timer = null; }
+    state.searchSeq += 1;
     if (dialog.open) {
       if (typeof dialog.close === "function") dialog.close();
       else dialog.open = false;
     }
-    if (restoreFocus && returnFocus?.isConnected) returnFocus.focus?.({preventScroll: true});
-    returnFocus = null;
+    if (restoreFocus && state.returnFocus?.isConnected) state.returnFocus.focus?.({preventScroll: true});
+    state.returnFocus = null;
   }
 
-  input.addEventListener("input", () => {
-    if (timer !== null) clearTimeout(timer);
-    const value = input.value;
-    if (!value.trim()) {
-      runQuery("");
-      return;
-    }
-    timer = setTimeout(() => { timer = null; runQuery(value); }, 130);
-  });
-
-  dialog.addEventListener("keydown", event => {
-    if (event.key === "ArrowDown") {
-      event.preventDefault();
-      setActive(activeIndex + 1);
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      setActive(activeIndex - 1);
-    } else if (event.key === "Enter") {
-      if (activeIndex >= 0 && entries[activeIndex]) {
-        event.preventDefault();
-        execute(entries[activeIndex]);
-      }
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      close(true);
-    }
-  });
-
-  dialog.addEventListener("click", event => {
-    if (event.target === dialog) close(true);
-  });
-
-  doc?.addEventListener?.("keydown", event => {
-    if (event.defaultPrevented || event.isComposing) return;
-    const isK = event.code === "KeyK" || String(event.key || "").toLowerCase() === "k";
-    if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && isK) {
-      if (dialog.open) {
-        event.preventDefault();
-        close(true);
-        return;
-      }
-      if (editorDialogOpen() || doc?.querySelector?.("dialog[open]") || event.target?.closest?.(".markdown-editor")) return;
-      event.preventDefault();
-      open();
-    }
-  });
-
+  bindPaletteEvents(doc, dialog, input, state, {setActive, execute, runQuery, open, close});
   return {trigger, dialog, open, close, runQuery};
 }

@@ -308,6 +308,7 @@ test("shared/storage safely reads/writes strings and JSON and resists throwing s
     assert.equal(writeJsonStorage("k", {a: 1}), false);
     assert.equal(readSessionJson("k", "fallback"), "fallback");
     assert.equal(writeSessionJson("k", {a: 1}), false);
+    assert.equal(writeSessionJson("k", null), false);
   } finally {
     if (prevLocalDesc) Object.defineProperty(globalThis, "localStorage", prevLocalDesc);
     else delete globalThis.localStorage;

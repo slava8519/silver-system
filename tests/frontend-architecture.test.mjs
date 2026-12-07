@@ -984,7 +984,7 @@ export async function findLayeringAndFanoutViolations(webDir, baseline) {
   const maxDomainFanout = Number(baseline.max_domain_fanout ?? DEFAULT_MAX_DOMAIN_FANOUT);
   const fanoutExceptions = baseline.fanout_exceptions || {};
 
-  const isLeafOrShared = rel => rel.startsWith("shared/") || leafSet.has(rel);
+  const isLeafOrShared = rel => rel.startsWith("shared/") || rel.startsWith("messages/") || rel.endsWith(".en.js") || leafSet.has(rel);
 
   const reverseWorkspaceImports = [];
   const leafLayerViolations = [];
@@ -1715,7 +1715,7 @@ export async function buildBaseline(webDir = WEB_DIR) {
     max_direct_fetch_files: 1,
     max_non_print_important_outside_hidden_reduced_motion: 0,
     max_print_important_decls: 19,
-    max_non_print_important_decls: 5,
+    max_non_print_important_decls: 4,
     allowed_innerhtml_files: [],
     allowed_fetch_files: ["shared/api.js"],
     leaf_primitive_files: [
@@ -1981,7 +1981,7 @@ test("ratchet rejects synthetic CSS custom property defects, !important, raw hex
   const baseline = {
     max_non_print_important_outside_hidden_reduced_motion: 0,
     max_print_important_decls: 19,
-    max_non_print_important_decls: 5,
+    max_non_print_important_decls: 4,
     raw_hex_counts: { "style.css": 1 },
     ui_polish_max_lines: 5,
     ui_polish_max_rules: 1,

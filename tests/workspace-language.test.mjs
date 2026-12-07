@@ -23,7 +23,7 @@ const INTERFACES_WEB_DIR = path.join(REPO_ROOT, "second_brain", "interfaces", "w
 const WEB_MESSAGES_PATH = path.join(REPO_ROOT, "second_brain", "web-messages.en.json");
 
 export const INDIRECT_MESSAGE_ALLOWLIST = new Set([
-  // relation-map.js (relationCaptions -> uiText(value))
+  // relation-map-source.js (relationCaptions -> uiText(value))
   "Задачи и вехи",
   "Проекты направления",
   "Заметки направления",
@@ -552,6 +552,38 @@ test("all marked workspace copy has an English entry with 0 dead keys across rec
   assert.match(page, /aria-label="Second Brain — vault overview"/);
   assert.match(page, /aria-controls="workspace-nav"/);
   assert.doesNotMatch(page, /[а-яё]/i);
+});
+
+test("messages/*.en.js partitions enMessages disjointly with 0 intra-file or cross-file duplicates", async () => {
+  const messagesDir = path.join(WEB_DIR, "messages");
+  const files = (await readdir(messagesDir)).filter(f => f.endsWith(".en.js")).sort();
+  assert.deepEqual(files, [
+    "common.en.js",
+    "gantt.en.js",
+    "intake-people.en.js",
+    "overview-map.en.js",
+    "reports.en.js",
+  ]);
+  const seenGlobal = new Map();
+  const intraDuplicates = [];
+  const crossCollisions = [];
+  for (const file of files) {
+    const full = path.join(messagesDir, file);
+    const source = await readFile(full, "utf8");
+    const seenLocal = new Set();
+    for (const line of source.split("\n")) {
+      const m = /^\s*("(?:\\[\s\S]|[^"\\])*")\s*:\s*"(?:\\[\s\S]|[^"\\])*"\s*,?\s*$/.exec(line);
+      if (!m) continue;
+      const key = JSON.parse(m[1]);
+      if (seenLocal.has(key)) intraDuplicates.push({ file, key });
+      seenLocal.add(key);
+      if (seenGlobal.has(key)) crossCollisions.push({ key, files: [seenGlobal.get(key), file] });
+      else seenGlobal.set(key, file);
+    }
+  }
+  assert.deepEqual(intraDuplicates, [], `Intra-file duplicate keys: ${JSON.stringify(intraDuplicates)}`);
+  assert.deepEqual(crossCollisions, [], `Cross-file key collisions: ${JSON.stringify(crossCollisions)}`);
+  assert.deepEqual([...seenGlobal.keys()].sort(), Object.keys(enMessages).sort());
 });
 
 test("web adapter server diagnostics have complete English parity in web-messages.en.json", async () => {

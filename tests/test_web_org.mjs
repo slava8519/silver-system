@@ -112,8 +112,8 @@ test("renderOrgBreadcrumbs and renderOrgChainPanel render org path, escalation c
   assert.match(panel.textAll(), /Павел Смирнов/);
 });
 
-test("workspace.css includes responsive rules for org tree at 360px mobile and 1300px desktop", async () => {
-  const css = await readFile(new URL("../second_brain/web/workspace.css", import.meta.url), "utf8");
+test("intake-people.css includes responsive rules for org tree at 360px mobile and 1300px desktop", async () => {
+  const css = await readFile(new URL("../second_brain/web/intake-people.css", import.meta.url), "utf8");
   assert.match(css, /\.org-tree\b/);
   assert.match(css, /\.org-node-head\b/);
   assert.match(css, /\.org-breadcrumbs\b/);

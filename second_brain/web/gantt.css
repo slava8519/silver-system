@@ -330,6 +330,33 @@ body.gantt-present .gantt-task, body.gantt-present .gantt-fold { min-height: 30p
   .gantt-axis-months { height: 18px; }
   .gantt-axis-month b { padding-block: 0; font-size: 11px; }
 }
+body.gantt-present .masthead { display: none; }
+/* Off-plan (non-OKR) projects Gantt and suggestions */
+.offplan-stage .gantt-toolbar { gap: .6rem; flex-wrap: wrap; align-items: center; }
+.offplan-window-title { font-size: .82rem; font-weight: 600; color: var(--muted); margin-bottom: .25rem; }
+.offplan-table .gantt-title-col, .offplan-title-cell { width: 38%; min-width: 240px; }
+.offplan-row-head { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
+.offplan-project-link { font-weight: 600; color: inherit; text-decoration: none; }
+.offplan-project-link:hover { text-decoration: underline; }
+.offplan-row-actions { display: inline-flex; gap: .5rem; font-size: .82rem; }
+.offplan-row-meta { font-size: .8rem; color: var(--muted); margin-top: .15rem; }
+.offplan-task-indent { padding-left: 1.5rem; }
+.offplan-task-meta { font-size: .78rem; color: var(--muted); }
+.offplan-project-bar { background: var(--forest); opacity: .88; height: .7rem; border-radius: 999px; }
+.offplan-task-bar { height: .55rem; opacity: .78; border-radius: 999px; }
+.offplan-nodates { font-size: .78rem; color: var(--muted); padding-left: .4rem; }
+.offplan-dir-toggle { font-weight: 600; }
+.offplan-inline-link { font-size: .8rem; margin-left: .5rem; }
+.offplan-project-row.is-closed { opacity: .65; }
+.offplan-suggestions { margin-top: 1.25rem; }
+.offplan-suggestions-heading { margin-top: 0; font-size: 1.05rem; }
+.offplan-suggestions-group + .offplan-suggestions-group { margin-top: 1rem; padding-top: .85rem; border-top: 1px solid var(--work-stroke); }
+.offplan-suggestion-list { list-style: none; padding: 0; margin: .5rem 0 0; display: grid; gap: .6rem; }
+.offplan-suggestion-item { display: flex; justify-content: space-between; align-items: flex-start; gap: .75rem; flex-wrap: wrap; padding: .6rem .75rem; border: 1px solid var(--work-stroke); border-radius: 8px; }
+.offplan-suggestion-body { flex: 1 1 260px; min-width: 0; }
+.offplan-suggestion-title { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; }
+.offplan-suggestion-actions { display: flex; gap: .45rem; align-items: center; }
+.offplan-badge { display: inline-block; font-size: .72rem; font-weight: 600; padding: .1rem .45rem; border-radius: 999px; background: var(--surface-tint); color: var(--forest); }
 @media screen {
   :root[data-resolved-theme="dark"] .gantt-mode-switch button[aria-pressed="true"] { background: #233b2c; color: #eef5ef; }
   :root[data-resolved-theme="dark"] body.gantt-present .gantt-present-toggle { background: #233b2c; border-color: #3a6448; color: #eef5ef; }

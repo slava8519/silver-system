@@ -1,0 +1,37 @@
+import {uiText} from "./workspace-language.js";
+import {todayLocalIso} from "./shared/date-format.js";
+import {copyControls} from "./report-document.js";
+import {cadenceNames, period, route} from "./reports-catalog.js";
+
+const primary = "button button-primary";
+
+export async function readSeries(ui, catalog, view, id, vault) {
+  const {node, link} = ui;
+  const series = await catalog.get("series", {id});
+  const template = await catalog.get("template", {id: series.templateId});
+  catalog.bar(view, "series", vault, link(uiText("Подготовить выпуск"), route("new", {series: id}), primary));
+  catalog.crumb(view, "series", uiText("Все серии"));
+  const box = node("section", "report-series");
+  box.append(node("h2", "report-paper-title", series.title));
+  const meta = node("p", "report-meta", cadenceNames[series.cadence] + " · ");
+  meta.append(link(template.title, route("template", {id: template.id}), "text-link")); box.append(meta);
+  box.append(node("p", "report-next", uiText("Следующий период · ") + period(series.nextStart, series.nextEnd)));
+  if (series.nextStart && series.nextStart > todayLocalIso()) {
+    box.append(node("small", "muted", uiText("Период ещё не начался.")));
+  }
+  box.append(node("h3", "report-subhead", uiText("Выпуски серии")));
+  view.append(box);
+  await catalog.list(box, "issues", {seriesId: id});
+  const request = catalog.prompt(vault, () => ({template, series, start: series.nextStart, end: series.nextEnd}));
+  view.append(request);
+  const schedule = node("details", "report-schedule");
+  schedule.append(node("summary", "", uiText("Настроить расписание в Codex")), node("p", "", uiText("Скопируйте запрос в чат Codex, чтобы выбрать время подготовки выпусков.")));
+  schedule.append(copyControls(ui, [{
+    label: uiText("Скопировать запрос для расписания"),
+    text: () => [uiText("Настрой периодическую подготовку отчётов в Codex. Серия «") + series.title + uiText("», ID ") + id + ".",
+      uiText("Периодичность: ") + cadenceNames[series.cadence] + uiText(". Начало первого периода: ") + series.start + ".",
+      uiText("Уточни удобное время и часовой пояс. При каждом запуске проверяй, какой период завершился и ждёт выпуска. Сверяй факты с источниками и используй актуальную версию шаблона. Сохраняй готовый выпуск в этом хранилище."), "", uiText("Путь к хранилищу"), vault.root].join("\n"),
+    success: uiText("Запрос для настройки расписания скопирован.")
+  }]));
+  view.append(schedule);
+}

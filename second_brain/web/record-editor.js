@@ -1,0 +1,101 @@
+import {uiText} from "./workspace-language.js";
+import {randomRequestId} from "./shared/api.js";
+import {button, labelled, link, node, notice, option, pageHead, recordURL} from "./shared/dom.js";
+import {documentForm} from "./document-form.js";
+import {markdownEditor} from "./markdown-editor.js";
+import {recordDocument} from "./record-document.js";
+
+const typeNames = {direction: uiText("Направление"), project: uiText("Проект"), note: uiText("Заметка")};
+const fields = {status: uiText("Статус"), projectStart: uiText("Согласованное начало"), due: uiText("Срок"), nextStep: uiText("Следующий шаг")};
+
+export async function editPage(main, ctx, id, kind, params, version, trigger) {
+  const {api, go, refreshAfterEdit, getPageVersion} = ctx;
+  const read = () => api("record?" + new URLSearchParams({id}));
+  const [context, record] = await Promise.all([api("workspace/context?directions=1"), id ? read() : null]);
+  if (version !== getPageVersion() || (trigger && !trigger.isConnected)) return;
+  const form = node("form", "work-panel work-editor");
+  const properties = node("div", "editor-property-fields");
+  if (record) {
+    const details = node("details", "editor-properties");
+    details.append(node("summary", "", uiText("Свойства карточки")), properties);
+    form.append(details);
+    properties.addEventListener("invalid", () => { details.open = true; }, true);
+  } else {
+    main.replaceChildren(pageHead(context.name, uiText("Новая карточка")), form);
+    form.append(properties);
+  }
+  const type = node("select");
+  for (const [k, v] of Object.entries(typeNames)) type.append(option(k, v));
+  type.value = record?.type || kind || "note";
+  if (!type.value) type.value = "note";
+  type.disabled = Boolean(id);
+  properties.append(labelled(uiText("Тип карточки"), type));
+  const controls = {};
+  function input(key, caption, tag = "input", parent = properties) {
+    const field = node(tag);
+    field.name = key;
+    controls[key] = field;
+    parent.append(labelled(caption, field));
+    return field;
+  }
+  const title = input("title", uiText("Название"));
+  title.required = true;
+  const area = input("direction", uiText("Направление"), "select");
+  area.append(option("", uiText("Без направления")), ...context.directions.map(r => option(r.id, r.title)));
+  const initialDir = record ? record.direction : params.get("direction");
+  if (initialDir && !context.directions.some(r => r.id === initialDir)) area.append(option(initialDir, uiText("Направление не найдено · ") + initialDir));
+  const aliases = input("aliases", uiText("Другие названия (по одному в строке)"), "textarea");
+  aliases.rows = 2;
+  const meta = node("div", "editor-metadata");
+  for (const [key, caption] of Object.entries(fields)) {
+    const field = input(key, caption, "input", meta);
+    if (key === "projectStart") field.type = "date";
+  }
+  properties.append(meta);
+  function syncType() {
+    const isDir = type.value === "direction";
+    const isProj = type.value === "project";
+    area.parentElement.hidden = isDir;
+    meta.hidden = !isProj && !isDir;
+    for (const key of Object.keys(fields)) {
+      controls[key].parentElement.hidden = isDir && key !== "nextStep";
+    }
+  }
+  type.addEventListener("change", syncType);
+  syncType();
+  const body = node("textarea");
+  body.name = "body";
+  controls.body = body;
+  form.append(markdownEditor({node, button}, body, {label: uiText("Текст карточки"), render: text =>
+    recordDocument(record || {}, text, {link})}));
+  function valuesOf(item) {
+    return Object.fromEntries(Object.keys(controls).map(key => {
+      const value = key === "aliases" ? item.aliases?.join("\n") : item[key];
+      return [key, String(value ?? "").replace(/\r\n?/g, "\n")];
+    }));
+  }
+  const initial = valuesOf(record || {direction: initialDir});
+  for (const [key, field] of Object.entries(controls)) field.value = initial[key];
+  let requestId = randomRequestId(), sentSignature;
+  documentForm({node, button, notice}, {form, fields: controls, original: record, valuesOf,
+    read: record && read,
+    dialog: record && {title: uiText("Редактировать карточку"), context: record.title, initialFocus: body, trigger},
+    cancel: !record && link(uiText("Отменить"), "#records", "button button-secondary"),
+    save(values, baseline, revision) {
+      const payload = {title: values.title.trim(), body: values.body, aliases: values.aliases.split("\n").map(v => v.trim()).filter(Boolean),
+        direction: type.value === "direction" ? null : values.direction || null};
+      if (type.value === "project") for (const key of Object.keys(fields)) payload[key] = values[key].trim() || null;
+      else if (type.value === "direction") payload.nextStep = values.nextStep.trim() || null;
+      if (record) {
+        for (const key of Object.keys(payload)) if (values[key] === baseline[key]) delete payload[key];
+        return api("records/edit", {...payload, id, revision});
+      }
+      payload.type = type.value;
+      const signature = JSON.stringify(payload);
+      if (sentSignature && sentSignature !== signature) requestId = randomRequestId();
+      sentSignature = signature;
+      return api("records/create", {...payload, requestId});
+    },
+    onSaved: saved => record ? refreshAfterEdit(saved) : go(recordURL(saved.id))
+  });
+}
