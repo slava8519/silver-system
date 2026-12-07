@@ -1,16 +1,516 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {readdir, readFile} from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 // A tab chooses its language before importing any workspace modules.
-globalThis.document = {documentElement: {lang: "en"}};
-const {uiText, uiLocale} = await import("../second_brain/web/workspace-language.js");
-const {enMessages} = await import("../second_brain/web/workspace-messages-en.js");
-const {scheduleState, dayOf, progressText} = await import("../second_brain/web/gantt-axis.js");
-const {formatMarkdown} = await import("../second_brain/web/markdown-format.js");
-const {reportRequestText} = await import("../second_brain/web/reports.js");
-const {quantity} = await import("../second_brain/web/gantt-okr-values.js");
-const {kindPrefix} = await import("../second_brain/web/gantt-tree.js");
+globalThis.document = { documentElement: { lang: "en" } };
+const { uiText, uiLocale } = await import("../second_brain/web/workspace-language.js");
+const { enMessages } = await import("../second_brain/web/workspace-messages-en.js");
+const { scheduleState, dayOf, progressText } = await import("../second_brain/web/gantt-axis.js");
+const { formatMarkdown } = await import("../second_brain/web/markdown-format.js");
+const { reportRequestText } = await import("../second_brain/web/reports.js");
+const { quantity } = await import("../second_brain/web/gantt-okr-values.js");
+const { kindPrefix } = await import("../second_brain/web/gantt-tree.js");
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const REPO_ROOT = path.resolve(__dirname, "..");
+const WEB_DIR = path.join(REPO_ROOT, "second_brain", "web");
+const INTERFACES_WEB_DIR = path.join(REPO_ROOT, "second_brain", "interfaces", "web");
+const WEB_MESSAGES_PATH = path.join(REPO_ROOT, "second_brain", "web-messages.en.json");
+
+export const INDIRECT_MESSAGE_ALLOWLIST = new Set([
+  // relation-map.js (relationCaptions -> uiText(value))
+  "Задачи и вехи",
+  "Проекты направления",
+  "Заметки направления",
+  "Работы направления",
+  "Направление проекта",
+  "Включён в планы",
+  "Направление заметки",
+  "В направлении",
+  "В проекте",
+  "Входит в планы",
+  "Работы плана",
+  "Работы на момент закрытия",
+  "Проекты на момент закрытия",
+  "В снимках закрытых планов",
+  "Действующие и закрытые планы",
+  "Относится к направлению",
+  "В этом направлении",
+  "В снимке плана",
+  "Работа включена в план",
+  // org-tree.js (KIND_LABELS -> uiText(KIND_LABELS[unit.groupKind]))
+  "Компания",
+  "Дирекция",
+  "Отдел",
+  "Команда",
+  "Группа",
+]);
+
+async function walkJsFiles(dir) {
+  const results = [];
+  async function visit(current) {
+    const entries = await readdir(current, { withFileTypes: true });
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        await visit(full);
+      } else if (entry.isFile() && entry.name.endsWith(".js")) {
+        if (entry.name === "workspace-messages-en.js" || entry.name.endsWith(".en.js")) continue;
+        results.push({ rel: path.relative(dir, full).split(path.sep).join("/"), full });
+      }
+    }
+  }
+  await visit(dir);
+  return results;
+}
+
+function decodeJsStringLiteral(literal) {
+  if (literal.startsWith('"')) {
+    return JSON.parse(literal);
+  }
+  const inner = literal.slice(1, -1);
+  return inner.replace(/\\(\r\n|\n|\r|x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|.)/g, (_, esc) => {
+    if (esc === "\r\n" || esc === "\n" || esc === "\r") return "";
+    if (esc === "n") return "\n";
+    if (esc === "r") return "\r";
+    if (esc === "t") return "\t";
+    if (esc === "b") return "\b";
+    if (esc === "f") return "\f";
+    if (esc === "v") return "\v";
+    if (esc === "0") return "\0";
+    if (esc.startsWith("x")) return String.fromCharCode(parseInt(esc.slice(1), 16));
+    if (esc.startsWith("u{")) return String.fromCodePoint(parseInt(esc.slice(2, -1), 16));
+    if (esc.startsWith("u")) return String.fromCharCode(parseInt(esc.slice(1), 16));
+    return esc;
+  });
+}
+
+export async function checkWorkspaceMessages(webDir, messages, allowlist = INDIRECT_MESSAGE_ALLOWLIST) {
+  const jsFiles = await walkJsFiles(webDir);
+  const directKeys = new Set();
+  const missingKeys = [];
+  const allSources = [];
+
+  for (const { rel, full } of jsFiles) {
+    const source = await readFile(full, "utf8");
+    allSources.push(source);
+    for (const [, literal] of source.matchAll(/\buiText\(\s*("(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*')\s*\)/g)) {
+      const key = decodeJsStringLiteral(literal);
+      directKeys.add(key);
+      if (!Object.hasOwn(messages, key)) {
+        missingKeys.push({ file: rel, key });
+      }
+    }
+  }
+
+  const combinedSource = allSources.join("\n");
+  const invalidAllowlistKeys = [];
+  for (const key of allowlist) {
+    if (!Object.hasOwn(messages, key)) {
+      invalidAllowlistKeys.push({ key, reason: "missing_in_messages" });
+    } else if (directKeys.has(key)) {
+      invalidAllowlistKeys.push({ key, reason: "already_direct_key" });
+    } else if (!combinedSource.includes(JSON.stringify(key))) {
+      invalidAllowlistKeys.push({ key, reason: "missing_literal_in_js" });
+    }
+  }
+
+  const deadKeys = Object.keys(messages).filter(k => !directKeys.has(k) && !allowlist.has(k));
+
+  const badTranslations = [];
+  for (const [key, value] of Object.entries(messages)) {
+    if (!value.trim() || /[а-яё]/i.test(value)) {
+      badTranslations.push({ key, reason: "empty_or_cyrillic" });
+    } else if (value.match(/^\s*/)[0] !== key.match(/^\s*/)[0] || value.match(/\s*$/)[0] !== key.match(/\s*$/)[0]) {
+      badTranslations.push({ key, reason: "whitespace_mismatch" });
+    }
+  }
+
+  return {
+    scannedFiles: jsFiles.length,
+    directKeys,
+    missingKeys,
+    invalidAllowlistKeys,
+    deadKeys,
+    badTranslations,
+  };
+}
+
+// --- Zero-dependency Python diagnostic extractor & translator (mirrors test_interface_language.py & web_language.py) ---
+
+function escapeRegex(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function compileDiagnostics(entries) {
+  const slotRe = /(\{\d+\})/;
+  const patterns = [];
+  for (const [template, translation] of Object.entries(entries)) {
+    const parts = template.split(slotRe);
+    if (parts.length > 1) {
+      const regexSrc = parts
+        .map(p => (/^\{\d+\}$/.test(p) ? "([\\s\\S]*?)" : escapeRegex(p)))
+        .join("");
+      patterns.push({
+        prefix: parts[0],
+        pattern: new RegExp(`^${regexSrc}$`),
+        regexLen: regexSrc.length,
+        translation,
+      });
+    }
+  }
+  patterns.sort((a, b) => (b.prefix.length - a.prefix.length) || (b.regexLen - a.regexLen));
+  return { entries, patterns };
+}
+
+export function translateDiagnostic(message, compiled) {
+  if (!message || !/[А-Яа-яЁё]/.test(message)) return message;
+  if (Object.hasOwn(compiled.entries, message)) return compiled.entries[message];
+  if (message.length < 4000) {
+    for (const { prefix, pattern, translation } of compiled.patterns) {
+      if (message.startsWith(prefix)) {
+        const matched = pattern.exec(message);
+        if (matched) {
+          return translation.replace(/\{(\d+)\}/g, (_, idx) => matched[Number(idx) + 1] ?? "");
+        }
+      }
+    }
+  }
+  return message;
+}
+
+function decodePythonStringBody(raw, isRaw, isFString) {
+  let out = "";
+  let i = 0;
+  while (i < raw.length) {
+    if (isFString && raw[i] === "{") {
+      if (raw[i + 1] === "{") {
+        out += "{";
+        i += 2;
+        continue;
+      }
+      // Consume interpolated expression {...} respecting nested braces and strings
+      i++;
+      let depth = 1;
+      while (i < raw.length && depth > 0) {
+        const c = raw[i];
+        if (c === '"' || c === "'") {
+          const q = c;
+          i++;
+          while (i < raw.length) {
+            if (raw[i] === "\\") { i += 2; continue; }
+            if (raw[i] === q) { i++; break; }
+            i++;
+          }
+          continue;
+        }
+        if (c === "{") depth++;
+        else if (c === "}") depth--;
+        i++;
+      }
+      out += "sample";
+      continue;
+    }
+    if (isFString && raw[i] === "}" && raw[i + 1] === "}") {
+      out += "}";
+      i += 2;
+      continue;
+    }
+    if (!isRaw && raw[i] === "\\") {
+      const next = raw[i + 1];
+      if (next === undefined) { out += "\\"; i++; continue; }
+      if (next === "\n") { i += 2; continue; }
+      if (next === "n") { out += "\n"; i += 2; continue; }
+      if (next === "t") { out += "\t"; i += 2; continue; }
+      if (next === "r") { out += "\r"; i += 2; continue; }
+      if (next === "\\" || next === '"' || next === "'") { out += next; i += 2; continue; }
+      out += "\\" + next;
+      i += 2;
+      continue;
+    }
+    out += raw[i];
+    i++;
+  }
+  return out;
+}
+
+function tokenizePython(source) {
+  const rawTokens = [];
+  let line = 1;
+  let i = 0;
+  let parenDepth = 0;
+  const len = source.length;
+
+  while (i < len) {
+    const ch = source[i];
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\f") { i++; continue; }
+    if (ch === "\n") { line++; i++; continue; }
+    if (ch === "\\" && source[i + 1] === "\n") { line++; i += 2; continue; }
+    if (ch === "#") {
+      while (i < len && source[i] !== "\n") i++;
+      continue;
+    }
+
+    // String prefix + quote
+    const prefixMatch = /^([fFrRuUbB]{0,2})("""|'''|"|')/.exec(source.slice(i, i + 5));
+    if (prefixMatch) {
+      const prefix = prefixMatch[1].toLowerCase();
+      const quote = prefixMatch[2];
+      const startLine = line;
+      const isRaw = prefix.includes("r");
+      const isFString = prefix.includes("f");
+      i += prefixMatch[0].length;
+      let body = "";
+      while (i < len) {
+        if (quote.length === 3) {
+          if (source.startsWith(quote, i)) { i += 3; break; }
+          if (source[i] === "\n") line++;
+          if (!isRaw && source[i] === "\\" && i + 1 < len) {
+            if (source[i + 1] === "\n") line++;
+            body += source[i] + source[i + 1];
+            i += 2;
+            continue;
+          }
+          body += source[i];
+          i++;
+        } else {
+          if (source[i] === quote) { i++; break; }
+          if (source[i] === "\n") { line++; break; }
+          if (!isRaw && source[i] === "\\" && i + 1 < len) {
+            if (source[i + 1] === "\n") line++;
+            body += source[i] + source[i + 1];
+            i += 2;
+            continue;
+          }
+          body += source[i];
+          i++;
+        }
+      }
+      rawTokens.push({
+        type: "string",
+        value: decodePythonStringBody(body, isRaw, isFString),
+        line: startLine,
+        endLine: line,
+        parenDepth,
+      });
+      continue;
+    }
+
+    if (/[a-zA-Z_]/.test(ch)) {
+      const startLine = line;
+      let val = "";
+      while (i < len && /[a-zA-Z0-9_]/.test(source[i])) { val += source[i]; i++; }
+      rawTokens.push({ type: "ident", value: val, line: startLine, endLine: line, parenDepth });
+      continue;
+    }
+
+    if (/[0-9]/.test(ch)) {
+      const startLine = line;
+      let val = "";
+      while (i < len && /[0-9a-fA-FxXoObB._]/.test(source[i])) { val += source[i]; i++; }
+      rawTokens.push({ type: "number", value: val, line: startLine, endLine: line, parenDepth });
+      continue;
+    }
+
+    if (ch === "(" || ch === "[" || ch === "{") parenDepth++;
+    else if ((ch === ")" || ch === "]" || ch === "}") && parenDepth > 0) parenDepth--;
+
+    const two = source.slice(i, i + 2);
+    if (["==", "!=", "<=", ">=", "->", "**", "//", ":="].includes(two)) {
+      rawTokens.push({ type: "punct", value: two, line, endLine: line, parenDepth });
+      i += 2;
+      continue;
+    }
+
+    rawTokens.push({ type: "punct", value: ch, line, endLine: line, parenDepth });
+    i++;
+  }
+
+  // Coalesce adjacent Python string literals
+  const tokens = [];
+  for (const tok of rawTokens) {
+    const prev = tokens[tokens.length - 1];
+    if (
+      tok.type === "string" &&
+      prev?.type === "string" &&
+      (tok.parenDepth > 0 || tok.line === prev.endLine)
+    ) {
+      prev.value += tok.value;
+      prev.endLine = tok.endLine;
+    } else {
+      tokens.push(tok);
+    }
+  }
+  return tokens;
+}
+
+function findPyMatching(tokens, openIdx, openCh, closeCh) {
+  let depth = 0;
+  for (let i = openIdx; i < tokens.length; i++) {
+    if (tokens[i].type === "punct" && tokens[i].value === openCh) depth++;
+    else if (tokens[i].type === "punct" && tokens[i].value === closeCh) {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+export function extractPythonDiagnosticStrings(source) {
+  const tokens = tokenizePython(source);
+  const cyrillicRe = /[А-Яа-яЁё]/;
+  const results = [];
+
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+
+    // 1. raise Exc(...)
+    if (t.type === "ident" && t.value === "raise") {
+      let j = i + 1;
+      while (tokens[j]?.type === "ident") {
+        j++;
+        if (tokens[j]?.type === "punct" && tokens[j].value === ".") j++;
+        else break;
+      }
+      if (tokens[j]?.type === "punct" && tokens[j].value === "(") {
+        const closeIdx = findPyMatching(tokens, j, "(", ")");
+        if (closeIdx !== -1) {
+          let k = j + 1;
+          while (k < closeIdx) {
+            if (tokens[k].type === "string" && (tokens[k + 1]?.value === "," || tokens[k + 1]?.value === ")")) {
+              if (cyrillicRe.test(tokens[k].value)) {
+                results.push({ line: tokens[k].line, value: tokens[k].value, context: "raise" });
+              }
+              k++;
+              continue;
+            }
+            // Skip nested call/collection expressions and keyword args
+            if (tokens[k].type === "punct" && tokens[k].value === "(") {
+              const inner = findPyMatching(tokens, k, "(", ")");
+              k = inner === -1 ? k + 1 : inner + 1;
+            } else if (tokens[k].type === "punct" && tokens[k].value === "{") {
+              const inner = findPyMatching(tokens, k, "{", "}");
+              k = inner === -1 ? k + 1 : inner + 1;
+            } else if (tokens[k].type === "punct" && tokens[k].value === "[") {
+              const inner = findPyMatching(tokens, k, "[", "]");
+              k = inner === -1 ? k + 1 : inner + 1;
+            } else {
+              k++;
+            }
+          }
+        }
+      }
+      continue;
+    }
+
+    // 2. closed_message=...
+    if (
+      t.type === "ident" &&
+      t.value === "closed_message" &&
+      tokens[i + 1]?.type === "punct" &&
+      tokens[i + 1].value === "=" &&
+      tokens[i + 2]?.type === "string"
+    ) {
+      if (cyrillicRe.test(tokens[i + 2].value)) {
+        results.push({ line: tokens[i + 2].line, value: tokens[i + 2].value, context: "closed_message" });
+      }
+      continue;
+    }
+
+    // 3. ..._send(..., {"error": ...})
+    if (
+      t.type === "ident" &&
+      t.value === "_send" &&
+      tokens[i - 1]?.type === "punct" &&
+      tokens[i - 1].value === "." &&
+      tokens[i + 1]?.type === "punct" &&
+      tokens[i + 1].value === "("
+    ) {
+      const closeCall = findPyMatching(tokens, i + 1, "(", ")");
+      if (closeCall !== -1) {
+        for (let k = i + 2; k < closeCall; k++) {
+          if (tokens[k].type === "punct" && tokens[k].value === "{") {
+            const closeDict = findPyMatching(tokens, k, "{", "}");
+            if (closeDict === -1) continue;
+            // Scan top-level entries inside dict
+            let d = k + 1;
+            while (d < closeDict) {
+              if (
+                tokens[d].type === "string" &&
+                tokens[d].value === "error" &&
+                tokens[d + 1]?.type === "punct" &&
+                tokens[d + 1].value === ":" &&
+                tokens[d + 2]?.type === "string"
+              ) {
+                if (cyrillicRe.test(tokens[d + 2].value)) {
+                  results.push({ line: tokens[d + 2].line, value: tokens[d + 2].value, context: "_send.error" });
+                }
+                d += 3;
+                continue;
+              }
+              if (tokens[d].type === "punct" && ["(", "{", "["].includes(tokens[d].value)) {
+                const closeChar = tokens[d].value === "(" ? ")" : tokens[d].value === "{" ? "}" : "]";
+                const inner = findPyMatching(tokens, d, tokens[d].value, closeChar);
+                d = inner === -1 ? d + 1 : inner + 1;
+              } else {
+                d++;
+              }
+            }
+          }
+        }
+      }
+      continue;
+    }
+
+    // 4. ["weeklyReviewError"] = ...
+    if (
+      t.type === "punct" &&
+      t.value === "[" &&
+      tokens[i + 1]?.type === "string" &&
+      tokens[i + 1].value === "weeklyReviewError" &&
+      tokens[i + 2]?.type === "punct" &&
+      tokens[i + 2].value === "]" &&
+      tokens[i + 3]?.type === "punct" &&
+      tokens[i + 3].value === "=" &&
+      tokens[i + 4]?.type === "string"
+    ) {
+      if (cyrillicRe.test(tokens[i + 4].value)) {
+        results.push({ line: tokens[i + 4].line, value: tokens[i + 4].value, context: "weeklyReviewError" });
+      }
+    }
+  }
+
+  return results;
+}
+
+export async function checkServerErrorParity(interfacesWebDir, messagesPath) {
+  const entries = JSON.parse(await readFile(messagesPath, "utf8"));
+  const compiled = compileDiagnostics(entries);
+  const pyFiles = (await readdir(interfacesWebDir)).filter(f => f.endsWith(".py")).sort();
+  const missing = [];
+  let extractedCount = 0;
+
+  for (const pyName of pyFiles) {
+    const source = await readFile(path.join(interfacesWebDir, pyName), "utf8");
+    const items = extractPythonDiagnosticStrings(source);
+    extractedCount += items.length;
+    for (const item of items) {
+      const translated = translateDiagnostic(item.value, compiled);
+      if (/[А-Яа-яЁё]/.test(translated)) {
+        missing.push(`${pyName}:${item.line} (${item.context}): ${JSON.stringify(item.value)} -> ${JSON.stringify(translated)}`);
+      }
+    }
+  }
+  return { extractedCount, missing };
+}
+
+// --- Tests ---
 
 test("English workspace formats measurements and dates while preserving recorded statuses", () => {
   assert.equal(uiLocale, "en-US");
@@ -18,8 +518,8 @@ test("English workspace formats measurements and dates while preserving recorded
   assert.equal(progressText(12.5), "12.5%");
   assert.equal(quantity(1.25, "литра"), "1.25 литра");
   assert.equal(progressText(0.0001), "<0.01%");
-  assert.deepEqual(scheduleState({status:"закрыто"}, dayOf("2026-03-16")),
-    {kind:"closed", text:"Status in card · закрыто"});
+  assert.deepEqual(scheduleState({ status: "закрыто" }, dayOf("2026-03-16")),
+    { kind: "closed", text: "Status in card · закрыто" });
   assert.equal(kindPrefix("KR", "Key result 12"), "");
   assert.equal(kindPrefix("KR", "Ключевой результат 12"), "");
   assert.equal(kindPrefix("Objective", "Objective 12"), "");
@@ -29,9 +529,9 @@ test("English editor placeholders and prompts leave the selected text and vault 
   assert.equal(formatMarkdown("bold", "", 0, 0).replacement, "**text**");
   const ownerText = "Сохранить";
   assert.equal(formatMarkdown("bold", ownerText, 0, ownerText.length).replacement, "**Сохранить**");
-  const draft = reportRequestText({root:"/Vault/Материалы"}, {
-    template:{id:"owner", title:ownerText, body:""}, title:ownerText, body:"Карточка",
-    sources:[{path:"Notes/Русский.md", line:8, quote:"Следующий шаг", claim:"Личное"}],
+  const draft = reportRequestText({ root: "/Vault/Материалы" }, {
+    template: { id: "owner", title: ownerText, body: "" }, title: ownerText, body: "Карточка",
+    sources: [{ path: "Notes/Русский.md", line: 8, quote: "Следующий шаг", claim: "Личное" }],
   });
   assert.match(draft, /Template “Сохранить”, ID owner/);
   assert.match(draft, /Owner’s text\nКарточка/);
@@ -39,25 +539,70 @@ test("English editor placeholders and prompts leave the selected text and vault 
   assert.ok(draft.endsWith("/Vault/Материалы"));
 });
 
-test("all marked workspace copy has an English entry, including navigation and accessibility", async () => {
-  const web = new URL("../second_brain/web/", import.meta.url);
-  for (const name of await readdir(web)) {
-    if (!name.endsWith(".js") || name === "workspace-messages-en.js") continue;
-    const source = await readFile(new URL(name, web), "utf8");
-    for (const [, literal] of source.matchAll(/\buiText\(("(?:\\.|[^"\\])*")\)/g)) {
-      const key = JSON.parse(literal);
-      assert.ok(Object.hasOwn(enMessages, key), name + " is missing a translation for " + literal);
-    }
-  }
-  for (const [key, value] of Object.entries(enMessages)) {
-    assert.ok(value.trim() && !/[а-яё]/i.test(value), key);
-    assert.equal(value.match(/^\s*/)[0], key.match(/^\s*/)[0], key);
-    assert.equal(value.match(/\s*$/)[0], key.match(/\s*$/)[0], key);
-  }
-  const page = await readFile(new URL("en/workspace.html", web), "utf8");
+test("all marked workspace copy has an English entry with 0 dead keys across recursive web JS", async () => {
+  const report = await checkWorkspaceMessages(WEB_DIR, enMessages, INDIRECT_MESSAGE_ALLOWLIST);
+  assert.deepEqual(report.missingKeys, [], `Missing enMessages keys: ${JSON.stringify(report.missingKeys)}`);
+  assert.deepEqual(report.invalidAllowlistKeys, [], `Invalid allowlist entries: ${JSON.stringify(report.invalidAllowlistKeys)}`);
+  assert.deepEqual(report.deadKeys, [], `Dead enMessages keys found: ${JSON.stringify(report.deadKeys)}`);
+  assert.deepEqual(report.badTranslations, [], `Invalid enMessages translations: ${JSON.stringify(report.badTranslations)}`);
+
+  const page = await readFile(path.join(WEB_DIR, "en", "workspace.html"), "utf8");
   assert.match(page, /<html lang="en">/);
   assert.match(page, /href="#content">Skip to content/);
   assert.match(page, /aria-label="Second Brain — vault overview"/);
   assert.match(page, /aria-controls="workspace-nav"/);
   assert.doesNotMatch(page, /[а-яё]/i);
+});
+
+test("web adapter server diagnostics have complete English parity in web-messages.en.json", async () => {
+  const parity = await checkServerErrorParity(INTERFACES_WEB_DIR, WEB_MESSAGES_PATH);
+  assert.ok(parity.extractedCount >= 83, `Expected >= 83 extracted Python diagnostic strings, got ${parity.extractedCount}`);
+  assert.deepEqual(parity.missing, [], `Untranslated server diagnostics:\n${parity.missing.join("\n")}`);
+});
+
+test("i18n guardrails reject synthetic unused enMessages keys and missing server error translations", async () => {
+  const tmpRoot = await mkdtemp(path.join(os.tmpdir(), "sb-i18n-guard-"));
+  try {
+    const webDir = path.join(tmpRoot, "web");
+    const subDir = path.join(webDir, "sub");
+    const pyDir = path.join(tmpRoot, "py");
+    await mkdir(subDir, { recursive: true });
+    await mkdir(pyDir, { recursive: true });
+
+    await writeFile(path.join(webDir, "main.js"), 'uiText("Привет");\n', "utf8");
+    await writeFile(path.join(subDir, "nested.js"), 'uiText("Отсутствует");\nuiText(\'Missing\');\n', "utf8");
+
+    const messages = {
+      "Привет": "Hello",
+      "Мёртвый ключ": "Dead key",
+    };
+    const msgReport = await checkWorkspaceMessages(webDir, messages, new Set());
+    assert.deepEqual(msgReport.missingKeys, [
+      { file: "sub/nested.js", key: "Отсутствует" },
+      { file: "sub/nested.js", key: "Missing" },
+    ]);
+    assert.deepEqual(msgReport.deadKeys, ["Мёртвый ключ"]);
+
+    const msgJsonPath = path.join(tmpRoot, "web-messages.en.json");
+    await writeFile(msgJsonPath, JSON.stringify({ "Переведённая ошибка": "Translated error" }), "utf8");
+    await writeFile(
+      path.join(pyDir, "handler.py"),
+      [
+        'def handle():',
+        '    raise ValueError("Непереведённая ошибка")',
+        '    self._send(400, {"error": f"Непереведённая f-ошибка {x}"})',
+        '    closed_message="Закрыто без перевода"',
+        '    out["weeklyReviewError"] = "Ошибка обзора без перевода"',
+        '    ok = ("Переведённая ошибка")',
+        '    raise RuntimeError("Переведённая ошибка")',
+      ].join("\n"),
+      "utf8",
+    );
+
+    const pyReport = await checkServerErrorParity(pyDir, msgJsonPath);
+    assert.equal(pyReport.extractedCount, 5);
+    assert.equal(pyReport.missing.length, 4);
+  } finally {
+    await rm(tmpRoot, { recursive: true, force: true });
+  }
 });

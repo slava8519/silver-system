@@ -416,7 +416,7 @@ body.gantt-present .gantt-task, body.gantt-present .gantt-fold { min-height: 30p
   .gantt-grid tr > :first-child { width: 155px; }
   .gantt-list-grid td, .gantt-board table thead th { padding-inline: 6px; }
   .gantt-task { padding-left: 12px; font-size: 13px; }
-  .gantt-list-grid { font-size: 12px !important; }
+  .gantt-board table.gantt-list-grid { font-size: 12px; }
   .gantt-list-grid tr > :first-child { width: 150px; }
   .gantt-inspector, .gantt-overview { grid-template-columns: minmax(0,1fr); }
   .gantt-pane + .gantt-pane, .gantt-overview > div + div { border-left: 0; border-top: 1px solid var(--work-stroke); }

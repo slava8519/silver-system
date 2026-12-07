@@ -7,7 +7,7 @@ status: in_progress
 
 # План упрощения и консолидации фронтенда и UI `second-brain`
 
-Этот документ фиксирует **активный план (Волна 0 завершена; Волны 1–4 в работе)** по упрощению фронтенда ([second_brain/web/](../second_brain/web/workspace.html)), консолидации пользовательского интерфейса и синхронизации веб-слоя ([second_brain/interfaces/web/](../second_brain/interfaces/web/webserver.py)) после завершения серверных Волн 0–4 из [плана упрощения кодовой базы](codebase-simplification-plan.md). Все шаги сохраняют нулевые runtime-зависимости (`dependencies = []` в [pyproject.toml](../pyproject.toml)), отсутствие шага сборки/бандлера и полную проверяемость через `node --test tests/*.mjs`.
+Этот документ фиксирует **активный план (Волны 0–1 завершены; Волны 2–4 в работе)** по упрощению фронтенда ([second_brain/web/](../second_brain/web/workspace.html)), консолидации пользовательского интерфейса и синхронизации веб-слоя ([second_brain/interfaces/web/](../second_brain/interfaces/web/webserver.py)) после завершения серверных Волн 0–4 из [плана упрощения кодовой базы](codebase-simplification-plan.md). Все шаги сохраняют нулевые runtime-зависимости (`dependencies = []` в [pyproject.toml](../pyproject.toml)), отсутствие шага сборки/бандлера и полную проверяемость через `node --test tests/*.mjs`.
 
 Связанные документы: [план упрощения кодовой базы](codebase-simplification-plan.md) · [правила проекта](../AGENTS.md) · [дорожная карта](../ROADMAP.md) · [статус сессий](../NEXT-SESSION.md) · [архитектурные тесты Python](../tests/test_architecture.py) · [тесты языка оболочки](../tests/workspace-language.test.mjs) · [упаковка колеса](../tests/test_packaging.py).
 
@@ -63,7 +63,7 @@ status: in_progress
 
 ---
 
-## 3. Волна 1: Архитектурные «шлагбаумы» (ratchet-тесты в `node --test tests/*.mjs`)
+## 3. Волна 1: Архитектурные «шлагбаумы» (ratchet-тесты в `node --test tests/*.mjs`) ✅ Выполнена (07.12.2026)
 
 По аналогии с [tests/test_architecture.py](../tests/test_architecture.py) и [tests/architecture_baseline.json](../tests/architecture_baseline.json), прежде чем резать монолиты и переносить файлы, вводим **нуль-зависимые шлагбаумы-храповики** на встроенных модулях Node (`node:test`, `node:assert/strict`, `node:fs/promises`, `node:path`) — выполнение `< 100 мс`:
 
@@ -76,20 +76,20 @@ status: in_progress
    - **Единый транспорт:** прямой вызов `fetch("/api/...")` разрешён только в `shared/api.js` (пока — [workspace.js](../second_brain/web/workspace.js)).
 2. **Лимиты размера и длины функций (ratchet):**
    - **JS-файлы:** жёсткий лимит из [AGENTS.md](../AGENTS.md) `<= 650` строк и целевой потолок `<= 500` строк для логических модулей (для неразрезанных на момент Волны 1 монолитов — персональный потолок в `frontend_architecture_baseline.json`, который может **только уменьшаться**; словарь `workspace-messages-en.js` помечается как таблица данных до сплита в Волне 3).
-   - **JS-функции:** `<= 150` строк (лёгкий токенизатор со счётчиком глубины скобок, игнорирующий строки/комментарии/регулярки) с baseline-картой текущих `17` крупных функций, чтобы ни одна правка не дописывала код в `planningView` или `intakeViews`.
-   - **CSS-файлы:** целевой потолок `<= 450` строк на файл (исключения baseline только для `gantt.css` `837` и `ui-polish.css` `580` до Волн 2–3).
+   - **JS-функции:** `<= 150` строк (лёгкий токенизатор со счётчиком глубины скобок, игнорирующий строки/комментарии/регулярки) с baseline-картой текущих `19` крупных функций (против `17` в до-Волны-0 оценке), чтобы ни одна правка не дописывала код в `planningView` или `intakeViews`.
+   - **CSS-файлы:** целевой потолок `<= 450` строк на файл (исключения baseline только для `gantt.css` `834` и `ui-polish.css` `738`, до Волны 0 — `837` и `580`, до Волн 2–3).
 3. **Границы слоёв и fan-out:**
    - Модули будущего `shared/` (и текущие листовые примитивы `workspace-language.js`, `toast.js`, `theme.js`, `markdown-format.js`, `note-links.js`) имеют `0` импортов из доменных модулей и `app/`.
    - Доменные модули не импортируют корневой `workspace.js` / `app/workspace.js`.
    - Исходящий fan-out `workspace.js` и `gantt.js`: храповик от `23` / `16` к целевому потолку `<= 12` (остальные модули `<= 10`, после декомпозиции `<= 8`).
 4. **CSS-храповики:**
    - Проверка всех `var(--token)` с индексацией **как CSS, так и JS** (`style.setProperty("--...")` и строковых `"var(--...)"` в `gantt.js` для `--depth`, `--gantt-title-col`, `--gantt-grid-lines`, `--gantt-grid-line` / `--gantt-grid-line-color`): `0` неопределённых `--*` и `0` объявленных `--*` без чтений без ложных срабатываний на `gantt.js`.
-   - Потолок `!important` (**`25` объявлений / `22` строки** в baseline: `19/17` в `@media print` и `6/5` вне печати → `0` вне `@media print` / `[hidden]` / `reduced-motion`, начиная со снятия единственного `.gantt-list-grid` в `gantt.css:420`), учёт raw hex-литералов вне `tokens.css` (`635` → снижение по волнам) и запрет мёртвых CSS-классов без упоминаний в HTML/JS/Python.
-   - Запрет новых кросс-файловых патчей в `ui-polish.css` (`580` → `0` в Волне 2).
+   - Потолок `!important` (**`24` объявления** в baseline: `19` в `@media print` и `5` вне печати; до Волны 0 — `25` объявлений, `6` вне печати → `0` вне `@media print` / `[hidden]` / `reduced-motion`, начиная со снятия единственного `.gantt-list-grid` в `gantt.css:419`), учёт raw hex-литералов вне `tokens.css` (`638` в baseline, до Волны 0 — `635` → снижение по волнам) и запрет мёртвых CSS-классов без упоминаний в HTML/JS/Python.
+   - Запрет новых кросс-файловых патчей в `ui-polish.css` (`738` строк / `354` правил в baseline, до Волны 0 — `580` → `0` в Волне 2).
 5. **Паритет HTML, ассетов, бэкенд-якорей и i18n:**
    - Все локальные `/foo.css` и `/foo.js` в HTML-файлах и в `interfaces/web/{intake_web,guide_web,web_language}.py` реально существуют в `second_brain/web/`, а все `./*.js` импорты и именованные экспорты разрешаются без ошибок.
    - При наличии `workspace.html` и `en/workspace.html` — проверка синхронности `<link>`, `[data-page]` и якорей `<div class="masthead-utilities">`, `type="module" src="/workspace.js"`.
-   - Расширить [tests/workspace-language.test.mjs](../tests/workspace-language.test.mjs): рекурсивный обход `second_brain/web/**/*.js`, проверка **нуля неиспользуемых ключей** в `enMessages` с явным allowlist для **`24` ключей без буквального вызова `uiText("...")`** (небуквальные `uiText(...)` вызовы находятся в `relation-map.js` и `org-tree.js`, а остальные ключи из allowlist встречаются как строковые литералы в `gantt-rows.js`, `gantt.js`, `activity-help.js` и `teams.js` — остаётся `0` мёртвых ключей после очистки `9` лишних ключей в Волне 0), плюс тест паритета `77+` (`81`) серверных строк ошибок в [web-messages.en.json](../second_brain/web-messages.en.json).
+   - Расширить [tests/workspace-language.test.mjs](../tests/workspace-language.test.mjs): рекурсивный обход `second_brain/web/**/*.js` (`53` рабочих модуля + словарь `workspace-messages-en.js`), проверка **нуля неиспользуемых ключей** в `enMessages` (`1 553` записи = `1 529` буквальных `uiText("...")` + точный `allowlist` из **`24`** динамических ключей: `19` в `relation-map.js` и `5` в `org-tree.js`, `0` мёртвых ключей), плюс нуль-зависимый тест паритета **`83`** кириллических диагностических литералов из `second_brain/interfaces/web/*.py` в [web-messages.en.json](../second_brain/web-messages.en.json).
 
 ### 3.2. Опциональный dev-only статический анализ (без бандлера и без зависимостей)
 
@@ -265,7 +265,7 @@ second_brain/web/
 | Волна / подволна | Роль воркера | Рекомендуемая модель | Режим выполнения | Шлюз приёмки (gate) |
 |---|---|---|---|---|
 | **Волна 0 ✅** (мёртвые ключи/CSS, баг `auto`-темы, `--gantt-grid-line-color`, `16` переводов `web-messages.en.json`, `dom-fake.mjs` + `dom-fake.test.mjs`, `/api/plan/resolution` HTTP-тест, `markdown-editor.mjs` fix) | `fe-cleanup` | **Gemini 4 Neon (XHigh)** | Последовательно (`inherit`) | Пройдено: `node --test tests/*.mjs` (`120/120`), `unittest` (`739/739`, `0` skipped) |
-| **Волна 1** (`tests/frontend-architecture.test.mjs`, JS+CSS `var(--*)` и `24` allowlist i18n, baseline JSON, `AGENTS.md`, опц. `tsconfig.json`) | `fe-arch-guards` | **Gemini 4 Neon (XHigh)** | Последовательно (`inherit`) | Шлагбаум зелёный на baseline и ловит искусственные нарушения (SCC, размер, `var(--*)`, i18n) |
+| **Волна 1 ✅** (`gantt.css:419` `!important` снят, `tests/frontend-architecture.test.mjs` + `frontend_architecture_baseline.json`, JS+CSS `var(--*)` `66/66`, `24` allowlist i18n + `83` server diagnostics в `workspace-language.test.mjs`, `AGENTS.md`, `tsconfig.json`) | `fe-arch-guards` | **Gemini 4 Neon (XHigh)** | Последовательно (`inherit`) | Пройдено: шлагбаум зелёный на baseline и ловит все искусственные нарушения (SCC, размер, `var(--*)`, `!important`, dead CSS, глобалы, `innerHTML`, `fetch`, i18n) |
 | **Волна 2** (`shared/*` примитивы, `tokens.css` + `base.css` из `app.css`, единая тёмная тема + `about`/`guide`/`source`, снос `ui-polish.css`, `.source-lines`) | `fe-core-tokens` | **Gemini 4 Neon (XHigh)** | Последовательно (`inherit`) | `0` `ui-polish.css` и `0` `app.css`, `0` битых токенов, `node --test` + `test_about` + `test_packaging`/`test_mcp_server` + все `9` Chromium E2E тестов (`0` skipped) |
 | **Волна 3а** (декомпозиция `gantt.js`, `offplan-gantt.js`, `gantt-detail.js`, `gantt-okr.js`, сплит CSS на `gantt.css`/`gantt-panels.css`/`okr.css` без правки `workspace.css`/`workspace.html`) | `fe-decomp-gantt` | **Gemini 4 Neon (XHigh)** | Параллельно с `3б` только по непересекающимся файлам (`workspace: "share"`), иначе `3а → 3б` | Файлы `≤ 500` JS / `≤ 450` CSS, функции `≤ 150` L, `gantt` fan-out `≤ 12`, `0` SCC, `@media print` сохранён |
 | **Волна 3б** (декомпозиция `workspace.js`, `reports.js`, `intake.js`, `relation-map.js`, `report-forms.js`, `teams.js`, `project-activity.js`, `project-participation.js`, `batch.js`, `command-palette.js`, `workspace-messages-en.js`, эксклюзивно `workspace.css` + `<link>` в HTML + `.offplan-*` + baseline JSON) | `fe-decomp-views` | **Gemini 4 Carbon (High)** | Последовательно с `3а` на общих файлах (строго после слияния `3а` переносит `.offplan-*` в `gantt.css`, обновляет `<link>` в HTML и `baseline.json`) | `workspace.js ≤ 250` L и fan-out `≤ 12`, все функции `≤ 150` L, `workspace-language.test.mjs` зелёный |
@@ -298,4 +298,4 @@ second_brain/web/
 
 1. **Технологические ограничения неизменны:** сохраняются `dependencies = []` и `Requires-Dist: None` ([pyproject.toml](../pyproject.toml)), отсутствие сборщика/бандлера, тестирование на голом Node ESM (`node --test tests/*.mjs`), запрет прямого чтения `People/` и `Settings/Owner.md` и резервация префикса `/en/` для HTML-роутинга в [intake_web.py:310-322](../second_brain/interfaces/web/intake_web.py).
 2. **Обязательный E2E-контур в шлюзах:** все прогоны приёмки выполняются с `PATH="/opt/homebrew/bin:$PATH"`, чтобы `9` браузерных тестов Chromium CDP (`tests/browser/*.mjs`) выполнялись полностью без `skipped`.
-3. **Статус выполнения:** Волна 0 завершена и принята (`status: in_progress`); следующий этап по матрице из раздела 7 — **Волна 1 (`fe-arch-guards`)**. Волны запускаются строго последовательно при чистом `git status`.
+3. **Статус выполнения:** Волны 0–1 завершены и приняты (`status: in_progress`); следующий этап по матрице из раздела 7 — **Волна 2 (`fe-core-tokens`)**. Волны запускаются строго последовательно при чистом `git status`.
