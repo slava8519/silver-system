@@ -16,9 +16,9 @@ def _docs_dir():
     """Locate shipped Markdown guides in checkouts, editable installs, and installed packages."""
     here = Path(__file__).resolve()
     candidates = [
-        here.parents[1] / "docs",
-        here.parent / "docs",
-        here.parents[1] / "share" / "second-brain" / "docs",
+        here.parents[3] / "docs",
+        here.parents[2] / "docs",
+        here.parents[3] / "share" / "second-brain" / "docs",
         Path(sys.prefix) / "share" / "second-brain" / "docs",
     ]
     data_dir = sysconfig.get_path("data")

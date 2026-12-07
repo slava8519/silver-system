@@ -5,7 +5,7 @@ import re
 import unittest
 from urllib.parse import unquote, urlsplit
 
-from second_brain.guide_web import PAGES, SINGLE_LANG_PAGES, _link, handbook
+from second_brain.interfaces.web.guide_web import PAGES, SINGLE_LANG_PAGES, _link, handbook
 
 
 ROOT = Path(__file__).resolve().parents[1]

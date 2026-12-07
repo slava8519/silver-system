@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import sys
 
-from ...core import brief
+from ...core import api as brief
 
 
 def add_commands(commands):

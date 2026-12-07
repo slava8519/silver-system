@@ -14,7 +14,7 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from second_brain import guide_web
+from second_brain.interfaces.web import guide_web
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -111,11 +111,11 @@ class PackagingTests(unittest.TestCase):
         self.assertTrue((ROOT / "docs" / "macos-setup.md").is_file())
 
         with _temp_dir() as tmp:
-            fake_pkg = tmp / "venv" / "lib" / "python3.9" / "site-packages" / "second_brain" / "guide_web.py"
+            fake_pkg = tmp / "venv" / "lib" / "python3.9" / "site-packages" / "second_brain" / "interfaces" / "web" / "guide_web.py"
             fake_pkg.parent.mkdir(parents=True)
             fake_pkg.write_text("", encoding="utf-8")
             # A foreign site-packages/docs directory without guide.md must be ignored.
-            (fake_pkg.parents[1] / "docs").mkdir()
+            (fake_pkg.parents[3] / "docs").mkdir()
             prefix = tmp / "venv"
             installed_docs = prefix / "share" / "second-brain" / "docs"
             installed_docs.mkdir(parents=True)
@@ -217,7 +217,7 @@ class PackagingTests(unittest.TestCase):
             probe = f"""
 import http.client, json, threading
 from pathlib import Path
-from second_brain import guide_web, webserver
+from second_brain.interfaces.web import guide_web, webserver
 
 expected_docs = (Path({str(venv)!r}) / "share" / "second-brain" / "docs").resolve()
 assert guide_web.DOCS.resolve() == expected_docs, (guide_web.DOCS, expected_docs)
@@ -314,7 +314,7 @@ print("ISOLATED_OK")
                 [
                     str(tool_python),
                     "-c",
-                    "from second_brain import guide_web; print(guide_web.DOCS); "
+                    "from second_brain.interfaces.web import guide_web; print(guide_web.DOCS); "
                     "assert 'User guide' in guide_web.handbook('guide', 'en', '/guide?page=guide&lang=en')",
                 ],
                 cwd=outside,
@@ -348,7 +348,7 @@ print("ISOLATED_OK")
                 [
                     str(ed_venv / "bin" / "python"),
                     "-c",
-                    "from second_brain import guide_web; print(guide_web.DOCS.resolve())",
+                    "from second_brain.interfaces.web import guide_web; print(guide_web.DOCS.resolve())",
                 ],
                 cwd=outside,
                 env=env,

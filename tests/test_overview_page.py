@@ -13,7 +13,7 @@ from second_brain.core import storage
 from second_brain.vault import api as history_archive
 from second_brain.planning.api import Gantt, Planning
 from second_brain.projects import api as project_updates
-from second_brain.webserver import server
+from second_brain.interfaces.web.webserver import server
 
 
 class OverviewPageTests(unittest.TestCase):

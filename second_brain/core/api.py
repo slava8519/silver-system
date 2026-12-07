@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .brief import DEFAULT_LIMIT as DEFAULT_LIMIT
+from .brief import EXCERPT_LENGTH as EXCERPT_LENGTH
 from .brief import MAX_LIMIT as MAX_LIMIT
 from .brief import clip_fields as clip_fields
 from .brief import named_card as named_card
@@ -26,10 +27,15 @@ from .plan_transaction import recover as recover
 from .state_store import apply_revision as apply_revision
 from .state_store import effective_revision as effective_revision
 from .state_store import get_domain as get_domain
+from .state_store import read_bytes as read_bytes
 from .state_store import read_state as read_state
+from .state_store import state_path as state_path
 from .state_store import write_domain as write_domain
 from .state_store import write_domains as write_domains
+from .storage import GROUP_KINDS as GROUP_KINDS
 from .storage import KINDS as KINDS
+from .storage import PERSON_STATUSES as PERSON_STATUSES
+from .storage import TEAM_STATUSES as TEAM_STATUSES
 from .storage import create as create
 from .storage import direction_headers as direction_headers
 from .storage import edit as edit
@@ -40,6 +46,7 @@ from .storage import iter_records as iter_records
 from .storage import parse_record as parse_record
 from .storage import patch_header as patch_header
 from .storage import read_record as read_record
+from .storage import record_headers as record_headers
 from .storage import replace_bytes as replace_bytes
 from .storage import update as update
 from .storage import vault_language as vault_language
@@ -65,10 +72,13 @@ __all__ = [
     "ConflictError",
     "DEFAULT_LIMIT",
     "DirectionRecord",
+    "EXCERPT_LENGTH",
     "EvidenceRef",
+    "GROUP_KINDS",
     "HistoryMode",
     "KINDS",
     "MAX_LIMIT",
+    "PERSON_STATUSES",
     "PlanRow",
     "PrivacyMode",
     "ProjectRecord",
@@ -77,6 +87,7 @@ __all__ = [
     "SearchHit",
     "SearchScope",
     "StateDocument",
+    "TEAM_STATUSES",
     "TaskRecord",
     "UnmanagedMarkdown",
     "UnsupportedSchema",
@@ -105,11 +116,14 @@ __all__ = [
     "previous_versions",
     "prose_lines",
     "publish",
+    "read_bytes",
     "read_record",
     "read_state",
     "record",
+    "record_headers",
     "replace_bytes",
     "result_limit",
+    "state_path",
     "update",
     "vault_language",
     "vault_lock",

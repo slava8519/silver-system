@@ -7,14 +7,14 @@ from pathlib import Path
 from typing import Any, cast
 
 from . import report_web
-from .core import brief
-from .inbox import api as extract_text
-from .inbox.api import Batch, Capture, Inbox, Routing, inbox_activity
-from .people.api import People
-from .planning.api import Planning
-from .projects.api import close_desk, direction_overview, read_updates, write_update
-from .search.api import RelationMap, WorkspaceQuery, unified_search
-from .vault.api import Workspace, check_vault, overview_attention, promote_to_project, rotate
+from ...core import api as brief
+from ...inbox import api as extract_text
+from ...inbox.api import Batch, Capture, Inbox, Routing, inbox_activity
+from ...people.api import People
+from ...planning.api import Planning
+from ...projects.api import close_desk, direction_overview, read_updates, write_update
+from ...search.api import RelationMap, WorkspaceQuery, unified_search
+from ...vault.api import Workspace, check_vault, overview_attention, promote_to_project, rotate
 
 
 def unified_search_payload(root: Path, params: Mapping[str, str]) -> dict[str, Any]:

@@ -1,6 +1,6 @@
 """Compact CLI for the readiness of work and the arithmetic of a period plan."""
 
-from ...core import brief
+from ...core import api as brief
 from ...okr.api import Progress
 
 

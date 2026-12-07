@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
 
-from .people.api import People, Teams, org_chain, org_tree, owner_context
+from ...people.api import People, Teams, org_chain, org_tree, owner_context
 
 _READ_PATHS = frozenset({
     "/api/teams",

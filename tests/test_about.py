@@ -8,7 +8,7 @@ import unittest
 from urllib.parse import unquote, urljoin, urlsplit
 
 from second_brain.core import storage
-from second_brain.webserver import server
+from second_brain.interfaces.web.webserver import server
 
 
 class PageLinks(HTMLParser):

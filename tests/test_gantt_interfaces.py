@@ -13,7 +13,7 @@ import unittest
 from examples.gantt_vault import generate
 from second_brain.core import storage
 from second_brain.planning.api import Gantt, GanttFeedback, Planning
-from second_brain.webserver import server
+from second_brain.interfaces.web.webserver import server
 
 
 class GanttInterfaces(unittest.TestCase):

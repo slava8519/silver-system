@@ -11,7 +11,7 @@ import unittest
 from urllib.parse import urlencode
 
 from second_brain.core import storage
-from second_brain.webserver import server
+from second_brain.interfaces.web.webserver import server
 
 
 class CaptureInterfaces(unittest.TestCase):

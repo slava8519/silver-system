@@ -14,13 +14,13 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import intake_web, planning_web, teams_web, web_language, work_control, workspace_web
-from .core.api import ConflictError, vault_language
-from .inbox.api import Capture, CaptureTooLarge, MAX_FILE_BYTES, MAX_TEXT_BYTES
-from .people.api import People
-from .search.api import WorkspaceQuery
-from .vault.api import Workspace
+from ...core.api import ConflictError, vault_language
+from ...inbox.api import Capture, CaptureTooLarge, MAX_FILE_BYTES, MAX_TEXT_BYTES
+from ...people.api import People
+from ...search.api import WorkspaceQuery
+from ...vault.api import Workspace
 
-WEB = Path(__file__).resolve().parent / "web"
+WEB = Path(__file__).resolve().parents[2] / "web"
 
 
 class VaultHTTPServer(ThreadingHTTPServer):

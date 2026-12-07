@@ -7,9 +7,9 @@ from pathlib import Path
 from typing import Any, cast
 
 from . import okr_web
-from .core import brief, storage, text_utils
-from .okr.api import KeyResults, Progress, enrich_card
-from .planning.api import (
+from ...core import api as core
+from ...okr.api import KeyResults, Progress, enrich_card
+from ...planning.api import (
     Cycles,
     Deadlines,
     Dependencies,
@@ -23,9 +23,9 @@ from .planning.api import (
     set_scope,
     work_events,
 )
-from .projects import api as projects_api
-from .projects.api import ProjectActivity, ProjectFeedback, ProjectGantt, ProjectMembership
-from .reports.api import published_issues
+from ...projects import api as projects_api
+from ...projects.api import ProjectActivity, ProjectFeedback, ProjectGantt, ProjectMembership
+from ...reports.api import published_issues
 
 _ROW_ACTIONS = frozenset({
     "/api/plan/task/edit",
@@ -68,11 +68,11 @@ _PLAN_OKR_WRITE_PATHS = frozenset({
 
 def okr_page(root: Path, identifier: str | None, *, catalog: bool) -> dict[str, Any]:
     service = KeyResults(root)
-    with storage.vault_lock(root, write=False):
+    with core.vault_lock(root, write=False):
         rows = service.list() if catalog else [service.show(identifier)]
         if rows:
             wanted = {row["direction"] for row in rows}
-            directions = {r["id"]: r["title"] for r in storage.record_headers(root, ("direction",), wanted)}
+            directions = {r["id"]: r["title"] for r in core.record_headers(root, ("direction",), wanted)}
             for row in rows:
                 row["directionTitle"] = directions.get(row["direction"])
         if catalog:
@@ -170,11 +170,11 @@ def plan_overview_read(
     if path == "/api/plan/activity":
         return cast("dict[str, Any]", ProjectActivity(root).catalog())
     if path in ("/api/plan/feedback", "/api/plan/project-history"):
-        limit, offset = int(data.get("limit", brief.DEFAULT_LIMIT)), int(data.get("offset", 0))
+        limit, offset = int(data.get("limit", core.DEFAULT_LIMIT)), int(data.get("offset", 0))
         if not 1 <= limit <= 100 or offset < 0:
             raise ValueError("Укажите от 1 до 100 записей и неотрицательное смещение.")
         if path.endswith("/feedback"):
-            return brief.page(GanttFeedback(root).pending(data.get("planId")), limit, offset)
+            return core.page(GanttFeedback(root).pending(data.get("planId")), limit, offset)
         if data.get("pending", "0") not in ("0", "1"):
             raise ValueError("Для несверенной истории укажите pending=1.")
         return cast("dict[str, Any]", ProjectFeedback(root).history(identifier, pending=data.get("pending") == "1", limit=limit, offset=offset))
@@ -214,9 +214,9 @@ def plan_overview_read(
         return cast("dict[str, Any]", Progress(root).readiness(identifier, limit=limit, offset=offset))
     if path == "/api/plan/okr-options":
         planning = Planning(root)
-        with storage.vault_lock(root, write=False):
+        with core.vault_lock(root, write=False):
             records: dict[str, dict[str, Any]] = {
-                r["id"]: dict(r) for r in storage.record_headers(root, ("direction", "project"))
+                r["id"]: dict(r) for r in core.record_headers(root, ("direction", "project"))
             }
             empty: dict[str, Any] = {}
             tasks = [{key: task[key] for key in ("id", "title", "direction", "project")} for task in planning.tasks()]
@@ -262,19 +262,19 @@ def plan_detail_read(root: Path, path: str, data: Mapping[str, Any]) -> dict[str
         return cast("dict[str, Any]", GanttGroups(root).detail(data.get("planId"), data.get("kind"), identifier, limit=limit, offset=offset))
     if path == "/api/plan/task-location":
         planning = Planning(root)
-        with storage.vault_lock(root, write=False):
+        with core.vault_lock(root, write=False):
             row = planning.task(identifier)
             return {"id": row["id"], "path": row["path"], "plans": planning.plans_for_task(identifier)}
     if path == "/api/plan/tasks":
         limit, offset = int(data.get("limit", 10)), int(data.get("offset", 0))
         if not 1 <= limit <= 100 or offset < 0:
             raise ValueError("Укажите от 1 до 100 работ и неотрицательное смещение.")
-        query = text_utils.normalize(data.get("match", "").strip())
+        query = core.normalize(data.get("match", "").strip())
         rows = (
             {key: row[key] for key in ("id", "title", "path", "kind", "project", "direction")}
-            for row in Planning(root).tasks() if query in text_utils.normalize(row["title"])
+            for row in Planning(root).tasks() if query in core.normalize(row["title"])
         )
-        return brief.page(rows, limit, offset)
+        return core.page(rows, limit, offset)
     if path == "/api/plan/dependencies":
         return cast("dict[str, Any]", Dependencies(root).links(identifier))
     if path == "/api/plan/events":
@@ -283,7 +283,7 @@ def plan_detail_read(root: Path, path: str, data: Mapping[str, Any]) -> dict[str
             raise ValueError("Укажите неотрицательное смещение.")
         card = Gantt(root).detail(identifier, all_entries=True)
         rows = (item for item in card["latest"] if not item.get("deleted"))
-        return {"revision": card["revision"], **brief.page(rows, 12, offset)}
+        return {"revision": card["revision"], **core.page(rows, 12, offset)}
     return None
 
 
@@ -474,26 +474,26 @@ def planning_request(
     if post and context_keys and path in _ROW_ACTIONS:
         if len(context_keys) != 1:
             raise ValueError("Укажите одно представление, из которого открыта работа.")
-        with storage.vault_lock(root, write=not path.endswith("/preview")):
+        with core.vault_lock(root, write=not path.endswith("/preview")):
             planning = Planning(root)
             if "projectId" in context_keys:
                 project_id = data["projectId"]
                 if not isinstance(project_id, str) or not project_id:
                     raise ValueError("Укажите проект.")
                 try:
-                    project = storage.read_record(storage.find_record(root, project_id))
+                    project = core.read_record(core.find_record(root, project_id))
                 except FileNotFoundError as error:
-                    raise storage.ConflictError("Карточка проекта больше недоступна. Обновите Гант.") from error
+                    raise core.ConflictError("Карточка проекта больше недоступна. Обновите Гант.") from error
                 if project["type"] != "project":
-                    raise storage.ConflictError("Карточка проекта изменилась. Обновите Гант.")
+                    raise core.ConflictError("Карточка проекта изменилась. Обновите Гант.")
                 if planning.task(data.get("id"))["project"] != project_id:
-                    raise storage.ConflictError("Работа больше не входит в этот проект. Обновите Гант.")
+                    raise core.ConflictError("Работа больше не входит в этот проект. Обновите Гант.")
             else:
                 plan = planning.view(data["planId"])
                 if plan["status"] == "closed":
-                    raise storage.ConflictError("План уже закрыт. Для изменения работы откройте текущую карточку.")
+                    raise core.ConflictError("План уже закрыт. Для изменения работы откройте текущую карточку.")
                 if not any(row["id"] == data.get("id") for row in plan["items"]):
-                    raise storage.ConflictError("Состав плана изменился. Откройте план заново.")
+                    raise core.ConflictError("Состав плана изменился. Откройте план заново.")
             return plan_data(
                 root,
                 path,

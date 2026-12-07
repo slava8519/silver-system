@@ -25,7 +25,7 @@ class WorkControlTests(unittest.TestCase):
 from pathlib import Path
 from unittest.mock import patch
 import sys
-from second_brain.webserver import serve
+from second_brain.interfaces.web.webserver import serve
 with patch.object(Path, 'home', return_value=Path(sys.argv[1])):
     serve(Path(sys.argv[2]), int(sys.argv[3]), mode='work')
 """

@@ -9,7 +9,7 @@ import unittest
 from second_brain.core import storage
 from second_brain.planning.api import Cycles, Dependencies, Gantt, Planning
 from second_brain.reports import api as reports
-from second_brain.webserver import server
+from second_brain.interfaces.web.webserver import server
 
 
 class MarkdownEditorBrowserTests(unittest.TestCase):

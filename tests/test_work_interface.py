@@ -11,7 +11,7 @@ from urllib.parse import quote
 from examples.working_vault import generate
 from second_brain.core import storage
 from second_brain.core.citations import source_fragment
-from second_brain.webserver import server
+from second_brain.interfaces.web.webserver import server
 
 
 class WorkingInterfaceTests(unittest.TestCase):

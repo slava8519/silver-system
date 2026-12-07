@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from ...core import brief
+from ...core import api as brief
 from ...projects import api as project_updates
 
 

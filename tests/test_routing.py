@@ -11,7 +11,7 @@ from second_brain.core import state_store, storage
 from second_brain.core.citations import state_sources
 from second_brain.inbox.api import Routing
 from second_brain.search.api import WorkspaceQuery
-from second_brain.webserver import server
+from second_brain.interfaces.web.webserver import server
 
 
 class DirectionRoutingTests(unittest.TestCase):

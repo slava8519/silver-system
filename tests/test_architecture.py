@@ -17,6 +17,33 @@ BASELINE_PATH = Path(__file__).resolve().with_name("architecture_baseline.json")
 DEFAULT_MAX_FILE_LINES = 650
 DEFAULT_MAX_FUNCTION_LINES = 150
 ATTR_CALL_BUILTINS = frozenset({"getattr", "setattr", "hasattr", "delattr"})
+MAX_ROOT_PYTHON_FILES = 5
+MAX_INTERFACE_FANOUT = 12
+INTERFACE_ENTRYPOINTS = (
+    "__main__",
+    "interfaces.cli.runner",
+    "interfaces.cli.subcommands",
+    "mcp_server",
+    "interfaces.mcp.mcp_server",
+    "interfaces.web.webserver",
+)
+DOMAIN_PACKAGES = frozenset({
+    "core",
+    "search",
+    "vault",
+    "inbox",
+    "people",
+    "projects",
+    "planning",
+    "okr",
+    "reports",
+})
+ALLOWED_CORE_INTERFACE_TARGETS = frozenset({
+    "core.api",
+    "core.archive_reader",
+    "core.citations",
+    "core.evidence",
+})
 
 
 def is_private_symbol(name: str) -> bool:
@@ -250,6 +277,53 @@ def find_reverse_layer_imports(package_dir: Path = PACKAGE_DIR) -> list[tuple[st
     return violations
 
 
+def find_root_python_files(package_dir: Path = PACKAGE_DIR) -> list[str]:
+    return sorted(
+        path.name
+        for path in package_dir.glob("*.py")
+        if "__pycache__" not in path.parts
+    )
+
+
+def find_interface_fanout_violations(
+    package_dir: Path = PACKAGE_DIR,
+    *,
+    entrypoints: tuple[str, ...] = INTERFACE_ENTRYPOINTS,
+    max_fanout: int = MAX_INTERFACE_FANOUT,
+) -> list[tuple[str, int, list[str]]]:
+    modules, edges = _module_import_graph(package_dir)
+    violations: list[tuple[str, int, list[str]]] = []
+    for mod in entrypoints:
+        if mod not in modules:
+            violations.append((mod, -1, []))
+            continue
+        direct = sorted(edges.get(mod, set()))
+        facades = [target for target in direct if target.split(".", 1)[0] in DOMAIN_PACKAGES]
+        if len(direct) > max_fanout or len(facades) > max_fanout:
+            violations.append((mod, len(direct), direct))
+    return violations
+
+
+def find_interface_non_facade_imports(package_dir: Path = PACKAGE_DIR) -> list[tuple[str, str]]:
+    modules, edges = _module_import_graph(package_dir)
+    violations: list[tuple[str, str]] = []
+    for caller in sorted(modules):
+        if not is_interface_module(caller):
+            continue
+        for target in sorted(edges.get(caller, ())):
+            if is_interface_module(target):
+                continue
+            domain = target.split(".", 1)[0]
+            if domain not in DOMAIN_PACKAGES:
+                continue
+            if domain == "core":
+                if target not in ALLOWED_CORE_INTERFACE_TARGETS:
+                    violations.append((caller, target))
+            elif target != f"{domain}.api":
+                violations.append((caller, target))
+    return violations
+
+
 def scan_private_accesses(
     package_dir: Path = PACKAGE_DIR,
 ) -> tuple[Counter[tuple[str, str, str]], dict[tuple[str, str, str], list[int]]]:
@@ -428,6 +502,30 @@ class ArchitectureTests(unittest.TestCase):
             f"Превышен потолок строк функции (key, lineno, lines, limit): {func_violations}",
         )
 
+    def test_root_python_file_count_within_ceiling(self):
+        root_files = find_root_python_files(PACKAGE_DIR)
+        self.assertLessEqual(
+            len(root_files),
+            MAX_ROOT_PYTHON_FILES,
+            f"В корне second_brain/ должно быть <= {MAX_ROOT_PYTHON_FILES} .py файлов: {root_files}",
+        )
+
+    def test_interface_entrypoint_fanout_within_ceiling(self):
+        violations = find_interface_fanout_violations(PACKAGE_DIR)
+        self.assertEqual(
+            violations,
+            [],
+            f"Превышен лимит fan-out интерфейсных точек входа (<= {MAX_INTERFACE_FANOUT}): {violations}",
+        )
+
+    def test_interfaces_only_import_domain_facades(self):
+        violations = find_interface_non_facade_imports(PACKAGE_DIR)
+        self.assertEqual(
+            violations,
+            [],
+            f"Интерфейсы должны импортировать домены только через фасады <domain>.api: {violations}",
+        )
+
 
 def _write_pkg_files(pkg_dir: Path, files: dict[str, str]) -> Path:
     pkg_dir.mkdir(parents=True, exist_ok=True)
@@ -597,6 +695,76 @@ class RatchetGuardUnitTests(unittest.TestCase):
                 },
             )
             self.assertEqual(find_circular_imports(pkg), [["a.x", "b.y"]])
+
+    def test_rejects_excess_root_python_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ok_pkg = _write_pkg_files(
+                Path(tmp) / "ok" / "second_brain",
+                {"__init__.py": "", "__main__.py": "", "mcp_server.py": ""},
+            )
+            self.assertEqual(len(find_root_python_files(ok_pkg)), 3)
+            self.assertLessEqual(len(find_root_python_files(ok_pkg)), MAX_ROOT_PYTHON_FILES)
+
+            bad_pkg = _write_pkg_files(
+                Path(tmp) / "bad" / "second_brain",
+                {"__init__.py": "", **{f"mod_{i}.py": "" for i in range(MAX_ROOT_PYTHON_FILES)}},
+            )
+            self.assertEqual(len(find_root_python_files(bad_pkg)), MAX_ROOT_PYTHON_FILES + 1)
+            self.assertGreater(len(find_root_python_files(bad_pkg)), MAX_ROOT_PYTHON_FILES)
+
+    def test_rejects_interface_fanout_over_ceiling(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ok_files = {"__init__.py": ""}
+            for i in range(MAX_INTERFACE_FANOUT):
+                ok_files[f"m{i}.py"] = ""
+            ok_files["__main__.py"] = "".join(f"from . import m{i}\n" for i in range(MAX_INTERFACE_FANOUT))
+            ok_pkg = _write_pkg_files(Path(tmp) / "ok" / "second_brain", ok_files)
+            self.assertEqual(find_interface_fanout_violations(ok_pkg, entrypoints=("__main__",)), [])
+
+            bad_files = {"__init__.py": ""}
+            for i in range(MAX_INTERFACE_FANOUT + 1):
+                bad_files[f"m{i}.py"] = ""
+            bad_files["__main__.py"] = "".join(f"from . import m{i}\n" for i in range(MAX_INTERFACE_FANOUT + 1))
+            bad_pkg = _write_pkg_files(Path(tmp) / "bad" / "second_brain", bad_files)
+            violations = find_interface_fanout_violations(bad_pkg, entrypoints=("__main__",))
+            self.assertEqual(len(violations), 1)
+            self.assertEqual(violations[0][0], "__main__")
+            self.assertEqual(violations[0][1], MAX_INTERFACE_FANOUT + 1)
+
+    def test_rejects_interface_non_facade_domain_imports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = _write_pkg_files(
+                Path(tmp) / "second_brain",
+                {
+                    "__init__.py": "",
+                    "core/__init__.py": "",
+                    "core/api.py": "",
+                    "core/citations.py": "",
+                    "core/storage.py": "",
+                    "planning/__init__.py": "",
+                    "planning/api.py": "",
+                    "planning/plan_core.py": "",
+                    "interfaces/__init__.py": "",
+                    "interfaces/web/__init__.py": "",
+                    "interfaces/web/ok.py": (
+                        "from ...core import api as core\n"
+                        "from ...core.citations import line_ref\n"
+                        "from ...planning import api as planning\n"
+                    ),
+                    "interfaces/cli/__init__.py": "",
+                    "interfaces/cli/bad.py": (
+                        "from ...core import storage\n"
+                        "from ...planning import plan_core\n"
+                    ),
+                },
+            )
+            self.assertEqual(
+                find_interface_non_facade_imports(pkg),
+                [
+                    ("interfaces.cli.bad", "core.storage"),
+                    ("interfaces.cli.bad", "planning.plan_core"),
+                ],
+            )
 
 
 if __name__ == "__main__":

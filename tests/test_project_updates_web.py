@@ -7,7 +7,7 @@ import unittest
 
 from second_brain.core import storage
 from second_brain.projects import api as project_updates
-from second_brain.webserver import server
+from second_brain.interfaces.web.webserver import server
 
 
 class ProjectUpdatesWebTests(unittest.TestCase):

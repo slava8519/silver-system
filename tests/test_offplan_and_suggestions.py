@@ -6,10 +6,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from second_brain import (
-    mcp_server,
-    webserver,
-)
+from second_brain import mcp_server
+from second_brain.interfaces.web import webserver
 from second_brain.core import storage
 from second_brain.vault import api as vault_check
 from second_brain.okr import okr, okr_links

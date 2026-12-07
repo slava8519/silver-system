@@ -6,10 +6,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from second_brain import (
-    mcp_server,
-    webserver,
-)
+from second_brain import mcp_server
+from second_brain.interfaces.web import webserver
 from second_brain.core import storage
 from second_brain.vault import api as history_archive
 from second_brain.vault import api as lifecycle

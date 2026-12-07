@@ -23,7 +23,7 @@ from second_brain.projects import api as project_updates
 from second_brain.reports import report_sources
 from second_brain.search import api as search
 from second_brain.search.api import WorkspaceQuery
-from second_brain import webserver
+from second_brain.interfaces.web import webserver
 
 
 class DirectionWorkspaceStage2Tests(unittest.TestCase):

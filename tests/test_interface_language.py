@@ -8,10 +8,10 @@ import threading
 import unittest
 from urllib.parse import quote
 
-from second_brain import web_language
+from second_brain.interfaces.web import web_language
 from second_brain.core import storage
 from second_brain.core.citations import line_ref
-from second_brain.webserver import server
+from second_brain.interfaces.web.webserver import server
 
 
 @contextmanager

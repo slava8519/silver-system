@@ -4,16 +4,16 @@ import argparse
 import json
 import sys
 
-from ...core import brief, text_utils
+from ...core import api as core
 
 
 def _paging(parser):
-    parser.add_argument("--limit", type=brief.result_limit, default=10)
-    parser.add_argument("--offset", type=brief.offset, default=0)
+    parser.add_argument("--limit", type=core.result_limit, default=10)
+    parser.add_argument("--offset", type=core.offset, default=0)
 
 
 def _plans_page(result, args):
-    plans = brief.page(result["plans"], args.limit, args.offset)
+    plans = core.page(result["plans"], args.limit, args.offset)
     return {**result, "plans": plans["items"], "plansTotal": plans["total"], "truncated": plans["truncated"]}
 
 
@@ -46,7 +46,7 @@ def _schedule(root, planning, args):
         if any(v is not None for v in (args.apply, args.reason, args.source, args.line, args.quote)) or args.owner_confirmed:
             raise ValueError("Для записи выберите --forecast, --completed или соответствующее снятие даты.")
         if args.history:
-            return brief.page(reversed(service.history(args.task_id)), args.limit, args.offset)
+            return core.page(reversed(service.history(args.task_id)), args.limit, args.offset)
         row = planning.task(args.task_id)
         return {key: row[key] for key in ("id", "title", "path", "baseline", "baselineLine", "due", "dueLine",
                                           "forecast", "forecastLine", "completed", "completedLine") if key in row}
@@ -90,7 +90,7 @@ def add_commands(commands):
     scenario.add_argument("task_id")
     scenario.add_argument("--forecast", required=True, metavar="YYYY-MM-DD")
     scenario.add_argument("--apply", metavar="REV", help="сохранить прогнозы из подтверждённого расчёта")
-    scenario.add_argument("--plans-offset", type=brief.offset, default=0, help="смещение в списках планов строк")
+    scenario.add_argument("--plans-offset", type=core.offset, default=0, help="смещение в списках планов строк")
     _paging(scenario)
 
     tasks = commands.add_parser("task-list", help="найти задачи по названию, направлению или проекту")
@@ -153,13 +153,13 @@ def _dependency_command(root, args):
     service = Dependencies(root)
     if args.command == "task-dependency":
         if args.history:
-            return brief.page(reversed(service.history(args.task_id)), args.limit, args.offset)
+            return core.page(reversed(service.history(args.task_id)), args.limit, args.offset)
         if args.add is None and args.remove is None:
             result = service.links(args.task_id)
         else:
             result = service.link(args.task_id, args.add or args.remove, remove=args.remove is not None)
         for group in ("predecessors", "successors"):
-            page = brief.page(result[group], args.limit, args.offset)
+            page = core.page(result[group], args.limit, args.offset)
             result[group] = page["items"]
             result[group + "Total"] = page["total"]
             result[group + "Truncated"] = page["truncated"]
@@ -168,10 +168,10 @@ def _dependency_command(root, args):
         result = service.preview(args.task_id, args.forecast)
     else:
         result = service.apply(args.task_id, args.forecast, args.apply)
-    page = brief.page(result["rows"], args.limit, args.offset)
+    page = core.page(result["rows"], args.limit, args.offset)
     rows = []
     for row in page["items"]:
-        plans = brief.page(row["plans"], brief.DEFAULT_LIMIT, args.plans_offset)
+        plans = core.page(row["plans"], core.DEFAULT_LIMIT, args.plans_offset)
         rows.append({**row, "plans": plans["items"], "plansTotal": plans["total"], "plansTruncated": plans["truncated"]})
     return {**result, "rows": rows, "rowsTotal": page["total"], "truncated": page["truncated"]}
 
@@ -190,7 +190,7 @@ def run(root, args):
         feedback = GanttFeedback(root)
         if command == "gantt-reviewed":
             return feedback.acknowledge(args.record_id, args.token)
-        return brief.page(feedback.pending(args.plan), args.limit, args.offset)
+        return core.page(feedback.pending(args.plan), args.limit, args.offset)
     if command in {"gantt-row", "gantt-edit"}:
         from ...planning.api import Gantt
         gantt = Gantt(root)
@@ -221,7 +221,7 @@ def run(root, args):
             raise ValueError("Для строки плана, цели, КР или группы укажите --kind и --plan.")
         row = gantt.detail(args.row_id, all_entries=True)
         entries = (e for e in row["latest"] if not args.manual or e["manual"])
-        page = brief.page(entries, args.limit, args.offset)
+        page = core.page(entries, args.limit, args.offset)
         return {**{key: row[key] for key in ("id", "title", "kind", "revision", "path", "start", "due",
                                              "forecast", "completed", "brief", "baseline", "baselineLine", "readiness") if key in row},
                 "latest": page["items"], "latestTotal": page["total"], "truncated": page["truncated"]}
@@ -238,10 +238,10 @@ def run(root, args):
                     and (not args.direction or item["direction"] == args.direction))
         else:
             rows = planning.plans()
-        query = text_utils.normalize(args.match.strip())
-        result = brief.page((item for item in rows if query in text_utils.normalize(item["title"])), args.limit, args.offset)
+        query = core.normalize(args.match.strip())
+        result = core.page((item for item in rows if query in core.normalize(item["title"])), args.limit, args.offset)
         for item in result["items"]:
-            brief.clip_fields(item, ("title",))
+            core.clip_fields(item, ("title",))
             if command == "task-list":
                 item.pop("revision", None)
         return result
@@ -260,16 +260,16 @@ def run(root, args):
             plan_id = resolve_active_plan_id(root, args.plan_id or getattr(args, "plan_flag", None))
             plan = planning.view(plan_id)
         members = (row for row in plan["items"] if args.task is None or row["id"] == args.task)
-        page = brief.page(members, args.limit, args.offset)
+        page = core.page(members, args.limit, args.offset)
         for item in page["items"]:
             item.pop("revision", None)
-            brief.clip_fields(item, (field for field in ("title", "projectTitle", "directionTitle") if field in item))
+            core.clip_fields(item, (field for field in ("title", "projectTitle", "directionTitle") if field in item))
         return {**plan, **page, "planItemsTotal": len(plan["items"])}
 
     from ...planning.api import Deadlines
     deadlines = Deadlines(root)
     if command == "task-history":
-        return brief.page(reversed(deadlines.history(args.task_id)), args.limit, args.offset)
+        return core.page(reversed(deadlines.history(args.task_id)), args.limit, args.offset)
     due = None if args.clear else args.date
     if args.apply is None:
         result = deadlines.preview(args.task_id, due)

@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from examples.planning_vault import generate
-from second_brain.webserver import server
+from second_brain.interfaces.web.webserver import server
 
 
 class RelationMapWebTests(unittest.TestCase):

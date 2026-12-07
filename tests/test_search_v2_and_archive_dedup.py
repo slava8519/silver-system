@@ -7,10 +7,8 @@ import tempfile
 import unittest
 from contextlib import closing
 
-from second_brain import (
-    mcp_server,
-    web_language,
-)
+from second_brain import mcp_server
+from second_brain.interfaces.web import web_language
 from second_brain.interfaces.mcp import mcp_schemas
 from second_brain.core import (
     state_store,

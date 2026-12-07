@@ -16,7 +16,7 @@ def _page(data):
 
 
 def read(root, name, data, *, language=None):
-    from .reports import api as reports
+    from ...reports import api as reports
 
     if name == "issue-request":
         _fields(data, ("requestId",))
@@ -45,7 +45,7 @@ def read(root, name, data, *, language=None):
 
 
 def write(root, name, data, *, language=None):
-    from .reports import api as reports
+    from ...reports import api as reports
 
     if name == "template":
         _fields(data, ("title", "audience", "guidance", "body"), ("id", "revision", "requestId"))

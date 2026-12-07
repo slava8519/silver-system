@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 import uuid
 
-from .... import web_language
+from ...web import web_language
 
 
 SERVER_NAME = "second-brain"

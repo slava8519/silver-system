@@ -11,14 +11,14 @@ from typing import Any
 from urllib.parse import quote, unquote
 
 from . import report_web, web_language
-from .core import brief, state_store, storage
-from .core.citations import line_ref
+from ...core import api as core
+from ...core.citations import line_ref
 from .guide_web import handbook
-from .inbox.api import Batch, Inbox, Routing
-from .people.api import People, list_people
-from .planning.api import Gantt, Planning
-from .reports.api import read_issue_source
-from .search.api import WorkspaceQuery, visible_body_lines
+from ...inbox.api import Batch, Inbox, Routing
+from ...people.api import People, list_people
+from ...planning.api import Gantt, Planning
+from ...reports.api import read_issue_source
+from ...search.api import WorkspaceQuery, visible_body_lines
 
 STATIC_ASSET_EXTENSIONS = frozenset({".css", ".js", ".jpg", ".jpeg", ".webp", ".png", ".svg", ".ico", ".woff2"})
 STATIC_CACHE_CONTROL = "private, max-age=300"
@@ -87,7 +87,7 @@ def intake_or_people_route(
         if not 1 <= limit <= 100 or offset < 0:
             raise ValueError("Укажите от 1 до 100 записей и неотрицательное смещение.")
         rows = Batch(root).triage() if path.endswith("/triage") else Routing(root).rules()
-        return 200, brief.page(rows, limit, offset), "application/json; charset=utf-8", None
+        return 200, core.page(rows, limit, offset), "application/json; charset=utf-8", None
     if path == "/api/inbox/preview":
         payload = Inbox(root).preview(params.get("path", ""), int(params.get("start", 1)), int(params.get("limit", 30)))
         return 200, payload, "application/json; charset=utf-8", None
@@ -194,10 +194,10 @@ def show_source_document(
         elif kind == "task":
             path, raw, record, _ = Planning(root).find("task", record_id)
             if params.get("state", [None])[0] == "1":
-                state_raw = state_store.read_bytes(root, "task", record["id"])
+                state_raw = core.read_bytes(root, "task", record["id"])
                 if state_raw is None:
                     raise FileNotFoundError("Файл состояния работы не найден.")
-                path = state_store.state_path(root, "task", record["id"])
+                path = core.state_path(root, "task", record["id"])
                 lines = state_raw.decode("utf-8").splitlines()
             else:
                 lines = raw.decode("utf-8").splitlines()
@@ -206,7 +206,7 @@ def show_source_document(
             if number > len(lines) or line_ref(lines[number - 1]) != ref:
                 matches = [i for i, text in enumerate(lines, 1) if line_ref(text) == ref]
                 if len(matches) != 1:
-                    raise storage.ConflictError("Строка работы изменилась. Обновите обзор.")
+                    raise core.ConflictError("Строка работы изменилась. Обновите обзор.")
                 number = matches[0]
             source = {"start": number, "path": path.relative_to(root).as_posix()}
             visible = [(number, lines[number - 1])]
@@ -235,7 +235,7 @@ def show_source_document(
             request_path=request_path,
             language=language,
         )
-        return (409 if isinstance(error, storage.ConflictError) else 404), document, "text/html; charset=utf-8"
+        return (409 if isinstance(error, core.ConflictError) else 404), document, "text/html; charset=utf-8"
 
     rows: list[str] = []
     for n, line in visible:

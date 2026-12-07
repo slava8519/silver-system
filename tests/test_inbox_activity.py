@@ -13,7 +13,7 @@ from unittest.mock import patch
 from second_brain.core import storage
 from second_brain.inbox import inbox_activity as activity
 from second_brain.inbox.api import Batch, Capture
-from second_brain.webserver import server
+from second_brain.interfaces.web.webserver import server
 
 
 class InboxActivityTests(unittest.TestCase):

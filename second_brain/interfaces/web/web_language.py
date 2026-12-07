@@ -14,7 +14,7 @@ _SLOT = re.compile(r"(\{\d+\})")
 
 @lru_cache(maxsize=1)
 def _diagnostics():
-    entries = json.loads(Path(__file__).with_name("web-messages.en.json").read_text(encoding="utf-8"))
+    entries = json.loads((Path(__file__).resolve().parents[2] / "web-messages.en.json").read_text(encoding="utf-8"))
     patterns = []
     for template, translation in entries.items():
         parts = _SLOT.split(template)

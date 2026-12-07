@@ -1,6 +1,6 @@
 """Command-line navigation through the same direct links as the workspace map."""
 
-from ...core import brief
+from ...core import api as brief
 
 
 def add_commands(commands):

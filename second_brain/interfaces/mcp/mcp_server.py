@@ -17,7 +17,7 @@ from urllib.parse import quote
 import webbrowser
 
 from . import mcp_extensions, tool_registry
-from ... import web_language, webserver
+from ..web import web_language, webserver
 from ...core.api import vault_language
 from ...people.api import build_server_instructions
 from ...planning import api as planning

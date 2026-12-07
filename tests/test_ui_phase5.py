@@ -9,7 +9,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import urlencode
 
-from second_brain import webserver
+from second_brain.interfaces.web import webserver
 from second_brain.core import storage
 from second_brain.vault import check_snapshots
 from second_brain.inbox.api import Capture

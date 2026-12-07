@@ -10,20 +10,8 @@ import sqlite3
 import sys
 from typing import Any, cast
 
-from . import (
-    intake_cli,
-    okr_cli,
-    okr_progress_cli,
-    plan_tree,
-    planning_cli,
-    project_activity_cli,
-    project_updates_cli,
-    relation_map_cli,
-    report_cli,
-    teams_cli,
-)
-from ...core import brief, storage, text_utils
-from ...reports import api as reports
+from . import subcommands
+from ...core import api as core
 from ...search import api as search
 
 
@@ -72,16 +60,16 @@ def _add_core_commands(commands: argparse._SubParsersAction[argparse.ArgumentPar
     overview.add_argument("--day", help="материалы за день поступления ГГГГ-ММ-ДД или undated")
     overview.add_argument("--direction", metavar="ID", help="выбрать направление для --brief или --states")
     overview.add_argument("--folders", action="store_true", help="показать пути папок и число карточек и файлов в каждой")
-    overview.add_argument("--limit", type=brief.result_limit, help="число результатов на странице (1–100)")
-    overview.add_argument("--offset", type=brief.offset, help="сколько результатов пропустить")
+    overview.add_argument("--limit", type=core.result_limit, help="число результатов на странице (1–100)")
+    overview.add_argument("--offset", type=core.offset, help="сколько результатов пропустить")
     commands.add_parser("rebuild", help="пересобрать поисковый индекс из файлов")
     check = commands.add_parser("check", help="проверить целостность хранилища и связи с источниками")
-    check.add_argument("--limit", type=brief.result_limit, default=brief.DEFAULT_LIMIT, help="сколько замечаний показать после полного обхода (1–100)")
-    check.add_argument("--offset", type=brief.offset, default=0, help="сколько замечаний пропустить в выдаче")
+    check.add_argument("--limit", type=core.result_limit, default=core.DEFAULT_LIMIT, help="сколько замечаний показать после полного обхода (1–100)")
+    check.add_argument("--offset", type=core.offset, default=0, help="сколько замечаний пропустить в выдаче")
     check.add_argument("--snapshot", metavar="new|ID", help="сохранить результат или прочитать его страницу по ID")
     refresh = commands.add_parser("refresh-all", help="обновить все сводки и истории по подтверждённым записям")
-    refresh.add_argument("--limit", type=brief.result_limit, default=brief.DEFAULT_LIMIT, help="сколько замечаний показать после полного обхода (1–100)")
-    refresh.add_argument("--offset", type=brief.offset, default=0, help="сколько замечаний пропустить в выдаче")
+    refresh.add_argument("--limit", type=core.result_limit, default=core.DEFAULT_LIMIT, help="сколько замечаний показать после полного обхода (1–100)")
+    refresh.add_argument("--offset", type=core.offset, default=0, help="сколько замечаний пропустить в выдаче")
 
 
 def _add_record_search_commands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -94,10 +82,10 @@ def _add_record_search_commands(commands: argparse._SubParsersAction[argparse.Ar
     create.add_argument("--request-id", help="повторить то же создание с тем же ключом без дубликата")
     items = commands.add_parser("list", help="перечислить записи хранилища или направления")
     items.add_argument("--direction", metavar="ID")
-    items.add_argument("--type", choices=storage.KINDS, help="отобрать карточки одного типа")
+    items.add_argument("--type", choices=core.KINDS, help="отобрать карточки одного типа")
     items.add_argument("--match", metavar="ТЕКСТ", help="найти подстроку в названии или алиасе")
-    items.add_argument("--limit", type=brief.result_limit, help="число кандидатов (1–100, при фильтрации обычно 5)")
-    items.add_argument("--offset", type=brief.offset, help="сколько найденных карточек пропустить")
+    items.add_argument("--limit", type=core.result_limit, help="число кандидатов (1–100, при фильтрации обычно 5)")
+    items.add_argument("--offset", type=core.offset, help="сколько найденных карточек пропустить")
     show = commands.add_parser("show", help="прочитать запись и её версию")
     show.add_argument("id")
     show.add_argument("--brief", action="store_true", help="прочитать ревизию и поля карточки без основного текста")
@@ -147,14 +135,14 @@ def _add_analytics_capture_commands(commands: argparse._SubParsersAction[argpars
     suggest.add_argument("--plan", "--plan-id", dest="plan_id", metavar="ID")
     suggest.add_argument("--start", metavar="YYYY-MM-DD")
     suggest.add_argument("--end", metavar="YYYY-MM-DD")
-    suggest.add_argument("--limit", type=brief.result_limit, default=20)
+    suggest.add_argument("--limit", type=core.result_limit, default=20)
     unpackaged = commands.add_parser("unpackaged-activity", help="показать подтверждённую работу вне текущих КР")
     unpackaged.add_argument("--start", metavar="YYYY-MM-DD")
     unpackaged.add_argument("--end", metavar="YYYY-MM-DD")
     unpackaged.add_argument("--direction", metavar="ID")
     unpackaged.add_argument("--plan", "--plan-id", dest="plan_id", metavar="ID")
-    unpackaged.add_argument("--limit", type=brief.result_limit, default=20)
-    unpackaged.add_argument("--offset", type=brief.offset, default=0)
+    unpackaged.add_argument("--limit", type=core.result_limit, default=20)
+    unpackaged.add_argument("--offset", type=core.offset, default=0)
     pevents = commands.add_parser("period-events", help="собрать подтверждённые события направлений и проектов за период")
     pevents.add_argument("--start", required=True, metavar="YYYY-MM-DD")
     pevents.add_argument("--end", required=True, metavar="YYYY-MM-DD")
@@ -162,15 +150,15 @@ def _add_analytics_capture_commands(commands: argparse._SubParsersAction[argpars
     pevents.add_argument("--no-directions", action="store_true", help="исключить события карточек направлений")
     pevents.add_argument("--no-projects", action="store_true", help="исключить события проектов")
     pevents.add_argument("--include-desk", action="store_true", help="добавить открытые пункты «На столе»")
-    pevents.add_argument("--limit", type=brief.result_limit, default=20)
-    pevents.add_argument("--offset", type=brief.offset, default=0)
+    pevents.add_argument("--limit", type=core.result_limit, default=20)
+    pevents.add_argument("--offset", type=core.offset, default=0)
     preview = commands.add_parser("person-review", help="собрать сводный пакет фактов, проектов и событий по человеку")
     preview.add_argument("id", nargs="?")
     preview.add_argument("--id", dest="id_flag", metavar="ID", help="ID человека")
     preview.add_argument("--start", metavar="YYYY-MM-DD")
     preview.add_argument("--end", metavar="YYYY-MM-DD")
     preview.add_argument("--personal", action="store_true", help="включить личные наблюдения (только по явному запросу)")
-    preview.add_argument("--limit", type=brief.result_limit, default=20)
+    preview.add_argument("--limit", type=core.result_limit, default=20)
     ocr_cmd = commands.add_parser("extract-text", help="извлечь текст из изображений, PDF, XLSX, DOCX, PPTX или Keynote (.key) в индексируемый Markdown")
     ocr_cmd.add_argument("path", help="относительный путь к файлу в Inbox/, Sources/Originals/ или Sources/Attachments/")
     ocr_cmd.add_argument("--force", action="store_true", help="перезаписать существующий .ocr.md")
@@ -200,17 +188,7 @@ def command_line() -> argparse.ArgumentParser:
     _add_core_commands(commands)
     _add_record_search_commands(commands)
     _add_analytics_capture_commands(commands)
-    intake_cli.add_commands(commands)
-    planning_cli.add_commands(commands)
-    okr_cli.add_commands(commands)
-    okr_progress_cli.add_commands(commands)
-    project_activity_cli.add_commands(commands)
-    project_updates_cli.add_commands(commands)
-    relation_map_cli.add_commands(commands)
-    report_cli.add_commands(commands)
-    plan_tree.add_commands(commands)
-    teams_cli.add_commands(commands)
-    reports.add_weekly_command(commands)
+    subcommands.add_subcommands(commands)
     _attach_json_alias(parser)
     return parser
 
@@ -230,7 +208,7 @@ def list_records(root: Path, args: argparse.Namespace) -> dict[str, Any] | list[
 
     match = None
     if args.match is not None:
-        match = text_utils.normalize(args.match.strip())
+        match = core.normalize(args.match.strip())
         if not match:
             raise ValueError("Укажите фрагмент названия или алиаса.")
 
@@ -240,51 +218,25 @@ def list_records(root: Path, args: argparse.Namespace) -> dict[str, Any] | list[
                 continue
             if args.type and record["type"] != args.type:
                 continue
-            if match and not any(match in text_utils.normalize(name) for name in (record["title"], *record["aliases"])):
+            if match and not any(match in core.normalize(name) for name in (record["title"], *record["aliases"])):
                 continue
             yield summary(root, path, record)
 
     with search_index.optional(root, allow_sync=False) as db:
         if args.direction:
             if db is None:
-                direction = storage.read_record(storage.find_record(root, args.direction))
+                direction = core.read_record(core.find_record(root, args.direction))
             else:
                 direction = search_index.find(db, args.direction)
             if direction["type"] != "direction":
                 raise ValueError("Для --direction требуется ID направления.")
-        records = search_index.records(root, db, kind=args.type, direction=args.direction) if db is not None else storage.iter_records(root)
+        records = search_index.records(root, db, kind=args.type, direction=args.direction) if db is not None else core.iter_records(root)
         if args.type or match or args.limit or args.offset is not None:
-            result = brief.page(candidates(records), args.limit or brief.DEFAULT_LIMIT, args.offset or 0)
+            result = core.page(candidates(records), args.limit or core.DEFAULT_LIMIT, args.offset or 0)
             for item in result["items"]:
-                brief.clip_fields(item, ("title",))
+                core.clip_fields(item, ("title",))
             return result
         return list(candidates(records))
-
-
-def _run_subcli(root: Path, args: argparse.Namespace) -> tuple[bool, Any]:
-    if getattr(args, "intake", False):
-        return True, intake_cli.run(root, args)
-    if getattr(args, "planning", False):
-        return True, planning_cli.run(root, args)
-    if getattr(args, "plan_tree", False):
-        return True, plan_tree.run(root, args)
-    if getattr(args, "okr", False):
-        return True, okr_cli.run(root, args)
-    if getattr(args, "okr_progress", False):
-        return True, okr_progress_cli.run(root, args)
-    if getattr(args, "project_activity", False):
-        return True, project_activity_cli.run(root, args)
-    if args.command in ("project-updates", "project-update", "project-history-archive"):
-        return True, project_updates_cli.run(root, args)
-    if args.command == "map":
-        return True, relation_map_cli.run(root, args)
-    if getattr(args, "teams", False):
-        return True, teams_cli.run(root, args)
-    if getattr(args, "reports", False):
-        return True, report_cli.run(root, args)
-    if args.command == "weekly-review":
-        return True, reports.run_weekly(root, args)
-    return False, None
 
 
 def _run_analytics_cli(root: Path, args: argparse.Namespace) -> tuple[bool, Any]:
@@ -352,17 +304,17 @@ def _run_overview(workspace: Any, root: Path, args: argparse.Namespace) -> dict[
             raise ValueError("Для сводок направлений выберите только --states.")
         from ...projects.api import direction_overview
 
-        return cast("dict[str, Any]", direction_overview(root, direction=args.direction, limit=args.limit or brief.DEFAULT_LIMIT, offset=args.offset or 0))
+        return cast("dict[str, Any]", direction_overview(root, direction=args.direction, limit=args.limit or core.DEFAULT_LIMIT, offset=args.offset or 0))
     if args.folders:
         if args.direction:
             raise ValueError("Папки относятся ко всему хранилищу. Уберите --direction.")
-        return brief.page(workspace.overview()["folders"], args.limit or brief.DEFAULT_LIMIT, args.offset or 0)
+        return core.page(workspace.overview()["folders"], args.limit or core.DEFAULT_LIMIT, args.offset or 0)
     if args.limit or args.offset is not None:
         raise ValueError("Для постраничного просмотра укажите --states или --folders.")
     if args.direction and not args.brief:
         raise ValueError("Для сводки по одному направлению укажите --brief.")
     result = workspace.overview()
-    return brief.overview(result, args.direction) if args.brief else cast("dict[str, Any]", result)
+    return core.overview(result, args.direction) if args.brief else cast("dict[str, Any]", result)
 
 
 def _run_workspace_crud(root: Path, args: argparse.Namespace) -> dict[str, Any]:
@@ -421,7 +373,7 @@ def _run_search_read(root: Path, args: argparse.Namespace) -> tuple[bool, Any]:
                 clipped = []
                 for hit in hits:
                     item = dict(hit)
-                    brief.clip_fields(item, ("title", "text"))
+                    core.clip_fields(item, ("title", "text"))
                     clipped.append(item)
                 hits = clipped
             result: dict[str, Any] = {"items": hits, "total": len(hits)}
@@ -431,7 +383,7 @@ def _run_search_read(root: Path, args: argparse.Namespace) -> tuple[bool, Any]:
                 from ...people import api as people_api
 
                 context = people_api.owner_context(root, limit=min(args.limit, 20))
-                result["ownerContext"] = brief.owner_context(context) if args.brief else context
+                result["ownerContext"] = core.owner_context(context) if args.brief else context
             return True, result
         hits = search.search(root, args.query, args.limit, history=args.history, warnings=warnings)
         for warning in warnings:
@@ -485,9 +437,9 @@ def _run_vault_commands(root: Path, args: argparse.Namespace) -> tuple[bool, Any
         if args.brief:
             from ...vault.api import Workspace
 
-            return True, brief.record(Workspace(root).get_record(args.id, current=True))
-        path = storage.find_record(root, args.id)
-        record = storage.read_record(path)
+            return True, core.record(Workspace(root).get_record(args.id, current=True))
+        path = core.find_record(root, args.id)
+        record = core.read_record(path)
         payload: dict[str, Any] = {**record, "path": path.relative_to(root).as_posix()}
         if payload["type"] == "project":
             payload["projectStart"] = payload.get("project_start")
@@ -498,11 +450,11 @@ def _run_vault_commands(root: Path, args: argparse.Namespace) -> tuple[bool, Any
 def run(args: argparse.Namespace) -> Any:
     root = args.vault.expanduser().absolute().resolve()
     if args.command == "work":
-        from ...webserver import serve
+        from ..web.webserver import serve
 
         return serve(root, args.port, language=args.lang)
     if args.command == "init":
-        storage.initialize(root, language=args.lang)
+        core.initialize(root, language=args.lang)
         result: dict[str, Any] = {"vault": str(root)}
         if getattr(args, "with_skills", False):
             from ...vault.api import install_skills
@@ -524,7 +476,7 @@ def run(args: argparse.Namespace) -> Any:
         return None
     if not root.is_dir():
         raise FileNotFoundError(f"Хранилище не найдено: {root}")
-    for handler in (_run_subcli, _run_analytics_cli, _run_vault_commands, _run_search_read):
+    for handler in (subcommands.run_subcommand, _run_analytics_cli, _run_vault_commands, _run_search_read):
         handled, outcome = handler(root, args)
         if handled:
             return outcome

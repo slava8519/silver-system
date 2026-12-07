@@ -3,7 +3,7 @@
 import argparse
 import json
 
-from ...core import brief, storage
+from ...core import api as core
 from ...people import api as people_api
 
 
@@ -27,7 +27,7 @@ def add_commands(commands):
     person.add_argument("--role", help="должность")
     person.add_argument("--focus", help="краткая зона ответственности")
     person.add_argument("--contacts", help="контакты (строка или JSON-список/словарь)")
-    person.add_argument("--status", choices=storage.PERSON_STATUSES, help="статус человека (active/inactive)")
+    person.add_argument("--status", choices=core.PERSON_STATUSES, help="статус человека (active/inactive)")
     person.add_argument("--manager", metavar="ID", help="ID прямого руководителя")
     person.add_argument("--alias", action="append", dest="aliases", help="дополнительное имя (можно повторять)")
     person.add_argument("--external-id", dest="external_id", help="внешний идентификатор")
@@ -35,11 +35,11 @@ def add_commands(commands):
     team = commands.add_parser("team-create", help="создать группу или подразделение")
     team.add_argument("name", help="название группы или подразделения")
     team.add_argument("--request-id", required=True, help="устойчивый ключ одного запроса на создание")
-    team.add_argument("--group-kind", dest="group_kind", choices=storage.GROUP_KINDS, help="тип узла оргструктуры")
+    team.add_argument("--group-kind", dest="group_kind", choices=core.GROUP_KINDS, help="тип узла оргструктуры")
     team.add_argument("--summary", help="зона ответственности подразделения (1–3 строки)")
     team.add_argument("--parent", metavar="ID", help="ID родительского подразделения")
     team.add_argument("--lead", action="append", dest="leads", metavar="ID", help="ID руководителя подразделения (можно повторять)")
-    team.add_argument("--status", choices=storage.TEAM_STATUSES, help="статус подразделения (active/archived)")
+    team.add_argument("--status", choices=core.TEAM_STATUSES, help="статус подразделения (active/archived)")
     team.add_argument("--alias", action="append", dest="aliases", help="алиас подразделения (можно повторять)")
     team.add_argument("--external-id", dest="external_id", help="внешний идентификатор")
 
@@ -70,11 +70,11 @@ def add_commands(commands):
     l_grp = team_update.add_mutually_exclusive_group()
     l_grp.add_argument("--lead", action="append", dest="leads", metavar="ID", default=argparse.SUPPRESS, help="ID руководителя (можно повторять)")
     l_grp.add_argument("--clear-leads", dest="leads", action="store_const", const=[], default=argparse.SUPPRESS)
-    team_update.add_argument("--group-kind", dest="group_kind", choices=storage.GROUP_KINDS, default=argparse.SUPPRESS)
+    team_update.add_argument("--group-kind", dest="group_kind", choices=core.GROUP_KINDS, default=argparse.SUPPRESS)
     s_grp = team_update.add_mutually_exclusive_group()
     s_grp.add_argument("--summary", default=argparse.SUPPRESS, help="описание подразделения (1–3 строки)")
     s_grp.add_argument("--clear-summary", dest="summary", action="store_const", const=None, default=argparse.SUPPRESS)
-    team_update.add_argument("--status", choices=storage.TEAM_STATUSES, default=argparse.SUPPRESS)
+    team_update.add_argument("--status", choices=core.TEAM_STATUSES, default=argparse.SUPPRESS)
     team_update.add_argument("--alias", action="append", dest="aliases", default=argparse.SUPPRESS)
     team_update.add_argument("--external-id", dest="external_id", default=argparse.SUPPRESS)
 
@@ -94,7 +94,7 @@ def add_commands(commands):
     m_grp = person_update.add_mutually_exclusive_group()
     m_grp.add_argument("--manager", metavar="ID", default=argparse.SUPPRESS, help="ID прямого руководителя")
     m_grp.add_argument("--clear-manager", dest="manager", action="store_const", const=None, default=argparse.SUPPRESS)
-    person_update.add_argument("--status", choices=storage.PERSON_STATUSES, default=argparse.SUPPRESS)
+    person_update.add_argument("--status", choices=core.PERSON_STATUSES, default=argparse.SUPPRESS)
     person_update.add_argument("--alias", action="append", dest="aliases", default=argparse.SUPPRESS)
     person_update.add_argument("--external-id", dest="external_id", default=argparse.SUPPRESS)
 
@@ -123,8 +123,8 @@ def add_commands(commands):
                                default=argparse.SUPPRESS, help="снять выбор " + label)
     context.add_argument("--revision", help="прочитанная ревизия настроек для записи")
     for parser in (listing, show, context):
-        parser.add_argument("--limit", type=brief.result_limit, default=10, help="число записей на странице при чтении")
-        parser.add_argument("--offset", type=brief.offset, default=0, help="сколько записей пропустить при чтении")
+        parser.add_argument("--limit", type=core.result_limit, default=10, help="число записей на странице при чтении")
+        parser.add_argument("--offset", type=core.offset, default=0, help="сколько записей пропустить при чтении")
     for parser in (person, team, listing, show, rename, member, team_update, person_update, org_tree_cmd, org_chain_cmd, org_sync_cmd, context):
         parser.set_defaults(teams=True)
 
@@ -177,7 +177,7 @@ def run(root, args):
             if key in ns
         }
         result = service.update(args.id, args.revision, **changes)
-        return brief.named_card({k: result[k] for k in ("id", "name", "path", "groupKind", "status", "summary", "parent", "leads", "revision", "total") if k in result})
+        return core.named_card({k: result[k] for k in ("id", "name", "path", "groupKind", "status", "summary", "parent", "leads", "revision", "total") if k in result})
     if args.command == "person-update":
         ns = vars(args)
         changes = {
@@ -186,16 +186,16 @@ def run(root, args):
             if key in ns
         }
         result = people_api.People(root).update(args.id, args.revision, **changes)
-        return brief.named_card({k: result[k] for k in ("id", "name", "path", "placement", "status", "role", "focus", "contacts", "manager", "revision") if k in result})
+        return core.named_card({k: result[k] for k in ("id", "name", "path", "placement", "status", "role", "focus", "contacts", "manager", "revision") if k in result})
     if args.command == "team-list":
         if args.person is not None:
             page = service.for_person(args.person, match=args.match, limit=args.limit, offset=args.offset)
         else:
             page = service.list(match=args.match, limit=args.limit, offset=args.offset)
-        return {**page, "items": [brief.named_card(team) for team in page["items"]]}
+        return {**page, "items": [core.named_card(team) for team in page["items"]]}
     if args.command == "team-show":
         team = service.show(args.id, limit=args.limit, offset=args.offset)
-        return {**brief.named_card(team), "members": [brief.named_card(member) for member in team["members"]]}
+        return {**core.named_card(team), "members": [core.named_card(member) for member in team["members"]]}
     if args.command == "owner-context":
         changes = {key: vars(args)[key] for key in ("owner", "team") if key in vars(args)}
         if changes:
@@ -203,10 +203,10 @@ def run(root, args):
                 raise ValueError("Для изменения укажите --revision из owner-context.")
             result = service.set_context(revision=args.revision, **changes)
             receipt = {key: result[key] for key in ("owner", "team", "ownerLine", "teamLine", "path", "revision", "total")}
-            return brief.owner_context(receipt)
+            return core.owner_context(receipt)
         if args.revision is not None:
             raise ValueError("С --revision укажите выбор владельца, команды или снятие выбора.")
-        return brief.owner_context(people_api.owner_context(root, limit=args.limit, offset=args.offset))
+        return core.owner_context(people_api.owner_context(root, limit=args.limit, offset=args.offset))
     if args.command == "person-create":
         result = service.create_person(
             args.name,
@@ -236,4 +236,4 @@ def run(root, args):
         result = service.rename(args.id, args.name, args.revision)
     else:
         result = service.member(args.id, args.person, present=args.present, revision=args.revision)
-    return brief.named_card({key: result[key] for key in ("id", "name", "path", "placement", "status", "groupKind", "revision", "total") if key in result})
+    return core.named_card({key: result[key] for key in ("id", "name", "path", "placement", "status", "groupKind", "revision", "total") if key in result})
