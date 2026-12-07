@@ -1,5 +1,5 @@
-import {uiText} from "./workspace-language.js";
-import {showToast} from "./toast.js";
+import {uiText} from "./shared/i18n.js";
+import {showToast} from "./shared/toast.js";
 import {copyText} from "./shared/clipboard.js";
 import {svgIcon} from "./shared/dom.js";
 import {readStorage, writeStorage} from "./shared/storage.js";

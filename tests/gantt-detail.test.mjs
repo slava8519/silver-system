@@ -4,7 +4,7 @@ import {dateText} from "../second_brain/web/gantt-axis.js";
 import {taskInspector} from "../second_brain/web/gantt-detail.js";
 import {snapshotInspector} from "../second_brain/web/gantt-cycle.js";
 import {evidence} from "../second_brain/web/gantt-okr-source.js";
-import {planSourceLink} from "../second_brain/web/note-links.js";
+import {planSourceLink} from "../second_brain/web/shared/note-links.js";
 import {createDocument, makeElement, makeUI} from "./helpers/dom-fake.mjs";
 
 const node = (tag, cls, text) => makeElement(tag, cls, text);

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {formatMarkdown} from "../second_brain/web/markdown-format.js";
-import {recordDocument, recordSection} from "../second_brain/web/record-document.js";
-import {reportDocument, reportPlainText} from "../second_brain/web/report-document.js";
+import {formatMarkdown} from "../second_brain/web/shared/markdown-format.js";
+import {recordDocument, recordSection} from "../second_brain/web/shared/record-document.js";
+import {reportDocument, reportPlainText} from "../second_brain/web/shared/report-document.js";
 import {createDocument, makeElement} from "./helpers/dom-fake.mjs";
 
 const body = [

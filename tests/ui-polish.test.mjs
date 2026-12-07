@@ -9,14 +9,14 @@ import {
   readThemePreference,
   resolvedDark,
   writeThemePreference
-} from "../second_brain/web/theme.js";
-import {showToast} from "../second_brain/web/toast.js";
+} from "../second_brain/web/shared/theme.js";
+import {showToast} from "../second_brain/web/shared/toast.js";
 import {
   filterQuickCommands,
   mountCommandPalette,
   quickCommands,
   searchResultRoute
-} from "../second_brain/web/command-palette.js";
+} from "../second_brain/web/app/command-palette.js";
 import {buildAttentionModel, renderOverviewAttention} from "../second_brain/web/overview-attention.js";
 import {createDocument, createMemoryStorage, makeElement, makeUI} from "./helpers/dom-fake.mjs";
 

@@ -1,4 +1,4 @@
-import {uiLocale, uiText} from "./workspace-language.js";
+import {uiLocale, uiText} from "./shared/i18n.js";
 export function checkSummary(result, counted) {
   const issues = counted(result.issues.total, [uiText("замечание"), uiText("замечания"), uiText("замечаний")]);
   if (result.status === "incomplete") return uiText("Проверка завершена частично. Зафиксировано ") + issues + ".";

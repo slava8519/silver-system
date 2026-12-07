@@ -1,5 +1,5 @@
-import {uiText} from "./workspace-language.js";
-import {button, node} from "./shared/dom.js";
+import {uiText} from "./i18n.js";
+import {button, node} from "./dom.js";
 let active = null;
 
 export function editorDialogOpen() {

@@ -1,4 +1,4 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./i18n.js";
 // Return one replacement so the textarea can apply a command in a single undo step.
 function edit(from, to, replacement, selectedFrom = 0, selectedTo = replacement.length) {
   return {from, to, replacement, selectionStart:from + selectedFrom, selectionEnd:from + selectedTo};

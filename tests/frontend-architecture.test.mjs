@@ -993,7 +993,7 @@ export async function findLayeringAndFanoutViolations(webDir, baseline) {
 
   for (const [rel, mod] of modules) {
     for (const target of mod.edges) {
-      if (target === "workspace.js" || target === "app/workspace.js") {
+      if ((target === "workspace.js" || target === "app/workspace.js") && !(rel === "workspace.js" && target === "app/workspace.js")) {
         reverseWorkspaceImports.push({ caller: rel, target });
       }
       if (isLeafOrShared(rel) && !isLeafOrShared(target)) {
@@ -1930,12 +1930,11 @@ export async function buildBaseline(webDir = WEB_DIR) {
     allowed_innerhtml_files: [],
     allowed_fetch_files: ["shared/api.js"],
     leaf_primitive_files: [
-      "workspace-language.js",
-      "toast.js",
-      "theme.js",
-      "markdown-format.js",
-      "note-links.js",
-      "workspace-messages-en.js",
+      "shared/i18n.js",
+      "shared/toast.js",
+      "shared/theme.js",
+      "shared/markdown-format.js",
+      "shared/note-links.js",
     ],
     entrypoint_files: entrypoints,
     data_table_js_files: sortObj(dataTableJsFiles),

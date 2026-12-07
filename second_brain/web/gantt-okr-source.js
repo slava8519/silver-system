@@ -1,4 +1,4 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {evidenceLink} from "./gantt-detail.js";
 
 export function evidence(ui, root, source) {

@@ -1,4 +1,4 @@
-import {uiText} from "../workspace-language.js";
+import {uiText} from "./i18n.js";
 import {button as domButton, labelled as domLabelled, node as domNode} from "./dom.js";
 
 /**

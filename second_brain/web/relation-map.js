@@ -1,4 +1,4 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {relationMapHelp} from "./relation-map-help.js";
 import {
   MAP_PAGE_SIZE,

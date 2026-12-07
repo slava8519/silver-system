@@ -1,5 +1,5 @@
-import {uiText} from "./workspace-language.js";
-import {documentForm} from "./document-form.js";
+import {uiText} from "./shared/i18n.js";
+import {documentForm} from "./shared/document-form.js";
 import {createReportEditor} from "./report-draft-store.js";
 import {sourceList} from "./report-source-list.js";
 import {issueForm} from "./report-issue-form.js";

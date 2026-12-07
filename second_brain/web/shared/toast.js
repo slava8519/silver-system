@@ -1,4 +1,4 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./i18n.js";
 
 let stack = null;
 

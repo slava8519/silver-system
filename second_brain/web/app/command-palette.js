@@ -1,5 +1,5 @@
-import {uiText} from "./workspace-language.js";
-import {editorDialogOpen} from "./editor-dialog.js";
+import {uiText} from "../shared/i18n.js";
+import {editorDialogOpen} from "../shared/editor-dialog.js";
 
 const TYPE_LABELS = () => ({
   direction: uiText("Направление"),

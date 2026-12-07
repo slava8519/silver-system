@@ -1,8 +1,8 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {formatUtcDateRange} from "./shared/date-format.js";
 import {cardLinks} from "./gantt-detail.js";
-import {copyControls} from "./report-document.js";
-import {recordDocument} from "./record-document.js";
+import {copyControls} from "./shared/report-document.js";
+import {recordDocument} from "./shared/record-document.js";
 
 const primary = "button button-primary", secondary = "button button-secondary";
 export const cadenceNames = {daily: uiText("Ежедневно"), weekly: uiText("Еженедельно"), biweekly: uiText("Раз в две недели"), monthly: uiText("Ежемесячно"), quarterly: uiText("Ежеквартально"), yearly: uiText("Ежегодно")};

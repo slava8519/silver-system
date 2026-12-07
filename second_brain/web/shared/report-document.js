@@ -1,5 +1,5 @@
-import {uiText} from "./workspace-language.js";
-export {copyControls} from "./shared/clipboard.js";
+import {uiText} from "./i18n.js";
+export {copyControls} from "./clipboard.js";
 // Vault Markdown is rendered with text nodes and a fixed set of elements.
 // A code span ends at a backtick run exactly as long as its opening run.
 const codeSpan = /(?<!`)(?<ticks>`+)(?!`)(?<code>.+?)(?<!`)\k<ticks>(?!`)/;

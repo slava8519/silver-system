@@ -1,5 +1,5 @@
-import {uiText} from "./workspace-language.js";
-import {obsidianOpenUrl} from "./shared/obsidian.js";
+import {uiText} from "./i18n.js";
+import {obsidianOpenUrl} from "./obsidian.js";
 import {reportDocument} from "./report-document.js";
 import {localNote, planSourceLink} from "./note-links.js";
 

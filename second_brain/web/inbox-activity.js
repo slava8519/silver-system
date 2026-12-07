@@ -1,4 +1,4 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {formatUtcDate} from "./shared/date-format.js";
 const kinds = {
   meeting: [uiText("Созвоны"), uiText("Созвон")], report: [uiText("Отчёты"), uiText("Отчёт")], thread: [uiText("Треды"), uiText("Тред")],

@@ -1,4 +1,4 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {readStorage, writeStorage} from "./shared/storage.js";
 import {calendarYear, dayOf} from "./gantt-axis.js";
 import {kindPrefix} from "./gantt-tree.js";

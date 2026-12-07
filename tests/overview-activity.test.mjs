@@ -9,7 +9,7 @@ import {
   projectEvents,
   projectUpdatesPanel,
 } from "../second_brain/web/project-updates.js";
-import {editorDialogOpen, leaveEditor} from "../second_brain/web/editor-dialog.js";
+import {editorDialogOpen, leaveEditor} from "../second_brain/web/shared/editor-dialog.js";
 
 test("mountInboxActivity loads day groups, lazy-expands day items, guards stale filter generation, and retries errors", async () => {
   const {doc, cleanup} = installDOM();

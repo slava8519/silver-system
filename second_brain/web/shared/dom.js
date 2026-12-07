@@ -1,4 +1,4 @@
-import {english} from "../workspace-language.js";
+import {english} from "./i18n.js";
 
 /**
  * @typedef {Object} ElementOptions

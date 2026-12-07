@@ -1,6 +1,6 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {todayLocalIso} from "./shared/date-format.js";
-import {copyControls} from "./report-document.js";
+import {copyControls} from "./shared/report-document.js";
 import {cadenceNames, period, route} from "./reports-catalog.js";
 
 const primary = "button button-primary";

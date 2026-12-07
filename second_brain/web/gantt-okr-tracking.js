@@ -1,4 +1,4 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {randomRequestId} from "./shared/api.js";
 import {editor, field} from "./gantt-okr-forms.js";
 import {sourcePicker} from "./gantt-okr-source.js";

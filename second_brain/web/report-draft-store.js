@@ -1,8 +1,8 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {randomRequestId} from "./shared/api.js";
 import {isConflictError} from "./shared/conflict.js";
 import {readSessionJson, writeSessionJson} from "./shared/storage.js";
-import {markdownEditor} from "./markdown-editor.js";
+import {markdownEditor} from "./shared/markdown-editor.js";
 
 const drafts = new Map();
 const unpersisted = new Set();

@@ -1,4 +1,4 @@
-import {boardURL} from "./gantt-okr-values.js";
+import {boardURL} from "../gantt-okr-values.js";
 
 // A bookmark has no in-app predecessor. Return to the nearest enclosing view.
 export function parentView(hash) {

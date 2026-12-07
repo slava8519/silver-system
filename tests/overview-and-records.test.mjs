@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {installDOM, makeUI} from "./helpers/dom-fake.mjs";
-import {newLink, newRecordURL, overviewPage, recordsPage} from "../second_brain/web/overview-page.js";
-import {recordPage} from "../second_brain/web/record-page.js";
-import {editPage} from "../second_brain/web/record-editor.js";
-import {editorDialogOpen, leaveEditor} from "../second_brain/web/editor-dialog.js";
+import {newLink, newRecordURL, overviewPage, recordsPage} from "../second_brain/web/app/overview-page.js";
+import {recordPage} from "../second_brain/web/app/record-page.js";
+import {editPage} from "../second_brain/web/app/record-editor.js";
+import {editorDialogOpen, leaveEditor} from "../second_brain/web/shared/editor-dialog.js";
 
 test("newRecordURL, newLink, overviewPage, and recordsPage cover filters, lazy direction states, and warnings", async () => {
   const {doc, hist, replaced, cleanup} = installDOM({initialHref: "http://127.0.0.1:8765/#overview"});

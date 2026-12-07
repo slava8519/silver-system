@@ -1,4 +1,4 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {createNumberFormatter, formatUtcDate} from "./shared/date-format.js";
 // Date-only fields are calendar days. A DST transition must occupy the same width as any other day.
 const dayMs = 86400000;

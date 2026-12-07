@@ -1,4 +1,4 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 const fields = [
   ["title", uiText("Название шаблона")], ["audience", uiText("Для кого предназначен отчёт")],
   ["guidance", uiText("Правила отбора и подачи")], ["body", uiText("Структура текста")]

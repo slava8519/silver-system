@@ -1,4 +1,4 @@
-import {uiLocale, uiText} from "./workspace-language.js";
+import {uiLocale, uiText} from "./shared/i18n.js";
 import {obsidianOpenUrl} from "./shared/obsidian.js";
 import {resultURL} from "./gantt-okr-values.js";
 import {recordedSpan} from "./gantt-rows.js";

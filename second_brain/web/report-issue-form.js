@@ -1,4 +1,4 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {createReportEditor} from "./report-draft-store.js";
 import {sourceList} from "./report-source-list.js";
 

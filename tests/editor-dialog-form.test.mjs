@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {installDOM, makeUI} from "./helpers/dom-fake.mjs";
-import {editorDialogOpen, guardEditor, leaveEditor, openEditorDialog} from "../second_brain/web/editor-dialog.js";
-import {documentForm} from "../second_brain/web/document-form.js";
+import {editorDialogOpen, guardEditor, leaveEditor, openEditorDialog} from "../second_brain/web/shared/editor-dialog.js";
+import {documentForm} from "../second_brain/web/shared/document-form.js";
 
 test("openEditorDialog supports full/compact sizes, singleton lock, Cmd/Ctrl+S, Escape discard flow, and trigger focus restore", () => {
   const {doc, win, cleanup} = installDOM();

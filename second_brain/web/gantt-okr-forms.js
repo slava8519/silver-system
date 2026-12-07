@@ -1,7 +1,7 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {randomRequestId} from "./shared/api.js";
 import {renderConflictAction} from "./shared/conflict.js";
-import {openEditorDialog} from "./editor-dialog.js";
+import {openEditorDialog} from "./shared/editor-dialog.js";
 
 // Each editor is built on demand so a board with many results keeps its reading view light.
 export function editor(ui, caption, submitText, build) {

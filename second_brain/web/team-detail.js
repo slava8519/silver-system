@@ -1,4 +1,4 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {renderOrgBreadcrumbs, renderOrgChainPanel} from "./org-tree.js";
 import {
   endpoint,

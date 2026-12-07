@@ -1,4 +1,4 @@
-import {uiLocale} from "../workspace-language.js";
+import {uiLocale} from "./i18n.js";
 
 const utcShortDate = new Intl.DateTimeFormat(uiLocale, {day: "numeric", month: "short", year: "numeric", timeZone: "UTC"});
 const utcLongDate = new Intl.DateTimeFormat(uiLocale, {day: "numeric", month: "long", year: "numeric", timeZone: "UTC"});

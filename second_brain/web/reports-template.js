@@ -1,4 +1,4 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {templateForm} from "./report-forms.js";
 import {templateChanges} from "./report-template-changes.js";
 import {route} from "./reports-catalog.js";

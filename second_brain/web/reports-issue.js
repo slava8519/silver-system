@@ -1,9 +1,9 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {isConflictError, renderConflictAction} from "./shared/conflict.js";
-import {documentForm} from "./document-form.js";
-import {markdownEditor} from "./markdown-editor.js";
+import {documentForm} from "./shared/document-form.js";
+import {markdownEditor} from "./shared/markdown-editor.js";
 import {cardLinks} from "./gantt-detail.js";
-import {copyControls, reportPlainText} from "./report-document.js";
+import {copyControls, reportPlainText} from "./shared/report-document.js";
 import {sourceList} from "./report-forms.js";
 import {issueStatusNames, period, publicationLabel, route} from "./reports-catalog.js";
 

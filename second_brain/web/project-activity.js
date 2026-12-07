@@ -1,4 +1,4 @@
-import {uiLocale, uiText} from "./workspace-language.js";
+import {uiLocale, uiText} from "./shared/i18n.js";
 import {archiveStamp, timestampDateText} from "./gantt-cycle.js";
 import {dateText, dayOf} from "./gantt-axis.js";
 import {cardLinks} from "./gantt-detail.js";

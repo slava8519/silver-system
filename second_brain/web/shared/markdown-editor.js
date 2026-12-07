@@ -1,4 +1,4 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./i18n.js";
 import {formatMarkdown} from "./markdown-format.js";
 import {reportDocument} from "./report-document.js";
 

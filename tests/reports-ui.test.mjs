@@ -17,7 +17,7 @@ import {seriesForm, templateForm} from "../second_brain/web/report-forms.js";
 import {createReportEditor} from "../second_brain/web/report-draft-store.js";
 import {sourceList} from "../second_brain/web/report-source-list.js";
 import {issueForm} from "../second_brain/web/report-issue-form.js";
-import {editorDialogOpen, leaveEditor} from "../second_brain/web/editor-dialog.js";
+import {editorDialogOpen, leaveEditor} from "../second_brain/web/shared/editor-dialog.js";
 
 test("reports-catalog handles publicationLabel, route, pagination, search requestSubmit, and prompt", async () => {
   const {doc, cleanup} = installDOM({initialHref: "http://127.0.0.1:8765/#reports"});

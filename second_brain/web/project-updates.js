@@ -1,9 +1,9 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {isConflictError} from "./shared/conflict.js";
-import {openEditorDialog} from "./editor-dialog.js";
-import {markdownEditor} from "./markdown-editor.js";
+import {openEditorDialog} from "./shared/editor-dialog.js";
+import {markdownEditor} from "./shared/markdown-editor.js";
 import {dateText} from "./gantt-axis.js";
-import {recordDocument} from "./record-document.js";
+import {recordDocument} from "./shared/record-document.js";
 
 export function projectUpdatesPanel(ui, project, afterSave) {
   const {node, button, notice} = ui;

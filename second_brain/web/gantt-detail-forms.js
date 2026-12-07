@@ -1,7 +1,7 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {isConflictError} from "./shared/conflict.js";
-import {openEditorDialog} from "./editor-dialog.js";
-import {markdownEditor} from "./markdown-editor.js";
+import {openEditorDialog} from "./shared/editor-dialog.js";
+import {markdownEditor} from "./shared/markdown-editor.js";
 import {dateLabels, dateText, isoDay, todayDay} from "./gantt-axis.js";
 import {readinessText} from "./gantt-detail-text.js";
 

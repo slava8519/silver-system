@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {installDOM, makeUI} from "./helpers/dom-fake.mjs";
-import {editorDialogOpen, leaveEditor} from "../second_brain/web/editor-dialog.js";
+import {editorDialogOpen, leaveEditor} from "../second_brain/web/shared/editor-dialog.js";
 import {planningView} from "../second_brain/web/gantt.js";
 import {dateText} from "../second_brain/web/gantt-axis.js";
 import {activityCatalog, catalogRows, matchingPlans, projectDates} from "../second_brain/web/project-activity.js";

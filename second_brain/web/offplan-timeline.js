@@ -1,4 +1,4 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {calendarYear, dateText, dayOf, fitWindow, intervalEnd, progressText, scheduleState, shortDay} from "./gantt-axis.js";
 import {buildTimelineLane, renderTimeAxisHeader} from "./gantt-board.js";
 import {openIncludeProjectDialog, openLinkTaskDialog} from "./offplan-dialogs.js";

@@ -1,9 +1,9 @@
-import {uiText} from "./workspace-language.js";
-import {randomRequestId} from "./shared/api.js";
-import {button, labelled, link, node, notice, option, pageHead, recordURL} from "./shared/dom.js";
-import {documentForm} from "./document-form.js";
-import {markdownEditor} from "./markdown-editor.js";
-import {recordDocument} from "./record-document.js";
+import {uiText} from "../shared/i18n.js";
+import {randomRequestId} from "../shared/api.js";
+import {button, labelled, link, node, notice, option, pageHead, recordURL} from "../shared/dom.js";
+import {documentForm} from "../shared/document-form.js";
+import {markdownEditor} from "../shared/markdown-editor.js";
+import {recordDocument} from "../shared/record-document.js";
 
 const typeNames = {direction: uiText("Направление"), project: uiText("Проект"), note: uiText("Заметка")};
 const fields = {status: uiText("Статус"), projectStart: uiText("Согласованное начало"), due: uiText("Срок"), nextStep: uiText("Следующий шаг")};

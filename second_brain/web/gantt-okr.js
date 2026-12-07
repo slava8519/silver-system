@@ -1,4 +1,4 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {boardURL} from "./gantt-okr-values.js";
 import {cardPage} from "./gantt-okr-detail.js";
 import {boardPage} from "./gantt-okr-board.js";

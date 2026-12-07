@@ -1,5 +1,5 @@
-import {uiText} from "./workspace-language.js";
-import {readStorage, writeStorage} from "./shared/storage.js";
+import {uiText} from "./i18n.js";
+import {readStorage, writeStorage} from "./storage.js";
 
 export const THEME_STORAGE_KEY = "second-brain:theme";
 export const THEME_MODES = ["auto", "light", "dark"];

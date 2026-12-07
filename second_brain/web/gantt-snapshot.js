@@ -1,7 +1,7 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {dateLabels, dateText} from "./gantt-axis.js";
 import {cardLinks} from "./gantt-detail.js";
-import {planSourceLink} from "./note-links.js";
+import {planSourceLink} from "./shared/note-links.js";
 import {readinessText} from "./gantt-detail-text.js";
 import {planScopeLabel} from "./gantt-scope.js";
 import {evidence} from "./gantt-okr-source.js";

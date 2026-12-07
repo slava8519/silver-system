@@ -1,9 +1,9 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {randomRequestId} from "./shared/api.js";
 import {isConflictError} from "./shared/conflict.js";
-import {openEditorDialog} from "./editor-dialog.js";
+import {openEditorDialog} from "./shared/editor-dialog.js";
 import {dateText} from "./gantt-axis.js";
-import {planSourceLink} from "./note-links.js";
+import {planSourceLink} from "./shared/note-links.js";
 
 export function newWorkForm(ui, plan, trigger, finish) {
   const {node, option, labelled, button, notice, api} = ui;

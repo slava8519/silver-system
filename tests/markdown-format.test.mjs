@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {formatMarkdown} from "../second_brain/web/markdown-format.js";
+import {formatMarkdown} from "../second_brain/web/shared/markdown-format.js";
 
 function apply(id, value, start, end = start) {
   const change = formatMarkdown(id, value, start, end);

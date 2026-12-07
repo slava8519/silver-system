@@ -1,4 +1,4 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {formatUtcDate} from "./shared/date-format.js";
 
 function sourceLink(ui, entry) {

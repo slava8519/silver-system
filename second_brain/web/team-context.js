@@ -1,4 +1,4 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {renderConflictAction} from "./shared/conflict.js";
 import {renderPager} from "./shared/pager.js";
 import {renderOrgBreadcrumbs} from "./org-tree.js";

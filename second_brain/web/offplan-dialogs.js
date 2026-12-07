@@ -1,7 +1,7 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {randomRequestId} from "./shared/api.js";
-import {showToast} from "./toast.js";
-import {openEditorDialog} from "./editor-dialog.js";
+import {showToast} from "./shared/toast.js";
+import {openEditorDialog} from "./shared/editor-dialog.js";
 
 export function openPromoteDialog(ui, candidate, trigger, onSaved) {
   const {api, node, button, labelled, notice} = ui;

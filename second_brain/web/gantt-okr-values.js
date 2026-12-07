@@ -1,4 +1,4 @@
-import {english, uiLocale, uiText} from "./workspace-language.js";
+import {english, uiLocale, uiText} from "./shared/i18n.js";
 import {dateText, progressText} from "./gantt-axis.js";
 
 export function observationDateText(value) {

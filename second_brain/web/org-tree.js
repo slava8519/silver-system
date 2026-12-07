@@ -1,4 +1,4 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 
 const teamURL = id => "#people?" + new URLSearchParams({team: id});
 const personURL = id => "#person/" + encodeURIComponent(id);

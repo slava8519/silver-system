@@ -1,5 +1,5 @@
-import {uiText} from "./workspace-language.js";
-import {openEditorDialog} from "./editor-dialog.js";
+import {uiText} from "./shared/i18n.js";
+import {openEditorDialog} from "./shared/editor-dialog.js";
 import {dateText, dayOf, timelineDates} from "./gantt-axis.js";
 import {cardLinks, rowInspector} from "./gantt-detail.js";
 import {snapshotInspector} from "./gantt-cycle.js";

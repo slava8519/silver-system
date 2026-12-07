@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {installDOM, makeUI} from "./helpers/dom-fake.mjs";
-import {markdownEditor} from "../second_brain/web/markdown-editor.js";
+import {markdownEditor} from "../second_brain/web/shared/markdown-editor.js";
 
 test("markdownEditor filters inlineOnly/minHeading, applies formatting with shortcuts and maxLength guard, and toggles preview", () => {
   const {doc, cleanup} = installDOM({platform: "MacIntel"});

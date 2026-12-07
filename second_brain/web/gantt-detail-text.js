@@ -1,6 +1,6 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {dateText, progressText} from "./gantt-axis.js";
-import {recordDocument} from "./record-document.js";
+import {recordDocument} from "./shared/record-document.js";
 
 // The semicolons in Markdown links, emphasis and code belong to those inline elements.
 function fieldValue(ui, content) {

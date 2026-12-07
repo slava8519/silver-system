@@ -1,4 +1,4 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {isConflictError} from "./shared/conflict.js";
 import {readSessionJson, writeSessionJson} from "./shared/storage.js";
 import {checkSummary, issueLocation} from "./vault-check.js";

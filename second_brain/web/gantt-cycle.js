@@ -1,6 +1,6 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {formatLocalDateTime} from "./shared/date-format.js";
-import {openEditorDialog} from "./editor-dialog.js";
+import {openEditorDialog} from "./shared/editor-dialog.js";
 import {dateLabels, dateText, dayOf, isoDay} from "./gantt-axis.js";
 import {cardLinks} from "./gantt-detail.js";
 

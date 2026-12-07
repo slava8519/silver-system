@@ -22,7 +22,7 @@ import {
   weightEditor,
 } from "../second_brain/web/gantt-okr-tracking.js";
 import {sourcePicker} from "../second_brain/web/gantt-okr-source.js";
-import {editorDialogOpen, leaveEditor} from "../second_brain/web/editor-dialog.js";
+import {editorDialogOpen, leaveEditor} from "../second_brain/web/shared/editor-dialog.js";
 
 test("okrLink and openOKR route to catalog, boardPage, and cardPage", async () => {
   const {doc, cleanup} = installDOM({initialHref: "http://127.0.0.1:8765/#okr?plan=pl1"});

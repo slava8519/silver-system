@@ -1,5 +1,5 @@
-import {uiText} from "./workspace-language.js";
-import {isConflictError} from "./shared/conflict.js";
+import {uiText} from "./i18n.js";
+import {isConflictError} from "./conflict.js";
 import {guardEditor, openEditorDialog} from "./editor-dialog.js";
 
 // A card and a report have different write operations, but share a draft, revision

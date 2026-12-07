@@ -1,4 +1,4 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {planScopeButton, planScopeLabel} from "./gantt-scope.js";
 import {archiveStamp, timestampDateText} from "./gantt-cycle.js";
 import {cardLinks} from "./gantt-detail.js";

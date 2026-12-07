@@ -1,6 +1,6 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {renderConflictAction} from "./shared/conflict.js";
-import {openEditorDialog} from "./editor-dialog.js";
+import {openEditorDialog} from "./shared/editor-dialog.js";
 
 export function planScopeLabel(exclusion) {
   return exclusion ? uiText("Вне расчёта · ") + exclusion.reason : "";

@@ -1,4 +1,4 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {timelineDates} from "./gantt-axis.js";
 import {svgIcon} from "./shared/dom.js";
 import {readJsonStorage, writeJsonStorage} from "./shared/storage.js";

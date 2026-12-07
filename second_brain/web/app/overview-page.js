@@ -1,11 +1,11 @@
-import {uiText} from "./workspace-language.js";
-import {button, counted, labelled, link, node, notice, option, pageHead, recordURL, section} from "./shared/dom.js";
-import {catalogSearchText} from "./project-activity.js";
-import {mountDirectionStates} from "./direction-states.js";
-import {mountInboxActivity} from "./inbox-activity.js";
-import {renderOverviewAttention} from "./overview-attention.js";
-import {renderOverviewCommands} from "./overview-commands.js";
-import {renderOverviewFolders} from "./overview-folders.js";
+import {uiText} from "../shared/i18n.js";
+import {button, counted, labelled, link, node, notice, option, pageHead, recordURL, section} from "../shared/dom.js";
+import {catalogSearchText} from "../project-activity.js";
+import {mountDirectionStates} from "../direction-states.js";
+import {mountInboxActivity} from "../inbox-activity.js";
+import {renderOverviewAttention} from "../overview-attention.js";
+import {renderOverviewCommands} from "../overview-commands.js";
+import {renderOverviewFolders} from "../overview-folders.js";
 
 const typeNames = {direction: uiText("Направление"), project: uiText("Проект"), note: uiText("Заметка")};
 const overviewTitle = uiText("Обзор хранилища");

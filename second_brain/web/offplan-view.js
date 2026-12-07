@@ -1,4 +1,4 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {todayDay} from "./gantt-axis.js";
 import {boardURL} from "./gantt-okr-values.js";
 import {offplanFitWindow, offplanZoomPeriod, renderOffplanTimeline} from "./offplan-timeline.js";

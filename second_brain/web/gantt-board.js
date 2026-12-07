@@ -1,4 +1,4 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {
   dateText, dayOf, intervalEnd, isoDay, monthBands, progressText, progressValue,
   scheduleMarks, scheduleState, shortDay, tickAlignments, ticks, timelineDates, visibleFill, windowTitle,
@@ -7,7 +7,7 @@ import {branchDates, initialFolds, kindPrefix, revealTask, treeRows} from "./gan
 import {describeRow, recordedSpan} from "./gantt-rows.js";
 import {planScopeLabel} from "./gantt-scope.js";
 import {attachColResizer} from "./gantt-present.js";
-import {editorDialogOpen} from "./editor-dialog.js";
+import {editorDialogOpen} from "./shared/editor-dialog.js";
 
 export {initialFolds};
 

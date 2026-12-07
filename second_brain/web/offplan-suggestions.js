@@ -1,5 +1,5 @@
-import {uiText} from "./workspace-language.js";
-import {showToast} from "./toast.js";
+import {uiText} from "./shared/i18n.js";
+import {showToast} from "./shared/toast.js";
 import {openCreateKrTaskDialog, openPromoteDialog} from "./offplan-dialogs.js";
 
 export function renderOkrCandidateItem(ui, cand, onApplied) {

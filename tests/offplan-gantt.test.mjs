@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {parentView} from "../second_brain/web/workspace-navigation.js";
-import {quickCommands} from "../second_brain/web/command-palette.js";
+import {parentView} from "../second_brain/web/app/workspace-navigation.js";
+import {quickCommands} from "../second_brain/web/app/command-palette.js";
 import {mountOkrBoardSuggestions, offplanGanttView} from "../second_brain/web/offplan-gantt.js";
 import {installDOM, makeElement, makeUI} from "./helpers/dom-fake.mjs";
 

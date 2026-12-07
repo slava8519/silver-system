@@ -1,4 +1,4 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {workEvents} from "./gantt-work-events.js";
 import {dateText} from "./gantt-axis.js";
 import {dependencySection, scenarioForm} from "./gantt-dependencies.js";

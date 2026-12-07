@@ -1,10 +1,10 @@
-import {uiText} from "./workspace-language.js";
-import {button, counted, labelled, link, node, notice, pageHead, recordURL, section} from "./shared/dom.js";
-import {obsidianOpenUrl} from "./shared/obsidian.js";
-import {renderSourceLines} from "./shared/source-lines.js";
-import {editorDialogOpen} from "./editor-dialog.js";
-import {recordDocument, recordSection} from "./record-document.js";
-import {projectArchiveControl, projectEvents, projectUpdatesPanel} from "./project-updates.js";
+import {uiText} from "../shared/i18n.js";
+import {button, counted, labelled, link, node, notice, pageHead, recordURL, section} from "../shared/dom.js";
+import {obsidianOpenUrl} from "../shared/obsidian.js";
+import {renderSourceLines} from "../shared/source-lines.js";
+import {editorDialogOpen} from "../shared/editor-dialog.js";
+import {recordDocument, recordSection} from "../shared/record-document.js";
+import {projectArchiveControl, projectEvents, projectUpdatesPanel} from "../project-updates.js";
 import {editPage} from "./record-editor.js";
 
 export {editPage};

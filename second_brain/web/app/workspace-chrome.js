@@ -1,10 +1,10 @@
-import {uiText} from "./workspace-language.js";
-import {button, node} from "./shared/dom.js";
+import {uiText} from "../shared/i18n.js";
+import {button, node} from "../shared/dom.js";
 import {workspaceBack} from "./workspace-navigation.js";
-import {mountThemeSwitch} from "./theme.js";
+import {mountThemeSwitch} from "../shared/theme.js";
 import {mountCommandPalette} from "./command-palette.js";
-import {editorDialogOpen, leaveEditor} from "./editor-dialog.js";
-import {showToast} from "./toast.js";
+import {editorDialogOpen, leaveEditor} from "../shared/editor-dialog.js";
+import {showToast} from "../shared/toast.js";
 
 export function syncActiveNav(sectionPicker, navigation, nav) {
   const navLinks = navigation.querySelectorAll("[data-page]");

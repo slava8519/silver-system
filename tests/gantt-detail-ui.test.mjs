@@ -25,7 +25,7 @@ import {planScopeButton, planScopeLabel} from "../second_brain/web/gantt-scope.j
 import {workEvents} from "../second_brain/web/gantt-work-events.js";
 import {snapshotInspector} from "../second_brain/web/gantt-snapshot.js";
 import {cyclePreview} from "../second_brain/web/gantt-cycle.js";
-import {editorDialogOpen, leaveEditor} from "../second_brain/web/editor-dialog.js";
+import {editorDialogOpen, leaveEditor} from "../second_brain/web/shared/editor-dialog.js";
 
 test("gantt-detail-text and gantt-detail-facts format prose, semicolons, evidence links, and task/group facts", async () => {
   const {doc, cleanup} = installDOM({initialHref: "http://127.0.0.1:8765/#plan/pl1"});

@@ -1,0 +1,131 @@
+import {uiText} from "../shared/i18n.js";
+import {api} from "../shared/api.js";
+import {button, counted, labelled, link, node, notice, option, pageHead, recordURL, section} from "../shared/dom.js";
+import {mountWorkspaceChrome, notifySaved} from "./workspace-chrome.js";
+import {overviewPage, recordsPage} from "./overview-page.js";
+import {editPage, recordPage} from "./record-page.js";
+import {intakeViews} from "../intake.js";
+import {planningView} from "../gantt.js";
+import {reportsView} from "../reports.js";
+import {mountRelationMap, relationMapHelp} from "../relation-map.js";
+import {activityHelp} from "../activity-help.js";
+import {showVaultCheck} from "../vault-check.js";
+
+async function renderRoute(ctx) {
+  const {main, chrome, intake, planning, reports, go, render, refreshAfterEdit, nextVersion, getPageVersion} = ctx;
+  const version = nextVersion();
+  if (/^#plans(?:$|\?)/.test(location.hash)) {
+    const filters = new URLSearchParams(location.hash.split("?")[1]);
+    if (!filters.has("view")) filters.set("view", "plans");
+    history.replaceState(history.state, "", "#activity?" + filters);
+  }
+  if (location.hash.split("?")[0] === "#ask") history.replaceState(history.state, "", "#overview");
+  const raw = location.hash.slice(1) || "overview";
+  const split = raw.indexOf("?");
+  const route = split < 0 ? raw : raw.slice(0, split);
+  const params = new URLSearchParams(split < 0 ? "" : raw.slice(split + 1));
+  const [page, recordId] = route.split("/");
+  chrome.updateBack();
+  const isPlan = ["activity", "activity-help", "okr", "project-gantt", "offplan-gantt", "plan"].includes(page);
+  document.body.classList.toggle("gantt-screen", (Boolean(recordId) && (page === "plan" || page === "project-gantt")) || page === "offplan-gantt");
+  const nav = page === "check" ? "overview" : page === "map-help" ? "map" : isPlan ? "activity" : page === "person" ? "people" : ["new", "edit", "record"].includes(page) ? "records" : page;
+  chrome.closeNavigation();
+  chrome.syncNav(nav);
+  main.classList.toggle("planning-main", isPlan);
+  main.setAttribute("aria-busy", "true");
+  const pageCtx = {api, go, render, refreshAfterEdit, getPageVersion};
+  try {
+    if (page === "check") {
+      const view = node("div");
+      main.replaceChildren(view);
+      await showVaultCheck(view, params, {node, link, button, section, api, pageHead, counted,
+        openSource: null, rerun: () => go("#check"),
+        pin: url => { if (version === getPageVersion() && location.hash === "#" + raw) history.replaceState(history.state, "", url); }});
+    } else if (page === "reports") {
+      const view = node("div", "reports-view");
+      main.replaceChildren(view);
+      await reports(view, recordId || "issues", params);
+    } else if (page === "map-help") {
+      main.replaceChildren(relationMapHelp(params));
+    } else if (page === "map") {
+      const view = node("div", "relation-map");
+      main.replaceChildren(view);
+      await mountRelationMap(view, {api, params, node, link, button, pageHead, counted});
+    } else if (page === "activity-help") {
+      main.replaceChildren(activityHelp(params));
+    } else if (page === "record" && (recordId || params.has("path"))) {
+      main.replaceChildren();
+      await recordPage(main, pageCtx, decodeURIComponent(recordId || ""), params, version);
+    } else if (page === "edit" && recordId) {
+      const id = decodeURIComponent(recordId);
+      history.replaceState(history.state, "", recordURL(id));
+      await recordPage(main, pageCtx, id, params, version, true);
+    } else if (page === "new") {
+      await editPage(main, pageCtx, null, recordId, params, version);
+    } else if (isPlan) {
+      const view = node("div", "planning-view");
+      main.replaceChildren(view);
+      await planning(view, recordId && decodeURIComponent(recordId), params.get("task"), page);
+    } else if (["inbox", "people", "person"].includes(page)) {
+      const withDirections = page === "person" || (page === "inbox" && params.has("path"))
+        || (page === "people" && params.has("direction") && !params.has("team"));
+      const context = page === "inbox" && !withDirections
+        ? await api("planning-vault")
+        : await api("workspace/context" + (withDirections ? "?directions=1" : ""));
+      if (version !== getPageVersion()) return;
+      const view = node("div", "intake-view");
+      main.replaceChildren(view);
+      await intake[page](view, {params, id: decodeURIComponent(recordId || ""), vault: context.name, binding: context.binding,
+        directions: context.directions || []});
+    } else {
+      const data = await api("workspace");
+      if (version !== getPageVersion()) return;
+      const byId = new Map(data.records.map(r => [r.id, r]));
+      const directions = data.records.filter(r => r.type === "direction");
+      main.replaceChildren();
+      if (page === "records") recordsPage(main, {data, byId, directions}, params);
+      else await overviewPage(main, {data, directions, api, render});
+    }
+    if (version !== getPageVersion()) return;
+    document.title = (main.querySelector("h1")?.textContent || uiText("Хранилище")) + uiText(" · Второй мозг");
+  } catch (error) {
+    if (version === getPageVersion()) {
+      main.replaceChildren(notice(error.message), button(uiText("Повторить"), "button button-secondary", render));
+      if (page !== "check") main.append(link(uiText("Проверить хранилище"), "#check", "button button-secondary"));
+    }
+  } finally {
+    if (version === getPageVersion()) main.removeAttribute("aria-busy");
+  }
+}
+
+export function mountWorkspace() {
+  const main = document.getElementById("content");
+  let pageVersion = 0;
+  function go(hash) {
+    if (location.hash === hash) render();
+    else location.hash = hash;
+  }
+  async function refreshAfterEdit(saved) {
+    const current = location.hash;
+    await render();
+    if (current !== location.hash) return;
+    notifySaved(main, saved);
+  }
+  const chrome = mountWorkspaceChrome(main, {api, go, render});
+  const intake = intakeViews({node, link, button, option, section, labelled, notice, api, go, counted, pageHead, recordURL});
+  const planning = planningView({node, link, button, option, labelled, notice, api, go, counted, pageHead});
+  const reports = reportsView({node, link, button, option, labelled, notice, api, go, counted, pageHead, refreshAfterEdit});
+  const ctx = {
+    main, chrome, intake, planning, reports, go, render, refreshAfterEdit,
+    nextVersion: () => ++pageVersion,
+    getPageVersion: () => pageVersion
+  };
+  function render() {
+    return renderRoute(ctx);
+  }
+  return render();
+}
+
+if (typeof document !== "undefined" && document.getElementById?.("content") && document.querySelector?.(".section-picker") && !document.querySelector?.('script[type="module"][src$="/workspace.js"]')) {
+  mountWorkspace();
+}

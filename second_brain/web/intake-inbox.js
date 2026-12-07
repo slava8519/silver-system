@@ -1,6 +1,6 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {capturePanel} from "./capture.js";
-import {showToast} from "./toast.js";
+import {showToast} from "./shared/toast.js";
 
 const OCR_EXT = /\.(?:png|jpe?g|webp|heic|heif|tiff?|bmp|gif|pdf)$/i;
 const paramsFor = data => new URLSearchParams(data).toString();

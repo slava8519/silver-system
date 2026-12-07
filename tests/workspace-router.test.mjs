@@ -3,11 +3,12 @@ import test from "node:test";
 
 import {createMemoryStorage, installDOM} from "./helpers/dom-fake.mjs";
 import {mountWorkspace} from "../second_brain/web/workspace.js";
-import {mountWorkspaceChrome, notifySaved, syncActiveNav} from "../second_brain/web/workspace-chrome.js";
-import {parentView, workspaceBack} from "../second_brain/web/workspace-navigation.js";
+import {mountWorkspace as mountWorkspaceApp} from "../second_brain/web/app/workspace.js";
+import {mountWorkspaceChrome, notifySaved, syncActiveNav} from "../second_brain/web/app/workspace-chrome.js";
+import {parentView, workspaceBack} from "../second_brain/web/app/workspace-navigation.js";
 import {activityHelp} from "../second_brain/web/activity-help.js";
 import {relationMapHelp} from "../second_brain/web/relation-map-help.js";
-import {openEditorDialog, editorDialogOpen, guardEditor, leaveEditor} from "../second_brain/web/editor-dialog.js";
+import {openEditorDialog, editorDialogOpen, guardEditor, leaveEditor} from "../second_brain/web/shared/editor-dialog.js";
 
 function setupWorkspaceShell(doc) {
   const main = doc.createElement("main");
@@ -71,6 +72,7 @@ function mockFetchRoutes(handlers) {
 
 test("workspace.js is safe to import in Node without DOM and mountWorkspace routes hash views, aliases, stale version, and errors", async () => {
   assert.equal(typeof mountWorkspace, "function");
+  assert.equal(mountWorkspace, mountWorkspaceApp);
   const {doc, win, loc, getHash, cleanup} = installDOM({
     initialHref: "http://127.0.0.1:8765/#plans?q=alpha",
     storage: createMemoryStorage(),

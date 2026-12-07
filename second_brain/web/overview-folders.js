@@ -1,4 +1,4 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 export function renderOverviewFolders({node, counted}, folders) {
   const panel = node("details", "work-panel overview-folders");
   panel.open = true;

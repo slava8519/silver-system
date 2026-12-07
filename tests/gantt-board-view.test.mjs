@@ -39,7 +39,7 @@ import {
   urlFor,
   writeTitleColWidth,
 } from "../second_brain/web/gantt-present.js";
-import {editorDialogOpen, leaveEditor} from "../second_brain/web/editor-dialog.js";
+import {editorDialogOpen, leaveEditor} from "../second_brain/web/shared/editor-dialog.js";
 
 test("gantt-present directly handles title col width, urlFor, announceStatus, and attachColResizer keyboard/dblclick", () => {
   const storage = createMemoryStorage();

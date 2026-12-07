@@ -20,7 +20,7 @@ import {
   spanBar,
 } from "../second_brain/web/offplan-timeline.js";
 import {offplanGanttView} from "../second_brain/web/offplan-view.js";
-import {editorDialogOpen, leaveEditor} from "../second_brain/web/editor-dialog.js";
+import {editorDialogOpen, leaveEditor} from "../second_brain/web/shared/editor-dialog.js";
 
 test("offplan-dialogs open compact modals, filter KRs by direction/plan, and handle empty states", async () => {
   const {doc, cleanup} = installDOM();

@@ -1,4 +1,4 @@
-import {uiText} from "./workspace-language.js";
+import {uiText} from "./shared/i18n.js";
 import {el, link, node} from "./shared/dom.js";
 
 // These four rows illustrate the same workshop used in examples/project_activity_vault.py.

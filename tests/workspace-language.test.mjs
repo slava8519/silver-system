@@ -7,10 +7,9 @@ import { fileURLToPath } from "node:url";
 
 // A tab chooses its language before importing any workspace modules.
 globalThis.document = { documentElement: { lang: "en" } };
-const { uiText, uiLocale } = await import("../second_brain/web/workspace-language.js");
-const { enMessages } = await import("../second_brain/web/workspace-messages-en.js");
+const { uiText, uiLocale, enMessages } = await import("../second_brain/web/shared/i18n.js");
 const { scheduleState, dayOf, progressText } = await import("../second_brain/web/gantt-axis.js");
-const { formatMarkdown } = await import("../second_brain/web/markdown-format.js");
+const { formatMarkdown } = await import("../second_brain/web/shared/markdown-format.js");
 const { reportRequestText } = await import("../second_brain/web/reports.js");
 const { quantity } = await import("../second_brain/web/gantt-okr-values.js");
 const { kindPrefix } = await import("../second_brain/web/gantt-tree.js");
@@ -61,7 +60,7 @@ async function walkJsFiles(dir) {
       if (entry.isDirectory()) {
         await visit(full);
       } else if (entry.isFile() && entry.name.endsWith(".js")) {
-        if (entry.name === "workspace-messages-en.js" || entry.name.endsWith(".en.js")) continue;
+        if (entry.name.endsWith(".en.js")) continue;
         results.push({ rel: path.relative(dir, full).split(path.sep).join("/"), full });
       }
     }
@@ -554,8 +553,8 @@ test("all marked workspace copy has an English entry with 0 dead keys across rec
   assert.doesNotMatch(page, /[а-яё]/i);
 });
 
-test("messages/*.en.js partitions enMessages disjointly with 0 intra-file or cross-file duplicates", async () => {
-  const messagesDir = path.join(WEB_DIR, "messages");
+test("shared/messages/*.en.js partitions enMessages disjointly with 0 intra-file or cross-file duplicates", async () => {
+  const messagesDir = path.join(WEB_DIR, "shared", "messages");
   const files = (await readdir(messagesDir)).filter(f => f.endsWith(".en.js")).sort();
   assert.deepEqual(files, [
     "common.en.js",
