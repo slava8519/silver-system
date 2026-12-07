@@ -8,11 +8,11 @@ import { fileURLToPath } from "node:url";
 // A tab chooses its language before importing any workspace modules.
 globalThis.document = { documentElement: { lang: "en" } };
 const { uiText, uiLocale, enMessages } = await import("../second_brain/web/shared/i18n.js");
-const { scheduleState, dayOf, progressText } = await import("../second_brain/web/gantt-axis.js");
+const { scheduleState, dayOf, progressText } = await import("../second_brain/web/gantt/gantt-axis.js");
 const { formatMarkdown } = await import("../second_brain/web/shared/markdown-format.js");
 const { reportRequestText } = await import("../second_brain/web/reports.js");
-const { quantity } = await import("../second_brain/web/gantt-okr-values.js");
-const { kindPrefix } = await import("../second_brain/web/gantt-tree.js");
+const { quantity } = await import("../second_brain/web/gantt/gantt-okr-values.js");
+const { kindPrefix } = await import("../second_brain/web/gantt/gantt-tree.js");
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

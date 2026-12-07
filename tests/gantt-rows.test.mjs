@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {describeRow, recordedSpan, selectionParams} from "../second_brain/web/gantt-rows.js";
+import {describeRow, recordedSpan, selectionParams} from "../second_brain/web/gantt/gantt-rows.js";
 
 const plan = {
   id:"period", title:"План", items:[

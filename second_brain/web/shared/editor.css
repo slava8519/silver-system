@@ -20,10 +20,12 @@ body:has(.editor-dialog[open]) { overflow: hidden; }
 .editor-dialog--compact .editor-dialog-head h2 { font: 650 20px/1.3 var(--sans); letter-spacing: normal; }
 .editor-dialog--compact .editor-dialog-head p { white-space: normal; overflow-wrap: anywhere; }
 .editor-dialog--compact .editor-dialog-scroll { padding: 16px 20px 4px; }
-.editor-dialog-scroll > form {
+.editor-dialog-scroll > form, .dialog-form {
   margin: 0 auto; width: 100%; max-width: 1080px; padding: 0; border: 0; background: transparent;
   display: grid; align-content: start; gap: 15px;
 }
+.dialog-form :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) { width: 100%; min-width: 0; }
+.dialog-form > .work-tools { justify-content: flex-start; }
 .editor-dialog-scroll > form:has(> .markdown-editor) { display: flex; flex-direction: column; min-height: 100%; }
 .editor-dialog-scroll > form > .markdown-editor { flex: 1 0 auto; display: flex; flex-direction: column; }
 .editor-dialog-scroll .markdown-source,.editor-dialog-scroll .markdown-preview { flex: 1 0 auto; }

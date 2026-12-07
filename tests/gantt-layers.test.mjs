@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {fitWindow, scheduleMarks, todayDay} from "../second_brain/web/gantt-axis.js";
-import {readLayers, saveLayers} from "../second_brain/web/gantt-layers.js";
+import {fitWindow, scheduleMarks, todayDay} from "../second_brain/web/gantt/gantt-axis.js";
+import {readLayers, saveLayers} from "../second_brain/web/gantt/gantt-layers.js";
 
 test("due-only tasks and milestones are visible on first open and respect saved preferences", t => {
   const data = new Map();

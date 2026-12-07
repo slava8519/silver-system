@@ -5,7 +5,7 @@ import {mountWorkspaceChrome, notifySaved} from "./workspace-chrome.js";
 import {overviewPage, recordsPage} from "./overview-page.js";
 import {editPage, recordPage} from "./record-page.js";
 import {intakeViews} from "../intake.js";
-import {planningView} from "../gantt.js";
+import {planningView} from "../gantt/gantt.js";
 import {reportsView} from "../reports.js";
 import {mountRelationMap, relationMapHelp} from "../relation-map.js";
 import {activityHelp} from "../activity-help.js";

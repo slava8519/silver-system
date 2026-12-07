@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {dateText} from "../second_brain/web/gantt-axis.js";
-import {taskInspector} from "../second_brain/web/gantt-detail.js";
-import {snapshotInspector} from "../second_brain/web/gantt-cycle.js";
-import {evidence} from "../second_brain/web/gantt-okr-source.js";
+import {dateText} from "../second_brain/web/gantt/gantt-axis.js";
+import {taskInspector} from "../second_brain/web/gantt/gantt-detail.js";
+import {snapshotInspector} from "../second_brain/web/gantt/gantt-cycle.js";
+import {evidence} from "../second_brain/web/gantt/gantt-okr-source.js";
 import {planSourceLink} from "../second_brain/web/shared/note-links.js";
 import {createDocument, makeElement, makeUI} from "./helpers/dom-fake.mjs";
 

@@ -26,7 +26,6 @@
   "entrypoint_files": [
     "workspace.js",
     "app/workspace.js",
-    "gantt.js",
     "gantt/gantt.js",
     "gantt/gantt-view.js"
   ],
@@ -42,11 +41,11 @@
     "about.css": 0,
     "activity-help.css": 0,
     "base.css": 0,
-    "gantt-panels.css": 6,
-    "gantt.css": 44,
+    "gantt/gantt-panels.css": 6,
+    "gantt/gantt.css": 44,
+    "gantt/okr.css": 3,
     "guide.css": 0,
     "intake-people.css": 0,
-    "okr.css": 3,
     "overview.css": 11,
     "relation-map.css": 0,
     "reports.css": 4,

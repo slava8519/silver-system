@@ -673,8 +673,6 @@ export const ganttMessages = {
   "Кандидаты в КР вне расчёта · ": "Unlinked KR candidates · ",
   "Самостоятельные задачи": "Standalone tasks",
   "Завершённые": "Completed",
-  "2 нед": "2 wks",
-  "Месяц": "Month",
   "По данным": "Fit dates",
   "Активных проектов вне планов пока нет. Новые проекты без плана или выделенные из направлений появятся здесь автоматически.": "No active off-plan projects yet. New projects outside plans or promoted from areas will appear here automatically.",
   "Проект или работа": "Project or work item",

@@ -1,6 +1,6 @@
 import {uiText} from "./shared/i18n.js";
 import {formatUtcDateRange} from "./shared/date-format.js";
-import {cardLinks} from "./gantt-detail.js";
+import {cardLinks} from "./gantt/gantt-detail.js";
 import {copyControls} from "./shared/report-document.js";
 import {recordDocument} from "./shared/record-document.js";
 

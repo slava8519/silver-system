@@ -3,7 +3,7 @@ import test from "node:test";
 
 import {parentView} from "../second_brain/web/app/workspace-navigation.js";
 import {quickCommands} from "../second_brain/web/app/command-palette.js";
-import {mountOkrBoardSuggestions, offplanGanttView} from "../second_brain/web/offplan-gantt.js";
+import {mountOkrBoardSuggestions, offplanGanttView} from "../second_brain/web/gantt/offplan-gantt.js";
 import {installDOM, makeElement, makeUI} from "./helpers/dom-fake.mjs";
 
 test("parentView and quickCommands support #offplan-gantt navigation", () => {

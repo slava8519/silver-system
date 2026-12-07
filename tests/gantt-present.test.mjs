@@ -9,7 +9,7 @@ import {
   hasPresentationParam,
   planningView,
   presentationMetrics
-} from "../second_brain/web/gantt.js";
+} from "../second_brain/web/gantt/gantt.js";
 import {createMemoryStorage, installDOM, makeElement, makeUI} from "./helpers/dom-fake.mjs";
 
 test("hasPresentationParam only matches explicit present=1 in the hash query", () => {
@@ -212,7 +212,8 @@ test("opening plan Gantt with present=1 activates presentation mode, preserves s
     await h.view.querySelector('[data-control="copy-link"]').click();
     await Promise.resolve();
     assert.deepEqual(copied, ["http://127.0.0.1:8765/#plan/q1?task=t1&okr=kr1&present=1"]);
-    assert.equal(h.view.querySelector(".gantt-status").textContent, "Ссылка скопирована.");
+    assert.equal(h.view.querySelector('[role="status"].sr-only').textContent, "Ссылка скопирована.");
+    assert.equal(h.view.querySelector(".gantt-status").textContent, "");
 
     // Switching plan preserves presentation mode.
     chooser.value = "q2";

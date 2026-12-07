@@ -125,7 +125,7 @@ try {
 
   // 2. Test Copy link button & status announcement.
   await evaluate('document.querySelector("[data-control=copy-link]").click()', true);
-  await until('document.querySelector(".gantt-status")?.textContent === "Ссылка скопирована."');
+  await until('document.querySelector(\'[role="status"].sr-only\')?.textContent === "Ссылка скопирована."');
   const clip = await evaluate('navigator.clipboard.readText().catch(() => null)');
   if (clip !== null) {
     assert.equal(clip, `${new URL(baseUrl).origin}/#plan/${encodeURIComponent(data.plan)}?task=${encodeURIComponent(data.task)}&okr=${encodeURIComponent(data.kr)}&present=1`);

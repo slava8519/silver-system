@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {aggregateReadiness, checks, checkOutcome, checkSummary, contributionPoints, effectiveWeightLabels, fractionPercent, weightDescription, reading, readiness, threshold} from "../second_brain/web/gantt-okr-values.js";
+import {aggregateReadiness, checks, checkOutcome, checkSummary, contributionPoints, effectiveWeightLabels, fractionPercent, weightDescription, reading, readiness, threshold} from "../second_brain/web/gantt/gantt-okr-values.js";
 
 test("independent views of outcome, criterion fulfilment and weighted work completion", () => {
   const kr = {unit:"мин", target:"15", measurement:{value:"0"}, progress:{value:"80"}, criteria:[

@@ -28,7 +28,7 @@ export async function templateForm(view, ui, vault, params, trigger) {
       valuesOf: item => Object.fromEntries(Object.keys(fields).map(key => [key, String(item[key] ?? "").replace(/\r\n?/g, "\n")])),
       save: (values, baseline, revision) => ui.api("reports/template", {...values, id, revision}),
       onSaved: saved => ui.go(target(saved)), saveLabel: uiText("Сохранить новую версию"),
-      dialog: {title: uiText("Новая версия шаблона"), context: selected.title, trigger, initialFocus: body.input}
+      dialog: {title: uiText("Новая версия шаблона"), context: selected.title, trigger, initialFocus: body.input, size: "full"}
     });
   } else {
     e.finish(uiText("Создать шаблон"), "template", () => Object.fromEntries(

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {calendarYear, dayOf, fitWindow, intervalEnd, isoDay, monthBands, plot, progressText, progressValue, scheduleMarks, scheduleState, tickAlignments, ticks, visibleFill} from "../second_brain/web/gantt-axis.js";
+import {calendarYear, dayOf, fitWindow, intervalEnd, isoDay, monthBands, plot, progressText, progressValue, scheduleMarks, scheduleState, tickAlignments, ticks, visibleFill} from "../second_brain/web/gantt/gantt-axis.js";
 
 const november = {start: dayOf("2026-11-01"), size: 30};
 test("annual scale follows calendar months when stepping into and out of a leap year", () => {

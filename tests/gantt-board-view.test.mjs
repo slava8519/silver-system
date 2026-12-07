@@ -7,12 +7,12 @@ import {
   renderGanttBoard,
   renderTimeAxisHeader,
   revealTaskInTree,
-} from "../second_brain/web/gantt-board.js";
+} from "../second_brain/web/gantt/gantt-board.js";
 import {
   buildGanttLegend,
   drawLinks,
   markSelection,
-} from "../second_brain/web/gantt-links.js";
+} from "../second_brain/web/gantt/gantt-links.js";
 import {
   buildGanttToolbar,
   createGanttIntro,
@@ -20,7 +20,7 @@ import {
   readInspectorDock,
   resolvePlanClock,
   writeInspectorDock,
-} from "../second_brain/web/gantt-toolbar.js";
+} from "../second_brain/web/gantt/gantt-toolbar.js";
 import {
   drawInspector,
   endpoint,
@@ -29,8 +29,8 @@ import {
   readDetail,
   renderCycleLinks,
   renderProjectContextFacts,
-} from "../second_brain/web/gantt-inspector-host.js";
-import {openGanttChart} from "../second_brain/web/gantt-view.js";
+} from "../second_brain/web/gantt/gantt-inspector-host.js";
+import {openGanttChart} from "../second_brain/web/gantt/gantt-view.js";
 import {
   DEFAULT_TITLE_COL_WIDTH,
   announceStatus,
@@ -38,7 +38,7 @@ import {
   readTitleColWidth,
   urlFor,
   writeTitleColWidth,
-} from "../second_brain/web/gantt-present.js";
+} from "../second_brain/web/gantt/gantt-present.js";
 import {editorDialogOpen, leaveEditor} from "../second_brain/web/shared/editor-dialog.js";
 
 test("gantt-present directly handles title col width, urlFor, announceStatus, and attachColResizer keyboard/dblclick", () => {
@@ -51,10 +51,11 @@ test("gantt-present directly handles title col width, urlFor, announceStatus, an
     assert.equal(urlFor("pl1", "t1", "kr1"), "#plan/pl1?task=t1&okr=kr1");
 
     const ui = makeUI(doc);
-    const fb = ui.node("p");
+    const fb = ui.node("div", "sr-only");
+    fb.setAttribute("role", "status");
     doc.body.append(fb);
     announceStatus(fb, "Готово", true);
-    assert.equal(fb.textContent, "Готово");
+    assert.equal(doc.body.querySelector('[role="status"].sr-only').textContent, "Готово");
     assert.ok(doc.body.querySelector(".toast-item"));
 
     let colW = 43, fits = 0, draws = 0;

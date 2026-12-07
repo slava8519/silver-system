@@ -1,5 +1,5 @@
 import {uiText} from "./shared/i18n.js";
-import {dateText} from "./gantt-axis.js";
+import {dateText} from "./gantt/gantt-axis.js";
 
 export function buildAttentionModel(data) {
   const signals = [];

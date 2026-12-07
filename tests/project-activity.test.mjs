@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {installDOM, makeUI} from "./helpers/dom-fake.mjs";
 import {editorDialogOpen, leaveEditor} from "../second_brain/web/shared/editor-dialog.js";
-import {planningView} from "../second_brain/web/gantt.js";
-import {dateText} from "../second_brain/web/gantt-axis.js";
-import {activityCatalog, catalogRows, matchingPlans, projectDates} from "../second_brain/web/project-activity.js";
-import {eligibleWork, planProjects, relationshipFacts} from "../second_brain/web/project-participation.js";
+import {planningView} from "../second_brain/web/gantt/gantt.js";
+import {dateText} from "../second_brain/web/gantt/gantt-axis.js";
+import {activityCatalog, catalogRows, matchingPlans, projectDates} from "../second_brain/web/gantt/project-activity.js";
+import {eligibleWork, planProjects, relationshipFacts} from "../second_brain/web/gantt/project-participation.js";
 
 test("project participation, selected work and KR context have distinct descriptions", () => {
   const counted = n => n + " работы";
@@ -150,7 +150,9 @@ test("planProjects loads included/available projects on toggle and submits proje
     // Include available project p2
     box.querySelector(".plan-project-add button").click();
     await new Promise(r => setTimeout(r, 10));
-    const form = doc.body.querySelector("form.plan-project-form");
+    const dlg = doc.body.querySelector("dialog.editor-dialog");
+    assert.ok(dlg.classList.contains("editor-dialog--compact"));
+    const form = dlg.querySelector("form.dialog-form");
     assert.ok(form);
     form.querySelector("select").value = "p2";
     await form.trigger("submit");

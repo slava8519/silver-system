@@ -117,13 +117,24 @@ async function viewport(width, height) {
   await command("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor:1, mobile:width < 600});
 }
 
-async function checkDialog() {
+async function checkDialog(compact = false) {
   await until(`${dialog}?.matches(":modal")`);
   const geometry = await evaluate(`(() => {
     const r = ${dialog}.getBoundingClientRect();
-    return [r.left, r.top, innerWidth-r.right, innerHeight-r.bottom];
+    return {
+      edges: [r.left, r.top, innerWidth - r.right, innerHeight - r.bottom],
+      width: r.width,
+      compact: ${dialog}.classList.contains("editor-dialog--compact"),
+    };
   })()`);
-  assert.ok(geometry.every(edge => Math.abs(edge) <= 2), `Expected full workspace, gaps: ${geometry}`);
+  if (compact) {
+    assert.equal(geometry.compact, true, "Expected compact dialog modifier");
+    assert.ok(geometry.width > 200 && geometry.width <= 580 && geometry.edges.every(edge => edge >= 10),
+      `Expected centered compact dialog, got: ${JSON.stringify(geometry)}`);
+  } else {
+    assert.equal(geometry.compact, false, "Expected full dialog without compact modifier");
+    assert.ok(geometry.edges.every(edge => Math.abs(edge) <= 2), `Expected full workspace, gaps: ${geometry.edges}`);
+  }
   assert.ok(await evaluate(`${dialog}.contains(document.activeElement)`));
   const actions = await evaluate(`(() => {
     const editor = ${dialog};
@@ -429,7 +440,7 @@ try {
 
   await viewport(1366, 650);
   await click("Изменить даты");
-  await checkDialog();
+  await checkDialog(true);
   await evaluate(`(() => {
     const field = ${dialog}.querySelector("select"), date = ${dialog}.querySelector('input[type="date"]');
     field.value = "forecast";

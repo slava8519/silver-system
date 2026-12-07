@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {installDOM, makeUI} from "./helpers/dom-fake.mjs";
-import {okrLink, openOKR} from "../second_brain/web/gantt-okr.js";
-import {boardPage} from "../second_brain/web/gantt-okr-board.js";
-import {cardPage, initiativesPanel} from "../second_brain/web/gantt-okr-detail.js";
+import {okrLink, openOKR} from "../second_brain/web/gantt/gantt-okr.js";
+import {boardPage} from "../second_brain/web/gantt/gantt-okr-board.js";
+import {cardPage, initiativesPanel} from "../second_brain/web/gantt/gantt-okr-detail.js";
 import {
   assignmentEditor,
   linkEditor,
@@ -12,7 +12,7 @@ import {
   planEditor,
   resultEditor,
   wordingButton,
-} from "../second_brain/web/gantt-okr-forms.js";
+} from "../second_brain/web/gantt/gantt-okr-forms.js";
 import {
   criterionEditor,
   observationEditor,
@@ -20,8 +20,8 @@ import {
   relationsEditor,
   thresholdEditor,
   weightEditor,
-} from "../second_brain/web/gantt-okr-tracking.js";
-import {sourcePicker} from "../second_brain/web/gantt-okr-source.js";
+} from "../second_brain/web/gantt/gantt-okr-tracking.js";
+import {sourcePicker} from "../second_brain/web/gantt/gantt-okr-source.js";
 import {editorDialogOpen, leaveEditor} from "../second_brain/web/shared/editor-dialog.js";
 
 test("okrLink and openOKR route to catalog, boardPage, and cardPage", async () => {
@@ -183,7 +183,8 @@ test("gantt-okr-forms editors build lazily, filter taskPicker, handle 409 confli
     doc.body.append(wb);
     wb.click();
     assert.equal(editorDialogOpen(), true);
-    const dlgForm = doc.body.querySelector(".editor-dialog form");
+    assert.ok(doc.body.querySelector("dialog.editor-dialog").classList.contains("editor-dialog--compact"));
+    const dlgForm = doc.body.querySelector(".editor-dialog form.dialog-form");
     dlgForm.querySelector("textarea").value = "Первая\n  вторая";
     await dlgForm.trigger("submit");
     assert.equal(calls.find(c => c.endpoint === "plan/okr/rename").payload.title, "Первая вторая");

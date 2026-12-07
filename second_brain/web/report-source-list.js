@@ -1,5 +1,5 @@
 import {uiText} from "./shared/i18n.js";
-import {sourcePicker} from "./gantt-okr-source.js";
+import {sourcePicker} from "./gantt/gantt-okr-source.js";
 
 const secondary = "button button-secondary";
 

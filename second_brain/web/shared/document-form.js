@@ -22,7 +22,7 @@ export function documentForm(ui, {form, fields, original, read, valuesOf, save, 
   else if (dialog) actions.append(button(uiText("Отменить"), "button button-secondary", () => session.requestClose()));
   form.append(feedback, actions);
   const session = dialog
-    ? openEditorDialog({...dialog, content:form, isDirty:dirty, isBusy:() => busy})
+    ? openEditorDialog({size:"full", ...dialog, content:form, isDirty:dirty, isBusy:() => busy})
     : guardEditor({content:form, isBusy:() => busy});
 
   async function compare() {

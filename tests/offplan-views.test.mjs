@@ -7,19 +7,19 @@ import {
   openIncludeProjectDialog,
   openLinkTaskDialog,
   openPromoteDialog,
-} from "../second_brain/web/offplan-dialogs.js";
+} from "../second_brain/web/gantt/offplan-dialogs.js";
 import {
   mountOkrBoardSuggestions,
   renderOffplanSuggestions,
   renderOkrCandidateItem,
-} from "../second_brain/web/offplan-suggestions.js";
+} from "../second_brain/web/gantt/offplan-suggestions.js";
 import {
   offplanFitWindow,
   offplanZoomPeriod,
   renderOffplanTimeline,
   spanBar,
-} from "../second_brain/web/offplan-timeline.js";
-import {offplanGanttView} from "../second_brain/web/offplan-view.js";
+} from "../second_brain/web/gantt/offplan-timeline.js";
+import {offplanGanttView} from "../second_brain/web/gantt/offplan-view.js";
 import {editorDialogOpen, leaveEditor} from "../second_brain/web/shared/editor-dialog.js";
 
 test("offplan-dialogs open compact modals, filter KRs by direction/plan, and handle empty states", async () => {
@@ -150,7 +150,10 @@ test("offplan-timeline and offplanGanttView handle windowing, spanBar clipping, 
               start: "2026-12-01", end: "2026-12-20",
               tasks: [{id: "t1", title: "Task 1", start: "2026-12-02", due: "2026-12-10", readiness: {value: 50}}],
             }],
-            standaloneTasks: [{id: "t2", title: "Loose", direction: "d1", directionTitle: "ИТ", due: "2026-12-15"}],
+            standaloneTasks: [
+              {id: "t2", title: "Loose", direction: "d1", directionTitle: "ИТ", due: "2026-12-15"},
+              {id: "t3", title: "Overdue", direction: "d1", directionTitle: "ИТ", due: "2026-11-15"},
+            ],
           };
         }
         if (endpoint.startsWith("plan/suggestions")) throw new Error("Sug down");
@@ -169,8 +172,19 @@ test("offplan-timeline and offplanGanttView handle windowing, spanBar clipping, 
     const view = doc.createElement("div");
     doc.body.append(view);
     await offplanGanttView(ui, view);
-    assert.ok(view.querySelector(".offplan-table"));
+    assert.ok(view.querySelector("header.gantt-intro .gantt-title-picker .gantt-plan-chooser"));
+    assert.ok(view.querySelector(".gantt-toolbar .gantt-time-group select[data-control='window']"));
+    assert.ok(view.querySelector("table.gantt-grid.offplan-table"));
+    assert.ok(view.querySelector(".offplan-task-row .gantt-range .gantt-fill"));
+    assert.ok(view.querySelector(".offplan-task-row.has-overdue .gantt-range"));
+    assert.ok(view.querySelector(".gantt-legend"));
     assert.ok(view.textAll().includes("Самостоятельные задачи вне планов"));
+
+    // Window zoom selector updates period via shared time group
+    const winSel = view.querySelector(".gantt-time-group select[data-control='window']");
+    winSel.value = "91";
+    winSel.dispatch("change");
+    assert.equal(view.querySelector(".gantt-time-group select[data-control='window']").value, "91");
 
     // Toggle collapse directory
     view.querySelector("button.offplan-dir-toggle").click();

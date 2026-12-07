@@ -2,7 +2,7 @@ import {uiText} from "./shared/i18n.js";
 import {isConflictError, renderConflictAction} from "./shared/conflict.js";
 import {documentForm} from "./shared/document-form.js";
 import {markdownEditor} from "./shared/markdown-editor.js";
-import {cardLinks} from "./gantt-detail.js";
+import {cardLinks} from "./gantt/gantt-detail.js";
 import {copyControls, reportPlainText} from "./shared/report-document.js";
 import {sourceList} from "./report-forms.js";
 import {issueStatusNames, period, publicationLabel, route} from "./reports-catalog.js";
@@ -49,7 +49,7 @@ function openIssueEdit(ui, catalog, vault, issue, id, trigger, focusSources = fa
           ? {sources: selected.map(item => item.keep ? {keep: item.keep} : item)} : {})});
     },
     onSaved: ui.refreshAfterEdit,
-    dialog: {title: uiText("Редактировать отчёт"), context: issue.title, trigger,
+    dialog: {title: uiText("Редактировать отчёт"), context: issue.title, trigger, size: "full",
       initialFocus: focusSources ? form.querySelector(".report-source-head button") : body}
   });
 }

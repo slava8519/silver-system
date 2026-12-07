@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {archiveStamp} from "../second_brain/web/gantt-cycle.js";
-import {dateText} from "../second_brain/web/gantt-axis.js";
+import {archiveStamp} from "../second_brain/web/gantt/gantt-cycle.js";
+import {dateText} from "../second_brain/web/gantt/gantt-axis.js";
 import {spawnSync} from "node:child_process";
 
 test("Historical chart marker uses the displayed local closure day across midnight", () => {
   const probe = `
-    import {closedDay, closedStamp, timestampDateText} from "./second_brain/web/gantt-cycle.js";
-    import {isoDay} from "./second_brain/web/gantt-axis.js";
+    import {closedDay, closedStamp, timestampDateText} from "./second_brain/web/gantt/gantt-cycle.js";
+    import {isoDay} from "./second_brain/web/gantt/gantt-axis.js";
     const at = "2026-11-23T22:15:00+00:00";
     console.log(JSON.stringify([isoDay(closedDay(at)), closedStamp(at), timestampDateText(at)]));
   `;

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {installDOM, makeUI} from "./helpers/dom-fake.mjs";
-import {dependencySection, newWorkForm, scenarioForm} from "../second_brain/web/gantt-dependencies.js";
+import {dependencySection, newWorkForm, scenarioForm} from "../second_brain/web/gantt/gantt-dependencies.js";
 import {
   appendGroupFacts,
   appendParticipationScope,
@@ -11,20 +11,20 @@ import {
   byline,
   evidence,
   evidenceLink,
-} from "../second_brain/web/gantt-detail-facts.js";
+} from "../second_brain/web/gantt/gantt-detail-facts.js";
 import {
   dateForm,
   displayError,
   openInspectorForm,
   readinessForm,
   textForm,
-} from "../second_brain/web/gantt-detail-forms.js";
-import {rowInspector} from "../second_brain/web/gantt-detail-panel.js";
-import {inspectorText, readinessText} from "../second_brain/web/gantt-detail-text.js";
-import {planScopeButton, planScopeLabel} from "../second_brain/web/gantt-scope.js";
-import {workEvents} from "../second_brain/web/gantt-work-events.js";
-import {snapshotInspector} from "../second_brain/web/gantt-snapshot.js";
-import {cyclePreview} from "../second_brain/web/gantt-cycle.js";
+} from "../second_brain/web/gantt/gantt-detail-forms.js";
+import {rowInspector} from "../second_brain/web/gantt/gantt-detail-panel.js";
+import {inspectorText, readinessText} from "../second_brain/web/gantt/gantt-detail-text.js";
+import {planScopeButton, planScopeLabel} from "../second_brain/web/gantt/gantt-scope.js";
+import {workEvents} from "../second_brain/web/gantt/gantt-work-events.js";
+import {snapshotInspector} from "../second_brain/web/gantt/gantt-snapshot.js";
+import {cyclePreview} from "../second_brain/web/gantt/gantt-cycle.js";
 import {editorDialogOpen, leaveEditor} from "../second_brain/web/shared/editor-dialog.js";
 
 test("gantt-detail-text and gantt-detail-facts format prose, semicolons, evidence links, and task/group facts", async () => {
@@ -123,7 +123,8 @@ test("gantt-dependencies handles newWorkForm, dependencySection search/add/remov
     let finished = null;
     newWorkForm(ui, {id: "pr1", scope: "project", title: "Проект", items: []}, trigger, item => { finished = item; });
     assert.equal(editorDialogOpen(), true);
-    const nwForm = doc.body.querySelector(".editor-dialog form");
+    assert.ok(doc.body.querySelector("dialog.editor-dialog").classList.contains("editor-dialog--compact"));
+    const nwForm = doc.body.querySelector(".editor-dialog form.dialog-form");
     nwForm.querySelector('input[name="taskTitle"]').value = "Новая задача";
     await nwForm.trigger("submit");
     assert.equal(finished.id, "new-w");
@@ -234,7 +235,8 @@ test("gantt-detail-forms and rowInspector handle readinessForm, textForm source 
 
     // readinessForm historical date notice
     panel.readinessForm(tabs[0]);
-    const rForm = doc.body.querySelector(".editor-dialog form");
+    assert.ok(doc.body.querySelector("dialog.editor-dialog").classList.contains("editor-dialog--compact"));
+    const rForm = doc.body.querySelector(".editor-dialog form.dialog-form");
     rForm.querySelector('input[name="value"]').value = "80";
     rForm.querySelector('input[name="date"]').value = "2026-12-01";
     await rForm.trigger("submit");
@@ -260,6 +262,7 @@ test("gantt-detail-forms and rowInspector handle readinessForm, textForm source 
       session: {dialog: null},
     };
     textForm(ctx, "brief", null, tabs[0]);
+    assert.equal(doc.body.querySelector("dialog.editor-dialog").classList.contains("editor-dialog--compact"), false);
     const tForm = doc.body.querySelector(".editor-dialog form");
     tForm.querySelector('textarea[name="sources"]').value = "Notes/A.md:0";
     await tForm.trigger("submit");
@@ -297,7 +300,8 @@ test("planScopeButton, workEvents, snapshotInspector, and cyclePreview handle sc
     });
     doc.body.append(scopeBtn);
     scopeBtn.click();
-    const scForm = doc.body.querySelector(".editor-dialog form");
+    assert.ok(doc.body.querySelector("dialog.editor-dialog").classList.contains("editor-dialog--compact"));
+    const scForm = doc.body.querySelector(".editor-dialog form.dialog-form");
     scForm.querySelector('input[name="reason"]').value = "Отложено";
     await scForm.trigger("submit");
     assert.ok(calls.some(c => c.endpoint === "plan/scope" && c.payload.reason === "Отложено"));
@@ -340,6 +344,7 @@ test("planScopeButton, workEvents, snapshotInspector, and cyclePreview handle sc
     doc.body.append(trig);
     cyclePreview(ui, {id: "pl1", title: "Q4"}, "/v", trig, () => { closedCount += 1; });
     await new Promise(r => setTimeout(r, 20));
+    assert.equal(doc.body.querySelector("dialog.editor-dialog").classList.contains("editor-dialog--compact"), false);
     const cpPanel = doc.body.querySelector(".cycle-preview");
     assert.ok(cpPanel.textAll().includes("T1"));
     await cpPanel.querySelector("button.button-primary").trigger("click");

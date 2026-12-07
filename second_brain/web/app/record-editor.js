@@ -79,7 +79,7 @@ export async function editPage(main, ctx, id, kind, params, version, trigger) {
   let requestId = randomRequestId(), sentSignature;
   documentForm({node, button, notice}, {form, fields: controls, original: record, valuesOf,
     read: record && read,
-    dialog: record && {title: uiText("Редактировать карточку"), context: record.title, initialFocus: body, trigger},
+    dialog: record && {title: uiText("Редактировать карточку"), context: record.title, initialFocus: body, trigger, size: "full"},
     cancel: !record && link(uiText("Отменить"), "#records", "button button-secondary"),
     save(values, baseline, revision) {
       const payload = {title: values.title.trim(), body: values.body, aliases: values.aliases.split("\n").map(v => v.trim()).filter(Boolean),

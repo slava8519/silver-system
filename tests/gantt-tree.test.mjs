@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {treeRows, branchDates, initialFolds, kindPrefix} from "../second_brain/web/gantt-tree.js";
+import {treeRows, branchDates, initialFolds, kindPrefix} from "../second_brain/web/gantt/gantt-tree.js";
 
 test("the initial OKR overview reveals the linked task in its own branch", () => {
   const plan = {objectives:[{id:"goal", results:[]}], tree:[

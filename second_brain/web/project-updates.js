@@ -2,7 +2,7 @@ import {uiText} from "./shared/i18n.js";
 import {isConflictError} from "./shared/conflict.js";
 import {openEditorDialog} from "./shared/editor-dialog.js";
 import {markdownEditor} from "./shared/markdown-editor.js";
-import {dateText} from "./gantt-axis.js";
+import {dateText} from "./gantt/gantt-axis.js";
 import {recordDocument} from "./shared/record-document.js";
 
 export function projectUpdatesPanel(ui, project, afterSave) {
@@ -270,7 +270,7 @@ export function projectArchiveControl({node, button, notice, api, counted}, proj
 
 function briefEditor(ui, project, trigger, afterSave) {
   const {node, button, api, notice} = ui;
-  const form = node("form", "project-brief-editor");
+  const form = node("form", "project-brief-editor dialog-form");
   const input = node("textarea");
   input.maxLength = 2400;
   input.required = true;
@@ -287,7 +287,7 @@ function briefEditor(ui, project, trigger, afterSave) {
     actions, messages);
   const dialog = openEditorDialog({
     title: isDir ? uiText("Редактировать сводку направления") : uiText("Редактировать сводку проекта"),
-    context:project.title, trigger, content:form, initialFocus:input, isBusy:() => save.disabled});
+    context:project.title, trigger, content:form, size:"full", initialFocus:input, isBusy:() => save.disabled});
   let revision = project.revision;
   form.addEventListener("submit", async event => {
     event.preventDefault();
