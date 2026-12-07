@@ -98,7 +98,10 @@ export function createPlanChooser(ui, {items, value, ariaLabel, isDialogOpen, on
       : p.hasOKR ? p.title + " · OKR" : p.title;
     chooser.append(option(p.id, label));
   }
-  chooser.append(option("__offplan__", uiText("Проекты вне планов")));
+  chooser.append(
+    option("__offplan__", uiText("Проекты вне планов")),
+    option("__suggestions__", uiText("Предложения: проекты и КР")),
+  );
   chooser.value = value;
   chooser.addEventListener("change", () => {
     if (isDialogOpen?.()) { chooser.value = value; return; }
@@ -122,6 +125,7 @@ export function createGanttIntro(ctx) {
     isDialogOpen,
     onSelect: val => {
       if (val === "__offplan__") go("#offplan-gantt");
+      else if (val === "__suggestions__") go("#offplan-gantt?tab=suggestions");
       else go(urlFor(val, null, "", false, getPresenting()));
     },
   }) : null;

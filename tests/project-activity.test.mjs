@@ -119,6 +119,77 @@ test("activityCatalog renders tabs, withOKR toggle, direction/search filtering, 
     okrChk.dispatch("change");
     assert.ok(replaced.some(h => h.includes("view=okr")));
     assert.ok(view.textAll().includes("Все результаты вне планов"));
+    assert.ok(view.querySelector('a[href="#offplan-gantt?tab=suggestions"]'));
+  } finally {
+    cleanup();
+  }
+});
+
+test("activityCatalog filters by status dropdown and 'Только активные' checkbox, sorts active projects first, and localizes pills", async () => {
+  const {doc, replaced, cleanup} = installDOM({initialHref: "http://127.0.0.1:8765/#activity"});
+  try {
+    const ui = makeUI(doc, {
+      api: async () => ({
+        name: "V",
+        directions: [{id: "d1", title: "ИТ"}],
+        projects: [
+          {id: "p-done", title: "А-Закрытый", direction: "d1", directionTitle: "ИТ", status: "done", statusGroup: "done", taskCount: 0, plans: []},
+          {id: "p-hold", title: "Б-Пауза", direction: "d1", directionTitle: "ИТ", status: "on_hold", statusGroup: "on_hold", taskCount: 0, plans: []},
+          {id: "p-act", title: "Я-Активный", direction: "d1", directionTitle: "ИТ", status: "active", statusGroup: "active", taskCount: 2, plans: []},
+        ],
+        plans: [
+          {id: "pl-open", title: "OKR Q4", status: "active", objectiveCount: 1, resultCount: 2, directionIds: ["d1"], results: [], projects: []},
+          {id: "pl-old", title: "OKR Q3", status: "closed", objectiveCount: 1, resultCount: 1, directionIds: ["d1"], results: [], projects: []},
+        ],
+        unassignedResults: [],
+      }),
+      go: () => {},
+    });
+    const view = doc.createElement("div");
+    doc.body.append(view);
+
+    await activityCatalog(ui, view);
+    const initialProjNames = [...view.querySelectorAll('[data-kind="projects"] .activity-name')].map(el => el.textContent);
+    assert.deepEqual(initialProjNames, ["Я-Активный", "Б-Пауза", "А-Закрытый"]);
+    assert.ok(view.textAll().includes("В работе"));
+    assert.ok(view.textAll().includes("На паузе"));
+    assert.ok(view.textAll().includes("Завершён"));
+
+    // Toggle "Только активные" checkbox -> hides on_hold project, done project, and closed plan
+    const checks = view.querySelectorAll('.activity-okr-filter input[type="checkbox"]');
+    assert.equal(checks.length, 2);
+    const activeChk = checks[1];
+    const statusSelect = view.querySelector('select[data-control="activity-status"]');
+    activeChk.checked = true;
+    activeChk.dispatch("change");
+    assert.equal(statusSelect.value, "active");
+    assert.ok(replaced.some(h => h.includes("status=active")));
+    assert.ok(view.textAll().includes("Я-Активный"));
+    assert.ok(!view.textAll().includes("Б-Пауза"));
+    assert.ok(!view.textAll().includes("OKR Q3"));
+
+    // Select "На паузе" -> unchecks "Только активные" and shows only paused project
+    statusSelect.value = "on_hold";
+    statusSelect.dispatch("change");
+    assert.equal(activeChk.checked, false);
+    assert.ok(view.textAll().includes("Б-Пауза"));
+    assert.ok(!view.textAll().includes("Я-Активный"));
+
+    // Select "Завершённые и архив" -> shows done project AND closed plan
+    statusSelect.value = "closed";
+    statusSelect.dispatch("change");
+    assert.ok(view.textAll().includes("А-Закрытый"));
+    assert.ok(view.textAll().includes("OKR Q3"));
+    assert.ok(!view.textAll().includes("OKR Q4"));
+
+    // Empty status ("cancelled") -> reset filters button restores full list
+    statusSelect.value = "cancelled";
+    statusSelect.dispatch("change");
+    const resetBtn = view.querySelector(".activity-empty button");
+    assert.ok(resetBtn);
+    resetBtn.click();
+    assert.equal(statusSelect.value, "");
+    assert.ok(view.textAll().includes("Я-Активный"));
   } finally {
     cleanup();
   }

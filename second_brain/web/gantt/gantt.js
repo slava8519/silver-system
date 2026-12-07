@@ -25,7 +25,10 @@ export function planningView(ui) {
   return async function open(view, id, selectedId, page) {
     dispose();
     dispose = () => {};
-    if (page === "offplan-gantt") return offplanGanttView(ui, view);
+    if (page === "offplan-gantt") return offplanGanttView(ui, view, layers, {
+      okrLink,
+      setDispose: fn => { dispose = fn; },
+    });
     if (page === "okr" || page === "activity" || (page === "project-gantt" && !id)) return openOKR(ui, view, id, urlFor);
     if (!id) return activityCatalog(ui, view, "plans");
     return openGanttChart(ui, view, id, selectedId, page, layers, {

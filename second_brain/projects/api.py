@@ -10,6 +10,7 @@ from .direction_analytics import unpackaged_activity as unpackaged_activity
 from .direction_analytics import work_suggestions as work_suggestions
 from .direction_overview import direction_overview as direction_overview
 from .direction_overview import is_closed_project_status as is_closed_project_status
+from .direction_overview import project_status_group as project_status_group
 from .project_activity import ProjectActivity as ProjectActivity
 from .project_feedback import ProjectFeedback as ProjectFeedback
 from .project_gantt import ProjectGantt as ProjectGantt
@@ -47,6 +48,7 @@ __all__ = [
     "parse_layout",
     "period_events",
     "person_review_packet",
+    "project_status_group",
     "read_members",
     "read_updates",
     "refresh_projects",

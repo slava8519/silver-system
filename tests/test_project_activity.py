@@ -182,6 +182,27 @@ class ProjectActivityTests(unittest.TestCase):
         self.assertEqual(period["results"], [{"id": result["id"], "title": "Уложить рюкзак", "direction": area}])
         self.assertEqual(self.cli("activity-list", "--view", "plans", "--match", "рюкзак")["total"], 1)
 
+    def test_project_status_group_classifies_statuses_in_activity_catalog(self):
+        from second_brain.projects.api import is_closed_project_status, project_status_group
+
+        area = self.card("direction", "ИТ")
+        p_active = self.card("project", "Активный", direction=area, status="В работе")
+        p_plan = self.card("project", "Идейный", direction=area, status="Идея")
+        p_hold = self.card("project", "Пауза", direction=area, status="on_hold")
+        p_done = self.card("project", "Готовый", direction=area, status="done")
+        p_cancel = self.card("project", "Отменённый", direction=area, status="Отменён")
+        catalog = ProjectActivity(self.root).catalog()
+        by_id = {p["id"]: p["statusGroup"] for p in catalog["projects"]}
+        self.assertEqual(by_id[p_active], "active")
+        self.assertEqual(by_id[p_plan], "planned")
+        self.assertEqual(by_id[p_hold], "on_hold")
+        self.assertEqual(by_id[p_done], "done")
+        self.assertEqual(by_id[p_cancel], "cancelled")
+        self.assertEqual(project_status_group("Заморожен"), "on_hold")
+        self.assertFalse(is_closed_project_status("on_hold"))
+        self.assertTrue(is_closed_project_status("done"))
+        self.assertTrue(is_closed_project_status("Отменён"))
+
 
 if __name__ == "__main__":
     unittest.main()

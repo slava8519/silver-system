@@ -3,6 +3,7 @@ import {randomRequestId} from "../shared/api.js";
 import {button, labelled, link, node, notice, option, pageHead, recordURL} from "../shared/dom.js";
 import {documentForm} from "../shared/document-form.js";
 import {markdownEditor} from "../shared/markdown-editor.js";
+import {canonicalProjectStatuses} from "../shared/project-status.js";
 import {recordDocument} from "../shared/record-document.js";
 
 const typeNames = {direction: uiText("Направление"), project: uiText("Проект"), note: uiText("Заметка")};
@@ -47,10 +48,18 @@ export async function editPage(main, ctx, id, kind, params, version, trigger) {
   const aliases = input("aliases", uiText("Другие названия (по одному в строке)"), "textarea");
   aliases.rows = 2;
   const meta = node("div", "editor-metadata");
+  const statusList = node("datalist");
+  statusList.id = "project-status-list";
+  for (const item of canonicalProjectStatuses()) statusList.append(option(item.value, item.label));
   for (const [key, caption] of Object.entries(fields)) {
     const field = input(key, caption, "input", meta);
     if (key === "projectStart") field.type = "date";
+    if (key === "status") {
+      field.setAttribute("list", statusList.id);
+      field.placeholder = uiText("active, planned, on_hold, done…");
+    }
   }
+  meta.append(statusList);
   properties.append(meta);
   function syncType() {
     const isDir = type.value === "direction";

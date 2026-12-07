@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Mapping, cast
 
 from ..core import brief, state_store, storage
-from . import cycles, dependencies, plan_core, planning
+from . import cycles, dependencies, gantt_core, plan_core, planning
 from ..okr import api as okr_api
 from ..projects import direction_overview, project_layout, project_membership
 from ..core.types import Record
@@ -106,6 +106,23 @@ def _index_directions_and_projects(
     return directions, all_projects
 
 
+def _task_brief_text(root: Path, record: Record) -> str | None:
+    try:
+        entries = gantt_core.read_entries(
+            record["body"].splitlines(keepends=True),
+            "brief",
+            base=record["body_start"],
+            record=record,
+            root=root,
+        )
+    except (ValueError, KeyError):
+        return None
+    if not entries:
+        return None
+    text = entries[0][0].get("text")
+    return text if isinstance(text, str) and text.strip() else None
+
+
 def _index_tasks(
     root: Path,
     planning_svc: planning.Planning,
@@ -123,9 +140,11 @@ def _index_tasks(
             projectLine=t_rec["field_lines"].get("project"),
             status=t_rec.get("status"),
             statusLine=t_rec["field_lines"].get("status"),
+            brief=_task_brief_text(root, t_rec),
             readiness=okr_api.current_readiness(root, t_rec, sources=sources_cache),
             predecessors=_predecessors(root, row, t_rec, task_cards),
         )
+        brief.clip_fields(row, ("brief",))
         task_rows_by_id[tid] = row
     return task_rows_by_id
 
@@ -228,7 +247,8 @@ def _build_offplan_projects(
         proj_dir = record.get("direction")
         if direction and proj_dir != direction:
             continue
-        is_closed = bool(direction_overview.is_closed_project_status(record.get("status")))
+        status_group = direction_overview.project_status_group(record.get("status"))
+        is_closed = status_group in ("done", "cancelled")
         if is_closed:
             completed_project_count += 1
             if not include_completed:
@@ -248,6 +268,7 @@ def _build_offplan_projects(
             "direction": proj_dir,
             "directionTitle": directions.get(proj_dir or "", {}).get("title"),
             "status": record.get("status"),
+            "statusGroup": status_group,
             "closed": is_closed,
             "projectStart": p_start,
             "due": p_due,

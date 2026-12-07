@@ -6,6 +6,7 @@ from datetime import date
 from ..core import storage
 from ..planning.api import closed_metadata, frozen_rows, membership
 from ..okr.api import KeyResults, context_projects
+from .direction_overview import project_status_group
 from .project_membership import included_projects
 from ..vault.workspace import Workspace
 
@@ -54,7 +55,8 @@ def _cards(root):
             directions[key] = row
         else:
             state = ("status", "projectStart", "due", "nextStep")
-            projects[key] = {**row, **{k: summary[k] for k in ("direction", *state)}, "plans": [],
+            projects[key] = {**row, **{k: summary[k] for k in ("direction", *state)},
+                             "statusGroup": project_status_group(summary.get("status")), "plans": [],
                              "stateSources": {k: summary["fieldSources"][k] for k in state if k in summary["fieldSources"]}}
     for project in projects.values():
         project["directionTitle"] = directions.get(project["direction"], {}).get("title")

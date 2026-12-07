@@ -82,11 +82,16 @@ export async function mountOkrBoardSuggestions(ui, host, {planId, onApplied}) {
   } catch { /* Non-blocking suggestions panel on OKR board. */ }
 }
 
-export function renderOffplanSuggestions(ui, container, suggestions, onReload) {
+export function renderOffplanSuggestions(ui, container, suggestions, onReload, {showEmpty = false} = {}) {
   const {node, link, button} = ui;
   const projCands = suggestions?.projectCandidates || [];
   const okrCands = suggestions?.okrCandidates || [];
-  if (!projCands.length && !okrCands.length) return;
+  if (!projCands.length && !okrCands.length) {
+    if (showEmpty) {
+      container.append(node("p", "empty-state gantt-empty", uiText("Новых предложений по проектам и КР сейчас нет.")));
+    }
+    return;
+  }
   const panel = node("section", "work-panel offplan-suggestions");
   panel.append(node("h2", "offplan-suggestions-heading", uiText("Предложения: проекты и КР")));
 

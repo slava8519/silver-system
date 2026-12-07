@@ -1,8 +1,11 @@
 import {english, uiLocale, uiText} from "../shared/i18n.js";
 import {renderPager} from "../shared/pager.js";
+import {
+  formatProjectStatus, matchesStatusFilter, planStatusGroup,
+  projectStatusGroup, projectStatusSortRank, statusFilterOptions,
+} from "../shared/project-status.js";
 import {archiveStamp, timestampDateText} from "./gantt-cycle.js";
 import {dateText, dayOf} from "./gantt-axis.js";
-import {cardLinks} from "./gantt-detail.js";
 import {planEditor} from "./gantt-okr-forms.js";
 import {boardURL, resultURL} from "./gantt-okr-values.js";
 import {relationshipFacts} from "./project-participation.js";
@@ -13,8 +16,17 @@ const planURL = id => "#plan/" + encodeURIComponent(id);
 const projectURL = id => "#project-gantt/" + encodeURIComponent(id);
 export const catalogSearchText = value => (value || "").normalize("NFKC").toLocaleLowerCase("ru").replace(/ё/g, "е");
 const byTitle = (a, b) => order.compare(a.title, b.title) || order.compare(a.id, b.id);
+const projectOrder = (a, b) => projectStatusSortRank(a.status) - projectStatusSortRank(b.status) || byTitle(a, b);
 const planOrder = (a, b) => Number(a.status === "closed") - Number(b.status === "closed") || byTitle(a, b);
 const hasOKR = plan => plan.objectiveCount > 0 || plan.resultCount > 0;
+const projectGroup = row => row.statusGroup || projectStatusGroup(row.status);
+const STATUS_PILL_CLASSES = {
+  active: "activity-status-pill is-status-active",
+  planned: "activity-status-pill is-status-planned",
+  on_hold: "activity-status-pill is-status-hold",
+  done: "activity-status-pill is-status-done",
+  cancelled: "activity-status-pill is-status-cancelled",
+};
 
 function spanOf(row) {
   if (row.start && row.end && row.start !== row.end) return dateText(row.start) + " — " + dateText(row.end);
@@ -54,7 +66,9 @@ export function catalogRows(scope, rows) {
 
 function factsLine(node, ...parts) {
   const line = node("p", "activity-facts");
-  for (const part of parts.filter(Boolean)) line.append(node("span", "", part));
+  for (const part of parts.filter(Boolean)) {
+    line.append(typeof part === "string" ? node("span", "", part) : part);
+  }
   return line;
 }
 
@@ -98,7 +112,10 @@ function renderProjectItem(ui, row) {
   const {node, link, counted} = ui;
   const workCount = n => counted(n, [uiText("работа"), uiText("работы"), uiText("работ")]);
   const {item, body, actions} = itemNode(node, link, row.title, projectURL(row.id));
-  if (row.directionTitle || row.status) body.append(factsLine(node, row.directionTitle, row.status));
+  const statusLabel = formatProjectStatus(row.status);
+  const group = projectGroup(row);
+  const statusPill = statusLabel ? node("span", STATUS_PILL_CLASSES[group] || "activity-status-pill", statusLabel) : null;
+  if (row.directionTitle || statusPill) body.append(factsLine(node, row.directionTitle, statusPill));
   body.append(factsLine(node, workCount(row.taskCount), row.completedCount ? uiText("завершено ") + row.completedCount : "",
     row.okrTaskCount ? uiText("в КР: ") + row.okrTaskCount : ""));
   for (const date of projectDates(row)) body.append(factsLine(node, date));
@@ -122,13 +139,13 @@ function renderPlanItem(ui, scope, row) {
   const refs = buildActivityRelations(ui, row.projects, false, row);
   if (refs) body.append(refs);
   if (row.matchingResults.length) {
-    const matches = node("ul", "activity-relations");
+    const matchesList = node("ul", "activity-relations");
     for (const result of row.matchingResults) {
       const matchItem = node("li");
       matchItem.append(link(result.title, resultURL(result.id, row.id), "text-link"));
-      matches.append(matchItem);
+      matchesList.append(matchItem);
     }
-    body.append(matches);
+    body.append(matchesList);
   }
   const gantt = link(uiText("Гант плана"), planURL(row.id), scope === "okr" ? "text-link" : "activity-open");
   if (scope === "okr") actions.append(link(uiText("Открыть OKR"), boardURL(row.id), "activity-open"), gantt);
@@ -160,12 +177,19 @@ function renderCatalogGroup(node, title, entries, renderItem, total, more) {
   return box;
 }
 
-function renderEmptyCatalog(ui, {terms, dir, scope, plans, search, direction, update, choose}) {
+function renderEmptyCatalog(ui, {terms, dir, statusValue, scope, plans, search, direction, statusSelect, update, choose}) {
   const {node, button} = ui;
   const empty = node("p", "empty-state activity-empty");
-  if (terms.length || dir) empty.append(uiText("По заданным условиям ничего не найдено. "),
-    button(uiText("Сбросить поиск и направление"), "text-link", () => { search.value = ""; direction.value = ""; update(); search.focus(); }));
-  else if (scope === "okr") {
+  if (terms.length || dir || statusValue) {
+    empty.append(uiText("По заданным условиям ничего не найдено. "),
+      button(uiText("Сбросить фильтры"), "text-link", () => {
+        search.value = "";
+        direction.value = "";
+        statusSelect.value = "";
+        update();
+        search.focus();
+      }));
+  } else if (scope === "okr") {
     empty.append(uiText("Планов с OKR пока нет."));
     if (plans.some(row => row.status !== "closed")) empty.append(" ", button(uiText("Выбрать план для OKR"), "text-link", () => choose("plans")));
   } else if (scope === "unassigned") empty.append(uiText("Ключевых результатов вне планов нет."));
@@ -192,12 +216,77 @@ function renderCatalogPager(ui, page, pages, results, onPage) {
   });
 }
 
+function syncStatusSelectCounts(statusSelect, options, scope, baseProjects, basePlans, baseResults) {
+  const scoped = catalogRows(scope, {projects: baseProjects, plans: basePlans, unassigned: baseResults});
+  const proj = scoped.projects || [];
+  const pl = scoped.plans || [];
+  const res = scoped.unassigned || [];
+  for (const [index, opt] of options.entries()) {
+    const el = statusSelect.children[index];
+    if (!el) continue;
+    if (!opt.value) { el.textContent = opt.label; continue; }
+    const count = proj.filter(row => matchesStatusFilter(projectGroup(row), opt.value)).length
+      + pl.filter(row => matchesStatusFilter(planStatusGroup(row), opt.value)).length
+      + (opt.value === "active" ? res.length : 0);
+    el.textContent = count ? `${opt.label} (${count})` : opt.label;
+  }
+}
+
+function buildCatalogToolbar(ui, {data, directions, params, selectedDirection, statusOptions, onChooseScope, onUpdate}) {
+  const {node, button, option, labelled} = ui;
+  const toolbar = node("div", "activity-toolbar");
+  const tabs = node("div", "activity-scopes");
+  tabs.setAttribute("role", "group"); tabs.setAttribute("aria-label", uiText("Вид записей"));
+  const buttons = new Map();
+  for (const [key, title] of Object.entries(scopes)) {
+    const b = button(title, "activity-tab", () => onChooseScope(key)); buttons.set(key, b); tabs.append(b);
+  }
+  const withOKR = node("input");
+  withOKR.type = "checkbox";
+  withOKR.addEventListener("change", () => onChooseScope(withOKR.checked ? "okr" : "plans", withOKR));
+  const okrFilter = node("label", "activity-okr-filter");
+  okrFilter.append(withOKR, node("span", "", uiText("С OKR")));
+
+  const onlyActive = node("input");
+  onlyActive.type = "checkbox";
+  const activeFilter = node("label", "activity-okr-filter");
+  activeFilter.append(onlyActive, node("span", "", uiText("Только активные")));
+
+  const typeFilters = node("div", "activity-type-filters");
+  typeFilters.append(tabs, okrFilter, activeFilter);
+
+  const search = node("input");
+  search.type = "search"; search.placeholder = uiText("Проект, план или результат"); search.value = params.get("q") || "";
+  const direction = node("select"); direction.append(option("", uiText("Все направления")));
+  for (const row of [...data.directions].sort(byTitle)) direction.append(option(row.id, row.title));
+  if (directions.has(selectedDirection)) direction.value = selectedDirection;
+
+  const statusSelect = node("select");
+  statusSelect.dataset.control = "activity-status";
+  for (const opt of statusOptions) statusSelect.append(option(opt.value, opt.label));
+  const initialStatus = params.get("status") || "";
+  if (statusOptions.some(opt => opt.value === initialStatus)) statusSelect.value = initialStatus;
+
+  onlyActive.addEventListener("change", () => {
+    statusSelect.value = onlyActive.checked ? "active" : "";
+    onUpdate();
+  });
+  search.addEventListener("input", onUpdate);
+  direction.addEventListener("change", onUpdate);
+  statusSelect.addEventListener("change", onUpdate);
+
+  toolbar.append(typeFilters, labelled(uiText("Поиск по названию"), search));
+  if (directions.size) toolbar.append(labelled(uiText("Направление"), direction));
+  toolbar.append(labelled(uiText("Статус"), statusSelect));
+  return {toolbar, buttons, withOKR, onlyActive, search, direction, statusSelect};
+}
+
 export async function activityCatalog(ui, view, defaultScope = "all") {
-  const {api, node, link, button, option, labelled} = ui;
+  const {api, node, link, button} = ui;
   const data = await api("plan/activity");
   if (!view.isConnected) return;
   const directions = new Map(data.directions.map(item => [item.id, item.title]));
-  const projects = [...data.projects].sort(byTitle);
+  const projects = [...data.projects].sort(projectOrder);
   const plans = [...data.plans].sort(planOrder);
   const legacy = [...data.unassignedResults].sort(byTitle);
   const [route, query] = location.hash.split("?");
@@ -205,39 +294,26 @@ export async function activityCatalog(ui, view, defaultScope = "all") {
   const requestedView = params.get("view");
   let scope = ["okr", "unassigned"].includes(requestedView) || Object.hasOwn(scopes, requestedView) ? requestedView : defaultScope;
   let page = Math.max(1, Number.parseInt(params.get("page"), 10) || 1);
-  const selectedDirection = params.get("direction");
+  const statusOptions = statusFilterOptions();
   const createProject = link(uiText("Создать проект"), "#new/project", "button button-primary");
   const offplanLink = link(uiText("Гант вне планов"), "#offplan-gantt", "button button-secondary");
+  const suggestionsLink = link(uiText("Предложения"), "#offplan-gantt?tab=suggestions", "button button-secondary");
   const createPlan = planEditor(ui, saved => ui.go(scope === "okr" ? boardURL(saved.id) : planURL(saved.id)));
   const helpHref = english ? "/guide?page=guide&lang=en#project-activity" : "/guide?page=guide&lang=ru#проектная-деятельность";
   const help = link(uiText("О разделе"), helpHref, "text-link activity-help-link");
   const helpIcon = node("span", "about-icon", "i");
   helpIcon.setAttribute("aria-hidden", "true");
   help.prepend(helpIcon);
-  const heading = ui.pageHead(data.name, uiText("Проекты и Гант"), help, offplanLink, createProject, createPlan);
+  const heading = ui.pageHead(data.name, uiText("Проекты и Гант"), help, offplanLink, suggestionsLink, createProject, createPlan);
   heading.classList.add("activity-heading");
   const hint = node("p", "muted section-hint", uiText("Проекты объединяют работы ради результата, планы собирают работы и OKR на период."));
-  const toolbar = node("div", "activity-toolbar");
-  const tabs = node("div", "activity-scopes");
-  tabs.setAttribute("role", "group"); tabs.setAttribute("aria-label", uiText("Вид записей"));
-  const buttons = new Map();
-  for (const [key, title] of Object.entries(scopes)) {
-    const b = button(title, "activity-tab", () => choose(key)); buttons.set(key, b); tabs.append(b);
-  }
-  const withOKR = node("input");
-  withOKR.type = "checkbox";
-  withOKR.addEventListener("change", () => choose(withOKR.checked ? "okr" : "plans", withOKR));
-  const filter = node("label", "activity-okr-filter");
-  filter.append(withOKR, node("span", "", uiText("С OKR")));
-  const typeFilters = node("div", "activity-type-filters");
-  typeFilters.append(tabs, filter);
-  const search = node("input");
-  search.type = "search"; search.placeholder = uiText("Проект, план или результат"); search.value = params.get("q") || "";
-  const direction = node("select"); direction.append(option("", uiText("Все направления")));
-  for (const row of [...data.directions].sort(byTitle)) direction.append(option(row.id, row.title));
-  if (directions.has(selectedDirection)) direction.value = selectedDirection;
-  toolbar.append(typeFilters, labelled(uiText("Поиск по названию"), search));
-  if (directions.size) toolbar.append(labelled(uiText("Направление"), direction));
+
+  const controls = buildCatalogToolbar(ui, {
+    data, directions, params, selectedDirection: params.get("direction"), statusOptions,
+    onChooseScope: (value, focus) => choose(value, focus),
+    onUpdate: () => update(),
+  });
+  const {toolbar, buttons, withOKR, onlyActive, search, direction, statusSelect} = controls;
   const results = node("div", "activity-results");
   const announce = node("p", "okr-sr"); announce.setAttribute("role", "status");
   view.replaceChildren(heading, hint, toolbar, announce, results);
@@ -250,31 +326,38 @@ export async function activityCatalog(ui, view, defaultScope = "all") {
     const state = new URLSearchParams();
     if (scope !== defaultScope) state.set("view", scope);
     if (direction.value) state.set("direction", direction.value);
+    if (statusSelect.value) state.set("status", statusSelect.value);
     if (search.value.trim()) state.set("q", search.value.trim());
     if (scope !== "all" && page > 1) state.set("page", String(page));
     const next = route + (state.size ? "?" + state : "");
     if (next !== location.hash) history.replaceState(history.state, "", next);
   }
   function update() { page = 1; draw(); }
-  search.addEventListener("input", update); direction.addEventListener("change", update);
 
   function draw() {
     const dir = direction.value;
+    const statusValue = statusSelect.value;
     const terms = catalogSearchText(search.value.trim()).split(/\s+/).filter(Boolean);
     const areaFilter = row => !dir || row.direction === dir;
-    const projectRows = projects.filter(row => areaFilter(row) && matches(row, terms));
-    const planRows = matchingPlans(plans, dir, terms);
-    const resultRows = legacy.filter(row => areaFilter(row) && matches(row, terms));
+    const baseProjects = projects.filter(row => areaFilter(row) && matches(row, terms));
+    const basePlans = matchingPlans(plans, dir, terms);
+    const baseResults = legacy.filter(row => areaFilter(row) && matches(row, terms));
+    syncStatusSelectCounts(statusSelect, statusOptions, scope, baseProjects, basePlans, baseResults);
+
+    const projectRows = baseProjects.filter(row => matchesStatusFilter(projectGroup(row), statusValue));
+    const planRows = basePlans.filter(row => matchesStatusFilter(planStatusGroup(row), statusValue));
+    const resultRows = baseResults.filter(() => !statusValue || statusValue === "active");
     const lists = catalogRows(scope, {projects: projectRows, plans: planRows, unassigned: resultRows});
     const sections = {
       projects: {title: uiText("Проекты"), render: row => renderProjectItem(ui, row), more: uiText("Все проекты")},
       plans: {title: scope === "okr" ? uiText("Планы с OKR") : uiText("Планы и периоды"), render: row => renderPlanItem(ui, scope, row), more: uiText("Все планы")},
-      unassigned: {title: uiText("Результаты вне планов"), render: row => renderOldItem(ui, row), more: uiText("Все результаты вне планов")}
+      unassigned: {title: uiText("Результаты вне планов"), render: row => renderOldItem(ui, row), more: uiText("Все результаты вне планов")},
     };
 
     const activeType = scope === "okr" ? "plans" : scope === "unassigned" ? "all" : scope;
     for (const [key, b] of buttons) b.setAttribute("aria-pressed", String(activeType === key));
     withOKR.checked = scope === "okr";
+    onlyActive.checked = statusValue === "active";
     createProject.href = "#new/project" + (dir ? "?" + new URLSearchParams({direction: dir}) : "");
     const total = Object.values(lists).reduce((sum, rows) => sum + rows.length, 0);
     const size = 12;
@@ -302,13 +385,14 @@ export async function activityCatalog(ui, view, defaultScope = "all") {
       box.dataset.kind = key; grid.append(box);
     }
     if (grid.children.length) results.append(grid);
-    else results.append(renderEmptyCatalog(ui, {terms, dir, scope, plans, search, direction, update, choose}));
+    else results.append(renderEmptyCatalog(ui, {terms, dir, statusValue, scope, plans, search, direction, statusSelect, update, choose}));
     if (scope !== "all" && pages > 1) {
       results.append(renderCatalogPager(ui, page, pages, results, delta => { page += delta; draw(); }));
     }
     if (scope === "okr" && resultRows.length) {
       const q = new URLSearchParams({view: "unassigned"});
       if (dir) q.set("direction", dir);
+      if (statusValue) q.set("status", statusValue);
       if (search.value.trim()) q.set("q", search.value.trim());
       results.append(link(uiText("Все результаты вне планов (") + resultRows.length + ")", route + "?" + q, "text-link"));
     }

@@ -9,6 +9,13 @@ import {
   openPromoteDialog,
 } from "../second_brain/web/gantt/offplan-dialogs.js";
 import {
+  drawOffplanInspector,
+  findOffplanSelection,
+  readOffplanDetail,
+  renderOffplanHoverPreview,
+  renderOffplanOverviewFold,
+} from "../second_brain/web/gantt/offplan-inspector.js";
+import {
   mountOkrBoardSuggestions,
   renderOffplanSuggestions,
   renderOkrCandidateItem,
@@ -34,22 +41,18 @@ test("offplan-dialogs open compact modals, filter KRs by direction/plan, and han
     const trigger = ui.button("Open");
     doc.body.append(trigger);
 
-    // 1. openPromoteDialog
     let saved = 0;
     openPromoteDialog(ui, {directionId: "d1", directionRevision: "r1", directionTitle: "ИТ", suggestedTitle: "Новый проект", entryIds: ["e1"]}, trigger, () => { saved += 1; });
     const dlg = doc.body.querySelector("dialog.editor-dialog");
     assert.ok(dlg.classList.contains("editor-dialog--compact"));
-    const pForm = dlg.querySelector("form");
-    await pForm.trigger("submit");
+    await dlg.querySelector("form").trigger("submit");
     assert.equal(saved, 1);
     assert.ok(calls.some(c => c.endpoint === "lifecycle/promote-to-project" && c.payload.title === "Новый проект"));
 
-    // 2. openCreateKrTaskDialog
     openCreateKrTaskDialog(ui, {krId: "kr1", krTitle: "KR 1", krRevision: "r1", planTitle: "Q4", suggestedTaskTitle: "Task X"}, trigger, () => { saved += 1; });
     await doc.body.querySelector(".editor-dialog form").trigger("submit");
     assert.ok(calls.some(c => c.endpoint === "plan/okr/initiative" && c.payload.id === "kr1"));
 
-    // 3. openIncludeProjectDialog (empty plans vs active plans + KR filtering)
     openIncludeProjectDialog(ui, {id: "pr1", title: "Proj", direction: "d1"}, {activePlans: []}, trigger);
     assert.ok(doc.body.querySelector(".editor-dialog").textAll().includes("Нет активных планов"));
     leaveEditor(() => {});
@@ -63,13 +66,12 @@ test("offplan-dialogs open compact modals, filter KRs by direction/plan, and han
     }, trigger);
     const incForm = doc.body.querySelector(".editor-dialog form");
     const [, krSel] = incForm.querySelectorAll("select");
-    assert.equal(krSel.all("option").length, 2); // placeholder + matching KR
+    assert.equal(krSel.all("option").length, 2);
     krSel.value = "kr1";
     await incForm.trigger("submit");
     assert.ok(calls.some(c => c.endpoint === "plan/project-membership" && c.payload.id === "pl1"));
     assert.ok(calls.some(c => c.endpoint === "plan/okr/context" && c.payload.id === "kr1"));
 
-    // 4. openLinkTaskDialog
     openLinkTaskDialog(ui, {id: "t1", title: "Task 1", direction: "d1"}, {
       activeKeyResults: [{id: "kr1", planTitle: "Q4", title: "KR Match", direction: "d1", revision: "kr-r1"}],
     }, trigger);
@@ -81,7 +83,7 @@ test("offplan-dialogs open compact modals, filter KRs by direction/plan, and han
   }
 });
 
-test("offplan-suggestions mounts board candidates, handles 2-step project link, and renders offplan proposals", async () => {
+test("offplan-suggestions mounts board candidates, handles 2-step project link, and renders empty state", async () => {
   const {doc, cleanup} = installDOM();
   try {
     const calls = [];
@@ -109,11 +111,10 @@ test("offplan-suggestions mounts board candidates, handles 2-step project link, 
     await mountOkrBoardSuggestions(ui, host, {planId: "pl1", onApplied: () => { applied += 1; }});
     const linkBtn = host.querySelector("button.button-secondary");
     await linkBtn.trigger("click");
-    assert.equal(linkBtn.disabled, false); // re-enabled on error
+    assert.equal(linkBtn.disabled, false);
     await linkBtn.trigger("click");
     assert.equal(applied, 1);
 
-    // Project 2-step suggestion + offplan container
     const box = doc.createElement("div");
     doc.body.append(box);
     renderOffplanSuggestions(ui, box, {
@@ -125,6 +126,10 @@ test("offplan-suggestions mounts board candidates, handles 2-step project link, 
     assert.ok(calls.some(c => c.endpoint === "plan/project-membership"));
     assert.ok(calls.some(c => c.endpoint === "plan/okr/context"));
 
+    const emptyBox = doc.createElement("div");
+    renderOffplanSuggestions(ui, emptyBox, {projectCandidates: [], okrCandidates: []}, () => {}, {showEmpty: true});
+    assert.ok(emptyBox.querySelector(".gantt-empty"));
+
     const item = renderOkrCandidateItem(ui, {kind: "direction_desk", directionId: "d1", line: 4, text: "Desk", krTitle: "KR", planTitle: "Q4", reason: "R", suggestedAction: "create_task_for_kr"});
     assert.ok(item.querySelector("button"));
   } finally {
@@ -133,7 +138,85 @@ test("offplan-suggestions mounts board candidates, handles 2-step project link, 
   }
 });
 
-test("offplan-timeline and offplanGanttView handle windowing, spanBar clipping, filters, URL sync, and graceful suggestion failure", async () => {
+test("offplan-inspector resolves selections, renders hover previews, overview fold, and project/task/direction inspectors", async () => {
+  const {doc, cleanup} = installDOM();
+  try {
+    const api = async path => {
+      if (path.startsWith("record?id=pr1")) {
+        return {
+          id: "pr1", type: "project", title: "Маяк", path: "Projects/mayak.md", status: "on_hold", revision: "rp1",
+          projectUpdates: {brief: {text: "Пауза до релиза", author: "manual"}, desk: [], events: [], total: 0},
+        };
+      }
+      if (path.startsWith("record?id=d1")) {
+        return {id: "d1", type: "direction", title: "ИТ", path: "Directions/it.md", revision: "rd1", projectUpdates: {brief: null, desk: [], events: [], total: 0}};
+      }
+      if (path.startsWith("plan/task")) {
+        return {id: "t2", title: "Loose", path: "Tasks/t2.md", revision: "rt2", latest: [], latestTotal: 0, brief: {text: "Коротко о задаче"}};
+      }
+      if (path.startsWith("plan/dependencies")) return {predecessors: [], successors: []};
+      return {};
+    };
+    const ui = makeUI(doc, {api});
+    const data = {
+      name: "V", root: "/vault",
+      directions: [{id: "d1", title: "ИТ"}],
+      activePlans: [{id: "pl1", title: "Q4", hasOKR: true, revision: "r1"}],
+      activeKeyResults: [{id: "kr1", planId: "pl1", planTitle: "Q4", title: "KR 1", direction: "d1", revision: "kr-r1"}],
+      projects: [{
+        id: "pr1", title: "Маяк", path: "Projects/mayak.md", direction: "d1", directionTitle: "ИТ",
+        status: "on_hold", statusGroup: "on_hold", projectStart: "2026-12-01", due: null,
+        brief: "Пауза до релиза", nextStep: "Перепроверить сроки", taskCount: 0, tasks: [],
+      }],
+      standaloneTasks: [{id: "t2", title: "Loose", direction: "d1", directionTitle: "ИТ", due: "2026-12-15", brief: "Разовая работа"}],
+      items: [{id: "t2", title: "Loose", due: "2026-12-15"}],
+    };
+    const view = doc.createElement("div");
+    const detailPlace = doc.createElement("div");
+    view.append(detailPlace);
+    doc.body.append(view);
+
+    const pSel = findOffplanSelection(data, "project/pr1");
+    assert.equal(pSel?.kind, "project");
+    assert.equal(findOffplanSelection(data, "direction/d1")?.kind, "direction");
+    assert.equal(findOffplanSelection(data, "task/t2")?.standalone, true);
+
+    const baseCtx = {
+      ui, view, detailPlace, data, state: {includeStandalone: true}, today: 20790,
+      selected: null, detail: null, hovered: null, overviewOpen: false,
+      setOverviewOpen: () => {}, setInspector: () => {}, onSelect: () => {}, onReload: () => {},
+    };
+    renderOffplanHoverPreview(baseCtx, "project/pr1");
+    assert.ok(detailPlace.querySelector(".offplan-hover-preview"));
+    assert.ok(detailPlace.textAll().includes("На паузе"));
+    renderOffplanHoverPreview(baseCtx, "task/t2");
+    assert.ok(detailPlace.textAll().includes("Разовая работа"));
+    renderOffplanHoverPreview(baseCtx, "direction/d1");
+    assert.ok(detailPlace.textAll().includes("Маяк"));
+    renderOffplanOverviewFold(baseCtx);
+    assert.ok(detailPlace.querySelector(".gantt-overview-fold"));
+
+    const pDetail = await readOffplanDetail(api, pSel);
+    drawOffplanInspector({...baseCtx, selected: "project/pr1", detail: pDetail});
+    assert.ok(detailPlace.querySelector(".gantt-project-inspector"));
+    assert.ok(detailPlace.textAll().includes("В план / КР"));
+
+    const dSel = findOffplanSelection(data, "direction/d1");
+    const dDetail = await readOffplanDetail(api, dSel);
+    drawOffplanInspector({...baseCtx, selected: "direction/d1", detail: dDetail});
+    assert.ok(detailPlace.textAll().includes("Карточка направления"));
+
+    const tSel = findOffplanSelection(data, "task/t2");
+    const tDetail = await readOffplanDetail(api, tSel);
+    drawOffplanInspector({...baseCtx, selected: "task/t2", detail: tDetail});
+    assert.ok(detailPlace.querySelector(".gantt-inspector"));
+    assert.ok(detailPlace.textAll().includes("Привязать к КР"));
+  } finally {
+    cleanup();
+  }
+});
+
+test("offplan-timeline and offplanGanttView handle windowing, list mode, filters, URL sync, and graceful suggestion failure", async () => {
   const {doc, replaced, cleanup} = installDOM({initialHref: "http://127.0.0.1:8765/#offplan-gantt?standalone=1"});
   try {
     const ui = makeUI(doc, {
@@ -147,13 +230,14 @@ test("offplan-timeline and offplanGanttView handle windowing, spanBar clipping, 
             activeKeyResults: [{id: "kr1", planId: "pl1", planTitle: "Q4", title: "KR 1", direction: "d1", revision: "kr-r1"}],
             projects: [{
               id: "pr1", title: "Маяк", direction: "d1", directionTitle: "ИТ", status: "active", taskCount: 1,
-              start: "2026-12-01", end: "2026-12-20",
+              projectStart: "2026-12-01", due: "2026-12-20", start: "2026-12-01", end: "2026-12-20",
               tasks: [{id: "t1", title: "Task 1", start: "2026-12-02", due: "2026-12-10", readiness: {value: 50}}],
             }],
             standaloneTasks: [
               {id: "t2", title: "Loose", direction: "d1", directionTitle: "ИТ", due: "2026-12-15"},
               {id: "t3", title: "Overdue", direction: "d1", directionTitle: "ИТ", due: "2026-11-15"},
             ],
+            items: [],
           };
         }
         if (endpoint.startsWith("plan/suggestions")) throw new Error("Sug down");
@@ -164,7 +248,7 @@ test("offplan-timeline and offplanGanttView handle windowing, spanBar clipping, 
 
     assert.equal(spanBar(ui.node, "2026-01-01", "2026-01-02", {start: 21000, size: 30}, "bar"), null);
     const bar = spanBar(ui.node, "2026-12-01", "2026-12-01", {start: 20780, size: 1000}, "bar", "T");
-    assert.equal(bar.style.width, "1.200%"); // min width 1.2%
+    assert.equal(bar.style.width, "1.200%");
 
     const period = offplanFitWindow({projects: [{start: "2026-12-01", end: "2026-12-20"}], standaloneTasks: []}, 20790);
     assert.ok(offplanZoomPeriod("year", period, {projects: []}, 20790).size >= 365);
@@ -176,7 +260,7 @@ test("offplan-timeline and offplanGanttView handle windowing, spanBar clipping, 
     assert.ok(view.querySelector(".gantt-toolbar .gantt-time-group select[data-control='window']"));
     assert.ok(view.querySelector("table.gantt-grid.offplan-table"));
     assert.ok(view.querySelector(".offplan-task-row .gantt-range .gantt-fill"));
-    assert.ok(view.querySelector(".offplan-task-row.has-overdue .gantt-range"));
+    assert.ok(view.querySelector(".offplan-task-row.has-overdue .gantt-due"));
     assert.ok(view.querySelector(".gantt-legend"));
     assert.ok(view.textAll().includes("Самостоятельные задачи вне планов"));
 
@@ -186,8 +270,14 @@ test("offplan-timeline and offplanGanttView handle windowing, spanBar clipping, 
     winSel.dispatch("change");
     assert.equal(view.querySelector(".gantt-time-group select[data-control='window']").value, "91");
 
+    // Switch to Table mode -> renders gantt-list-grid and syncs mode=list
+    view.querySelector('button[data-control="list"]').click();
+    assert.ok(view.querySelector("table.gantt-list-grid.offplan-table"));
+    assert.ok(replaced.some(h => h.includes("mode=list")));
+    view.querySelector('button[data-control="chart"]').click();
+
     // Toggle collapse directory
-    view.querySelector("button.offplan-dir-toggle").click();
+    view.querySelector('button.gantt-group-toggle[data-group="direction/d1"]').click();
     assert.equal(view.querySelector(".offplan-project-row"), null);
 
     // Filter change syncs URL

@@ -350,6 +350,23 @@ class OffplanGanttAndSuggestionsTests(unittest.TestCase):
         self.assertNotIn(t_q3_old_1["id"], standalone_cand_tasks)
         self.assertNotIn(t_q3_old_2["id"], standalone_cand_tasks)
 
+    def test_offplan_gantt_exposes_status_group_and_task_brief(self):
+        from second_brain.planning.api import Gantt
+
+        p_hold = storage.read_record(storage.create(
+            self.root, "project", "Замороженный пилот", direction=self.dir_it, status="on_hold"
+        ))
+        plan_svc = planning.Planning(self.root)
+        task = plan_svc.create_task("Проверить контур", project=p_hold["id"], due="2026-12-10")
+        gantt = Gantt(self.root)
+        detail = gantt.detail(task["id"])
+        gantt.edit({"id": task["id"], "revision": detail["revision"], "field": "brief", "text": "Контур ждёт согласования.", "actor": "manual"})
+
+        view = offplan_gantt.OffplanGantt(self.root).view()
+        proj = next(p for p in view["projects"] if p["id"] == p_hold["id"])
+        self.assertEqual(proj["statusGroup"], "on_hold")
+        self.assertEqual(proj["tasks"][0]["brief"], "Контур ждёт согласования.")
+
 
 if __name__ == "__main__":
     unittest.main()

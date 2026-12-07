@@ -91,8 +91,8 @@
 .activity-heading:has(.okr-editor[open]) {display:grid;grid-template-columns:minmax(0,1fr);gap:10px;}
 .activity-heading .work-tools:has(.okr-editor[open]) {align-items:start;}
 .activity-heading .okr-editor[open] {width:min(100%,560px);}
-.activity-toolbar {display:grid;grid-template-columns:minmax(max-content,1.3fr) minmax(180px,1fr) minmax(160px,.75fr);align-items:end;gap:12px 22px;padding:15px 0;border-block:1px solid var(--work-stroke);}
-.activity-toolbar:has(.work-field:last-child:nth-child(2)) {grid-template-columns:minmax(max-content,1fr) minmax(180px,440px);}
+.activity-toolbar {display:grid;grid-template-columns:minmax(max-content,1.35fr) minmax(170px,1fr) minmax(150px,.72fr) minmax(165px,.78fr);align-items:end;gap:12px 16px;padding:15px 0;border-block:1px solid var(--work-stroke);}
+.activity-toolbar:has(> :last-child:nth-child(3)) {grid-template-columns:minmax(max-content,1.3fr) minmax(180px,1fr) minmax(170px,.8fr);}
 .activity-toolbar .work-field {gap:4px;}
 .activity-toolbar .work-field > span {font-size:12px;color:var(--muted);}
 .activity-toolbar .work-field :is(input,select) {min-height:36px;padding:6px 9px;}
@@ -114,8 +114,14 @@
 .activity-row h3 {margin:0 0 5px;font:600 16px/1.32 var(--sans);}
 .activity-name {color:var(--work-ink);text-decoration:none;}
 .activity-name:hover,.activity-name:focus-visible {text-decoration:underline;text-underline-offset:.19em;}
-.activity-facts {display:flex;flex-wrap:wrap;gap:1px 8px;margin:1px 0;color:var(--muted);font:400 13px/1.38 var(--sans);}
-.activity-facts span + span::before {content:"·";margin-right:7px;color:var(--border-strong);}
+.activity-facts {display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;margin:1px 0;color:var(--muted);font:400 13px/1.38 var(--sans);}
+.activity-facts span + span:not(.activity-status-pill)::before {content:"·";margin-right:7px;color:var(--border-strong);}
+.activity-status-pill {display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:600;line-height:1.45;background:var(--surface-tint);color:var(--muted);border:1px solid var(--work-stroke);}
+.activity-status-pill.is-status-active {background:var(--surface-active);border-color:var(--ok-border);color:var(--forest);}
+.activity-status-pill.is-status-planned {background:var(--info-bg);border-color:var(--info-line);color:var(--work-ink);}
+.activity-status-pill.is-status-hold {background:var(--warn-bg);border-color:var(--warn-border);color:var(--warn);}
+.activity-status-pill.is-status-done {background:var(--ok-bg);border-color:var(--ok-border);color:var(--ok);}
+.activity-status-pill.is-status-cancelled {background:var(--danger-bg);border-color:var(--danger-border);color:var(--danger);}
 .activity-links {display:grid;justify-items:start;align-items:baseline;gap:5px;font-size:13px;}
 .activity-open {display:inline-block;color:var(--forest);background:var(--surface-tint);border:1px solid var(--border-strong);padding:4px 8px;border-radius:5px;line-height:1.3;font-weight:600;text-decoration:none;}
 .activity-open:hover {background:var(--surface-hover);text-decoration:underline;text-underline-offset:.16em;}
@@ -181,8 +187,12 @@
   .okr-inline-panel .okr-initiative-table thead th:nth-child(2) {width:12%;}
   .okr-inline-panel .okr-initiative-table thead th:nth-child(3) {width:25%;}
 }
+@media (max-width: 1200px) {
+  .activity-toolbar,.activity-toolbar:has(> :last-child:nth-child(3)) {grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 14px;}
+  .activity-type-filters {grid-column:1/-1;}
+}
 @media (max-width: 900px) {
-  .activity-toolbar,.activity-toolbar:has(.work-field:last-child:nth-child(2)) {grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;}
+  .activity-toolbar,.activity-toolbar:has(> :last-child:nth-child(3)) {grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;}
   .activity-type-filters {grid-column:1/-1;}
   .activity-grid {grid-template-columns:minmax(0,1fr);}
 }
@@ -210,7 +220,7 @@
   .okr-row-actions > summary,.okr-row-menu button {min-height:28px;}
   .activity-heading {gap:8px;margin-bottom:13px;}
   .activity-heading .button,.activity-heading .okr-editor > summary {min-height:36px;padding:7px 11px;}
-  .activity-toolbar,.activity-toolbar:has(.work-field:last-child:nth-child(2)) {grid-template-columns:1fr;padding:10px 0;}
+  .activity-toolbar,.activity-toolbar:has(> :last-child:nth-child(3)) {grid-template-columns:1fr;padding:10px 0;}
   .activity-toolbar .work-field {grid-template-columns:minmax(0,1fr);}
   .activity-tab {padding:7px 11px;}
   .activity-grid {gap:12px;margin:14px 0;}
