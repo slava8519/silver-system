@@ -85,7 +85,7 @@ _TOOL_ANNOTATIONS = {
     "vault_check": _WRITE_ANNOTATIONS,
     "open_web": _OPEN_WEB_ANNOTATIONS,
 }
-_WEB_VIEWS = (
+WEB_VIEWS = (
     "overview",
     "inbox",
     "activity",
@@ -103,7 +103,7 @@ _WEB_VIEWS = (
 )
 
 
-def _require_dict(value, label="arguments"):
+def require_dict(value, label="arguments"):
     if value is None:
         return {}
     if not isinstance(value, dict):
@@ -111,14 +111,14 @@ def _require_dict(value, label="arguments"):
     return value
 
 
-def _require_str(args, key):
+def require_str(args, key):
     value = args.get(key)
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"Missing or invalid string parameter '{key}'.")
     return value
 
 
-def _optional_str(args, key):
+def optional_str(args, key):
     if key not in args or args[key] is None:
         return None
     value = args[key]
@@ -127,7 +127,7 @@ def _optional_str(args, key):
     return value
 
 
-def _optional_bool(args, key, default=False):
+def optional_bool(args, key, default=False):
     if key not in args or args[key] is None:
         return default
     value = args[key]
@@ -136,13 +136,13 @@ def _optional_bool(args, key, default=False):
     return value
 
 
-def _require_bool(args, key):
+def require_bool(args, key):
     if key not in args or type(args[key]) is not bool:
         raise ValueError(f"Missing or invalid boolean parameter '{key}'.")
     return args[key]
 
 
-def _int_param(args, key, default=None, *, minimum=None, maximum=None, required=False):
+def int_param(args, key, default=None, *, minimum=None, maximum=None, required=False):
     if key not in args or args[key] is None:
         if required:
             raise ValueError(f"Missing required integer parameter '{key}'.")
@@ -157,7 +157,7 @@ def _int_param(args, key, default=None, *, minimum=None, maximum=None, required=
     return value
 
 
-def _pick_id(args, *keys):
+def pick_id(args, *keys):
     for key in keys:
         value = args.get(key)
         if isinstance(value, str) and value.strip():
@@ -165,20 +165,20 @@ def _pick_id(args, *keys):
     raise ValueError(f"Missing required identifier ({'/'.join(keys)}).")
 
 
-def _request_id(args):
+def request_id(args):
     if args.get("request_id") is None:
         return str(uuid.uuid4())
-    return _require_str(args, "request_id")
+    return require_str(args, "request_id")
 
 
-def _format_error(exc, lang="ru"):
+def format_error(exc, lang="ru"):
     text = str(exc) or exc.__class__.__name__
     if lang == "en":
         text = web_language.english_message(text)
     return text
 
 
-def _tool_definitions():
+def tool_definitions():
     tools = [
         {
             "name": "vault_overview",
@@ -1179,7 +1179,7 @@ def _tool_definitions():
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "view": {"type": "string", "enum": list(_WEB_VIEWS), "default": "overview"},
+                    "view": {"type": "string", "enum": list(WEB_VIEWS), "default": "overview"},
                     "id": {"type": "string"},
                     "present": {"type": "boolean", "default": False},
                     "lang": {"type": "string", "enum": ["ru", "en"]},

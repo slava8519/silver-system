@@ -8,8 +8,8 @@ import posixpath
 import re
 from urllib.parse import unquote, urlsplit
 
-from . import archive_reader, cycles, dependencies, evidence, gantt, okr, okr_criteria, okr_editing, okr_links
-from . import okr_progress, okr_readiness, people, plan_dates, plan_scope, plan_tree, planning, project_feedback, project_membership
+from . import archive_reader, cycles, dependencies, evidence, gantt_core, okr_core, okr_criteria, okr_editing, okr_links
+from . import okr_readiness, people, plan_dates, plan_scope, plan_tree, planning, project_feedback, project_membership
 from . import project_updates, refresh_projects, reports, routing, state_store, storage, teams
 from .gantt_group_cards import GROUP_FIELDS, GROUP_FOLDER
 from .markdown_sections import fenced_lines
@@ -23,9 +23,9 @@ _FIELDS = {
     "person": (*storage.PERSON_OPTIONAL_SCALARS, "contacts"),
     "team": storage.TEAM_OPTIONAL_SCALARS,
     "task": planning.TASK_SCALARS,
-    "plan": (cycles.CYCLE_SEAL,), "objective": ("plan_id",), "key_result": okr._FIELDS, "gantt_group": GROUP_FIELDS,
-    "report_issue": reports._ISSUE_FIELDS, "report_series": reports._SERIES_FIELDS,
-    "weekly_review": ("plan_id",), "report_template": reports._TEMPLATE_FIELDS,
+    "plan": (cycles.CYCLE_SEAL,), "objective": ("plan_id",), "key_result": okr_core.KR_FIELDS, "gantt_group": GROUP_FIELDS,
+    "report_issue": reports.ISSUE_FIELDS, "report_series": reports.SERIES_FIELDS,
+    "weekly_review": ("plan_id",), "report_template": reports.TEMPLATE_FIELDS,
 }
 _SCOPES = {
     **dict.fromkeys(storage.KINDS, tuple(storage.KINDS.values())),
@@ -46,7 +46,7 @@ def _paths(root, report=None):
     for folder in _FOLDERS:
         start = root / folder
         try:
-            storage._inside(root, folder)
+            storage.inside_vault(root, folder)
             if not start.exists():
                 continue
             if not start.is_dir():
@@ -76,7 +76,7 @@ def card_headers(root):
     for path in _paths(root):
         header = storage.read_header(path)
         try:
-            record, _ = storage._parse_record(path, header, kinds=_SCOPES)
+            record, _ = storage.parse_record(path, header, kinds=_SCOPES)
         except storage.UnmanagedMarkdown:
             continue
         if _in_scope(root, path, record["type"]):
@@ -101,7 +101,7 @@ def _kind(data):
     if b"id" not in fields and b"schema_version" not in fields:
         return None  # type: note occurs in ordinary Obsidian frontmatter too.
     for raw in types:
-        value = storage._scalar(raw.decode())
+        value = storage.parse_scalar(raw.decode())
         if value in _FIELDS:
             return value
     if b"id" in fields and b"schema_version" in fields and not fields.get(b"type", b"").strip():
@@ -123,7 +123,7 @@ def _header_problem(data):
         if name in fields:
             return number, f"Поле {name} повторяется в YAML-шапке."
         try:
-            fields[name] = storage._scalar(value.decode())
+            fields[name] = storage.parse_scalar(value.decode())
         except ValueError:
             return number, f"Не удалось прочитать поле {name} в YAML-шапке."
         if not fields[name].strip():
@@ -209,11 +209,11 @@ def _body_links(root, record, path, report, declared_archives, *, org_ctx=None):
     relative = path.relative_to(root).as_posix()
     lines = record["body"].splitlines()
     if kind in ("plan", "objective", "key_result", "gantt_group"):
-        gantt._row_fields(record, all_entries=True, root=root)
+        gantt_core.row_fields(record, all_entries=True, root=root)
     if kind in ("objective", "key_result", "task"):
         okr_editing.wording_history(record, root=root)
     if kind == "plan":
-        project_feedback._events_for(root, record, relative)
+        project_feedback.events_for(root, record, relative)
         closed = cycles.closed_metadata(record)
         if closed:
             cycles.frozen_rows(record, closed)
@@ -226,29 +226,29 @@ def _body_links(root, record, path, report, declared_archives, *, org_ctx=None):
             idx = task_lines.get(identifier, 0)
             yield identifier, "task", base + idx
         if kind == "plan":
-            projects, _ = project_membership._members(lines, root=root, plan=record, card_path=path)
+            projects, _ = project_membership.read_members(lines, root=root, plan=record, card_path=path)
         else:
-            projects, _, _ = okr_links._context_project_rows(root, record, card_path=path)
+            projects, _, _ = okr_links.context_project_rows(root, record, card_path=path)
         for identifier, (index, _) in projects.items():
             yield identifier, "project", base + max(index, 0)
     if kind == "task":
-        for identifier, index in dependencies._section(record, root=root)[1].items():
+        for identifier, index in dependencies.predecessor_section(record, root=root)[1].items():
             yield identifier, "task", base + max(index, 0)
         for key in ("start", "baseline", "due", "forecast", "completed"):
-            if record.get(key) and storage._iso_date(record[key]) is None:
+            if record.get(key) and storage.iso_date(record[key]) is None:
                 report.add("record.date", path, record["field_lines"][key],
                            f"Укажите существующую календарную дату в поле {key}.")
-        start, due = (storage._iso_date(record.get(k)) for k in ("start", "due"))
+        start, due = (storage.iso_date(record.get(k)) for k in ("start", "due"))
         if start and due and start > due:
             report.add("record.date", path, record["field_lines"]["due"], "Согласованный срок раньше начала работы.")
-        gantt._row_fields(record, all_entries=True, root=root)
-        plan_dates._history(record, relative, root=root)
+        gantt_core.row_fields(record, all_entries=True, root=root)
+        plan_dates.read_history(record, relative, root=root)
         dependencies.dependency_history(record, relative, root=root)
         completion_sources = ((change["line"], source) for change in schedule_history(record, relative, root=root)
                               if change["field"] == "completed" for source in change["sources"])
         _check_sources(root, path, completion_sources, report, prefix="completion", subject="завершения задачи",
                        allow_originals=True)
-        readings = okr_progress._readings(record, root=root)
+        readings = okr_readiness.read_readings(record, root=root)
         _check_sources(root, path, ((row["line"], row["source"]) for row in readings if row["source"]),
                        report, prefix="readiness", subject="готовности задачи", allow_originals=True)
         if record.get("resolution") is not None:
@@ -285,11 +285,11 @@ def _body_links(root, record, path, report, declared_archives, *, org_ctx=None):
             else:
                 yield mgr_id, "person", mgr_line
         elif mgr_id is None:
-            for uline, unorm in _unresolved_section_links(root, path, record, people._MANAGER_HEADING, ("person",)):
+            for uline, unorm in _unresolved_section_links(root, path, record, people.MANAGER_HEADING, ("person",)):
                 report.add("record.reference", path, uline, f"Не удалось найти карточку руководителя по ссылке {unorm}.")
         if org_ctx is not None:
             org_ctx["person_status"][record["id"]] = (record.get("status") or "active", record["title"])
-        for fact in people._parse_facts(record, root=root).values():
+        for fact in people.parse_facts(record, root=root).values():
             report.fact_source(path, fact)
             yield fact["direction"], "direction", fact["cardLine"] - 1
     elif kind == "team":
@@ -310,11 +310,11 @@ def _body_links(root, record, path, report, declared_archives, *, org_ctx=None):
             if org_ctx is not None:
                 org_ctx["team_parents"][record["id"]] = (parent_id, path, p_line)
         else:
-            for uline, unorm in _unresolved_section_links(root, path, record, teams._PARENT_HEADING, ("team",)):
+            for uline, unorm in _unresolved_section_links(root, path, record, teams.PARENT_HEADING, ("team",)):
                 report.add("record.reference", path, uline, f"Не удалось найти родительское подразделение по ссылке {unorm}.")
         leads, _ = teams.read_group_leads(root, path, record)
         resolved_lead_lines = {base + max(idx, 0) for _, idx in leads.values() if idx >= 0}
-        for uline, unorm in _unresolved_section_links(root, path, record, teams._LEADS_HEADING, ("person",)):
+        for uline, unorm in _unresolved_section_links(root, path, record, teams.LEADS_HEADING, ("person",)):
             if uline not in resolved_lead_lines:
                 report.add("record.reference", path, uline, f"Не удалось найти руководителя по ссылке {unorm}.")
         lead_entries = []
@@ -328,14 +328,14 @@ def _body_links(root, record, path, report, declared_archives, *, org_ctx=None):
         for identifier, index in members.values():
             yield identifier, "person", base + max(index, 0)
     elif kind in ("direction", "project"):
-        project_updates._layout(record, strict=True, root=root)
+        project_updates.parse_layout(record, strict=True, root=root)
         present_entries, raw_entries = state_store.get_domain(root, kind, record["id"], "entries")
         if present_entries:
             project_updates.validate_entries(raw_entries)
         if kind == "project":
             present_refresh, raw_refresh = state_store.get_domain(root, "project", record["id"], "refreshState")
             if present_refresh:
-                refresh_projects._validate_state(raw_refresh)
+                refresh_projects.validate_state(raw_refresh)
             if record.get("resolution") is not None:
                 try:
                     storage.validate_resolution(record["resolution"])
@@ -359,18 +359,18 @@ def _body_links(root, record, path, report, declared_archives, *, org_ctx=None):
             declared_archives.add(relative_archive)
             try:
                 archived = archive_reader.read_path(root, relative_archive, owner=(path, record))
-                project_updates._layout(archived, strict=True)
+                project_updates.parse_layout(archived, strict=True)
             except (ValueError, OSError) as error:
                 report.add("project.archive", path, 0, f"Не удалось проверить архив {relative_archive}: {error}")
         if kind == "project":
-            start, due = (storage._iso_date(record.get(k)) for k in ("project_start", "due"))
+            start, due = (storage.iso_date(record.get(k)) for k in ("project_start", "due"))
             if start and due and start > due:
                 report.add("record.date", path, record["field_lines"]["due"], "Согласованный срок раньше начала проекта.")
     elif kind == "key_result":
-        rows, _ = okr._ledger(record, root=root)
+        rows, _ = okr_core.read_ledger(record, root=root)
         source_lines = [(0 if i is None else base + i, row["source"]) for i, row in rows]
-        okr_criteria._read(record, root=root, source_lines=source_lines)
-        okr_progress._weights(record, root=root)
+        okr_criteria.read_criteria(record, root=root, source_lines=source_lines)
+        okr_readiness.read_weights(record, root=root)
         _check_sources(root, path, source_lines, report, allow_originals=True)
 
 
@@ -378,7 +378,7 @@ def _check_state_files(root, report, identities):
     """Validate structured JSON state files under Settings/State/."""
     base = root / state_store.STATE_DIR
     try:
-        storage._inside(root, state_store.STATE_DIR)
+        storage.inside_vault(root, state_store.STATE_DIR)
     except ValueError:
         report.unreadable("state.unreadable", base, 0, "Раздел структурированного состояния недоступен.")
         return
@@ -399,12 +399,12 @@ def _check_state_files(root, report, identities):
             report.add("state.structure", state_path, 0, "Проверьте формат файла структурированного состояния.")
             continue
         if kind == "owner":
-            owner_file = storage._inside(root, teams._PROFILE)
+            owner_file = storage.inside_vault(root, teams.OWNER_PROFILE_PATH)
             if data["id"] != "profile" or not owner_file.is_file():
                 report.add("state.orphan", state_path, 0, "Не найден профиль владельца для файла структурированного состояния.")
             continue
         if kind == "receipt":
-            receipt_file = storage._inside(root, f"Sources/Processed/{data['id']}.md")
+            receipt_file = storage.inside_vault(root, f"Sources/Processed/{data['id']}.md")
             if not receipt_file.is_file():
                 report.add("state.orphan", state_path, 0, "Не найдена квитанция для файла структурированного состояния.")
             continue
@@ -422,9 +422,9 @@ _REFS = {"note": {"direction": "direction"}, "project": {"direction": "direction
 
 
 def _owner(root, report, links):
-    path = root / teams._PROFILE
+    path = root / teams.OWNER_PROFILE_PATH
     try:
-        storage._inside(root, teams._PROFILE)
+        storage.inside_vault(root, teams.OWNER_PROFILE_PATH)
         if path.exists():
             if not path.is_file():
                 raise OSError("Недоступен файл профиля.")
@@ -463,10 +463,10 @@ def check_records(root, report):
             if kind is None:
                 continue
             if kind == "key_result":
-                record, _ = okr._parse_key_result(path, data)
+                record, _ = okr_core.parse_key_result(path, data)
             else:
-                record, _ = storage._parse_record(path, data, kinds=(kind,), optional_scalars=_FIELDS[kind])
-            if not people._single_line(record["id"]) or not record["title"].strip():
+                record, _ = storage.parse_record(path, data, kinds=(kind,), optional_scalars=_FIELDS[kind])
+            if not people.is_single_line(record["id"]) or not record["title"].strip():
                 raise ValueError("Проверьте ID и название.")
         except (ValueError, TypeError, AttributeError):
             checked += 1
@@ -482,7 +482,7 @@ def check_records(root, report):
         if kind == "report_template":
             # Versions of the same template intentionally share an ID.
             try:
-                expected = reports._template_path(root, identifier, record.get("version"))
+                expected = reports.template_path(root, identifier, record.get("version"))
                 if path != expected:
                     raise ValueError("Путь версии шаблона.")
                 template_versions[(identifier, record["version"])] = record["revision"]

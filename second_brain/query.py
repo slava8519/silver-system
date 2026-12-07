@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 
 from . import archive_reader, evidence, inbox, people, project_layout, storage
-from .citations import _line_ref, _source_link, _state_sources, open_card_citation, source_fragment
+from .citations import line_ref, source_link, state_sources, open_card_citation, source_fragment
 from .markdown_sections import quote_is_visible
 from .search_sections import visible_body_lines
 
@@ -48,7 +48,7 @@ class ProjectEntrySources:
         self.checking.add(key)
         try:
             resolved = evidence.resolve_source(self.root, source, records=self.records, allow_originals=True, bind_section=True)
-            path = storage._inside(self.root, resolved["path"])
+            path = storage.inside_vault(self.root, resolved["path"])
             if path not in self.records:
                 self.records[path] = (archive_reader.read_path(self.root, path)
                                       if archive_reader.archive_path(Path(resolved["path"]))
@@ -81,8 +81,8 @@ class ProjectEntrySources:
         if key not in self.rows:
             rows = {}
             if (record.get("type") in ("project", "direction")
-                    or project_layout._ENTRY in record["body"]
-                    or project_layout._COMPACT_ENTRY in record["body"]):
+                    or project_layout.ENTRY_MARKER in record["body"]
+                    or project_layout.COMPACT_ENTRY_MARKER in record["body"]):
                 for entry in project_layout.projection(record, root=self.root)[0]:
                     if not entry["manual"]:
                         for n in range(entry["line"], entry["end"] + 1):
@@ -136,7 +136,7 @@ class WorkspaceQuery:
             for fact in people.People(self.root).shared_facts(direction_ids=self.direction_ids, skipped=lambda path: None):
                 record = self._fact_record(fact)
                 if record["id"] == record_id:
-                    if _line_ref(fact["text"]) != ref:
+                    if line_ref(fact["text"]) != ref:
                         raise storage.ConflictError("Формулировка изменилась. Задайте вопрос ещё раз.")
                     source = source_fragment(self.root, self.root / fact["path"], record, fact["cardLine"])
                     self._verify_person_source(source, {fact["personId"]: {fact["id"]: fact}}, {})

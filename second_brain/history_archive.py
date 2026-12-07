@@ -131,7 +131,7 @@ def _entries(record, lines, *, root=None, state_entries=None):
             native_section = (body, end)
     if native_section is None:
         return
-    _, rows, _ = project_updates._layout(record, root=root, state_entries=state_entries)
+    _, rows, _ = project_updates.parse_layout(record, root=root, state_entries=state_entries)
     for row, begin, stop in rows:
         if row["field"] != "event" or not row["date"]:
             continue
@@ -139,8 +139,8 @@ def _entries(record, lines, *, root=None, state_entries=None):
         finish = stop + record["body_start"] - 1
         if not (native_section[0] <= start < finish <= native_section[1]):
             continue
-        if row.get("entryId") and not plain[start].startswith(project_updates._ENTRY):
-            if row.get("compact") and not plain[start].startswith(project_updates._COMPACT_ENTRY):
+        if row.get("entryId") and not plain[start].startswith(project_updates.ENTRY_MARKER):
+            if row.get("compact") and not plain[start].startswith(project_updates.COMPACT_ENTRY_MARKER):
                 continue
             meta = (state_entries or {}).get(row["entryId"])
             # Hand-edited managed blocks remain in the working card.
@@ -149,9 +149,9 @@ def _entries(record, lines, *, root=None, state_entries=None):
             if not row["updated"] or row["updated"] != meta.get("updated"):
                 continue
         else:
-            if not plain[start].startswith(project_updates._ENTRY):
+            if not plain[start].startswith(project_updates.ENTRY_MARKER):
                 continue
-            meta = json.loads(plain[start][len(project_updates._ENTRY):-4])
+            meta = json.loads(plain[start][len(project_updates.ENTRY_MARKER):-4])
             # Hand-edited managed blocks remain in the working card.
             if not row["updated"] or row["updated"] != meta.get("updated"):
                 continue
@@ -199,9 +199,9 @@ def _portable(root, text, cache):
         if len(parts) < 2 or any(not p or p.startswith(".") or "\\" in p for p in parts):
             return False
         try:
-            path = storage._inside(root, target)
+            path = storage.inside_vault(root, target)
             if not path.is_file():
-                path = storage._inside(root, target + ".md")
+                path = storage.inside_vault(root, target + ".md")
             if not path.is_file() or (marker and not _has_fragment(path, fragment, cache)):
                 return False
         except (ValueError, OSError):
@@ -222,7 +222,7 @@ def _render_entry(root, source, parent, entry, raw, cache, *, state_entries=None
     row = entry.native
     if not _portable(root, row["text"], cache):
         return None, None
-    if row.get("entryId") and not raw[0].rstrip("\r\n").startswith(project_updates._ENTRY):
+    if row.get("entryId") and not raw[0].rstrip("\r\n").startswith(project_updates.ENTRY_MARKER):
         entry_id = row["entryId"]
         meta = dict((state_entries or {}).get(entry_id) or {})
         if not meta:
@@ -250,7 +250,7 @@ def _render_entry(root, source, parent, entry, raw, cache, *, state_entries=None
             sources=references,
             footer=new_footer,
             footerLinks=entry_matcher.extract_footer_links(new_footer, base_dir="" if arc_base == "." else arc_base),
-            digest=project_updates._digest(row["text"] + "\0" + new_footer),
+            digest=project_updates.entry_digest(row["text"] + "\0" + new_footer),
             textDigest=entry_matcher.text_digest(row["text"], new_footer),
             textSnapshot=row["text"],
         )
@@ -258,7 +258,7 @@ def _render_entry(root, source, parent, entry, raw, cache, *, state_entries=None
         rendered[-1] = new_footer + raw[-1][len(footer):]
         return rendered, (entry_id, meta)
     old_header = raw[0].rstrip("\r\n")
-    meta = json.loads(old_header[len(project_updates._ENTRY):-4])
+    meta = json.loads(old_header[len(project_updates.ENTRY_MARKER):-4])
     footer = meta.get("footer", "")
     if not row["sources"]:
         return list(raw), None
@@ -276,9 +276,9 @@ def _render_entry(root, source, parent, entry, raw, cache, *, state_entries=None
     if footer != source_footer(row["sources"], source.parent) or footer != raw[-2].rstrip("\r\n"):
         return None, None
     new_footer = source_footer(references, parent)
-    meta.update(footer=new_footer, digest=project_updates._digest(row["text"] + "\0" + new_footer))
+    meta.update(footer=new_footer, digest=project_updates.entry_digest(row["text"] + "\0" + new_footer))
     rendered = list(raw)
-    rendered[0] = project_updates._ENTRY + storage.comment_json(meta) + " -->" + raw[0][len(old_header):]
+    rendered[0] = project_updates.ENTRY_MARKER + storage.comment_json(meta) + " -->" + raw[0][len(old_header):]
     rendered[-2] = new_footer + raw[-2][len(footer):]
     return rendered, None
 
@@ -345,7 +345,7 @@ def _receipt(root, previous, folder, owner_type):
         rel = Path(item["path"])
         if rel.parent != folder or not pattern.fullmatch(rel.name):
             raise storage.ConflictError("Некорректный путь подтверждённого архива.")
-        path = storage._inside(root, rel)
+        path = storage.inside_vault(root, rel)
         if not path.is_file() or _hash(path.read_bytes()) != item["sha256"]:
             raise storage.ConflictError("Подтверждённый архив истории изменился.")
         if "originSha256" in item:
@@ -386,7 +386,7 @@ def _reviewed_entries(root, source, record, lines, entries, review):
             if (not isinstance(target, str) or not target or "\\" in target or Path(target).is_absolute()
                     or any(not p or p.startswith(".") for p in target.split("/"))):
                 raise ValueError("Укажите путь к источнику внутри хранилища.")
-            path = storage._inside(root, target)
+            path = storage.inside_vault(root, target)
             label = re.fullmatch(r"\[([^\[\]]+)\]\([^()]+\)", line)
             following = next((i for i in range(number, len(lines)) if lines[i].strip()), None)
             if following is not None and headings(lines, start=record["body_start"]-1).get(following, (7,))[0] > 2:
@@ -431,8 +431,8 @@ def rotate(root, card_id, *, as_of=None, keep_days=None, min_kept=5, max_live=No
         raise ValueError("Укажите дату проверки в формате ГГГГ-ММ-ДД.")
     root = Path(root).resolve()
     writing = apply is not None or auto_archive
-    with storage._vault_lock(root, write=writing):
-        source, original, record, _ = project_updates._stream_card(root, card_id)
+    with storage.vault_lock(root, write=writing):
+        source, original, record, _ = project_updates.load_stream_card(root, card_id)
         is_direction = record["type"] == "direction"
         eff_keep_days = (14 if is_direction else 60) if keep_days is None else keep_days
         eff_max_live = (12 if is_direction else None) if max_live is None else max_live
@@ -451,7 +451,7 @@ def rotate(root, card_id, *, as_of=None, keep_days=None, min_kept=5, max_live=No
             return {**result, "applied": True, "alreadyApplied": True, "revision": apply,
                     "moved": sum(item["entries"] for item in archives), "archives": archives}
 
-        entries_state = project_updates._load_entries_state(root, record)
+        entries_state = project_updates.load_entries_state(root, record)
         sections = defaultdict(list)
         candidates = list(_entries(record, lines, root=root, state_entries=entries_state))
         replacement = None
@@ -462,7 +462,7 @@ def rotate(root, card_id, *, as_of=None, keep_days=None, min_kept=5, max_live=No
         buckets = defaultdict(list)
         archived_compact_ids = set()
         cache = {}
-        parent = storage._inside(root, folder)
+        parent = storage.inside_vault(root, folder)
         for entries in sections.values():
             dated = sorted(entries, key=lambda item: item.day, reverse=True)
             for idx, entry in enumerate(dated):
@@ -533,13 +533,13 @@ def _publish(root, source, record, original, lines, archives, result, body, *,
     # state points at them. An interrupted publisher reuses exact matches.
     new_pointers = []
     for rel, data, _, arc_state_path, arc_state_after in archives:
-        target = storage._inside(root, rel)
+        target = storage.inside_vault(root, rel)
         if target.exists() and (not target.is_file() or target.read_bytes() != data):
             raise storage.ConflictError(f"Архив {rel} уже существует с другим содержимым.")
         if arc_state_path.exists() and (not arc_state_path.is_file() or arc_state_path.read_bytes() != arc_state_after):
             raise storage.ConflictError(f"Метаданные архива {rel} уже существуют с другим содержимым.")
     for item, (rel, data, meta, arc_state_path, arc_state_after) in zip(result["archives"], archives):
-        target = storage._inside(root, rel)
+        target = storage.inside_vault(root, rel)
         target.parent.mkdir(parents=True, exist_ok=True)
         if not target.exists():
             storage.replace_bytes(target, None, data)

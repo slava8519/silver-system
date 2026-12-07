@@ -272,10 +272,10 @@ class OkrBoardTests(unittest.TestCase):
     def test_preexisting_snapshot_has_no_inferred_goals_from_live_data(self):
         pid = self.q4["id"]
         self.cycles.close(pid, self.cycles.preview(pid)["revision"])
-        path, raw, record, header = self.plan._find("plan", pid)
+        path, raw, record, header = self.plan.find("plan", pid)
         old_meta = cycles.closed_metadata(record)
         old_meta.pop("okr")
-        old_header = storage._patch_header(header, record, {cycles.CYCLE_SEAL: cycles._digest([old_meta, []])})
+        old_header = storage.patch_header(header, record, {cycles.CYCLE_SEAL: cycles.snapshot_digest([old_meta, []])})
         path.write_bytes(old_header + record["body"].encode())
         state_store.write_domain(self.root, "plan", pid, "closedSnapshot", {"meta": old_meta, "rows": []})
         before = path.read_bytes()

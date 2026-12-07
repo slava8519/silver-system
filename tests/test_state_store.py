@@ -241,7 +241,7 @@ class StateStoreTests(unittest.TestCase):
         plan_rev = self.planning.view(plan["id"])["revision"]
         pm.set(plan["id"], proj["id"], present=True, revision=plan_rev, actor="manual")
 
-        with storage._write_lock(self.root):
+        with storage.write_lock(self.root):
             refresh_projects.refresh_projects(self.root)
 
         # Verify zero Wave 2 HTML comments in Markdown cards

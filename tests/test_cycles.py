@@ -126,13 +126,13 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(self.plan_file.read_text().count("## Итог цикла"), 1)
 
     def test_native_edit_while_rendering_snapshot_keeps_plan_open(self):
-        original = cycles._cells
+        original = cycles.row_cells
         path = self.root / self.work["path"]
         def render(row):
             path.write_text(path.read_text().replace('forecast: "2026-11-30"', 'forecast: "2026-12-01"'))
             return original(row)
         before = self.plan_file.read_bytes()
-        with patch.object(cycles, "_cells", side_effect=render):
+        with patch.object(cycles, "row_cells", side_effect=render):
             with self.assertRaises(storage.ConflictError):
                 self.close()
         self.assertEqual(self.plan_file.read_bytes(), before)

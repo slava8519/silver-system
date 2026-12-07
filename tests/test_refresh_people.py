@@ -38,7 +38,7 @@ class RefreshPeopleTests(unittest.TestCase):
         return path, receipt
 
     def refresh(self):
-        with storage._write_lock(self.root):
+        with storage.write_lock(self.root):
             return refresh_people(self.root)
 
     def test_shared_edits_are_observed_once_and_originals_and_private_notes_are_preserved(self):

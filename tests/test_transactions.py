@@ -48,7 +48,7 @@ class TransactionTests(unittest.TestCase):
                 )
         self.assertEqual(list((self.root / "Tasks").glob("*.md")), tasks_before)
         self.assertEqual(plan_path.read_bytes(), plan_before)
-        self.assertFalse((self.root / storage._PENDING_JOURNAL).exists())
+        self.assertFalse((self.root / storage.PENDING_JOURNAL).exists())
 
         # Retry succeeds atomically with the same request_id.
         created = self.planning.create_task_in_plan(
@@ -81,7 +81,7 @@ class TransactionTests(unittest.TestCase):
                 )
         self.assertEqual(kr_path.read_bytes(), kr_before)
         self.assertEqual(state_path.read_bytes(), state_before)
-        self.assertFalse((self.root / storage._PENDING_JOURNAL).exists())
+        self.assertFalse((self.root / storage.PENDING_JOURNAL).exists())
 
     def test_okr_rename_and_gantt_edit_roll_back_markdown_on_state_failure(self):
         task = self.planning.create_task("Проверить релиз", direction=self.area)
@@ -107,7 +107,7 @@ class TransactionTests(unittest.TestCase):
                 })
         self.assertEqual(task_path.read_bytes(), task_before)
         self.assertFalse(state_path.exists())
-        self.assertFalse((self.root / storage._PENDING_JOURNAL).exists())
+        self.assertFalse((self.root / storage.PENDING_JOURNAL).exists())
 
     def test_project_membership_rolls_back_plan_markdown_on_state_failure(self):
         plan_path = self.root / self.plan["path"]
@@ -120,7 +120,7 @@ class TransactionTests(unittest.TestCase):
                 )
         self.assertEqual(plan_path.read_bytes(), plan_before)
         self.assertFalse(state_path.exists())
-        self.assertFalse((self.root / storage._PENDING_JOURNAL).exists())
+        self.assertFalse((self.root / storage.PENDING_JOURNAL).exists())
 
     def test_lifecycle_rename_rolls_back_new_file_and_links_on_failure(self):
         note_path = storage.create(self.root, "note", "Исходная заметка", "Текст заметки.", direction=self.area)
@@ -141,7 +141,7 @@ class TransactionTests(unittest.TestCase):
         self.assertEqual(note_path.read_bytes(), note_before)
         self.assertFalse(new_path.exists())
         self.assertEqual(linker_path.read_bytes(), linker_before)
-        self.assertFalse((self.root / storage._PENDING_JOURNAL).exists())
+        self.assertFalse((self.root / storage.PENDING_JOURNAL).exists())
 
     def test_storage_create_acquires_write_lock_and_guards_request_id(self):
         created = storage.create(self.root, "note", "Заметка А", "Текст", request_id="req-1")
@@ -191,7 +191,7 @@ class TransactionTests(unittest.TestCase):
                 )
         self.assertEqual(self.project_path.read_bytes(), proj_before)
         self.assertFalse(state_path.exists())
-        self.assertFalse((self.root / storage._PENDING_JOURNAL).exists())
+        self.assertFalse((self.root / storage.PENDING_JOURNAL).exists())
 
         rt = Routing(self.root)
         rule = rt.set_rule(self.area, "Вести статусы.", ["status"], [])
@@ -208,7 +208,7 @@ class TransactionTests(unittest.TestCase):
                 rt.apply_project(action, digest)
         self.assertEqual(self.project_path.read_bytes(), proj_before)
         self.assertFalse(state_path.exists())
-        self.assertFalse((self.root / storage._PENDING_JOURNAL).exists())
+        self.assertFalse((self.root / storage.PENDING_JOURNAL).exists())
 
 
 if __name__ == "__main__":

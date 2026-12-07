@@ -6,9 +6,9 @@ import re
 from urllib.parse import unquote
 
 from . import link_sections, plan_core, plan_transaction, state_store, storage
-from .okr_core import _check_revision, _parse_key_result, _text, _valid_revision
-from .okr_readiness import _WEIGHT, _weights, _weights_to_state
-from .teams import _bounds, _ensure_section
+from .okr_core import check_revision, parse_key_result, require_line, valid_revision
+from .okr_readiness import WEIGHT_MARKER, read_weights, weights_to_state
+from .teams import marker_bounds, ensure_section
 
 
 _PROJECTS = ("<!-- okr-projects -->", "<!-- /okr-projects -->")
@@ -18,8 +18,8 @@ _PROJECTS_HEADING = "## Контекстные проекты"
 _TASKS_HEADING = "## Связанные работы"
 
 
-def _connections(lines, markers, kind, *, location="карточке КР"):
-    bounds = _bounds(lines, markers)
+def connections(lines, markers, kind, *, location="карточке КР"):
+    bounds = marker_bounds(lines, markers)
     rows = {}
     if bounds:
         prefix = f"<!-- {kind}-id:"
@@ -30,7 +30,7 @@ def _connections(lines, markers, kind, *, location="карточке КР"):
             if prefix in line and (not marker or line.count(prefix) != 1):
                 raise storage.ConflictError(f"Проверьте ID связи в {location}.")
             if marker:
-                identifier = _text(unquote(marker[1], errors="strict"), "ID связи")
+                identifier = require_line(unquote(marker[1], errors="strict"), "ID связи")
                 if identifier in rows:
                     raise storage.ConflictError(f"Одна связь дважды указана в {location}.")
                 rows[identifier] = (index, marker)
@@ -52,12 +52,12 @@ def _project(root, identifier, *, required):
     return {"id": identifier, "title": None, "path": None, "missing": True}
 
 
-def _context_project_rows(root, record, *, card_path=None):
+def context_project_rows(root, record, *, card_path=None):
     """Return {project_id: (line_idx_0based, norm_rel_or_marker)} for legacy or pure-CommonMark KR."""
     body = record["body"]
     lines = body.splitlines()
     if _PROJECTS[0] in body or _PROJECTS[1] in body or "<!-- project-id:" in body:
-        rows, bounds = _connections(lines, _PROJECTS, "project")
+        rows, bounds = connections(lines, _PROJECTS, "project")
         return rows, bounds, True
     cpath = Path(card_path) if card_path is not None else (Path(record["_path"]) if record.get("_path") else None)
     state_items = None
@@ -89,7 +89,7 @@ def _context_project_rows(root, record, *, card_path=None):
 
 
 def context_projects(root, record, cache=None):
-    rows, _, _ = _context_project_rows(root, record)
+    rows, _, _ = context_project_rows(root, record)
     if not rows:
         return []
     if cache is None:
@@ -100,7 +100,7 @@ def context_projects(root, record, cache=None):
     return [cache[key] for key in rows]
 
 
-def _remove(lines, row):
+def remove_connection(lines, row):
     index, marker = row
     line = lines[index]
     before, after = line[:marker.start()], line[marker.end():]
@@ -111,7 +111,7 @@ def _remove(lines, row):
         lines[index] = before.rstrip(" \t") + after
 
 
-def _strip_legacy_project_markers(lines, markers):
+def strip_legacy_project_markers(lines, markers):
     out = []
     for line in lines:
         stripped = line.rstrip("\r\n")
@@ -130,7 +130,7 @@ def _links_history_state(root, record):
     return []
 
 
-def _prepare_connection(service, entry, linked_id, *, kind, present, revision, linked_override=None):
+def prepare_connection(service, entry, linked_id, *, kind, present, revision, linked_override=None):
     path, original, record, header = entry
     task = kind == "task"
     lines = record["body"].splitlines(keepends=True)
@@ -141,29 +141,29 @@ def _prepare_connection(service, entry, linked_id, *, kind, present, revision, l
         rows = {tid: line_by_id[tid] for tid in member_ids if tid in line_by_id}
         existing_ids = list(member_ids)
     else:
-        proj_rows, _, is_legacy = _context_project_rows(service.root, record, card_path=path)
+        proj_rows, _, is_legacy = context_project_rows(service.root, record, card_path=path)
         rows = proj_rows
         existing_ids = list(proj_rows.keys())
 
-    all_weights = _weights(record, root=service.root) if task else {}
+    all_weights = read_weights(record, root=service.root) if task else {}
     weight = all_weights.get(("task", linked_id)) if task else None
     if present == (linked_id in existing_ids) and (present or weight is None):
         return None
-    _check_revision(record, revision)
+    check_revision(record, revision)
     if record.get("objective_id"):
-        service._active_plan(service._objective(record["objective_id"])["planId"])
+        service.active_plan(service.objective(record["objective_id"])["planId"])
     newline = storage.header_newline(header)
     note = ("Добавлена" if present else "Снята") + (" связь с работой" if task else " связь с проектом")
     domains = {}
     if weight is not None:
         if weight[0] is not None:
-            previous = lines[weight[0]].rsplit(_WEIGHT, 1)[0].removeprefix("- ")
+            previous = lines[weight[0]].rsplit(WEIGHT_MARKER, 1)[0].removeprefix("- ")
             note += " · прежняя запись веса — " + previous
             lines[weight[0]] = ""
         else:
             note += " · прежняя запись веса — вес " + weight[1]
             remaining = {k: v for k, v in all_weights.items() if k != ("task", linked_id)}
-            domains["weights"] = _weights_to_state(remaining)
+            domains["weights"] = weights_to_state(remaining)
 
     extra_paths = {}
     if present:
@@ -179,7 +179,7 @@ def _prepare_connection(service, entry, linked_id, *, kind, present, revision, l
             link_sections.insert_clean_link(lines, _TASKS_HEADING, f"- {link}", newline)
         else:
             if is_legacy:
-                _strip_legacy_project_markers(lines, _PROJECTS)
+                strip_legacy_project_markers(lines, _PROJECTS)
             link_sections.insert_clean_link(lines, _PROJECTS_HEADING, f"- {link}", newline)
         note += " · " + link
         new_ids = [*existing_ids, linked_id] if linked_id not in existing_ids else existing_ids
@@ -188,11 +188,11 @@ def _prepare_connection(service, entry, linked_id, *, kind, present, revision, l
             if task:
                 idx = rows[linked_id]
                 if is_legacy:
-                    legacy_rows, _ = _connections(lines, (plan_core._BEGIN, plan_core._END), "task")
+                    legacy_rows, _ = connections(lines, (plan_core.MEMBERS_BEGIN, plan_core.MEMBERS_END), "task")
                     if linked_id in legacy_rows:
                         lidx, lmark = legacy_rows[linked_id]
                         note += " · " + lines[lidx][:lmark.start()].strip().removeprefix("- ")
-                        _remove(lines, legacy_rows[linked_id])
+                        remove_connection(lines, legacy_rows[linked_id])
                     plan_core.strip_legacy_member_markers(lines)
                 else:
                     clean_links = link_sections.extract_line_links(service.root, path.parent, lines[idx].rstrip("\r\n"))
@@ -203,8 +203,8 @@ def _prepare_connection(service, entry, linked_id, *, kind, present, revision, l
                 if is_legacy:
                     lidx, lmark = rows[linked_id]
                     note += " · " + lines[lidx][:lmark.start()].strip().removeprefix("- ")
-                    _remove(lines, rows[linked_id])
-                    _strip_legacy_project_markers(lines, _PROJECTS)
+                    remove_connection(lines, rows[linked_id])
+                    strip_legacy_project_markers(lines, _PROJECTS)
                 else:
                     idx, norm_rel = rows[linked_id]
                     if idx >= 0:
@@ -243,29 +243,29 @@ def _prepare_connection(service, entry, linked_id, *, kind, present, revision, l
 
     state_update = state_store.prepare_domains(service.root, "key_result", record["id"], domains)
     updated = header + "".join(lines).encode()
-    saved, _ = _parse_key_result(path, updated)
+    saved, _ = parse_key_result(path, updated)
     return path, original, updated, saved, state_update
 
 
 def set_connection(service, identifier, linked_id, *, kind, present, revision):
-    _valid_revision(revision)
-    linked_id = _text(linked_id, "ID связи")
+    valid_revision(revision)
+    linked_id = require_line(linked_id, "ID связи")
     if type(present) is not bool:
         raise ValueError("Укажите добавление или снятие связи.")
-    with storage._write_lock(service.root):
-        entry = service._find(identifier)
+    with storage.write_lock(service.root):
+        entry = service.find(identifier)
         path, _, record, _ = entry
-        prepared = _prepare_connection(service, entry, linked_id, kind=kind, present=present, revision=revision)
+        prepared = prepare_connection(service, entry, linked_id, kind=kind, present=present, revision=revision)
         if prepared is None:
-            return service._summarize(path, record, detailed=True)
+            return service.summarize(path, record, detailed=True)
         path, original, updated, saved, state_update = prepared
         if state_update is not None:
             s_path, s_before, s_after = state_update
             state_store.apply_revision(service.root, saved, state_bytes=s_after)
             plan_transaction.publish(service.root, [(path, original, updated), (s_path, s_before, s_after, path)])
-            result = service._summarize(path, saved, detailed=True)
+            result = service.summarize(path, saved, detailed=True)
         else:
             state_store.apply_revision(service.root, saved)
-            result = service._summarize(path, saved, detailed=True)
+            result = service.summarize(path, saved, detailed=True)
             storage.replace_bytes(path, original, updated)
         return result

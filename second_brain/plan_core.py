@@ -10,8 +10,8 @@ from . import link_sections, state_store, storage
 
 FOLDERS = {"task": "Tasks", "plan": "Plans"}
 TASK_SCALARS = ("project", "task_kind", "start", "baseline", "forecast", "completed", "gantt_reviewed", "resolution")
-_MEMBER = re.compile(r"^\s*[-*+]\s+.+\s+<!-- task-id: ([A-Za-z0-9._~%\-]+) -->\s*$")
-_BEGIN, _END = "<!-- plan-members -->", "<!-- /plan-members -->"
+MEMBER_RE = re.compile(r"^\s*[-*+]\s+.+\s+<!-- task-id: ([A-Za-z0-9._~%\-]+) -->\s*$")
+MEMBERS_BEGIN, MEMBERS_END = "<!-- plan-members -->", "<!-- /plan-members -->"
 MEMBER_HEADINGS = ("## Задачи", "## Связанные работы")
 
 
@@ -27,7 +27,7 @@ def validate_due(value):
     return value
 
 
-def _current_field(record, header, field):
+def current_field(record, header, field):
     return validate_due(storage.editable_scalar(record, header, field))
 
 
@@ -40,15 +40,15 @@ def _record_path(record, card_path):
 
 
 def _has_legacy_membership(body):
-    return _BEGIN in body or _END in body or "<!-- task-id:" in body
+    return MEMBERS_BEGIN in body or MEMBERS_END in body or "<!-- task-id:" in body
 
 
 def membership_lines(body, *, root=None, record=None, card_path=None):
     """Return (ordered_ids, line_by_id_0based, legacy_end_or_None, is_legacy)."""
     lines = body.splitlines(keepends=True)
     if _has_legacy_membership(body):
-        starts = [i for i, line in enumerate(lines) if line.rstrip("\r\n") == _BEGIN]
-        ends = [i for i, line in enumerate(lines) if line.rstrip("\r\n") == _END]
+        starts = [i for i, line in enumerate(lines) if line.rstrip("\r\n") == MEMBERS_BEGIN]
+        ends = [i for i, line in enumerate(lines) if line.rstrip("\r\n") == MEMBERS_END]
         if len(starts) != 1 or len(ends) != 1 or starts[0] >= ends[0]:
             raise ValueError("Проверьте границы списка задач в файле плана.")
         ids = []
@@ -57,7 +57,7 @@ def membership_lines(body, *, root=None, record=None, card_path=None):
             line = lines[idx]
             if "<!-- task-id:" not in line:
                 continue
-            match = _MEMBER.fullmatch(line)
+            match = MEMBER_RE.fullmatch(line)
             if not match:
                 raise ValueError("Проверьте ссылку и ID задачи в списке плана.")
             identifier = unquote(match[1], errors="strict")
@@ -94,7 +94,7 @@ def membership_lines(body, *, root=None, record=None, card_path=None):
     return [], {}, None, False
 
 
-def _membership(body, *, root=None, record=None, card_path=None):
+def membership(body, *, root=None, record=None, card_path=None):
     """Read only the plan's editable membership section; preserve all other prose."""
     ids, _, end, _ = membership_lines(body, root=root, record=record, card_path=card_path)
     return ids, end
@@ -105,7 +105,7 @@ def strip_legacy_member_markers(lines):
     out = []
     for line in lines:
         stripped = line.rstrip("\r\n")
-        if stripped in (_BEGIN, _END):
+        if stripped in (MEMBERS_BEGIN, MEMBERS_END):
             continue
         ending = line[len(stripped):]
         cleaned = re.sub(r"\s+<!-- task-id: [A-Za-z0-9._~%\-]+ -->\s*$", "", stripped)
@@ -139,9 +139,9 @@ def build_members_state(root, card_path, lines, existing_ids, *, existing_state=
     return result
 
 
-def _insert_task(lines, end, task, target, plan_path, newline, *, heading="## Задачи"):
+def insert_task(lines, end, task, target, plan_path, newline, *, heading="## Задачи"):
     link = storage.markdown_link(task["title"], target, plan_path.parent)
     member = f"- {link}"
-    if end is not None or any(l.rstrip("\r\n") in (_BEGIN, _END) or "<!-- task-id:" in l for l in lines):
+    if end is not None or any(l.rstrip("\r\n") in (MEMBERS_BEGIN, MEMBERS_END) or "<!-- task-id:" in l for l in lines):
         strip_legacy_member_markers(lines)
     link_sections.insert_clean_link(lines, heading, member, newline)

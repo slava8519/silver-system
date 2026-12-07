@@ -13,10 +13,10 @@ import sqlite3
 import threading
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import attention, brief, check_snapshots, direction_analytics, extract_text, lifecycle, okr_web, report_web, state_store, storage, web_language, work_control
+from . import attention, brief, check_snapshots, direction_analytics, extract_text, lifecycle, okr_web, report_web, state_store, storage, text_utils, web_language, work_control
 from .batch import Batch
 from .capture import Capture, CaptureTooLarge, MAX_FILE_BYTES, MAX_TEXT_BYTES
-from .citations import _line_ref
+from .citations import line_ref
 from .cycles import Cycles
 from .dependencies import Dependencies
 from .direction_overview import direction_overview
@@ -47,7 +47,7 @@ from .relation_map import RelationMap
 from .reports import read_issue_source
 from .routing import Routing
 from .schedule import Schedule
-from .search import _normalize, unified_search, visible_body_lines
+from .search import unified_search, visible_body_lines
 from .teams import Teams
 from .vault_check import check_vault
 from .weekly_report import published_issues
@@ -465,7 +465,7 @@ class Handler(BaseHTTPRequestHandler):
                             task_plans[member_id] = summary
                 unplanned = task_ids - task_plans.keys()
                 if unplanned:
-                    for _, _, rec, _ in planning_svc._entries("task", unplanned):
+                    for _, _, rec, _ in planning_svc.entries("task", unplanned):
                         if rec.get("project"):
                             task_projects[rec["id"]] = rec["project"]
             except (OSError, ValueError, KeyError):
@@ -607,7 +607,7 @@ class Handler(BaseHTTPRequestHandler):
             root = self.server.vault.root
             if len(context_keys) != 1:
                 raise ValueError("Укажите одно представление, из которого открыта работа.")
-            with storage._vault_lock(root, write=not path.endswith("/preview")):
+            with storage.vault_lock(root, write=not path.endswith("/preview")):
                 planning = Planning(root)
                 if "projectId" in context_keys:
                     project_id = data["projectId"]
@@ -773,7 +773,7 @@ class Handler(BaseHTTPRequestHandler):
             result = set_parent(Planning(root), identifier, data["taskId"], data["parentId"], data["revision"])
         elif not post and path == "/api/plan/okr-options":
             planning = Planning(root)
-            with storage._vault_lock(root, write=False):
+            with storage.vault_lock(root, write=False):
                 records = {r["id"]: r for r in storage.record_headers(root, ("direction", "project"))}
                 tasks = [{key: task[key] for key in ("id", "title", "direction", "project")} for task in planning.tasks()]
                 for task in tasks:
@@ -820,7 +820,7 @@ class Handler(BaseHTTPRequestHandler):
             result = GanttGroups(root).edit(data["planId"], data["kind"], identifier, {**edit, "actor": "manual"})
         elif not post and path == "/api/plan/task-location":
             planning = Planning(root)
-            with storage._vault_lock(root, write=False):
+            with storage.vault_lock(root, write=False):
                 row = planning.task(identifier)
                 result = {"id": row["id"], "path": row["path"], "plans": planning.plans_for_task(identifier)}
         elif post and path in {"/api/plan/close/preview", "/api/plan/close/apply"}:
@@ -833,9 +833,9 @@ class Handler(BaseHTTPRequestHandler):
             limit, offset = int(data.get("limit", 10)), int(data.get("offset", 0))
             if not 1 <= limit <= 100 or offset < 0:
                 raise ValueError("Укажите от 1 до 100 работ и неотрицательное смещение.")
-            query = _normalize(data.get("match", "").strip())
+            query = text_utils.normalize(data.get("match", "").strip())
             rows = ({key: row[key] for key in ("id", "title", "path", "kind", "project", "direction")}
-                    for row in Planning(root).tasks() if query in _normalize(row["title"]))
+                    for row in Planning(root).tasks() if query in text_utils.normalize(row["title"]))
             result = brief.page(rows, limit, offset)
         elif not post and path == "/api/plan/dependencies":
             result = Dependencies(root).links(identifier)
@@ -933,7 +933,7 @@ class Handler(BaseHTTPRequestHandler):
     def _okr_page(self, root, identifier, *, catalog):
 
         service = KeyResults(root)
-        with storage._vault_lock(root, write=False):
+        with storage.vault_lock(root, write=False):
             rows = service.list() if catalog else [service.show(identifier)]
             if rows:
                 wanted = {row["direction"] for row in rows}
@@ -1049,7 +1049,7 @@ class Handler(BaseHTTPRequestHandler):
                 visible = [(source["start"], source["text"])]
             elif kind == "task":
                 root = self.server.vault.root
-                path, raw, record, _ = Planning(root)._find("task", record_id)
+                path, raw, record, _ = Planning(root).find("task", record_id)
                 if params.get("state", [None])[0] == "1":
                     state_raw = state_store.read_bytes(root, "task", record["id"])
                     if state_raw is None:
@@ -1060,8 +1060,8 @@ class Handler(BaseHTTPRequestHandler):
                     lines = raw.decode("utf-8").splitlines()
                 if not number or not ref:
                     raise ValueError("Для источника работы нужны строка и её отпечаток.")
-                if number > len(lines) or _line_ref(lines[number-1]) != ref:
-                    matches = [i for i, text in enumerate(lines, 1) if _line_ref(text) == ref]
+                if number > len(lines) or line_ref(lines[number-1]) != ref:
+                    matches = [i for i, text in enumerate(lines, 1) if line_ref(text) == ref]
                     if len(matches) != 1:
                         raise storage.ConflictError("Строка работы изменилась. Обновите обзор.")
                     number = matches[0]

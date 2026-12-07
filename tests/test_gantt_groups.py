@@ -239,7 +239,7 @@ class GanttGroupTests(unittest.TestCase):
         self.assertEqual(self.service.detail(self.period, "group", "outside")["latest"], [])
 
     def test_manual_page_filters_before_slicing_and_reports_native_deletions(self):
-        from second_brain.gantt import _entries
+        from second_brain.gantt_core import read_entries
         kind, identifier = "objective", self.goal["id"]
         ai_brief = "Перенос согласован. • Дальше: сверить сроки."
         self.edit(kind, identifier, ai_brief, actor="ai", sources=[self.source])
@@ -259,9 +259,9 @@ class GanttGroupTests(unittest.TestCase):
         self.assertEqual(page["latest"][0]["id"], event_one["id"])
         self.assertIsNone(page["brief"])
         path = self.root / page["path"]
-        rec, _ = storage._parse_record(path, path.read_bytes(), kinds=(kind,))
+        rec, _ = storage.parse_record(path, path.read_bytes(), kinds=(kind,))
         lines = path.read_text().splitlines(keepends=True)
-        item = next(row for row in _entries(lines, "latest", record=rec, root=self.root)
+        item = next(row for row in read_entries(lines, "latest", record=rec, root=self.root)
                     if row[0]["id"] == event_one["id"])
         del lines[item[1]:item[2]]
         path.write_text("".join(lines))

@@ -12,7 +12,7 @@ from . import search_index, search_sections, storage
 from .search_index import rebuild
 from .search_sections import source_lines as _source_lines, visible_body_lines
 from .storage import KINDS
-from .text_utils import _ENDINGS, _STOP_WORDS, _WORD, _normalize, word_stems
+from .text_utils import ENDINGS, STOP_WORDS, WORD_RE, normalize, word_stems
 
 
 UNIFIED_SCOPES = (
@@ -472,7 +472,7 @@ def read_lines(root: Path, path: str, start: int, end: int, *, numbered: bool = 
     if not resolved_root.is_dir():
         raise FileNotFoundError(f"Хранилище не найдено: {resolved_root}")
     relative_posix, category = _validate_read_path(path)
-    target = storage._inside(resolved_root, relative_posix)
+    target = storage.inside_vault(resolved_root, relative_posix)
     text = _read_regular_text(target, relative_posix)
     if category == "archive":
         from . import archive_reader

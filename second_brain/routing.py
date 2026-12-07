@@ -8,7 +8,7 @@ import re
 from . import state_store, storage
 from .inbox import Inbox, KINDS, VISIBILITY
 from .storage import markdown_label as _label, markdown_link as _link, replace_bytes as _replace
-from .people import _single_line
+from .people import is_single_line
 
 
 _HEX64 = re.compile(r"[0-9a-f]{64}")
@@ -247,7 +247,7 @@ def _save_marked_state(root, path, record, before, content, kind_tag, key, signa
     return {"revision": revision, "chain_revision": revision, "replayed": False}
 
 
-def _rule_parts(data):
+def parse_rule_parts(data):
     lines = data.splitlines(keepends=True)
     end = next((n for n in range(1, len(lines)) if lines[n].rstrip(b"\r\n") in (b"---", b"...")), None)
     if not lines or lines[0].rstrip(b"\r\n") != b"---" or end is None:
@@ -260,7 +260,7 @@ def _rule_parts(data):
         if key in fields:
             raise ValueError("Повтор поля в правиле разбора.")
         numbers[key] = n
-        fields[key] = storage._scalar(value) if key == "direction" else storage._aliases(value)
+        fields[key] = storage.parse_scalar(value) if key == "direction" else storage.parse_aliases(value)
         # A flow list, including an explicit empty list, defines each permission set.
         if key != "direction" and not value.lstrip().startswith("["):
             raise ValueError("Запишите разрешения правила списком в квадратных скобках.")
@@ -279,22 +279,22 @@ class Routing:
     def __init__(self, root):
         self.root = Path(root).expanduser().resolve()
 
-    def _rule_path(self, direction):
+    def rule_path(self, direction):
         # IDs in older vaults can contain punctuation unsafe in filenames.
         name = direction if re.fullmatch(r"[\w-]{1,90}", direction, re.ASCII) else "_" + _hash(direction.encode())
-        return storage._inside(self.root, Path("Settings/Intake") / (name + ".md"))
+        return storage.inside_vault(self.root, Path("Settings/Intake") / (name + ".md"))
 
-    def _direction(self, direction):
-        if not _single_line(direction):
+    def direction(self, direction):
+        if not is_single_line(direction):
             raise ValueError("Укажите ID существующего направления.")
         record = storage.read_record(storage.find_record(self.root, direction))
         if record["type"] != "direction" or record["id"] != direction:
             raise ValueError("Укажите ID существующего направления.")
         return record
 
-    def _rule(self, record):
+    def rule(self, record):
         direction = record["id"]
-        path = self._rule_path(direction)
+        path = self.rule_path(direction)
         row = {"direction": direction, "title": record["title"], "aliases": record["aliases"],
                "instructions": "", "project_fields": [], "direction_fields": [], "person_visibilities": [],
                "revision": None, "path": None}
@@ -303,7 +303,7 @@ class Routing:
             row["revision"] = _hash(data)
             row["path"] = path.relative_to(self.root).as_posix()
             try:
-                fields, _, _ = _rule_parts(data)
+                fields, _, _ = parse_rule_parts(data)
                 if fields["direction"] != direction:
                     raise ValueError("ID в правиле не совпадает с направлением.")
                 row.update(fields)
@@ -318,7 +318,7 @@ class Routing:
         return row
 
     def rules(self):
-        rows = (self._rule(record) for record in storage.direction_headers(self.root))
+        rows = (self.rule(record) for record in storage.direction_headers(self.root))
         return sorted(rows, key=lambda row: (row["title"].casefold(), row["direction"]))
 
     def save_rule(self, data):
@@ -331,9 +331,9 @@ class Routing:
     def set_rule(self, direction, instructions, project_fields=_UNSET, person_visibilities=_UNSET,
                  expected_revision=None, *, direction_fields=_UNSET):
         content = _instructions(instructions)
-        with storage._write_lock(self.root):
-            record = self._direction(direction)
-            path = self._rule_path(direction)
+        with storage.write_lock(self.root):
+            record = self.direction(direction)
+            path = self.rule_path(direction)
             path.parent.mkdir(exist_ok=True)
             before = path.read_bytes() if path.exists() else None
             if expected_revision != (_hash(before) if before is not None else None):
@@ -345,7 +345,7 @@ class Routing:
                     "person_visibilities": [],
                 }
             else:
-                previous, header, numbers = _rule_parts(before)
+                previous, header, numbers = parse_rule_parts(before)
                 if previous["direction"] != direction:
                     raise storage.ConflictError("Сверьте владельца файла правила в Markdown.")
             permissions = {
@@ -361,15 +361,15 @@ class Routing:
             else:
                 changes = {k: v for k, v in permissions.items() if previous[k] != v}
                 if not changes and content == previous["instructions"]:
-                    return self._rule(record)
-                header = storage._patch_header(header, {"field_lines": numbers}, changes)
+                    return self.rule(record)
+                header = storage.patch_header(header, {"field_lines": numbers}, changes)
             newline = storage.header_newline(header)
             after = header.rstrip(b"\r\n") + (newline * 2 + newline.join(content.splitlines()) + newline).encode()
             _replace(path, before, after)
-            return self._rule(record)
+            return self.rule(record)
 
     def _policy(self, action):
-        rule = self._rule(self._direction(action.get("direction")))
+        rule = self.rule(self.direction(action.get("direction")))
         if rule.get("error"):
             raise ValueError("У направления нет действующего правила разбора Inbox.")
         if "rule_revision" not in action or action["rule_revision"] != rule["revision"]:
@@ -385,7 +385,7 @@ class Routing:
             raise ValueError("Укажите вид факта о человеке: role, fact или observation.")
 
     def apply_project(self, action, source):
-        with storage._write_lock(self.root):
+        with storage.write_lock(self.root):
             return self.apply_project_locked(action, source)
 
     def apply_project_event_locked(self, action, source):
@@ -397,14 +397,14 @@ class Routing:
         if action.get("visibility", "shared") != "shared":
             raise ValueError("События проекта доступны в общем поиске. Выберите общую цитату.")
         original = Inbox(self.root).evidence(source["id"], line)
-        if not _single_line(quote) or quote not in original["text"]:
+        if not is_single_line(quote) or quote not in original["text"]:
             raise ValueError("Цитата события не совпадает со строкой оригинала.")
         date = action.get("date")
         if date is not None:
             require_event_date(date, [{"quote": quote}])
         path = storage.find_record(self.root, project_id)
         before = path.read_bytes()
-        record, header = storage._parse_record(path, before)
+        record, header = storage.parse_record(path, before)
         if record["id"] != project_id or record["type"] != "project":
             raise ValueError("Укажите ID проекта.")
         state_store.apply_revision(self.root, record)
@@ -456,14 +456,14 @@ class Routing:
         if action.get("visibility", "shared") != "shared":
             raise ValueError("События и пункты «На столе» направления доступны в общем поиске. Выберите общую цитату.")
         original = Inbox(self.root).evidence(source["id"], line)
-        if not _single_line(quote) or quote not in original["text"]:
+        if not is_single_line(quote) or quote not in original["text"]:
             raise ValueError("Цитата события не совпадает со строкой оригинала.")
         date = action.get("date")
         if date is not None:
             require_event_date(date, [{"quote": quote}])
         path = storage.find_record(self.root, direction_id)
         before = path.read_bytes()
-        record, header = storage._parse_record(path, before)
+        record, header = storage.parse_record(path, before)
         if record["id"] != direction_id or record["type"] != "direction":
             raise ValueError("Укажите ID направления.")
         state_store.apply_revision(self.root, record)
@@ -518,7 +518,7 @@ class Routing:
             raise ValueError("Для направления из Inbox можно обновлять только общедоступное поле next_step.")
         direction_id, value = action.get("direction"), action.get("value")
         quote, line = action.get("quote"), action.get("line")
-        if not _single_line(direction_id) or not _single_line(value) or not _single_line(quote) or value not in quote:
+        if not is_single_line(direction_id) or not is_single_line(value) or not is_single_line(quote) or value not in quote:
             raise ValueError("Значение поля направления должно дословно входить в цитату.")
         if type(line) is not int or line < 1:
             raise ValueError("Укажите номер строки оригинала.")
@@ -528,7 +528,7 @@ class Routing:
             raise ValueError("Цитата не совпадает со строкой оригинала.")
         path = storage.find_record(self.root, direction_id)
         before = path.read_bytes()
-        record, header = storage._parse_record(path, before)
+        record, header = storage.parse_record(path, before)
         if record["id"] != direction_id or record["type"] != "direction":
             raise ValueError("Укажите ID направления.")
         state_store.apply_revision(self.root, record)
@@ -557,14 +557,14 @@ class Routing:
         if record["revision"] != action.get("expected_revision"):
             raise storage.ConflictError("Направление изменилось. Перечитайте карточку и сверьте решение.")
         old = storage.editable_scalar(record, header, field)
-        header = storage._patch_header(header, record, {} if old == value else {field: value})
+        header = storage.patch_header(header, record, {} if old == value else {field: value})
         newline = storage.header_newline(header)
         original = self.root / evidence["path"]
         link = _link(f"Источник, строка {line}", original, path.parent)
         old_text = f" (прежде — {_label(old)})" if old and old != value else ""
         entry = f"- {_LABELS[field]} — {_label(value)}{old_text}. {link}"
         if needs_confirmation:
-            entry += " · " + _link("Подтверждение владельца", Inbox(self.root)._receipt(source_id), path.parent)
+            entry += " · " + _link("Подтверждение владельца", Inbox(self.root).receipt(source_id), path.parent)
         if not header.endswith((b"\r", b"\n")):
             header += newline.encode()
         content = header + append_field_change(record["body"], entry, newline).encode()
@@ -578,7 +578,7 @@ class Routing:
             raise ValueError("Укажите общедоступное поле проекта.")
         project_id, value = action.get("project"), action.get("value")
         quote, line = action.get("quote"), action.get("line")
-        if not _single_line(project_id) or not _single_line(value) or not _single_line(quote) or value not in quote:
+        if not is_single_line(project_id) or not is_single_line(value) or not is_single_line(quote) or value not in quote:
             raise ValueError("Значение поля проекта должно дословно входить в цитату.")
         if type(line) is not int or line < 1:
             raise ValueError("Укажите номер строки оригинала.")
@@ -588,7 +588,7 @@ class Routing:
             raise ValueError("Цитата не совпадает со строкой оригинала.")
         path = storage.find_record(self.root, project_id)
         before = path.read_bytes()
-        record, header = storage._parse_record(path, before)
+        record, header = storage.parse_record(path, before)
         if record["id"] != project_id or record["type"] != "project":
             raise ValueError("Укажите ID проекта.")
         state_store.apply_revision(self.root, record)
@@ -619,15 +619,15 @@ class Routing:
         if record["revision"] != action.get("expected_revision"):
             raise storage.ConflictError("Проект изменился. Перечитайте карточку и сверьте решение.")
         old = storage.editable_scalar(record, header, field)
-        storage._validate_project_dates("project", record, {field: value})
-        header = storage._patch_header(header, record, {} if old == value else {field: value})
+        storage.validate_project_dates("project", record, {field: value})
+        header = storage.patch_header(header, record, {} if old == value else {field: value})
         newline = storage.header_newline(header)
         original = self.root / evidence["path"]
         link = _link(f"Источник, строка {line}", original, path.parent)
         old_text = f" (прежде — {_label(old)})" if old and old != value else ""
         entry = f"- {_LABELS[field]} — {_label(value)}{old_text}. {link}"
         if needs_confirmation:
-            entry += " · " + _link("Подтверждение владельца", Inbox(self.root)._receipt(source_id), path.parent)
+            entry += " · " + _link("Подтверждение владельца", Inbox(self.root).receipt(source_id), path.parent)
         if not header.endswith((b"\r", b"\n")):
             header += newline.encode()
         content = header + append_field_change(record["body"], entry, newline).encode()

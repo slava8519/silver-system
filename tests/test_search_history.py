@@ -39,9 +39,9 @@ class HistorySearchTests(unittest.TestCase):
                     item, = search.unified_search(self.root, "носитель", direction=direction, history=archived, limit=1)
                     self.assertIn(wanted, item["text"])
                     self.assertEqual(file.read_text().splitlines()[item["start"] - 1], item["text"])
-                    from second_brain.citations import _line_ref
+                    from second_brain.citations import line_ref
                     self.assertEqual(self.reader.open_citation({"id": identifier, "line": item["start"],
-                                                               "ref": _line_ref(item["text"])})[1]["start"], item["start"])
+                                                               "ref": line_ref(item["text"])})[1]["start"], item["start"])
                 self.assertIn(wanted, search.search(self.root, "носитель", record_id=identifier, history=archived)[0]["text"])
             self.assertEqual(search.search(self.root, "берилл", record_id=identifier), [])
             self.assertTrue(search.search(self.root, "обсидиан", record_id=identifier))
@@ -55,7 +55,7 @@ class HistorySearchTests(unittest.TestCase):
 
     def test_old_summary_is_citable_only_as_history_and_cache_upgrades(self):
         from second_brain import state_store
-        from second_brain.citations import _line_ref
+        from second_brain.citations import line_ref
         path = storage.create(self.root, "project", "Склад")
         card = storage.read_record(path)
         first = project_updates.write_update(self.root, card["id"], field="brief", text="Выбран циркон.",
@@ -76,7 +76,7 @@ class HistorySearchTests(unittest.TestCase):
         path.write_text(
             path.read_text(encoding="utf-8")
             + "\n## История сводки проекта\n"
-            + project_updates._HISTORY + storage.comment_json(legacy_change) + " -->\n",
+            + project_updates.HISTORY_MARKER + storage.comment_json(legacy_change) + " -->\n",
             encoding="utf-8",
         )
         self.assertFalse(search.search(self.root, "агат"))
@@ -84,7 +84,7 @@ class HistorySearchTests(unittest.TestCase):
         self.assertEqual(hit["text"], "Выбран агат.")
         raw_line = search.fragment(self.root, hit["path"], hit["start"], hit["end"])
         self.assertIn(hit["text"], raw_line)
-        _, opened = self.reader.open_citation({"id": card["id"], "line": hit["start"], "ref": _line_ref(raw_line)})
+        _, opened = self.reader.open_citation({"id": card["id"], "line": hit["start"], "ref": line_ref(raw_line)})
         self.assertEqual(opened["start"], hit["start"])
         with closing(sqlite3.connect(self.root / ".second-brain/search.sqlite3")) as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], search_index._VERSION)

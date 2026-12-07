@@ -1702,7 +1702,7 @@ class MCPServerTests(unittest.TestCase):
             blocker.close()
 
     def test_tool_annotations_and_attention_overview(self):
-        tools = {t["name"]: t for t in mcp_server._tool_definitions()}
+        tools = {t["name"]: t for t in mcp_server.tool_definitions()}
         self.assertEqual(list(tools.keys()), EXPECTED_TOOLS)
         for name, tool in tools.items():
             ann = tool.get("annotations")
@@ -2047,8 +2047,8 @@ class MCPServerTests(unittest.TestCase):
         latency_line = next(i for i, text in enumerate(lines, 1) if "120ms" in text)
         failover_line = next(i for i, text in enumerate(lines, 1) if "30 seconds" in text)
 
-        from second_brain.citations import _line_ref
-        valid_ref = _line_ref(lines[latency_line - 1])
+        from second_brain.citations import line_ref
+        valid_ref = line_ref(lines[latency_line - 1])
         stale_ref = "0" * 64
 
         srv = mcp_server.SecondBrainMCPServer(self.root, lang="en")

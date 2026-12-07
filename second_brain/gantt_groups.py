@@ -8,7 +8,7 @@ from urllib.parse import quote, unquote
 
 from . import brief, plan_transaction, state_store, storage
 from .cycle_snapshots import closed_metadata, frozen_rows
-from .gantt_core import _empty, _prepare_history, _row_fields, write_entry
+from .gantt_core import empty_brief, prepare_history, row_fields, write_entry
 from .gantt_group_cards import group_entry, iter_group_entries
 from .okr import KeyResults
 from .okr_editing import manual_wording
@@ -27,7 +27,7 @@ def _arguments(kind, identifier, limit, offset):
 
 
 def _fields(record, *, root=None):
-    return _row_fields(record, all_entries=True, all_history=True, with_lines=True, root=root)
+    return row_fields(record, all_entries=True, all_history=True, with_lines=True, root=root)
 
 
 def _updated(fields):
@@ -58,9 +58,9 @@ class GanttGroups:
         self.root = self.planning.root
 
     def _objective_entry(self, goal):
-        path = storage._inside(self.root, goal["path"])
+        path = storage.inside_vault(self.root, goal["path"])
         data = path.read_bytes()
-        record, header = storage._parse_record(path, data, kinds=("objective",), optional_scalars=("plan_id",))
+        record, header = storage.parse_record(path, data, kinds=("objective",), optional_scalars=("plan_id",))
         state_store.apply_revision(self.root, record)
         if record["revision"] != goal["revision"]:
             raise storage.ConflictError("Цель изменилась. Перечитайте строку.")
@@ -74,11 +74,11 @@ class GanttGroups:
         elif kind == "group":
             return group_entry(self.planning, plan_entry, identifier)
         else:
-            goals = {item["id"]: item for item in self.okr._objectives({plan_id})}
+            goals = {item["id"]: item for item in self.okr.iter_objectives({plan_id})}
             if kind == "objective" and identifier in goals:
                 return self._objective_entry(goals[identifier])
             if kind == "key_result":
-                matches = [entry for entry in self.okr._entries(goals) if entry[2]["id"] == identifier]
+                matches = [entry for entry in self.okr.entries(goals) if entry[2]["id"] == identifier]
                 if matches:
                     return matches[0]
         raise FileNotFoundError("Эта строка не входит в выбранный план.")
@@ -86,11 +86,11 @@ class GanttGroups:
     def _members(self, plan_entry):
         plan_id = plan_entry[2]["id"]
         yield "plan", plan_id, plan_entry
-        goals = {item["id"]: item for item in self.okr._objectives({plan_id})}
+        goals = {item["id"]: item for item in self.okr.iter_objectives({plan_id})}
         for identifier, goal in goals.items():
             yield "objective", identifier, self._objective_entry(goal)
         if goals:
-            for entry in self.okr._entries(goals):
+            for entry in self.okr.entries(goals):
                 yield "key_result", entry[2]["id"], entry
         groups = list(iter_group_entries(self.planning, plan_entry))
         if groups:
@@ -132,19 +132,19 @@ class GanttGroups:
                     "revision": closed["revision"], "path": path.relative_to(self.root).as_posix(), "readOnly": True, "stored": True}
         if saved and saved.get("textPath"):
             identity["textPath"] = saved["textPath"]
-        return identity, saved or {"brief": _empty(), "latest": [], "history": [], "historyTotal": 0}
+        return identity, saved or {"brief": empty_brief(), "latest": [], "history": [], "historyTotal": 0}
 
     def detail(self, plan_id, kind, identifier, *, limit=5, offset=0, manual=False):
         _arguments(kind, identifier, limit, offset)
-        with storage._vault_lock(self.root, write=False):
-            entry = self.planning._find("plan", plan_id)
+        with storage.vault_lock(self.root, write=False):
+            entry = self.planning.find("plan", plan_id)
             identity, fields = self._contents(entry, kind, identifier)
             return {**identity, **_display(fields, offset=offset, limit=limit, manual=manual)}
 
     def history(self, plan_id, kind, identifier, *, limit=5, offset=0):
         _arguments(kind, identifier, limit, offset)
-        with storage._vault_lock(self.root, write=False):
-            entry = self.planning._find("plan", plan_id)
+        with storage.vault_lock(self.root, write=False):
+            entry = self.planning.find("plan", plan_id)
             identity, fields = self._contents(entry, kind, identifier)
             return {**identity, "updated": _updated(fields), **brief.page(fields["history"], limit, offset), "limit": limit, "offset": offset}
 
@@ -156,8 +156,8 @@ class GanttGroups:
             raise ValueError("Укажите подтверждённую дату события или явно передайте date=null для события без даты.")
         if isinstance(data.get("text"), str) and re.search(r"<!--\s*/?(?:plan-|okr-|task-id:|task-readiness:)", data["text"]):
             raise ValueError("Текст строки не может содержать служебные метки плана или OKR.")
-        with storage._write_lock(self.root):
-            plan = self.planning._find("plan", plan_id)
+        with storage.write_lock(self.root):
+            plan = self.planning.find("plan", plan_id)
             if closed_metadata(plan[2]) is not None:
                 raise storage.ConflictError("Закрытый план доступен только для чтения.")
             path, before, record, header = self._active_entry(plan, kind, identifier)
@@ -176,11 +176,11 @@ class GanttGroups:
                     from .gantt_brief_format import validate_group_brief
                     validate_group_brief(change["after"])
                 history_entry = {**change, "field": data["field"], "actor": data["actor"], "updated": updated}
-                s_path, s_before, s_after = _prepare_history(
+                s_path, s_before, s_after = prepare_history(
                     self.root, record, lines, history_entry, gantt_entries=state_out.get("ganttEntries")
                 )
                 after = header + "".join(lines).encode()
-                saved, _ = storage._parse_record(path, after, kinds=(record["type"],))
+                saved, _ = storage.parse_record(path, after, kinds=(record["type"],))
                 if path != plan[0]:
                     if plan[0].read_bytes() != plan[1]:
                         raise storage.ConflictError("План изменился. Перечитайте строку перед сохранением.")
@@ -215,7 +215,7 @@ class GanttGroups:
 
     def _receipt(self, plan_id, kind, identifier):
         key = hashlib.sha256(json.dumps([plan_id, kind, identifier], ensure_ascii=False).encode()).hexdigest()
-        return storage._inside(self.root, f"Settings/Reviews/GanttGroups/{key}.txt")
+        return storage.inside_vault(self.root, f"Settings/Reviews/GanttGroups/{key}.txt")
 
     def _review_state(self, plan_id, kind, identifier, record):
         fields = _fields(record, root=self.root)
@@ -247,9 +247,9 @@ class GanttGroups:
             return {**item, "manualEntries": count, "firstReview": previous is None, "token": token}
 
     def pending(self, plan_id=None):
-        with storage._vault_lock(self.root, write=False):
+        with storage.vault_lock(self.root, write=False):
             rows = []
-            plans = [self.planning._find("plan", plan_id)] if plan_id is not None else self.planning._entries("plan")
+            plans = [self.planning.find("plan", plan_id)] if plan_id is not None else self.planning.entries("plan")
             for plan_entry in plans:
                 plan = plan_entry[2]
                 if closed_metadata(plan) is not None:
@@ -259,7 +259,7 @@ class GanttGroups:
                     if row:
                         rows.append(row)
             if plan_id is None:
-                for entry in self.okr._entries():
+                for entry in self.okr.entries():
                     record = entry[2]
                     if not record.get("objective_id") and manual_wording(record, root=self.root):
                         row = self._pending_row("", "key_result", record["id"], entry)
@@ -274,14 +274,14 @@ class GanttGroups:
             _arguments(kind, identifier, 5, 0)
         except (AttributeError, ValueError) as error:
             raise ValueError("Проверьте отпечаток ручных правок строки Ганта.") from error
-        with storage._write_lock(self.root):
+        with storage.write_lock(self.root):
             if plan_id:
-                plan = self.planning._find("plan", plan_id)
+                plan = self.planning.find("plan", plan_id)
                 if closed_metadata(plan[2]) is not None:
                     raise storage.ConflictError("План уже закрыт.")
                 _, _, record, _ = self._active_entry(plan, kind, identifier)
             elif kind == "key_result":
-                _, _, record, _ = self.okr._find(identifier)
+                _, _, record, _ = self.okr.find(identifier)
                 if record.get("objective_id"):
                     raise storage.ConflictError("КР уже включён в цель. Перечитайте ручные правки.")
             else:

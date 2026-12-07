@@ -8,9 +8,9 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import project_updates, state_store, storage
-from .citations import _line_ref
+from .citations import line_ref
 from .evidence import resolve_source, verify_sources
-from .gantt_core import _changes_for, _entries, _source_keys
+from .gantt_core import changes_for, read_entries, source_keys
 from .plan_core import TASK_SCALARS, validate_due
 from .plan_transaction import previous_versions
 from .planning import Planning
@@ -21,7 +21,7 @@ _DATE_LABELS = (("start", "плановое начало"), ("due", "согла�
                 ("forecast", "прогноз"), ("completed", "факт завершения"))
 
 
-def _period(closed, start, end, timezone_name):
+def review_period(closed, start, end, timezone_name):
     try:
         zone = timezone.utc if timezone_name == "UTC" else ZoneInfo(timezone_name)
     except (ValueError, TypeError, ZoneInfoNotFoundError) as error:
@@ -51,14 +51,14 @@ def _task_records(planning, rows):
             raise ValueError("Проверьте путь к работе в снимке.")
         path = planning.root / relative
         try:
-            path = storage._inside(planning.root, relative)
+            path = storage.inside_vault(planning.root, relative)
             if path.is_file():
                 raw = path.read_bytes()
                 if path in pending:
                     before, after_hash = pending[path]
                     if sha256(raw).hexdigest() == after_hash:
                         raw = before
-                record, _ = storage._parse_record(path, raw, kinds=("task",), optional_scalars=TASK_SCALARS)
+                record, _ = storage.parse_record(path, raw, kinds=("task",), optional_scalars=TASK_SCALARS)
                 state_store.apply_revision(planning.root, record)
                 if record["id"] == row["id"]:
                     records[row["id"]] = record, relative.as_posix()
@@ -75,10 +75,10 @@ def _task_records(planning, rows):
             except (ValueError, OSError):
                 return
             for identifier in moved:
-                if storage._header_has(header, b"id:", identifier):
+                if storage.header_has(header, b"id:", identifier):
                     problems[identifier] = problem(path, error)
 
-        for path, _, record, _ in planning._read_entries("task", moved, on_error=unreadable):
+        for path, _, record, _ in planning.read_entries("task", moved, on_error=unreadable):
             records[record["id"]] = record, path.relative_to(planning.root).as_posix()
     return records, problems
 
@@ -98,9 +98,9 @@ def _recorded(updated, cutoff, unchanged=False):
 
 def _as_of_events(record, cutoff, unchanged, start, end, title, warnings, *, root=None):
     lines = record["body"].splitlines(keepends=True)
-    live = {e["id"]: e for e, _, _ in _entries(lines, "latest", base=record["body_start"], record=record, root=root)}
+    live = {e["id"]: e for e, _, _ in read_entries(lines, "latest", base=record["body_start"], record=record, root=root)}
     histories = {}
-    for change in _changes_for(record, lines, root=root):
+    for change in changes_for(record, lines, root=root):
         if change.get("field") == "latest" and change.get("entryId"):
             histories.setdefault(change["entryId"], []).append(change)
     for identifier in dict.fromkeys([*live, *histories]):
@@ -121,7 +121,7 @@ def _as_of_events(record, cutoff, unchanged, start, end, title, warnings, *, roo
         # sides of the boundary so a hand-edited or removed version isn't silently restored.
         if (event and position is False and prior and following and prior["after"] == following["before"]
                 and prior["date"] == following["beforeDate"]
-                and _source_keys(prior["sources"]) == _source_keys(following["beforeSources"])):
+                and source_keys(prior["sources"]) == source_keys(following["beforeSources"])):
             yield {"date": prior["date"], "text": prior["after"], "sources": prior["sources"]}
         elif (not event or position is None or prior or (following and following.get("before"))) and any(
                 start <= (change.get("date") or "") <= end for change in history):
@@ -224,7 +224,7 @@ def _events(row, current, cutoff, start, end, snapshot, root, warnings):
     if confirmed:
         number = change["line"]
         if number > 0:
-            digest = _line_ref(record["body"].splitlines()[number - record["body_start"]])
+            digest = line_ref(record["body"].splitlines()[number - record["body_start"]])
             href = f"/source/{quote(row['id'], safe='')}?kind=task&line={number}&ref={digest}#cited-line"
             completion_sources.append({"kind": "source", "path": path, "line": number,
                                        "quote": change["reason"], "href": href})
@@ -234,14 +234,14 @@ def _events(row, current, cutoff, start, end, snapshot, root, warnings):
             if located is not None:
                 number, line_text = located
                 state_rel = state_store.relative_path(root, "task", record["id"])
-                digest = _line_ref(line_text)
+                digest = line_ref(line_text)
                 href = f"/source/{quote(row['id'], safe='')}?kind=task&line={number}&ref={digest}&state=1#cited-line"
                 completion_sources.append({"kind": "source", "path": state_rel, "line": number,
                                            "quote": change["reason"], "href": href})
             else:
                 number = record["field_lines"]["completed"]
                 raw_lines = (root / path).read_text(encoding="utf-8").splitlines()
-                digest = _line_ref(raw_lines[number - 1])
+                digest = line_ref(raw_lines[number - 1])
                 href = f"/source/{quote(row['id'], safe='')}?kind=task&line={number}&ref={digest}#cited-line"
                 completion_sources.append({"kind": "source", "path": path, "line": number,
                                            "quote": change["reason"], "href": href})
@@ -265,7 +265,7 @@ def _stream_card_events(root, direction_ids, cutoff, start, end, seen_events, wa
     for path, record, dir_id in cards:
         dir_title = directions.get(dir_id)
         try:
-            _, entries, _ = project_updates._layout(record, root=root)
+            _, entries, _ = project_updates.parse_layout(record, root=root)
         except ValueError:
             continue
         raw_events = [entry for entry, _, _ in entries if entry["field"] == "event" and entry["text"]]
@@ -310,12 +310,12 @@ def _stream_card_events(root, direction_ids, cutoff, start, end, seen_events, wa
 def build_weekly_evidence(root, plan_id, *, start=None, end=None, timezone_name="UTC"):
     """Use the frozen dates for state, event dates for inclusion, and close time as the knowledge cutoff."""
     planning = Planning(root)
-    with storage._vault_lock(planning.root, write=False):
+    with storage.vault_lock(planning.root, write=False):
         plan = planning.view(plan_id)
         if plan["status"] != "closed":
             raise ValueError("Для недельного обзора выберите закрытый план.")
         closed = datetime.fromisoformat(plan["closedAt"])
-        start, end = _period(closed, start, end, timezone_name)
+        start, end = review_period(closed, start, end, timezone_name)
         cutoff = closed, "." in plan["closedAt"]
         facts, warnings = [], []
         records, problems = _task_records(planning, plan["items"])

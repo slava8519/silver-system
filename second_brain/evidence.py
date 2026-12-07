@@ -96,7 +96,7 @@ def linked_source(source, *, allow_originals=False):
         if source["id"] != path.stem:
             raise ValueError("ID оригинала не совпадает с путём.")
         return {**source, "href": f'/original/{path.stem}?start={source["line"]}'}
-    return {**source, "href": citations._source_link(source, source["line"], source["ref"], section=source.get("section"))}
+    return {**source, "href": citations.source_link(source, source["line"], source["ref"], section=source.get("section"))}
 
 
 def verify_source_line(root, item, *, records=None, allow_originals=False, bind_section=False):
@@ -104,7 +104,7 @@ def verify_source_line(root, item, *, records=None, allow_originals=False, bind_
     if not isinstance(item, dict):
         raise ValueError("Проверьте формат ссылки на строку.")
     relative = _source_shape(item.get("path"), allow_originals)
-    path = storage._inside(root, relative)
+    path = storage.inside_vault(root, relative)
     number = item.get("line")
     if type(number) is not int or number < 1:
         raise ValueError("Укажите положительный номер строки источника.")
@@ -113,7 +113,7 @@ def verify_source_line(root, item, *, records=None, allow_originals=False, bind_
         if number > len(lines):
             raise ValueError("Укажите существующую строку оригинала.")
         line_text = lines[number - 1]
-        return _verified(item, relative.stem, citations._line_ref(line_text), line_text)
+        return _verified(item, relative.stem, citations.line_ref(line_text), line_text)
     if records is not None and path in records:
         record = records[path]
     else:
@@ -129,7 +129,7 @@ def verify_source_line(root, item, *, records=None, allow_originals=False, bind_
         number = fragment["start"]
         item = {**item, "path": fragment["path"], "line": number, "id": record["id"]}
     elif number < record["body_start"]:
-        fragment = next((s for _, s in citations._state_sources(root, path, record) if s["start"] == number), None)
+        fragment = next((s for _, s in citations.state_sources(root, path, record) if s["start"] == number), None)
         if not fragment:
             raise ValueError("В шапке карточки доступны статус, срок, следующий шаг и владелец.")
     else:

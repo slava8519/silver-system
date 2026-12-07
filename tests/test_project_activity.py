@@ -143,11 +143,11 @@ class ProjectActivityTests(unittest.TestCase):
         self.planning.add_task(period, task["id"])
         service = cycles.Cycles(self.root)
         service.close(period, service.preview(period)["revision"])
-        path, raw, record, header = self.planning._find("plan", period)
+        path, raw, record, header = self.planning.find("plan", period)
         meta = cycles.closed_metadata(record)
         rows = [{k: v for k, v in row.items() if k != "snapshotLine"} for row in cycles.frozen_rows(record, meta)]
         meta.pop("okr")
-        new_header = storage._patch_header(header, record, {cycles.CYCLE_SEAL: cycles._digest([meta, rows])})
+        new_header = storage.patch_header(header, record, {cycles.CYCLE_SEAL: cycles.snapshot_digest([meta, rows])})
         path.write_bytes(new_header + record["body"].encode())
         state_store.write_domain(self.root, "plan", period, "closedSnapshot", {"meta": meta, "rows": rows})
         task_path = self.root / task["path"]

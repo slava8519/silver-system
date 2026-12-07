@@ -31,7 +31,7 @@ class Capture:
         name = (title or "").strip() or "Заметка"
         if name.lower().endswith(".md"):
             name = name[:-3]
-        return self._save(storage._filename(name or "Заметка"), ".md", data)
+        return self._save(storage.safe_filename(name or "Заметка"), ".md", data)
 
     def save_file(self, name, data):
         if not isinstance(data, bytes):
@@ -46,18 +46,18 @@ class Capture:
         stem = visible_name[:-len(suffix)] if suffix else visible_name
         # Use the vault's filename policy on both parts, so shortening a long
         # basename still preserves the format. The prefix keeps a literal dot.
-        extension = storage._filename("x" + suffix)[1:].encode()[:64].decode(errors="ignore")
-        return self._save(storage._filename(stem), extension, data)
+        extension = storage.safe_filename("x" + suffix)[1:].encode()[:64].decode(errors="ignore")
+        return self._save(storage.safe_filename(stem), extension, data)
 
     def _save(self, stem, suffix, data):
-        folder = storage._inside(self.root, "Inbox")
+        folder = storage.inside_vault(self.root, "Inbox")
         if not folder.is_dir():
             raise ValueError("Сначала подготовьте Inbox хранилища командой init.")
         from .inbox import Inbox
         from .inbox_activity import record_arrival
         from .inbox_archive import completed_original
         digest = sha256(data).hexdigest()
-        with storage._write_lock(self.root):
+        with storage.write_lock(self.root):
             try:
                 reviewed = completed_original(Inbox(self.root), digest)
             except (OSError, ValueError):
@@ -66,10 +66,10 @@ class Capture:
             if reviewed:
                 return {"path": reviewed.relative_to(self.root).as_posix(), "size": len(data),
                         "revision": digest, "alreadyProcessed": True}
-            with storage._staged(folder / stem, data) as staged:
+            with storage.staged_write(folder / stem, data) as staged:
                 for number in count(1):
                     name = (stem if number == 1 else f"{stem} ({number})") + suffix
-                    target = storage._inside(self.root, "Inbox") / name
+                    target = storage.inside_vault(self.root, "Inbox") / name
                     try:
                         # Publish the complete file at a fresh name in one step.
                         os.link(staged, target)

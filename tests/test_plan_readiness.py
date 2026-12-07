@@ -70,13 +70,13 @@ class PlanReadinessTests(unittest.TestCase):
         full = self.page()
         self.assertEqual(full["sourcePaths"], [self.source["path"]])
         calls = []
-        original = Planning._read_entries
+        original = Planning.read_entries
 
         def counted(service, kind, identifiers=None):
             calls.append(kind)
             yield from original(service, kind, identifiers)
 
-        with patch.object(Planning, "_read_entries", counted):
+        with patch.object(Planning, "read_entries", counted):
             self.assertEqual(self.page("--review-on", "2026-11-28", "--candidates")["total"], 1)
         self.assertEqual(calls.count("task"), 1)
 

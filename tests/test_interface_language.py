@@ -9,7 +9,7 @@ import unittest
 from urllib.parse import quote
 
 from second_brain import storage, web_language
-from second_brain.query import _line_ref
+from second_brain.citations import line_ref
 from second_brain.webserver import server
 
 
@@ -72,7 +72,7 @@ class InterfaceLanguageTests(unittest.TestCase):
                 self.assertIn('<html lang="en">', get(port, "/")[2])
                 text = "Страница не найдена."
                 number = path.read_text().splitlines().index(text) + 1
-                status, _, html = get(port, f"/source/{quote(note['id'])}?line={number}&ref={_line_ref(text)}")
+                status, _, html = get(port, f"/source/{quote(note['id'])}?line={number}&ref={line_ref(text)}")
                 self.assertEqual(status, 200)
                 for expected in ("Карточка человека", "Страница не найдена.", "Vault overview", "Line "):
                     self.assertIn(expected, html)

@@ -9,19 +9,19 @@ from . import archive_reader, entry_matcher, evidence, project_layout, state_sto
 from .markdown_sections import FENCE, fenced_lines, prose_lines
 from .plan_core import validate_due
 from .project_layout import (
-    _COMPACT_ENTRY,
-    _END,
-    _ENTRY,
-    _HEADINGS,
-    _HISTORY,
-    _HISTORY_TITLE,
-    _LINKS,
-    _SECTION_END,
-    _digest,
-    _entry,
-    _layout,
-    _row,
-    _sections,
+    COMPACT_ENTRY_MARKER,
+    ENTRY_END_MARKER,
+    ENTRY_MARKER,
+    SECTION_HEADINGS,
+    HISTORY_MARKER,
+    HISTORY_TITLE,
+    LINKS_MARKER,
+    SECTION_END_MARKER,
+    entry_digest,
+    parse_legacy_entry,
+    parse_layout,
+    make_entry_row,
+    scan_sections,
     projection,
     validate_entries,
     validate_entry_meta,
@@ -39,7 +39,7 @@ def _new_entry_id(field, existing_entries):
             return candidate
 
 
-def _load_entries_state(root, record):
+def load_entries_state(root, record):
     present, raw = state_store.get_domain(root, record.get("type", ""), record.get("id"), "entries")
     if present:
         return dict(validate_entries(raw))
@@ -91,7 +91,7 @@ def next_brief_history(root, record, change):
     return existing
 
 
-def _source(root, item, *, resolve=False):
+def verify_source(root, item, *, resolve=False):
     if not isinstance(item, dict) or not isinstance(item.get("path"), str):
         raise ValueError("Укажите путь, строку и цитату источника проекта.")
     if resolve:
@@ -106,18 +106,18 @@ def _sources(root, values, actor):
         raise ValueError("Для записи ИИ укажите от одной до восьми цитат источников.")
     verified = []
     for value in values:
-        source = _source(root, value)
+        source = verify_source(root, value)
         if source not in verified:
             verified.append(source)
     return verified
 
 
-def _current(entries):
+def current_brief(entries):
     summaries = [entry for entry, _, _ in entries if entry["field"] == "brief"]
     if len(summaries) > 1:
         # Several hand-written paragraphs are one owner-authored summary.
         first, last = summaries[0], summaries[-1]
-        return _row("\n\n".join(s["text"] for s in summaries), "brief", first["line"], last["end"])
+        return make_entry_row("\n\n".join(s["text"] for s in summaries), "brief", first["line"], last["end"])
     return next(iter(summaries), None)
 
 
@@ -129,7 +129,7 @@ def append_field_change(body, entry, newline):
     lines = body.splitlines(keepends=True)
     _, insert = fenced_lines(lines, comments=True)
     plain_head = [s.rstrip("\r\n") for s in lines[:insert]]
-    headings, code_head, visible = _sections(plain_head)
+    headings, code_head, visible = scan_sections(plain_head)
     # If ## Изменения полей already exists, append at the end of that section.
     fc_indices = [i for i, line in visible.items() if line == _FIELD_CHANGES_HEADING]
     if len(fc_indices) == 1:
@@ -150,7 +150,7 @@ def append_field_change(body, entry, newline):
     for i, line in visible.items():
         if line.startswith(("# ", "## ")):
             active = i in headings.values()
-        elif line == _SECTION_END or line.startswith(_HISTORY):
+        elif line == SECTION_END_MARKER or line.startswith(HISTORY_MARKER):
             active = False
     prefix = ""
     if insert and not lines[insert - 1].endswith(("\r", "\n")):
@@ -202,8 +202,8 @@ def read_record_updates(root, path, record, limit=5, offset=0, *, start=None, en
     if start and end and start > end:
         raise ValueError("Дата начала периода позже даты окончания.")
     warnings = []
-    _, entries, _ = _layout(record, warnings=warnings, root=root)
-    summary = _current(entries)
+    _, entries, _ = parse_layout(record, warnings=warnings, root=root)
+    summary = current_brief(entries)
     desk_items = [entry for entry, _, _ in entries if entry["field"] == "desk" and entry["text"]]
     events = [entry for entry, _, _ in entries if entry["field"] == "event" and entry["text"]]
     if record["type"] == "direction":
@@ -229,7 +229,7 @@ def read_record_updates(root, path, record, limit=5, offset=0, *, start=None, en
         sources = []
         for item in entry["sources"]:
             try:
-                sources.append({**_source(root, item, resolve=True), "available": True})
+                sources.append({**verify_source(root, item, resolve=True), "available": True})
             except (ValueError, OSError) as error:
                 unavailable = {k: item[k] for k in ("path", "line", "quote")}
                 if item.get("section") and isinstance(error, storage.ConflictError):
@@ -252,10 +252,10 @@ def read_record_updates(root, path, record, limit=5, offset=0, *, start=None, en
     return result
 
 
-def _stream_card(root, identifier, *, kinds=_STREAM_KINDS):
+def load_stream_card(root, identifier, *, kinds=_STREAM_KINDS):
     path = storage.find_record(root, identifier)
     before = path.read_bytes()
-    record, header = storage._parse_record(path, before)
+    record, header = storage.parse_record(path, before)
     if record["type"] not in kinds or record["id"] != identifier:
         raise ValueError("Укажите ID существующего проекта или направления.")
     state_store.apply_revision(root, record)
@@ -263,18 +263,18 @@ def _stream_card(root, identifier, *, kinds=_STREAM_KINDS):
 
 
 def _project(root, identifier):
-    return _stream_card(root, identifier)
+    return load_stream_card(root, identifier)
 
 
 def read_updates(root, card_id, limit=5, offset=0, *, start=None, end=None, include_archived=True):
     root = Path(root).resolve()
-    with storage._vault_lock(root, write=False):
-        path, _, record, _ = _stream_card(root, card_id)
+    with storage.vault_lock(root, write=False):
+        path, _, record, _ = load_stream_card(root, card_id)
         return read_record_updates(root, path, record, limit, offset, start=start, end=end,
                                    include_archived=include_archived)
 
 
-def _text(value):
+def validate_entry_text(value):
     if (not isinstance(value, str) or not value.strip() or len(value) > 2400
             or value.splitlines() != [value] or "\0" in value
             or value.strip().startswith(("# ", "## ")) or FENCE.match(value.strip()) or "<!--" in value):
@@ -293,8 +293,8 @@ def _same(root, entry, text, actor, date, sources):
     # Re-resolve the old citation before recording an apparent source change:
     # its heading may have been renamed, or its line moved into an archive.
     try:
-        resolved = [_source(root, item, resolve=True) for item in entry["sources"]]
-        return keys(_source(root, item) for item in resolved) == wanted
+        resolved = [verify_source(root, item, resolve=True) for item in entry["sources"]]
+        return keys(verify_source(root, item) for item in resolved) == wanted
     except (OSError, ValueError):
         return False
 
@@ -307,9 +307,9 @@ def _format_footer(root, path, field, date, sources):
     return raw_footer
 
 
-def _update_source_labels(root, path, record, lines, moved, newline, *, entries_state=None):
+def update_source_labels(root, path, record, lines, moved, newline, *, entries_state=None):
     """Relocate same-card citations using the original lines retained by this edit."""
-    _, entries, _ = _layout(
+    _, entries, _ = parse_layout(
         {**record, "body": "".join(lines)}, strict=True, root=root, state_entries=entries_state
     )
     records = {}
@@ -349,7 +349,7 @@ def _update_source_labels(root, path, record, lines, moved, newline, *, entries_
                     sources=entry["sources"],
                     footer=footer,
                     footerLinks=entry_matcher.extract_footer_links(footer, base_dir=base_dir),
-                    digest=_digest(entry["text"] + "\0" + footer),
+                    digest=entry_digest(entry["text"] + "\0" + footer),
                     textDigest=entry_matcher.text_digest(entry["text"], footer),
                     textSnapshot=entry["text"],
                 )
@@ -363,7 +363,7 @@ def _update_source_labels(root, path, record, lines, moved, newline, *, entries_
     return state_changed
 
 
-def _apply_changes(root, path, record, *, actor, sources, date=None, text=None, summary=None,
+def apply_changes(root, path, record, *, actor, sources, date=None, text=None, summary=None,
                    desk=None, inbox=False, accepted=False):
     if actor not in ("ai", "manual") or (text is None and summary is None and desk is None):
         raise ValueError("Укажите событие, пункт «На столе» или сводку и автора записи.")
@@ -371,8 +371,8 @@ def _apply_changes(root, path, record, *, actor, sources, date=None, text=None, 
     date = validate_due(date)
     if date and actor == "ai":
         evidence.require_event_date(date, sources)
-    entries_state = _load_entries_state(root, record)
-    sections, entries, hidden = _layout(record, strict=True, root=root, state_entries=entries_state)
+    entries_state = load_entries_state(root, record)
+    sections, entries, hidden = parse_layout(record, strict=True, root=root, state_entries=entries_state)
     for source in sources:
         line = source["line"]
         self_reference = source["id"] == record["id"] and (line in hidden or any(
@@ -388,7 +388,7 @@ def _apply_changes(root, path, record, *, actor, sources, date=None, text=None, 
     newline = "\r\n" if "\r\n" in body or (not body and storage.header_newline(path.read_bytes()) == "\r\n") else "\n"
     lines = body.splitlines(keepends=True)
     plain_lines = body.splitlines()
-    current = _current(entries)
+    current = current_brief(entries)
     desk_entries = [entry for entry, _, _ in entries if entry["field"] == "desk"]
     events = [entry for entry, _, _ in entries if entry["field"] == "event"]
     events.extend(archived_events(root, path, record))
@@ -396,7 +396,7 @@ def _apply_changes(root, path, record, *, actor, sources, date=None, text=None, 
     stamp = datetime.now(timezone.utc).isoformat()
     changes = {}
     if summary is not None:
-        summary = _text(summary)
+        summary = validate_entry_text(summary)
         protected = (current["manual"] if current else has_brief_history(root, record, lines=plain_lines, hidden=hidden))
         ambiguous = "brief" in sections and sections["brief"] is None
         newest = max((e["date"] for e in events if e["date"]), default=None)
@@ -412,13 +412,13 @@ def _apply_changes(root, path, record, *, actor, sources, date=None, text=None, 
             changes["brief"] = summary
             status = "updated"
     if desk is not None:
-        desk = _text(desk)
+        desk = validate_entry_text(desk)
         if "desk" in sections and sections["desk"] is None:
             raise storage.ConflictError("В карточке несколько разделов «На столе». Уточните заголовки в Markdown.")
         if not any(_same(root, entry, desk, actor, date, sources) for entry in desk_entries):
             changes["desk"] = desk
     if text is not None:
-        text = _text(text)
+        text = validate_entry_text(text)
         if "event" in sections and sections["event"] is None:
             raise storage.ConflictError("В карточке несколько разделов «Последнее». Уточните заголовки в Markdown.")
         if not any(_same(root, entry, text, actor, date, sources) for entry in events):
@@ -455,7 +455,7 @@ def _apply_changes(root, path, record, *, actor, sources, date=None, text=None, 
             "sources": sources,
             "footer": footer,
             "footerLinks": entry_matcher.extract_footer_links(footer, base_dir=base_dir),
-            "digest": _digest(value + "\0" + footer),
+            "digest": entry_digest(value + "\0" + footer),
             "textDigest": entry_matcher.text_digest(value, footer),
             "textSnapshot": value,
         }
@@ -488,7 +488,7 @@ def _apply_changes(root, path, record, *, actor, sources, date=None, text=None, 
 
     for field in sorted(missing_fields, key=lambda f: section_order[f]):
         block = build_block(field, changes[field])
-        missing.extend([newline, _HEADINGS[field] + newline, newline, *block])
+        missing.extend([newline, SECTION_HEADINGS[field] + newline, newline, *block])
 
     brief_change = None
     if "brief" in changes:
@@ -503,21 +503,21 @@ def _apply_changes(root, path, record, *, actor, sources, date=None, text=None, 
         replace(append_at, append_at, missing)
     first = record["body_start"]
     moved = {old: first + i for i, old in enumerate(origins) if old is not None and old != first + i}
-    if _update_source_labels(root, path, record, lines, moved, newline, entries_state=next_entries):
+    if update_source_labels(root, path, record, lines, moved, newline, entries_state=next_entries):
         state_touched = True
     return "".join(lines), status, brief_change, (next_entries if state_touched else None)
 
 
 def _apply(root, path, record, *, actor, sources, date=None, text=None, summary=None,
            desk=None, inbox=False, accepted=False):
-    body, status, _, _ = _apply_changes(root, path, record, actor=actor, sources=sources, date=date,
+    body, status, _, _ = apply_changes(root, path, record, actor=actor, sources=sources, date=date,
                                         text=text, summary=summary, desk=desk, inbox=inbox, accepted=accepted)
     return body, status
 
 
 def prepare_inbox_update(root, path, record, *, source, date=None, text=None, summary=None, desk=None):
     """Prepare body changes and structured state updates under the importer's lock."""
-    return _apply_changes(root, path, record, actor="ai", sources=[source], date=date, text=text,
+    return apply_changes(root, path, record, actor="ai", sources=[source], date=date, text=text,
                           summary=summary, desk=desk, inbox=True)
 
 
@@ -532,8 +532,8 @@ def _publish_stream_write(root, path, before, header, record, body, *, brief_cha
     if not header.endswith((b"\n", b"\r")):
         header += b"\n"
     after = header + body.encode("utf-8")
-    saved, _ = storage._parse_record(path, after)
-    _layout(saved, strict=True, root=root, state_entries=entries_state)
+    saved, _ = storage.parse_record(path, after)
+    parse_layout(saved, strict=True, root=root, state_entries=entries_state)
     state_updates = {}
     if entries_state is not None:
         state_updates["entries"] = entries_state
@@ -553,17 +553,17 @@ def _publish_stream_write(root, path, before, header, record, body, *, brief_cha
 
 def write_update(root, card_id, *, field, text, revision, actor="ai", sources=None, date=None,
                  accepted_manual_revision=None):
-    if field not in _HEADINGS or (field == "brief" and date is not None):
+    if field not in SECTION_HEADINGS or (field == "brief" and date is not None):
         raise ValueError("Выберите brief, desk или event. Дата указывается для события или пункта «На столе».")
     root = Path(root).resolve()
-    with storage._write_lock(root):
-        path, before, record, header = _stream_card(root, card_id)
+    with storage.write_lock(root):
+        path, before, record, header = load_stream_card(root, card_id)
         accepted = accepted_manual_revision is not None
         if accepted and (field != "brief" or actor != "ai" or accepted_manual_revision != revision
                          or record["revision"] != revision):
             raise storage.ConflictError("Согласие владельца должно относиться к актуальной версии ручной сводки.")
         kw = {"summary" if field == "brief" else ("desk" if field == "desk" else "text"): text}
-        body, _, brief_change, entries_state = _apply_changes(
+        body, _, brief_change, entries_state = apply_changes(
             root, path, record, actor=actor, sources=[] if sources is None else sources,
             date=date, accepted=accepted, **kw,
         )
@@ -587,12 +587,12 @@ def close_desk(root, card_id, *, revision, entry_id=None, text=None, actor="ai",
     if type(record_event) is not bool:
         raise ValueError("Параметр record_event должен быть логическим.")
     root = Path(root).resolve()
-    with storage._write_lock(root):
-        path, before, record, header = _stream_card(root, card_id)
+    with storage.write_lock(root):
+        path, before, record, header = load_stream_card(root, card_id)
         if record["revision"] != revision:
             raise storage.ConflictError("Карточка изменилась. Перечитайте её и сверьте правку.")
-        entries_state = _load_entries_state(root, record)
-        _, entries, _ = _layout(record, strict=True, root=root, state_entries=entries_state)
+        entries_state = load_entries_state(root, record)
+        _, entries, _ = parse_layout(record, strict=True, root=root, state_entries=entries_state)
         match = None
         for entry, begin, end in entries:
             if entry["field"] != "desk":
@@ -619,7 +619,7 @@ def close_desk(root, card_id, *, revision, entry_id=None, text=None, actor="ai",
         body = "".join(body_lines)
         brief_change = None
         if record_event:
-            event_text = _text(resolution) if resolution is not None else _text(f"Закрыто со стола: {item['text']}")
+            event_text = validate_entry_text(resolution) if resolution is not None else validate_entry_text(f"Закрыто со стола: {item['text']}")
             ev_sources = sources
             if ev_sources is None:
                 ev_sources = [
@@ -628,7 +628,7 @@ def close_desk(root, card_id, *, revision, entry_id=None, text=None, actor="ai",
                 ] if actor == "ai" else []
             intermediate = {**record, "body": body}
             # Persist pruned entries map so _apply_changes sees the exact updated state.
-            body, _, brief_change, updated_entries = _apply_changes(
+            body, _, brief_change, updated_entries = apply_changes(
                 root, path, intermediate, actor=actor, sources=ev_sources, date=date, text=event_text,
             )
             if updated_entries is not None:

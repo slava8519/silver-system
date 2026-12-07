@@ -4,23 +4,24 @@ from datetime import date, datetime
 
 from . import evidence, storage
 from .cycles import CYCLE_SEAL
-from .gantt import Gantt, _changes_for, _row_fields, _source_keys
+from .gantt import Gantt
+from .gantt_core import changes_for, row_fields, source_keys
 from .okr import KeyResults
-from .okr_progress import _check_readiness_fact, _readings
+from .okr_readiness import check_readiness_fact, read_readings
 from .schedule import schedule_history
 
 
 def _dated_facts(record, relative, *, root=None):
     # Multiple decisions about one day are revisions. Use its last recorded
     # reading; an estimate does not establish measured progress.
-    readings = _readings(record, root=root)
+    readings = read_readings(record, root=root)
     today = date.today().isoformat()
     effective = {reading["date"]: reading for reading in readings if reading["date"] <= today}
     facts = []
     for day, reading in effective.items():
         source = reading["source"]
         if reading["kind"] == "fact" and source and evidence.dated_quote(day, [source]):
-            _check_readiness_fact(reading["value"], day, source["quote"], count=reading.get("count"))
+            check_readiness_fact(reading["value"], day, source["quote"], count=reading.get("count"))
             facts.append((day, source["quote"], [source]))
 
     dates = schedule_history(record, relative, root=root)
@@ -32,13 +33,13 @@ def _dated_facts(record, relative, *, root=None):
     # A corrected value or withdrawn completion is still historical evidence.
     # It cannot supply today's brief solely because its event has a later date.
     historical = {(r["date"], key) for r in readings if r["kind"] == "fact" and r["source"]
-                  for key in _source_keys([r["source"]])}
+                  for key in source_keys([r["source"]])}
     historical.update((row["after"], key) for row in dates if row["field"] == "completed"
-                      for key in _source_keys(row["sources"]))
+                      for key in source_keys(row["sources"]))
     current = {(r["date"], key) for r in effective.values() if r["kind"] == "fact" and r["source"]
-               for key in _source_keys([r["source"]])}
+               for key in source_keys([r["source"]])}
     if last and last["after"] == record.get("completed"):
-        current.update((last["after"], key) for key in _source_keys(last["sources"]))
+        current.update((last["after"], key) for key in source_keys(last["sources"]))
     return facts, historical - current
 
 
@@ -46,12 +47,12 @@ def _known_events(record, live, *, root=None):
     """An edited or deleted event is still evidence of the owner's decision."""
     known = set()
     for row in live:
-        known.update((row.get("date"), key) for key in _source_keys(row["sources"]))
-    for row in _changes_for(record, record["body"].splitlines(), root=root):
+        known.update((row.get("date"), key) for key in source_keys(row["sources"]))
+    for row in changes_for(record, record["body"].splitlines(), root=root):
         if row.get("field") == "latest":
             for day, refs in ((row.get("date"), row.get("sources", [])),
                               (row.get("beforeDate"), row.get("beforeSources", []))):
-                known.update((day, key) for key in _source_keys(refs))
+                known.update((day, key) for key in source_keys(refs))
     return known
 
 
@@ -68,10 +69,10 @@ def _summary_candidate(brief, events):
         return None
     if not brief["text"]:
         return latest
-    previous_keys = _source_keys(brief["sources"])
-    if not previous_keys or previous_keys.intersection(_source_keys(latest["sources"])):
+    previous_keys = source_keys(brief["sources"])
+    if not previous_keys or previous_keys.intersection(source_keys(latest["sources"])):
         return None
-    previous = [e for e in dated if previous_keys.intersection(_source_keys(e["sources"]))]
+    previous = [e for e in dated if previous_keys.intersection(source_keys(e["sources"]))]
     if (not previous or not latest.get("date") or max(e["date"] for e in previous) >= latest["date"]
             or not latest["updated"] or not brief["updated"]):
         return None
@@ -100,7 +101,7 @@ def _refresh_task(gantt, record, relative, report, source_cache):
             sources.append(source_cache[key])
         return sources
 
-    fields = _row_fields(record, all_entries=True, root=gantt.root)
+    fields = row_fields(record, all_entries=True, root=gantt.root)
     brief = fields["brief"]
     events = [row for row in fields["latest"] if not row.get("deleted")]
     for entry in [brief, *events]:
@@ -111,7 +112,7 @@ def _refresh_task(gantt, record, relative, report, source_cache):
     event_added = False
     facts, superseded = _dated_facts(record, relative, root=gantt.root)
     for day, text, refs in facts:
-        keys = {(day, key) for key in _source_keys(refs)}
+        keys = {(day, key) for key in source_keys(refs)}
         if known.intersection(keys) or any(e.get("date") == day and e["text"] == text for e in events):
             continue
         sources = resolved(refs)
@@ -136,8 +137,8 @@ def _refresh_task(gantt, record, relative, report, source_cache):
     if brief["manual"]:
         report["manualSummaries"] += 1
     if superseded:
-        events = [e for e in events if not any((e.get("date"), k) in superseded for k in _source_keys(e["sources"]))]
-        if _source_keys(brief["sources"]).intersection(key for _, key in superseded):
+        events = [e for e in events if not any((e.get("date"), k) in superseded for k in source_keys(e["sources"]))]
+        if source_keys(brief["sources"]).intersection(key for _, key in superseded):
             report["issues"].append({"path": relative,
                                      "reason": "Основание сводки относится к уточнённому замеру или завершению. Сверьте её текст."})
     candidate = _summary_candidate(brief, events)
@@ -162,7 +163,7 @@ def _check_plans(planning, tasks, report):
     # Validate every plan against one generation, before refreshing any task text.
     # Even if task discovery failed, closed plans can still validate their own snapshot.
     try:
-        plans = list(planning._entries("plan"))
+        plans = list(planning.entries("plan"))
     except (ValueError, OSError) as error:
         plans = []
         report["issues"].append({"path": "Plans", "reason": str(error)})
@@ -172,7 +173,7 @@ def _check_plans(planning, tasks, report):
         try:
             linked = KeyResults(planning.root).plan_task_ids(live_ids)
             if tasks is not None:
-                directions = planning._project_directions(row for _, row, _ in tasks.values())
+                directions = planning.project_directions(row for _, row, _ in tasks.values())
         except (ValueError, OSError, KeyError, TypeError):
             # An unrelated broken reference must not prevent other plans from validating.
             # A missing batch lookup is retried for the specific members of each plan.
@@ -182,7 +183,7 @@ def _check_plans(planning, tasks, report):
         report["plans"] += 1
         try:
             members = linked.get(record["id"], ()) if linked is not None else None
-            plan = planning._view(path, record, validate_dates=True, linked_task_ids=members,
+            plan = planning.plan_view(path, record, validate_dates=True, linked_task_ids=members,
                                   tasks_by_id=tasks, project_directions=directions)
             if plan["status"] == "closed":
                 report["closedPlans"] += 1
@@ -203,10 +204,10 @@ def refresh_planning(root):
     report = {"examined": 0, "changed": 0, "eventsAdded": 0, "summariesUpdated": 0,
               "manualSummaries": 0, "plans": 0, "closedPlans": 0, "issues": []}
     source_cache = {}
-    with storage._write_lock(gantt.root):
+    with storage.write_lock(gantt.root):
         try:
             tasks = {row["id"]: (path, row, header)
-                     for path, _, row, header in gantt.planning._entries("task")}
+                     for path, _, row, header in gantt.planning.entries("task")}
         except (ValueError, OSError) as error:
             tasks = None
             report["issues"].append({"path": "Tasks", "reason": str(error)})

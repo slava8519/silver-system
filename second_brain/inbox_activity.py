@@ -11,7 +11,7 @@ import sys
 from urllib.parse import urlencode
 
 from . import brief, inbox_core, storage
-from .inbox_core import EXTENSIONS, _ARCHIVE_SUFFIX, _file_digest
+from .inbox_core import EXTENSIONS, ARCHIVE_SUFFIX, file_digest
 
 
 KINDS = ("meeting", "report", "thread", "recipe", "image", "attachment", "other")
@@ -58,11 +58,11 @@ def record_arrival(root, path, digest, *, received_at=None, basis="capture"):
     """Keep the first recorded intake date. Called under the writer's vault lock."""
     if not _DIGEST.fullmatch(digest):
         raise ValueError("Некорректный SHA-256 входящего.")
-    if basis == "capture" and storage._inside(root, f"Sources/Processed/{digest}.md").is_file():
+    if basis == "capture" and storage.inside_vault(root, f"Sources/Processed/{digest}.md").is_file():
         return  # A new upload cannot date an earlier review, including an unfinished one.
-    folder = storage._inside(root, "Sources/Arrivals")
+    folder = storage.inside_vault(root, "Sources/Arrivals")
     folder.mkdir(parents=True, exist_ok=True)
-    record = storage._inside(folder, digest + ".md")
+    record = storage.inside_vault(folder, digest + ".md")
     if record.exists():
         return
     received_at = received_at or datetime.now().astimezone()
@@ -74,20 +74,20 @@ def record_arrival(root, path, digest, *, received_at=None, basis="capture"):
 
 def remember_inbox_date(root, incoming, digest):
     """Preserve a known folder-arrival date before the queue copy is moved."""
-    if storage._inside(root, f"Sources/Arrivals/{digest}.md").exists():
+    if storage.inside_vault(root, f"Sources/Arrivals/{digest}.md").exists():
         return
     stamp = _folder_dates([incoming]).get(incoming)
-    receipt = storage._inside(root, f"Sources/Processed/{digest}.md")
+    receipt = storage.inside_vault(root, f"Sources/Processed/{digest}.md")
     if stamp and _same_arrival(receipt, incoming.relative_to(root), stamp):
         record_arrival(root, incoming.relative_to(root).as_posix(), digest, received_at=stamp, basis="folder")
 
 
-def _metadata(path):
+def read_metadata(path):
     values = {}
     for row in storage.read_header(path).decode().splitlines()[1:-1]:
         field, _, value = row.partition(":")
         if field in {"type", "source_id", "inbox_path", "received_at", "date_basis"}:
-            values[field] = storage._scalar(value)
+            values[field] = storage.parse_scalar(value)
     return values
 
 
@@ -97,16 +97,16 @@ def _same_arrival(receipt, name, stamp):
     if not receipt.exists():
         return True
     return (stamp.timestamp() <= receipt.stat().st_mtime and
-            _metadata(receipt).get("inbox_path") == name.as_posix())
+            read_metadata(receipt).get("inbox_path") == name.as_posix())
 
 
 def _headers(root, relative, kind):
-    folder = storage._inside(root, relative)
+    folder = storage.inside_vault(root, relative)
     for path in sorted(folder.glob("*.md")):
         if path.is_symlink() or not _DIGEST.fullmatch(path.stem) or not path.is_file():
             continue
         try:
-            values = _metadata(path)
+            values = read_metadata(path)
             if values.get("type") != kind or values.get("source_id") != path.stem:
                 continue
             name = Path(values["inbox_path"])
@@ -120,7 +120,7 @@ def _headers(root, relative, kind):
 @lru_cache(maxsize=2048)
 def _active_digest(path, fingerprint):
     # The metadata only keys the cache. The content hash identifies the source.
-    return _file_digest(path)[0]
+    return file_digest(path)[0]
 
 
 def _kind(name, heading):
@@ -186,8 +186,8 @@ def _materials(root):
         names.setdefault(digest, name)
         reviewed.add(digest)
     originals = {}
-    for path in storage._inside(root, "Sources/Originals").iterdir():
-        if path.stem in reviewed and _ARCHIVE_SUFFIX.fullmatch(path.suffix):
+    for path in storage.inside_vault(root, "Sources/Originals").iterdir():
+        if path.stem in reviewed and ARCHIVE_SUFFIX.fullmatch(path.suffix):
             # A duplicate or unsafe original cannot provide a unique document link.
             unique = path.stem not in originals and not path.is_symlink() and path.is_file()
             originals[path.stem] = path if unique else None
@@ -245,7 +245,7 @@ def inbox_activity(root, *, kind=None, day=None, limit=3, offset=0):
     if not 1 <= limit <= 100 or offset < 0:
         raise ValueError("Укажите от 1 до 100 результатов и неотрицательное смещение.")
     root = Path(root).resolve()
-    with storage._vault_lock(root, write=False):
+    with storage.vault_lock(root, write=False):
         rows = [r for r in _materials(root) if not kind or r["kind"] == kind]
     # The first examples include the newest dated meeting, even in a bulk upload.
     rows.sort(key=lambda r: r["title"].casefold())

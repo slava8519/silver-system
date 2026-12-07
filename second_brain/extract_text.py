@@ -960,7 +960,7 @@ def _resolve_attachment(root: Path, relative_path: str) -> tuple[Path, str]:
     suffix = rel.suffix.lower()
     if suffix not in SUPPORTED_EXTENSIONS:
         raise ValueError("Поддерживаются изображения (PNG, JPG, WEBP, HEIC, TIFF), PDF, XLSX, DOCX, PPTX и Keynote (.key).")
-    target = storage._inside(root, rel)
+    target = storage.inside_vault(root, rel)
     if not target.exists():
         raise FileNotFoundError(f"Файл не найден: {rel.as_posix()}")
     if suffix == ".key" and target.is_dir():
@@ -974,7 +974,7 @@ def _resolve_attachment(root: Path, relative_path: str) -> tuple[Path, str]:
 
 def _find_existing_sidecar(root: Path, source_sha256: str) -> Path | None:
     for folder_rel, suffix in (("Inbox", _OCR_SUFFIX), ("Sources/Extracted", _EXTRACTED_SUFFIX)):
-        base_dir = storage._inside(root, folder_rel)
+        base_dir = storage.inside_vault(root, folder_rel)
         if not base_dir.is_dir():
             continue
         for current, dirs, files in os.walk(base_dir):
@@ -999,13 +999,13 @@ def _find_existing_sidecar(root: Path, source_sha256: str) -> Path | None:
 def _sidecar_path(root: Path, source_rel: str, source_sha256: str) -> Path:
     rel = Path(source_rel)
     if rel.parts[0] == "Inbox":
-        folder = storage._inside(root, rel.parent)
+        folder = storage.inside_vault(root, rel.parent)
         stem = rel.stem
         candidate = folder / f"{stem}{_OCR_SUFFIX}"
         if not candidate.exists():
             return candidate
         return folder / f"{stem}-{source_sha256[:8]}{_OCR_SUFFIX}"
-    folder = storage._inside(root, Path("Sources") / "Extracted")
+    folder = storage.inside_vault(root, Path("Sources") / "Extracted")
     safe_stem = re.sub(r"[^\w.\- ]+", "_", rel.stem, flags=re.UNICODE).strip(" ._")[:60] or source_sha256[:12]
     return folder / f"{safe_stem}-{source_sha256[:8]}{_EXTRACTED_SUFFIX}"
 
@@ -1089,7 +1089,7 @@ def extract_inbox_text(
     source_sha = _source_digest(source_path)
     locale = language or storage.vault_language(vault)
 
-    with storage._write_lock(vault):
+    with storage.write_lock(vault):
         existing = _find_existing_sidecar(vault, source_sha)
         if existing is not None and not force:
             text = existing.read_text(encoding="utf-8")
@@ -1105,7 +1105,7 @@ def extract_inbox_text(
     runner = extractor_fn or run_extractor
     extracted = runner(source_path, max_pages=max_pages)
 
-    with storage._write_lock(vault):
+    with storage.write_lock(vault):
         target = existing if (existing is not None and force) else _sidecar_path(vault, source_rel, source_sha)
         before = target.read_bytes() if target.is_file() else None
         rendered = _render_sidecar(source_rel, source_path, target, source_sha, extracted, locale)

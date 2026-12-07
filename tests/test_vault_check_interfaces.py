@@ -65,7 +65,7 @@ class VaultCheckInterfaces(unittest.TestCase):
             identifier = hashlib.sha256(content).hexdigest()
             (self.root / "Sources/Originals" / (identifier + ".txt")).write_bytes(content)
             from second_brain import inbox_core
-            with patch.object(inbox_core, "_file_digest", wraps=inbox_core._file_digest) as digest:
+            with patch.object(inbox_core, "file_digest", wraps=inbox_core.file_digest) as digest:
                 first = self.request("/api/check?snapshot=new&limit=1")
                 digest.assert_called_once()
                 copy.unlink()

@@ -144,7 +144,7 @@ def original_citation(record, number, ref):
 
 
 def _read(root, owner_path, owner, relative, pointer):
-    raw = storage._inside(root, relative).read_bytes()
+    raw = storage.inside_vault(root, relative).read_bytes()
     digest = sha256(raw).hexdigest()
     text = raw.decode("utf-8")
     lines = text.splitlines(keepends=True)
@@ -166,7 +166,7 @@ def _read(root, owner_path, owner, relative, pointer):
             arc_state_file = state_store.archive_state_path(root, "history", state_key)
             if not arc_state_file.exists() or arc_state_file.is_symlink() or not arc_state_file.is_file():
                 raise ValueError
-            arc_raw = state_store._pending_version(Path(root), arc_state_file, arc_state_file.read_bytes())
+            arc_raw = state_store.pending_version(Path(root), arc_state_file, arc_state_file.read_bytes())
             if arc_raw is None or sha256(arc_raw).hexdigest() != origin_sha:
                 raise ValueError
             state_doc = state_store.read_archive_state(root, "history", state_key)

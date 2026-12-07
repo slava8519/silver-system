@@ -11,25 +11,25 @@ from . import people, state_store, storage
 
 
 EXTENSIONS = {".md", ".txt"}
-_ARCHIVE_SUFFIX = re.compile(r"\.[a-z0-9]{1,16}\Z")
-_REMAINDER = "<!-- inbox-remaining: "
-_HEADING = re.compile(r"^\s{0,3}#{1,6}(?:\s|$)")
-_SECTION_LABELS = {
+ARCHIVE_SUFFIX = re.compile(r"\.[a-z0-9]{1,16}\Z")
+REMAINDER_MARKER = "<!-- inbox-remaining: "
+HEADING_RE = re.compile(r"^\s{0,3}#{1,6}(?:\s|$)")
+SECTION_LABELS = {
     "", "встреча", "встреча команды", "протокол", "протокол встречи", "повестка",
     "участники", "итоги", "решения", "договорённости", "следующие шаги",
     "контекст", "заметки", "вопросы", "расшифровка", "стенограмма",
     "meeting", "meeting notes", "minutes", "agenda", "attendees", "decisions",
     "action items", "next steps", "notes", "transcript",
 }
-_TRANSCRIPT_HEADING = re.compile(
+TRANSCRIPT_HEADING_RE = re.compile(
     r"# Расшифровка \[исходного вложения\]\(\.\./\.\./Sources/Originals/([0-9a-f]{64})\.[a-z0-9]{1,16}\)")
 KINDS = {"role": "Роль", "fact": "Факт", "observation": "Наблюдение"}
 VISIBILITY = {"shared": "Общее", "personal": "Личное"}
 
-_MARKER = "<!-- inbox-batch: "
-_FIRST = "initial"
+BATCH_MARKER = "<!-- inbox-batch: "
+INITIAL_JOB = "initial"
 _WINDOW_JOB = re.compile(r"^window:(\d+)-(\d+)$")
-_DECISION_FIELDS = {
+DECISION_FIELDS = {
     "person": ("direction", "fact_kind", "visibility"),
     "project": ("direction", "project", "field", "expected_revision", "value"),
     "project_event": ("direction", "project", "expected_revision"),
@@ -37,15 +37,15 @@ _DECISION_FIELDS = {
     "direction_event": ("direction", "expected_revision"),
     "direction_desk": ("direction", "expected_revision"),
 }
-_PROJECT_ACTIONS = ("project", "project_event")
-_DIRECTION_ACTIONS = ("direction", "direction_event", "direction_desk")
+PROJECT_ACTIONS = ("project", "project_event")
+DIRECTION_ACTIONS = ("direction", "direction_event", "direction_desk")
 
 
-def _digest(data):
+def bytes_digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def _file_digest(path, destination=None):
+def file_digest(path, destination=None):
     digest = hashlib.sha256()
     size = 0
     fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
@@ -60,7 +60,7 @@ def _file_digest(path, destination=None):
     return digest.hexdigest(), size
 
 
-def _lines(data):
+def decode_lines(data):
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError as error:
@@ -70,7 +70,7 @@ def _lines(data):
     return text.splitlines()
 
 
-def _frontmatter_formatting(lines):
+def frontmatter_formatting(lines):
     """Identify formatting in a leading properties block, preserving original line numbers."""
     if not lines or lines[0].rstrip() != "---":
         return set()
@@ -101,21 +101,21 @@ def _frontmatter_formatting(lines):
 
 
 def review_lines(lines, *, markdown=True):
-    formatting = _frontmatter_formatting(lines) if markdown else set()
+    formatting = frontmatter_formatting(lines) if markdown else set()
     result = set()
     for number, line in enumerate(lines, 1):
-        if number in formatting or not line.strip() or _TRANSCRIPT_HEADING.fullmatch(line):
+        if number in formatting or not line.strip() or TRANSCRIPT_HEADING_RE.fullmatch(line):
             continue
-        heading = _HEADING.match(line)
+        heading = HEADING_RE.match(line)
         if heading:
             label = re.sub(r"(?:^|\s)#+\s*$", "", line[heading.end():]).strip().rstrip(":").casefold()
-            if label in _SECTION_LABELS:
+            if label in SECTION_LABELS:
                 continue
         result.add(number)
     return result
 
 
-def _stored_path(value, folder):
+def is_stored_path(value, folder):
     if not isinstance(value, str) or "\0" in value:
         return False
     path = Path(value)
@@ -123,12 +123,12 @@ def _stored_path(value, folder):
             and all(not part.startswith(".") for part in path.parts))
 
 
-def _question_id(digest, job, index):
+def question_id(digest, job, index):
     suffix = hashlib.sha256(f"{job}/{index}".encode()).hexdigest()[:20]
     return f"{digest}:{suffix}"
 
 
-def _attachment_actions(actions, question):
+def attachment_actions(actions, question):
     empty = {"line": 0, "quote": ""}
     if not actions:
         return [{**empty, "kind": "triage", "reason": "Как разобрать это вложение? Нужны текст или уточнение."}]
@@ -137,7 +137,7 @@ def _attachment_actions(actions, question):
         if action == {**empty, "kind": "context"} and question:
             return actions
         if action.get("quote") == "" and type(action.get("line")) is int and action["line"] == 0:
-            if action.get("kind") == "triage" and people._single_line(action.get("reason")):
+            if action.get("kind") == "triage" and people.is_single_line(action.get("reason")):
                 return actions
             if action.get("kind") == "transcript":
                 text = action.get("text")
@@ -162,7 +162,7 @@ def parse_window_job(name):
 
 def window_remaining(jobs):
     """Return remaining line numbers from the latest completed window job, or None if not windowed."""
-    if not jobs or _FIRST in jobs:
+    if not jobs or INITIAL_JOB in jobs:
         return None
     latest = None
     for name, job in jobs.items():
@@ -196,12 +196,12 @@ def _replay_journal_events(event_rows, digest):
                 name, path, source = event["job"], event["path"], event["source_path"]
                 window_bounds = parse_window_job(name)
                 first_job = next(iter(jobs.values()), None)
-                if (name in jobs or (name != _FIRST and window_bounds is None and name not in questions)
-                        or not _stored_path(path, "Inbox") or not isinstance(source, str)
+                if (name in jobs or (name != INITIAL_JOB and window_bounds is None and name not in questions)
+                        or not is_stored_path(path, "Inbox") or not isinstance(source, str)
                         or not re.fullmatch(rf"Sources/Originals/{digest}\.[a-z0-9]{{1,16}}", source)
                         or (first_job is not None and (path != first_job["path"] or source != first_job["source_path"]))
                         or not isinstance(event["actions"], list)
-                        or not all(isinstance(a, dict) and a.get("kind") in (*_DECISION_FIELDS, "triage", "context", "transcript")
+                        or not all(isinstance(a, dict) and a.get("kind") in (*DECISION_FIELDS, "triage", "context", "transcript")
                                    and type(a.get("line")) is int and isinstance(a.get("quote"), str)
                                    for a in event["actions"])):
                     raise ValueError()
@@ -210,7 +210,7 @@ def _replay_journal_events(event_rows, digest):
                     if win != [window_bounds[0], window_bounds[1]]:
                         raise ValueError()
                 if Path(path).suffix.lower() not in EXTENSIONS:
-                    if window_bounds is not None or not event["actions"] or _attachment_actions(event["actions"], name != _FIRST) != event["actions"]:
+                    if window_bounds is not None or not event["actions"] or attachment_actions(event["actions"], name != INITIAL_JOB) != event["actions"]:
                         raise ValueError()
                 elif any(action["kind"] == "transcript" for action in event["actions"]):
                     raise ValueError()
@@ -225,15 +225,15 @@ def _replay_journal_events(event_rows, digest):
                     raise ValueError()
                 job["steps"][index] = result
                 if result["kind"] == "triage":
-                    if (result["id"] != _question_id(digest, name, index) or result["path"] != job["path"]
+                    if (result["id"] != question_id(digest, name, index) or result["path"] != job["path"]
                             or result["revision"] != digest or result["source_path"] != job["source_path"]
-                            or not people._single_line(result["reason"])):
+                            or not people.is_single_line(result["reason"])):
                         raise ValueError()
                     questions[result["id"]] = {**result, "status": "open"}
-                if result["kind"] in _PROJECT_ACTIONS and not all(isinstance(result[k], str) for k in
+                if result["kind"] in PROJECT_ACTIONS and not all(isinstance(result[k], str) for k in
                         ("project", "initial_revision", "chain_revision", "path", "revision")):
                     raise ValueError()
-                if result["kind"] in _DIRECTION_ACTIONS and not all(isinstance(result[k], str) for k in
+                if result["kind"] in DIRECTION_ACTIONS and not all(isinstance(result[k], str) for k in
                         ("direction", "initial_revision", "chain_revision", "path", "revision")):
                     raise ValueError()
                 if result["kind"] in ("project", "direction") and not all(isinstance(result[k], str) for k in ("field", "value")):
@@ -257,13 +257,13 @@ def _replay_journal_events(event_rows, digest):
                 questions.pop(event["job"], None)
             elif op in ("clarify", "correct"):
                 item = questions[event["id"]]
-                if (item["id"] in jobs or not people._single_line(event["clarification"])
+                if (item["id"] in jobs or not people.is_single_line(event["clarification"])
                         or (op == "clarify" and item["status"] != "open")
                         or (op == "correct" and (item["status"] != "ready"
                             or event["previous"] != item["clarification_revision"]))):
                     raise ValueError()
                 item.update(status="ready", clarification=event["clarification"],
-                            clarification_revision=_digest(rev_bytes), corrected=op == "correct")
+                            clarification_revision=bytes_digest(rev_bytes), corrected=op == "correct")
             else:
                 raise ValueError()
     except (ValueError, TypeError, KeyError, IndexError) as error:
@@ -271,15 +271,15 @@ def _replay_journal_events(event_rows, digest):
     return jobs, questions
 
 
-def _journal(previous, digest, *, root=None):
+def read_journal(previous, digest, *, root=None):
     """Rebuild jobs and questions from legacy Markdown comments and/or Settings/State/receipts/."""
     legacy_rows = []
-    if previous and _MARKER.encode() in previous:
+    if previous and BATCH_MARKER.encode() in previous:
         try:
             for row in previous.splitlines():
-                if not row.startswith(_MARKER.encode()):
+                if not row.startswith(BATCH_MARKER.encode()):
                     continue
-                event = people._markup(row.decode("utf-8"), _MARKER)
+                event = people.parse_markup(row.decode("utf-8"), BATCH_MARKER)
                 legacy_rows.append((event, row))
         except (ValueError, UnicodeDecodeError) as error:
             raise storage.ConflictError("Повреждены служебные строки разбора. Сверьте файл разбора в Obsidian.") from error
@@ -292,7 +292,7 @@ def _journal(previous, digest, *, root=None):
         for event in raw_events:
             if not isinstance(event, dict):
                 raise storage.ConflictError("Повреждены служебные строки разбора. Сверьте файл разбора в Obsidian.")
-            state_rows.append((event, people._marker(_MARKER, event).encode("utf-8")))
+            state_rows.append((event, people.format_marker(BATCH_MARKER, event).encode("utf-8")))
     if legacy_rows and state_rows and len(state_rows) >= len(legacy_rows):
         if [ev for ev, _ in state_rows[:len(legacy_rows)]] == [ev for ev, _ in legacy_rows]:
             event_rows = state_rows
@@ -307,7 +307,7 @@ def _journal(previous, digest, *, root=None):
 
 def _validate_remainder(state, *, has_batch):
     if (has_batch or not isinstance(state, dict)
-            or not _stored_path(state.get("path"), "Inbox")
+            or not is_stored_path(state.get("path"), "Inbox")
             or Path(state["path"]).suffix.lower() not in EXTENSIONS
             or not isinstance(state.get("lines"), list) or not state["lines"]
             or any(type(n) is not int or n < 1 for n in state["lines"])
@@ -318,20 +318,20 @@ def _validate_remainder(state, *, has_batch):
 
 def manual_remainder(raw, *, root=None, digest=None):
     """Read the optional line selection from legacy marker OR Settings/State/receipts/."""
-    if raw and _REMAINDER.encode() in raw:
-        markers = [row.decode() for row in raw.splitlines() if row.startswith(_REMAINDER.encode())]
+    if raw and REMAINDER_MARKER.encode() in raw:
+        markers = [row.decode() for row in raw.splitlines() if row.startswith(REMAINDER_MARKER.encode())]
         if markers:
             try:
                 marker, = markers
-                state = people._markup(marker, _REMAINDER)
-                has_batch = any(row.startswith(_MARKER.encode()) for row in raw.splitlines())
+                state = people.parse_markup(marker, REMAINDER_MARKER)
+                has_batch = any(row.startswith(BATCH_MARKER.encode()) for row in raw.splitlines())
                 return _validate_remainder(state, has_batch=has_batch)
             except (KeyError, TypeError, ValueError) as error:
                 raise storage.ConflictError("Проверьте отметку оставшихся строк в квитанции разбора.") from error
     if root is not None and digest:
         state_data = load_receipt_state(root, digest)
         if state_data is not None and state_data.get("remaining") is not None:
-            has_batch = bool(state_data.get("events")) or bool(raw and _MARKER.encode() in raw)
+            has_batch = bool(state_data.get("events")) or bool(raw and BATCH_MARKER.encode() in raw)
             try:
                 return _validate_remainder(state_data["remaining"], has_batch=has_batch)
             except (KeyError, TypeError, ValueError) as error:
@@ -359,13 +359,13 @@ def receipt_participants_and_facts(root, previous, digest):
 
 
 def without_remainder(text):
-    return "".join(line for line in text.splitlines(keepends=True) if not line.startswith(_REMAINDER))
+    return "".join(line for line in text.splitlines(keepends=True) if not line.startswith(REMAINDER_MARKER))
 
 
 def ensure_inbox_folders(root):
     root = Path(root).expanduser().resolve()
     for folder in ("Inbox", "Sources/Originals", "Sources/Processed"):
-        if not storage._inside(root, folder).is_dir():
+        if not storage.inside_vault(root, folder).is_dir():
             raise ValueError("Сначала подготовьте хранилище командой init.")
     return root
 
@@ -379,14 +379,14 @@ def incoming_path(root, name, *, attachments=False, missing_ok=False):
         raise ValueError("Нужен относительный путь к файлу внутри Inbox.")
     if not attachments and path.suffix.lower() not in EXTENSIONS:
         raise ValueError("Для вложения откройте сам файл. Построчный просмотр доступен для Markdown и TXT.")
-    file = storage._inside(root, path)
+    file = storage.inside_vault(root, path)
     if not file.is_file() and not (missing_ok and not file.exists()):
         raise FileNotFoundError("Входящий файл не найден.")
     return file
 
 
 def receipt_path(root, source_id):
-    return storage._inside(root, Path("Sources/Processed") / (source_id + ".md"))
+    return storage.inside_vault(root, Path("Sources/Processed") / (source_id + ".md"))
 
 
 def receipt_bytes(path, source_id):
@@ -402,7 +402,7 @@ def receipt_bytes(path, source_id):
             if line == b"---":
                 break
             if line.startswith(b"source_id:"):
-                ids.append(storage._scalar(line.partition(b":")[2].decode("utf-8")))
+                ids.append(storage.parse_scalar(line.partition(b":")[2].decode("utf-8")))
         else:
             raise storage.ConflictError("У существующего разбора изменилась шапка.")
     if ids != [source_id]:
@@ -413,12 +413,12 @@ def receipt_bytes(path, source_id):
 def original_path(root, source_id, extension=None):
     if not isinstance(source_id, str) or not re.fullmatch("[0-9a-f]{64}", source_id):
         raise ValueError("Некорректный ID оригинала.")
-    folder = storage._inside(root, "Sources/Originals")
+    folder = storage.inside_vault(root, "Sources/Originals")
     existing = []
     for entry in folder.glob(source_id + ".*"):
-        if not _ARCHIVE_SUFFIX.fullmatch(entry.name[len(source_id):]):
+        if not ARCHIVE_SUFFIX.fullmatch(entry.name[len(source_id):]):
             continue
-        file = storage._inside(folder, entry.name)
+        file = storage.inside_vault(folder, entry.name)
         if not file.is_file():
             raise storage.ConflictError("Путь оригинала занят каталогом.")
         existing.append(file)
@@ -428,8 +428,8 @@ def original_path(root, source_id, extension=None):
         return existing[0]
     if extension is None:
         raise FileNotFoundError("Оригинал источника не найден.")
-    suffix = extension if _ARCHIVE_SUFFIX.fullmatch(extension) else ".bin"
-    return storage._inside(folder, source_id + suffix)
+    suffix = extension if ARCHIVE_SUFFIX.fullmatch(extension) else ".bin"
+    return storage.inside_vault(folder, source_id + suffix)
 
 
 def original_text(root, source_id):
@@ -439,13 +439,13 @@ def original_text(root, source_id):
     if path.suffix not in EXTENSIONS:
         raise ValueError("Для просмотра архивного вложения откройте исходный файл.")
     raw = path.read_bytes()
-    if _digest(raw) != source_id:
+    if bytes_digest(raw) != source_id:
         raise storage.ConflictError("Содержимое оригинала не совпадает с сохранённой версией.")
-    return path, _lines(raw)
+    return path, decode_lines(raw)
 
 
 def list_inbox_files(root):
-    for parent, dirs, files in os.walk(storage._inside(root, "Inbox")):
+    for parent, dirs, files in os.walk(storage.inside_vault(root, "Inbox")):
         parent = Path(parent)
         dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not (parent / d).is_symlink())
         for name in sorted(files):

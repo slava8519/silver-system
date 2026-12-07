@@ -56,7 +56,7 @@ def _anchor_matches_line(anchor: str, line_text: str) -> bool:
 
 
 def _sessions_dir(root: Path) -> Path:
-    folder = storage._inside(root, ".second-brain/chunk_sessions")
+    folder = storage.inside_vault(root, ".second-brain/chunk_sessions")
     folder.mkdir(parents=True, exist_ok=True)
     try:
         os.chmod(folder, 0o700)
@@ -78,9 +78,9 @@ def _prune_old_sessions(folder: Path) -> None:
 def _save_session(root: Path, session: dict) -> Path:
     folder = _sessions_dir(root)
     _prune_old_sessions(folder)
-    path = storage._inside(root, f".second-brain/chunk_sessions/{session['chunkId']}.json")
+    path = storage.inside_vault(root, f".second-brain/chunk_sessions/{session['chunkId']}.json")
     raw = json.dumps(session, ensure_ascii=False, indent=2).encode("utf-8")
-    with storage._staged(path, raw) as staged:
+    with storage.staged_write(path, raw) as staged:
         try:
             os.chmod(staged, 0o600)
         except OSError:
@@ -92,7 +92,7 @@ def _save_session(root: Path, session: dict) -> Path:
 def _load_session(root: Path, chunk_id: str) -> dict:
     if not isinstance(chunk_id, str) or not _CHUNK_ID_RE.fullmatch(chunk_id):
         raise ValueError("Укажите корректный chunk_id вида chk_XXXXXXXXXXXX из prepare_chunk.")
-    path = storage._inside(root, f".second-brain/chunk_sessions/{chunk_id}.json")
+    path = storage.inside_vault(root, f".second-brain/chunk_sessions/{chunk_id}.json")
     if not path.is_file() or path.is_symlink():
         raise FileNotFoundError("Сессия разбора чанка не найдена или устарела. Вызовите prepare_chunk заново.")
     try:
@@ -106,7 +106,7 @@ def _load_session(root: Path, chunk_id: str) -> dict:
 
 def _brief_and_desk_count(root: Path, record: dict) -> tuple[str | None, int]:
     try:
-        _, entries, _ = project_layout._layout(record, root=root)
+        _, entries, _ = project_layout.parse_layout(record, root=root)
     except ValueError:
         return None, 0
     summary = None
@@ -168,34 +168,34 @@ def _select_target(root: Path, path: str | None):
             rel_path = matched["path"]
             digest = matched["revision"]
         else:
-            incoming = inbox_svc._incoming(path)
+            incoming = inbox_svc.incoming(path)
             raw = incoming.read_bytes()
             rel_path = incoming.relative_to(root).as_posix()
-            digest = inbox_core._digest(raw)
+            digest = inbox_core.bytes_digest(raw)
 
-    receipt_path = inbox_svc._receipt(digest)
-    previous = inbox_svc._receipt_bytes(receipt_path, digest)
-    jobs, questions = inbox_core._journal(previous, digest, root=root)
+    receipt_path = inbox_svc.receipt(digest)
+    previous = inbox_svc.receipt_bytes(receipt_path, digest)
+    jobs, questions = inbox_core.read_journal(previous, digest, root=root)
     remainder = inbox_core.manual_remainder(previous, root=root, digest=digest)
-    if inbox_core._FIRST in jobs:
+    if inbox_core.INITIAL_JOB in jobs:
         return {
-            "status": "complete" if jobs[inbox_core._FIRST]["done"] and not questions else "resume",
+            "status": "complete" if jobs[inbox_core.INITIAL_JOB]["done"] and not questions else "resume",
             "path": rel_path,
             "revision": digest,
             "openQuestions": len(questions),
         }
     ext = Path(rel_path).suffix.lower()
-    original = inbox_svc._original(digest, ext)
+    original = inbox_svc.original_path(digest, ext)
     if original.exists():
         raw = original.read_bytes()
-        if inbox_core._digest(raw) != digest:
+        if inbox_core.bytes_digest(raw) != digest:
             raise storage.ConflictError("Архивный оригинал изменился.")
     else:
-        incoming = inbox_svc._incoming(rel_path)
+        incoming = inbox_svc.incoming(rel_path)
         raw = incoming.read_bytes()
-        if inbox_core._digest(raw) != digest:
+        if inbox_core.bytes_digest(raw) != digest:
             raise storage.ConflictError("Входящий файл изменился. Перечитайте очередь.")
-    lines = inbox_core._lines(raw)
+    lines = inbox_core.decode_lines(raw)
     is_markdown = Path(rel_path).suffix.lower() == ".md"
     win_rem = inbox_core.window_remaining(jobs)
     if win_rem is not None:
@@ -237,7 +237,7 @@ def prepare_chunk(
         raise ValueError("Параметр include_krs должен быть логическим значением.")
 
     root = inbox_core.ensure_inbox_folders(root)
-    with storage._vault_lock(root, write=False):
+    with storage.vault_lock(root, write=False):
         target = _select_target(root, path)
         if target["status"] != "ok":
             return target
@@ -285,7 +285,7 @@ def prepare_chunk(
             if rec["type"] == "direction":
                 raw_directions.append((rec_path, rec))
             elif rec["type"] == "project":
-                if not direction_overview._is_closed_project_status(rec.get("status")):
+                if not direction_overview.is_closed_project_status(rec.get("status")):
                     raw_projects.append((rec_path, rec))
         if direction and not raw_directions:
             raise ValueError("Указанное направление не найдено.")
@@ -381,7 +381,7 @@ def prepare_chunk(
 
         people_svc = people.People(root)
         ranked_people = []
-        for p_path, _, p_rec in people_svc._cards():
+        for p_path, _, p_rec in people_svc.cards():
             pid = p_rec["id"]
             names = [p_rec["title"], *(p_rec.get("aliases") or ())]
             mentioned = _text_mentions(chunk_norm, names)
@@ -429,11 +429,11 @@ def prepare_chunk(
             plan_svc = planning.Planning(root)
             kr_svc = okr.KeyResults(root)
             active_plans = {}
-            for _, _, p_rec, _ in plan_svc._entries("plan"):
+            for _, _, p_rec, _ in plan_svc.entries("plan"):
                 if cycles.closed_metadata(p_rec) is None:
                     active_plans[p_rec["id"]] = p_rec["title"]
             objectives = {
-                g["id"]: g for g in kr_svc._objectives()
+                g["id"]: g for g in kr_svc.iter_objectives()
                 if g["planId"] in active_plans and (not direction or g.get("direction") == direction)
             }
             project_cache = {
@@ -441,7 +441,7 @@ def prepare_chunk(
                 for p_path, p_rec in raw_projects
             }
             kr_rows = []
-            for _, _, kr_rec, _ in kr_svc._entries():
+            for _, _, kr_rec, _ in kr_svc.entries():
                 goal = objectives.get(kr_rec.get("objective_id"))
                 if not goal:
                     continue
@@ -607,17 +607,17 @@ def apply_chunk(
     # Read verified original or incoming bytes for exact quote extraction
     inbox_svc = inbox.Inbox(root)
     ext = Path(session["path"]).suffix.lower()
-    original = inbox_svc._original(digest, ext)
+    original = inbox_svc.original_path(digest, ext)
     if original.exists():
         raw = original.read_bytes()
-        if inbox_core._digest(raw) != digest:
+        if inbox_core.bytes_digest(raw) != digest:
             raise storage.ConflictError("Архивный оригинал изменился.")
     else:
-        incoming = inbox_svc._incoming(session["path"])
+        incoming = inbox_svc.incoming(session["path"])
         raw = incoming.read_bytes()
-        if inbox_core._digest(raw) != digest:
+        if inbox_core.bytes_digest(raw) != digest:
             raise storage.ConflictError("Входящий файл изменился после prepare_chunk. Вызовите prepare_chunk заново.")
-    lines = inbox_core._lines(raw)
+    lines = inbox_core.decode_lines(raw)
 
     dir_map = session["directions"]
     proj_map = session["projects"]

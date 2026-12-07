@@ -159,28 +159,28 @@ def read_resource(server, uri):
     rel_path = unquote(parsed.path.lstrip("/"))
     try:
         if host == "overview" and not rel_path:
-            return _json_contents(uri, server._tool_vault_overview({"mode": "brief"}))
+            return _json_contents(uri, server.tool_vault_overview({"mode": "brief"}))
         if host == "attention" and not rel_path:
-            return _json_contents(uri, server._tool_vault_overview({"mode": "attention"}))
+            return _json_contents(uri, server.tool_vault_overview({"mode": "attention"}))
         if host == "owner" and not rel_path:
-            return _json_contents(uri, server._tool_people_manage({"action": "owner_context", "limit": 20}))
+            return _json_contents(uri, server.tool_people_manage({"action": "owner_context", "limit": 20}))
         if host == "inbox" and rel_path == "new":
-            return _json_contents(uri, server._tool_inbox_manage({"action": "new", "limit": 20}))
+            return _json_contents(uri, server.tool_inbox_manage({"action": "new", "limit": 20}))
 
         if host == "record" and rel_path:
-            return _json_contents(uri, server._tool_record_get({"id": rel_path, "brief": True}))
+            return _json_contents(uri, server.tool_record_get({"id": rel_path, "brief": True}))
         if host == "person" and rel_path:
             return _json_contents(
                 uri,
-                server._tool_people_manage({"action": "show", "id": rel_path, "personal": False, "limit": 20}),
+                server.tool_people_manage({"action": "show", "id": rel_path, "personal": False, "limit": 20}),
             )
         if host == "plan" and rel_path:
-            return _json_contents(uri, server._tool_plan_gantt({"action": "view", "id": rel_path}))
+            return _json_contents(uri, server.tool_plan_gantt({"action": "view", "id": rel_path}))
         if host == "okr" and rel_path:
             try:
-                data = server._tool_okr_manage({"action": "show", "id": rel_path})
+                data = server.tool_okr_manage({"action": "show", "id": rel_path})
             except (FileNotFoundError, ValueError):
-                data = server._tool_okr_manage({"action": "board", "plan_id": rel_path})
+                data = server.tool_okr_manage({"action": "board", "plan_id": rel_path})
             return _json_contents(uri, data)
         if host == "file" and rel_path:
             qs = parse_qs(parsed.query)

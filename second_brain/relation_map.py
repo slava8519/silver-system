@@ -3,10 +3,10 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 from . import brief, planning, storage
-from .search import _normalize
-from .cycles import _META, _ROW, closed_metadata, frozen_rows
-from .okr_links import _connections
-from .project_membership import _members as project_members
+from .text_utils import normalize
+from .cycle_snapshots import SNAPSHOT_META, SNAPSHOT_ROW, closed_metadata, frozen_rows
+from .okr_links import connections
+from .project_membership import read_members as project_members
 
 
 GROUPS = {
@@ -84,7 +84,7 @@ class _Catalog:
             key = relative
             if focus_id:
                 try:
-                    if storage._header_has(storage.read_header(path), b"id:", focus_id):
+                    if storage.header_has(storage.read_header(path), b"id:", focus_id):
                         key = focus_id
                         self.unreadable_focus.append(relative)
                 except (OSError, ValueError):
@@ -100,12 +100,12 @@ class _Catalog:
                     self.source_text = raw["raw"]
                 yield path, record
             for kind in planning.FOLDERS:
-                for path, data, record, _ in service._read_entries(kind, on_error=unreadable, include_duplicates=True):
+                for path, data, record, _ in service.read_entries(kind, on_error=unreadable, include_duplicates=True):
                     if read_source and record["id"] == focus_id:
                         self.source_text = data.decode("utf-8")
                     yield path, record
 
-        with storage._vault_lock(self.root, write=False):
+        with storage.vault_lock(self.root, write=False):
             unique, self.conflicts = storage.partition_records(entries(), lambda record: record["id"])
             for key, paths in self.conflicts.items():
                 relative = [p.relative_to(self.root).as_posix() for p in paths]
@@ -154,7 +154,7 @@ class _Catalog:
             card["title"] = closed["title"]
             if record["title"] != closed["title"]:
                 lines = record["body"].splitlines()
-                meta_line = next((i for i, value in enumerate(lines) if value.startswith(_META)), len(lines))
+                meta_line = next((i for i, value in enumerate(lines) if value.startswith(SNAPSHOT_META)), len(lines))
                 visible = "План — " + storage.markdown_label(closed["title"])
                 fallback = meta_line if meta_line < len(lines) else 0
                 index = next((i for i in range(meta_line - 1, -1, -1) if lines[i] == visible), fallback)
@@ -246,17 +246,17 @@ class _Catalog:
                 for key in self.broken)
 
     def page(self, items, search, offset, limit):
-        term = _normalize(search.strip())
+        term = normalize(search.strip())
         def aliases_for(card):
             # Only current, resolved cards expose aliases. Snapshots carry their own titles.
             return self.aliases[card["id"]] if card.get("aliases") else ()
 
         def order(card):
-            title = _normalize(card["title"])
+            title = normalize(card["title"])
             if not term or term == title:
                 rank = 0
             else:
-                aliases = [_normalize(name) for name in aliases_for(card)]
+                aliases = [normalize(name) for name in aliases_for(card)]
                 if term in aliases:
                     rank = 1
                 elif any(value.startswith(term) for value in [title, *aliases]):
@@ -271,11 +271,11 @@ class _Catalog:
         scored.sort(key=lambda entry: entry[0])
         results = [dict(card) for _, card in scored[offset:offset + limit]]
         for item in results:
-            if term and term != _normalize(item["title"]):
+            if term and term != normalize(item["title"]):
                 aliases = aliases_for(item)
-                alias = next((name for name in aliases if term == _normalize(name)), None)
-                if alias is None and term not in _normalize(item["title"]):
-                    alias = next((name for name in aliases if term in _normalize(name)), None)
+                alias = next((name for name in aliases if term == normalize(name)), None)
+                if alias is None and term not in normalize(item["title"]):
+                    alias = next((name for name in aliases if term in normalize(name)), None)
                 if alias:
                     item["matchedAlias"] = alias
                     brief.clip_fields(item, ("matchedAlias",))
@@ -343,7 +343,7 @@ class RelationMap:
             raise storage.ConflictError("Источник изменился. Обновите карту и откройте строку заново.")
         if not any(source["line"] == line for source in sources):
             raise ValueError("Строка не является источником карточки или её прямой связи.")
-        text = catalog.source_text.splitlines()[line - 1].partition(_ROW)[0]
+        text = catalog.source_text.splitlines()[line - 1].partition(SNAPSHOT_ROW)[0]
         result = {"id": id, "path": card["path"], "line": line, "text": text}
         brief.clip_fields(result, ("text",))
         return result

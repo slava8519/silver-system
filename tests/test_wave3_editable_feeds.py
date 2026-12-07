@@ -130,7 +130,7 @@ class Wave3PureCommonMarkFeedsTests(unittest.TestCase):
             encoding="utf-8",
         )
         before_refresh_md = person_path.read_bytes()
-        with storage._write_lock(self.root):
+        with storage.write_lock(self.root):
             ref = refresh_people.refresh_people(self.root)
         self.assertEqual(ref["historyAdded"], 1)
         self.assertEqual(person_path.read_bytes(), before_refresh_md)

@@ -61,7 +61,7 @@ def _short_card(row):
     return result
 
 
-def _progress_page(service, args):
+def progress_page(service, args):
     board = service.results.board(args.plan)
     selected = board["plan"]
     members = board["objectives"]
@@ -120,7 +120,7 @@ def run(root, args):
     if args.command == "okr-progress":
         from .cycles import resolve_active_plan_id
         args.plan = resolve_active_plan_id(root, args.plan or getattr(args, "plan_flag", None))
-        return _progress_page(service, args)
+        return progress_page(service, args)
     if args.command == "okr-weight":
         return service.set_weight(args.result, task_id=args.task, weight=args.value, revision=args.revision)
     if args.value is None:

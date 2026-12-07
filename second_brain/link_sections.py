@@ -16,7 +16,7 @@ _LINK_RE = re.compile(
     r"""(?<!\\)\[(?:\\.|[^\[\]\\])*\]\(\s*(?:<([^<>\n]+)>|([^\s()]+|[^()\n]+?(?=\s+(?:"[^"\n]*"|'[^'\n]*')\s*\)|\s*\))))(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)"""
 )
 _GENERATED_BULLET = re.compile(r"^\s*[-*+]\s+\[(?:\\.|[^\]\\])*\]\([^)]+\)\s*$")
-_GENERATED_LABELED = re.compile(r"^(?:Моя карточка|Моя команда)\s+—\s+\[(?:\\.|[^\]\\])*\]\([^)]+\)\s*$")
+GENERATED_LABELED_RE = re.compile(r"^(?:Моя карточка|Моя команда)\s+—\s+\[(?:\\.|[^\]\\])*\]\([^)]+\)\s*$")
 
 
 def section_window(lines: list[str], heading: str) -> tuple[int, int, int] | None:
@@ -77,7 +77,7 @@ def extract_line_links(root: Path, card_dir: Path, line: str) -> list[tuple[int,
 def read_card_id(root: Path, norm_rel: str, allowed_kinds: tuple[str, ...]) -> str | None:
     """Fast header-only ID lookup for a Markdown card path (respecting pending rollback)."""
     try:
-        path = storage._inside(root, norm_rel)
+        path = storage.inside_vault(root, norm_rel)
     except ValueError:
         return None
     previous = plan_transaction.previous_versions(root)
@@ -104,12 +104,12 @@ def read_card_id(root: Path, norm_rel: str, allowed_kinds: tuple[str, ...]) -> s
     for raw in header.splitlines()[1:-1]:
         if raw.startswith(b"type:"):
             try:
-                kind_val = storage._scalar(raw[5:].decode("utf-8"))
+                kind_val = storage.parse_scalar(raw[5:].decode("utf-8"))
             except (ValueError, UnicodeDecodeError):
                 return None
         elif raw.startswith(b"id:"):
             try:
-                id_val = storage._scalar(raw[3:].decode("utf-8"))
+                id_val = storage.parse_scalar(raw[3:].decode("utf-8"))
             except (ValueError, UnicodeDecodeError):
                 return None
     if kind_val in allowed_kinds and isinstance(id_val, str) and id_val.strip():
@@ -310,7 +310,7 @@ def remove_clean_link(lines: list[str], index: int, *, root: Path | None = None,
     raw = lines[index]
     ending = raw[len(raw.rstrip("\r\n")):]
     stripped = raw.rstrip("\r\n")
-    if _GENERATED_BULLET.fullmatch(stripped) or _GENERATED_LABELED.fullmatch(stripped):
+    if _GENERATED_BULLET.fullmatch(stripped) or GENERATED_LABELED_RE.fullmatch(stripped):
         lines[index] = ""
         return
     if root is not None and card_dir is not None and norm_rel is not None:

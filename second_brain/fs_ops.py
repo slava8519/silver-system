@@ -27,7 +27,7 @@ class UnsupportedSchema(ValueError):
     """A managed record whose schema cannot be read by this version."""
 
 
-def _inside(root, relative):
+def inside_vault(root, relative):
     path = Path(root)
     for part in Path(relative).parts:
         path = path / part
@@ -37,7 +37,7 @@ def _inside(root, relative):
 
 
 @contextmanager
-def _staged(path, data):
+def staged_write(path, data):
     fd, name = tempfile.mkstemp(prefix=".brain-", suffix=".tmp", dir=path.parent)
     try:
         with os.fdopen(fd, "wb") as stream:
@@ -50,20 +50,20 @@ def _staged(path, data):
             os.unlink(name)
 
 
-_LINK_FALLBACK_ERRNOS = frozenset(
+LINK_FALLBACK_ERRNOS = frozenset(
     code for name in ("EPERM", "ENOTSUP", "EOPNOTSUPP", "EXDEV", "EMLINK")
     if (code := getattr(errno, name, None)) is not None
 )
 
 
-def _link_exclusive(staged, target):
+def link_exclusive(staged, target):
     """Link staged to target exclusively, with an O_EXCL fallback for cloud/exFAT filesystems."""
     try:
         os.link(staged, target)
     except FileExistsError:
         raise
     except OSError as error:
-        if error.errno not in _LINK_FALLBACK_ERRNOS:
+        if error.errno not in LINK_FALLBACK_ERRNOS:
             raise
         staged_path = Path(staged)
         if staged_path.is_symlink():
@@ -143,15 +143,15 @@ def _win_unlock(fd):
     )
 
 
-_HELD_LOCKS = threading.local()
+HELD_LOCKS = threading.local()
 
 
 @contextmanager
-def _vault_lock(root, *, write):
+def vault_lock(root, *, write):
     # A separate lock inode survives replacement of the record; the OS releases
     # the lock on process exit, even if the process is killed.
-    lock = _inside(root, ".second-brain.lock")
-    held = getattr(_HELD_LOCKS, "paths", {})
+    lock = inside_vault(root, ".second-brain.lock")
+    held = getattr(HELD_LOCKS, "paths", {})
     if lock in held:
         if write and not held[lock]:
             raise RuntimeError("Нельзя изменять карточку во время чтения.")
@@ -174,10 +174,10 @@ def _vault_lock(root, *, write):
         else:
             import fcntl
             fcntl.flock(fd, fcntl.LOCK_EX if write else fcntl.LOCK_SH)
-        _HELD_LOCKS.paths = {**held, lock: write}
+        HELD_LOCKS.paths = {**held, lock: write}
         yield
     finally:
-        _HELD_LOCKS.paths = held
+        HELD_LOCKS.paths = held
         if locked_nt:
             with suppress(OSError):
                 _win_unlock(fd)

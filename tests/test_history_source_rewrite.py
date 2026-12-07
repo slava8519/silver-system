@@ -4,7 +4,7 @@ import tempfile
 import threading
 import unittest
 
-from second_brain import archive_reader, evidence, history_archive, query, report_sources, storage
+from second_brain import archive_reader, citations, evidence, history_archive, query, report_sources, storage
 from second_brain.webserver import server
 
 
@@ -25,7 +25,7 @@ class HistorySourceRewriteTests(unittest.TestCase):
         reader = query.WorkspaceQuery(root)
         coordinates = [n for n, line in enumerate(project["raw"].splitlines(), 1) if line == original]
         saved = [{"id": project["id"], "path": path.relative_to(root).as_posix(), "line": number,
-                  "quote": original, "ref": query._line_ref(original)} for number in coordinates]
+                  "quote": original, "ref": citations.line_ref(original)} for number in coordinates]
         review = {"revision": project["revision"],
                   "wikiLink": {"line": coordinates[1], "old": old_link, "new": new_link}}
         options = {"as_of": "2026-11-28", "min_kept": 0, "reviewed_links": review}
@@ -38,7 +38,7 @@ class HistorySourceRewriteTests(unittest.TestCase):
             self.assertEqual(fragment["ref"], old["ref"])
             self.assertIn({"n": fragment["start"], "text": original}, fragment["lines"])
         archive_ref = {**saved[1], "id": record["id"], "path": fragment["path"], "line": fragment["start"]}
-        new_ref = {**archive_ref, "ref": query._line_ref(corrected), "quote": corrected}
+        new_ref = {**archive_ref, "ref": citations.line_ref(corrected), "quote": corrected}
         self.assertEqual(archive_reader.visible_lines(record)[fragment["start"]], corrected)
         for link in (saved[1], archive_ref, new_ref):
             with self.subTest(link=link):
@@ -62,7 +62,7 @@ class HistorySourceRewriteTests(unittest.TestCase):
         self.addCleanup(thread.join)
         self.addCleanup(httpd.shutdown)
         for reference in (saved[1], archive_ref, new_ref):
-            href = query._source_link({"id": reference["id"]}, reference["line"], reference["ref"])
+            href = citations.source_link({"id": reference["id"]}, reference["line"], reference["ref"])
             conn = http.client.HTTPConnection("127.0.0.1", httpd.server_port, timeout=5)
             try:
                 conn.request("GET", href.split("#")[0])

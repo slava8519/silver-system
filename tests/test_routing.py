@@ -8,6 +8,7 @@ import threading
 import unittest
 
 from second_brain import state_store, storage
+from second_brain.citations import state_sources
 from second_brain.query import WorkspaceQuery
 from second_brain.routing import Routing
 from second_brain.webserver import server
@@ -182,11 +183,11 @@ class DirectionRoutingTests(unittest.TestCase):
         self.routing.apply_project({**action, "expected_revision": saved["revision"],
                                     "quote": source.decode(), "value": "готово"}, digest)
         storage.create(self.root, "project", "Берег", "Старый статус здесь тоже сохранён.", status="приёмка")
-        from second_brain.citations import _state_sources
+        from second_brain.citations import state_sources
         reader = WorkspaceQuery(self.root)
         record = storage.read_record(path, include_raw=True)
         self.assertEqual(record["status"], "готово")
-        current = dict(_state_sources(self.root, path, record))["status"]
+        current = dict(state_sources(self.root, path, record))["status"]
         self.assertEqual(current["lines"], [{"n": current["start"], "text": 'status: "готово"'}])
         with server(self.root, 0, mode="work") as httpd:
             worker = threading.Thread(target=httpd.serve_forever)
@@ -209,7 +210,7 @@ class DirectionRoutingTests(unittest.TestCase):
                 self.assertEqual(moved["start"], current["start"] + 1)
                 storage.edit(self.root, action["project"], storage.read_record(path)["revision"], {"status": None})
                 cleared = storage.read_record(path, include_raw=True)
-                self.assertNotIn("status", dict(_state_sources(self.root, path, cleared)))
+                self.assertNotIn("status", dict(state_sources(self.root, path, cleared)))
                 self.assertEqual(open_source()[0], 409)
             finally:
                 httpd.shutdown()

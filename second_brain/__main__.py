@@ -7,7 +7,7 @@ import sqlite3
 import sys
 
 from . import brief, intake_cli, okr_cli, okr_progress_cli, plan_tree, planning_cli, project_activity_cli
-from . import project_updates_cli, relation_map_cli, report_cli, search, storage, teams_cli, weekly_report
+from . import project_updates_cli, relation_map_cli, report_cli, search, storage, teams_cli, text_utils, weekly_report
 
 
 def _attach_json_alias(parser):
@@ -198,7 +198,7 @@ def list_records(root, args):
     from . import search_index
     match = None
     if args.match is not None:
-        match = search._normalize(args.match.strip())
+        match = text_utils.normalize(args.match.strip())
         if not match:
             raise ValueError("Укажите фрагмент названия или алиаса.")
 
@@ -208,7 +208,7 @@ def list_records(root, args):
                 continue
             if args.type and record["type"] != args.type:
                 continue
-            if match and not any(match in search._normalize(name)
+            if match and not any(match in text_utils.normalize(name)
                                  for name in (record["title"], *record["aliases"])):
                 continue
             yield summary(root, path, record)

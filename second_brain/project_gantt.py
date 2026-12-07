@@ -12,7 +12,7 @@ class ProjectGantt:
         self.root = self.planning.root
 
     def view(self, project_id):
-        with storage._vault_lock(self.root, write=False):
+        with storage.vault_lock(self.root, write=False):
             project = Workspace(self.root).get_record(project_id, current=True)
             if project["type"] != "project":
                 raise ValueError("Выберите ID проекта для Ганта.")
@@ -30,24 +30,24 @@ class ProjectGantt:
             # Plan memberships, frozen rows and OKR context do not assign work to a project.
             cards = {}
             selected = []
-            for path, _, record, _ in self.planning._entries("task"):
+            for path, _, record, _ in self.planning.entries("task"):
                 cards[record["id"]] = (path, record)
                 if record.get("project") == project_id:
                     selected.append((path, record))
             directions = {project_id: project["direction"]}
             sources = {}
             for path, record in selected:
-                row = self.planning._task_summary(path, record, directions)
+                row = self.planning.task_summary(path, record, directions)
                 row.update(projectLine=record["field_lines"].get("project"),
                            status=record.get("status"), statusLine=record["field_lines"].get("status"),
                            readiness=current_readiness(self.root, record, sources=sources),
                            predecessors=self._predecessors(row, record, cards))
                 view["items"].append(row)
-            self.planning._group_titles(view)
+            self.planning.group_titles(view)
             return view
 
     def _predecessors(self, row, record, cards):
-        _, links, _ = dependencies._section(record, root=self.root)
+        _, links, _ = dependencies.predecessor_section(record, root=self.root)
         predecessors = []
         for key, index in links.items():
             edge = {"id": key, "linkPath": row["path"], "linkLine": record["body_start"] + index}

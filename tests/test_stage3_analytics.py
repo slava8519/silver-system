@@ -439,13 +439,13 @@ class Stage3AnalyticsTests(unittest.TestCase):
 
         # Verify task read count stays == 1 (no N+1 regression!)
         calls = []
-        orig_read_entries = planning.Planning._read_entries
+        orig_read_entries = planning.Planning.read_entries
 
         def spy_read_entries(self_plan, kind, wanted=None, *, on_error=None):
             calls.append(kind)
             return orig_read_entries(self_plan, kind, wanted, on_error=on_error)
 
-        with patch.object(planning.Planning, "_read_entries", spy_read_entries):
+        with patch.object(planning.Planning, "read_entries", spy_read_entries):
             result = plan_readiness.plan_readiness(self.root, plan["id"], review_on="2026-10-15", candidates=True)
         self.assertEqual(calls.count("task"), 1)
 
@@ -610,7 +610,7 @@ class Stage3AnalyticsTests(unittest.TestCase):
         (self.root / src_undated["path"]).write_text(undated_text, encoding="utf-8")
         (self.root / src_secret["path"]).write_text(secret_text, encoding="utf-8")
 
-        with storage._write_lock(self.root):
+        with storage.write_lock(self.root):
             person = people_svc.resolve({"name": "Елена Соколова", "aliases": ["Лена"], "new": True}, src_shared_id)
             people_svc.apply(person, src_shared, [
                 {"kind": "fact", "direction": self.dir_it, "visibility": "shared", "line": 1,

@@ -8,7 +8,8 @@ from second_brain import storage
 from second_brain.__main__ import command_line, run
 from second_brain.cycles import Cycles
 from second_brain.okr import KeyResults
-from second_brain.okr_progress import Progress, _weighted
+from second_brain.okr_progress import Progress
+from second_brain.okr_readiness import weighted_progress
 from second_brain.planning import Planning
 
 
@@ -169,7 +170,7 @@ class ResultRelations(unittest.TestCase):
             ("0", None, "0", False, False), ("0", "0", "0", False, False),
         ):
             with self.subTest(weight=weight, reading=value):
-                known = _weighted(base + [("second", value, False)], {**weights, "second": weight}, "formula")
+                known = weighted_progress(base + [("second", value, False)], {**weights, "second": weight}, "formula")
                 self.assertEqual(known["value"], result)
                 self.assertEqual(known["missingWeights"], ["second"] if missing_weight else [])
                 self.assertEqual(known["missingValues"], ["second"] if missing_value else [])

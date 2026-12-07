@@ -365,7 +365,7 @@ class LifecycleTests(unittest.TestCase):
 
         # Also add exact duplicate of s1 line 1 onto merge card directly via People.apply, and correct the shared fact on merge.
         merge_detail = svc.detail(merge_id, personal=True)
-        with storage._write_lock(self.root):
+        with storage.write_lock(self.root):
             svc.apply(
                 {"id": merge_id},
                 {"id": r1["source"]["id"], "path": r1["source"]["path"]},
@@ -484,7 +484,7 @@ class LifecycleTests(unittest.TestCase):
         eva = svc.detail(svc.candidates("Ева Ланская")[0]["id"], personal=True)
         kpath = demo_root / lydia["path"]
         all_meta = list(state_store.read_state(demo_root, "person", lydia["id"])["facts"].values())
-        _, hdr = storage._parse_record(kpath, kpath.read_bytes(), kinds={"person"})
+        _, hdr = storage.parse_record(kpath, kpath.read_bytes(), kinds={"person"})
 
         shared_meta = [m for m in all_meta if m["visibility"] == "shared"]
         personal_meta = [m for m in all_meta if m["visibility"] == "personal"]
@@ -492,19 +492,19 @@ class LifecycleTests(unittest.TestCase):
         if shared_meta:
             body += "\n## Общие факты\n"
             for idx, meta in enumerate(shared_meta):
-                payload = {k: meta[k] for k in people._FACT_FIELDS}
-                body += "\n### Факт · Тест · общее\n" + people._marker(people._FACT, payload) + f"\n> {meta['quote']}\n"
+                payload = {k: meta[k] for k in people.FACT_FIELDS}
+                body += "\n### Факт · Тест · общее\n" + people.format_marker(people.FACT_MARKER, payload) + f"\n> {meta['quote']}\n"
                 if idx == 0:
                     body += (
                         "\nСтало\n"
-                        + people._marker(people._VERSION, {"id": meta["id"], "action": "observed"})
+                        + people.format_marker(people.VERSION_MARKER, {"id": meta["id"], "action": "observed"})
                         + f"\n> {meta['quote']}\n"
                     )
         if personal_meta:
             body += "\n## Личные наблюдения\n"
             for meta in personal_meta:
-                payload = {k: meta[k] for k in people._FACT_FIELDS}
-                body += "\n### Наблюдение · Тест · личное\n" + people._marker(people._FACT, payload) + f"\n> {meta['quote']}\n"
+                payload = {k: meta[k] for k in people.FACT_FIELDS}
+                body += "\n### Наблюдение · Тест · личное\n" + people.format_marker(people.FACT_MARKER, payload) + f"\n> {meta['quote']}\n"
         kpath.write_bytes(hdr + body.encode("utf-8"))
         state_store.state_path(demo_root, "person", lydia["id"]).unlink()
 
@@ -523,8 +523,8 @@ class LifecycleTests(unittest.TestCase):
 
         # Transferred fact is written as pure CommonMark + Settings/State/, never new legacy markers.
         keep_text = kpath.read_text(encoding="utf-8")
-        self.assertEqual(keep_text.count(people._FACT), len(all_meta))
-        self.assertEqual(keep_text.count(people._VERSION), 1)
+        self.assertEqual(keep_text.count(people.FACT_MARKER), len(all_meta))
+        self.assertEqual(keep_text.count(people.VERSION_MARKER), 1)
         self.assertEqual(len(state_store.read_state(demo_root, "person", lydia["id"])["facts"]), 1)
 
         check = vault_check.check_vault(demo_root)
@@ -658,7 +658,7 @@ class LifecycleTests(unittest.TestCase):
 
         # Visibility mismatch on identical source fact raises ConflictError without modifying files.
         p3 = teams.create_person("Дубль видимости", request_id="p3-vis")
-        with storage._write_lock(self.root):
+        with storage.write_lock(self.root):
             svc.apply(
                 {"id": p3["id"]},
                 {"id": p_res["source"]["id"], "path": p_res["source"]["path"]},

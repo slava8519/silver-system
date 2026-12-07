@@ -54,7 +54,7 @@ def _regular_file(path, mode, **kwargs):
 
 def _entries(root, subfolder, report, source_id):
     try:
-        directory = storage._inside(root, Path("Sources") / subfolder)
+        directory = storage.inside_vault(root, Path("Sources") / subfolder)
     except ValueError:
         return None  # The caller checks the vault's directory structure.
     try:
@@ -87,12 +87,12 @@ def _header(lines, digest):
         if not sep or key not in (*required, "inbox_path"):
             continue
         try:
-            value = storage._scalar(value)
+            value = storage.parse_scalar(value)
         except ValueError:
             return number
         if key in found or (key in required and value != required[key]):
             return number
-        if key == "inbox_path" and not inbox_core._stored_path(value, "Inbox"):
+        if key == "inbox_path" and not inbox_core.is_stored_path(value, "Inbox"):
             return number
         found[key] = value
     return 1
@@ -104,7 +104,7 @@ def _broken_event(markers, digest):
     while lo < hi:
         middle = (lo + hi) // 2
         try:
-            inbox_core._journal("\n".join(row for _, row in markers[:middle + 1]).encode(), digest)
+            inbox_core.read_journal("\n".join(row for _, row in markers[:middle + 1]).encode(), digest)
         except (ValueError, RecursionError):
             hi = middle
         else:
@@ -159,11 +159,11 @@ def _check_receipt(root, receipt, original, report):
     try:
         remainder = inbox_core.manual_remainder(raw, root=root, digest=receipt.stem)
         if remainder and original:
-            location = next((i for i, line in enumerate(lines, 1) if line.startswith(inbox_core._REMAINDER)), 1)
+            location = next((i for i, line in enumerate(lines, 1) if line.startswith(inbox_core.REMAINDER_MARKER)), 1)
             # The marker is sorted. Existence of its last line covers all previous coordinates.
             check_quotes(original, {remainder["lines"][-1]: [("", receipt, location)]}, report, "receipt_remaining")
     except ValueError:
-        location = next((i for i, line in enumerate(lines, 1) if line.startswith(inbox_core._REMAINDER)), 1)
+        location = next((i for i, line in enumerate(lines, 1) if line.startswith(inbox_core.REMAINDER_MARKER)), 1)
         report.add("receipt_remaining", receipt, location, "Проверьте отметку оставшихся строк ручного разбора.")
     markers = []
     md_has_fact = False
@@ -173,7 +173,7 @@ def _check_receipt(root, receipt, original, report):
             report.destination(receipt, number, destination[1], unquote(destination[2]))
             if destination[1] == "fact":
                 md_has_fact = True
-        elif row.startswith(inbox_core._MARKER):
+        elif row.startswith(inbox_core.BATCH_MARKER):
             markers.append((number, row))
 
     state_data = None
@@ -210,14 +210,14 @@ def _check_receipt(root, receipt, original, report):
     if not markers and not state_events:
         return
     try:
-        jobs, _ = inbox_core._journal(raw, receipt.stem, root=root)
+        jobs, _ = inbox_core.read_journal(raw, receipt.stem, root=root)
     except (ValueError, RecursionError):
         loc = _broken_event(markers, receipt.stem) if markers else 1
         report.add("receipt_journal", receipt, loc,
                    "Нарушена последовательность или структура служебных строк разбора.")
         return
     requested = defaultdict(list)
-    legacy_events = [(number, people._markup(row, inbox_core._MARKER)) for number, row in markers]
+    legacy_events = [(number, people.parse_markup(row, inbox_core.BATCH_MARKER)) for number, row in markers]
     if legacy_events and state_events and len(state_events) >= len(legacy_events) and state_events[:len(legacy_events)] == [ev for _, ev in legacy_events]:
         parsed_events = [*legacy_events, *((1, ev) for ev in state_events[len(legacy_events):])]
     else:
@@ -226,10 +226,10 @@ def _check_receipt(root, receipt, original, report):
         if event["op"] == "step":
             step = event["result"]
             kind = step["kind"]
-            target = "project" if kind in inbox_core._PROJECT_ACTIONS else "person" if kind == "person" else None
+            target = "project" if kind in inbox_core.PROJECT_ACTIONS else "person" if kind == "person" else None
             if target:
                 identifier = step.get(target)
-                if people._single_line(identifier):
+                if people.is_single_line(identifier):
                     report.destination(receipt, number, target, identifier)
                 else:
                     report.add("receipt_destination", receipt, number, "В применённом действии отсутствует ID адресата.")
@@ -259,14 +259,14 @@ def check_sources(root, report, *, source_id=None):
     archives = defaultdict(list)
     verified = {}
     for path in entries or ():
-        if not inbox_core._ARCHIVE_SUFFIX.fullmatch(path.suffix):
+        if not inbox_core.ARCHIVE_SUFFIX.fullmatch(path.suffix):
             continue
         digest = path.stem
         archives[digest].append(path)
         try:
             if path.is_symlink():
                 raise OSError()
-            actual, _ = inbox_core._file_digest(path)
+            actual, _ = inbox_core.file_digest(path)
         except (ValueError, OSError):
             report.unreadable("source_unreadable", path, 0, "Не удалось прочесть обычный файл оригинала.")
             continue
@@ -298,10 +298,10 @@ def check_after_intake(root, source_id):
     report = SourceFindings(resolved)
     checked = dict(cards=0, originals=0, receipts=0)
     try:
-        with storage._vault_lock(resolved, write=False):
+        with storage.vault_lock(resolved, write=False):
             for folder in ("Sources/Processed", "Sources/Originals"):
                 try:
-                    valid = storage._inside(resolved, folder).is_dir()
+                    valid = storage.inside_vault(resolved, folder).is_dir()
                 except (OSError, ValueError):
                     valid = False
                 if not valid:

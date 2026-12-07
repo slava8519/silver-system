@@ -13,10 +13,10 @@ from . import (
     evidence,
     gantt_core,
     inbox_activity,
-    okr,
+    okr, okr_core,
     okr_criteria,
     okr_links,
-    okr_progress,
+    okr_readiness,
     people,
     plan_core,
     plan_scope_rules,
@@ -27,7 +27,7 @@ from . import (
     state_store,
     storage,
 )
-from .text_utils import _normalize, word_stems
+from .text_utils import normalize, word_stems
 
 
 def _validate_range(start, end, *, required=True):
@@ -44,7 +44,7 @@ def _resolve_sources(root, refs):
     resolved = []
     for ref in refs or ():
         try:
-            item = project_updates._source(root, ref, resolve=True)
+            item = project_updates.verify_source(root, ref, resolve=True)
             resolved.append({
                 "path": item["path"],
                 "line": item["line"],
@@ -67,7 +67,7 @@ def _resolve_sources(root, refs):
 def _all_stream_events(root, path, record, *, start=None, end=None):
     """Return (desk_items, events) for one project or direction card, including matching archive parts."""
     try:
-        _, entries, _ = project_updates._layout(record, root=root)
+        _, entries, _ = project_updates.parse_layout(record, root=root)
     except ValueError:
         return [], []
     rel = path.relative_to(root).as_posix()
@@ -103,7 +103,7 @@ def period_events(
         raise ValueError("Включите хотя бы один источник: направления или проекты.")
     root = Path(root).expanduser().resolve()
     scope = (direction,) if direction else None
-    with storage._vault_lock(root, write=False):
+    with storage.vault_lock(root, write=False):
         directions = {}
         cards = []
         for path, record in storage.iter_records(root, direction_ids=scope):
@@ -205,14 +205,14 @@ def _packaged_scope(root, plan_id):
     kr_svc = okr.KeyResults(root)
     target_plan_ids = set()
     if plan_id is not None:
-        _, _, plan_rec, _ = plan_svc._find("plan", plan_id)
+        _, _, plan_rec, _ = plan_svc.find("plan", plan_id)
         target_plan_ids.add(plan_rec["id"])
     else:
-        for _, _, plan_rec, _ in plan_svc._entries("plan"):
+        for _, _, plan_rec, _ in plan_svc.entries("plan"):
             if cycles.closed_metadata(plan_rec) is None:
                 target_plan_ids.add(plan_rec["id"])
 
-    objectives = {g["id"]: g for g in kr_svc._objectives() if g["planId"] in target_plan_ids}
+    objectives = {g["id"]: g for g in kr_svc.iter_objectives() if g["planId"] in target_plan_ids}
     kr_task_ids = set()
     kr_project_ids = set()
     cited_sources = set()
@@ -222,22 +222,22 @@ def _packaged_scope(root, plan_id):
         if rec["type"] == "project":
             project_cache[rec["id"]] = {"id": rec["id"], "title": rec["title"], "path": path.relative_to(root).as_posix()}
 
-    for _, _, kr_rec, _ in kr_svc._entries():
+    for _, _, kr_rec, _ in kr_svc.entries():
         if kr_rec.get("objective_id") not in objectives:
             continue
         kr_count += 1
-        task_ids, _ = planning._membership(kr_rec["body"], root=root, record=kr_rec)
+        task_ids, _ = plan_core.membership(kr_rec["body"], root=root, record=kr_rec)
         kr_task_ids.update(task_ids)
         for ctx in okr_links.context_projects(root, kr_rec, project_cache):
             kr_project_ids.add(ctx["id"])
         try:
-            rows, _ = okr._ledger(kr_rec, root=root)
+            rows, _ = okr_core.read_ledger(kr_rec, root=root)
             for _, row in rows:
                 src = row.get("source")
                 if isinstance(src, dict) and src.get("id") and src.get("line"):
                     cited_sources.add((src["id"], src["line"]))
             criteria_sources = []
-            okr_criteria._read(kr_rec, root=root, source_lines=criteria_sources)
+            okr_criteria.read_criteria(kr_rec, root=root, source_lines=criteria_sources)
             for _, src in criteria_sources:
                 if isinstance(src, dict) and src.get("id") and src.get("line"):
                     cited_sources.add((src["id"], src["line"]))
@@ -245,15 +245,15 @@ def _packaged_scope(root, plan_id):
             pass
 
     if kr_task_ids:
-        for _, _, task_rec, _ in plan_svc._read_entries("task", kr_task_ids):
+        for _, _, task_rec, _ in plan_svc.read_entries("task", kr_task_ids):
             if task_rec.get("project"):
                 kr_project_ids.add(task_rec["project"])
             try:
-                for row in okr_progress._readings(task_rec, root=root):
+                for row in okr_readiness.read_readings(task_rec, root=root):
                     src = row.get("source")
                     if isinstance(src, dict) and src.get("id") and src.get("line"):
                         cited_sources.add((src["id"], src["line"]))
-                fields = gantt_core._row_fields(task_rec, all_entries=True, with_lines=False, root=root)
+                fields = gantt_core.row_fields(task_rec, all_entries=True, with_lines=False, root=root)
                 for ev in fields.get("latest", ()):
                     for src in ev.get("sources") or ():
                         if isinstance(src, dict) and src.get("id") and src.get("line"):
@@ -277,7 +277,7 @@ def unpackaged_activity(root, *, start=None, end=None, direction=None, plan_id=N
         raise ValueError("Укажите размер страницы от 1 до 100 и неотрицательное смещение.")
     root = Path(root).expanduser().resolve()
     scope = (direction,) if direction else None
-    with storage._vault_lock(root, write=False):
+    with storage.vault_lock(root, write=False):
         packaged = _packaged_scope(root, plan_id)
         directions = {}
         projects = {}
@@ -365,7 +365,7 @@ def unpackaged_activity(root, *, start=None, end=None, direction=None, plan_id=N
         unlinked_tasks = 0
         plan_svc = planning.Planning(root)
         project_dirs = {pid: rec.get("direction") for pid, (_, rec) in projects.items()}
-        for t_path, _, t_rec, _ in plan_svc._entries("task"):
+        for t_path, _, t_rec, _ in plan_svc.entries("task"):
             tid = t_rec["id"]
             if tid in packaged["taskIds"]:
                 continue
@@ -378,7 +378,7 @@ def unpackaged_activity(root, *, start=None, end=None, direction=None, plan_id=N
             matched_text = f"Завершена задача «{t_rec['title']}»" if in_completed else None
             if not in_completed:
                 try:
-                    fields = gantt_core._row_fields(t_rec, all_entries=True, with_lines=True, root=root)
+                    fields = gantt_core.row_fields(t_rec, all_entries=True, with_lines=True, root=root)
                     latest_in_range = [
                         ev for ev in fields.get("latest", ())
                         if ev.get("date") and (not start or start <= ev["date"]) and (not end or ev["date"] <= end)
@@ -433,7 +433,7 @@ def unpackaged_activity(root, *, start=None, end=None, direction=None, plan_id=N
 def _name_patterns(name, aliases):
     tokens = []
     for raw in [name, *(aliases or ())]:
-        norm = _normalize(raw or "").strip()
+        norm = normalize(raw or "").strip()
         if len(norm) >= 3:
             tokens.append(norm)
         parts = [p for p in norm.split() if len(p) >= 4]
@@ -448,7 +448,7 @@ def _name_patterns(name, aliases):
 def _mentions_person(text, patterns):
     if not text or not patterns:
         return False
-    folded = _normalize(text)
+    folded = normalize(text)
     return any(pat.search(folded) for pat in patterns)
 
 
@@ -458,7 +458,7 @@ def _source_line_date(root, source_path, line_num, cache):
     lines = cache.get(source_path)
     if lines is None:
         try:
-            path = storage._inside(root, source_path)
+            path = storage.inside_vault(root, source_path)
             lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
         except (OSError, ValueError):
             lines = []
@@ -477,11 +477,11 @@ def _arrival_date(root, source_id, cache):
         return cache[source_id]
     result = None
     try:
-        path = storage._inside(root, f"Sources/Arrivals/{source_id}.md")
+        path = storage.inside_vault(root, f"Sources/Arrivals/{source_id}.md")
         if path.is_file():
-            meta = inbox_activity._metadata(path)
+            meta = inbox_activity.read_metadata(path)
             received = meta.get("received_at")
-            if isinstance(received, str) and len(received) >= 10 and storage._iso_date(received[:10]):
+            if isinstance(received, str) and len(received) >= 10 and storage.iso_date(received[:10]):
                 result = received[:10]
     except (OSError, ValueError):
         pass
@@ -498,7 +498,7 @@ def person_review_packet(root, person_id, *, start=None, end=None, personal=Fals
         raise ValueError("Укажите limit от 1 до 100.")
     root = Path(root).expanduser().resolve()
 
-    with storage._vault_lock(root, write=False):
+    with storage.vault_lock(root, write=False):
         detail = people.People(root).detail(person_id, personal=personal)
         patterns = _name_patterns(detail["name"], detail.get("aliases"))
         arrival_cache = {}
@@ -589,13 +589,13 @@ def person_review_packet(root, person_id, *, start=None, end=None, personal=Fals
         plan_svc = planning.Planning(root)
         kr_svc = okr.KeyResults(root)
         task_krs = defaultdict(list)
-        for _, _, kr_rec, _ in kr_svc._entries():
-            t_ids, _ = planning._membership(kr_rec["body"], root=root, record=kr_rec)
+        for _, _, kr_rec, _ in kr_svc.entries():
+            t_ids, _ = plan_core.membership(kr_rec["body"], root=root, record=kr_rec)
             for tid in t_ids:
                 task_krs[tid].append({"id": kr_rec["id"], "title": kr_rec["title"]})
 
         matched_tasks = []
-        for t_path, _, t_rec, _ in plan_svc._entries("task"):
+        for t_path, _, t_rec, _ in plan_svc.entries("task"):
             completed = t_rec.get("completed")
             if start and completed and completed < start:
                 continue
@@ -605,7 +605,7 @@ def person_review_packet(root, person_id, *, start=None, end=None, personal=Fals
             source_hit = False
             event_mention_hit = False
             try:
-                fields = gantt_core._row_fields(t_rec, all_entries=True, with_lines=False, root=root)
+                fields = gantt_core.row_fields(t_rec, all_entries=True, with_lines=False, root=root)
                 for ev in fields.get("latest", ()):
                     if any(s.get("id") in fact_source_ids for s in (ev.get("sources") or ()) if isinstance(s, dict)):
                         source_hit = True
@@ -761,7 +761,7 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
     root = Path(root).expanduser().resolve()
     scope = (direction,) if direction else None
 
-    with storage._vault_lock(root, write=False):
+    with storage.vault_lock(root, write=False):
         directions = {}
         projects = {}
         for path, record in storage.iter_records(root, direction_ids=scope):
@@ -781,7 +781,7 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
 
         # Index all tasks
         all_tasks = {}
-        for t_path, _, t_rec, _ in plan_svc._entries("task"):
+        for t_path, _, t_rec, _ in plan_svc.entries("task"):
             all_tasks[t_rec["id"]] = (t_path, t_rec)
 
         # Resolve target active plans and collect closed-plan tasks
@@ -791,7 +791,7 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
         planned_project_ids_by_plan = defaultdict(set)
         all_planned_task_ids = set()
         plan_kr_task_ids = defaultdict(set)
-        for p_path, _, p_rec, _ in plan_svc._entries("plan"):
+        for p_path, _, p_rec, _ in plan_svc.entries("plan"):
             closed_meta = cycles.closed_metadata(p_rec)
             if closed_meta is not None:
                 try:
@@ -803,7 +803,7 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
                 continue
             all_active_plans[p_rec["id"]] = (p_path, p_rec)
         if plan_id is not None:
-            p_path, _, p_rec, _ = plan_svc._find("plan", plan_id)
+            p_path, _, p_rec, _ = plan_svc.find("plan", plan_id)
             if cycles.closed_metadata(p_rec) is None:
                 target_plans[p_rec["id"]] = (p_path, p_rec)
         else:
@@ -833,15 +833,15 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
         }
 
         # Collect active objectives & KRs in target plans (and all KR tasks across active plans)
-        all_objectives = {g["id"]: g for g in kr_svc._objectives() if g["planId"] in all_active_plans}
+        all_objectives = {g["id"]: g for g in kr_svc.iter_objectives() if g["planId"] in all_active_plans}
         objectives = {gid: g for gid, g in all_objectives.items() if g["planId"] in target_plans}
         active_krs = []
-        for _, _, kr_rec, _ in kr_svc._entries():
+        for _, _, kr_rec, _ in kr_svc.entries():
             any_goal = all_objectives.get(kr_rec.get("objective_id"))
             if not any_goal:
                 continue
             any_plan_id = any_goal["planId"]
-            task_ids, _ = planning._membership(kr_rec["body"], root=root, record=kr_rec)
+            task_ids, _ = plan_core.membership(kr_rec["body"], root=root, record=kr_rec)
             task_id_set = set(task_ids)
             all_planned_task_ids.update(task_id_set)
             plan_kr_task_ids[any_plan_id].update(task_id_set)
@@ -868,13 +868,13 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
 
             cited = set()
             try:
-                rows, _ = okr._ledger(kr_rec, root=root)
+                rows, _ = okr_core.read_ledger(kr_rec, root=root)
                 for _, row in rows:
                     src = row.get("source")
                     if isinstance(src, dict) and src.get("id") and src.get("line"):
                         cited.add((src["id"], src["line"]))
                 c_sources = []
-                okr_criteria._read(kr_rec, root=root, source_lines=c_sources)
+                okr_criteria.read_criteria(kr_rec, root=root, source_lines=c_sources)
                 for _, src in c_sources:
                     if isinstance(src, dict) and src.get("id") and src.get("line"):
                         cited.add((src["id"], src["line"]))
@@ -885,7 +885,7 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
                 if not t_pair:
                     continue
                 try:
-                    for r_row in okr_progress._readings(t_pair[1], root=root):
+                    for r_row in okr_readiness.read_readings(t_pair[1], root=root):
                         src = r_row.get("source")
                         if isinstance(src, dict) and src.get("id") and src.get("line"):
                             cited.add((src["id"], src["line"]))
@@ -934,7 +934,7 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
             did = p_rec.get("direction")
             stems = _topic_stems(p_rec["title"], exclude=dir_title_stems.get(did, frozenset()))
             all_proj_title_stems[pid] = stems
-            if direction_overview._is_closed_project_status(p_rec.get("status")):
+            if direction_overview.is_closed_project_status(p_rec.get("status")):
                 continue
             if stems:
                 active_proj_stems_by_dir[did].append((pid, p_rec["title"], stems))
@@ -1237,7 +1237,7 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
 
         # 2) Off-plan projects -> existing KR / Plan
         for pid, (p_path, p_rec) in projects.items():
-            if direction_overview._is_closed_project_status(p_rec.get("status")):
+            if direction_overview.is_closed_project_status(p_rec.get("status")):
                 continue
             p_dir = p_rec.get("direction")
             if direction and p_dir != direction:
@@ -1246,7 +1246,7 @@ def work_suggestions(root, *, start=None, end=None, direction=None, plan_id=None
             title_stems = _topic_stems(p_rec["title"], exclude=p_excl)
             brief_text = ""
             try:
-                _, p_entries, _ = project_layout._layout(p_rec, root=root)
+                _, p_entries, _ = project_layout.parse_layout(p_rec, root=root)
                 for e, _, _ in p_entries:
                     if e["field"] == "brief" and e.get("text"):
                         brief_text = e["text"]

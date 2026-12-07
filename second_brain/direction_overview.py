@@ -5,10 +5,10 @@ from pathlib import Path
 import re
 from urllib.parse import quote
 
-from . import gantt, project_updates, state_store, storage
+from . import gantt_core, project_updates, state_store, storage
 from .markdown_sections import fenced_lines, headings
 from .planning import Planning, validate_due
-from .query import _line_ref
+from .citations import line_ref
 from .schedule import schedule_history
 
 
@@ -23,7 +23,7 @@ _CLOSED_PROJECT_STATUS = re.compile(
 )
 
 
-def _is_closed_project_status(value):
+def is_closed_project_status(value):
     return isinstance(value, str) and bool(_CLOSED_PROJECT_STATUS.match(value.strip()))
 
 
@@ -62,7 +62,7 @@ def _card(record, path, root, kind=None):
 def _location(card, record, number):
     identifier = quote(card["id"], safe="")
     if card["type"] in ("task", "milestone"):
-        digest = _line_ref(record["source_lines"][number - 1])
+        digest = line_ref(record["source_lines"][number - 1])
         href = f"/source/{identifier}?kind=task&line={number}&ref={digest}#cited-line"
     else:
         href = f"#record/{identifier}?line={number}&revision={record['revision']}"
@@ -114,7 +114,7 @@ def _resolved(root, refs, fallback, cache, scope):
         key = tuple(ref.get(k) for k in ("id", "path", "line", "ref", "quote"))
         if key not in cache:
             try:
-                cache[key] = project_updates._source(root, ref, resolve=True)
+                cache[key] = project_updates.verify_source(root, ref, resolve=True)
             except (ValueError, KeyError, OSError):
                 cache[key] = None
         found = cache[key]
@@ -138,14 +138,14 @@ class _Direction:
         self.projects = self.tasks = 0
         covered = set()
         try:
-            _, entries, _ = project_updates._layout(record, root=root)
+            _, entries, _ = project_updates.parse_layout(record, root=root)
         except ValueError:
             entries = []
         for row, begin, stop in entries:
             is_managed = bool(row.get("compact") or row["updated"] is not None or row["sources"])
             if is_managed or row["field"] == "desk":
                 covered.update(range(record["body_start"] + begin, record["body_start"] + stop))
-        current = project_updates._current(entries)
+        current = project_updates.current_brief(entries)
         if current and current["text"] and (current.get("compact") or current["updated"] is not None or current["sources"]):
             entry = _item(current["text"], self.card, record, current["line"], "brief")
             entry["source"] = _resolved(root, current["sources"], entry["source"], cache, self)
@@ -225,10 +225,10 @@ def _state(record, card):
 def _project(root, scope, path, record, cache):
     state_store.apply_revision(root, record)
     card = _card(record, path, root)
-    closed = _is_closed_project_status(record.get("status"))
+    closed = is_closed_project_status(record.get("status"))
     scope.projects += 1
-    _, entries, _ = project_updates._layout(record, root=root)
-    current = project_updates._current(entries)
+    _, entries, _ = project_updates.parse_layout(record, root=root)
+    current = project_updates.current_brief(entries)
     if current and current["text"]:
         entry = _item(current["text"], card, record, current["line"], "brief")
         entry["source"] = _resolved(root, current["sources"], entry["source"], cache, scope)
@@ -249,11 +249,11 @@ def _work(root, scope, path, record, group, cache, *, closed_project=False):
     lines = record["body"].splitlines(keepends=True)
     for field in ("brief", "latest"):
         try:
-            rows = gantt._entries(lines, field, base=record["body_start"], record=record, root=root)
+            rows = gantt_core.read_entries(lines, field, base=record["body_start"], record=record, root=root)
         except (ValueError, KeyError):
             continue
         for saved, index, _ in rows:
-            line = record["body_start"] + index + int(lines[index].startswith(gantt._OPEN))
+            line = record["body_start"] + index + int(lines[index].startswith(gantt_core.GANTT_OPEN))
             entry = _item(saved["text"], card, record, line, field)
             entry["source"] = _resolved(root, saved["sources"], entry["source"], cache, scope)
             if field == "latest":
@@ -278,7 +278,7 @@ def direction_overview(root, *, limit=5, offset=0, direction=None):
     if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
         raise ValueError("Укажите размер страницы от 1 до 100 и неотрицательное смещение.")
     root = Path(root).expanduser().resolve()
-    with storage._vault_lock(root, write=False):
+    with storage.vault_lock(root, write=False):
         records = list(storage.iter_records(root))
         ids = Counter(r["id"] for _, r in records)
         areas = sorted(((path, r) for path, r in records if r["type"] == "direction" and ids[r["id"]] == 1
@@ -300,7 +300,7 @@ def direction_overview(root, *, limit=5, offset=0, direction=None):
                 area = record.get("direction")
                 if record["type"] == "project":
                     project_areas[record["id"]] = area
-                    if _is_closed_project_status(record.get("status")):
+                    if is_closed_project_status(record.get("status")):
                         closed_projects.add(record["id"])
                     if area in scopes:
                         _project(root, scopes[area], path, record, cache)
@@ -311,7 +311,7 @@ def direction_overview(root, *, limit=5, offset=0, direction=None):
                             scopes[area].offer(card["id"], 4, _item(text, card, record, line, kind))
                         elif kind == "event":
                             scopes[area].event(_item(text, card, record, line, kind), dated_prose=True)
-            for path, data, record, _ in Planning(root)._entries("task"):
+            for path, data, record, _ in Planning(root).entries("task"):
                 project = record.get("project")
                 area = record.get("direction") or project_areas.get(project)
                 if area in scopes:

@@ -14,7 +14,7 @@ import uuid
 from . import brief, evidence, report_sources, state_store, storage
 from .markdown_sections import fenced_lines
 from .report_defaults import BUILTIN_TEMPLATES, BUILTIN_TEMPLATES_EN
-from .weekly_report import _issue_catalog, legacy_snapshot_links
+from .weekly_report import issue_catalog, legacy_snapshot_links
 
 TEMPLATES = "Settings/Templates/Reports"
 SERIES = "Settings/Formats/ReportSeries"
@@ -25,9 +25,9 @@ _END = "<!-- /second-brain:report-evidence -->"
 _SOURCE = "<!-- report-source "
 _TEMPLATE_LINK = {"ru": "Шаблон выпуска — ", "en": "Report template — "}
 _EVIDENCE_HEADING = {"ru": "## Основания выпуска", "en": "## Supporting evidence"}
-_TEMPLATE_FIELDS = ("version", "audience", "guidance", "parent_revision")
-_ISSUE_FIELDS = storage.REPORT_ISSUE_FIELDS
-_SERIES_FIELDS = ("template_id", "cadence", "period_start")
+TEMPLATE_FIELDS = ("version", "audience", "guidance", "parent_revision")
+ISSUE_FIELDS = storage.REPORT_ISSUE_FIELDS
+SERIES_FIELDS = ("template_id", "cadence", "period_start")
 
 
 def _text(value, name, maximum, *, line=False, required=True):
@@ -82,8 +82,8 @@ def _template_bytes(identifier, version, values, parent=None, creation_hash=None
     return _bytes(fields, values["body"].rstrip("\r\n") + "\n")
 
 
-def _template_path(root, identifier, version):
-    return storage._inside(root, Path(TEMPLATES) / _id(identifier) / f"v{_version(version)}.md")
+def template_path(root, identifier, version):
+    return storage.inside_vault(root, Path(TEMPLATES) / _id(identifier) / f"v{_version(version)}.md")
 
 
 def _template_origin(identifier):
@@ -105,7 +105,7 @@ def _builtin_bytes(root, identifier, language, revision):
 
 
 def _template_record(root, identifier, version, language=None, revision=None):
-    path = _template_path(root, identifier, version)
+    path = template_path(root, identifier, version)
     if path.is_file():
         data = path.read_bytes()
         relative = path.relative_to(root).as_posix()
@@ -114,7 +114,7 @@ def _template_record(root, identifier, version, language=None, revision=None):
         relative = None
     else:
         raise FileNotFoundError("Версия шаблона не найдена.")
-    rec, _ = storage._parse_record(path, data, kinds=("report_template",), optional_scalars=_TEMPLATE_FIELDS)
+    rec, _ = storage.parse_record(path, data, kinds=("report_template",), optional_scalars=TEMPLATE_FIELDS)
     if rec["id"] != identifier or _version(rec.get("version")) != version:
         raise storage.ConflictError(f"Свойства версии не соответствуют файлу: {path.name}.")
     return {"id": identifier, "origin": _template_origin(identifier),
@@ -124,7 +124,7 @@ def _template_record(root, identifier, version, language=None, revision=None):
 
 
 def _versions(root, identifier):
-    directory = _template_path(root, identifier, 1).parent
+    directory = template_path(root, identifier, 1).parent
     versions = {1} if identifier in BUILTIN_TEMPLATES else set()
     if directory.is_dir():
         for item in directory.iterdir():
@@ -138,14 +138,14 @@ def _versions(root, identifier):
 
 def _freeze_builtin(root, template):
     if template["path"] is None:
-        path = _template_path(root, template["id"], 1)
+        path = template_path(root, template["id"], 1)
         path.parent.mkdir(parents=True, exist_ok=True)
         storage.replace_bytes(path, None, _template_bytes(template["id"], 1, template))
 
 
 def get_template(root, id, version=None, *, language=None):
     root = Path(root).resolve()
-    with storage._vault_lock(root, write=False):
+    with storage.vault_lock(root, write=False):
         versions = _versions(root, id)
         chosen = versions[0] if version is None else _version(version)
         detail = _template_record(root, id, chosen, language)[0]
@@ -154,9 +154,9 @@ def get_template(root, id, version=None, *, language=None):
             if n == chosen:
                 title = detail["title"]
             else:
-                path = _template_path(root, id, n)
+                path = template_path(root, id, n)
                 if path.is_file():
-                    record, _ = storage._parse_record(path, storage.read_header(path), kinds=("report_template",))
+                    record, _ = storage.parse_record(path, storage.read_header(path), kinds=("report_template",))
                     title = record["title"]
                 else:
                     title = _template_record(root, id, n, language)[0]["title"]
@@ -170,8 +170,8 @@ def list_templates(root, limit=20, offset=0, *, origin=None, match=None, languag
     if origin not in (None, "builtin", "custom"):
         raise ValueError("Выберите происхождение шаблона: builtin или custom.")
     term = _text(match, "Поиск шаблона", 180, line=True, required=False).casefold() if match is not None else ""
-    with storage._vault_lock(root, write=False):
-        folder = storage._inside(root, TEMPLATES)
+    with storage.vault_lock(root, write=False):
+        folder = storage.inside_vault(root, TEMPLATES)
         ids = dict.fromkeys(BUILTIN_TEMPLATES)
         if folder.is_dir():
             for path in sorted(folder.iterdir()):
@@ -197,12 +197,12 @@ def save_template(root, *, title, audience, guidance, body, id=None, revision=No
               "guidance": _text(guidance, "Редакционные правила", 16000, required=False),
               "body": _text(body, "Структура", 120000)}
     identifier = _request_id("report-template", request_id) if id is None else _id(id)
-    with storage._write_lock(root):
+    with storage.write_lock(root):
         if id is None:
             if revision is not None:
                 raise ValueError("Для правки существующего шаблона нужен его ID.")
             version = 1
-            path = _template_path(root, identifier, version)
+            path = template_path(root, identifier, version)
             if path.exists():
                 _, stored = _template_record(root, identifier, 1)
                 if stored.get("creation_hash") != _hash(values):
@@ -222,7 +222,7 @@ def save_template(root, *, title, audience, guidance, body, id=None, revision=No
                 return get_template(root, identifier, previous)
             _freeze_builtin(root, current)
             version = previous + 1
-            path = _template_path(root, identifier, version)
+            path = template_path(root, identifier, version)
             if _template_record(root, identifier, previous)[0]["revision"] != revision:
                 raise storage.ConflictError("Версия на диске изменилась во время сохранения.")
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -240,9 +240,9 @@ def _records(root, folder, kind, fields, *, by_path=False, warnings=None, approv
             continue
         relative = path.relative_to(root).as_posix()
         try:
-            rec, _ = storage._parse_record(path, data, kinds=(kind,), optional_scalars=fields)
+            rec, _ = storage.parse_record(path, data, kinds=(kind,), optional_scalars=fields)
             if approvals and rec.get("finalized_hash"):
-                rec, _ = storage._parse_record(path, path.read_bytes(), kinds=(kind,), optional_scalars=fields)
+                rec, _ = storage.parse_record(path, path.read_bytes(), kinds=(kind,), optional_scalars=fields)
         except ValueError as error:
             if warnings is None:
                 raise
@@ -256,7 +256,7 @@ def _records(root, folder, kind, fields, *, by_path=False, warnings=None, approv
 
 
 def _day(value):
-    day = storage._iso_date(value)
+    day = storage.iso_date(value)
     if day is None:
         raise ValueError("Укажите календарную дату в формате ГГГГ-ММ-ДД.")
     return day
@@ -291,7 +291,7 @@ def _require_fields(row, fields):
 
 
 def _series_schedule(row):
-    _require_fields(row, _SERIES_FIELDS)
+    _require_fields(row, SERIES_FIELDS)
     cadence = row["cadence"]
     if cadence not in (*_CADENCE_DAYS, *_CADENCE_MONTHS):
         raise ValueError(f"Проверьте периодичность серии в {row['path']}.")
@@ -313,10 +313,10 @@ def list_series(root, limit=20, offset=0, due_on=None):
     root = Path(root).resolve()
     if due_on is not None:
         due_on = _day(due_on).isoformat()
-    with storage._vault_lock(root, write=False):
+    with storage.vault_lock(root, write=False):
         warnings = []
-        records = _records(root, SERIES, "report_series", _SERIES_FIELDS, warnings=warnings)
-        issues = _records(root, "Reports", "report_issue", _ISSUE_FIELDS, by_path=True, warnings=warnings)
+        records = _records(root, SERIES, "report_series", SERIES_FIELDS, warnings=warnings)
+        issues = _records(root, "Reports", "report_issue", ISSUE_FIELDS, by_path=True, warnings=warnings)
         rows = []
         for row in sorted(records.values(), key=lambda r: r["title"].casefold()):
             try:
@@ -331,12 +331,12 @@ def list_series(root, limit=20, offset=0, due_on=None):
 
 def get_series(root, id):
     root = Path(root).resolve()
-    with storage._vault_lock(root, write=False):
-        row = _records(root, SERIES, "report_series", _SERIES_FIELDS).get(_id(id))
+    with storage.vault_lock(root, write=False):
+        row = _records(root, SERIES, "report_series", SERIES_FIELDS).get(_id(id))
         if row is None:
             raise FileNotFoundError("Серия не найдена.")
         warnings = []
-        issues = _records(root, "Reports", "report_issue", _ISSUE_FIELDS, by_path=True, warnings=warnings)
+        issues = _records(root, "Reports", "report_issue", ISSUE_FIELDS, by_path=True, warnings=warnings)
         view = _series_view(row, issues)
         if warnings:
             view.update(warningCount=len(warnings), warnings=warnings[:1])
@@ -351,18 +351,18 @@ def create_series(root, *, title, template_id, cadence, start, request_id=None, 
     _boundary(_day(start), cadence, 1)
     identifier = _request_id("report-series", request_id)
     key = _hash([title, _id(template_id), cadence, start])
-    with storage._write_lock(root):
-        records = _records(root, SERIES, "report_series", _SERIES_FIELDS)
+    with storage.write_lock(root):
+        records = _records(root, SERIES, "report_series", SERIES_FIELDS)
         if identifier in records:
             if records[identifier].get("creation_hash") != key:
                 raise storage.ConflictError("Запрос создания серии уже использован с другими данными.")
             return get_series(root, identifier)
         template = _template_record(root, template_id, _versions(root, template_id)[0], language)[0]
         _freeze_builtin(root, template)
-        storage._inside(root, SERIES).mkdir(parents=True, exist_ok=True)
+        storage.inside_vault(root, SERIES).mkdir(parents=True, exist_ok=True)
         fields = {"type": "report_series", "schema_version": 1, "id": identifier, "title": title,
                   "template_id": template_id, "cadence": cadence, "period_start": start, "creation_hash": key}
-        storage._publish_record(root, fields, "# " + storage.markdown_label(title) + "\n", kinds={"report_series": SERIES})
+        storage.publish_record(root, fields, "# " + storage.markdown_label(title) + "\n", kinds={"report_series": SERIES})
         return get_series(root, identifier)
 
 
@@ -473,15 +473,15 @@ def _publication_copy(root, row, body, sources, *, detail=False):
             if len(paths) != 1:
                 return unknown
             relative = paths.pop()
-        path = report_sources._relative(relative)
+        path = report_sources.relative_source_path(relative)
         if path.parts[:2] != ("Sources", "Originals"):
             return unknown
         if evidence.is_original_path(relative):
             data = "\n".join(evidence.original_lines(root, path)).encode()
         else:
-            data = storage._inside(root, path).read_bytes()
+            data = storage.inside_vault(root, path).read_bytes()
         header = storage.read_header_from(BytesIO(data))
-        if not row.get("published_source") and not storage._header_has(header, b"publication_status:", "posted"):
+        if not row.get("published_source") and not storage.header_has(header, b"publication_status:", "posted"):
             return unknown
         published = data[len(header):].decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n").strip("\n")
         if not published.strip():
@@ -507,10 +507,10 @@ def list_issues(root, *, series_id=None, match=None, status=None, limit=20, offs
     if status not in (None, "draft", "final", "posted"):
         raise ValueError("Неизвестный статус выпуска.")
     term = _text(match, "Поиск по названию", 180, line=True, required=False).casefold() if match is not None else ""
-    with storage._vault_lock(root, write=False):
+    with storage.vault_lock(root, write=False):
         warnings = []
-        rows = _records(root, "Reports", "report_issue", _ISSUE_FIELDS, by_path=True, warnings=warnings, approvals=True)
-        legacy, claimed = _issue_catalog(root)
+        rows = _records(root, "Reports", "report_issue", ISSUE_FIELDS, by_path=True, warnings=warnings, approvals=True)
+        legacy, claimed = issue_catalog(root)
         for row in rows.values():
             claimed[row["id"]].add(row["path"])
         conflicts = [{"id": key, "paths": sorted(paths)} for key, paths in sorted(claimed.items()) if len(paths) > 1]
@@ -539,9 +539,9 @@ def list_issues(root, *, series_id=None, match=None, status=None, limit=20, offs
             row = rows[item["path"]]
             if row.get("published_source") or row.get("source_path"):
                 try:
-                    path = storage._inside(root, item["path"])
-                    full, _ = storage._parse_record(path, path.read_bytes(), kinds=("report_issue",),
-                                                    optional_scalars=_ISSUE_FIELDS)
+                    path = storage.inside_vault(root, item["path"])
+                    full, _ = storage.parse_record(path, path.read_bytes(), kinds=("report_issue",),
+                                                    optional_scalars=ISSUE_FIELDS)
                     body, sources = issue_content(full, root=root)
                     item.update(_publication_copy(root, full, body, sources))
                 except (ValueError, OSError):
@@ -649,12 +649,12 @@ def _extract_issue(root, id):
     path = _issue_path(root, id)
     data = path.read_bytes()
     try:
-        record, _ = storage._parse_record(path, data, kinds=("report_issue",), optional_scalars=_ISSUE_FIELDS)
+        record, _ = storage.parse_record(path, data, kinds=("report_issue",), optional_scalars=ISSUE_FIELDS)
     except storage.UnmanagedMarkdown:
-        for issue in _issue_catalog(root)[0]:
+        for issue in issue_catalog(root)[0]:
             if issue["id"] == id:
-                path = storage._inside(root, issue["path"])
-                record, _ = storage._parse_record(path, path.read_bytes(), kinds=("weekly_review",))
+                path = storage.inside_vault(root, issue["path"])
+                record, _ = storage.parse_record(path, path.read_bytes(), kinds=("weekly_review",))
                 body = record["body"].strip("\r\n")
                 links = legacy_snapshot_links(root, issue, body)
                 return {**_legacy_summary(issue), "revision": record["revision"], "body": body,
@@ -673,14 +673,14 @@ def _source_href(identifier, index):
 
 def get_issue(root, id):
     root = Path(root).resolve()
-    with storage._vault_lock(root, write=False):
+    with storage.vault_lock(root, write=False):
         issue, saved = _extract_issue(root, id)
         originals = {}
         issue["sources"] = [{**report_sources.resolve(root, s, _source_href(id, i), originals=originals), "keep": _hash(s)}
                             for i, s in enumerate(saved)]
         if issue["kind"] == "report_issue":
             try:
-                path = _template_path(root, issue["templateId"], issue["templateVersion"])
+                path = template_path(root, issue["templateId"], issue["templateVersion"])
                 issue["templateChanged"] = sha256(path.read_bytes()).hexdigest() != issue["templateRevision"]
             except (OSError, ValueError):
                 issue["templateChanged"] = True
@@ -689,7 +689,7 @@ def get_issue(root, id):
 
 def read_issue_source(root, id, index):
     root = Path(root).resolve()
-    with storage._vault_lock(root, write=False):
+    with storage.vault_lock(root, write=False):
         _, saved = _extract_issue(root, id)
         if type(index) is not int or not 0 <= index < len(saved):
             raise FileNotFoundError("Основание выпуска не найдено.")
@@ -697,7 +697,7 @@ def read_issue_source(root, id, index):
 
 
 def _source_rows(root, sources, language):
-    folder = storage._inside(root, "Reports")
+    folder = storage.inside_vault(root, "Reports")
     lines = [_EVIDENCE_HEADING[language], ""] if sources else []
     line_label = "line" if language == "en" else "строка"
     quotes = ("“", "”") if language == "en" else ("«", "»")
@@ -710,7 +710,7 @@ def _source_rows(root, sources, language):
 
 
 def _render_issue(root, body, template, sources, language):
-    folder = storage._inside(root, "Reports")
+    folder = storage.inside_vault(root, "Reports")
     link = storage.markdown_link(template["title"] + f" · v{template['version']}", root / template["path"], folder)
     parts = [body, "", _TEMPLATE_LINK[language] + link]
     rows = _source_rows(root, sources, language)
@@ -827,13 +827,13 @@ def issue_request(root, request_id):
     """Resolve a one-off issue submission even when its response was lost."""
     identifier = _request_id("report-issue", _text(request_id, "Идентификатор запроса", 128, line=True))
     root = Path(root).resolve()
-    with storage._vault_lock(root, write=False):
+    with storage.vault_lock(root, write=False):
         try:
             path = _issue_path(root, identifier)
         except FileNotFoundError:
             return {"found": False}
         data = path.read_bytes()
-        record, _ = storage._parse_record(path, data, kinds=("report_issue",), optional_scalars=_ISSUE_FIELDS)
+        record, _ = storage.parse_record(path, data, kinds=("report_issue",), optional_scalars=ISSUE_FIELDS)
         return {"found": True, "id": identifier, "revision": record["revision"],
                 "attempt": record.get("draft_attempt"), "canRevise": _draft_write_intact(record, data)
                 and path.parent == root / "Reports"}
@@ -870,17 +870,17 @@ def save_issue(root, *, title, body, template_id, template_version, sources=None
     if draft:
         fingerprint.append({"draft": True})
     key = _hash(fingerprint)
-    with storage._write_lock(root):
-        folder = storage._inside(root, "Reports")
+    with storage.write_lock(root):
+        folder = storage.inside_vault(root, "Reports")
         if not folder.is_dir():
             raise ValueError("В выбранном хранилище нужна папка Reports.")
-        _, claimed = _issue_catalog(root)
+        _, claimed = issue_catalog(root)
         previous = None
         if claimed.get(identifier):
             path = _issue_path(root, identifier)
             try:
                 data = path.read_bytes() if retry_revision else storage.read_header(path)
-                old, _ = storage._parse_record(path, data, kinds=("report_issue",), optional_scalars=_ISSUE_FIELDS)
+                old, _ = storage.parse_record(path, data, kinds=("report_issue",), optional_scalars=ISSUE_FIELDS)
             except storage.UnmanagedMarkdown:
                 raise storage.ConflictError(f"Этот ID уже записан в {path.relative_to(root)}.")
             if old.get("creation_hash") == key:
@@ -893,7 +893,7 @@ def save_issue(root, *, title, body, template_id, template_version, sources=None
         elif retry_revision:
             raise storage.ConflictError("Сохранённый выпуск больше не найден. Проверьте карточку перед повтором.")
         if series_id is not None:
-            series = _records(root, SERIES, "report_series", _SERIES_FIELDS).get(series_id)
+            series = _records(root, SERIES, "report_series", SERIES_FIELDS).get(series_id)
             if series is None:
                 raise FileNotFoundError("Серия не найдена.")
             anchor, cadence = _series_schedule(series)
@@ -940,7 +940,7 @@ def save_issue(root, *, title, body, template_id, template_version, sources=None
             else:
                 storage.replace_bytes(path, previous, after_bytes)
         else:
-            storage._publish_record(root, fields, rendered, kinds={"report_issue": "Reports"})
+            storage.publish_record(root, fields, rendered, kinds={"report_issue": "Reports"})
             if evidence:
                 state_store.write_domains(root, "report_issue", identifier, {"sources": evidence})
         return {**get_issue(root, identifier), "replayed": False}
@@ -949,7 +949,7 @@ def save_issue(root, *, title, body, template_id, template_version, sources=None
 def _issue_path(root, id):
     _id(id)
     matches = [path for path in storage.iter_markdown_paths(root, folders=("Reports",))
-               if storage._header_has(storage.read_header(path), b"id:", id)]
+               if storage.header_has(storage.read_header(path), b"id:", id)]
     if not matches:
         raise FileNotFoundError("Выпуск не найден.")
     if len(matches) != 1:
@@ -1014,10 +1014,10 @@ def edit_issue(root, id, *, revision, body, sources=None):
     if not isinstance(revision, str) or not revision:
         raise ValueError("Для сохранения нужна прочитанная версия выпуска.")
     body = _text(body, "Текст выпуска", 3 * 1024 * 1024).replace("\r\n", "\n").replace("\r", "\n")
-    with storage._write_lock(root):
+    with storage.write_lock(root):
         path = _issue_path(root, id)
         data = path.read_bytes()
-        record, header = storage._parse_record(path, data, kinds=("report_issue", "weekly_review"), optional_scalars=_ISSUE_FIELDS)
+        record, header = storage.parse_record(path, data, kinds=("report_issue", "weekly_review"), optional_scalars=ISSUE_FIELDS)
         if record["id"] != id or record["revision"] != revision:
             raise storage.ConflictError("Выпуск изменился. Перечитайте его перед сохранением.")
         if (record["type"] == "report_issue" and _editorial_status(record, root=root) in ("final", "posted")
@@ -1032,7 +1032,7 @@ def edit_issue(root, id, *, revision, body, sources=None):
             body, new_sources = _edited_sources(root, {**record, "body": body}, sources, newline)
         if (record["type"] == "report_issue" and record.get("editorial_status") == "final"
                 and record.get("publication_status") != "posted" and (body != record["body"] or new_sources is not None)):
-            header = storage._patch_header(header, record, {"editorial_status": "draft", "finalized_at": None,
+            header = storage.patch_header(header, record, {"editorial_status": "draft", "finalized_at": None,
                                                            "finalized_unavailable": None, "finalized_hash": None})
             header = _approval_history(header, record, root=root)
         if not header.endswith((b"\n", b"\r")):
@@ -1054,11 +1054,11 @@ def edit_issue(root, id, *, revision, body, sources=None):
 def finalize_issue(root, id, *, revision, reviewed_unavailable=None):
     """Approve the draft revision the owner read, preserving the issue and its source appendix."""
     root = Path(root).resolve()
-    with storage._write_lock(root):
+    with storage.write_lock(root):
         path = _issue_path(root, id)
         data = path.read_bytes()
         try:
-            record, header = storage._parse_record(path, data, kinds=("report_issue",), optional_scalars=_ISSUE_FIELDS)
+            record, header = storage.parse_record(path, data, kinds=("report_issue",), optional_scalars=ISSUE_FIELDS)
         except storage.UnmanagedMarkdown:
             raise ValueError("Финализировать можно только черновик выпуска по шаблону.")
         if record["id"] != id or record["revision"] != revision:
@@ -1089,7 +1089,7 @@ def finalize_issue(root, id, *, revision, reviewed_unavailable=None):
         seal = _approval_hash(record, record["body"]) if is_legacy_md else _approval_hash_v2(record, record["body"], saved)
         fields = {"editorial_status": "final", "finalized_at": now, "finalized_hash": seal,
                   "finalized_unavailable": ", ".join(map(str, unavailable)) if unavailable else None}
-        updated_header = storage._patch_header(header, record, fields)
+        updated_header = storage.patch_header(header, record, fields)
         if approval in ("changed", "legacy"):
             updated_header = _approval_history(updated_header, record, root=root)
         updated = updated_header + data[len(header):]

@@ -1,6 +1,6 @@
 """CLI for optional objectives and measured key results."""
 
-from . import brief, search
+from . import brief, text_utils
 
 
 def add_commands(commands):
@@ -113,7 +113,7 @@ def add_commands(commands):
         parser.set_defaults(okr=True)
 
 
-def _summary(record):
+def result_summary(record):
     result = {key: record[key] for key in ("id", "title", "objective", "objectiveId", "planId", "direction", "path", "unit", "target", "targetLine")}
     if record.get("exclusion"):
         result["exclusion"] = record["exclusion"]
@@ -121,7 +121,7 @@ def _summary(record):
     return result
 
 
-def _short_measurement(value):
+def short_measurement(value):
     if value is None:
         return None
     source = value["source"]
@@ -129,7 +129,7 @@ def _short_measurement(value):
             "source": {k: source[k] for k in ("path", "line", "unavailable") if k in source}}
 
 
-def _board_page(board, args):
+def board_page(board, args):
     goals, tasks = board["objectives"], board["items"]
     children = [r for g in goals for r in g["results"]]
     total = {"objectives": len(goals), "results": len(children), "tasks": len(tasks),
@@ -150,8 +150,8 @@ def _board_page(board, args):
     if args.view == "objectives":
         rows = [{k: v for k, v in g.items() if k != "results"} | {"resultsTotal": len(g["results"])} for g in goals]
     elif args.view == "results":
-        rows = [{**_summary(r), "revision": r["revision"], "tasksTotal": len(r["taskIds"]),
-                 "measurement": _short_measurement(r["measurement"]), **_assessment(r)} for r in children]
+        rows = [{**result_summary(r), "revision": r["revision"], "tasksTotal": len(r["taskIds"]),
+                 "measurement": short_measurement(r["measurement"]), **assessment_summary(r)} for r in children]
     elif args.view == "tasks":
         fields = ("id", "title", "path", "kind", "project", "projectTitle", "direction", "directionTitle", "missing",
                   "start", "baseline", "due", "forecast", "completed", "snapshotLine", "exclusion")
@@ -178,13 +178,13 @@ def _board_page(board, args):
             "hierarchyRecorded": board["hierarchyRecorded"], "counts": total, **page}
 
 
-def _criterion_summary(item):
+def criterion_summary(item):
     summary = {k: v for k, v in item.items() if k not in ("history", "baselineHistory", "targetHistory", "resolutionHistory")}
     brief.clip_fields(summary, ("title", "unit"))
     return summary
 
 
-def _assessment(record):
+def assessment_summary(record):
     return {"criteriaMet": record.get("criteriaMet"), "criteriaTotal": len(record.get("criteria", []))}
 
 
@@ -217,7 +217,7 @@ def _criterion_write(service, args):
                                              baseline=args.baseline, revision=args.revision)
     item = next(c for c in card["criteria"] if c["id"] == selected)
     return {"id": card["id"], "revision": card["revision"], "path": card["path"],
-            "criterion": _criterion_summary(item), **_assessment(card)}
+            "criterion": criterion_summary(item), **assessment_summary(card)}
 
 
 def run(root, args):
@@ -238,7 +238,7 @@ def run(root, args):
         if item is None:
             raise FileNotFoundError("Критерий не найден в указанном КР.")
         detail = {"id": card["id"], "path": card["path"], "revision": card["revision"],
-                  "criterion": _criterion_summary(item), **_assessment(card)}
+                  "criterion": criterion_summary(item), **assessment_summary(card)}
         if args.history:
             field = {"measurements": "history", "baselines": "baselineHistory", "targets": "targetHistory"}[args.history]
             detail.update(brief.page(reversed(item[field]), args.limit, args.offset))
@@ -248,19 +248,19 @@ def run(root, args):
     if args.command == "okr-plan":
         from .cycles import resolve_active_plan_id
         plan_id = resolve_active_plan_id(root, args.id or getattr(args, "plan_flag", None))
-        return _board_page(service.board(plan_id), args)
+        return board_page(service.board(plan_id), args)
     if args.command == "okr-objective-create":
         goal = service.create_objective(args.title, direction=args.direction, plan_id=args.plan, request_id=args.request_id)
         brief.clip_fields(goal, ("title",))
         return goal
     if args.command == "okr-list":
-        query = search._normalize(args.match.strip())
+        query = text_utils.normalize(args.match.strip())
         rows = (row for row in service.list(direction=args.direction)
-                if any(query in search._normalize(row[key]) for key in ("title", "objective")))
+                if any(query in text_utils.normalize(row[key]) for key in ("title", "objective")))
         page = brief.page(rows, args.limit, args.offset)
         items = []
         for row in page["items"]:
-            items.append({**_summary(row), "measurement": _short_measurement(row["measurement"])})
+            items.append({**result_summary(row), "measurement": short_measurement(row["measurement"])})
         return {**page, "items": items}
     if args.command == "okr-show":
         target_id = args.id or getattr(args, "id_flag", None)
@@ -274,7 +274,7 @@ def run(root, args):
             except FileNotFoundError:
                 raise FileNotFoundError(f"Ключевой результат или цель не найдены: {target_id}") from None
             page = brief.page(obj["keyResults"], args.limit, args.offset)
-            items = [{**_summary(r), "measurement": _short_measurement(r["measurement"]), "tasksTotal": r["tasksTotal"], **_assessment(r)} for r in page["items"]]
+            items = [{**result_summary(r), "measurement": short_measurement(r["measurement"]), "tasksTotal": r["tasksTotal"], **assessment_summary(r)} for r in page["items"]]
             return {
                 "kind": "objective",
                 "id": obj["id"],
@@ -294,9 +294,9 @@ def run(root, args):
                 brief.clip_fields(project, ("title",))
             return {"id": record["id"], "path": record["path"], "revision": record["revision"], **page}
         if args.criteria:
-            page = brief.page((_criterion_summary(c) for c in record["criteria"]), args.limit, args.offset)
+            page = brief.page((criterion_summary(c) for c in record["criteria"]), args.limit, args.offset)
             return {"id": record["id"], "path": record["path"], "revision": record["revision"],
-                    **_assessment(record), **page}
+                    **assessment_summary(record), **page}
         field = "history" if args.history else "tasks"
         page = brief.page(reversed(record["history"]) if args.history else record["tasks"], args.limit, args.offset)
         if not args.history:
@@ -305,7 +305,7 @@ def run(root, args):
             for row in rows:
                 brief.clip_fields(row, ("title",))
             page["items"] = rows
-        return {**_summary(record), **_assessment(record), "revision": record["revision"], "measurement": record["measurement"],
+        return {**result_summary(record), **assessment_summary(record), "revision": record["revision"], "measurement": record["measurement"],
                 field: page["items"], field + "Total": page["total"], "projectsTotal": len(record["contextProjects"]),
                 "truncated": page["truncated"]}
     if args.command == "okr-create":

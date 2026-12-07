@@ -10,7 +10,8 @@ from unittest.mock import patch
 from urllib.parse import unquote
 
 from second_brain import project_updates, reports, storage
-from second_brain.query import WorkspaceQuery, _line_ref, _state_sources
+from second_brain.citations import line_ref, state_sources
+from second_brain.query import WorkspaceQuery
 from second_brain.vault_check import check_vault
 from second_brain.cycles import Cycles
 from second_brain.planning import Planning
@@ -479,10 +480,10 @@ class Reports(unittest.TestCase):
         project.write_text(project.read_text().replace("status:", 'owner: "Ирина"\nstatus:'))
         record = storage.read_record(project, include_raw=True)
         fields = [{"path": s["path"], "line": s["start"], "quote": s["lines"][0]["text"], "ref": s["ref"]}
-                  for _, s in _state_sources(self.root, project, record)]
+                  for _, s in state_sources(self.root, project, record)]
         issue = self.issue(sources=fields)
         self.assertEqual([s["ref"] for s in issue["sources"]], [s["ref"] for s in fields])
-        owner_source = dict(_state_sources(self.root, project, record))["owner"]
+        owner_source = dict(state_sources(self.root, project, record))["owner"]
         self.assertEqual(record["owner"], "Ирина")
         self.assertIn(owner_source["ref"], [s["ref"] for s in issue["sources"] if s["scope"] == "field"])
         old = self.issue(sources=fields, request_id="legacy")
@@ -492,7 +493,7 @@ class Reports(unittest.TestCase):
             if text.startswith(reports._SOURCE):
                 stored = json.loads(text[len(reports._SOURCE):-4])
                 stored.pop("scope")
-                stored["ref"] = _line_ref(stored["quote"])
+                stored["ref"] = line_ref(stored["quote"])
                 old_lines[n] = reports._SOURCE + storage.comment_json(stored) + " -->"
         old_path.write_text("\n".join(old_lines) + "\n")
         project = project.rename(project.with_name("Переезд базы.md"))

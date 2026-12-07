@@ -10,10 +10,10 @@ plan_transaction -> storage).
 
 from . import storage
 
-_PENDING = storage._PENDING_JOURNAL
-_journal = storage._tx_journal
-_allowed_path = storage._tx_allowed_path
-_read_journal = storage._tx_read_journal
+_PENDING = storage.PENDING_JOURNAL
+_journal = storage.tx_journal
+_allowed_path = storage.tx_allowed_path
+_read_journal = storage.tx_read_journal
 previous_versions = storage.previous_versions
 recover = storage.recover_transaction
 publish = storage.publish_transaction

@@ -20,7 +20,7 @@ class Workspace:
         if not self.root.is_dir() or not any((self.root / folder).is_dir() for folder in storage.KINDS.values()):
             raise ValueError("Укажите существующее хранилище. Для новой папки сначала выполните init.")
 
-    def _summary(self, path, record):
+    def summary(self, path, record):
         relative = path.relative_to(self.root).as_posix()
         result = {"id": record["id"], "type": record["type"], "path": relative}
         fields = {name: field for name, field in FIELDS.items() if name != "projectStart" or record["type"] == "project"}
@@ -64,7 +64,7 @@ class Workspace:
         for path, record in unique:
             kind = record["type"]
             if kind in storage.KINDS:
-                records.append(self._summary(path, record))
+                records.append(self.summary(path, record))
             if kind == "person":
                 people_count += 1
         # The top-down walk inserted each parent before its descendants.
@@ -84,12 +84,12 @@ class Workspace:
         if data is None:
             record = storage.read_record(path, include_raw=True)
         else:
-            record, _ = storage._parse_record(path, data)
+            record, _ = storage.parse_record(path, data)
             record["raw"] = data.decode("utf-8")
         if expected_id is not None and record["id"] != expected_id:
             raise storage.ConflictError("По этому пути теперь другая запись. Обновите карточку.")
         state_store.apply_revision(self.root, record)
-        result = self._summary(path, record)
+        result = self.summary(path, record)
         result["revision"] = record["revision"]
         if record["type"] in ("project", "direction"):
             if (not current and type(line) is int and line > 0 and isinstance(revision, str) and revision != record["revision"]
@@ -141,7 +141,7 @@ class Workspace:
                 or any(not part or part.startswith(".") or "\\" in part or ":" in part
                        or any(ord(char) < 32 for char in part) for part in parts)):
             raise ValueError("Укажите путь к Markdown в папке карточек.")
-        path = None if name_only else storage._inside(self.root, Path(*parts))
+        path = None if name_only else storage.inside_vault(self.root, Path(*parts))
         if archive:
             from .archive_reader import read_path
             return {**read_path(self.root, path), "type": "markdown"}
@@ -156,7 +156,7 @@ class Workspace:
             for folder, kinds in _LINKED_KINDS.items():
                 matches.extend(p for p in storage.iter_markdown_paths(self.root, folders=(folder,))
                                if name_key(p.name) == name and not any(part.startswith(".") for part in p.relative_to(self.root).parts)
-                               and storage._header_matches(storage.read_header(p), b"type:", kinds))
+                               and storage.header_matches(storage.read_header(p), b"type:", kinds))
             if len(matches) > 1:
                 raise ValueError("Найдено несколько файлов с таким именем. Уточните путь в ссылке.")
             if matches:
@@ -167,7 +167,7 @@ class Workspace:
         if kinds:
             # The destination screen handles its own permissions, revision and presentation.
             try:
-                record, _ = storage._parse_record(path, storage.read_header(path), kinds=kinds)
+                record, _ = storage.parse_record(path, storage.read_header(path), kinds=kinds)
             except storage.UnmanagedMarkdown:
                 raise FileNotFoundError(relative) from None
             return {"type": record["type"], "id": record["id"]}
@@ -201,10 +201,10 @@ class Workspace:
         changes = {field: data[name] for name, field in FIELDS.items() if name in data}
         if "body" in data:
             changes["body"] = data["body"]
-        with storage._write_lock(self.root):
+        with storage.write_lock(self.root):
             path = storage.find_record(self.root, record_id)
             raw = path.read_bytes()
-            current, _ = storage._parse_record(path, raw)
+            current, _ = storage.parse_record(path, raw)
             state_store.apply_revision(self.root, current)
             if current["id"] != record_id or current["revision"] != revision:
                 raise storage.ConflictError(f"Файл изменился. Перечитайте запись: {path}")

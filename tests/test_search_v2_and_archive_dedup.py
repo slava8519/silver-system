@@ -219,7 +219,7 @@ class SearchV2AndArchiveDedupTests(unittest.TestCase):
         note_rel = note_path.relative_to(self.root).as_posix()
 
         # Schema documents limits, history enum, match_mode, and ё/е normalization.
-        tools = {t["name"]: t for t in mcp_schemas._tool_definitions()}
+        tools = {t["name"]: t for t in mcp_schemas.tool_definitions()}
         vs_props = tools["vault_search"]["inputSchema"]["properties"]
         self.assertEqual(vs_props["history"]["enum"], ["exclude", "include", "only"])
         self.assertEqual(vs_props["match_mode"]["enum"], ["any", "all"])

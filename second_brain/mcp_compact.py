@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from .text_utils import _normalize, word_stems
+from .text_utils import normalize, word_stems
 
 
 SEARCH_SNIPPET_LEN = 300
@@ -24,7 +24,7 @@ def clip_search_snippet(text, query="", max_len=SEARCH_SNIPPET_LEN):
     if not isinstance(text, str) or len(text) <= max_len:
         return text
     terms = [t for t in word_stems(query or "") if len(t) >= 2]
-    folded = _normalize(text)
+    folded = normalize(text)
     pos = -1
     if terms:
         best = None

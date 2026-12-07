@@ -42,7 +42,7 @@ def _matches(row, query):
     return not query or query in row["title"].casefold()
 
 
-def _activity_page(catalog, args):
+def activity_page(catalog, args):
     collection = "unassignedResults" if args.view == "unassigned" else args.view
     result = []
     query = args.match.strip().casefold()
@@ -91,7 +91,7 @@ def run(root, args):
         return service.set(args.plan_id, args.include or args.exclude, present=args.include is not None,
                            revision=args.revision, actor="ai")
     if args.command == "activity-list":
-        result = _activity_page(ProjectActivity(root).catalog(), args)
+        result = activity_page(ProjectActivity(root).catalog(), args)
     else:
         from .project_gantt import ProjectGantt
         chart = ProjectGantt(root).view(args.id)

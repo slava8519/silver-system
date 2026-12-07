@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from . import brief, storage
 from .planning import Planning
-from .weekly_evidence import _period, build_weekly_evidence
+from .weekly_evidence import review_period, build_weekly_evidence
 
 
 _REPORT_TYPE = "weekly_review"
@@ -32,7 +32,7 @@ _MONTHS = ("января", "февраля", "марта", "апреля", "ма
            "июля", "августа", "сентября", "октября", "ноября", "декабря")
 
 
-def _issue_catalog(root, plan_id=None):
+def issue_catalog(root, plan_id=None):
     """Read report headers; leave free-form reports and owner-edited bodies alone."""
     root = Path(root).resolve()
     issues = []
@@ -46,7 +46,7 @@ def _issue_catalog(root, plan_id=None):
         if not re.search(rb'''(?m)^type:[ \t]*["']?weekly_review["']?[ \t]*(?:\#.*)?\r?$''', raw):
             continue
         try:
-            record, _ = storage._parse_record(path, raw, kinds=(_REPORT_TYPE,),
+            record, _ = storage.parse_record(path, raw, kinds=(_REPORT_TYPE,),
                                               optional_scalars=(*_REPORT_FIELDS, "closed_at"))
             start, end = (date.fromisoformat(record[key]).isoformat() for key in ("period_start", "period_end"))
             if record.get("closed_at"):
@@ -71,7 +71,7 @@ def _issue_catalog(root, plan_id=None):
 
 
 def published_issues(root, plan_id=None):
-    return _issue_catalog(root, plan_id)[0]
+    return issue_catalog(root, plan_id)[0]
 
 
 _LEGACY_ROW_LINK = re.compile(r" · строка ([1-9][0-9]*)\]\(([^()\s]+)#" + quote("Итог цикла") + r"\)")
@@ -92,8 +92,8 @@ def legacy_snapshot_links(root, issue, body):
             if relative not in plans:
                 plans[relative] = {}
                 try:
-                    path = storage._inside(root, relative)
-                    plan, _ = storage._parse_record(path, path.read_bytes(), kinds=("plan",), optional_scalars=(CYCLE_SEAL,))
+                    path = storage.inside_vault(root, relative)
+                    plan, _ = storage.parse_record(path, path.read_bytes(), kinds=("plan",), optional_scalars=(CYCLE_SEAL,))
                     meta = closed_metadata(plan)
                     rows = frozen_rows(plan, meta) if meta else []
                 except (OSError, ValueError):
@@ -114,7 +114,7 @@ def legacy_snapshot_links(root, issue, body):
 
 def _format(root):
     result = {"title": "Недельный обзор", "group_by": "direction"}
-    path = storage._inside(root, _FORMAT_PATH)
+    path = storage.inside_vault(root, _FORMAT_PATH)
     if not path.exists():
         return result
     lines = path.read_text(encoding="utf-8").splitlines()
@@ -126,7 +126,7 @@ def _format(root):
         if key in result:
             if key in seen:
                 raise ValueError(f"Поле {key} повторяется в {_FORMAT_PATH}.")
-            result[key] = storage._scalar(value)
+            result[key] = storage.parse_scalar(value)
             seen.add(key)
     if result["group_by"] not in ("direction", "kind"):
         raise ValueError(f"Для group_by в {_FORMAT_PATH} укажите direction или kind.")
@@ -298,15 +298,15 @@ def weekly_review(root, plan_id, *, start=None, end=None, timezone_name="UTC", g
                   previous=None, save=False, warnings_only=False, limit=brief.DEFAULT_LIMIT, offset=0):
     root = Path(root).resolve()
     origin = _origin(gantt_url)
-    lock = storage._write_lock(root) if save else storage._vault_lock(root, write=False)
+    lock = storage.write_lock(root) if save else storage.vault_lock(root, write=False)
     with lock:
-        issues, claimed = _issue_catalog(root)
+        issues, claimed = issue_catalog(root)
         if save:
             # A published issue stays readable even if its task or source was removed.
             for issue in issues:
                 if issue["planId"] != plan_id or issue["timezone"] != timezone_name:
                     continue
-                period = _period(datetime.fromisoformat(issue["closedAt"]), start, end, timezone_name)
+                period = review_period(datetime.fromisoformat(issue["closedAt"]), start, end, timezone_name)
                 if period == (issue["start"], issue["end"]):
                     if len(claimed[issue["id"]]) > 1:
                         raise storage.ConflictError("Один ID недельного обзора найден в нескольких файлах.")
@@ -325,7 +325,7 @@ def weekly_review(root, plan_id, *, start=None, end=None, timezone_name="UTC", g
         previous_issue, old = _prior_issue(root, issues, data, previous)
         if previous_issue:
             data["facts"] += _changes(old, data["facts"])
-        folder = storage._inside(root, "Reports")
+        folder = storage.inside_vault(root, "Reports")
         if not folder.is_dir():
             raise ValueError("Для обзора нужна папка Reports в выбранном хранилище.")
         warnings = brief.page(data["warnings"], limit, offset if warnings_only else 0)
@@ -341,10 +341,10 @@ def weekly_review(root, plan_id, *, start=None, end=None, timezone_name="UTC", g
                       "plan_id": plan_id, "period_start": data["start"], "period_end": data["end"],
                       "timezone": data["timezone"], "closed_at": data["closedAt"]}
             body = _render(root, folder, title, data, format_, previous_issue, origin)
-            path = storage._publish_record(root, fields, body, kinds={_REPORT_TYPE: "Reports"})
+            path = storage.publish_record(root, fields, body, kinds={_REPORT_TYPE: "Reports"})
             return {**detail, "path": path.relative_to(root).as_posix(), "total": len(data["facts"]),
                     "saved": True, "replayed": False}
-        path = folder / (storage._filename(title) + ".md")
+        path = folder / (storage.safe_filename(title) + ".md")
         if path.exists():
             path = path.with_name(f"{path.stem} ({issue_id}).md")
         page = brief.page(data["facts"], limit, offset)

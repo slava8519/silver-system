@@ -44,16 +44,16 @@ def lines(record, *, hidden=None, root=None):
         if heading:
             level, title, _ = heading
             if not history_level or level <= history_level:
-                summary_log = is_stream and text == project_layout._HISTORY_TITLE
+                summary_log = is_stream and text == project_layout.HISTORY_TITLE
                 journal = is_stream and title.casefold() == "последнее"
                 history_level = level if journal or _HISTORY.fullmatch(title) else 0
             if is_stream and title.casefold() == "архив истории":
                 continue
         if i in visible and number not in hidden:
             yield number, visible[i], bool(history_level)
-        elif summary_log and text.startswith(project_layout._HISTORY) and text.endswith(" -->"):
+        elif summary_log and text.startswith(project_layout.HISTORY_MARKER) and text.endswith(" -->"):
             try:
-                change = json.loads(text[len(project_layout._HISTORY):-4])
+                change = json.loads(text[len(project_layout.HISTORY_MARKER):-4])
                 previous = change["before"]
                 if isinstance(previous, dict) and isinstance(previous.get("text"), str) and previous["text"]:
                     yield number, previous["text"], True

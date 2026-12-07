@@ -149,7 +149,7 @@ def _agents_instructions(language: str) -> bytes:
 
 
 def _load_existing_manifest(root: Path) -> dict[str, str]:
-    path = storage._inside(root, MANIFEST_PATH)
+    path = storage.inside_vault(root, MANIFEST_PATH)
     if not path.is_file():
         return {}
     try:
@@ -204,13 +204,13 @@ def install_skills(root: Path, *, language: str | None = None, force: bool = Fal
         + "\n"
     ).encode("utf-8")
 
-    with storage._write_lock(root):
+    with storage.write_lock(root):
         previous = _load_existing_manifest(root)
         conflicts = []
         planned: list[tuple[Path, bytes | None, bytes]] = []
 
         for rel, after in payload.items():
-            target = storage._inside(root, rel)
+            target = storage.inside_vault(root, rel)
             before = target.read_bytes() if target.is_file() else None
             if before == after:
                 continue
@@ -230,7 +230,7 @@ def install_skills(root: Path, *, language: str | None = None, force: bool = Fal
             )
 
         # AGENTS.md and CLAUDE.md (never overwrite user-owned text; append only if missing).
-        agents_path = storage._inside(root, "AGENTS.md")
+        agents_path = storage.inside_vault(root, "AGENTS.md")
         agents_before = agents_path.read_bytes() if agents_path.is_file() else None
         agents_block = _agents_instructions(locale)
         if agents_before is None:
@@ -240,7 +240,7 @@ def install_skills(root: Path, *, language: str | None = None, force: bool = Fal
             extra = agents_block.replace(b"\n", nl)
             planned.append((agents_path, agents_before, agents_before + (nl * 2 if agents_before else b"") + extra))
 
-        claude_path = storage._inside(root, "CLAUDE.md")
+        claude_path = storage.inside_vault(root, "CLAUDE.md")
         claude_before = claude_path.read_bytes() if claude_path.is_file() else None
         if claude_before is None:
             planned.append((claude_path, None, b"@AGENTS.md\n"))
@@ -248,7 +248,7 @@ def install_skills(root: Path, *, language: str | None = None, force: bool = Fal
             nl = b"\r\n" if b"\r\n" in claude_before else b"\n"
             planned.append((claude_path, claude_before, claude_before + (nl * 2 if claude_before else b"") + b"@AGENTS.md" + nl))
 
-        manifest_target = storage._inside(root, MANIFEST_PATH)
+        manifest_target = storage.inside_vault(root, MANIFEST_PATH)
         manifest_before = manifest_target.read_bytes() if manifest_target.is_file() else None
         if manifest_before != manifest_bytes:
             planned.append((manifest_target, manifest_before, manifest_bytes))

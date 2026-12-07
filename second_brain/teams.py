@@ -10,19 +10,19 @@ import uuid
 from . import brief, link_sections, people, plan_transaction, state_store, storage
 
 
-_GROUPS = {"team": "People/Groups"}
-_PROFILE = "Settings/Owner.md"
-_ROSTER = ("<!-- team-members -->", "<!-- /team-members -->")
-_CONTEXT = ("<!-- owner-context -->", "<!-- /owner-context -->")
-_SUMMARY_HEADING = "## О подразделении"
-_PARENT_HEADING = "## Подчинение"
-_LEADS_HEADING = "## Руководитель"
-_ROSTER_HEADING = "## Участники"
+TEAM_KINDS = {"team": "People/Groups"}
+OWNER_PROFILE_PATH = "Settings/Owner.md"
+ROSTER_MARKERS = ("<!-- team-members -->", "<!-- /team-members -->")
+CONTEXT_MARKERS = ("<!-- owner-context -->", "<!-- /owner-context -->")
+SUMMARY_HEADING = "## О подразделении"
+PARENT_HEADING = "## Подчинение"
+LEADS_HEADING = "## Руководитель"
+ROSTER_HEADING = "## Участники"
 _CONTEXT_HEADING = "## Контекст для ИИ"
 _TEAM_HEADER_SHARED_KEYS = ("title", "aliases", "group_kind", "status")
 
 
-def _validate_summary(value):
+def validate_summary(value):
     if value is None:
         return None
     if not isinstance(value, str) or "\0" in value:
@@ -41,7 +41,7 @@ def _validate_summary(value):
 def read_group_summary(root, record):
     """Read optional `## О подразделении` summary (1-3 lines) or fallback to Settings/State/teams/."""
     lines = record["body"].splitlines()
-    window = link_sections.section_window(lines, _SUMMARY_HEADING)
+    window = link_sections.section_window(lines, SUMMARY_HEADING)
     if window is not None:
         _, body_start, end = window
         code, _ = people.fenced_lines([line.rstrip("\r\n") for line in lines], comments=False)
@@ -67,7 +67,7 @@ def read_group_parent(root, path, record):
             Path(root),
             Path(path),
             lines,
-            _PARENT_HEADING,
+            PARENT_HEADING,
             allowed_kinds=("team",),
             target_prefixes=("People/",),
             state_items=state_items,
@@ -100,7 +100,7 @@ def read_group_leads(root, path, record):
             Path(root),
             Path(path),
             lines,
-            _LEADS_HEADING,
+            LEADS_HEADING,
             allowed_kinds=("person",),
             target_prefixes=("People/",),
             state_items=state_items,
@@ -142,10 +142,10 @@ def _short_focus(value, max_len=80):
     return text[: max_len - 1].rstrip(" ,;:-") + "…"
 
 
-def _lead_brief(lead_id, people_map):
+def lead_brief(lead_id, people_map):
     person = people_map.get(lead_id)
     if person is None:
-        return _missing(lead_id)
+        return missing_entity(lead_id)
     row = {"id": person["id"], "name": person["name"], "path": person["path"]}
     if person.get("role"):
         row["role"] = person["role"]
@@ -163,7 +163,7 @@ def resolve_manager(person_id, people_map, teams_map, *, primary_team_id=None):
     if explicit_id and explicit_id != person_id:
         target = people_map.get(explicit_id)
         if target is None:
-            return {**_missing(explicit_id), "via": "explicit"}
+            return {**missing_entity(explicit_id), "via": "explicit"}
         return {
             "id": target["id"],
             "name": target["name"],
@@ -183,7 +183,7 @@ def resolve_manager(person_id, people_map, teams_map, *, primary_team_id=None):
         chosen_id = active[0] if active else leads[0]
         target = people_map.get(chosen_id)
         if target is None:
-            return _missing(chosen_id)
+            return missing_entity(chosen_id)
         return {
             "id": target["id"],
             "name": target["name"],
@@ -249,7 +249,7 @@ def build_org_path(team_id, teams_map, people_map):
             "name": unit["name"],
             "path": unit["path"],
             **({"groupKind": unit["groupKind"]} if unit.get("groupKind") else {}),
-            "leads": [_lead_brief(lid, people_map) for lid in unit.get("leadIds", ())],
+            "leads": [lead_brief(lid, people_map) for lid in unit.get("leadIds", ())],
         })
         cur = unit.get("parentId")
     chain.reverse()
@@ -277,7 +277,7 @@ def build_sub_teams(owner_id, primary_team_id, teams_map, people_map):
                 "path": unit["path"],
                 **({"groupKind": unit["groupKind"]} if unit.get("groupKind") else {}),
                 "memberCount": len(unit.get("memberIds", ())),
-                "leads": [_lead_brief(lid, people_map) for lid in unit.get("leadIds", ())],
+                "leads": [lead_brief(lid, people_map) for lid in unit.get("leadIds", ())],
             })
     return children
 
@@ -423,7 +423,7 @@ def format_owner_anchor_block(anchor, *, max_chars=1200):
 
 
 def _string(value, label):
-    if not people._single_line(value):
+    if not people.is_single_line(value):
         raise ValueError(f"Укажите {label} одной непустой строкой.")
     return value
 
@@ -433,7 +433,7 @@ def _paging(limit, offset):
         raise ValueError("Укажите размер страницы от 1 до 100 и неотрицательное смещение.")
 
 
-def _bounds(lines, markers):
+def marker_bounds(lines, markers):
     starts = [i for i, line in enumerate(lines) if line.rstrip("\r\n") == markers[0]]
     ends = [i for i, line in enumerate(lines) if line.rstrip("\r\n") == markers[1]]
     if not starts and not ends:
@@ -443,7 +443,7 @@ def _bounds(lines, markers):
     return starts[0], ends[0]
 
 
-def _link_marker(line, kind):
+def link_marker(line, kind):
     prefix = f"<!-- {kind}-id:"
     if prefix not in line:
         return None
@@ -453,9 +453,9 @@ def _link_marker(line, kind):
     return match
 
 
-def _remove_link(lines, index, kind):
+def remove_marked_link(lines, index, kind):
     line = lines[index]
-    marker = _link_marker(line, kind)
+    marker = link_marker(line, kind)
     before, after = line[:marker.start()].rstrip(), line[marker.end():]
     prefix = {"owner": "Моя карточка — ", "team": "Моя команда — ", "person": "- "}[kind]
     # A plain generated link can be removed. Preserve any hand-edited prose
@@ -471,25 +471,25 @@ def _remove_link(lines, index, kind):
 
 def _links(lines, markers, kinds):
     """Read only the marked links; preserve arbitrary owner prose around them."""
-    bounds = _bounds(lines, markers)
+    bounds = marker_bounds(lines, markers)
     links = {}
     if bounds:
         for i in range(bounds[0] + 1, bounds[1]):
-            found = [(kind, marker) for kind in kinds if (marker := _link_marker(lines[i], kind))]
+            found = [(kind, marker) for kind in kinds if (marker := link_marker(lines[i], kind))]
             if not found:
                 continue
             if len(found) > 1:
                 raise storage.ConflictError("Для каждой связи в Markdown нужна отдельная строка.")
             kind, marker = found[0]
             identifier = _string(unquote(marker[1], errors="strict"), "ID")
-            key = identifier if markers == _ROSTER else kind
+            key = identifier if markers == ROSTER_MARKERS else kind
             if key in links:
                 raise storage.ConflictError("Одна связь дважды указана в Markdown.")
             links[key] = (identifier, i)
     return links, bounds
 
 
-def _ensure_section(lines, bounds, heading, markers, newline):
+def ensure_section(lines, bounds, heading, markers, newline):
     if bounds:
         return bounds[1]
     if lines and not lines[-1].endswith(("\r", "\n")):
@@ -498,11 +498,11 @@ def _ensure_section(lines, bounds, heading, markers, newline):
     return len(lines) - 1
 
 
-def _strip_legacy_team_markers(lines):
+def strip_legacy_team_markers(lines):
     out = []
     for line in lines:
         stripped = line.rstrip("\r\n")
-        if stripped in _ROSTER:
+        if stripped in ROSTER_MARKERS:
             continue
         ending = line[len(stripped):]
         cleaned = re.sub(r"\s+<!-- person-id: [A-Za-z0-9._~%\-]+ -->\s*$", "", stripped)
@@ -510,11 +510,11 @@ def _strip_legacy_team_markers(lines):
     lines[:] = out
 
 
-def _strip_legacy_owner_markers(lines):
+def strip_legacy_owner_markers(lines):
     out = []
     for line in lines:
         stripped = line.rstrip("\r\n")
-        if stripped in _CONTEXT:
+        if stripped in CONTEXT_MARKERS:
             continue
         ending = line[len(stripped):]
         cleaned = re.sub(r"\s+<!-- (?:owner|team)-id: [A-Za-z0-9._~%\-]+ -->\s*$", "", stripped)
@@ -526,8 +526,8 @@ def read_group_links(root, path, record):
     """Read group members from legacy markers OR clean CommonMark + Settings/State/teams/."""
     body = record["body"]
     lines = body.splitlines()
-    if _ROSTER[0] in body or _ROSTER[1] in body or "<!-- person-id:" in body:
-        return _links(lines, _ROSTER, ("person",))
+    if ROSTER_MARKERS[0] in body or ROSTER_MARKERS[1] in body or "<!-- person-id:" in body:
+        return _links(lines, ROSTER_MARKERS, ("person",))
     state_items = None
     if root is not None and record.get("id"):
         present, raw = state_store.get_domain(root, "team", record["id"], "members")
@@ -538,7 +538,7 @@ def read_group_links(root, path, record):
             Path(root),
             Path(path),
             lines,
-            _ROSTER_HEADING,
+            ROSTER_HEADING,
             allowed_kinds=("person",),
             target_prefixes=("People/",),
             state_items=state_items,
@@ -558,8 +558,8 @@ def read_group_links(root, path, record):
 def read_owner_links(root, path, lines):
     """Read owner/team links from Settings/Owner.md (legacy markers OR pure CommonMark + Settings/State/owner/)."""
     joined = "".join(lines) if lines and lines[0].endswith(("\n", "\r")) else "\n".join(lines)
-    if _CONTEXT[0] in joined or _CONTEXT[1] in joined or "<!-- owner-id:" in joined or "<!-- team-id:" in joined:
-        return _links(lines, _CONTEXT, ("owner", "team"))
+    if CONTEXT_MARKERS[0] in joined or CONTEXT_MARKERS[1] in joined or "<!-- owner-id:" in joined or "<!-- team-id:" in joined:
+        return _links(lines, CONTEXT_MARKERS, ("owner", "team"))
     owner_state = state_store.read_state(Path(root), "owner", "profile") if root is not None else None
     window = link_sections.section_window(lines, _CONTEXT_HEADING)
     refs = {}
@@ -601,20 +601,20 @@ def read_owner_links(root, path, lines):
     return refs, window
 
 
-def _identity_link(link, identifier):
+def identity_link(link, identifier):
     return link + " (" + storage.markdown_label(identifier) + ")"
 
 
-def _missing(identifier):
+def missing_entity(identifier):
     return {"id": identifier, "name": None, "path": None, "missing": True}
 
 
-def _require_revision(revision):
+def require_revision(revision):
     if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{64}", revision):
         raise ValueError("Укажите прочитанную ревизию записи.")
 
 
-def _check_revision(revision, expected):
+def check_revision(revision, expected):
     if revision != expected:
         raise storage.ConflictError("Запись изменилась. Перечитайте её перед сохранением.")
 
@@ -626,13 +626,13 @@ class Teams:
         if not any((self.root / folder).is_dir() for folder in ("People", *storage.KINDS.values())):
             raise ValueError("Сначала подготовьте хранилище командой init.")
 
-    def _groups(self, identifiers=None):
+    def groups(self, identifiers=None):
         seen = set()
         previous = plan_transaction.previous_versions(self.root)
         for path in self.people.paths(identifiers):
             data = previous[path][0] if path in previous else path.read_bytes()
             try:
-                record, header = storage._parse_record(path, data, kinds=_GROUPS)
+                record, header = storage.parse_record(path, data, kinds=TEAM_KINDS)
             except storage.UnmanagedMarkdown:
                 continue
             identifier = _string(record["id"], "ID группы")
@@ -645,19 +645,19 @@ class Teams:
 
     def card_paths(self):
         """Yield group cards for folder inventory without counting them as people."""
-        for path, _, _, _ in self._groups():
+        for path, _, _, _ in self.groups():
             yield path
 
     def _group(self, identifier):
         identifier = _string(identifier, "ID группы")
-        matches = [entry for entry in self._groups({identifier}) if entry[2]["id"] == identifier]
+        matches = [entry for entry in self.groups({identifier}) if entry[2]["id"] == identifier]
         if not matches:
             raise FileNotFoundError(f"Группа не найдена: {identifier}")
         return matches[0]
 
     def _person(self, identifier):
-        path, _, record = self.people._locate(identifier)
-        return self.people._summary(path, record)
+        path, _, record = self.people.locate(identifier)
+        return self.people.summary(path, record)
 
     def _group_summary(self, path, record):
         summary_text, _ = read_group_summary(self.root, record)
@@ -700,7 +700,7 @@ class Teams:
         validated_status = storage.validate_person_status(status)
         validated_contacts = storage.validate_contacts(contacts)
         if aliases is not None:
-            if not isinstance(aliases, list) or not all(people._single_line(a) for a in aliases):
+            if not isinstance(aliases, list) or not all(people.is_single_line(a) for a in aliases):
                 raise ValueError("Укажите список дополнительных имён человека.")
             aliases = [a.strip() for a in aliases]
         for val, label in ((role, "должность"), (focus, "фокус"), (external_id, "external_id")):
@@ -725,22 +725,22 @@ class Teams:
             fields["external_id"] = external_id.strip()
         target_dir = people.DIRECTORY_FOLDER if placement == "directory" else "People"
         kinds = {"person": target_dir}
-        with storage._write_lock(self.root):
+        with storage.write_lock(self.root):
             try:
-                entry = self.people._locate(identifier)
+                entry = self.people.locate(identifier)
             except FileNotFoundError:
                 mgr_row = None
                 if manager is not None:
                     if manager == identifier:
                         raise ValueError("Человек не может быть собственным руководителем.")
                     mgr_row = self._person(manager)
-                folder = storage._inside(self.root, target_dir)
+                folder = storage.inside_vault(self.root, target_dir)
                 folder.mkdir(parents=True, exist_ok=True)
                 body = "# " + storage.markdown_label(name) + "\n"
                 if mgr_row is not None:
                     mgr_link = self._markdown_link(mgr_row, folder)
-                    body += f"\n{people._MANAGER_HEADING}\n\n- {mgr_link}\n"
-                created_path = storage._publish_record(self.root, fields, body, kinds=kinds)
+                    body += f"\n{people.MANAGER_HEADING}\n\n- {mgr_link}\n"
+                created_path = storage.publish_record(self.root, fields, body, kinds=kinds)
                 if mgr_row is not None:
                     state_store.write_domain(
                         self.root, "person", identifier, "manager",
@@ -771,9 +771,9 @@ class Teams:
             raise ValueError("Ключ запроса должен занимать до 128 символов.")
         validated_kind = storage.validate_group_kind(group_kind)
         validated_status = storage.validate_team_status(status)
-        validated_summary = _validate_summary(summary)
+        validated_summary = validate_summary(summary)
         if aliases is not None:
-            if not isinstance(aliases, list) or not all(people._single_line(a) for a in aliases):
+            if not isinstance(aliases, list) or not all(people.is_single_line(a) for a in aliases):
                 raise ValueError("Укажите список алиасов подразделения.")
             aliases = [a.strip() for a in aliases]
         if external_id is not None:
@@ -782,7 +782,7 @@ class Teams:
             parent = _string(parent, "ID родительского подразделения")
         lead_ids = []
         if leads is not None:
-            if not isinstance(leads, list) or not all(people._single_line(pid) for pid in leads):
+            if not isinstance(leads, list) or not all(people.is_single_line(pid) for pid in leads):
                 raise ValueError("Укажите список ID руководителей подразделения.")
             lead_ids = list(dict.fromkeys(leads))
         identifier = str(uuid.uuid5(uuid.NAMESPACE_URL, f"second-brain/direct/team/{key}"))
@@ -796,11 +796,11 @@ class Teams:
             fields["status"] = validated_status
         if external_id is not None:
             fields["external_id"] = external_id
-        with storage._write_lock(self.root):
+        with storage.write_lock(self.root):
             try:
                 entry = self._group(identifier)
             except FileNotFoundError:
-                folder = storage._inside(self.root, _GROUPS["team"])
+                folder = storage.inside_vault(self.root, TEAM_KINDS["team"])
                 folder.mkdir(parents=True, exist_ok=True)
                 parent_row = None
                 if parent is not None:
@@ -811,15 +811,15 @@ class Teams:
                 lead_rows = [self._person(pid) for pid in lead_ids]
                 parts = ["# " + storage.markdown_label(name)]
                 if validated_summary:
-                    parts.append(f"{_SUMMARY_HEADING}\n\n{validated_summary}")
+                    parts.append(f"{SUMMARY_HEADING}\n\n{validated_summary}")
                 if parent_row is not None:
-                    parts.append(f"{_PARENT_HEADING}\n\n- {self._markdown_link(parent_row, folder)}")
+                    parts.append(f"{PARENT_HEADING}\n\n- {self._markdown_link(parent_row, folder)}")
                 if lead_rows:
                     lead_lines = "\n".join("- " + self._markdown_link(row, folder) for row in lead_rows)
-                    parts.append(f"{_LEADS_HEADING}\n\n{lead_lines}")
-                parts.append(_ROSTER_HEADING)
+                    parts.append(f"{LEADS_HEADING}\n\n{lead_lines}")
+                parts.append(ROSTER_HEADING)
                 body = "\n\n".join(parts) + "\n"
-                storage._publish_record(self.root, fields, body, kinds=_GROUPS)
+                storage.publish_record(self.root, fields, body, kinds=TEAM_KINDS)
                 state_payload = {}
                 if parent_row is not None:
                     state_payload["parent"] = {"id": parent_row["id"], "path": parent_row["path"]}
@@ -846,8 +846,8 @@ class Teams:
             raise ValueError("Укажите фрагмент названия группы.")
         term = match.strip().casefold()
         rows = []
-        with storage._vault_lock(self.root, write=False):
-            for path, _, record, _ in self._groups():
+        with storage.vault_lock(self.root, write=False):
+            for path, _, record, _ in self.groups():
                 summary_text, _ = read_group_summary(self.root, record)
                 searchable = [record["title"], *record["aliases"], summary_text or ""]
                 if term and not any(term in text.casefold() for text in searchable if text):
@@ -883,7 +883,7 @@ class Teams:
 
     def show(self, identifier, *, limit=20, offset=0):
         _paging(limit, offset)
-        with storage._vault_lock(self.root, write=False):
+        with storage.vault_lock(self.root, write=False):
             path, _, record, _ = self._group(identifier)
             return self._detail(path, record, limit, offset)
 
@@ -893,11 +893,11 @@ class Teams:
         parent_id, parent_idx, _, _ = read_group_parent(self.root, path, record)
         page = brief.page(links.values(), limit, offset)
         wanted = {key for key, _ in page["items"]} | set(leads_map.keys())
-        people_by_id = {r["id"]: self.people._summary(p, r) for p, _, r in self.people._cards(self.people.paths(wanted))
+        people_by_id = {r["id"]: self.people.summary(p, r) for p, _, r in self.people.cards(self.people.paths(wanted))
                         if r["id"] in wanted} if wanted else {}
-        members = [{**people_by_id.get(key, _missing(key)), "line": record["body_start"] + max(i, 0)}
+        members = [{**people_by_id.get(key, missing_entity(key)), "line": record["body_start"] + max(i, 0)}
                    for key, i in page["items"]]
-        leads = [{**people_by_id.get(key, _missing(key)), "line": record["body_start"] + max(i, 0)}
+        leads = [{**people_by_id.get(key, missing_entity(key)), "line": record["body_start"] + max(i, 0)}
                  for key, i in leads_map.values()]
         parent_info = None
         if parent_id is not None:
@@ -911,7 +911,7 @@ class Teams:
                     **({"line": p_line} if p_line is not None else {}),
                 }
             except FileNotFoundError:
-                parent_info = {**_missing(parent_id), **({"line": p_line} if p_line is not None else {})}
+                parent_info = {**missing_entity(parent_id), **({"line": p_line} if p_line is not None else {})}
         return {
             **self._group_summary(path, record),
             "parent": parent_info,
@@ -928,9 +928,9 @@ class Teams:
 
     def _save_group(self, path, before, header, lines, *, group_id, state_updates=None, extra_tx=()):
         after = header + "".join(lines).encode()
-        saved, _ = storage._parse_record(path, after, kinds=_GROUPS)
+        saved, _ = storage.parse_record(path, after, kinds=TEAM_KINDS)
         tx = [(path, before, after), *extra_tx]
-        state_bytes = state_store._UNSET
+        state_bytes = state_store.UNSET
         if state_updates:
             s_path, s_before, s_after = state_store.prepare_domains(self.root, "team", group_id, state_updates)
             if s_after != s_before:
@@ -951,10 +951,10 @@ class Teams:
             raise ValueError(f"Неподдерживаемые поля подразделения: {', '.join(sorted(unknown))}.")
         if not changes:
             raise ValueError("Укажите хотя бы одно поле для обновления подразделения.")
-        _require_revision(revision)
-        with storage._write_lock(self.root):
+        require_revision(revision)
+        with storage.write_lock(self.root):
             path, before, record, header = self._group(identifier)
-            _check_revision(revision, record["revision"])
+            check_revision(revision, record["revision"])
             newline = storage.header_newline(header)
             lines = record["body"].splitlines(keepends=True)
             header_patch = {}
@@ -975,7 +975,7 @@ class Teams:
                 aliases = changes["aliases"]
                 if aliases is None:
                     aliases = []
-                if not isinstance(aliases, list) or not all(people._single_line(a) for a in aliases):
+                if not isinstance(aliases, list) or not all(people.is_single_line(a) for a in aliases):
                     raise ValueError("Укажите список алиасов подразделения.")
                 cleaned_aliases = [a.strip() for a in aliases]
                 if cleaned_aliases != record["aliases"]:
@@ -1002,13 +1002,13 @@ class Teams:
                     log_parts.append("Обновлён external_id")
                 state_updates["externalId"] = ext_val
             if "summary" in changes:
-                sum_val = _validate_summary(changes["summary"])
+                sum_val = validate_summary(changes["summary"])
                 link_sections.replace_section_content(
                     lines,
-                    _SUMMARY_HEADING,
+                    SUMMARY_HEADING,
                     sum_val.splitlines() if sum_val else None,
                     newline,
-                    before_headings=(_PARENT_HEADING, _LEADS_HEADING, _ROSTER_HEADING),
+                    before_headings=(PARENT_HEADING, LEADS_HEADING, ROSTER_HEADING),
                 )
                 state_updates["summary"] = sum_val
                 log_parts.append("Обновлено описание подразделения")
@@ -1018,44 +1018,44 @@ class Teams:
                     new_parent = _string(new_parent, "ID родительского подразделения")
                     p_path, _, p_rec, _ = self._group(new_parent)
                     parent_map = {}
-                    for gp, _, gr, _ in self._groups():
+                    for gp, _, gr, _ in self.groups():
                         gp_parent, _, _, _ = read_group_parent(self.root, gp, gr)
                         parent_map[gr["id"]] = gp_parent
                     check_parent_cycle(parent_map, identifier, new_parent)
                     p_row = {"id": p_rec["id"], "name": p_rec["title"], "path": p_path.relative_to(self.root).as_posix()}
                     link_sections.replace_section_content(
                         lines,
-                        _PARENT_HEADING,
+                        PARENT_HEADING,
                         ["- " + self._markdown_link(p_row, path.parent)],
                         newline,
-                        before_headings=(_LEADS_HEADING, _ROSTER_HEADING),
+                        before_headings=(LEADS_HEADING, ROSTER_HEADING),
                     )
                     state_updates["parent"] = {"id": p_row["id"], "path": p_row["path"]}
-                    log_parts.append("Родитель → " + _identity_link(self._markdown_link(p_row, path.parent), new_parent))
+                    log_parts.append("Родитель → " + identity_link(self._markdown_link(p_row, path.parent), new_parent))
                 else:
-                    link_sections.replace_section_content(lines, _PARENT_HEADING, None, newline)
+                    link_sections.replace_section_content(lines, PARENT_HEADING, None, newline)
                     state_updates["parent"] = None
                     log_parts.append("Снято подчинение")
             if "leads" in changes:
                 raw_leads = changes["leads"]
                 if raw_leads is None:
                     raw_leads = []
-                if not isinstance(raw_leads, list) or not all(people._single_line(pid) for pid in raw_leads):
+                if not isinstance(raw_leads, list) or not all(people.is_single_line(pid) for pid in raw_leads):
                     raise ValueError("Укажите список ID руководителей подразделения.")
                 lead_ids = list(dict.fromkeys(raw_leads))
                 lead_rows = [self._person(pid) for pid in lead_ids]
                 lead_lines = ["- " + self._markdown_link(row, path.parent) for row in lead_rows]
                 link_sections.replace_section_content(
                     lines,
-                    _LEADS_HEADING,
+                    LEADS_HEADING,
                     lead_lines or None,
                     newline,
-                    before_headings=(_ROSTER_HEADING,),
+                    before_headings=(ROSTER_HEADING,),
                 )
                 state_updates["leads"] = [{"id": r["id"], "path": r["path"]} for r in lead_rows]
                 log_parts.append(f"Обновлены руководители ({len(lead_rows)})")
 
-            new_header = storage._patch_header(header, record, header_patch)
+            new_header = storage.patch_header(header, record, header_patch)
             if log_parts:
                 stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
                 hist = self._group_history(identifier)
@@ -1067,14 +1067,14 @@ class Teams:
             )
 
     def rename(self, identifier, name, revision):
-        _require_revision(revision)
+        require_revision(revision)
         name = _string(name, "название группы").strip()
-        with storage._write_lock(self.root):
+        with storage.write_lock(self.root):
             path, before, record, header = self._group(identifier)
             profile_edits = self._renamed_profile_link(identifier, path, name)
             if record["title"] != name:
-                _check_revision(revision, record["revision"])
-                header = storage._patch_header(header, record, {"title": name})
+                check_revision(revision, record["revision"])
+                header = storage.patch_header(header, record, {"title": name})
                 old = "# " + storage.markdown_label(record["title"])
                 lines = record["body"].splitlines(keepends=True)
                 if lines and lines[0].rstrip("\r\n") == old:
@@ -1093,7 +1093,7 @@ class Teams:
             return self._detail(path, record)
 
     def _renamed_profile_link(self, identifier, group_path, name):
-        path, data, lines, refs, _ = self._profile(selected_team=identifier)
+        path, data, lines, refs, _ = self.owner_profile(selected_team=identifier)
         if "team" not in refs or refs["team"][0] != identifier:
             return ()
         index = refs["team"][1]
@@ -1101,7 +1101,7 @@ class Teams:
             return ()
         row = lines[index]
         link = storage.markdown_link(name, group_path, path.parent)
-        marker = _link_marker(row, "team")
+        marker = link_marker(row, "team")
         if marker is not None:
             before = row[:marker.start()]
             if before.endswith(link + " "):
@@ -1139,7 +1139,7 @@ class Teams:
         if kind in ("person", "owner"):
             return self._person(identifier)
         path, _, record, _ = self._group(identifier)
-        return self.people._summary(path, record)
+        return self.people.summary(path, record)
 
     def _previous_identity(self, kind, identifier, directory):
         # Audit only the canonical identity even if the owner added a private
@@ -1148,20 +1148,20 @@ class Teams:
             row = self._identity(kind, identifier)
         except FileNotFoundError:
             return storage.markdown_label(identifier)
-        return _identity_link(self._markdown_link(row, directory), identifier)
+        return identity_link(self._markdown_link(row, directory), identifier)
 
     def member(self, identifier, person_id, *, present, revision):
-        _require_revision(revision)
+        require_revision(revision)
         person_id = _string(person_id, "ID человека")
         if type(present) is not bool:
             raise ValueError("Укажите, нужно добавить человека в группу или исключить.")
-        with storage._write_lock(self.root):
+        with storage.write_lock(self.root):
             path, before, record, header = self._group(identifier)
             lines = record["body"].splitlines(keepends=True)
-            is_legacy = _ROSTER[0] in record["body"] or _ROSTER[1] in record["body"] or "<!-- person-id:" in record["body"]
+            is_legacy = ROSTER_MARKERS[0] in record["body"] or ROSTER_MARKERS[1] in record["body"] or "<!-- person-id:" in record["body"]
             links, _ = read_group_links(self.root, path, record)
             if (person_id in links) != present:
-                _check_revision(revision, record["revision"])
+                check_revision(revision, record["revision"])
                 newline = storage.header_newline(header)
                 extra_paths = {}
                 if present:
@@ -1169,15 +1169,15 @@ class Teams:
                     extra_paths[person_id] = person["path"]
                     link = self._markdown_link(person, path.parent)
                     if is_legacy:
-                        _strip_legacy_team_markers(lines)
-                    link_sections.insert_clean_link(lines, _ROSTER_HEADING, "- " + link, newline)
-                    change = "Добавлен участник · " + _identity_link(link, person_id)
+                        strip_legacy_team_markers(lines)
+                    link_sections.insert_clean_link(lines, ROSTER_HEADING, "- " + link, newline)
+                    change = "Добавлен участник · " + identity_link(link, person_id)
                     new_ids = [*links.keys(), person_id]
                 else:
                     idx = links[person_id][1]
                     if is_legacy and idx >= 0:
-                        _remove_link(lines, idx, "person")
-                        _strip_legacy_team_markers(lines)
+                        remove_marked_link(lines, idx, "person")
+                        strip_legacy_team_markers(lines)
                     elif idx >= 0:
                         found = link_sections.extract_line_links(self.root, path.parent, lines[idx].rstrip("\r\n"))
                         norm_rel = next((n for _, _, n in found if n.startswith("People/")), None)
@@ -1210,8 +1210,8 @@ class Teams:
                 )
             return self._detail(path, record)
 
-    def _profile(self, *, selected_team=None):
-        path = storage._inside(self.root, _PROFILE)
+    def owner_profile(self, *, selected_team=None):
+        path = storage.inside_vault(self.root, OWNER_PROFILE_PATH)
         previous = plan_transaction.previous_versions(self.root)
         if path in previous:
             data = previous[path][0]
@@ -1226,24 +1226,24 @@ class Teams:
 
     def link_fragment(self, relative, start, end):
         """Expose one current link or shared profile/unit line from Owner.md, a team, or a person card."""
-        with storage._vault_lock(self.root, write=False):
-            if relative.as_posix() == _PROFILE:
-                path, _, lines, refs, _ = self._profile()
+        with storage.vault_lock(self.root, write=False):
+            if relative.as_posix() == OWNER_PROFILE_PATH:
+                path, _, lines, refs, _ = self.owner_profile()
                 links = [(kind, key, i) for kind, (key, i) in refs.items() if i >= 0]
                 first, command = 1, "owner-context"
                 extra_lines = {}
             elif (relative.parts[:1] == ("People",) and relative.suffix.lower() == ".md"
                   and all(not part.startswith(".") for part in relative.parts)):
-                path = storage._inside(self.root, relative)
+                path = storage.inside_vault(self.root, relative)
                 if not path.is_file():
                     return None
                 raw_bytes = path.read_bytes()
                 try:
-                    record, _ = storage._parse_record(path, raw_bytes, kinds=_GROUPS)
+                    record, _ = storage.parse_record(path, raw_bytes, kinds=TEAM_KINDS)
                 except storage.UnmanagedMarkdown:
                     # Check if this is a canonical person card with shared YAML or ## Руководитель line.
                     try:
-                        p_record, _ = storage._parse_record(path, raw_bytes, kinds={"person"})
+                        p_record, _ = storage.parse_record(path, raw_bytes, kinds={"person"})
                     except (storage.UnmanagedMarkdown, ValueError):
                         return None
                     if start == end:
@@ -1273,7 +1273,7 @@ class Teams:
                         if key == "status" and not record.get("status"):
                             continue
                         extra_lines[line_no] = raw_lines[line_no - 1].rstrip()
-                sum_win = link_sections.section_window(lines, _SUMMARY_HEADING)
+                sum_win = link_sections.section_window(lines, SUMMARY_HEADING)
                 if sum_win is not None:
                     _, b_start, b_end = sum_win
                     code, _ = people.fenced_lines([l.rstrip("\r\n") for l in lines], comments=False)
@@ -1285,7 +1285,7 @@ class Teams:
             for kind, identifier, i in links:
                 if start == end == first + i:
                     raw = lines[i].rstrip()
-                    marker_match = _link_marker(raw, kind)
+                    marker_match = link_marker(raw, kind)
                     try:
                         target = self._identity(kind, identifier)
                     except FileNotFoundError:
@@ -1299,19 +1299,19 @@ class Teams:
                 return extra_lines[start]
             raise ValueError(f"Укажите одну строку текущей связи. Актуальные номера возвращает {command}.")
 
-    def _snapshot_from_disk(self):
+    def snapshot_from_disk(self):
         """Read lightweight shared-only people_map and teams_map from disk (no facts or personal notes)."""
         people_map = {}
-        for path, _, record in self.people._cards(warnings=[]):
+        for path, _, record in self.people.cards(warnings=[]):
             mgr_id, _, _ = people.read_person_manager(self.root, path, record)
-            summary = self.people._summary(path, record)
+            summary = self.people.summary(path, record)
             people_map[record["id"]] = {
                 **summary,
                 "aliases": list(record.get("aliases") or ()),
                 "managerId": mgr_id,
             }
         teams_map = {}
-        for path, _, record, _ in self._groups():
+        for path, _, record, _ in self.groups():
             parent_id, _, _, _ = read_group_parent(self.root, path, record)
             leads, _ = read_group_leads(self.root, path, record)
             members, _ = read_group_links(self.root, path, record)
@@ -1326,15 +1326,15 @@ class Teams:
 
     def context(self, *, limit=10, offset=0, snapshot=None):
         _paging(limit, offset)
-        with storage._vault_lock(self.root, write=False):
-            _, data, _, refs, _ = self._profile()
+        with storage.vault_lock(self.root, write=False):
+            _, data, _, refs, _ = self.owner_profile()
             return self._context_view(data, refs, limit, offset, snapshot=snapshot)
 
-    def _context_view(self, data, refs, limit=10, offset=0, *, state_bytes=state_store._UNSET, snapshot=None):
+    def _context_view(self, data, refs, limit=10, offset=0, *, state_bytes=state_store.UNSET, snapshot=None):
         md_rev = hashlib.sha256(data or b"").hexdigest()
         eff_rev = state_store.effective_revision(self.root, "owner", "profile", md_rev, state_bytes=state_bytes)
         result = {
-            "path": _PROFILE,
+            "path": OWNER_PROFILE_PATH,
             "revision": eff_rev,
             "owner": None,
             "team": None,
@@ -1366,10 +1366,10 @@ class Teams:
                     result.update({k: group[k] for k in ("members", "total", "truncated")})
                     team_id = identifier
             except FileNotFoundError:
-                result[key] = _missing(identifier)
+                result[key] = missing_entity(identifier)
         if owner_id is not None or team_id is not None:
             try:
-                people_map, teams_map = snapshot if snapshot is not None else self._snapshot_from_disk()
+                people_map, teams_map = snapshot if snapshot is not None else self.snapshot_from_disk()
                 primary_team = team_id
                 if primary_team is None and owner_id is not None:
                     for tid, unit in sorted(teams_map.items(), key=lambda kv: (kv[1]["name"].casefold(), kv[0])):
@@ -1388,20 +1388,20 @@ class Teams:
         return result
 
     def set_context(self, *, revision, **changes):
-        _require_revision(revision)
+        require_revision(revision)
         if changes.keys() - {"owner", "team"} or not changes:
             raise ValueError("Укажите владельца или выбранную команду.")
-        with storage._write_lock(self.root):
-            path, data, lines, refs, _ = self._profile()
+        with storage.write_lock(self.root):
+            path, data, lines, refs, _ = self.owner_profile()
             updated = {key: value for key, value in changes.items()
                        if value != (refs[key][0] if key in refs else None)}
             if updated:
                 cur_md_rev = hashlib.sha256(data or b"").hexdigest()
                 cur_eff_rev = state_store.effective_revision(self.root, "owner", "profile", cur_md_rev)
-                _check_revision(revision, cur_eff_rev)
+                check_revision(revision, cur_eff_rev)
                 newline = "\r\n" if any(line.endswith("\r\n") for line in lines) else "\n"
                 raw_text = (data or b"").decode("utf-8")
-                is_legacy = _CONTEXT[0] in raw_text or _CONTEXT[1] in raw_text or "<!-- owner-id:" in raw_text or "<!-- team-id:" in raw_text
+                is_legacy = CONTEXT_MARKERS[0] in raw_text or CONTEXT_MARKERS[1] in raw_text or "<!-- owner-id:" in raw_text or "<!-- team-id:" in raw_text
                 existing_state = state_store.read_state(self.root, "owner", "profile") or {}
                 owner_entry = existing_state.get("owner")
                 team_entry = existing_state.get("team")
@@ -1432,7 +1432,7 @@ class Teams:
                         row = self._identity(key, value)
                         link = self._markdown_link(row, path.parent)
                         additions[key] = label + " — " + link
-                        current = _identity_link(link, value)
+                        current = identity_link(link, value)
                         entry_obj = {"id": value, "path": row["path"]}
                     else:
                         entry_obj = None
@@ -1450,20 +1450,20 @@ class Teams:
                     if (
                         not is_legacy
                         and key in additions
-                        and link_sections._GENERATED_LABELED.fullmatch(lines[i].rstrip("\r\n"))
+                        and link_sections.GENERATED_LABELED_RE.fullmatch(lines[i].rstrip("\r\n"))
                     ):
                         ending = lines[i][len(lines[i].rstrip("\r\n")):] or newline
                         lines[i] = additions[key] + ending
                         inserted_in_place.add(key)
-                    elif is_legacy and _link_marker(lines[i], key) is not None:
-                        _remove_link(lines, i, key)
+                    elif is_legacy and link_marker(lines[i], key) is not None:
+                        remove_marked_link(lines, i, key)
                     else:
                         found = link_sections.extract_line_links(self.root, path.parent, lines[i].rstrip("\r\n"))
                         norm_rel = found[0][2] if found else None
                         link_sections.remove_clean_link(lines, i, root=self.root, card_dir=path.parent, norm_rel=norm_rel)
                 lines[:] = [line for line in lines if line != ""]
                 if is_legacy:
-                    _strip_legacy_owner_markers(lines)
+                    strip_legacy_owner_markers(lines)
                 for key, add_line in additions.items():
                     if key not in inserted_in_place:
                         link_sections.insert_clean_link(lines, _CONTEXT_HEADING, add_line, newline)

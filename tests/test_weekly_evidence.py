@@ -78,10 +78,10 @@ class WeeklyEvidenceTests(unittest.TestCase):
         snap = state_store.read_state(self.root, "plan", self.plan["id"])["closedSnapshot"]
         meta = snap["meta"]
         row = dict(snap["rows"][0])
-        before = cycles._digest([meta, [row]])
+        before = cycles.snapshot_digest([meta, [row]])
         del row['revision']
         state_store.write_domain(self.root, "plan", self.plan["id"], "closedSnapshot", {"meta": meta, "rows": [row]})
-        legacy = text.replace(before, cycles._digest([meta, [row]]))
+        legacy = text.replace(before, cycles.snapshot_digest([meta, [row]]))
         path.write_text(legacy)
         result = self.review()
         snapshot, = result['facts']

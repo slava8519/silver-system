@@ -1,6 +1,6 @@
 """HTTP adapters for the same sourced OKR operations used by brain-plan."""
 
-from . import archive_reader, brief, query, storage
+from . import archive_reader, brief, citations, storage
 from .okr import KeyResults
 
 
@@ -35,10 +35,10 @@ def source_page(root, action, data):
         raise ValueError("Выберите заметку или проект с подтверждением.")
     plan = archive_reader.latest_plan(record, root=root) if record["type"] == "project" else None
     def candidates():
-        for _, fragment in query._state_sources(root, path, record):
+        for _, fragment in citations.state_sources(root, path, record):
             yield fragment["start"], fragment["lines"][0]["text"], fragment["ref"]
         for number, line in enumerate(record["body"].splitlines(), record["body_start"]):
-            yield number, line, query._line_ref(line)
+            yield number, line, citations.line_ref(line)
     def excerpts():
         for number, line, ref in candidates():
             content = line.strip()
@@ -107,18 +107,18 @@ def write(root, action, data, *, gantt_view=False):
             raise storage.ConflictError("Форма устарела. Перечитайте текущую карточку перед изменением готовности.")
         required |= {"resultId", "expectedPlanId"}
     _fields(data, required, ("reason", "source", "ownerConfirmed", "count"))
-    with storage._write_lock(root):
+    with storage.write_lock(root):
         if not gantt_view:
-            from .planning import _membership
+            from .plan_core import membership
             try:
-                result = kr._find(data["resultId"])[2]
+                result = kr.find(data["resultId"])[2]
                 objective = result.get("objective_id")
-                plan_id = kr._objective(objective)["planId"] if objective else None
+                plan_id = kr.objective(objective)["planId"] if objective else None
                 if plan_id is not None:
-                    kr._active_plan(plan_id, closed_message="План закрыт. Для изменения готовности откройте текущую карточку работы.")
+                    kr.active_plan(plan_id, closed_message="План закрыт. Для изменения готовности откройте текущую карточку работы.")
             except FileNotFoundError as error:
                 raise storage.ConflictError("Карточка КР или её план больше недоступны. Обновите карточку.") from error
-            if plan_id != data["expectedPlanId"] or data["id"] not in _membership(result["body"], root=root, record=result)[0]:
+            if plan_id != data["expectedPlanId"] or data["id"] not in membership(result["body"], root=root, record=result)[0]:
                 raise storage.ConflictError("План или состав инициатив КР изменился. Обновите карточку.")
         return Progress(root).set_readiness(data["id"], value=data["value"], date=data["date"], kind=data["kind"],
                                             revision=data["revision"], actor="manual", reason=data.get("reason"),

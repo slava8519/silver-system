@@ -9,7 +9,7 @@ from pathlib import Path
 import uuid
 
 from . import link_sections, people, plan_transaction, state_store, storage, teams
-from .text_utils import _normalize
+from .text_utils import normalize
 
 
 _MAX_PAYLOAD_BYTES = 16 * 1024 * 1024
@@ -33,7 +33,7 @@ def _canon_path(parts: list[str]) -> str:
 
 
 def _norm_key(text: str) -> str:
-    return _normalize(text.strip())
+    return normalize(text.strip())
 
 
 def _load_payload(root: Path, *, units, people_items, payload_path, mode, default_placement, source_path):
@@ -71,7 +71,7 @@ def _load_payload(root: Path, *, units, people_items, payload_path, mode, defaul
     if default_placement not in people.PLACEMENTS:
         raise ValueError("Параметр default_placement должен быть 'directory' или 'root'.")
     if source_path is not None:
-        if not people._single_line(source_path):
+        if not people.is_single_line(source_path):
             raise ValueError("Параметр source_path должен быть одной непустой строкой.")
         source_path = source_path.strip()
     units = [] if units is None else units
@@ -93,12 +93,12 @@ def _deterministic_id(kind: str, seed: str, existing_ids: set[str]) -> str:
 
 
 def _unique_card_path(root: Path, folder: str, title: str, identifier: str, reserved_paths: set[str]) -> Path:
-    stem = storage._filename(title)
+    stem = storage.safe_filename(title)
     rel = f"{folder}/{stem}.md"
-    path = storage._inside(root, rel)
+    path = storage.inside_vault(root, rel)
     if rel in reserved_paths or path.exists():
         rel = f"{folder}/{stem} ({identifier}).md"
-        path = storage._inside(root, rel)
+        path = storage.inside_vault(root, rel)
     reserved_paths.add(rel)
     return path
 
@@ -110,11 +110,11 @@ def _load_existing_state(root: Path):
     existing_teams = {}
     reserved_paths = set()
 
-    for path, raw, record in svc.people._cards():
+    for path, raw, record in svc.people.cards():
         rel = path.relative_to(root).as_posix()
         reserved_paths.add(rel)
         mgr_id, _, _ = people.read_person_manager(root, path, record)
-        _, header = storage._parse_record(path, raw, kinds={"person"})
+        _, header = storage.parse_record(path, raw, kinds={"person"})
         existing_people[record["id"]] = {
             "id": record["id"],
             "path": path,
@@ -134,7 +134,7 @@ def _load_existing_state(root: Path):
             "revision": record["revision"],
         }
 
-    for path, raw, record, header in svc._groups():
+    for path, raw, record, header in svc.groups():
         rel = path.relative_to(root).as_posix()
         reserved_paths.add(rel)
         summary_text, _ = teams.read_group_summary(root, record)
@@ -169,8 +169,8 @@ def _validate_unit_spec(raw: dict) -> dict:
     if not has_path and not has_name:
         raise ValueError("Каждое подразделение в units должно содержать name или unit_path.")
     path_parts = _split_unit_path(raw["unit_path"]) if has_path else None
-    name = raw["name"].strip() if has_name and people._single_line(raw["name"]) else (path_parts[-1] if path_parts else None)
-    if not name or not people._single_line(name):
+    name = raw["name"].strip() if has_name and people.is_single_line(raw["name"]) else (path_parts[-1] if path_parts else None)
+    if not name or not people.is_single_line(name):
         raise ValueError("Название подразделения должно быть одной непустой строкой.")
     spec = {
         "name": name,
@@ -179,23 +179,23 @@ def _validate_unit_spec(raw: dict) -> dict:
         "id": raw.get("id"),
         "external_id": raw.get("external_id"),
     }
-    if spec["id"] is not None and not people._single_line(spec["id"]):
+    if spec["id"] is not None and not people.is_single_line(spec["id"]):
         raise ValueError("Поле id подразделения должно быть непустой строкой.")
     if spec["external_id"] is not None:
-        if not people._single_line(spec["external_id"]):
+        if not people.is_single_line(spec["external_id"]):
             raise ValueError("Поле external_id подразделения должно быть непустой строкой.")
         spec["external_id"] = spec["external_id"].strip()
     if "group_kind" in raw:
         spec["group_kind"] = storage.validate_group_kind(raw["group_kind"])
     if "summary" in raw:
-        spec["summary"] = teams._validate_summary(raw["summary"])
+        spec["summary"] = teams.validate_summary(raw["summary"])
     if "status" in raw:
         spec["status"] = storage.validate_team_status(raw["status"])
     if "aliases" in raw:
         aliases = raw["aliases"]
         if aliases is None:
             spec["aliases"] = []
-        elif isinstance(aliases, list) and all(people._single_line(a) for a in aliases):
+        elif isinstance(aliases, list) and all(people.is_single_line(a) for a in aliases):
             spec["aliases"] = [a.strip() for a in aliases]
         else:
             raise ValueError("Поле aliases подразделения должно быть списком непустых строк.")
@@ -204,7 +204,7 @@ def _validate_unit_spec(raw: dict) -> dict:
 
 def _validate_person_spec(raw: dict, default_placement: str) -> dict:
     name = raw.get("name")
-    if not people._single_line(name):
+    if not people.is_single_line(name):
         raise ValueError("Каждый человек в people должен содержать непустое поле name.")
     placement = raw.get("placement", default_placement)
     if placement not in people.PLACEMENTS:
@@ -216,17 +216,17 @@ def _validate_person_spec(raw: dict, default_placement: str) -> dict:
         "external_id": raw.get("external_id"),
         "replace_units": bool(raw.get("replace_units", False)),
     }
-    if spec["id"] is not None and not people._single_line(spec["id"]):
+    if spec["id"] is not None and not people.is_single_line(spec["id"]):
         raise ValueError("Поле id человека должно быть непустой строкой.")
     if spec["external_id"] is not None:
-        if not people._single_line(spec["external_id"]):
+        if not people.is_single_line(spec["external_id"]):
             raise ValueError("Поле external_id человека должно быть непустой строкой.")
         spec["external_id"] = spec["external_id"].strip()
     if "aliases" in raw:
         aliases = raw["aliases"]
         if aliases is None:
             spec["aliases"] = []
-        elif isinstance(aliases, list) and all(people._single_line(a) for a in aliases):
+        elif isinstance(aliases, list) and all(people.is_single_line(a) for a in aliases):
             spec["aliases"] = [a.strip() for a in aliases]
         else:
             raise ValueError("Поле aliases человека должно быть списком непустых строк.")
@@ -234,7 +234,7 @@ def _validate_person_spec(raw: dict, default_placement: str) -> dict:
         if key in raw:
             val = raw[key]
             if val is not None:
-                if not people._single_line(val):
+                if not people.is_single_line(val):
                     raise ValueError(f"Поле {label} должно быть одной непустой строкой.")
                 val = val.strip()
             spec[key] = val
@@ -244,7 +244,7 @@ def _validate_person_spec(raw: dict, default_placement: str) -> dict:
         spec["status"] = storage.validate_person_status(raw["status"])
     if "manager" in raw:
         mgr = raw["manager"]
-        if mgr is not None and not people._single_line(mgr):
+        if mgr is not None and not people.is_single_line(mgr):
             raise ValueError("Поле manager должно быть непустой строкой или null.")
         spec["manager"] = mgr.strip() if isinstance(mgr, str) else None
     for list_key in ("units", "lead_of"):
@@ -252,7 +252,7 @@ def _validate_person_spec(raw: dict, default_placement: str) -> dict:
             items = raw[list_key]
             if items is None:
                 spec[list_key] = []
-            elif isinstance(items, list) and all(people._single_line(x) for x in items):
+            elif isinstance(items, list) and all(people.is_single_line(x) for x in items):
                 spec[list_key] = [x.strip() for x in items]
             else:
                 raise ValueError(f"Поле {list_key} должно быть списком непустых строк.")
@@ -290,7 +290,7 @@ def org_sync(
     unit_specs = [_validate_unit_spec(u) for u in raw_units]
     person_specs = [_validate_person_spec(p, default_placement) for p in raw_people]
 
-    lock = storage._vault_lock(resolved, write=False) if dry_run else storage._write_lock(resolved)
+    lock = storage.vault_lock(resolved, write=False) if dry_run else storage.write_lock(resolved)
     with lock:
         existing_people, existing_teams, reserved_paths = _load_existing_state(resolved)
         all_ids = set(existing_people) | set(existing_teams)
@@ -394,7 +394,7 @@ def org_sync(
             seed = f"ext:{external_id}" if external_id else f"path:{path_key or fallback_key}"
             uid = _deterministic_id("team", seed, all_ids)
             all_ids.add(uid)
-            u_path = _unique_card_path(resolved, teams._GROUPS["team"], name, uid, reserved_paths)
+            u_path = _unique_card_path(resolved, teams.TEAM_KINDS["team"], name, uid, reserved_paths)
             u_rel = u_path.relative_to(resolved).as_posix()
             unit_obj = {
                 "id": uid,
@@ -846,9 +846,9 @@ def org_sync(
                 header = "".join(f"{k}: {json.dumps(v, ensure_ascii=False)}\n" for k, v in fields.items())
                 body = "# " + storage.markdown_label(p_obj["name"]) + "\n"
                 if p_obj["managerId"] and p_obj["managerId"] in planned_people:
-                    body += f"\n{people._MANAGER_HEADING}\n\n- {_person_link(p_obj['managerId'], p_obj['path'].parent)}\n"
+                    body += f"\n{people.MANAGER_HEADING}\n\n- {_person_link(p_obj['managerId'], p_obj['path'].parent)}\n"
                 after = ("---\n" + header + "---\n" + body).encode("utf-8")
-                storage._parse_record(p_obj["path"], after, kinds={"person"})
+                storage.parse_record(p_obj["path"], after, kinds={"person"})
                 tx_ops.append((p_obj["path"], None, after))
                 if p_obj["managerId"] and p_obj["managerId"] in planned_people:
                     mgr = planned_people[p_obj["managerId"]]
@@ -893,7 +893,7 @@ def org_sync(
             if not changed_fields:
                 continue
 
-            new_header = storage._patch_header(orig["header"], orig["record"], header_patch)
+            new_header = storage.patch_header(orig["header"], orig["record"], header_patch)
             newline = storage.header_newline(orig["header"])
             body_lines = orig["record"]["body"].splitlines(keepends=True)
             state_updates = {}
@@ -902,17 +902,17 @@ def org_sync(
                     mgr = planned_people[p_obj["managerId"]]
                     link_sections.replace_section_content(
                         body_lines,
-                        people._MANAGER_HEADING,
+                        people.MANAGER_HEADING,
                         ["- " + _person_link(mgr["id"], orig["path"].parent)],
                         newline,
-                        before_headings=(people._SHARED_HEADING, people._PERSONAL_HEADING),
+                        before_headings=(people.SHARED_HEADING, people.PERSONAL_HEADING),
                     )
                     state_updates["manager"] = {"id": mgr["id"], "path": mgr["rel"]}
                 else:
-                    link_sections.replace_section_content(body_lines, people._MANAGER_HEADING, None, newline)
+                    link_sections.replace_section_content(body_lines, people.MANAGER_HEADING, None, newline)
                     state_updates["manager"] = None
             after = new_header + "".join(body_lines).encode("utf-8")
-            storage._parse_record(orig["path"], after, kinds={"person"})
+            storage.parse_record(orig["path"], after, kinds={"person"})
             if after != orig["raw"]:
                 tx_ops.append((orig["path"], orig["raw"], after))
             if state_updates:
@@ -942,18 +942,18 @@ def org_sync(
                 header = "".join(f"{k}: {json.dumps(v, ensure_ascii=False)}\n" for k, v in fields.items())
                 parts = ["# " + storage.markdown_label(u_obj["name"])]
                 if u_obj["summary"]:
-                    parts.append(f"{teams._SUMMARY_HEADING}\n\n{u_obj['summary']}")
+                    parts.append(f"{teams.SUMMARY_HEADING}\n\n{u_obj['summary']}")
                 if u_obj["parentId"] and u_obj["parentId"] in planned_units:
-                    parts.append(f"{teams._PARENT_HEADING}\n\n- {_unit_link(u_obj['parentId'], u_obj['path'].parent)}")
+                    parts.append(f"{teams.PARENT_HEADING}\n\n- {_unit_link(u_obj['parentId'], u_obj['path'].parent)}")
                 if u_obj["leadIds"]:
                     l_lines = "\n".join("- " + _person_link(lid, u_obj["path"].parent) for lid in u_obj["leadIds"] if lid in planned_people)
                     if l_lines:
-                        parts.append(f"{teams._LEADS_HEADING}\n\n{l_lines}")
+                        parts.append(f"{teams.LEADS_HEADING}\n\n{l_lines}")
                 m_lines = "\n".join("- " + _person_link(mid, u_obj["path"].parent) for mid in u_obj["memberIds"] if mid in planned_people)
-                parts.append(f"{teams._ROSTER_HEADING}\n\n{m_lines}" if m_lines else teams._ROSTER_HEADING)
+                parts.append(f"{teams.ROSTER_HEADING}\n\n{m_lines}" if m_lines else teams.ROSTER_HEADING)
                 body = "\n\n".join(parts) + "\n"
                 after = ("---\n" + header + "---\n" + body).encode("utf-8")
-                storage._parse_record(u_obj["path"], after, kinds=teams._GROUPS)
+                storage.parse_record(u_obj["path"], after, kinds=teams.TEAM_KINDS)
                 tx_ops.append((u_obj["path"], None, after))
                 st_payload = {
                     "parent": {"id": u_obj["parentId"], "path": planned_units[u_obj["parentId"]]["rel"]}
@@ -1007,7 +1007,7 @@ def org_sync(
             if not changed_fields:
                 continue
 
-            new_header = storage._patch_header(orig["header"], orig["record"], header_patch)
+            new_header = storage.patch_header(orig["header"], orig["record"], header_patch)
             newline = storage.header_newline(orig["header"])
             body_lines = orig["record"]["body"].splitlines(keepends=True)
             if "name" in changed_fields:
@@ -1017,10 +1017,10 @@ def org_sync(
             if "summary" in changed_fields:
                 link_sections.replace_section_content(
                     body_lines,
-                    teams._SUMMARY_HEADING,
+                    teams.SUMMARY_HEADING,
                     u_obj["summary"].splitlines() if u_obj["summary"] else None,
                     newline,
-                    before_headings=(teams._PARENT_HEADING, teams._LEADS_HEADING, teams._ROSTER_HEADING),
+                    before_headings=(teams.PARENT_HEADING, teams.LEADS_HEADING, teams.ROSTER_HEADING),
                 )
             if "parent" in changed_fields:
                 p_lines = (
@@ -1030,37 +1030,37 @@ def org_sync(
                 )
                 link_sections.replace_section_content(
                     body_lines,
-                    teams._PARENT_HEADING,
+                    teams.PARENT_HEADING,
                     p_lines,
                     newline,
-                    before_headings=(teams._LEADS_HEADING, teams._ROSTER_HEADING),
+                    before_headings=(teams.LEADS_HEADING, teams.ROSTER_HEADING),
                 )
             if "leads" in changed_fields:
                 l_lines = ["- " + _person_link(lid, orig["path"].parent) for lid in u_obj["leadIds"] if lid in planned_people]
                 link_sections.replace_section_content(
                     body_lines,
-                    teams._LEADS_HEADING,
+                    teams.LEADS_HEADING,
                     l_lines or None,
                     newline,
-                    before_headings=(teams._ROSTER_HEADING,),
+                    before_headings=(teams.ROSTER_HEADING,),
                 )
             if "members" in changed_fields:
                 is_legacy = (
-                    teams._ROSTER[0] in orig["record"]["body"]
-                    or teams._ROSTER[1] in orig["record"]["body"]
+                    teams.ROSTER_MARKERS[0] in orig["record"]["body"]
+                    or teams.ROSTER_MARKERS[1] in orig["record"]["body"]
                     or "<!-- person-id:" in orig["record"]["body"]
                 )
                 if is_legacy:
-                    teams._strip_legacy_team_markers(body_lines)
+                    teams.strip_legacy_team_markers(body_lines)
                 m_lines = ["- " + _person_link(mid, orig["path"].parent) for mid in u_obj["memberIds"] if mid in planned_people]
                 link_sections.replace_section_content(
                     body_lines,
-                    teams._ROSTER_HEADING,
+                    teams.ROSTER_HEADING,
                     m_lines or None,
                     newline,
                 )
             after = new_header + "".join(body_lines).encode("utf-8")
-            storage._parse_record(orig["path"], after, kinds=teams._GROUPS)
+            storage.parse_record(orig["path"], after, kinds=teams.TEAM_KINDS)
             if after != orig["raw"]:
                 tx_ops.append((orig["path"], orig["raw"], after))
             _, existing_hist = state_store.get_domain(resolved, "team", tid, "history")

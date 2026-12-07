@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from . import brief, people, search_index, storage, teams
-from .text_utils import _normalize
+from .text_utils import normalize
 
 
 def _load_from_sqlite(root: Path):
@@ -81,8 +81,8 @@ def load_snapshot(root: Path, *, use_cache: bool = True):
         if cached is not None:
             return cached
     service = teams.Teams(resolved)
-    with storage._vault_lock(resolved, write=False):
-        return service._snapshot_from_disk()
+    with storage.vault_lock(resolved, write=False):
+        return service.snapshot_from_disk()
 
 
 def owner_context(root: Path, *, limit: int = 10, offset: int = 0):
@@ -97,12 +97,12 @@ def owner_anchor(root: Path):
     """Build compact strictly-shared owner anchor for MCP initialize and vault_overview(attention)."""
     resolved = Path(root).expanduser().resolve()
     try:
-        profile_path = storage._inside(resolved, teams._PROFILE)
+        profile_path = storage.inside_vault(resolved, teams.OWNER_PROFILE_PATH)
         if not profile_path.is_file():
             return None
         service = teams.Teams(resolved)
-        with storage._vault_lock(resolved, write=False):
-            _, data, _, refs, _ = service._profile()
+        with storage.vault_lock(resolved, write=False):
+            _, data, _, refs, _ = service.owner_profile()
         if not refs:
             return None
         people_map, teams_map = load_snapshot(resolved, use_cache=True)
@@ -246,7 +246,7 @@ def org_tree(
             "status": unit.get("status", "active"),
             **({"groupKind": unit["groupKind"]} if unit.get("groupKind") else {}),
             **({"summary": unit["summary"]} if unit.get("summary") else {}),
-            "leads": [teams._lead_brief(lid, people_map) for lid in unit.get("leadIds", ())],
+            "leads": [teams.lead_brief(lid, people_map) for lid in unit.get("leadIds", ())],
             "memberCount": len(direct_members),
             "totalSubtreeCount": len(subtree_ids),
             "childCount": len(child_ids),
@@ -315,7 +315,7 @@ def org_chain(root: Path, entity_id: str, *, include_peers: bool = False) -> dic
             explicit_mgr = (
                 _person_brief(people_map[person["managerId"]])
                 if person["managerId"] in people_map
-                else teams._missing(person["managerId"])
+                else teams.missing_entity(person["managerId"])
             )
 
         # Escalation chain upwards via resolved managers.
@@ -367,7 +367,7 @@ def org_chain(root: Path, entity_id: str, *, include_peers: bool = False) -> dic
                     **({"groupKind": cu["groupKind"]} if cu.get("groupKind") else {}),
                     "memberCount": sum(1 for m in cu.get("memberIds", ()) if m in active_people),
                     "totalSubtreeCount": len(_subtree_people_ids(cid, visible_teams, children_map, active_people)),
-                    "leads": [teams._lead_brief(lid, people_map) for lid in cu.get("leadIds", ())],
+                    "leads": [teams.lead_brief(lid, people_map) for lid in cu.get("leadIds", ())],
                 })
             led_units.append({
                 "id": tid,
@@ -413,7 +413,7 @@ def org_chain(root: Path, entity_id: str, *, include_peers: bool = False) -> dic
                 parent_info = {"id": pu["id"], "name": pu["name"], "path": pu["path"],
                                **({"groupKind": pu["groupKind"]} if pu.get("groupKind") else {})}
             else:
-                parent_info = teams._missing(parent_id)
+                parent_info = teams.missing_entity(parent_id)
         child_units = []
         for cid in children_map.get(entity_id, ()):
             cu = visible_teams[cid]
@@ -424,7 +424,7 @@ def org_chain(root: Path, entity_id: str, *, include_peers: bool = False) -> dic
                 **({"groupKind": cu["groupKind"]} if cu.get("groupKind") else {}),
                 "memberCount": sum(1 for m in cu.get("memberIds", ()) if m in active_people),
                 "totalSubtreeCount": len(_subtree_people_ids(cid, visible_teams, children_map, active_people)),
-                "leads": [teams._lead_brief(lid, people_map) for lid in cu.get("leadIds", ())],
+                "leads": [teams.lead_brief(lid, people_map) for lid in cu.get("leadIds", ())],
             })
         escalation = []
         seen_leads = set()
@@ -445,7 +445,7 @@ def org_chain(root: Path, entity_id: str, *, include_peers: bool = False) -> dic
             "entityType": "team",
             "team": team_summary,
             "parent": parent_info,
-            "leads": [teams._lead_brief(lid, people_map) for lid in unit.get("leadIds", ())],
+            "leads": [teams.lead_brief(lid, people_map) for lid in unit.get("leadIds", ())],
             "orgPath": org_path,
             "escalationChain": escalation,
             "childUnits": child_units,
@@ -465,7 +465,7 @@ def org_chain(root: Path, entity_id: str, *, include_peers: bool = False) -> dic
                         "name": sibling["name"],
                         "path": sibling["path"],
                         **({"groupKind": sibling["groupKind"]} if sibling.get("groupKind") else {}),
-                        "leads": [teams._lead_brief(lid, people_map) for lid in sibling.get("leadIds", ())],
+                        "leads": [teams.lead_brief(lid, people_map) for lid in sibling.get("leadIds", ())],
                     })
             result["peers"] = siblings
         return result
@@ -499,7 +499,7 @@ def list_people(
     resolved = Path(root).expanduser().resolve()
     direction_people = None
     if direction_id is not None:
-        storage._check_direction(resolved, "note", direction_id)
+        storage.check_direction(resolved, "note", direction_id)
         direction_people = {
             fact["personId"]
             for fact in people.People(resolved).shared_facts([direction_id], skipped=lambda _: None)
@@ -523,7 +523,7 @@ def list_people(
         for pid in lead_set | mem_set:
             person_units.setdefault(pid, []).append((tid, unit, pid in lead_set))
 
-    term = _normalize(match.strip())
+    term = normalize(match.strip())
     entries = []
     for pid, p in people_map.items():
         if status and status != "all" and p.get("status", "active") != status:
@@ -553,7 +553,7 @@ def list_people(
             for _, unit, _ in p_units:
                 searchable.append(unit["name"])
                 searchable.extend(unit.get("aliases", ()))
-            if not any(term in _normalize(text) for text in searchable if text):
+            if not any(term in normalize(text) for text in searchable if text):
                 continue
         row = _person_brief(p)
         if p_units:

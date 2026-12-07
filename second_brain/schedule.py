@@ -7,7 +7,7 @@ import re
 
 from . import plan_transaction, state_store, storage
 from .evidence import linked_source, resolve_source, verify_sources
-from .plan_core import TASK_SCALARS, _current_field, validate_due
+from .plan_core import TASK_SCALARS, current_field, validate_due
 from .planning import Planning
 
 
@@ -15,7 +15,7 @@ _LABELS = {"forecast": "Прогноз", "completed": "Факт завершен
 _MARK = " <!-- brain-schedule: "
 
 
-def _hash(value):
+def payload_hash(value):
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
                                      separators=(",", ":")).encode()).hexdigest()
 
@@ -35,7 +35,7 @@ def _validate_entry(change, seen):
     return {**change, "sources": sources}
 
 
-def _entry_to_state(entry):
+def entry_to_state(entry):
     cleaned = {k: v for k, v in entry.items() if k not in ("path", "line")}
     cleaned["sources"] = [{k: v for k, v in s.items() if k != "href"} for s in cleaned["sources"]]
     return cleaned
@@ -57,7 +57,7 @@ def _legacy_entries(record, path):
     return entries
 
 
-def _entries(record, path, *, root=None):
+def read_entries(record, path, *, root=None):
     present, raw = state_store.get_domain(root, "task", record.get("id"), "scheduleHistory")
     if present:
         state_rel = state_store.relative_path(root, "task", record["id"])
@@ -78,7 +78,7 @@ def _entries(record, path, *, root=None):
 def schedule_history(record, relative_path, *, root=None):
     """Return authored changes, oldest first, with clickable original evidence."""
     return [{k: v for k, v in entry.items() if k != "requestHash"}
-            for entry in _entries(record, relative_path, root=root)]
+            for entry in read_entries(record, relative_path, root=root)]
 
 
 def resolved_history(root, entries):
@@ -123,10 +123,10 @@ def _request(field, value, actor, reason, sources, owner_confirmed):
             "ownerConfirmed": owner_confirmed}
 
 
-def _prepare_change(root, record, header, change, entries):
-    header = storage._patch_header(header, record, {change["field"]: change["after"]})
+def prepare_change(root, record, header, change, entries):
+    header = storage.patch_header(header, record, {change["field"]: change["after"]})
     updated = header + record["body"].encode("utf-8")
-    state_entries = [_entry_to_state(entry) for entry in entries] + [_entry_to_state(change)]
+    state_entries = [entry_to_state(entry) for entry in entries] + [entry_to_state(change)]
     state_op = state_store.prepare_domains(root, "task", record["id"], {"scheduleHistory": state_entries})
     return updated, state_op
 
@@ -137,7 +137,7 @@ class Schedule:
         self.root = self.planning.root
 
     def history(self, task_id):
-        path, _, record, _ = self.planning._find("task", task_id)
+        path, _, record, _ = self.planning.find("task", task_id)
         return list(resolved_history(self.root, schedule_history(
             record, path.relative_to(self.root).as_posix(), root=self.root
         )))
@@ -149,32 +149,32 @@ class Schedule:
                 "taskRevision": record["revision"], "plans": plans}
 
     def _preview(self, context, record, header, request):
-        before = _current_field(record, header, request["field"])
+        before = current_field(record, header, request["field"])
         check_completion = request["field"] == "completed" and not owner_basis(request)
         sources = verify_sources(self.root, request["sources"],
                                  completion_date=request["after"] if check_completion else None,
                                  clear_completion=check_completion and before is not None and request["after"] is None)
         verified = {**request, "sources": sources}
-        revision = _hash(["schedule", record["id"], record["revision"], verified,
+        revision = payload_hash(["schedule", record["id"], record["revision"], verified,
                           sorted(p["id"] for p in context["plans"])])
         return {**context, **verified, "before": before, "revision": revision, "changed": before != request["after"]}
 
     def preview(self, task_id, field, value, *, actor, reason=None, sources=None, owner_confirmed=False):
         request = _request(field, value, actor, reason, sources, owner_confirmed)
-        path, _, record, header = self.planning._find("task", task_id)
+        path, _, record, header = self.planning.find("task", task_id)
         return self._preview(self._context(record, path), record, header, request)
 
     def apply(self, task_id, field, value, revision, *, actor, reason=None, sources=None, owner_confirmed=False):
         if not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{64}", revision):
             raise ValueError("Укажите версию из предварительного просмотра.")
         request = _request(field, value, actor, reason, sources, owner_confirmed)
-        with storage._write_lock(self.root):
-            path, data, record, header = self.planning._find("task", task_id)
+        with storage.write_lock(self.root):
+            path, data, record, header = self.planning.find("task", task_id)
             context = self._context(record, path)
-            entries = _entries(record, context["path"], root=self.root)
+            entries = read_entries(record, context["path"], root=self.root)
             existing = next((e for e in entries if e["revision"] == revision), None)
             if existing:
-                if existing["requestHash"] != _hash(request):
+                if existing["requestHash"] != payload_hash(request):
                     raise storage.ConflictError("Для этого предпросмотра уже сохранено другое изменение.")
                 change = {k: v for k, v in existing.items() if k != "requestHash"}
                 return {**context, "field": field, "revision": revision, "changed": False, "replayed": True,
@@ -188,9 +188,9 @@ class Schedule:
             if not proposal["changed"]:
                 return {**proposal, "replayed": False, "change": None}
             change = {**request, "sources": proposal["sources"], "updated": datetime.now(timezone.utc).isoformat(),
-                      "revision": revision, "requestHash": _hash(request), "before": proposal["before"]}
-            updated, (s_path, s_before, s_after) = _prepare_change(self.root, record, header, change, entries)
-            saved, _ = storage._parse_record(path, updated, kinds=("task",), optional_scalars=TASK_SCALARS)
+                      "revision": revision, "requestHash": payload_hash(request), "before": proposal["before"]}
+            updated, (s_path, s_before, s_after) = prepare_change(self.root, record, header, change, entries)
+            saved, _ = storage.parse_record(path, updated, kinds=("task",), optional_scalars=TASK_SCALARS)
             state_store.apply_revision(self.root, saved, state_bytes=s_after)
             plan_transaction.publish(self.root, [(path, data, updated), (s_path, s_before, s_after, path)])
             entry = schedule_history(saved, context["path"], root=self.root)[-1]

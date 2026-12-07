@@ -14,6 +14,7 @@ from . import (
     okr,
     okr_links,
     okr_progress,
+    plan_core,
     planning,
     project_layout,
     project_membership,
@@ -49,7 +50,7 @@ def _project_span(project_start, project_due, tasks):
 
 def _brief_text(root, record):
     try:
-        _, entries, _ = project_layout._layout(record, root=root)
+        _, entries, _ = project_layout.parse_layout(record, root=root)
     except ValueError:
         return None
     for entry, _, _ in entries:
@@ -59,7 +60,7 @@ def _brief_text(root, record):
 
 
 def _predecessors(root, row, record, cards):
-    _, links, _ = dependencies._section(record, root=root)
+    _, links, _ = dependencies.predecessor_section(record, root=root)
     out = []
     for key, index in links.items():
         edge = {"id": key, "linkPath": row["path"], "linkLine": record["body_start"] + index}
@@ -96,7 +97,7 @@ class OffplanGantt:
             raise ValueError("Параметр include_standalone должен быть логическим значением.")
         if type(include_completed) is not bool:
             raise ValueError("Параметр include_completed должен быть логическим значением.")
-        with storage._vault_lock(self.root, write=False):
+        with storage.vault_lock(self.root, write=False):
             directions = {}
             all_projects = {}
             for path, record in storage.iter_records(self.root):
@@ -117,10 +118,10 @@ class OffplanGantt:
             task_rows_by_id = {}
             project_directions = {pid: rec.get("direction") for pid, (_, rec) in all_projects.items()}
             sources_cache = {}
-            for t_path, _, t_rec, _ in self.planning._entries("task"):
+            for t_path, _, t_rec, _ in self.planning.entries("task"):
                 task_cards[t_rec["id"]] = (t_path, t_rec)
             for tid, (t_path, t_rec) in task_cards.items():
-                row = self.planning._task_summary(t_path, t_rec, project_directions)
+                row = self.planning.task_summary(t_path, t_rec, project_directions)
                 row.update(
                     projectLine=t_rec["field_lines"].get("project"),
                     status=t_rec.get("status"),
@@ -140,7 +141,7 @@ class OffplanGantt:
                 for pid, (p, rec) in all_projects.items()
             }
 
-            objectives = [g for g in self.results._objectives()]
+            objectives = [g for g in self.results.iter_objectives()]
             obj_by_plan = defaultdict(list)
             obj_by_id = {}
             for goal in objectives:
@@ -149,7 +150,7 @@ class OffplanGantt:
 
             active_plan_records = {}
             closed_plan_task_ids = set()
-            for p_path, _, p_rec, _ in self.planning._entries("plan"):
+            for p_path, _, p_rec, _ in self.planning.entries("plan"):
                 closed_meta = cycles.closed_metadata(p_rec)
                 if closed_meta is not None:
                     try:
@@ -173,13 +174,13 @@ class OffplanGantt:
 
             active_krs = []
             plan_kr_count = defaultdict(int)
-            for _, _, kr_rec, _ in self.results._entries():
+            for _, _, kr_rec, _ in self.results.entries():
                 goal = obj_by_id.get(kr_rec.get("objective_id"))
                 if not goal or goal["planId"] not in active_plan_ids:
                     continue
                 plan_id = goal["planId"]
                 plan_kr_count[plan_id] += 1
-                kr_tasks, _ = planning._membership(kr_rec["body"], root=self.root, record=kr_rec)
+                kr_tasks, _ = plan_core.membership(kr_rec["body"], root=self.root, record=kr_rec)
                 for tid in kr_tasks:
                     planned_task_ids.add(tid)
                     t_row = task_rows_by_id.get(tid)
@@ -244,7 +245,7 @@ class OffplanGantt:
                 proj_dir = record.get("direction")
                 if direction and proj_dir != direction:
                     continue
-                is_closed = direction_overview._is_closed_project_status(record.get("status"))
+                is_closed = direction_overview.is_closed_project_status(record.get("status"))
                 if is_closed:
                     completed_project_count += 1
                     if not include_completed:

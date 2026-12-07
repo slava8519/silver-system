@@ -79,7 +79,7 @@ def _text_file(path):
     return sys.stdin.read() if path == "-" else Path(path).expanduser().read_text(encoding="utf-8")
 
 
-def _receipt(result):
+def issue_receipt(result):
     summary = {k: v for k, v in result.items() if k not in ("body", "guidance", "history", "sources", "publishedBody")}
     if "sources" in result:
         summary["sourceCount"] = len(result["sources"])
@@ -98,7 +98,7 @@ def run(root, args):
         return reports.list_series(root, due_on=args.due_on, limit=args.limit, offset=args.offset)
     if args.command == "report-show":
         result = reports.get_issue(root, args.id)
-        return _receipt(result) if args.brief else result
+        return issue_receipt(result) if args.brief else result
     if args.command == "report-finalize":
         return reports.finalize_issue(root, args.id, revision=args.revision, reviewed_unavailable=args.reviewed_unavailable)
     if args.command == "report-source":
@@ -131,4 +131,4 @@ def run(root, args):
                                     template_revision=args.template_revision, body=body, sources=sources,
                                     series_id=args.series, start=args.start, end=args.end,
                                     as_of=args.as_of, request_id=args.request_id, draft=args.draft)
-    return _receipt(result)
+    return issue_receipt(result)

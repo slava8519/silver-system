@@ -3,7 +3,7 @@
 from collections import defaultdict
 from datetime import date
 
-from . import planning, storage
+from . import plan_core, storage
 from .cycles import closed_metadata, frozen_rows
 from .okr import KeyResults
 from .okr_links import context_projects
@@ -49,7 +49,7 @@ def _cards(root):
         key = record["id"]
         if key in projects or key in directions:
             raise ValueError(f"Один ID найден в нескольких карточках: {key}")
-        summary = workspace._summary(path, record)
+        summary = workspace.summary(path, record)
         row = {k: summary[k] for k in ("id", "title", "path")}
         if record["type"] == "direction":
             directions[key] = row
@@ -96,22 +96,22 @@ class ProjectActivity:
         self.root = self.results.root
 
     def catalog(self):
-        with storage._vault_lock(self.root, write=False):
+        with storage.vault_lock(self.root, write=False):
             return self._catalog()
 
     def _catalog(self):
         directions, projects = _cards(self.root)
-        plans = list(self.planning._entries("plan"))
+        plans = list(self.planning.entries("plan"))
         plan_ids = {record["id"] for _, _, record, _ in plans}
         tasks, project_tasks = {}, defaultdict(list)
         inherited = {key: p["direction"] for key, p in projects.items()}
-        for path, _, record, _ in self.planning._entries("task"):
-            row = self.planning._task_summary(path, record, inherited)
+        for path, _, record, _ in self.planning.entries("task"):
+            row = self.planning.task_summary(path, record, inherited)
             tasks[row["id"]] = row
             if row["project"] in projects:
                 project_tasks[row["project"]].append(row)
 
-        goals = {g["id"]: g for g in self.results._objectives()}
+        goals = {g["id"]: g for g in self.results.iter_objectives()}
         by_plan = defaultdict(list)
         for goal in goals.values():
             goal["results"] = []
@@ -119,8 +119,8 @@ class ProjectActivity:
         live_links = set()
         unassigned = []
         project_cache = {key: {k: p[k] for k in ("id", "title", "path")} for key, p in projects.items()}
-        for path, _, record, _ in self.results._entries():
-            ids, _ = planning._membership(record["body"], root=self.root, record=record, card_path=path)
+        for path, _, record, _ in self.results.entries():
+            ids, _ = plan_core.membership(record["body"], root=self.root, record=record, card_path=path)
             live_links.update(ids)
             contexts = context_projects(self.root, record, project_cache)
             goal = goals.get(record.get("objective_id"))
@@ -139,7 +139,7 @@ class ProjectActivity:
         summaries = []
         for path, _, record, _ in plans:
             closed = closed_metadata(record)
-            plan = self.planning._plan_summary(path, record, closed)
+            plan = self.planning.plan_summary(path, record, closed)
             if closed is not None:
                 rows = frozen_rows(record, closed)
                 included = closed.get("includedProjects", [])
@@ -151,7 +151,7 @@ class ProjectActivity:
                 included = included_projects(self.root, record, projects)
                 goal_rows = by_plan[plan["id"]]
                 results = [r for g in goal_rows for r in g["results"]]
-                direct, _ = planning._membership(record["body"], root=self.root, record=record, card_path=path)
+                direct, _ = plan_core.membership(record["body"], root=self.root, record=record, card_path=path)
                 linked = dict.fromkeys([*direct, *(key for r in results for key in r["taskIds"])])
                 rows = [tasks.get(key, {"id": key, "missing": True}) for key in linked]
                 known = True

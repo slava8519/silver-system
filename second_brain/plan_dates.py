@@ -31,7 +31,7 @@ def _legacy_history(record, path):
     return changes
 
 
-def _history(record, path, *, root=None):
+def read_history(record, path, *, root=None):
     present, raw = state_store.get_domain(root, "task", record.get("id"), "dueHistory")
     if present:
         state_rel = state_store.relative_path(root, "task", record["id"])
@@ -78,7 +78,7 @@ class Deadlines:
 
     def preview(self, task_id, due):
         due = validate_due(due)
-        path, _, record, header = self.planning._find("task", task_id)
+        path, _, record, header = self.planning.find("task", task_id)
         self._check_start(record, due)
         return self._preview(path.relative_to(self.root).as_posix(), record, header, due)
 
@@ -88,18 +88,18 @@ class Deadlines:
             raise ValueError("Срок раньше начала задачи. Проверьте обе даты.")
 
     def history(self, task_id):
-        path, _, record, _ = self.planning._find("task", task_id)
-        return _history(record, path.relative_to(self.root).as_posix(), root=self.root)
+        path, _, record, _ = self.planning.find("task", task_id)
+        return read_history(record, path.relative_to(self.root).as_posix(), root=self.root)
 
     def apply(self, task_id, due, revision):
         due = validate_due(due)
         if not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{64}", revision):
             raise ValueError("Укажите версию из предварительного просмотра.")
-        with storage._write_lock(self.root):
-            file, data, record, header = self.planning._find("task", task_id)
+        with storage.write_lock(self.root):
+            file, data, record, header = self.planning.find("task", task_id)
             path = file.relative_to(self.root).as_posix()
             proposal = self._preview(path, record, header, due)
-            changes = _history(record, path, root=self.root)
+            changes = read_history(record, path, root=self.root)
             existing = next((change for change in changes if change["revision"] == revision), None)
             result = {key: proposal[key] for key in ("id", "title", "path", "due", "taskRevision", "plans")}
             if existing and existing["after"] == due:
@@ -109,14 +109,14 @@ class Deadlines:
             self._check_start(record, due)
             if not proposal["changed"]:
                 return {**result, "changed": False, "replayed": False, "change": None}
-            updated = storage._patch_header(header, record, {"due": proposal["after"]}) + record["body"].encode("utf-8")
+            updated = storage.patch_header(header, record, {"due": proposal["after"]}) + record["body"].encode("utf-8")
             state_entries = [_change_to_state(c) for c in changes] + [_change_to_state(proposal)]
             s_path, s_before, s_after = state_store.prepare_domains(
                 self.root, "task", record["id"], {"dueHistory": state_entries}
             )
-            saved, _ = storage._parse_record(file, updated, kinds={"task"})
+            saved, _ = storage.parse_record(file, updated, kinds={"task"})
             state_store.apply_revision(self.root, saved, state_bytes=s_after)
             plan_transaction.publish(self.root, [(file, data, updated), (s_path, s_before, s_after, file)])
-            change = _history(saved, path, root=self.root)[-1]
+            change = read_history(saved, path, root=self.root)[-1]
             return {**result, "due": due, "taskRevision": saved["revision"], "changed": True,
                     "replayed": False, "change": change}

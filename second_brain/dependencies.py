@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 from urllib.parse import unquote
 
-from . import link_sections, plan_transaction, schedule, state_store, storage
+from . import link_sections, plan_core, plan_transaction, schedule, state_store, storage
 from .plan_core import validate_due
 from .planning import Planning
 
@@ -31,7 +31,7 @@ def _infer_root_and_path(record, root=None):
     return None, cpath
 
 
-def _section(record, *, root=None):
+def predecessor_section(record, *, root=None):
     lines = record["body"].splitlines(keepends=True)
     body = record["body"]
     if _BEGIN in body or _END in body or "<!-- predecessor-id:" in body:
@@ -90,11 +90,11 @@ def _strip_legacy_predecessor_markers(lines):
 
 
 def predecessor_ids(record, *, root=None):
-    return list(_section(record, root=root)[1])
+    return list(predecessor_section(record, root=root)[1])
 
 
 def predecessor_line(record, predecessor, *, root=None):
-    index = _section(record, root=root)[1].get(predecessor)
+    index = predecessor_section(record, root=root)[1].get(predecessor)
     return record["body_start"] + index if index is not None and index >= 0 else None
 
 
@@ -162,7 +162,7 @@ class _Graph:
         self.cards = {}
         self.parents = {}
         self.children = defaultdict(list)
-        for entry in planning._entries("task"):
+        for entry in planning.entries("task"):
             record = entry[2]
             key = record["id"]
             self.cards[key] = entry
@@ -211,7 +211,7 @@ def _plan_memberships(planning, members):
 
 
 def _finish(record, header):
-    return schedule._current_field(record, header, "completed") or schedule._current_field(record, header, "forecast")
+    return plan_core.current_field(record, header, "completed") or plan_core.current_field(record, header, "forecast")
 
 
 def _slack(due, finish):
@@ -266,7 +266,7 @@ class Dependencies:
         return _Graph(self.planning).links(task_id)
 
     def history(self, task_id):
-        path, _, record, _ = self.planning._find("task", task_id)
+        path, _, record, _ = self.planning.find("task", task_id)
         return dependency_history(record, path.relative_to(self.root).as_posix(), root=self.root)
 
     def link(self, successor_id, predecessor_id, *, remove=False, actor="ai"):
@@ -274,11 +274,11 @@ class Dependencies:
             raise ValueError("Укажите ID работы и предшественника.")
         if type(remove) is not bool or actor not in ("ai", "manual"):
             raise ValueError("Выберите действие и укажите автора связи.")
-        with storage._write_lock(self.root):
+        with storage.write_lock(self.root):
             graph = _Graph(self.planning)
             path, previous, record, header = graph.card(successor_id)
             is_legacy = _BEGIN in record["body"] or _END in record["body"] or "<!-- predecessor-id:" in record["body"]
-            lines, edges, end = _section(record, root=self.root)
+            lines, edges, end = predecessor_section(record, root=self.root)
             if not remove:
                 parent, _, parent_record, _ = graph.card(predecessor_id)
             if (remove and predecessor_id not in edges) or (not remove and predecessor_id in edges):
@@ -334,7 +334,7 @@ class Dependencies:
 
     def _scenario(self, graph, task_id, forecast, actor):
         _, _, origin, origin_header = graph.card(task_id)
-        if schedule._current_field(origin, origin_header, "completed"):
+        if plan_core.current_field(origin, origin_header, "completed"):
             raise ValueError("У работы уже записан факт завершения. Для сценария выберите открытую работу.")
         affected = _reachable([task_id], graph.children)
         inputs = affected.union(*(graph.parents[key] for key in affected))
@@ -349,9 +349,9 @@ class Dependencies:
         for key in order:
             _, _, record, header = graph.card(key)
             info = graph.describe(key)
-            before = schedule._current_field(record, header, "forecast")
+            before = plan_core.current_field(record, header, "forecast")
             floor = _independent_forecast(record, info["path"], before, root=self.root)
-            completed = schedule._current_field(record, header, "completed")
+            completed = plan_core.current_field(record, header, "completed")
             due = validate_due(record.get("due"))
             parents = graph.parents[key]
             finishes = [ends.get(p) for p in parents]
@@ -377,7 +377,7 @@ class Dependencies:
                          "slackDays": _slack(due, ends[key]), "status": status,
                          "reason": reason, "independentForecast": floor, "plans": plans[key]})
         versions = [(k, graph.card(k)[2]["revision"] if k in graph.cards else None) for k in sorted(inputs)]
-        revision = schedule._hash(["finish-to-start-v1", task_id, forecast, actor, versions, rows])
+        revision = schedule.payload_hash(["finish-to-start-v1", task_id, forecast, actor, versions, rows])
         return {"id": task_id, "forecast": forecast, "revision": revision, "rows": rows,
                 "changed": sum(row["status"] == "changed" for row in rows)}
 
@@ -388,7 +388,7 @@ class Dependencies:
 
     def preview(self, task_id, forecast, *, actor="ai"):
         self._validate(task_id, forecast, actor)
-        with storage._vault_lock(self.root, write=False):
+        with storage.vault_lock(self.root, write=False):
             return self._scenario(_Graph(self.planning), task_id, forecast, actor)
 
     def _replayed(self, graph, task_id, forecast, revision, actor):
@@ -427,7 +427,7 @@ class Dependencies:
         self._validate(task_id, forecast, actor)
         if not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{64}", revision):
             raise ValueError("Укажите версию из предварительного расчёта.")
-        with storage._write_lock(self.root):
+        with storage.write_lock(self.root):
             graph = _Graph(self.planning)
             replay = self._replayed(graph, task_id, forecast, revision, actor)
             if replay is not None:
@@ -451,10 +451,10 @@ class Dependencies:
                           "scenarioRevision": revision, "scenarioRoot": task_id, "scenarioForecast": forecast,
                           "scenarioChanged": proposal["changed"],
                           "independentForecast": row["independentForecast"],
-                          "predecessors": graph.parents[key], "revision": schedule._hash([revision, key]),
-                          "requestHash": schedule._hash(["scenario", revision, key])}
-                entries = schedule._entries(record, row["path"], root=self.root)
-                updated, (s_path, s_before, s_after) = schedule._prepare_change(self.root, record, header, change, entries)
+                          "predecessors": graph.parents[key], "revision": schedule.payload_hash([revision, key]),
+                          "requestHash": schedule.payload_hash(["scenario", revision, key])}
+                entries = schedule.read_entries(record, row["path"], root=self.root)
+                updated, (s_path, s_before, s_after) = schedule.prepare_change(self.root, record, header, change, entries)
                 changes.append((path, previous, updated))
                 changes.append((s_path, s_before, s_after, path))
             plan_transaction.publish(self.root, changes)

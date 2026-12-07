@@ -8,20 +8,20 @@ from .cycle_snapshots import closed_metadata
 from .markdown_sections import fenced_lines, has_marker
 
 
-_PARENT = " <!-- brain-plan-parent: "
+PARENT_MARKER = " <!-- brain-plan-parent: "
 
 
-def _legacy_parent_links(body):
+def legacy_parent_links(body):
     parents = {}
-    if _PARENT not in body:
+    if PARENT_MARKER not in body:
         return parents
     lines = body.splitlines()
     fenced, _ = fenced_lines(lines, comments=True)
     for i, line in enumerate(lines):
-        if i in fenced or not line.startswith("- ") or not has_marker(line, _PARENT):
+        if i in fenced or not line.startswith("- ") or not has_marker(line, PARENT_MARKER):
             continue
         try:
-            payload = line.rsplit(_PARENT, 1)[1]
+            payload = line.rsplit(PARENT_MARKER, 1)[1]
             if not payload.endswith(" -->"):
                 raise ValueError
             event = json.loads(payload[:-4])
@@ -37,7 +37,7 @@ def _legacy_parent_links(body):
     return parents
 
 
-def _validate_state_parents(raw, location):
+def validate_state_parents(raw, location):
     if not isinstance(raw, dict):
         raise storage.ConflictError(f"Проверьте запись вложенности в файле состояния {location}.")
     parents = {}
@@ -52,8 +52,8 @@ def parent_links(body, *, root=None, plan_id=None):
     if root is not None and plan_id is not None:
         present, raw = state_store.get_domain(root, "plan", plan_id, "parents")
         if present:
-            return _validate_state_parents(raw, state_store.relative_path(root, "plan", plan_id))
-    return _legacy_parent_links(body)
+            return validate_state_parents(raw, state_store.relative_path(root, "plan", plan_id))
+    return legacy_parent_links(body)
 
 
 def check_parents(parents):
@@ -74,11 +74,11 @@ def set_parent(planning, plan_id, task_id, parent_id, revision):
         raise ValueError("Укажите прочитанную версию плана.")
     if not isinstance(task_id, str) or (parent_id is not None and not isinstance(parent_id, str)):
         raise ValueError("Укажите ID работы и родителя.")
-    with storage._write_lock(planning.root):
-        path, raw, record, header = planning._find("plan", plan_id)
+    with storage.write_lock(planning.root):
+        path, raw, record, header = planning.find("plan", plan_id)
         if closed_metadata(record):
             raise storage.ConflictError("Вложенность сохранена в закрытом плане.")
-        members = {r["id"]: r for r in planning._view(path, record)["items"]}
+        members = {r["id"]: r for r in planning.plan_view(path, record)["items"]}
         child = members.get(task_id)
         parent = members.get(parent_id)
         if not child or child.get("missing") or (parent_id is not None and (not parent or parent.get("missing"))):

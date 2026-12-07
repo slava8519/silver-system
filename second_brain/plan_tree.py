@@ -4,9 +4,9 @@ from . import brief
 from .okr import KeyResults
 from .plan_scope import set_scope
 from .plan_tree_core import (
-    _PARENT,
-    _legacy_parent_links,
-    _validate_state_parents,
+    PARENT_MARKER,
+    legacy_parent_links,
+    validate_state_parents,
     check_parents,
     group_title,
     outline,

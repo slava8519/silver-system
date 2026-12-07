@@ -131,7 +131,7 @@ class Wave4SealedDomainsTests(unittest.TestCase):
             "---\n"
         )
         legacy_path.write_text(legacy_header + legacy_body, encoding="utf-8")
-        rec, _ = storage._parse_record(
+        rec, _ = storage.parse_record(
             legacy_path, legacy_path.read_bytes(),
             kinds=("report_issue",), optional_scalars=storage.REPORT_ISSUE_FIELDS,
         )
@@ -189,28 +189,28 @@ class Wave4SealedDomainsTests(unittest.TestCase):
         # Legacy closed plan (HTML comments, no closedSnapshot in state) still reads cleanly
         snap = json.loads(orig_st.decode("utf-8"))["closedSnapshot"]
         legacy_plan = plan_svc.create_plan("Легаси квартал")
-        lp_path, _, lp_rec, header = plan_svc._find("plan", legacy_plan["id"])
+        lp_path, _, lp_rec, header = plan_svc.find("plan", legacy_plan["id"])
         legacy_meta = {**snap["meta"], "id": legacy_plan["id"]}
         legacy_rows = snap["rows"]
-        seal = cycles._digest([legacy_meta, legacy_rows])
-        patched_header = storage._patch_header(header, lp_rec, {
+        seal = cycles.snapshot_digest([legacy_meta, legacy_rows])
+        patched_header = storage.patch_header(header, lp_rec, {
             "status": "closed",
             "closed_at": legacy_meta["closedAt"],
             cycles.CYCLE_SEAL: seal,
         })
-        proj_lines = cycle_snapshots._project_lines(legacy_meta, legacy=True)
-        okr_lines = cycle_snapshots._okr_lines(legacy_meta, legacy_rows, legacy=True)
+        proj_lines = cycle_snapshots.project_lines(legacy_meta, legacy=True)
+        okr_lines = cycle_snapshots.okr_lines(legacy_meta, legacy_rows, legacy=True)
         legacy_block = (
             f"\n## Итог цикла\n\n"
             + ("\n".join(proj_lines) + "\n" if proj_lines else "")
             + ("\n".join(okr_lines) + "\n" if okr_lines else "")
-            + f"{cycles._META}{storage.comment_json(legacy_meta)} -->\n"
-            + f"{cycles._TABLE}\n{cycles._DIVIDER}\n"
+            + f"{cycles.SNAPSHOT_META}{storage.comment_json(legacy_meta)} -->\n"
+            + f"{cycles.SNAPSHOT_TABLE}\n{cycles.SNAPSHOT_DIVIDER}\n"
             + "\n".join(
-                f"{cycle_snapshots._cells(r)}{cycles._ROW}{storage.comment_json(r)} --> |"
+                f"{cycle_snapshots.row_cells(r)}{cycles.SNAPSHOT_ROW}{storage.comment_json(r)} --> |"
                 for r in legacy_rows
             )
-            + f"\n{cycles._END}\n"
+            + f"\n{cycles.SNAPSHOT_END}\n"
         )
         lp_path.write_bytes(patched_header + (lp_rec["body"] + legacy_block).encode("utf-8"))
         legacy_board = kr_svc.board(legacy_plan["id"])

@@ -6,16 +6,16 @@ import re
 from . import state_store, storage
 from .cycle_snapshots import (
     CYCLE_SEAL,
-    _DATES,
-    _DIVIDER,
-    _END,
-    _META,
-    _ROW,
-    _TABLE,
-    _cells,
-    _digest,
-    _okr_lines,
-    _project_lines,
+    SNAPSHOT_DATES,
+    SNAPSHOT_DIVIDER,
+    SNAPSHOT_END,
+    SNAPSHOT_META,
+    SNAPSHOT_ROW,
+    SNAPSHOT_TABLE,
+    row_cells,
+    snapshot_digest,
+    okr_lines,
+    project_lines,
     closed_metadata,
     frozen_rows,
 )
@@ -33,19 +33,19 @@ class Cycles:
         path, _, plan, _ = entry
         closed = closed_metadata(plan)
         if closed is not None:
-            return {**self.planning._view(path, plan), "revision": closed["revision"]}
-        view, structure = KeyResults(self.planning.root)._active_board(path, plan, validate_dates=True)
+            return {**self.planning.plan_view(path, plan), "revision": closed["revision"]}
+        view, structure = KeyResults(self.planning.root).active_board(path, plan, validate_dates=True)
         included = included_projects(self.planning.root, plan)
         if included:
             view["includedProjects"] = included
         journals = GanttGroups(self.planning.root).snapshot(entry)
         if journals:
             view["groupJournals"] = journals
-        return {**view, "okr": structure, "revision": _digest(["close-plan-okr", view, structure])}
+        return {**view, "okr": structure, "revision": snapshot_digest(["close-plan-okr", view, structure])}
 
     def preview(self, plan_id):
-        with storage._vault_lock(self.planning.root, write=False):
-            view = self._preview(self.planning._find("plan", plan_id))
+        with storage.vault_lock(self.planning.root, write=False):
+            view = self._preview(self.planning.find("plan", plan_id))
             if "includedProjects" in view:
                 view["includedProjectCount"] = len(view.pop("includedProjects"))
             view.pop("groupJournals", None)
@@ -67,8 +67,8 @@ class Cycles:
     def close(self, plan_id, revision):
         if not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{64}", revision):
             raise ValueError("Укажите версию предварительного итога.")
-        with storage._write_lock(self.planning.root):
-            entry = self.planning._find("plan", plan_id)
+        with storage.write_lock(self.planning.root):
+            entry = self.planning.find("plan", plan_id)
             path, original, plan, header = entry
             preview = self._confirmed(entry, revision)
             if preview["status"] == "closed":
@@ -89,26 +89,26 @@ class Cycles:
             newline = storage.header_newline(header)
             lines = ["", "## Итог цикла", "", "План — " + storage.markdown_label(plan["title"]), "",
                      "Момент закрытия (UTC) — " + closed_at, "",
-                     *_project_lines(meta), *_okr_lines(meta, rows),
-                     _TABLE, _DIVIDER]
+                     *project_lines(meta), *okr_lines(meta, rows),
+                     SNAPSHOT_TABLE, SNAPSHOT_DIVIDER]
             for row in rows:
                 link = (storage.markdown_link("Открыть", self.planning.root / row["path"], path.parent)
                         if row["path"] else "—")
-                lines.append(_cells(row) + link + " |")
+                lines.append(row_cells(row) + link + " |")
             lines.append("")
             body = plan["body"]
             if body and not body.endswith(("\n", "\r")):
                 body += newline
-            header = storage._patch_header(header, plan, {CYCLE_SEAL: _digest([meta, rows])})
+            header = storage.patch_header(header, plan, {CYCLE_SEAL: snapshot_digest([meta, rows])})
             saved = header + (body + newline.join(lines)).encode()
-            record, _ = storage._parse_record(path, saved, kinds=("plan",), optional_scalars=(CYCLE_SEAL,))
+            record, _ = storage.parse_record(path, saved, kinds=("plan",), optional_scalars=(CYCLE_SEAL,))
             snapshot_payload = {"meta": meta, "rows": rows}
             record["_closed_snapshot"] = snapshot_payload
             s_path, s_before, s_after = state_store.prepare_domains(
                 self.planning.root, "plan", plan_id, {"closedSnapshot": snapshot_payload}
             )
             state_store.apply_revision(self.planning.root, record, state_bytes=s_after)
-            result = self.planning._view(path, record)
+            result = self.planning.plan_view(path, record)
             # Native Markdown editors do not take the CLI lock. Recheck the other
             # files once the snapshot is ready; publish_transaction guards the plan itself.
             self._confirmed(entry, revision)
@@ -124,7 +124,7 @@ def resolve_active_plan_id(root, identifier=None):
     if isinstance(identifier, str) and identifier.strip():
         return identifier.strip()
     active = []
-    for _, _, plan, _ in Planning(root)._entries("plan"):
+    for _, _, plan, _ in Planning(root).entries("plan"):
         if closed_metadata(plan) is None:
             active.append((plan["id"], plan["title"]))
     if len(active) == 1:

@@ -13,15 +13,15 @@ from .inbox_core import (
     EXTENSIONS,
     KINDS,
     VISIBILITY,
-    _ARCHIVE_SUFFIX,
-    _HEADING,
-    _REMAINDER,
-    _SECTION_LABELS,
-    _TRANSCRIPT_HEADING,
-    _digest,
-    _file_digest,
-    _frontmatter_formatting,
-    _lines,
+    ARCHIVE_SUFFIX,
+    HEADING_RE,
+    REMAINDER_MARKER,
+    SECTION_LABELS,
+    TRANSCRIPT_HEADING_RE,
+    bytes_digest,
+    file_digest,
+    frontmatter_formatting,
+    decode_lines,
     manual_remainder,
     review_lines,
     without_remainder,
@@ -44,10 +44,10 @@ class Inbox:
     def __init__(self, root):
         self.root = Path(root).expanduser().resolve()
         for folder in ("Inbox", "Sources/Originals", "Sources/Processed"):
-            if not storage._inside(self.root, folder).is_dir():
+            if not storage.inside_vault(self.root, folder).is_dir():
                 raise ValueError("Сначала подготовьте хранилище командой init.")
 
-    def _incoming(self, name, *, attachments=False, missing_ok=False):
+    def incoming(self, name, *, attachments=False, missing_ok=False):
         if not isinstance(name, str) or not name or "\0" in name:
             raise ValueError("Укажите путь к файлу в Inbox.")
         path = Path(name)
@@ -56,23 +56,23 @@ class Inbox:
             raise ValueError("Нужен относительный путь к файлу внутри Inbox.")
         if not attachments and path.suffix.lower() not in EXTENSIONS:
             raise ValueError("Для вложения откройте сам файл. Построчный просмотр доступен для Markdown и TXT.")
-        file = storage._inside(self.root, path)
+        file = storage.inside_vault(self.root, path)
         if not file.is_file() and not (missing_ok and not file.exists()):
             raise FileNotFoundError("Входящий файл не найден.")
         return file
 
-    def _receipt(self, source_id):
-        return storage._inside(self.root, Path("Sources/Processed") / (source_id + ".md"))
+    def receipt(self, source_id):
+        return storage.inside_vault(self.root, Path("Sources/Processed") / (source_id + ".md"))
 
-    def _original(self, source_id, extension=None):
+    def original_path(self, source_id, extension=None):
         if not isinstance(source_id, str) or not re.fullmatch("[0-9a-f]{64}", source_id):
             raise ValueError("Некорректный ID оригинала.")
-        folder = storage._inside(self.root, "Sources/Originals")
+        folder = storage.inside_vault(self.root, "Sources/Originals")
         existing = []
         for entry in folder.glob(source_id + ".*"):
-            if not _ARCHIVE_SUFFIX.fullmatch(entry.name[len(source_id):]):
+            if not ARCHIVE_SUFFIX.fullmatch(entry.name[len(source_id):]):
                 continue
-            file = storage._inside(folder, entry.name)
+            file = storage.inside_vault(folder, entry.name)
             if not file.is_file():
                 raise storage.ConflictError("Путь оригинала занят каталогом.")
             existing.append(file)
@@ -82,19 +82,19 @@ class Inbox:
             return existing[0]
         if extension is None:
             raise FileNotFoundError("Оригинал источника не найден.")
-        suffix = extension if _ARCHIVE_SUFFIX.fullmatch(extension) else ".bin"
-        return storage._inside(folder, source_id + suffix)
+        suffix = extension if ARCHIVE_SUFFIX.fullmatch(extension) else ".bin"
+        return storage.inside_vault(folder, source_id + suffix)
 
-    def _archive_attachment(self, incoming, revision):
+    def archive_attachment(self, incoming, revision):
         """Publish the exact version read by the reviewer under the caller's write lock."""
-        target = self._original(revision, incoming.suffix.lower())
+        target = self.original_path(revision, incoming.suffix.lower())
         if target.exists():
-            if _file_digest(incoming)[0] != revision or _file_digest(target)[0] != revision:
+            if file_digest(incoming)[0] != revision or file_digest(target)[0] != revision:
                 raise storage.ConflictError("Вложение или его оригинал изменились. Сверьте сохранённую версию.")
             return target
-        with storage._staged(target, b"") as staged:
+        with storage.staged_write(target, b"") as staged:
             with staged.open("wb") as output:
-                digest, _ = _file_digest(incoming, output)
+                digest, _ = file_digest(incoming, output)
                 output.flush()
                 os.fsync(output.fileno())
             if digest != revision:
@@ -104,16 +104,16 @@ class Inbox:
 
     def attachment(self, source_id):
         """Return the archived bytes for an explicit owner download."""
-        path = self._original(source_id)
+        path = self.original_path(source_id)
         if path.suffix in EXTENSIONS:
             raise ValueError("Укажите ID архивного вложения.")
         raw = path.read_bytes()
-        if _digest(raw) != source_id:
+        if bytes_digest(raw) != source_id:
             raise storage.ConflictError("Содержимое вложения не совпадает с сохранённой версией.")
         return path, raw
 
-    def _files(self):
-        for parent, dirs, files in os.walk(storage._inside(self.root, "Inbox")):
+    def files(self):
+        for parent, dirs, files in os.walk(storage.inside_vault(self.root, "Inbox")):
             parent = Path(parent)
             dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not (parent / d).is_symlink())
             for name in sorted(files):
@@ -123,7 +123,7 @@ class Inbox:
                 yield file
 
     def _review_status(self, digest):
-        receipt = self._receipt(digest)
+        receipt = self.receipt(digest)
         if not receipt.is_file():
             return {"processed": False}
         try:
@@ -134,9 +134,9 @@ class Inbox:
 
     def list_items(self):
         result = []
-        for file in self._files():
+        for file in self.files():
             try:
-                digest, size = _file_digest(file)
+                digest, size = file_digest(file)
             except FileNotFoundError:
                 continue
             result.append({"path": file.relative_to(self.root).as_posix(), "size": size,
@@ -145,11 +145,11 @@ class Inbox:
         return result
 
     def preview(self, path, start=1, limit=30):
-        file = self._incoming(path)
+        file = self.incoming(path)
         data = file.read_bytes()
-        revision = _digest(data)
+        revision = bytes_digest(data)
         return {"path": file.relative_to(self.root).as_posix(), "revision": revision,
-                **self._review_status(revision), **_page(_lines(data), start, limit)}
+                **self._review_status(revision), **_page(decode_lines(data), start, limit)}
 
     def _facts(self, items, lines):
         if not isinstance(items, list) or not items:
@@ -190,10 +190,10 @@ class Inbox:
             if line == b"---":
                 break
             if line.startswith(b"inbox_path:"):
-                return storage._scalar(line.partition(b":")[2].decode())
+                return storage.parse_scalar(line.partition(b":")[2].decode())
         return None
 
-    def _receipt_bytes(self, path, source_id):
+    def receipt_bytes(self, path, source_id):
         if not path.exists():
             return None
         data = path.read_bytes()
@@ -207,14 +207,14 @@ class Inbox:
                 if line == b"---":
                     break
                 if line.startswith(b"source_id:"):
-                    ids.append(storage._scalar(line.partition(b":")[2].decode("utf-8")))
+                    ids.append(storage.parse_scalar(line.partition(b":")[2].decode("utf-8")))
                 elif line.startswith(b"inbox_path:"):
-                    inbox_paths.append(storage._scalar(line.partition(b":")[2].decode("utf-8")))
+                    inbox_paths.append(storage.parse_scalar(line.partition(b":")[2].decode("utf-8")))
             else:
                 raise storage.ConflictError("У существующего разбора изменилась шапка.")
         if ids != [source_id]:
             raise storage.ConflictError("Существующий разбор указывает на другой источник.")
-        if len(inbox_paths) > 1 or (inbox_paths and not inbox_core._stored_path(inbox_paths[0], "Inbox")):
+        if len(inbox_paths) > 1 or (inbox_paths and not inbox_core.is_stored_path(inbox_paths[0], "Inbox")):
             raise storage.ConflictError("У существующего разбора указан некорректный путь входящего.")
         return data
 
@@ -242,11 +242,11 @@ class Inbox:
             row = (f'- {name_link} · {KINDS[fact["kind"]]} · {direction} · {VISIBILITY[fact["visibility"]]}'
                    f' · строка {fact["line"]} — {_label(fact["text"])}')
             rows.append(row)
-        if old_queue != new_queue and old_queue and _REMAINDER in initial:
+        if old_queue != new_queue and old_queue and REMAINDER_MARKER in initial:
             initial = without_remainder(initial)
         state_updates = {"participants": next_participants, "facts": next_facts, "remaining": new_queue}
         s_path, s_before, s_after = state_store.prepare_domains(self.root, "receipt", source["id"], state_updates)
-        md_changed = bool(rows) or previous is None or (old_queue != new_queue and _REMAINDER in (previous.decode("utf-8") if previous else ""))
+        md_changed = bool(rows) or previous is None or (old_queue != new_queue and REMAINDER_MARKER in (previous.decode("utf-8") if previous else ""))
         state_changed = s_after != s_before
         if not md_changed and not state_changed:
             return
@@ -266,35 +266,35 @@ class Inbox:
         if (not isinstance(data, dict) or not required <= data.keys() <= required | {"remaining"}
                 or data.get("remaining", "finish") not in ("queue", "finish")):
             raise ValueError("Передайте входящий файл, его прочитанную версию, участника и фрагменты.")
-        with storage._write_lock(self.root):
-            incoming = self._incoming(data["path"], missing_ok=True)
+        with storage.write_lock(self.root):
+            incoming = self.incoming(data["path"], missing_ok=True)
             if incoming.exists():
                 raw = incoming.read_bytes()
             else:
                 # A retry can arrive after the completed source has left Inbox.
-                original = self._original(data["revision"])
-                receipt = self._receipt_bytes(self._receipt(data["revision"]), data["revision"])
+                original = self.original_path(data["revision"])
+                receipt = self.receipt_bytes(self.receipt(data["revision"]), data["revision"])
                 if not receipt or data["path"] != self._receipt_inbox_path(receipt):
                     raise FileNotFoundError("Входящий файл не найден.")
                 raw = original.read_bytes()
-            digest = _digest(raw)
+            digest = bytes_digest(raw)
             if data["revision"] != digest:
                 raise storage.ConflictError("Входящий изменился. Перечитайте файл и снова выберите строки.")
-            result = self._process_person(incoming, raw, digest, data["person"], data["facts"],
+            result = self.process_person(incoming, raw, digest, data["person"], data["facts"],
                                           remaining=data.get("remaining", "finish"))
         if "remaining" not in data:
             result.pop("remainingQueued")
         return {**result, **inbox_archive.finish_review(self, data["path"], digest)}
 
-    def _process_person(self, incoming, raw, digest, choice, items, *, remaining=None):
+    def process_person(self, incoming, raw, digest, choice, items, *, remaining=None):
         """Import one identity and its evidence under the caller's vault lock."""
-        lines = _lines(raw)
+        lines = decode_lines(raw)
         facts, directions = self._facts(items, lines)
-        original = self._original(digest, incoming.suffix.lower())
+        original = self.original_path(digest, incoming.suffix.lower())
         if original.exists() and original.read_bytes() != raw:
             raise storage.ConflictError("Содержимое сохранённого оригинала изменилось.")
-        receipt = self._receipt(digest)
-        previous = self._receipt_bytes(receipt, digest)
+        receipt = self.receipt(digest)
+        previous = self.receipt_bytes(receipt, digest)
         old_queue = manual_remainder(previous, root=self.root, digest=digest)
         new_queue = old_queue
         if remaining == "finish":
@@ -320,7 +320,7 @@ class Inbox:
             raise
         source = {"id": digest, "path": original.relative_to(self.root).as_posix()}
         if not original.exists():
-            with storage._staged(original, raw) as staged:
+            with storage.staged_write(original, raw) as staged:
                 os.link(staged, original)
         service.apply(person, source, facts, confirmed_ids=confirmed)
         self._save_receipt(receipt, previous, incoming, source, person, facts, directions, old_queue, new_queue)
@@ -329,11 +329,11 @@ class Inbox:
                 "facts": len(facts), "remainingQueued": bool(new_queue)}
 
     def remaining(self, source_id, start=1, limit=20):
-        with storage._vault_lock(self.root, write=False):
+        with storage.vault_lock(self.root, write=False):
             path, lines = self.original_text(source_id)
             if type(start) is not int or start < 1 or type(limit) is not int or not 1 <= limit <= 80:
                 raise ValueError("Укажите положительный номер строки и размер страницы от 1 до 80.")
-            queue = manual_remainder(self._receipt_bytes(self._receipt(source_id), source_id), root=self.root, digest=source_id)
+            queue = manual_remainder(self.receipt_bytes(self.receipt(source_id), source_id), root=self.root, digest=source_id)
             if queue is None:
                 raise storage.ConflictError("У этого материала нет оставшихся строк для разбора.")
             numbers = [n for n in queue["lines"] if n >= start]
@@ -345,19 +345,19 @@ class Inbox:
 
     def original_text(self, source_id):
         """Return the original path and decoded lines after validating the archived bytes."""
-        path = self._original(source_id)
+        path = self.original_path(source_id)
         if path.suffix not in EXTENSIONS:
             raise ValueError("Для просмотра архивного вложения откройте исходный файл.")
         raw = path.read_bytes()
-        if _digest(raw) != source_id:
+        if bytes_digest(raw) != source_id:
             raise storage.ConflictError("Содержимое оригинала не совпадает с сохранённой версией.")
-        return path, _lines(raw)
+        return path, decode_lines(raw)
 
     def original(self, source_id, start=1, limit=30):
         """Explicit owner view of the archived document, including any personal passages."""
         path, lines = self.original_text(source_id)
         page = _page(lines, start, limit)
-        attachment = _TRANSCRIPT_HEADING.fullmatch(lines[0]) if lines else None
+        attachment = TRANSCRIPT_HEADING_RE.fullmatch(lines[0]) if lines else None
         if attachment:
             page["attachmentId"] = attachment[1]
         return {"path": path.relative_to(self.root).as_posix(), "revision": source_id, **page}

@@ -85,7 +85,7 @@ class CheckSourcesTests(unittest.TestCase):
         def check_directory(directory):
             self.assertNotEqual(directory, self.root / "Sources/Processed")
             return iterdir(directory)
-        with patch.object(inbox_core, "_file_digest", wraps=inbox_core._file_digest) as reader, \
+        with patch.object(inbox_core, "file_digest", wraps=inbox_core.file_digest) as reader, \
                 patch.object(Path, "iterdir", check_directory):
             report, counts = self.run_check(selected)
         self.assertEqual((report.issues, counts), ([], {"receipts": 1, "originals": 1}))

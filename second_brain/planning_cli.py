@@ -4,7 +4,7 @@ import argparse
 import json
 import sys
 
-from . import brief, search
+from . import brief, text_utils
 
 
 def _paging(parser):
@@ -238,8 +238,8 @@ def run(root, args):
                     and (not args.direction or item["direction"] == args.direction))
         else:
             rows = planning.plans()
-        query = search._normalize(args.match.strip())
-        result = brief.page((item for item in rows if query in search._normalize(item["title"])), args.limit, args.offset)
+        query = text_utils.normalize(args.match.strip())
+        result = brief.page((item for item in rows if query in text_utils.normalize(item["title"])), args.limit, args.offset)
         for item in result["items"]:
             brief.clip_fields(item, ("title",))
             if command == "task-list":

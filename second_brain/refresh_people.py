@@ -14,7 +14,7 @@ def refresh_people(root):
         relative = path.relative_to(directory.root).as_posix()
         try:
             raw = path.read_bytes()
-            record, _ = storage._parse_record(path, raw, kinds={"person"})
+            record, _ = storage.parse_record(path, raw, kinds={"person"})
             result["examined"] += 1
             identifier = record["id"]
             if identifier in seen:
@@ -23,7 +23,7 @@ def refresh_people(root):
                 continue
             seen[identifier] = relative
             observed = []
-            for fact in people._parse_facts(record, root=directory.root).values():
+            for fact in people.parse_facts(record, root=directory.root).values():
                 if fact["visibility"] != "shared" or not fact["editedInFile"]:
                     continue
                 try:
@@ -47,9 +47,9 @@ def refresh_people(root):
 
     for identifier, (path, record, observed) in pending.items():
         try:
-            state_facts = people._load_state_facts(directory.root, record)
+            state_facts = people.load_state_facts(directory.root, record)
             for fact in observed:
-                entry = dict(state_facts.get(fact["id"]) or {k: fact[k] for k in people._FACT_FIELDS})
+                entry = dict(state_facts.get(fact["id"]) or {k: fact[k] for k in people.FACT_FIELDS})
                 versions = list(entry.get("versions", []))
                 versions.append({"action": "observed", "text": fact["text"]})
                 entry["versions"] = versions

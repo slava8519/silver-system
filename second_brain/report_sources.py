@@ -4,7 +4,7 @@ from pathlib import PurePosixPath, PureWindowsPath
 import re
 
 from . import archive_reader, evidence, project_updates, storage
-from .citations import _line_ref, _state_sources
+from . import citations
 from .markdown_sections import quote_is_visible, section_at as _section_at, section_index as _section_index
 from .query import ProjectEntrySources
 
@@ -12,7 +12,7 @@ from .query import ProjectEntrySources
 _PROJECT_FIELD_PREFIXES = tuple(key + ":" for key in storage.PROJECT_EVIDENCE_FIELDS)
 
 
-def _relative(value):
+def relative_source_path(value):
     if not isinstance(value, str) or not value or "\\" in value or any(ord(c) < 32 for c in value):
         raise ValueError("Укажите путь к Markdown-файлу внутри хранилища.")
     path = PurePosixPath(value)
@@ -32,18 +32,18 @@ def _identity(lines):
         if row.rstrip("\r\n") in ("---", "..."):
             break
         if row.startswith("id:"):
-            value = storage._scalar(row[3:])
+            value = storage.parse_scalar(row[3:])
             return value if isinstance(value, str) and value else None
     return None
 
 
 def _read(root, relative, *, originals=None):
-    relative = _relative(relative)
+    relative = relative_source_path(relative)
     if archive_reader.archive_path(relative):
         return archive_reader.read_path(root, relative)["raw"].splitlines()
     if evidence.is_original_path(relative.as_posix()):
         return evidence.original_lines(root, relative, cache=originals)
-    path = storage._inside(root, relative)
+    path = storage.inside_vault(root, relative)
     if not path.is_file():
         raise FileNotFoundError(f"Источник недоступен: {relative}")
     return path.read_text(encoding="utf-8-sig").splitlines()
@@ -59,12 +59,12 @@ def _project_field_refs(root, relative, lines):
     header = "\n".join(lines[:end + 1]) + "\n"
     path = root / relative
     try:
-        record, _ = storage._parse_record(path, header.encode(), kinds=("project",))
+        record, _ = storage.parse_record(path, header.encode(), kinds=("project",))
     except ValueError:
         # Free-form, unmanaged Markdown is a supported report source.
         return None
     record["raw"] = header
-    return {source["start"]: source["ref"] for _, source in _state_sources(root, path, record)}
+    return {source["start"]: source["ref"] for _, source in citations.state_sources(root, path, record)}
 
 
 def _is_stream_card(root, relative, lines):
@@ -76,7 +76,7 @@ def _is_stream_card(root, relative, lines):
         return False
     header = "\n".join(lines[:end + 1]) + "\n"
     try:
-        storage._parse_record(root / relative, header.encode(), kinds=("project", "direction"))
+        storage.parse_record(root / relative, header.encode(), kinds=("project", "direction"))
         return True
     except ValueError:
         return False
@@ -96,7 +96,7 @@ def _supports_quote(root, path, lines, number, quote, *, archived=None):
         record = archive_reader.read_path(root, path)
     else:
         try:
-            record, _ = storage._parse_record(root / path, "\n".join(lines).encode(), kinds=("project", "direction"))
+            record, _ = storage.parse_record(root / path, "\n".join(lines).encode(), kinds=("project", "direction"))
         except storage.UnmanagedMarkdown:
             return True
     return ProjectEntrySources(root, require_originals=True).accepts_line(record, number)
@@ -105,7 +105,7 @@ def _supports_quote(root, path, lines, number, quote, *, archived=None):
 def validate_saved(item):
     if not isinstance(item, dict):
         raise ValueError("Повреждён раздел оснований выпуска.")
-    _relative(item.get("path"))
+    relative_source_path(item.get("path"))
     if (type(item.get("line")) is not int or item["line"] < 1
             or not isinstance(item.get("ref"), str) or not re.fullmatch("[0-9a-f]{64}", item["ref"])
             or not isinstance(item.get("quote"), str) or not 0 < len(item["quote"]) <= 600
@@ -168,7 +168,7 @@ def verify(root, provided):
             raise ValueError(f"Нужна точная цитата до 600 символов: {relative}, строка {number}.")
         if not _supports_quote(root, relative, lines, number, quote, archived=archived):
             raise storage.ConflictError(f"Сверьте видимый текст и первоисточник цитаты: {relative}, строка {number}.")
-        line_ref = _line_ref(text)
+        line_ref = citations.line_ref(text)
         supplied_id = item.get("id", identity)
         if supplied_id != identity and not (original and supplied_id and supplied_id == _identity(lines)):
             raise storage.ConflictError("Карточка источника изменилась. Перечитайте основание.")
@@ -190,7 +190,7 @@ def verify(root, provided):
                     source["archivePlan"] = plan
         if not original and scope != "field" and not archive_reader.archive_path(relative):
             section, slot = _section_at(_section_index(lines), number)
-            source.update(sectionRef=_line_ref(section), sectionSlot=slot)
+            source.update(sectionRef=citations.line_ref(section), sectionSlot=slot)
             if item.get("sectionRef", source["sectionRef"]) != source["sectionRef"] or item.get("sectionSlot", slot) != slot:
                 raise storage.ConflictError("Раздел источника изменился. Перечитайте основание.")
             if section:
@@ -210,7 +210,7 @@ def verify(root, provided):
 
 
 def _locate(root, saved, originals):
-    relative = _relative(saved["path"])
+    relative = relative_source_path(saved["path"])
     if archive_reader.archive_path(relative):
         part = archive_reader.read_path(root, relative)
         if saved.get("id") and saved["id"] != part["id"]:
@@ -276,7 +276,7 @@ def resolve(root, saved, href, *, context=False, originals=None):
             text = lines[n - 1]
             if sections is not None:
                 section, slot = _section_at(sections, n)
-                if _line_ref(section) != saved["sectionRef"] or saved.get("sectionSlot", slot) != slot:
+                if citations.line_ref(section) != saved["sectionRef"] or saved.get("sectionSlot", slot) != slot:
                     return False
             if scope == "field":
                 return fields is not None and fields.get(n) == saved["ref"]
@@ -287,7 +287,7 @@ def resolve(root, saved, href, *, context=False, originals=None):
                     return False
                 if scope is None and (fields is None or n not in fields):
                     return False
-            return _line_ref(text) == saved["ref"]
+            return citations.line_ref(text) == saved["ref"]
 
         number = saved["line"]
         stream_card = None

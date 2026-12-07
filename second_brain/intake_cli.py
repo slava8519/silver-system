@@ -89,7 +89,7 @@ def _page_options(parser):
     parser.add_argument("--offset", type=brief.offset, default=0)
 
 
-def _excerpt(page, column):
+def excerpt_page(page, column):
     if column < 1:
         raise ValueError("Нумерация символов начинается с 1.")
     offset = column - 1
@@ -146,11 +146,11 @@ def run(root, args):
     if args.command == "inbox":
         return brief.page(Inbox(root).list_items(), args.limit, args.offset)
     if args.command == "inbox-read":
-        return _excerpt(Inbox(root).preview(args.path, args.start, args.limit), args.column)
+        return excerpt_page(Inbox(root).preview(args.path, args.start, args.limit), args.column)
     if args.command == "original":
         inbox = Inbox(root)
         read = inbox.remaining if args.remaining else inbox.original
-        return _excerpt(read(args.source_id, args.start, args.limit), args.column)
+        return excerpt_page(read(args.source_id, args.start, args.limit), args.column)
     if args.command == "inbox-process":
         person = {"id": args.person} if args.person else {"name": args.new_person, "new": True}
         if args.person_key or args.person_alias:

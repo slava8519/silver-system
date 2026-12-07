@@ -3,9 +3,9 @@
 from datetime import datetime, timezone
 import uuid
 
-from . import okr_links, plan_transaction, planning, state_store, storage
-from .okr_core import _check_revision, _text, _valid_revision
-from .teams import _bounds, _ensure_section
+from . import okr_links, plan_core, plan_transaction, state_store, storage
+from .okr_core import check_revision, require_line, valid_revision
+from .teams import marker_bounds, ensure_section
 
 
 _HISTORY = ("<!-- okr-wording-history -->", "<!-- /okr-wording-history -->")
@@ -18,7 +18,7 @@ def _legacy_wording_entries(record):
     if _MANUAL_MARK not in record["body"] and _AI_MARK not in record["body"]:
         return []
     lines = record["body"].splitlines()
-    bounds = _bounds(lines, _HISTORY)
+    bounds = marker_bounds(lines, _HISTORY)
     if not bounds:
         return []
     entries = []
@@ -55,10 +55,10 @@ def manual_wording(record, *, root=None):
 
 
 def _active_result(service, result_id):
-    entry = service._find(result_id)
+    entry = service.find(result_id)
     parent = entry[2].get("objective_id")
     if parent:
-        service._active_plan(service._objective(parent)["planId"])
+        service.active_plan(service.objective(parent)["planId"])
     return entry
 
 
@@ -70,24 +70,24 @@ def _receipt(root, path, record):
 def rename(service, identifier, *, kind, title, revision, result_id=None, actor="manual"):
     if actor not in ("manual", "ai"):
         raise ValueError("Укажите автора изменения формулировки.")
-    title = _text(title, "новую формулировку")
-    _valid_revision(revision)
-    with storage._write_lock(service.root):
+    title = require_line(title, "новую формулировку")
+    valid_revision(revision)
+    with storage.write_lock(service.root):
         if kind == "objective":
-            goal = service._objective(identifier)
-            service._active_plan(goal["planId"])
-            path = storage._inside(service.root, goal["path"])
+            goal = service.objective(identifier)
+            service.active_plan(goal["planId"])
+            path = storage.inside_vault(service.root, goal["path"])
             original = path.read_bytes()
-            record, header = storage._parse_record(path, original, kinds=("objective",))
+            record, header = storage.parse_record(path, original, kinds=("objective",))
             state_store.apply_revision(service.root, record)
         elif kind == "key_result":
             path, original, record, header = _active_result(service, identifier)
         elif kind == "task":
-            res_entry = _active_result(service, _text(result_id, "ID ключевого результата"))
+            res_entry = _active_result(service, require_line(result_id, "ID ключевого результата"))
             result = res_entry[2]
-            if identifier not in planning._membership(result["body"], root=service.root, record=result, card_path=res_entry[0])[0]:
+            if identifier not in plan_core.membership(result["body"], root=service.root, record=result, card_path=res_entry[0])[0]:
                 raise ValueError("Выберите инициативу этого КР.")
-            path, original, record, header = service.planning._find("task", identifier)
+            path, original, record, header = service.planning.find("task", identifier)
         else:
             raise ValueError("Выберите цель, КР или инициативу.")
         old = record["title"]
@@ -109,8 +109,8 @@ def rename(service, identifier, *, kind, title, revision, result_id=None, actor=
         s_path, s_before, s_after = state_store.prepare_domains(
             service.root, kind, record["id"], {"wordingHistory": existing}
         )
-        updated = storage._patch_header(header, record, {"title": title}) + "".join(lines).encode()
-        saved, _ = storage._parse_record(path, updated, kinds=(kind,))
+        updated = storage.patch_header(header, record, {"title": title}) + "".join(lines).encode()
+        saved, _ = storage.parse_record(path, updated, kinds=(kind,))
         state_store.apply_revision(service.root, saved, state_bytes=s_after)
         plan_transaction.publish(service.root, [(path, original, updated), (s_path, s_before, s_after, path)])
         return _receipt(service.root, path, saved)
@@ -118,27 +118,27 @@ def rename(service, identifier, *, kind, title, revision, result_id=None, actor=
 
 def create_initiative(service, result_id, *, title, revision, request_id, project=None):
     """Atomically create a task card and link it to the key result; safe across retries."""
-    title = _text(title, "название инициативы")
-    _valid_revision(revision)
+    title = require_line(title, "название инициативы")
+    valid_revision(revision)
     if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 128:
         raise ValueError("Укажите ключ запроса на создание инициативы.")
-    result_id = _text(result_id, "ID ключевого результата")
+    result_id = require_line(result_id, "ID ключевого результата")
     key = str(uuid.uuid5(uuid.NAMESPACE_URL, "second-brain/initiative/" + result_id + "/" + request_id))
     task_id = str(uuid.uuid5(uuid.NAMESPACE_URL, "second-brain/task/" + key))
-    with storage._write_lock(service.root):
+    with storage.write_lock(service.root):
         entry = _active_result(service, result_id)
         kr_path, _, record, _ = entry
-        members, _ = planning._membership(record["body"], root=service.root, record=record, card_path=kr_path)
+        members, _ = plan_core.membership(record["body"], root=service.root, record=record, card_path=kr_path)
         if task_id not in members:
-            _check_revision(record, revision)
+            check_revision(record, revision)
         options = {"project": project, "direction": None if project else record["direction"]}
-        identifier, task_path, task_data, task_record = service.planning._prepare_create("task", title, options, key)
+        identifier, task_path, task_data, task_record = service.planning.prepare_create("task", title, options, key)
         linked_override = {
             "id": identifier,
             "title": task_record["title"],
             "path": task_path.relative_to(service.root).as_posix(),
         }
-        prepared_link = okr_links._prepare_connection(
+        prepared_link = okr_links.prepare_connection(
             service, entry, identifier, kind="task", present=True, revision=revision, linked_override=linked_override
         )
         changes = []

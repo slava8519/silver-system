@@ -8,7 +8,7 @@ import re
 from . import brief, check_snapshots, inbox_core, storage
 from .check_records import check_records
 from .check_sources import SourceFindings, check_after_intake, check_quotes, check_sources
-from .routing import Routing, _rule_parts
+from .routing import Routing, parse_rule_parts
 
 
 class Findings(SourceFindings):
@@ -36,7 +36,7 @@ class Findings(SourceFindings):
                          "Не удалось найти указанную в разборе карточку или факт по сохранённому ID.")
         for relative, citations in self._fact_sources.items():
             try:
-                original = storage._inside(self.root, relative)
+                original = storage.inside_vault(self.root, relative)
                 if not original.is_file():
                     for entries in citations.values():
                         for _, path, line in entries:
@@ -54,7 +54,7 @@ class Findings(SourceFindings):
         for direction in self._ids["direction"]:
             path = self.root / "Settings/Intake"
             try:
-                path = routing._rule_path(direction)
+                path = routing.rule_path(direction)
             except (OSError, ValueError):
                 self.unreadable("intake_rule_unreadable", path, 1, "Не удалось открыть путь правила разбора Inbox.")
                 continue
@@ -64,7 +64,7 @@ class Findings(SourceFindings):
                 count += 1
                 if not path.is_file():
                     raise OSError
-                fields, _, lines = _rule_parts(path.read_bytes())
+                fields, _, lines = parse_rule_parts(path.read_bytes())
                 if fields["direction"] != direction:
                     self.add("intake_rule_direction", path, lines["direction"],
                              "ID направления в правиле расходится с ID его карточки.")
@@ -81,13 +81,13 @@ def _scan(root, source_id):
     if source_id is None:
         checked["rules"] = 0
     try:
-        with storage._vault_lock(root, write=False):
+        with storage.vault_lock(root, write=False):
             folders = ["Sources/Processed", "Sources/Originals"]
             if source_id is None:
                 folders.extend(["Inbox", *storage.KINDS.values()])
             for folder in folders:
                 try:
-                    valid = storage._inside(root, folder).is_dir()
+                    valid = storage.inside_vault(root, folder).is_dir()
                 except (OSError, ValueError):
                     valid = False
                 if not valid:

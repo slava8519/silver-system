@@ -9,7 +9,7 @@ from second_brain import project_updates, state_store, storage
 from second_brain.direction_overview import direction_overview
 from second_brain.gantt import Gantt
 from second_brain.planning import Planning
-from second_brain.query import _line_ref
+from second_brain.citations import line_ref
 from second_brain.schedule import Schedule
 
 
@@ -124,7 +124,7 @@ class DirectionOverviewTests(unittest.TestCase):
             line = (self.root / src["path"]).read_text().splitlines()[src["line"] - 1]
             url = urlsplit(src["href"])
             self.assertEqual((url.path, url.fragment), ("/source/" + item["record"]["id"], "cited-line"))
-            self.assertEqual(parse_qs(url.query), {"kind": ["task"], "line": [str(src["line"])], "ref": [_line_ref(line)]})
+            self.assertEqual(parse_qs(url.query), {"kind": ["task"], "line": [str(src["line"])], "ref": [line_ref(line)]})
 
     def test_private_archive_and_foreign_notes_do_not_expose_adjacent_details(self):
         a, _ = self.create("direction", "Работа")

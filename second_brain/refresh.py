@@ -22,7 +22,7 @@ def _other_cards(root, issues):
         for path in storage.iter_markdown_paths(root, folders=folders):
             relative = path.relative_to(root).as_posix()
             try:
-                record, _ = storage._parse_record(path, path.read_bytes(), kinds=kinds)
+                record, _ = storage.parse_record(path, path.read_bytes(), kinds=kinds)
             except storage.UnmanagedMarkdown:
                 continue
             except (ValueError, OSError) as error:
@@ -40,7 +40,7 @@ def _other_cards(root, issues):
 def refresh_all(root, *, limit=brief.DEFAULT_LIMIT, offset=0):
     root = Workspace(root).root
     issues = []
-    with storage._write_lock(root):
+    with storage.write_lock(root):
         cards = _other_cards(root, issues)
         projects = refresh_projects(root)
         work = refresh_planning(root)

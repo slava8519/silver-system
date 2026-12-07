@@ -303,7 +303,7 @@ class Wave1ResolutionAndCascadeTests(unittest.TestCase):
         self.assertEqual(proj_after["status"], "done")
         self.assertEqual(proj_after["resolution"], "accepted_by_stakeholder")
         self.assertIsNone(proj_after.get("next_step"))
-        self.assertTrue(direction_overview._is_closed_project_status(proj_after["status"]))
+        self.assertTrue(direction_overview.is_closed_project_status(proj_after["status"]))
 
         # Board progress now 100% (t2 accepted -> 100% while preserving factual 50% [2,4]!, t3 -> 100%, t1 -> cancelled 0 weight)
         board_2 = kr_svc.board(plan["id"])

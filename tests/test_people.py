@@ -27,11 +27,11 @@ class PeopleTests(unittest.TestCase):
              "text": "Нужна тихая комната"},
         ]
         self.identity = {"name": "Рен Вера", "aliases": ["Рэн"], "new": True}
-        with storage._write_lock(self.root):
+        with storage.write_lock(self.root):
             self.person = self.people.resolve(self.identity, self.source["id"])
 
     def apply(self, facts=None):
-        with storage._write_lock(self.root):
+        with storage.write_lock(self.root):
             return self.people.apply(self.person, self.source, self.facts if facts is None else facts)
 
     def test_search_keeps_other_cards_and_recovers_person_after_markdown_repair(self):
@@ -126,7 +126,7 @@ class PeopleTests(unittest.TestCase):
         self.assertEqual(self.people.detail(self.person["id"])["facts"], fixed["facts"])
 
     def test_identity_is_explicit_reusable_and_survives_renames(self):
-        with storage._write_lock(self.root):
+        with storage.write_lock(self.root):
             with self.assertRaises(ValueError):
                 self.people.resolve({"name": self.identity["name"]}, self.source["id"])
             self.assertEqual(self.people.resolve(self.identity, self.source["id"]), self.person)
@@ -137,7 +137,7 @@ class PeopleTests(unittest.TestCase):
         moved = self.root / "People" / "Renamed.md"
         (self.root / self.person["path"]).rename(moved)
         moved.write_text(moved.read_text().replace('title: "Рен Вера"', 'title: "Вера Р."'))
-        with storage._write_lock(self.root):
+        with storage.write_lock(self.root):
             again = self.people.resolve(self.identity, self.source["id"])
         self.assertEqual((again["id"], again["name"], again["path"]), (self.person["id"], "Вера Р.", "People/Renamed.md"))
         (moved.parent / ".hidden.md").write_text("Private")
@@ -172,7 +172,7 @@ class PeopleTests(unittest.TestCase):
         from second_brain import people as people_mod, state_store
 
         path = self.root / self.person["path"]
-        _, hdr = storage._parse_record(path, path.read_bytes(), kinds={"person"})
+        _, hdr = storage.parse_record(path, path.read_bytes(), kinds={"person"})
         legacy_fact = self.facts[0]
         legacy_id = people_mod.fact_id(self.person["id"], self.source["id"], legacy_fact)
         payload = {
@@ -188,15 +188,15 @@ class PeopleTests(unittest.TestCase):
         path.write_bytes(hdr + (
             f"\n# {self.person['name']}\n\n## Общие факты\n\n"
             f"### Роль · Мастерская · общее\n"
-            + people_mod._marker(people_mod._FACT, payload)
+            + people_mod.format_marker(people_mod.FACT_MARKER, payload)
             + f"\n> {legacy_fact['text']}\n"
         ).encode("utf-8"))
 
-        with storage._write_lock(self.root):
+        with storage.write_lock(self.root):
             applied = self.people.apply(self.person, self.source, [self.facts[1]])
         self.assertEqual(len(applied["facts"]), 2)
         self.assertEqual({f["text"] for f in applied["facts"]}, {self.facts[0]["text"], self.facts[1]["text"]})
-        self.assertEqual(path.read_text(encoding="utf-8").count(people_mod._FACT), 1)
+        self.assertEqual(path.read_text(encoding="utf-8").count(people_mod.FACT_MARKER), 1)
         self.assertEqual(len(state_store.read_state(self.root, "person", self.person["id"])["facts"]), 1)
 
         new_fact = next(f for f in applied["facts"] if f["id"] != legacy_id)

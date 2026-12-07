@@ -23,7 +23,7 @@ class RefreshProjectsTests(unittest.TestCase):
         return storage.read_record(path)["id"], path
 
     def run_refresh(self):
-        with storage._write_lock(self.root):
+        with storage.write_lock(self.root):
             return refresh_projects(self.root)
 
     def test_refresh_follows_project_and_evidence_note_into_other_card_folders(self):

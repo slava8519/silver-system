@@ -4,7 +4,7 @@ from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
 from . import brief, state_store, storage
-from .gantt_core import _entries
+from .gantt_core import read_entries
 from .okr import KeyResults
 from .plan_tree_core import group_title, outline
 
@@ -30,7 +30,7 @@ def iter_group_entries(planning, plan_entry):
     for path in storage.iter_markdown_paths(planning.root, folders=(_directory(plan_id),)):
         data = path.read_bytes()
         try:
-            record, header = storage._parse_record(path, data, kinds=("gantt_group",), optional_scalars=GROUP_FIELDS)
+            record, header = storage.parse_record(path, data, kinds=("gantt_group",), optional_scalars=GROUP_FIELDS)
         except storage.UnmanagedMarkdown:
             continue
         key = record.get("group_key")
@@ -50,7 +50,7 @@ def group_entry(planning, plan_entry, identifier):
         if key == identifier:
             return entry
     stable_id = _identifier(plan["id"], identifier)
-    path = storage._inside(planning.root, _directory(plan["id"]) / (stable_id + ".md"))
+    path = storage.inside_vault(planning.root, _directory(plan["id"]) / (stable_id + ".md"))
     if path.exists():
         raise storage.ConflictError("Путь карточки группы занят другим файлом.")
     fields = {"type": "gantt_group", "schema_version": 1, "id": stable_id, "title": title,
@@ -58,7 +58,7 @@ def group_entry(planning, plan_entry, identifier):
     origin = storage.markdown_link(plan["title"], plan_entry[0], path.parent)
     text = "---\n" + "".join(k + ": " + json.dumps(v, ensure_ascii=False) + "\n" for k, v in fields.items())
     text += "---\n\n# " + title + "\n\n" + origin + "\n"
-    record, header = storage._parse_record(path, text.encode(), kinds=("gantt_group",), optional_scalars=GROUP_FIELDS)
+    record, header = storage.parse_record(path, text.encode(), kinds=("gantt_group",), optional_scalars=GROUP_FIELDS)
     state_store.apply_revision(planning.root, record)
     return path, None, record, header
 
@@ -68,7 +68,7 @@ def work_events(root, plan_id, kind, identifier, *, limit, offset):
     if not isinstance(identifier, str) or not identifier:
         raise ValueError("Укажите ID выбранной строки.")
     service = KeyResults(root)
-    with storage._vault_lock(service.root, write=False):
+    with storage.vault_lock(service.root, write=False):
         board = service.board(plan_id)
         if board["historical"]:
             raise ValueError("В закрытом плане доступны только события, сохранённые в снимке.")
@@ -96,12 +96,12 @@ def work_events(root, plan_id, kind, identifier, *, limit, offset):
         for row in rows:
             if row["id"] not in members or row.get("missing"):
                 continue
-            path = storage._inside(service.root, row["path"])
-            record, _ = storage._parse_record(path, path.read_bytes(), kinds=("task",))
+            path = storage.inside_vault(service.root, row["path"])
+            record, _ = storage.parse_record(path, path.read_bytes(), kinds=("task",))
             state_store.apply_revision(service.root, record)
             if record["id"] != row["id"] or record["revision"] != row["revision"]:
                 raise storage.ConflictError("Состав работ изменился. Обновите Гант.")
-            events = _entries(record["body"].splitlines(keepends=True), "latest", base=record["body_start"],
+            events = read_entries(record["body"].splitlines(keepends=True), "latest", base=record["body_start"],
                               record=record, root=service.root)
             for event, _, _ in events:
                 operation, separator, _ = event["text"].partition(" · ")

@@ -5,15 +5,15 @@ from datetime import datetime, timezone
 from . import state_store, storage
 from .cycle_snapshots import closed_metadata
 from .okr import KeyResults
-from .okr_core import _text, _valid_revision
+from .okr_core import require_line, valid_revision
 from .plan_scope_rules import (
-    _HEADING,
-    _KINDS,
-    _MARKER,
-    _last_decisions,
-    _legacy_events,
-    _reason,
-    _validate_event,
+    SCOPE_HEADING,
+    SCOPE_KINDS,
+    SCOPE_MARKER,
+    last_decisions,
+    legacy_events,
+    normalize_reason,
+    validate_event,
     decisions,
     mark_rows,
     propagate_exclusions,
@@ -33,29 +33,29 @@ def _row_title(service, path, plan, kind, identifier):
         if identifier == "outside":
             board = service.board(plan["id"])
             return group_title(identifier, board["items"], any(row["kind"] == "outside" for row in outline(board)))
-        view = service.planning._view(path, plan)
-        service.planning._group_titles(view)
+        view = service.planning.plan_view(path, plan)
+        service.planning.group_titles(view)
         return group_title(identifier, view["items"], False)
     else:
-        goals = {g["id"]: g for g in service._objectives({plan["id"]})}
+        goals = {g["id"]: g for g in service.iter_objectives({plan["id"]})}
         if kind == "objective" and identifier in goals:
             return goals[identifier]["title"]
         if kind == "key_result":
-            for _, _, kr, _ in service._entries(goals):
+            for _, _, kr, _ in service.entries(goals):
                 if kr["id"] == identifier:
                     return kr["title"]
     raise ValueError("Выберите строку этого плана.")
 
 
 def set_scope(root, plan_id, kind, row_id, reason, revision):
-    _valid_revision(revision)
-    if kind not in _KINDS:
+    valid_revision(revision)
+    if kind not in SCOPE_KINDS:
         raise ValueError("Выберите работу, КР, цель или группу плана.")
-    row_id = _text(row_id, "ID строки")
-    reason = _reason(reason)
+    row_id = require_line(row_id, "ID строки")
+    reason = normalize_reason(reason)
     service = KeyResults(root)
-    with storage._write_lock(service.root):
-        path, original, plan, header = service.planning._find("plan", plan_id)
+    with storage.write_lock(service.root):
+        path, original, plan, header = service.planning.find("plan", plan_id)
         if closed_metadata(plan):
             raise storage.ConflictError("Участие строк зафиксировано в снимке закрытого плана.")
         events = scope_history(plan, root=service.root)

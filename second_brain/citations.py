@@ -9,11 +9,11 @@ from .markdown_sections import same_section, section_fingerprint, section_index
 from .search_sections import visible_body_lines
 
 
-def _line_ref(text):
+def line_ref(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def _source_link(record, number, ref, archive_plan=None, *, section=None):
+def source_link(record, number, ref, archive_plan=None, *, section=None):
     plan = archive_plan or record.get("archivePlan")
     suffix = "&archivePlan=" + quote(plan, safe="") if plan else ""
     if section:
@@ -21,7 +21,7 @@ def _source_link(record, number, ref, archive_plan=None, *, section=None):
     return f"/source/{quote(record['id'], safe='')}?line={number}&ref={ref}{suffix}#cited-line"
 
 
-def _state_sources(root, path, record):
+def state_sources(root, path, record):
     """Expose just the YAML line of each public project or direction state field."""
     if record["type"] == "project":
         fields = storage.PROJECT_EVIDENCE_FIELDS
@@ -38,9 +38,9 @@ def _state_sources(root, path, record):
         number = record["field_lines"][field]
         line = raw[number - 1]
         # A cleared field must never reattach to matching prose in the body.
-        ref = _line_ref(f"{tag}\0{field}\0{line}")
+        ref = line_ref(f"{tag}\0{field}\0{line}")
         yield field, {"path": path.relative_to(root).as_posix(), "start": number, "end": number,
-                      "lines": [{"n": number, "text": line}], "ref": ref, "href": _source_link(record, number, ref)}
+                      "lines": [{"n": number, "text": line}], "ref": ref, "href": source_link(record, number, ref)}
 
 
 def source_fragment(root, path, record, number, *, linked=True, visible=None, cited_ref=None, bind_section=True):
@@ -64,14 +64,14 @@ def source_fragment(root, path, record, number, *, linked=True, visible=None, ci
     if cited_text is not None:
         next(row for row in source["lines"] if row["n"] == number)["text"] = cited_text
     if linked:
-        ref = cited_ref if cited_text is not None else _line_ref(lines[index])
+        ref = cited_ref if cited_text is not None else line_ref(lines[index])
         plan = archive_reader.latest_plan(record, root=root) if is_stream else None
         section = None
         if bind_section and (is_stream or record["type"] == "note"):
             section = section_fingerprint(section_index(lines, start=0), index + 1,
                                           unique=lines.count(lines[index]) == 1, project=is_stream)
             source["section"] = section
-        source.update(ref=ref, href=_source_link(record, number, ref, plan, section=section))
+        source.update(ref=ref, href=source_link(record, number, ref, plan, section=section))
         if is_archive:
             source["id"] = record["id"]
         if plan:
@@ -106,7 +106,7 @@ def open_card_citation(root, data, *, direction_ids=None):
         )
     if record["id"] != record_id or not allowed:
         raise ValueError("Запись находится за пределами выбранной области поиска.")
-    for _, source in _state_sources(root, path, record):
+    for _, source in state_sources(root, path, record):
         if source["ref"] == ref:
             return record, source
     available = dict(visible_body_lines(record, root=root))
@@ -122,7 +122,7 @@ def open_card_citation(root, data, *, direction_ids=None):
 
     def matches(n):
         line = lines[n - first]
-        if _line_ref(line) != ref:
+        if line_ref(line) != ref:
             return False
         if sections is None or section is None:
             return True

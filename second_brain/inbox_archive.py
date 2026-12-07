@@ -17,7 +17,7 @@ def _vault_root(service):
 
 def archive_copy_enabled(root: Path) -> bool:
     """Return whether reviewed Inbox files should also keep a named copy in Archive/Inbox/."""
-    settings = storage._inside(Path(root), _INBOX_SETTINGS)
+    settings = storage.inside_vault(Path(root), _INBOX_SETTINGS)
     if not settings.exists() or settings.is_symlink() or not settings.is_file():
         return True
     try:
@@ -45,7 +45,7 @@ def completed_original(service, digest, check=None):
     raw = inbox_core.receipt_bytes(receipt, digest)
     if raw is None or inbox_core.manual_remainder(raw, root=root, digest=digest):
         return None
-    jobs, questions = inbox_core._journal(raw, digest, root=root)
+    jobs, questions = inbox_core.read_journal(raw, digest, root=root)
     if questions or any(not job["done"] for job in jobs.values()) or inbox_core.window_remaining(jobs):
         return None
     checked = check if check is not None else check_sources.check_after_intake(root, digest)
@@ -68,8 +68,8 @@ def _target(root, incoming, digest):
             # Keep even maximum-length filenames intact in the versions directory.
             parent = folder if number == 1 else folder / "Versions" / str(number)
             label = parent / relative
-        target = storage._inside(root, label)
-        if not target.exists() or (target.is_file() and inbox_core._file_digest(target)[0] == digest):
+        target = storage.inside_vault(root, label)
+        if not target.exists() or (target.is_file() and inbox_core.file_digest(target)[0] == digest):
             return target
 
 
@@ -94,7 +94,7 @@ def _link_transcript(service, incoming, original):
 def _move(service, incoming, digest, target, original):
     root = _vault_root(service)
     # Refuse a changed input and never replace a same-named archived version.
-    if inbox_core._file_digest(incoming)[0] != digest:
+    if inbox_core.file_digest(incoming)[0] != digest:
         raise storage.ConflictError("Входящий изменился перед переносом. Повторите просмотр.")
     inbox_activity.remember_inbox_date(root, incoming, digest)
     if archive_copy_enabled(root):
@@ -102,20 +102,20 @@ def _move(service, incoming, digest, target, original):
         try:
             os.link(incoming, target)
         except FileExistsError:
-            if inbox_core._file_digest(target)[0] != digest:
+            if inbox_core.file_digest(target)[0] != digest:
                 raise storage.ConflictError("Архивный файл изменился. Повторите просмотр.")
     else:
-        if not original.is_file() or inbox_core._file_digest(original)[0] != digest:
+        if not original.is_file() or inbox_core.file_digest(original)[0] != digest:
             raise storage.ConflictError("Не найден проверенный оригинал в Sources/Originals/ для удаления копии из Inbox.")
     _link_transcript(root, incoming, original)
-    if inbox_core._file_digest(incoming)[0] != digest:
+    if inbox_core.file_digest(incoming)[0] != digest:
         raise storage.ConflictError("Входящий изменился во время переноса. Проверьте обе версии.")
     incoming.unlink()
 
 
 def finish_review(service, path, digest):
     root = _vault_root(service)
-    with storage._write_lock(root):
+    with storage.write_lock(root):
         checked = check_sources.check_after_intake(root, digest)
         if checked["status"] != "ok":
             return {"check": checked}
@@ -123,7 +123,7 @@ def finish_review(service, path, digest):
             original = completed_original(root, digest, checked)
             if original:
                 incoming = inbox_core.incoming_path(root, path, attachments=True, missing_ok=True)
-                if incoming.exists() and inbox_core._file_digest(incoming)[0] == digest:
+                if incoming.exists() and inbox_core.file_digest(incoming)[0] == digest:
                     _move(root, incoming, digest, _target(root, incoming, digest), original)
         except (ValueError, OSError) as error:
             # The review is already committed. Keep its receipt available for a retry.
@@ -135,11 +135,11 @@ def archive_inbox(root, *, apply=False, limit=10):
     resolved = inbox_core.ensure_inbox_folders(root)
     files, errors = [], []
     moved = 0
-    with storage._vault_lock(resolved, write=apply):
+    with storage.vault_lock(resolved, write=apply):
         for path in inbox_core.list_inbox_files(resolved):
             relative = path.relative_to(resolved).as_posix()
             try:
-                digest, _ = inbox_core._file_digest(path)
+                digest, _ = inbox_core.file_digest(path)
                 original = completed_original(resolved, digest)
                 if original is None:
                     continue

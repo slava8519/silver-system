@@ -5,10 +5,10 @@ import json
 
 from . import storage
 from .dependencies import dependency_history, predecessor_ids
-from .gantt import _row_fields
-from .okr_progress import _readings
+from .gantt_core import row_fields
+from .okr_readiness import read_readings
 from .okr_editing import manual_wording
-from .plan_dates import _history as due_history
+from .plan_dates import read_history as due_history
 from .planning import Planning
 from .project_feedback import ProjectFeedback
 from .schedule import schedule_history
@@ -16,7 +16,7 @@ from .schedule import schedule_history
 
 def _snapshot(record, path, *, fields=None, root=None):
     if fields is None:
-        fields = _row_fields(record, all_entries=True, root=root)
+        fields = row_fields(record, all_entries=True, root=root)
     manual = [("brief", fields["brief"])] if fields["brief"]["manual"] else []
     manual.extend(("latest", entry) for entry in fields["latest"] if entry["manual"])
     decisions = []
@@ -41,7 +41,7 @@ def _snapshot(record, path, *, fields=None, root=None):
     if last_edit:
         snapshot.append([last_edit["updated"], last_edit["action"], last_edit["predecessor"]])
     # An acknowledged percentage is stable across unrelated edits and line shifts.
-    manual_readings = [{k: v for k, v in reading.items() if k != "line"} for reading in _readings(record, root=root)
+    manual_readings = [{k: v for k, v in reading.items() if k != "line"} for reading in read_readings(record, root=root)
                        if reading.get("origin") == "gantt" and reading["actor"] == "manual"]
     if manual_readings:
         snapshot.append(["readiness", manual_readings])
@@ -84,7 +84,7 @@ class GanttFeedback:
             if plan["status"] == "closed":
                 return
             members = {row["id"] for row in plan["items"]}
-        for path, _, record, _ in self.planning._entries("task"):
+        for path, _, record, _ in self.planning.entries("task"):
             if members is not None and record["id"] not in members:
                 continue
             relative = path.relative_to(self.planning.root).as_posix()
@@ -98,13 +98,13 @@ class GanttFeedback:
         if isinstance(token, str) and token.startswith("gantt-group:"):
             from .gantt_groups import GanttGroups
             return GanttGroups(self.planning.root).acknowledge(task_id, token)
-        with storage._write_lock(self.planning.root):
-            path, before, record, header = self.planning._find("task", task_id)
+        with storage.write_lock(self.planning.root):
+            path, before, record, header = self.planning.find("task", task_id)
             current, *_ = _snapshot(record, path.relative_to(self.planning.root).as_posix(), root=self.planning.root)
             if token != current:
                 raise storage.ConflictError("После чтения изменились даты, зависимости или ручные уточнения. Сверьте их снова.")
             changed = record.get("gantt_reviewed") != token
             if changed:
-                header = storage._patch_header(header, record, {"gantt_reviewed": token})
+                header = storage.patch_header(header, record, {"gantt_reviewed": token})
                 storage.replace_bytes(path, before, header + record["body"].encode())
             return {"id": task_id, "reviewed": True, "changed": changed}

@@ -4,32 +4,32 @@ import json
 
 from . import state_store, storage
 from .markdown_sections import fenced_lines
-from .okr_core import _text
+from .okr_core import require_line
 from .plan_tree_core import outline
 
 
-_MARKER = " <!-- plan-scope: "
-_KINDS = ("task", "key_result", "objective", "group")
-_HEADING = "## Участие строк в плане"
+SCOPE_MARKER = " <!-- plan-scope: "
+SCOPE_KINDS = ("task", "key_result", "objective", "group")
+SCOPE_HEADING = "## Участие строк в плане"
 
 
-def _reason(value):
+def normalize_reason(value):
     if value is not None:
-        value = _text(value, "причину исключения")
+        value = require_line(value, "причину исключения")
         if len(value) > 240:
             raise ValueError("Укажите причину длиной до 240 символов.")
     return value
 
 
-def _validate_event(event, error_message):
+def validate_event(event, error_message):
     try:
         if not isinstance(event, dict):
             raise ValueError
         kind = event["kind"]
-        identifier = _text(event["id"], "ID строки")
-        reason = _reason(event["reason"])
-        title = _text(event.get("title", identifier), "название строки")
-        if kind not in _KINDS:
+        identifier = require_line(event["id"], "ID строки")
+        reason = normalize_reason(event["reason"])
+        title = require_line(event.get("title", identifier), "название строки")
+        if kind not in SCOPE_KINDS:
             raise ValueError
         normalized = {"kind": kind, "id": identifier, "title": title, "reason": reason}
         if "updated" in event:
@@ -45,25 +45,25 @@ def _validate_event(event, error_message):
         raise storage.ConflictError(error_message) from error
 
 
-def _legacy_events(plan):
+def legacy_events(plan):
     body = plan["body"]
-    if _MARKER not in body:
+    if SCOPE_MARKER not in body:
         return []
     lines = body.splitlines()
     protected, _ = fenced_lines(lines)
     events = []
     for index, line in enumerate(lines):
-        if index in protected or not line.startswith("- ") or _MARKER not in line:
+        if index in protected or not line.startswith("- ") or SCOPE_MARKER not in line:
             continue
         error_msg = f'Проверьте решение об участии в плане в строке {plan["body_start"] + index}.'
         try:
-            encoded = line.rsplit(_MARKER, 1)[1]
+            encoded = line.rsplit(SCOPE_MARKER, 1)[1]
             if not encoded.endswith(" -->"):
                 raise ValueError
             event = json.loads(encoded[:-4])
         except ValueError as error:
             raise storage.ConflictError(error_msg) from error
-        events.append(_validate_event(event, error_msg))
+        events.append(validate_event(event, error_msg))
     return events
 
 
@@ -75,11 +75,11 @@ def scope_history(plan, *, root=None):
             error_msg = f"Проверьте решения об участии в плане в файле состояния {location}."
             if not isinstance(raw, list):
                 raise storage.ConflictError(error_msg)
-            return [_validate_event(item, error_msg) for item in raw]
-    return _legacy_events(plan)
+            return [validate_event(item, error_msg) for item in raw]
+    return legacy_events(plan)
 
 
-def _last_decisions(plan, *, root=None):
+def last_decisions(plan, *, root=None):
     current = {}
     for event in scope_history(plan, root=root):
         current[event["kind"], event["id"]] = {
@@ -90,7 +90,7 @@ def _last_decisions(plan, *, root=None):
 
 def decisions(plan, *, root=None):
     return [{k: event[k] for k in ("kind", "id", "reason")}
-            for event in _last_decisions(plan, root=root).values() if event["reason"] is not None]
+            for event in last_decisions(plan, root=root).values() if event["reason"] is not None]
 
 
 def mark_rows(view, structure):

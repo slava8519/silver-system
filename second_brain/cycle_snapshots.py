@@ -9,19 +9,19 @@ import re
 from . import state_store, storage
 
 
-_META = "<!-- brain-cycle: "
-_ROW = " <!-- brain-cycle-row: "
-_END = "<!-- /brain-cycle -->"
+SNAPSHOT_META = "<!-- brain-cycle: "
+SNAPSHOT_ROW = " <!-- brain-cycle-row: "
+SNAPSHOT_END = "<!-- /brain-cycle -->"
 _CYCLE_HEADING = "## Итог цикла"
 _PROJECTS_HEADING = "### Проекты, включённые в план на момент закрытия"
 _OKR_HEADING = "### Цели и ключевые результаты на момент закрытия"
-_DATES = ("start", "due", "forecast", "completed")
-_TABLE = "| Работа | Тип | Начало | Согласованный срок | Прогноз | Факт завершения | Карточка |"
-_DIVIDER = "|---|---|---|---|---|---|---|"
+SNAPSHOT_DATES = ("start", "due", "forecast", "completed")
+SNAPSHOT_TABLE = "| Работа | Тип | Начало | Согласованный срок | Прогноз | Факт завершения | Карточка |"
+SNAPSHOT_DIVIDER = "|---|---|---|---|---|---|---|"
 CYCLE_SEAL = "brain_cycle_snapshot"
 
 
-def _digest(data):
+def snapshot_digest(data):
     return hashlib.sha256(json.dumps(data, ensure_ascii=False, sort_keys=True,
                                      separators=(",", ":")).encode()).hexdigest()
 
@@ -67,15 +67,15 @@ def _validate_meta(plan, meta):
 def closed_metadata(plan, *, root=None):
     """Older plans have neither a seal in YAML nor a reserved snapshot block."""
     body = plan["body"]
-    if CYCLE_SEAL not in plan["field_lines"] and _META not in body and _END not in body:
+    if CYCLE_SEAL not in plan["field_lines"] and SNAPSHOT_META not in body and SNAPSHOT_END not in body:
         return None
     # Legacy mode: embedded <!-- brain-cycle: {...} --> comment in Markdown.
-    if _META in body or _END in body:
-        headers = [line for line in body.splitlines() if line.startswith(_META)]
+    if SNAPSHOT_META in body or SNAPSHOT_END in body:
+        headers = [line for line in body.splitlines() if line.startswith(SNAPSHOT_META)]
         try:
             if len(headers) != 1 or not headers[0].endswith(" -->"):
                 raise ValueError
-            meta = json.loads(headers[0][len(_META):-4])
+            meta = json.loads(headers[0][len(SNAPSHOT_META):-4])
             return _validate_meta(plan, meta)
         except (ValueError, TypeError, KeyError) as error:
             raise storage.ConflictError("Проверьте отметку закрытия в файле плана.") from error
@@ -89,15 +89,15 @@ def closed_metadata(plan, *, root=None):
         raise storage.ConflictError("Проверьте отметку закрытия в файле плана.") from error
 
 
-def _cells(row):
+def row_cells(row):
     title = storage.markdown_label(row.get("title") or row["id"]).replace("|", "&#124;")
     if row.get("exclusion"):
         title += " · Исключено · " + storage.markdown_label(row["exclusion"]["reason"]).replace("|", "&#124;")
     kind = "Нет карточки" if row.get("missing") else ("Веха" if row["kind"] == "milestone" else "Задача")
-    return "| " + " | ".join([title, kind, *(row[k] or "—" for k in _DATES)]) + " | "
+    return "| " + " | ".join([title, kind, *(row[k] or "—" for k in SNAPSHOT_DATES)]) + " | "
 
 
-def _project_lines(meta, *, legacy=False):
+def project_lines(meta, *, legacy=False):
     projects = meta.get("includedProjects", [])
     if not projects:
         return []
@@ -108,7 +108,7 @@ def _project_lines(meta, *, legacy=False):
     return body
 
 
-def _okr_lines(meta, rows, *, legacy=False):
+def okr_lines(meta, rows, *, legacy=False):
     structure = meta.get("okr")
     if not structure or not structure["objectives"]:
         return []
@@ -191,31 +191,31 @@ def frozen_rows(plan, meta, *, root=None):
     """Return original values with their *current* evidence line in the snapshot."""
     body = plan["body"]
     # Legacy mode: embedded <!-- brain-cycle --> / <!-- brain-cycle-row --> / <!-- /brain-cycle -->.
-    if _META in body or _END in body:
+    if SNAPSHOT_META in body or SNAPSHOT_END in body:
         rows, numbers = [], []
         try:
             opened = ended = False
             for number, line in enumerate(body.splitlines(), plan["body_start"]):
-                if line.startswith(_META):
+                if line.startswith(SNAPSHOT_META):
                     opened = True
-                elif line == _END:
+                elif line == SNAPSHOT_END:
                     if not opened or ended:
                         raise ValueError
                     ended = True
-                elif opened and not ended and _ROW in line:
-                    visible, encoded = line.rsplit(_ROW, 1)
+                elif opened and not ended and SNAPSHOT_ROW in line:
+                    visible, encoded = line.rsplit(SNAPSHOT_ROW, 1)
                     if not encoded.endswith(" --> |"):
                         raise ValueError
                     row = json.loads(encoded[:-6])
-                    if not visible.startswith(_cells(row)):
+                    if not visible.startswith(row_cells(row)):
                         raise ValueError
                     rows.append(row)
                     numbers.append(number)
-                elif opened and not ended and line.strip() and line not in (_TABLE, _DIVIDER):
+                elif opened and not ended and line.strip() and line not in (SNAPSHOT_TABLE, SNAPSHOT_DIVIDER):
                     raise ValueError
-            if not ended or _digest([meta, rows]) != plan[CYCLE_SEAL]:
+            if not ended or snapshot_digest([meta, rows]) != plan[CYCLE_SEAL]:
                 raise ValueError
-            for expected in (_project_lines(meta, legacy=True), _okr_lines(meta, rows, legacy=True)):
+            for expected in (project_lines(meta, legacy=True), okr_lines(meta, rows, legacy=True)):
                 if expected:
                     lines = body.splitlines()
                     start = lines.index(expected[0])
@@ -231,13 +231,13 @@ def frozen_rows(plan, meta, *, root=None):
         if not isinstance(snap, dict) or not isinstance(snap.get("rows"), list):
             raise ValueError
         rows = snap["rows"]
-        if _digest([meta, rows]) != plan[CYCLE_SEAL]:
+        if snapshot_digest([meta, rows]) != plan[CYCLE_SEAL]:
             raise ValueError
         lines = body.splitlines()
         # Locate the snapshot table deterministically (imported closed plans may use custom headings above the table).
         table_idx = next(
             (i for i in range(len(lines) - 2, -1, -1)
-             if lines[i] == _TABLE and lines[i + 1] == _DIVIDER),
+             if lines[i] == SNAPSHOT_TABLE and lines[i + 1] == SNAPSHOT_DIVIDER),
             None,
         )
         if table_idx is None:
@@ -249,14 +249,14 @@ def frozen_rows(plan, meta, *, root=None):
             if idx >= len(lines):
                 raise ValueError
             line = lines[idx]
-            if not line.startswith(_cells(row)) or not line.endswith(" |"):
+            if not line.startswith(row_cells(row)) or not line.endswith(" |"):
                 raise ValueError
             numbers.append(plan["body_start"] + idx)
         # Ensure no unexpected extra table row was appended after the sealed rows.
         after_idx = row_start_idx + len(rows)
         if after_idx < len(lines) and lines[after_idx].startswith("| "):
             raise ValueError
-        for expected in (_project_lines(meta, legacy=False), _okr_lines(meta, rows, legacy=False)):
+        for expected in (project_lines(meta, legacy=False), okr_lines(meta, rows, legacy=False)):
             if expected:
                 trimmed = expected[:-1] if expected[-1] == "" else expected
                 start = lines.index(trimmed[0])

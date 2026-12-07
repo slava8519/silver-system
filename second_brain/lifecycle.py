@@ -13,7 +13,7 @@ import re
 import uuid
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
-from . import batch, cycles, entry_matcher, evidence, link_sections, okr, okr_progress, people, plan_scope, plan_transaction, plan_tree, planning, project_updates, state_store, storage, teams
+from . import inbox_core, cycle_snapshots, entry_matcher, evidence, link_sections, okr_core, okr_progress, people, plan_scope_rules, plan_transaction, plan_tree_core, planning, project_updates, state_store, storage, teams
 from .gantt_group_cards import GROUP_FIELDS
 from .markdown_sections import fenced_lines
 
@@ -28,9 +28,9 @@ _LINK_REWRITE_FOLDERS = (
 _ALL_TYPES = {
     **dict.fromkeys(storage.KINDS, ()),
     "task": planning.TASK_SCALARS,
-    "plan": (cycles.CYCLE_SEAL,),
+    "plan": (cycle_snapshots.CYCLE_SEAL,),
     "objective": ("plan_id",),
-    "key_result": okr._FIELDS,
+    "key_result": okr_core.KR_FIELDS,
     "gantt_group": GROUP_FIELDS,
     "person": (),
     "team": (),
@@ -96,7 +96,7 @@ def _validate_title(new_title: str) -> str:
 def _iter_md_files(root: Path, folders) -> list[Path]:
     paths = []
     for folder in folders:
-        start = storage._inside(root, folder)
+        start = storage.inside_vault(root, folder)
         if start.is_symlink():
             continue
         if start.is_file():
@@ -137,7 +137,7 @@ def _header_kind(header: bytes) -> str | None:
     for line in header.splitlines():
         if line.startswith(b"type:"):
             try:
-                value = storage._scalar(line[5:].decode("utf-8"))
+                value = storage.parse_scalar(line[5:].decode("utf-8"))
             except (ValueError, UnicodeDecodeError):
                 continue
             if value in _ALL_TYPES:
@@ -151,7 +151,7 @@ def _parse_any_card(path: Path, data: bytes) -> dict | None:
     if kind is None:
         return None
     try:
-        record, _ = storage._parse_record(path, data, kinds=(kind,), optional_scalars=_ALL_TYPES[kind])
+        record, _ = storage.parse_record(path, data, kinds=(kind,), optional_scalars=_ALL_TYPES[kind])
         return record
     except (ValueError, UnicodeDecodeError):
         return None
@@ -178,7 +178,7 @@ def _raw_header_scalars(header: bytes) -> dict[str, str]:
         name = key.decode("utf-8", errors="replace").strip()
         if name in ("id", "type", "title", "direction", "project", "objective_id", "plan_id", "group_key"):
             with suppress(ValueError, UnicodeDecodeError):
-                values[name] = storage._scalar(raw.decode("utf-8"))
+                values[name] = storage.parse_scalar(raw.decode("utf-8"))
     return values
 
 
@@ -186,7 +186,7 @@ def _locate_card_in_vault(root: Path, record_id: str, *, folders=_ALL_CARD_FOLDE
     matches = []
     for path in _iter_md_files(root, folders):
         header = storage.read_header(path)
-        if not storage._header_matches(header, b"id:", {record_id}):
+        if not storage.header_matches(header, b"id:", {record_id}):
             continue
         data = path.read_bytes()
         record = _parse_any_card(path, data)
@@ -200,7 +200,7 @@ def _locate_managed_card(root: Path, record_id: str) -> tuple[Path, bytes, dict,
     matches = []
     for path in _iter_md_files(root, _MANAGED_FOLDERS):
         header = storage.read_header(path)
-        if not storage._header_matches(header, b"id:", {record_id}):
+        if not storage.header_matches(header, b"id:", {record_id}):
             continue
         kind = _header_kind(header)
         if kind not in _MANAGED_KINDS:
@@ -208,7 +208,7 @@ def _locate_managed_card(root: Path, record_id: str) -> tuple[Path, bytes, dict,
         data = path.read_bytes()
         optional = planning.TASK_SCALARS if kind == "task" else ()
         try:
-            record, parsed_header = storage._parse_record(path, data, kinds=_MANAGED_KINDS, optional_scalars=optional)
+            record, parsed_header = storage.parse_record(path, data, kinds=_MANAGED_KINDS, optional_scalars=optional)
         except storage.UnmanagedMarkdown:
             continue
         if record["id"] == record_id:
@@ -226,7 +226,7 @@ def _locate_managed_card(root: Path, record_id: str) -> tuple[Path, bytes, dict,
             )
         for r_path in _iter_md_files(root, ("Reports",)):
             header = storage.read_header(r_path)
-            if storage._header_matches(header, b"id:", {record_id}):
+            if storage.header_matches(header, b"id:", {record_id}):
                 scalars = _raw_header_scalars(header)
                 kind = scalars.get("type", "report")
                 raise ValueError(
@@ -263,7 +263,7 @@ def _points_to(root: Path, norm: str, target_rel: str, target_path: Path | None)
         return True
     if target_path is not None and target_path.exists():
         try:
-            candidate = storage._inside(root, norm)
+            candidate = storage.inside_vault(root, norm)
             if candidate.exists() and not candidate.is_symlink() and os.path.samefile(candidate, target_path):
                 return True
         except (OSError, ValueError):
@@ -396,8 +396,8 @@ def _move_file(old_path: Path, old_bytes: bytes, new_path: Path, new_bytes: byte
     if old_path.is_symlink() or not old_path.is_file() or old_path.read_bytes() != old_bytes:
         raise storage.ConflictError(f"Файл изменился. Перечитайте запись: {old_path}")
     new_path.parent.mkdir(parents=True, exist_ok=True)
-    with storage._staged(new_path, new_bytes) as staged:
-        storage._link_exclusive(staged, new_path)
+    with storage.staged_write(new_path, new_bytes) as staged:
+        storage.link_exclusive(staged, new_path)
     if old_path.is_symlink() or not old_path.is_file() or old_path.read_bytes() != old_bytes:
         with suppress(OSError):
             new_path.unlink()
@@ -407,7 +407,7 @@ def _move_file(old_path: Path, old_bytes: bytes, new_path: Path, new_bytes: byte
 
 def _archive_target(root: Path, old_rel: str) -> Path:
     rel = Path(old_rel)
-    base_dir = storage._inside(root, Path("Archive") / rel.parent)
+    base_dir = storage.inside_vault(root, Path("Archive") / rel.parent)
     candidate = base_dir / rel.name
     if not os.path.lexists(candidate):
         return candidate
@@ -424,11 +424,11 @@ def _archive_target(root: Path, old_rel: str) -> Path:
 def _safe_id_suffix(record_id: str) -> str:
     if re.fullmatch(r"[\w.\-]+", record_id) and not record_id.startswith("."):
         return record_id
-    return storage._filename(record_id)
+    return storage.safe_filename(record_id)
 
 
 def _rename_target(old_path: Path, new_title: str, record_id: str) -> Path:
-    stem = storage._filename(new_title)
+    stem = storage.safe_filename(new_title)
     candidate = old_path.parent / f"{stem}.md"
     if candidate == old_path:
         return candidate
@@ -537,8 +537,8 @@ def _scan_file_references(
                 if unquote(marker_match[2], errors="strict") == record_id:
                     reasons.append(f"marker {marker_match[1]}-id")
 
-        if people._FACT in line:
-            fact_meta = _comment_json_payload(line, people._FACT)
+        if people.FACT_MARKER in line:
+            fact_meta = _comment_json_payload(line, people.FACT_MARKER)
             if fact_meta and fact_meta.get("direction") == record_id:
                 reasons.append("fact direction")
 
@@ -547,8 +547,8 @@ def _scan_file_references(
             if weight_meta and weight_meta.get("id") == record_id:
                 reasons.append("marker okr-edge-weight")
 
-        if cycles._ROW in line:
-            row_meta = _comment_json_payload(line, cycles._ROW)
+        if cycle_snapshots.SNAPSHOT_ROW in line:
+            row_meta = _comment_json_payload(line, cycle_snapshots.SNAPSHOT_ROW)
             if row_meta and row_meta.get("id") == record_id:
                 reasons.append("closed plan snapshot")
 
@@ -568,46 +568,46 @@ def _scan_file_references(
 
     if record is not None and record["type"] == "plan":
         try:
-            parents = plan_tree.parent_links(record["body"], root=root, plan_id=record["id"])
+            parents = plan_tree_core.parent_links(record["body"], root=root, plan_id=record["id"])
             matched_parent = record_id in parents or record_id in parents.values()
         except ValueError:
             matched_parent = None
         if matched_parent is True:
             reasons.append("marker brain-plan-parent")
-        elif matched_parent is None and plan_tree._PARENT in body_text:
+        elif matched_parent is None and plan_tree_core.PARENT_MARKER in body_text:
             for index, line in enumerate(lines):
-                if index not in fenced and plan_tree._PARENT in line:
-                    meta = _comment_json_payload(line, plan_tree._PARENT)
+                if index not in fenced and plan_tree_core.PARENT_MARKER in line:
+                    meta = _comment_json_payload(line, plan_tree_core.PARENT_MARKER)
                     if meta and (meta.get("child") == record_id or meta.get("parent") == record_id):
                         reasons.append("marker brain-plan-parent")
                         break
-    elif plan_tree._PARENT in body_text:
+    elif plan_tree_core.PARENT_MARKER in body_text:
         for index, line in enumerate(lines):
-            if index not in fenced and plan_tree._PARENT in line:
-                meta = _comment_json_payload(line, plan_tree._PARENT)
+            if index not in fenced and plan_tree_core.PARENT_MARKER in line:
+                meta = _comment_json_payload(line, plan_tree_core.PARENT_MARKER)
                 if meta and (meta.get("child") == record_id or meta.get("parent") == record_id):
                     reasons.append("marker brain-plan-parent")
                     break
 
     if record is not None and record["type"] == "plan":
         try:
-            decisions = plan_scope._last_decisions(record, root=root)
+            decisions = plan_scope_rules.last_decisions(record, root=root)
             matched_scope = any(d["id"] == record_id and d["reason"] is not None for d in decisions.values())
         except storage.ConflictError:
             matched_scope = None
         if matched_scope is True:
             reasons.append("marker plan-scope")
-        elif matched_scope is None and plan_scope._MARKER in body_text:
+        elif matched_scope is None and plan_scope_rules.SCOPE_MARKER in body_text:
             for index, line in enumerate(lines):
-                if index not in fenced and plan_scope._MARKER in line:
-                    meta = _comment_json_payload(line, plan_scope._MARKER)
+                if index not in fenced and plan_scope_rules.SCOPE_MARKER in line:
+                    meta = _comment_json_payload(line, plan_scope_rules.SCOPE_MARKER)
                     if meta and meta.get("id") == record_id and meta.get("reason") is not None:
                         reasons.append("marker plan-scope")
                         break
-    elif plan_scope._MARKER in body_text:
+    elif plan_scope_rules.SCOPE_MARKER in body_text:
         for index, line in enumerate(lines):
-            if index not in fenced and plan_scope._MARKER in line:
-                meta = _comment_json_payload(line, plan_scope._MARKER)
+            if index not in fenced and plan_scope_rules.SCOPE_MARKER in line:
+                meta = _comment_json_payload(line, plan_scope_rules.SCOPE_MARKER)
                 if meta and meta.get("id") == record_id and meta.get("reason") is not None:
                     reasons.append("marker plan-scope")
                     break
@@ -695,7 +695,7 @@ def find_references(root: Path, record_id: str) -> list[dict]:
     """Scan managed vault folders and Settings/Owner.md for incoming references to record_id."""
     root = _vault_root(root)
     record_id = _validate_single_line(record_id, "ID записи")
-    with storage._vault_lock(root, write=False):
+    with storage.vault_lock(root, write=False):
         targets = _locate_card_in_vault(root, record_id)
         if len(targets) > 1:
             raise storage.ConflictError(storage.duplicate_message([p.relative_to(root) for p, _, _, _ in targets]))
@@ -710,7 +710,7 @@ def find_references(root: Path, record_id: str) -> list[dict]:
             if item is not None:
                 references.append(item)
 
-        owner_path = storage._inside(root, teams._PROFILE)
+        owner_path = storage.inside_vault(root, teams.OWNER_PROFILE_PATH)
         if owner_path.is_file():
             item = _scan_file_references(
                 root, owner_path, record_id, target_rel, target_path, is_owner_profile=True
@@ -737,7 +737,7 @@ def archive_record(
     _validate_bool(force, "force")
     _validate_bool(dry_run, "dry_run")
 
-    lock = storage._vault_lock(root, write=False) if dry_run else storage._write_lock(root)
+    lock = storage.vault_lock(root, write=False) if dry_run else storage.write_lock(root)
     with lock:
         old_path, old_bytes, record, _ = _locate_managed_card(root, record_id)
         if record["revision"] != revision:
@@ -795,7 +795,7 @@ def delete_record(
     _validate_bool(force, "force")
     _validate_bool(dry_run, "dry_run")
 
-    lock = storage._vault_lock(root, write=False) if dry_run else storage._write_lock(root)
+    lock = storage.vault_lock(root, write=False) if dry_run else storage.write_lock(root)
     with lock:
         old_path, old_bytes, record, _ = _locate_managed_card(root, record_id)
         if record["revision"] != revision:
@@ -840,7 +840,7 @@ def rename_record(
     new_title = _validate_title(new_title)
     _validate_bool(dry_run, "dry_run")
 
-    lock = storage._vault_lock(root, write=False) if dry_run else storage._write_lock(root)
+    lock = storage.vault_lock(root, write=False) if dry_run else storage.write_lock(root)
     with lock:
         old_path, old_bytes, record, header = _locate_managed_card(root, record_id)
         if record["revision"] != revision:
@@ -850,7 +850,7 @@ def rename_record(
         new_rel = new_path.relative_to(root).as_posix()
 
         metadata = {"title": new_title} if new_title != record["title"] else {}
-        new_header = storage._patch_header(header, record, metadata)
+        new_header = storage.patch_header(header, record, metadata)
         _, body_bytes = _split_frontmatter(old_bytes)
         if body_bytes and not new_header.endswith((b"\r", b"\n")):
             new_header += storage.header_newline(new_header).encode("ascii")
@@ -868,7 +868,7 @@ def rename_record(
             )
 
         optional = planning.TASK_SCALARS if record["type"] == "task" else ()
-        storage._parse_record(new_path, new_bytes, kinds=_MANAGED_KINDS, optional_scalars=optional)
+        storage.parse_record(new_path, new_bytes, kinds=_MANAGED_KINDS, optional_scalars=optional)
         new_rev = state_store.effective_revision(
             root, record["type"], record_id, hashlib.sha256(new_bytes).hexdigest()
         )
@@ -1063,8 +1063,8 @@ def _fact_versions(record: dict) -> dict[str, list[dict]]:
     versions: dict[str, list[dict]] = {}
     lines = record["body"].splitlines()
     for i, line in enumerate(lines):
-        if line.startswith(people._VERSION):
-            meta = people._markup(line, people._VERSION)
+        if line.startswith(people.VERSION_MARKER):
+            meta = people.parse_markup(line, people.VERSION_MARKER)
             versions.setdefault(meta["id"], []).append({
                 "action": meta["action"],
                 "text": lines[i + 1][2:],
@@ -1102,7 +1102,7 @@ def _replace_marker_and_link_on_line(
     new_path: Path,
     new_label: str,
 ) -> str:
-    marker = teams._link_marker(line, entity)
+    marker = teams.link_marker(line, entity)
     if marker is None:
         return line
     before = line[:marker.start()]
@@ -1184,15 +1184,15 @@ def _rewrite_receipt_for_merge(
             output.append(raw_line)
             continue
 
-        if stripped.startswith(batch._MARKER):
-            event = people._markup(stripped, batch._MARKER)
+        if stripped.startswith(inbox_core.BATCH_MARKER):
+            event = people.parse_markup(stripped, inbox_core.BATCH_MARKER)
             if event.get("op") == "step":
                 step = event.get("result")
                 if isinstance(step, dict) and step.get("kind") == "person" and step.get("person") == merge_id:
                     step["person"] = keep_id
                     if "path" in step:
                         step["path"] = keep_rel
-                    output.append(people._marker(batch._MARKER, event) + ending)
+                    output.append(people.format_marker(inbox_core.BATCH_MARKER, event) + ending)
                     changed = True
                     continue
             output.append(raw_line)
@@ -1242,11 +1242,11 @@ def _transfer_merge_facts(
     merge_record: dict,
 ) -> tuple[list[tuple[str, str]], dict[str, dict], dict[str, str], int, int]:
     """Build fact blocks + state entries for merge_people and map old fact IDs to new ones."""
-    keep_facts = people._parse_facts(keep_record, root=root)
-    merge_facts = people._parse_facts(merge_record, root=root)
+    keep_facts = people.parse_facts(keep_record, root=root)
+    merge_facts = people.parse_facts(merge_record, root=root)
     merge_versions = _fact_versions(merge_record)
-    merge_state_facts = people._load_state_facts(root, merge_record)
-    keep_state_facts = people._load_state_facts(root, keep_record)
+    merge_state_facts = people.load_state_facts(root, merge_record)
+    keep_state_facts = people.load_state_facts(root, keep_record)
     keep_id = keep_record["id"]
     base_dir = keep_path.parent.relative_to(root).as_posix()
     base_dir = "" if base_dir == "." else base_dir
@@ -1268,7 +1268,7 @@ def _transfer_merge_facts(
         dir_title, dir_link = _direction_label_and_link(
             root, fact["direction"], keep_path.parent, merge_record, fact
         )
-        role = people._KINDS[fact["kind"]]
+        role = people.FACT_KINDS[fact["kind"]]
         meta = {
             "id": new_fid,
             "kind": fact["kind"],
@@ -1284,7 +1284,7 @@ def _transfer_merge_facts(
         old_state_versions = list((merge_state_facts.get(old_fid) or {}).get("versions", ()))
         combined_versions = [*merge_versions.get(old_fid, ()), *old_state_versions]
 
-        block = people._format_clean_fact_block(role, dir_title, fact["text"], links_row)
+        block = people.format_clean_fact_block(role, dir_title, fact["text"], links_row)
         additions.append((fact["visibility"], block))
         known_latest = combined_versions[-1]["text"] if combined_versions else fact["quote"]
         keep_state_facts[new_fid] = {
@@ -1316,9 +1316,9 @@ def _prepare_group_updates(
     updates: list[tuple] = []
     updated_paths: list[str] = []
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    for g_path, g_before, g_record, g_header in teams.Teams(root)._groups():
+    for g_path, g_before, g_record, g_header in teams.Teams(root).groups():
         g_lines = g_record["body"].splitlines(keepends=True)
-        is_legacy = teams._ROSTER[0] in g_record["body"] or teams._ROSTER[1] in g_record["body"] or "<!-- person-id:" in g_record["body"]
+        is_legacy = teams.ROSTER_MARKERS[0] in g_record["body"] or teams.ROSTER_MARKERS[1] in g_record["body"] or "<!-- person-id:" in g_record["body"]
         links, _ = teams.read_group_links(root, g_path, g_record)
         leads, _ = teams.read_group_leads(root, g_path, g_record)
         in_members = merge_id in links
@@ -1333,12 +1333,12 @@ def _prepare_group_updates(
             if idx < 0:
                 return
             if has_keep:
-                if legacy_marker and teams._link_marker(g_lines[idx], "person") is not None:
-                    teams._remove_link(g_lines, idx, "person")
+                if legacy_marker and teams.link_marker(g_lines[idx], "person") is not None:
+                    teams.remove_marked_link(g_lines, idx, "person")
                 else:
                     link_sections.remove_clean_link(g_lines, idx, root=root, card_dir=g_path.parent, norm_rel=merge_rel)
             else:
-                if legacy_marker and teams._link_marker(g_lines[idx], "person") is not None:
+                if legacy_marker and teams.link_marker(g_lines[idx], "person") is not None:
                     g_lines[idx] = _replace_marker_and_link_on_line(
                         g_lines[idx], root, g_path.parent, "person",
                         merge_id, keep_id, merge_rel, merge_path, keep_path, keep_record["title"],
@@ -1365,9 +1365,9 @@ def _prepare_group_updates(
             else:
                 _rewrite_or_remove_idx(idx, keep_id in leads, legacy_marker=False)
         if is_legacy and in_members:
-            teams._strip_legacy_team_markers(g_lines)
+            teams.strip_legacy_team_markers(g_lines)
         g_after = g_header + "".join(g_lines).encode("utf-8")
-        storage._parse_record(g_path, g_after, kinds=teams._GROUPS)
+        storage.parse_record(g_path, g_after, kinds=teams.TEAM_KINDS)
         updates.append((g_path, g_before, g_after))
         updated_paths.append(g_path.relative_to(root).as_posix())
 
@@ -1404,7 +1404,7 @@ def _prepare_group_updates(
         hist = list(existing_hist) if isinstance(existing_hist, list) else []
         hist.append({
             "updated": stamp,
-            "message": f"Объединён участник · {teams._identity_link(merge_link, merge_id)} → {teams._identity_link(keep_link, keep_id)}",
+            "message": f"Объединён участник · {teams.identity_link(merge_link, merge_id)} → {teams.identity_link(keep_link, keep_id)}",
         })
         state_updates["history"] = hist
         s_path, s_before, s_after = state_store.prepare_domains(
@@ -1429,7 +1429,7 @@ def _prepare_person_manager_updates(
     updates: list[tuple] = []
     updated_paths: list[str] = []
     service = people.People(root)
-    for p_path, p_before, p_record in service._cards():
+    for p_path, p_before, p_record in service.cards():
         if p_record["id"] in (keep_id, merge_id):
             continue
         mgr_id, mgr_idx, _ = people.read_person_manager(root, p_path, p_record)
@@ -1447,7 +1447,7 @@ def _prepare_person_manager_updates(
             new_lbl = f"[{storage.markdown_label(keep_record['title'])}]("
             p_lines[mgr_idx] = line_txt.replace(old_lbl, new_lbl, 1)
         p_after = p_header + "".join(p_lines).encode("utf-8")
-        storage._parse_record(p_path, p_after, kinds={"person"})
+        storage.parse_record(p_path, p_after, kinds={"person"})
         if p_after != p_before:
             updates.append((p_path, p_before, p_after))
         s_path, s_before, s_after = state_store.prepare_domains(
@@ -1469,13 +1469,13 @@ def _prepare_owner_update(
     """Prepare Settings/Owner.md + Settings/State/owner/profile.json edit if owner points to merge_id."""
     from datetime import datetime, timezone
 
-    owner_path = storage._inside(root, teams._PROFILE)
+    owner_path = storage.inside_vault(root, teams.OWNER_PROFILE_PATH)
     if not owner_path.is_file():
         return []
     owner_before = owner_path.read_bytes()
     owner_text = owner_before.decode("utf-8")
     owner_lines = owner_text.splitlines(keepends=True)
-    is_legacy = teams._CONTEXT[0] in owner_text or teams._CONTEXT[1] in owner_text or "<!-- owner-id:" in owner_text
+    is_legacy = teams.CONTEXT_MARKERS[0] in owner_text or teams.CONTEXT_MARKERS[1] in owner_text or "<!-- owner-id:" in owner_text
     refs, _ = teams.read_owner_links(root, owner_path, owner_lines)
     keep_id, merge_id = keep_record["id"], merge_record["id"]
     if "owner" not in refs or refs["owner"][0] != merge_id:
@@ -1486,7 +1486,7 @@ def _prepare_owner_update(
     merge_link = storage.markdown_link(merge_record["title"], merge_path, owner_path.parent)
     keep_link = storage.markdown_link(keep_record["title"], keep_path, owner_path.parent)
     if idx >= 0:
-        if is_legacy and teams._link_marker(owner_lines[idx], "owner") is not None:
+        if is_legacy and teams.link_marker(owner_lines[idx], "owner") is not None:
             owner_lines[idx] = _replace_marker_and_link_on_line(
                 owner_lines[idx], root, owner_path.parent, "owner",
                 merge_id, keep_id, merge_rel, merge_path, keep_path, keep_record["title"],
@@ -1501,13 +1501,13 @@ def _prepare_owner_update(
             new_lbl = f"[{storage.markdown_label(keep_record['title'])}]("
             owner_lines[idx] = line_txt.replace(old_lbl, new_lbl, 1)
     if is_legacy:
-        teams._strip_legacy_owner_markers(owner_lines)
+        teams.strip_legacy_owner_markers(owner_lines)
     owner_after = "".join(owner_lines).encode("utf-8")
     existing_state = state_store.read_state(root, "owner", "profile") or {}
     hist = list(existing_state.get("history", [])) if isinstance(existing_state.get("history"), list) else []
     hist.append({
         "updated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "message": f"Моя карточка (объединение) · {teams._identity_link(merge_link, merge_id)} → {teams._identity_link(keep_link, keep_id)}",
+        "message": f"Моя карточка (объединение) · {teams.identity_link(merge_link, merge_id)} → {teams.identity_link(keep_link, keep_id)}",
     })
     team_entry = existing_state.get("team")
     if team_entry is None and "team" in refs:
@@ -1616,11 +1616,11 @@ def merge_people(
     merge_revision = _validate_revision(merge_revision)
     _validate_bool(dry_run, "dry_run")
 
-    lock = storage._vault_lock(root, write=False) if dry_run else storage._write_lock(root)
+    lock = storage.vault_lock(root, write=False) if dry_run else storage.write_lock(root)
     with lock:
         service = people.People(root)
-        keep_path, keep_before, keep_record = service._locate(keep_id)
-        merge_path, merge_before, merge_record = service._locate(merge_id)
+        keep_path, keep_before, keep_record = service.locate(keep_id)
+        merge_path, merge_before, merge_record = service.locate(merge_id)
         if keep_record["revision"] != keep_revision:
             raise storage.ConflictError(f"Основная карточка человека изменилась. Перечитайте её: {keep_path}")
         if merge_record["revision"] != merge_revision:
@@ -1634,25 +1634,25 @@ def merge_people(
         keep_header, keep_body_bytes = _split_frontmatter(keep_before)
         newline = storage.header_newline(keep_header)
         header_patch = {"aliases": combined_aliases} if combined_aliases != keep_record["aliases"] else {}
-        new_keep_header = storage._patch_header(keep_header, keep_record, header_patch)
+        new_keep_header = storage.patch_header(keep_header, keep_record, header_patch)
         keep_body = keep_body_bytes.decode("utf-8")
         clear_keep_manager = False
         keep_mgr_id, _, _ = people.read_person_manager(root, keep_path, keep_record)
         if keep_mgr_id == merge_id:
             # Avoid creating a self-manager cycle when keep's manager is being merged into keep.
             kb_lines = keep_body.splitlines(keepends=True)
-            link_sections.replace_section_content(kb_lines, people._MANAGER_HEADING, None, newline)
+            link_sections.replace_section_content(kb_lines, people.MANAGER_HEADING, None, newline)
             keep_body = "".join(kb_lines)
             clear_keep_manager = True
         if additions:
             for vis, block in additions:
-                keep_body = people._insert_fact_into_section(keep_body, vis, block, newline)
+                keep_body = people.insert_fact_into_section(keep_body, vis, block, newline)
         if keep_body and not new_keep_header.endswith((b"\r", b"\n")):
             new_keep_header += newline.encode("ascii")
         keep_after = new_keep_header + keep_body.encode("utf-8")
-        parsed_keep, _ = storage._parse_record(keep_path, keep_after, kinds={"person"})
+        parsed_keep, _ = storage.parse_record(keep_path, keep_after, kinds={"person"})
         keep_state_ops = []
-        keep_state_bytes = state_store._UNSET
+        keep_state_bytes = state_store.UNSET
         keep_state_updates = {}
         if keep_state_facts:
             keep_state_updates["facts"] = keep_state_facts
@@ -1751,8 +1751,8 @@ def promote_to_project(
     if desk_texts is not None and (not isinstance(desk_texts, list) or not all(isinstance(v, str) and v.strip() for v in desk_texts)):
         raise ValueError("Параметр desk_texts должен быть списком непустых формулировок «На столе».")
     if summary is not None:
-        summary = project_updates._text(summary)
-    storage._validate_project_dates("project", {}, {
+        summary = project_updates.validate_entry_text(summary)
+    storage.validate_project_dates("project", {}, {
         **({"project_start": project_start} if project_start is not None else {}),
         **({"due": due} if due is not None else {}),
     })
@@ -1760,7 +1760,7 @@ def promote_to_project(
     if request_id is not None and (not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 128):
         raise ValueError("Некорректный идентификатор запроса.")
 
-    lock = storage._vault_lock(root, write=False) if dry_run else storage._write_lock(root)
+    lock = storage.vault_lock(root, write=False) if dry_run else storage.write_lock(root)
     with lock:
         if request_id is not None:
             candidate_id = str(uuid.uuid5(uuid.NAMESPACE_URL, "second-brain/create/" + request_id))
@@ -1776,7 +1776,7 @@ def promote_to_project(
         if dir_record["revision"] != revision:
             raise storage.ConflictError(f"Направление изменилось. Перечитайте запись: {dir_path}")
 
-        _, live_rows, _ = project_updates._layout(dir_record, strict=True, root=root)
+        _, live_rows, _ = project_updates.parse_layout(dir_record, strict=True, root=root)
         live_entries = [row for row, _, _ in live_rows]
         live_by_id = {row["entryId"]: row for row in live_entries if row.get("entryId")}
         archived_by_id = None
@@ -1827,7 +1827,7 @@ def promote_to_project(
             verified = []
             for src in entry.get("sources") or []:
                 try:
-                    resolved = project_updates._source(root, src, resolve=True)
+                    resolved = project_updates.verify_source(root, src, resolve=True)
                     verified.append({"path": resolved["path"], "line": resolved["line"], "quote": resolved["quote"]})
                 except (OSError, ValueError) as error:
                     warnings.append(f"Источник {src.get('path', '?')}:{src.get('line', '?')} недоступен: {error}")

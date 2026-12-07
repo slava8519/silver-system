@@ -10,20 +10,20 @@ from .markdown_sections import prose_lines
 from .plan_core import validate_due
 
 
-_HEADINGS = {"brief": "## Коротко", "desk": "## На столе", "event": "## Последнее"}
-_COMPACT_ENTRY = "<!-- brain-entry: "
+SECTION_HEADINGS = {"brief": "## Коротко", "desk": "## На столе", "event": "## Последнее"}
+COMPACT_ENTRY_MARKER = "<!-- brain-entry: "
 _COMPACT_ID = re.compile(r"[A-Za-z0-9_-]{3,64}")
 _BULLET = re.compile(r"^[-*+]\s+(.*)$")
 _FOOTER_LINK = r"\[(?:\\.|[^\]\\])*\]\([^)]+\)"
 _FOOTER_RE = re.compile(
     rf"^(?:\d{{4}}-\d{{2}}-\d{{2}}|(?:\d{{4}}-\d{{2}}-\d{{2}}\s*·\s*)?{_FOOTER_LINK}(?:\s*·\s*{_FOOTER_LINK})*)$"
 )
-_ENTRY = "<!-- brain-project-entry: "
-_LINKS = "<!-- brain-project-links -->"
-_END = "<!-- /brain-project-entry -->"
-_SECTION_END = "<!-- /brain-project-section -->"
-_HISTORY = "<!-- brain-project-brief-change: "
-_HISTORY_TITLE = "## История сводки проекта"
+ENTRY_MARKER = "<!-- brain-project-entry: "
+LINKS_MARKER = "<!-- brain-project-links -->"
+ENTRY_END_MARKER = "<!-- /brain-project-entry -->"
+SECTION_END_MARKER = "<!-- /brain-project-section -->"
+HISTORY_MARKER = "<!-- brain-project-brief-change: "
+HISTORY_TITLE = "## История сводки проекта"
 
 
 def _is_footer_line(line):
@@ -52,11 +52,11 @@ def _footer_date(footer):
     return None
 
 
-def _digest(text):
+def entry_digest(text):
     return sha256(text.encode()).hexdigest()
 
 
-def _row(text, field, line, end, **fields):
+def make_entry_row(text, field, line, end, **fields):
     return {"field": field, "text": text, "line": line, "end": end,
             "author": "manual", "manual": True, "date": None,
             "sources": [], "updated": None, **fields}
@@ -65,7 +65,7 @@ def _row(text, field, line, end, **fields):
 def validate_entry_meta(entry_id, meta):
     if (not isinstance(entry_id, str) or not _COMPACT_ID.fullmatch(entry_id)
             or not isinstance(meta, dict)
-            or meta.get("field") not in _HEADINGS
+            or meta.get("field") not in SECTION_HEADINGS
             or meta.get("author") not in ("ai", "manual")
             or not isinstance(meta.get("updated"), str) or not meta["updated"].strip()
             or not isinstance(meta.get("sources"), list) or len(meta["sources"]) > 8
@@ -119,12 +119,12 @@ def _resolve_state_entries(record, root, state_entries):
     return {}
 
 
-def _sections(lines):
+def scan_sections(lines):
     """Headings in examples and ambiguous legacy headings are ordinary Markdown."""
-    headings = {title: field for field, title in _HEADINGS.items()}
+    headings = {title: field for field, title in SECTION_HEADINGS.items()}
     sections = {}
     visible = dict(prose_lines(
-        lines, keep_markers=(_COMPACT_ENTRY, _ENTRY, _LINKS, _END, _SECTION_END, _HISTORY)
+        lines, keep_markers=(COMPACT_ENTRY_MARKER, ENTRY_MARKER, LINKS_MARKER, ENTRY_END_MARKER, SECTION_END_MARKER, HISTORY_MARKER)
     ))
     code = set(range(len(lines))).difference(visible)
     for i, line in visible.items():
@@ -134,14 +134,14 @@ def _sections(lines):
     return sections, code, visible
 
 
-def _entry(lines, begin, field, base, code):
+def parse_legacy_entry(lines, begin, field, base, code):
     line = lines[begin]
-    meta = json.loads(line[len(_ENTRY):-4])
-    refs = lines.index(_LINKS, begin + 1)
-    close = lines.index(_END, refs + 1)
+    meta = json.loads(line[len(ENTRY_MARKER):-4])
+    refs = lines.index(LINKS_MARKER, begin + 1)
+    close = lines.index(ENTRY_END_MARKER, refs + 1)
     if (not line.endswith(" -->") or meta["author"] not in ("ai", "manual")
             or not isinstance(meta["sources"], list) or len(meta["sources"]) > 8
-            or close in code or any(n in code or lines[n].startswith((_COMPACT_ENTRY, _ENTRY, _END, _SECTION_END, "## ", "# "))
+            or close in code or any(n in code or lines[n].startswith((COMPACT_ENTRY_MARKER, ENTRY_MARKER, ENTRY_END_MARKER, SECTION_END_MARKER, "## ", "# "))
                                     for n in range(begin+1, close))):
         raise ValueError
     for source in meta["sources"]:
@@ -150,7 +150,7 @@ def _entry(lines, begin, field, base, code):
             raise ValueError
     text = "\n".join(lines[begin+1:refs]).strip()
     footer = "\n".join(lines[refs+1:close])
-    modified = meta["digest"] != _digest(text + "\0" + footer)
+    modified = meta["digest"] != entry_digest(text + "\0" + footer)
     attribution = {}
     if not modified:
         attribution = {"author": meta["author"], "manual": meta["author"] == "manual",
@@ -158,7 +158,7 @@ def _entry(lines, begin, field, base, code):
         if meta.get("acceptedByOwner") is True:
             attribution.update(manual=True, acceptedByOwner=True)
     date = None if modified and footer != meta.get("footer") else validate_due(meta.get("date"))
-    row = _row(text, field, base+begin+1, base+max(begin+1, refs-1), date=date, **attribution)
+    row = make_entry_row(text, field, base+begin+1, base+max(begin+1, refs-1), date=date, **attribution)
     return row, refs, close
 
 
@@ -166,7 +166,7 @@ def _compact_entry(lines, begin, field, base, code, state_entries):
     line = lines[begin]
     if not line.endswith(" -->"):
         raise ValueError
-    entry_id = line[len(_COMPACT_ENTRY):-4].strip()
+    entry_id = line[len(COMPACT_ENTRY_MARKER):-4].strip()
     if not _COMPACT_ID.fullmatch(entry_id) or entry_id not in state_entries:
         raise ValueError
     meta = validate_entry_meta(entry_id, state_entries[entry_id])
@@ -174,7 +174,7 @@ def _compact_entry(lines, begin, field, base, code, state_entries):
         raise ValueError
     text_idx = begin + 1
     if (text_idx >= len(lines) or text_idx in code or not lines[text_idx].strip()
-            or lines[text_idx].startswith((_COMPACT_ENTRY, _ENTRY, _END, _SECTION_END, "## ", "# "))):
+            or lines[text_idx].startswith((COMPACT_ENTRY_MARKER, ENTRY_MARKER, ENTRY_END_MARKER, SECTION_END_MARKER, "## ", "# "))):
         raise ValueError
     raw_text = lines[text_idx]
     if field == "desk":
@@ -189,7 +189,7 @@ def _compact_entry(lines, begin, field, base, code, state_entries):
         if lines[text_idx + 1] == expected_footer:
             footer = lines[text_idx + 1]
             close = text_idx + 1
-    modified = meta["digest"] != _digest(text + "\0" + footer)
+    modified = meta["digest"] != entry_digest(text + "\0" + footer)
     attribution = {}
     if not modified:
         attribution = {"author": meta["author"], "manual": meta["author"] == "manual",
@@ -197,7 +197,7 @@ def _compact_entry(lines, begin, field, base, code, state_entries):
         if meta.get("acceptedByOwner") is True:
             attribution.update(manual=True, acceptedByOwner=True)
     date = None if modified and footer != expected_footer else validate_due(meta.get("date"))
-    row = _row(text, field, base + text_idx, base + text_idx, date=date,
+    row = make_entry_row(text, field, base + text_idx, base + text_idx, date=date,
                entryId=entry_id, compact=True, **attribution)
     return row, close
 
@@ -214,12 +214,12 @@ def _card_base_dir(record, root):
     return storage.KINDS.get(kind, "")
 
 
-def _layout(record, *, strict=False, warnings=None, root=None, state_entries=None):
+def parse_layout(record, *, strict=False, warnings=None, root=None, state_entries=None):
     """Ranges are zero-based; public citation coordinates are absolute, one-based."""
     lines = record["body"].splitlines()
     base = record["body_start"]
-    headings = {title: field for field, title in _HEADINGS.items()}
-    sections, code, visible = _sections(lines)
+    headings = {title: field for field, title in SECTION_HEADINGS.items()}
+    sections, code, visible = scan_sections(lines)
     entries, hidden = [], set()
     clean_items = []  # (entries_idx, field, text, footer, footer_line_idx_or_None)
     claimed_ids = set()
@@ -236,24 +236,24 @@ def _layout(record, *, strict=False, warnings=None, root=None, state_entries=Non
             field = candidate if sections[candidate] == i else None
             if field:
                 hidden.add(base + i)
-        elif line.startswith(_HISTORY) or line == _HISTORY_TITLE:
+        elif line.startswith(HISTORY_MARKER) or line == HISTORY_TITLE:
             hidden.add(base + i)
             field = None
-        elif line == _SECTION_END:
+        elif line == SECTION_END_MARKER:
             hidden.add(base + i)
             field = None
         elif line.startswith(("# ", "## ")):
             field = None
-        elif (not field and line.startswith((_COMPACT_ENTRY, _ENTRY))) or line == _END:
+        elif (not field and line.startswith((COMPACT_ENTRY_MARKER, ENTRY_MARKER))) or line == ENTRY_END_MARKER:
             hidden.add(base + i)
-        elif line == _LINKS:
+        elif line == LINKS_MARKER:
             # The owner may have renamed the enclosing section. Its ordinary
             # prose is still visible; service metadata and link footers are not.
             hidden.add(base + i)
-            if i+2 < len(lines) and lines[i+2] == _END:
+            if i+2 < len(lines) and lines[i+2] == ENTRY_END_MARKER:
                 i += 1
                 hidden.add(base + i)
-        elif field and line.startswith(_COMPACT_ENTRY):
+        elif field and line.startswith(COMPACT_ENTRY_MARKER):
             begin = i
             try:
                 if loaded_state is None:
@@ -267,12 +267,12 @@ def _layout(record, *, strict=False, warnings=None, root=None, state_entries=Non
                     warnings.append(message)
                 hidden.add(base + begin)
                 if begin + 1 < len(lines) and (begin + 1) not in code and lines[begin + 1].strip() and not lines[begin + 1].startswith(
-                        (_COMPACT_ENTRY, _ENTRY, _SECTION_END, "# ", "## ")):
+                        (COMPACT_ENTRY_MARKER, ENTRY_MARKER, SECTION_END_MARKER, "# ", "## ")):
                     hidden.add(base + begin + 1)
                     i = begin + 1
                     if (begin + 2 < len(lines) and (begin + 2) not in code and lines[begin + 2].strip()
                             and not lines[begin + 2].lstrip().startswith(
-                                (_COMPACT_ENTRY, _ENTRY, _SECTION_END, "# ", "## ", "- "))):
+                                (COMPACT_ENTRY_MARKER, ENTRY_MARKER, SECTION_END_MARKER, "# ", "## ", "- "))):
                         hidden.add(base + begin + 2)
                         i = begin + 2
                 i += 1
@@ -284,10 +284,10 @@ def _layout(record, *, strict=False, warnings=None, root=None, state_entries=Non
             if close > begin + 1:
                 hidden.add(base + close)
             i = close
-        elif field and line.startswith(_ENTRY):
+        elif field and line.startswith(ENTRY_MARKER):
             begin = i
             try:
-                entry, refs, close = _entry(lines, begin, field, base, code)
+                entry, refs, close = parse_legacy_entry(lines, begin, field, base, code)
             except (IndexError, KeyError, TypeError, ValueError) as error:
                 message = f"Проверьте разметку истории проекта в строке {base+begin}."
                 if strict:
@@ -297,9 +297,9 @@ def _layout(record, *, strict=False, warnings=None, root=None, state_entries=Non
                 # Leave an unverified block out of search and continue with the
                 # next independent entry or heading. Keep its original bytes.
                 i += 1
-                while i < len(lines) and not lines[i].startswith((_COMPACT_ENTRY, _ENTRY, _SECTION_END, "# ", "## ")):
+                while i < len(lines) and not lines[i].startswith((COMPACT_ENTRY_MARKER, ENTRY_MARKER, SECTION_END_MARKER, "# ", "## ")):
                     i += 1
-                    if lines[i-1] == _END:
+                    if lines[i-1] == ENTRY_END_MARKER:
                         break
                 hidden.update(range(base + begin, base + i))
                 continue
@@ -311,7 +311,7 @@ def _layout(record, *, strict=False, warnings=None, root=None, state_entries=Non
             begin = i
             footer = ""
             footer_idx = None
-            stop_prefixes = ("# ", "## ", _COMPACT_ENTRY, "<!-- brain-project", _END, _SECTION_END)
+            stop_prefixes = ("# ", "## ", COMPACT_ENTRY_MARKER, "<!-- brain-project", ENTRY_END_MARKER, SECTION_END_MARKER)
             bullet = _BULLET.match(line)
             if field == "desk" or (field == "event" and bullet):
                 if bullet:
@@ -351,7 +351,7 @@ def _layout(record, *, strict=False, warnings=None, root=None, state_entries=Non
                 text = "\n".join(visible[n] for n in range(begin, text_end + 1)).strip()
             if footer_idx is not None:
                 hidden.add(base + footer_idx)
-            row = _row(text, field, base + begin, base + text_end)
+            row = make_entry_row(text, field, base + begin, base + text_end)
             clean_items.append((len(entries), field, text, footer, footer_idx))
             entries.append((row, begin, i + 1))
         i += 1
@@ -437,5 +437,5 @@ def _layout(record, *, strict=False, warnings=None, root=None, state_entries=Non
 
 
 def projection(record, *, root=None, state_entries=None):
-    _, entries, hidden = _layout(record, root=root, state_entries=state_entries)
+    _, entries, hidden = parse_layout(record, root=root, state_entries=state_entries)
     return [row for row, _, _ in entries if row["text"]], hidden

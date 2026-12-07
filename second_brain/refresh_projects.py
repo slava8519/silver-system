@@ -39,7 +39,7 @@ def _state_line(body):
     return next(iter(rows), (None, None))
 
 
-def _validate_state(state):
+def validate_state(state):
     if (not isinstance(state, dict) or not isinstance(state.get("events"), list)
             or not all(isinstance(s, str) and re.fullmatch("[0-9a-f]{64}", s)
                        for s in state["events"] + ([state["brief"]] if "brief" in state else []))):
@@ -55,7 +55,7 @@ def _legacy_refresh_state(header, record):
     if line is not None:
         if not line.endswith(" -->"):
             raise ValueError("Проверьте отметку обновления истории проекта.")
-        state = _validate_state(json.loads(line[len(_STATE):-4]))
+        state = validate_state(json.loads(line[len(_STATE):-4]))
         return state, "comment"
     state = {"events": []}
     for i, row in enumerate(header.splitlines(), 1):
@@ -72,7 +72,7 @@ def _legacy_refresh_state(header, record):
 def _refresh_state(root, header, record):
     present, raw = state_store.get_domain(root, "project", record.get("id"), "refreshState")
     if present:
-        return _validate_state(raw), False
+        return validate_state(raw), False
     state, source_kind = _legacy_refresh_state(header, record)
     return state, source_kind == "yaml"
 
@@ -83,10 +83,10 @@ def _hash(value):
 
 def _receipts(root, issues):
     grouped = defaultdict(list)
-    folder = storage._inside(root, "Sources/Processed")
+    folder = storage.inside_vault(root, "Sources/Processed")
     if not folder.is_dir():
         return grouped
-    for digest, jobs, questions, _ in Batch(root)._receipts():
+    for digest, jobs, questions, _ in Batch(root).receipts():
         if any(q.get("status") == "damaged" for q in questions.values()):
             issues.append({"path": f"Sources/Processed/{digest}.md", "reason": "Повреждена квитанция разбора."})
             continue
@@ -130,7 +130,7 @@ def _decisions(record, path, root):
     archive_plan = None
     if record["type"] == "project":
         archive_plan = archive_reader.latest_plan(record, root=root)
-        _, rows, hidden = updates._layout(record, strict=True, root=root)
+        _, rows, hidden = updates.parse_layout(record, strict=True, root=root)
         managed.update(hidden)
         for row, _, _ in rows:
             managed.update(range(row["line"], row["end"] + 1))
@@ -232,7 +232,7 @@ def _field_summary(record, path, root, raw):
             continue
         line = record["field_lines"][field]
         literal = lines[line - 1].partition(b":")[2]
-        comment = storage._comment(literal)
+        comment = storage.extract_comment(literal)
         if comment:
             literal = literal[:-len(comment)]
         quote = literal.decode().strip()
@@ -247,7 +247,7 @@ def _key(source):
 
 def _apply_card(root, path, expected_revision, permissions, receipt_rows, notes, counts):
     before = path.read_bytes()
-    record, header = storage._parse_record(path, before)
+    record, header = storage.parse_record(path, before)
     state_store.apply_revision(root, record)
     first_revision = record["revision"]
     if first_revision != expected_revision:
@@ -286,8 +286,8 @@ def _apply_card(root, path, expected_revision, permissions, receipt_rows, notes,
         tx_changes = []
         parsed = new_header = None
         if after != before:
-            parsed, new_header = storage._parse_record(path, after)
-            updates._layout(parsed, strict=True, root=root, state_entries=entries_state)
+            parsed, new_header = storage.parse_record(path, after)
+            updates.parse_layout(parsed, strict=True, root=root, state_entries=entries_state)
             tx_changes.append((path, before, after))
             if s_before != s_after:
                 tx_changes.append((s_path, s_before, s_after, path))
@@ -305,8 +305,8 @@ def _apply_card(root, path, expected_revision, permissions, receipt_rows, notes,
 
     if migrate_state:
         lines = record["body"].splitlines(keepends=True)
-        entries_state = updates._load_entries_state(root, record)
-        state_changed = updates._update_source_labels(
+        entries_state = updates.load_entries_state(root, record)
+        state_changed = updates.update_source_labels(
             root, path, record, lines, {}, storage.header_newline(header), entries_state=entries_state
         )
         save("".join(lines), entries_state=(entries_state if state_changed else None))
@@ -331,12 +331,12 @@ def _apply_card(root, path, expected_revision, permissions, receipt_rows, notes,
         try:
             if source["id"] == record["id"]:
                 source = evidence.resolve_source(root, source)
-            verified = updates._source(root, source)
+            verified = updates.verify_source(root, source)
         except (OSError, ValueError) as error:
             counts["issues"].append({"path": path.relative_to(root).as_posix(),
                                     "reason": f"Основание {source['path']} · {source['line']}: {error}"})
             continue
-        _, entries, _ = updates._layout(record, root=root)
+        _, entries, _ = updates.parse_layout(record, root=root)
         event_rows = [entry for entry, _, _ in entries if entry["field"] == "event"]
         event_rows.extend(updates.archived_events(root, path, record))
         if any((any(_key(s) == _key(verified) for s in e["sources"])
@@ -357,8 +357,8 @@ def _apply_card(root, path, expected_revision, permissions, receipt_rows, notes,
 
     if "summary" not in permissions:
         return
-    _, entries, hidden = updates._layout(record, root=root)
-    current = updates._current(entries)
+    _, entries, hidden = updates.parse_layout(record, root=root)
+    current = updates.current_brief(entries)
     deleted = not current and updates.has_brief_history(
         root, record, lines=record["body"].splitlines(), hidden=hidden
     )
@@ -380,11 +380,11 @@ def _apply_card(root, path, expected_revision, permissions, receipt_rows, notes,
         if len(latest) != 1:
             return
         event = latest[0]
-        sources = [updates._source(root, s, resolve=True) for s in event["sources"]]
+        sources = [updates.verify_source(root, s, resolve=True) for s in event["sources"]]
         summary_date = event["date"]
         text = next((r["summary"] for r in reviewed if r.get("summary") and any(
             all(r["source"][k] == s[k] for k in ("id", "line", "quote")) for s in sources)), event["text"])
-    body, status, brief_change, entries_state = updates._apply_changes(
+    body, status, brief_change, entries_state = updates.apply_changes(
         root, path, record, actor="ai", sources=sources, date=summary_date, summary=text
     )
     if status == "updated":
@@ -404,7 +404,7 @@ def refresh_projects(root):
     note_paths = []
     for path in storage.iter_markdown_paths(root):
         try:
-            record, _ = storage._parse_record(path, storage.read_header(path))
+            record, _ = storage.parse_record(path, storage.read_header(path))
             if record["type"] == "project":
                 record = storage.read_record(path)
                 state_store.apply_revision(root, record)
@@ -426,7 +426,7 @@ def refresh_projects(root):
         try:
             permissions = {"event", "summary"}
             if direction:
-                rule = routing._rule(routing._direction(direction))
+                rule = routing.rule(routing.direction(direction))
                 if rule.get("error"):
                     raise ValueError(rule["error"])
                 permissions = set(rule["project_fields"])

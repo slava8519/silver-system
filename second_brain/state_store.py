@@ -49,7 +49,7 @@ REVISION_KINDS = frozenset((
 BUCKET_TO_KIND = {bucket: kind for kind, bucket in BUCKETS.items()}
 
 _SAFE_ID = re.compile(r"[A-Za-z0-9._-]{1,120}")
-_UNSET = object()
+UNSET = object()
 
 
 def _validate_kind(kind: str) -> str:
@@ -76,15 +76,15 @@ def filename_for(entity_id: str) -> str:
 def state_path(root: Path, kind: str, entity_id: str) -> Path:
     """Resolve the canonical JSON path for one entity inside Settings/State/."""
     kind = _validate_kind(kind)
-    return storage._inside(Path(root), f"{STATE_DIR}/{BUCKETS[kind]}/{filename_for(entity_id)}")
+    return storage.inside_vault(Path(root), f"{STATE_DIR}/{BUCKETS[kind]}/{filename_for(entity_id)}")
 
 
 def relative_path(root: Path, kind: str, entity_id: str) -> str:
     return state_path(root, kind, entity_id).relative_to(Path(root)).as_posix()
 
 
-def _pending_version(root: Path, path: Path, current: bytes | None) -> bytes | None:
-    pending_file = Path(root) / storage._PENDING_JOURNAL
+def pending_version(root: Path, path: Path, current: bytes | None) -> bytes | None:
+    pending_file = Path(root) / storage.PENDING_JOURNAL
     if not pending_file.exists():
         return current
     versions = storage.previous_versions(Path(root))
@@ -110,10 +110,10 @@ def read_bytes(root: Path, kind: str, entity_id: str) -> bytes | None:
     except ValueError:
         return None
     if not path.exists():
-        return _pending_version(Path(root), path, None)
+        return pending_version(Path(root), path, None)
     if path.is_symlink() or not path.is_file():
         raise storage.ConflictError(f"Проверьте файл структурированного состояния: {path.relative_to(Path(root)).as_posix()}")
-    return _pending_version(Path(root), path, path.read_bytes())
+    return pending_version(Path(root), path, path.read_bytes())
 
 
 def parse_state(root: Path, path: Path, raw: bytes, *, expected_kind: str | None = None, expected_id: str | None = None) -> dict:
@@ -221,12 +221,12 @@ def archive_state(root: Path, kind: str, entity_id: str) -> Path | None:
     if not src.is_file() or src.is_symlink():
         return None
     raw = src.read_bytes()
-    dst = storage._inside(Path(root), f"{ARCHIVE_STATE_DIR}/{BUCKETS[kind]}/{src.name}")
+    dst = storage.inside_vault(Path(root), f"{ARCHIVE_STATE_DIR}/{BUCKETS[kind]}/{src.name}")
     if dst.exists():
         base = src.stem
         index = 2
         while dst.exists():
-            dst = storage._inside(Path(root), f"{ARCHIVE_STATE_DIR}/{BUCKETS[kind]}/{base}-{index}.json")
+            dst = storage.inside_vault(Path(root), f"{ARCHIVE_STATE_DIR}/{BUCKETS[kind]}/{base}-{index}.json")
             index += 1
     dst.parent.mkdir(parents=True, exist_ok=True)
     storage.replace_bytes(dst, None, raw)
@@ -234,11 +234,11 @@ def archive_state(root: Path, kind: str, entity_id: str) -> Path | None:
     return dst
 
 
-def effective_revision(root: Path | None, kind: str, entity_id: str, md_revision: str, *, state_bytes=_UNSET) -> str:
+def effective_revision(root: Path | None, kind: str, entity_id: str, md_revision: str, *, state_bytes=UNSET) -> str:
     """Combine Markdown and structured JSON state into one optimistic-lock SHA-256."""
     if root is None or kind not in REVISION_KINDS or not isinstance(entity_id, str) or not entity_id.strip():
         return md_revision
-    if state_bytes is _UNSET:
+    if state_bytes is UNSET:
         state_bytes = read_bytes(root, kind, entity_id)
     if state_bytes is None:
         return md_revision
@@ -247,7 +247,7 @@ def effective_revision(root: Path | None, kind: str, entity_id: str, md_revision
     return hashlib.sha256(combined).hexdigest()
 
 
-def apply_revision(root: Path | None, record: dict, *, state_bytes=_UNSET) -> dict:
+def apply_revision(root: Path | None, record: dict, *, state_bytes=UNSET) -> dict:
     """Preserve raw md_revision and set composite revision when structured state exists."""
     md_rev = record.get("md_revision", record["revision"])
     record["md_revision"] = md_rev
@@ -257,7 +257,7 @@ def apply_revision(root: Path | None, record: dict, *, state_bytes=_UNSET) -> di
 
 def iter_state_files(root: Path, kind: str | None = None):
     """Yield (kind, path) for all JSON files under Settings/State/."""
-    base = storage._inside(Path(root), STATE_DIR)
+    base = storage.inside_vault(Path(root), STATE_DIR)
     if not base.is_dir() or base.is_symlink():
         return
     if kind is not None:
@@ -279,7 +279,7 @@ def iter_state_files(root: Path, kind: str | None = None):
 def archive_state_path(root: Path, bucket_kind: str, entity_id: str) -> Path:
     if bucket_kind not in ARCHIVE_BUCKETS:
         raise ValueError(f"Неизвестный архивный бакет состояния: {bucket_kind!r}")
-    return storage._inside(Path(root), f"{ARCHIVE_STATE_DIR}/{ARCHIVE_BUCKETS[bucket_kind]}/{filename_for(entity_id)}")
+    return storage.inside_vault(Path(root), f"{ARCHIVE_STATE_DIR}/{ARCHIVE_BUCKETS[bucket_kind]}/{filename_for(entity_id)}")
 
 
 def read_archive_state(root: Path, bucket_kind: str, entity_id: str) -> dict | None:
@@ -294,7 +294,7 @@ def read_archive_state(root: Path, bucket_kind: str, entity_id: str) -> dict | N
         if path.is_symlink() or not path.is_file():
             raise storage.ConflictError(f"Проверьте архивный файл состояния: {path.relative_to(Path(root)).as_posix()}")
         raw = path.read_bytes()
-    raw = _pending_version(Path(root), path, raw)
+    raw = pending_version(Path(root), path, raw)
     if raw is None:
         return None
     rel = path.relative_to(Path(root)).as_posix()
@@ -337,7 +337,7 @@ def prepare_archive_state(root: Path, bucket_kind: str, entity_id: str, updates:
 
 
 def iter_archive_state_files(root: Path, bucket_kind: str | None = None):
-    base = storage._inside(Path(root), ARCHIVE_STATE_DIR)
+    base = storage.inside_vault(Path(root), ARCHIVE_STATE_DIR)
     if not base.is_dir() or base.is_symlink():
         return
     items = [(bucket_kind, ARCHIVE_BUCKETS[bucket_kind])] if bucket_kind is not None else list(ARCHIVE_BUCKETS.items())

@@ -2,8 +2,7 @@
 
 from . import brief, project_layout, storage
 from .cycles import closed_metadata, frozen_rows
-from .gantt import _row_fields
-from .gantt_core import _changes_for
+from .gantt_core import changes_for, row_fields
 from .gantt_feedback import pending_task
 from .okr_progress import current_readiness
 from .planning import Planning
@@ -37,7 +36,7 @@ def _direction_event_index(root, direction_ids):
         if record["type"] != "direction" or record["id"] not in direction_ids:
             continue
         try:
-            _, entries, _ = project_layout._layout(record, root=root)
+            _, entries, _ = project_layout.parse_layout(record, root=root)
         except ValueError:
             continue
         rel = path.relative_to(root).as_posix()
@@ -53,20 +52,20 @@ def _direction_event_index(root, direction_ids):
 
 def _last_review_day(root, record):
     """Latest ISO date recorded in the task's Gantt history, if any."""
-    changes = _changes_for(record, record["body"].splitlines(keepends=True), root=root)
+    changes = changes_for(record, record["body"].splitlines(keepends=True), root=root)
     dates = [
         str(change.get("updated") or "")[:10]
         for change in changes
         if isinstance(change, dict) and len(str(change.get("updated") or "")) >= 10
     ]
-    valid = [d for d in dates if storage._iso_date(d) is not None]
+    valid = [d for d in dates if storage.iso_date(d) is not None]
     return max(valid) if valid else None
 
 
 def _active_row(root, path, record, sources, day, *, direction_events=None):
     reading = current_readiness(root, record, sources=sources)
     row = _summary(record, reading)
-    fields = _row_fields(record, all_entries=True, with_lines=True, root=root)
+    fields = row_fields(record, all_entries=True, with_lines=True, root=root)
     pending = pending_task(record, path.relative_to(root).as_posix(), fields=fields, root=root)
     flags = []
     if pending:
@@ -101,8 +100,8 @@ def _active_row(root, path, record, sources, day, *, direction_events=None):
                 row["directionEventPath"] = fresh[3]
                 brief.clip_fields(row, ("directionEventText",))
     if day and not record.get("completed"):
-        forecast = storage._iso_date(record.get("forecast"))
-        start = storage._iso_date(record.get("start"))
+        forecast = storage.iso_date(record.get("forecast"))
+        start = storage.iso_date(record.get("start"))
         if forecast and forecast < day:
             flags.append("pastForecast")
             row["forecast"] = forecast.isoformat()
@@ -118,7 +117,7 @@ def _active_rows(planning, identifiers, day):
     wanted = set(identifiers)
     if not wanted:
         return
-    selected = {record["id"]: (path, record) for path, _, record, _ in planning._read_entries("task", wanted)}
+    selected = {record["id"]: (path, record) for path, _, record, _ in planning.read_entries("task", wanted)}
     direct_directions = {
         record["direction"]
         for _, record in selected.values()
@@ -137,12 +136,12 @@ def _active_rows(planning, identifiers, day):
 def plan_readiness(root, plan_id, *, review_on=None, candidates=False, limit=20, offset=0):
     if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
         raise ValueError("Укажите размер страницы 1–100 и неотрицательное смещение.")
-    day = storage._iso_date(review_on)
+    day = storage.iso_date(review_on)
     if (review_on is not None or candidates) and not day:
         raise ValueError("Для даты проверки укажите --review-on ГГГГ-ММ-ДД.")
     planning = Planning(root)
-    with storage._vault_lock(planning.root, write=False):
-        path, _, plan, _ = planning._find("plan", plan_id)
+    with storage.vault_lock(planning.root, write=False):
+        path, _, plan, _ = planning.find("plan", plan_id)
         closed = closed_metadata(plan)
         if closed is not None:
             if review_on is not None:

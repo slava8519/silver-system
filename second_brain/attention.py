@@ -49,11 +49,11 @@ def overview_attention(root, *, upcoming_limit=5):
     soon_count = 0
     try:
         planning_svc = Planning(vault_root)
-        with storage._vault_lock(planning_svc.root, write=False):
-            plan_entries = list(planning_svc._read_entries("plan"))
+        with storage.vault_lock(planning_svc.root, write=False):
+            plan_entries = list(planning_svc.read_entries("plan"))
             closed_by_id = {rec["id"]: closed_metadata(rec) for _, _, rec, _ in plan_entries}
             active_records = [(p, rec) for p, _, rec, _ in plan_entries if closed_by_id[rec["id"]] is None]
-            active_plans = [planning_svc._plan_summary(p, rec, None) for p, rec in active_records]
+            active_plans = [planning_svc.plan_summary(p, rec, None) for p, rec in active_records]
             active_ids = {rec["id"] for _, rec in active_records}
             linked = okr_core.plan_task_ids(planning_svc.root, active_ids) if active_ids else {}
 
@@ -87,7 +87,7 @@ def overview_attention(root, *, upcoming_limit=5):
                         if tid and tid not in all_active_members:
                             closed_only_tasks.add(tid)
 
-            task_rows = [(p, rec) for p, _, rec, _ in planning_svc._read_entries("task")]
+            task_rows = [(p, rec) for p, _, rec, _ in planning_svc.read_entries("task")]
 
         parent_ids = {
             rec[field]
@@ -157,12 +157,12 @@ def overview_attention(root, *, upcoming_limit=5):
     archive_direction_id = None
     try:
         cutoff_iso = (today - timedelta(days=14)).isoformat()
-        with storage._vault_lock(vault_root, write=False):
+        with storage.vault_lock(vault_root, write=False):
             for _, rec in storage.iter_records(vault_root):
                 if rec["type"] != "direction":
                     continue
                 try:
-                    _, entries, _ = project_layout._layout(rec, root=vault_root)
+                    _, entries, _ = project_layout.parse_layout(rec, root=vault_root)
                 except ValueError:
                     continue
                 dated = sorted(

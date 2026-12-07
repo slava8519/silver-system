@@ -13,7 +13,7 @@ from urllib.parse import unquote
 from . import archive_reader, cycle_snapshots, okr_core, plan_core, project_layout, search_sections, state_store, storage, teams
 from .markdown_sections import headings as markdown_headings, prose_lines
 from .people import People, person_placement, read_person_manager
-from .text_utils import _normalize, word_stems
+from .text_utils import normalize, word_stems
 
 
 _VERSION = 19  # Org structure: team & shared person profile indexing, org_entities cache, privacy-delta sync.
@@ -69,7 +69,7 @@ def _stamp(path):
 
 
 def _walk_files(root, folder, extensions):
-    start = storage._inside(root, folder)
+    start = storage.inside_vault(root, folder)
     if not start.is_dir():
         return
     for current, directories, files in os.walk(start):
@@ -155,7 +155,7 @@ def _manifest(root, *, include_extended=False):
 
 def _archive_paths(root):
     for base in archive_reader.ARCHIVE_BASES:
-        directory = storage._inside(root, base)
+        directory = storage.inside_vault(root, base)
         if directory.is_dir():
             for owner in sorted(directory.iterdir()):
                 if owner.name.startswith(".") or owner.is_symlink() or not owner.is_dir():
@@ -168,7 +168,7 @@ def _archive_paths(root):
 def _database(root, filename="search.sqlite3"):
     if not root.is_dir():
         raise FileNotFoundError(f"Хранилище не найдено: {root}")
-    return storage._inside(root, Path(".second-brain") / filename)
+    return storage.inside_vault(root, Path(".second-brain") / filename)
 
 
 def _unified_database(root):
@@ -178,7 +178,7 @@ def _unified_database(root):
 
 def _connect(path, *, read_only=False):
     db = sqlite3.connect(path.as_uri() + ("?mode=ro" if read_only else ""), uri=True, timeout=15)
-    db.create_function("fold", 1, _normalize)
+    db.create_function("fold", 1, normalize)
     db.row_factory = sqlite3.Row
     return closing(db)
 
@@ -405,7 +405,7 @@ def _lines(path, record, facts=(), *, private_lines=None, root=None):
 def _read_managed(path, kinds, optional_scalars, *, fallback_unmanaged=False):
     try:
         data = path.read_bytes()
-        record, _ = storage._parse_record(path, data, kinds=kinds, optional_scalars=optional_scalars)
+        record, _ = storage.parse_record(path, data, kinds=kinds, optional_scalars=optional_scalars)
     except storage.UnmanagedMarkdown:
         if not fallback_unmanaged:
             return None
@@ -434,7 +434,7 @@ def _load_record(db, root, path, relative, archive_owners, skipped, *, include_e
                 raise ValueError("Один ID архива относится к нескольким карточкам.")
             owner = None
             if parents:
-                owner_path = storage._inside(root, parents[0]["path"])
+                owner_path = storage.inside_vault(root, parents[0]["path"])
                 owner = (owner_path, storage.read_record(owner_path))
             archive_owners[cache_key] = owner
         owner = archive_owners[cache_key]
@@ -456,7 +456,7 @@ def _load_record(db, root, path, relative, archive_owners, skipped, *, include_e
         except OSError:
             return None, ()
         try:
-            team_rec, _ = storage._parse_record(path, raw_bytes, kinds=teams._GROUPS)
+            team_rec, _ = storage.parse_record(path, raw_bytes, kinds=teams.TEAM_KINDS)
         except storage.UnmanagedMarkdown:
             team_rec = None
         except ValueError:
@@ -532,7 +532,7 @@ def _load_record(db, root, path, relative, archive_owners, skipped, *, include_e
         return _read_managed(
             path,
             ("plan", "objective", "key_result", "gantt_group"),
-            (cycle_snapshots.CYCLE_SEAL, "plan_id", "group_key", *okr_core._FIELDS),
+            (cycle_snapshots.CYCLE_SEAL, "plan_id", "group_key", *okr_core.KR_FIELDS),
             fallback_unmanaged=True,
         ), ()
     if top == "Reports":
@@ -649,7 +649,7 @@ def _refresh_team_fts_suffixes(db):
             pname = people_names.get(pid)
             if pname:
                 parts.append(pname)
-        desired = (" " + _normalize(" ".join(parts))) if parts else ""
+        desired = (" " + normalize(" ".join(parts))) if parts else ""
         if desired == row["terms_suffix"]:
             continue
         rowid = row["rowid"]
@@ -669,7 +669,7 @@ def _refresh_team_fts_suffixes(db):
 
 
 def _index_file(db, root, relative, stamp, archive_owners, state_map, *, arc_map=None, include_extended=False, private_sources=None):
-    path = storage._inside(root, relative)
+    path = storage.inside_vault(root, relative)
     md_stamp = stamp.split("|", 1)[0]
     skipped = []
     record, facts = _load_record(db, root, path, relative, archive_owners, skipped,
@@ -690,7 +690,7 @@ def _index_file(db, root, relative, stamp, archive_owners, state_map, *, arc_map
         db.execute("""UPDATE documents SET id=?,type=?,title=?,aliases=?,alias_terms=?,direction=?,
                       revision=?,brief_names=?,project_id=?,archive_signature=? WHERE key=?""",
                    (record["id"], record["type"], record["title"], json.dumps(aliases, ensure_ascii=False),
-                    _normalize(" ".join(aliases)), record.get("direction"), record["revision"], names,
+                    normalize(" ".join(aliases)), record.get("direction"), record["revision"], names,
                     record.get("project_id"), archive_signature, key))
         if record["type"] in ("person", "team"):
             _upsert_org_entity(db, relative, record)
@@ -844,7 +844,7 @@ def _replace(root, database, files, state_map, arc_map, signature, *, include_ex
 
 def _update(root, database, *, force=False, include_extended=False):
     database.parent.mkdir(exist_ok=True)
-    with storage._vault_lock(database.parent, write=True):
+    with storage.vault_lock(database.parent, write=True):
         files, state_map, arc_map, signature = _manifest(root, include_extended=include_extended)
         if not force and database.is_file():
             try:
@@ -972,7 +972,7 @@ def catalogue_paths(root, kind, folder, identifiers):
                 f"SELECT path FROM documents WHERE type=? AND id IN ({placeholders}) ORDER BY path",
                 (kind, *wanted),
             ).fetchall()
-            return [storage._inside(root, row["path"]) for row in rows]
+            return [storage.inside_vault(root, row["path"]) for row in rows]
         except sqlite3.DatabaseError:
             return None
 

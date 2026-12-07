@@ -53,7 +53,7 @@ from . import (
     search_index,
     skills_install,
     state_store,
-    storage,
+    storage, text_utils,
     teams,
     vault_check as vault_check_mod,
     web_language,
@@ -66,17 +66,17 @@ from .mcp_schemas import (
     SERVER_NAME,
     SERVER_VERSION,
     SUPPORTED_PROTOCOL_VERSIONS,
-    _WEB_VIEWS,
-    _format_error,
-    _int_param,
-    _optional_bool,
-    _optional_str,
-    _pick_id,
-    _request_id,
-    _require_bool,
-    _require_dict,
-    _require_str,
-    _tool_definitions,
+    WEB_VIEWS,
+    format_error,
+    int_param,
+    optional_bool,
+    optional_str,
+    pick_id,
+    request_id,
+    require_bool,
+    require_dict,
+    require_str,
+    tool_definitions,
 )
 
 
@@ -155,7 +155,7 @@ class SecondBrainMCPServer:
         return origin, port, restarted, port_fallback
 
     def _web_hash(self, view, record_id, present):
-        if view not in _WEB_VIEWS:
+        if view not in WEB_VIEWS:
             raise ValueError(f"Unsupported view '{view}'.")
         if present and view in ("plan", "project-gantt") and not record_id:
             raise ValueError("Parameter 'id' is required when present=true.")
@@ -185,13 +185,13 @@ class SecondBrainMCPServer:
             return f"#map?id={quote(record_id, safe='')}" if record_id else "#map"
         return f"#{view}"
 
-    def _tool_vault_overview(self, args):
-        mode = _optional_str(args, "mode") or "brief"
-        direction = _optional_str(args, "direction")
-        kind = _optional_str(args, "kind")
-        day = _optional_str(args, "day")
-        limit = _int_param(args, "limit", None, minimum=1, maximum=100)
-        offset = _int_param(args, "offset", 0, minimum=0)
+    def tool_vault_overview(self, args):
+        mode = optional_str(args, "mode") or "brief"
+        direction = optional_str(args, "direction")
+        kind = optional_str(args, "kind")
+        day = optional_str(args, "day")
+        limit = int_param(args, "limit", None, minimum=1, maximum=100)
+        offset = int_param(args, "offset", 0, minimum=0)
         map_keys = ("map_action", "id", "group", "query", "line", "revision")
         if mode != "map" and any(args.get(k) is not None for k in map_keys):
             raise ValueError("Parameters 'map_action', 'id', 'group', 'query', 'line', and 'revision' require mode='map'.")
@@ -236,15 +236,15 @@ class SecondBrainMCPServer:
         if mode == "map":
             if direction is not None or kind is not None or day is not None:
                 raise ValueError("Parameters 'direction', 'kind', and 'day' are not supported for mode='map'.")
-            map_action = _optional_str(args, "map_action") or "home"
+            map_action = optional_str(args, "map_action") or "home"
             service = relation_map.RelationMap(self.root)
             if map_action == "source":
                 if args.get("group") is not None or args.get("query") is not None:
                     raise ValueError("Parameters 'group' and 'query' are not supported for map_action='source'.")
                 return service.read_source(
-                    _require_str(args, "id"),
-                    _int_param(args, "line", required=True, minimum=1),
-                    _optional_str(args, "revision"),
+                    require_str(args, "id"),
+                    int_param(args, "line", required=True, minimum=1),
+                    optional_str(args, "revision"),
                 )
             if args.get("line") is not None or args.get("revision") is not None:
                 raise ValueError("Parameters 'line' and 'revision' require map_action='source'.")
@@ -252,17 +252,17 @@ class SecondBrainMCPServer:
             if map_action == "search":
                 if args.get("id") is not None or args.get("group") is not None:
                     raise ValueError("Parameters 'id' and 'group' are not supported for map_action='search'.")
-                return service.query(action="search", query=_require_str(args, "query"), limit=map_limit, offset=offset)
+                return service.query(action="search", query=require_str(args, "query"), limit=map_limit, offset=offset)
             if map_action == "focus":
                 if args.get("group") is not None or args.get("query") is not None:
                     raise ValueError("Parameters 'group' and 'query' are not supported for map_action='focus'.")
-                return service.query(action="focus", id=_require_str(args, "id"), limit=map_limit, offset=offset)
+                return service.query(action="focus", id=require_str(args, "id"), limit=map_limit, offset=offset)
             if map_action == "group":
                 return service.query(
                     action="group",
-                    id=_optional_str(args, "id"),
-                    group=_require_str(args, "group"),
-                    query=_optional_str(args, "query") or "",
+                    id=optional_str(args, "id"),
+                    group=require_str(args, "group"),
+                    query=optional_str(args, "query") or "",
                     limit=map_limit,
                     offset=offset,
                 )
@@ -271,7 +271,7 @@ class SecondBrainMCPServer:
                     raise ValueError("Parameters 'id' and 'group' are not supported for map_action='home'.")
                 return service.query(
                     action="home",
-                    query=_optional_str(args, "query") or "",
+                    query=optional_str(args, "query") or "",
                     limit=map_limit,
                     offset=offset,
                 )
@@ -279,11 +279,11 @@ class SecondBrainMCPServer:
         raise ValueError(f"Unsupported overview mode '{mode}'.")
 
     def _tool_vault_search(self, args):
-        query = _require_str(args, "query")
-        mode = _optional_str(args, "mode") or "search"
+        query = require_str(args, "query")
+        mode = optional_str(args, "mode") or "search"
         if mode != "search":
             raise ValueError(f"Unsupported search mode '{mode}'. Use mode='search'.")
-        direction = _optional_str(args, "direction")
+        direction = optional_str(args, "direction")
         directions = args.get("directions")
         if direction is not None and directions is not None:
             raise ValueError("Specify either 'direction' or 'directions', not both.")
@@ -296,11 +296,11 @@ class SecondBrainMCPServer:
                 raise ValueError("Parameter 'directions' must be a non-empty array of strings.")
         raw_history = args.get("history", "exclude")
         history = "exclude" if raw_history is None else raw_history
-        match_mode = _optional_str(args, "match_mode") or "any"
-        with_owner_context = _optional_bool(args, "with_owner_context", False)
-        compact = _optional_bool(args, "compact", True)
+        match_mode = optional_str(args, "match_mode") or "any"
+        with_owner_context = optional_bool(args, "with_owner_context", False)
+        compact = optional_bool(args, "compact", True)
         scopes = args.get("scopes")
-        limit = _int_param(args, "limit", 10, minimum=1, maximum=100)
+        limit = int_param(args, "limit", 10, minimum=1, maximum=100)
         warnings = []
         hits = search.unified_search(
             self.root,
@@ -325,7 +325,7 @@ class SecondBrainMCPServer:
 
     def _tool_read_lines(self, args):
         items = args.get("items")
-        numbered = _optional_bool(args, "numbered", True)
+        numbered = optional_bool(args, "numbered", True)
         has_single = any(args.get(k) is not None for k in ("path", "start", "end"))
         if items is not None:
             if has_single:
@@ -337,9 +337,9 @@ class SecondBrainMCPServer:
             for idx, entry in enumerate(items):
                 if not isinstance(entry, dict):
                     raise ValueError(f"Item #{idx + 1} in 'items' must be an object.")
-                path = _require_str(entry, "path")
-                start = _int_param(entry, "start", required=True, minimum=1)
-                end = _int_param(entry, "end", required=True, minimum=1)
+                path = require_str(entry, "path")
+                start = int_param(entry, "start", required=True, minimum=1)
+                end = int_param(entry, "end", required=True, minimum=1)
                 if end < start:
                     raise ValueError(f"Item #{idx + 1}: 'end' must be >= 'start'.")
                 span = end - start + 1
@@ -358,18 +358,18 @@ class SecondBrainMCPServer:
                         "path": path,
                         "start": start,
                         "end": end,
-                        "error": _format_error(exc, self._effective_lang()),
+                        "error": format_error(exc, self._effective_lang()),
                     })
             return {"items": results, "total": len(results), "errors": errors}
-        path = _require_str(args, "path")
-        start = _int_param(args, "start", required=True, minimum=1)
-        end = _int_param(args, "end", required=True, minimum=1)
+        path = require_str(args, "path")
+        start = int_param(args, "start", required=True, minimum=1)
+        end = int_param(args, "end", required=True, minimum=1)
         return search.read_lines(self.root, path, start, end, numbered=numbered)
 
-    def _tool_record_get(self, args):
-        record_id = _optional_str(args, "id")
+    def tool_record_get(self, args):
+        record_id = optional_str(args, "id")
         if record_id is not None:
-            if _optional_bool(args, "brief", False):
+            if optional_bool(args, "brief", False):
                 return brief.record(workspace.Workspace(self.root).get_record(record_id, current=True))
             path = storage.find_record(self.root, record_id)
             record = storage.read_record(path)
@@ -378,18 +378,18 @@ class SecondBrainMCPServer:
                 record["projectStart"] = record.get("project_start")
             return {**record, "path": path.relative_to(self.root).as_posix()}
 
-        kind = _optional_str(args, "type")
+        kind = optional_str(args, "type")
         if kind is not None and kind not in storage.KINDS:
             raise ValueError(f"Unsupported record type '{kind}'.")
-        direction = _optional_str(args, "direction")
-        match_raw = _optional_str(args, "match")
+        direction = optional_str(args, "direction")
+        match_raw = optional_str(args, "match")
         match = None
         if match_raw is not None:
-            match = search._normalize(match_raw.strip())
+            match = text_utils.normalize(match_raw.strip())
             if not match:
                 raise ValueError("Укажите фрагмент названия или алиаса.")
-        limit = _int_param(args, "limit", 10, minimum=1, maximum=100)
-        offset = _int_param(args, "offset", 0, minimum=0)
+        limit = int_param(args, "limit", 10, minimum=1, maximum=100)
+        offset = int_param(args, "offset", 0, minimum=0)
 
         def candidates(records):
             for path, record in records:
@@ -398,7 +398,7 @@ class SecondBrainMCPServer:
                 if kind and record["type"] != kind:
                     continue
                 if match and not any(
-                    match in search._normalize(name) for name in (record["title"], *record["aliases"])
+                    match in text_utils.normalize(name) for name in (record["title"], *record["aliases"])
                 ):
                     continue
                 yield {
@@ -428,7 +428,7 @@ class SecondBrainMCPServer:
             return result
 
     def _tool_record_write(self, args):
-        action = _require_str(args, "action")
+        action = require_str(args, "action")
         ws = workspace.Workspace(self.root)
         field_map = (
             ("title", "title"),
@@ -441,7 +441,7 @@ class SecondBrainMCPServer:
             ("next_step", "nextStep"),
         )
         if action == "create":
-            payload = {"type": _require_str(args, "type"), "title": _require_str(args, "title")}
+            payload = {"type": require_str(args, "type"), "title": require_str(args, "title")}
             for src_key, dst_key in field_map:
                 if src_key != "title" and src_key in args and args[src_key] is not None:
                     payload[dst_key] = args[src_key]
@@ -449,7 +449,7 @@ class SecondBrainMCPServer:
                 payload["requestId"] = args["request_id"]
             record = ws.create_record(payload)
         elif action == "edit":
-            payload = {"id": _require_str(args, "id"), "revision": _require_str(args, "revision")}
+            payload = {"id": require_str(args, "id"), "revision": require_str(args, "revision")}
             changed = False
             for src_key, dst_key in field_map:
                 if src_key in args:
@@ -468,80 +468,80 @@ class SecondBrainMCPServer:
         return receipt
 
     def _tool_record_lifecycle(self, args):
-        action = _require_str(args, "action")
-        dry_run = _optional_bool(args, "dry_run", False)
-        force = _optional_bool(args, "force", False)
+        action = require_str(args, "action")
+        dry_run = optional_bool(args, "dry_run", False)
+        force = optional_bool(args, "force", False)
         if action == "find_references":
-            record_id = _require_str(args, "id")
+            record_id = require_str(args, "id")
             refs = lifecycle.find_references(self.root, record_id)
             return {"id": record_id, "references": refs, "total": len(refs)}
         if action == "archive":
             return lifecycle.archive_record(
                 self.root,
-                _require_str(args, "id"),
-                _require_str(args, "revision"),
+                require_str(args, "id"),
+                require_str(args, "revision"),
                 force=force,
                 dry_run=dry_run,
             )
         if action == "delete":
             return lifecycle.delete_record(
                 self.root,
-                _require_str(args, "id"),
-                _require_str(args, "revision"),
+                require_str(args, "id"),
+                require_str(args, "revision"),
                 force=force,
                 dry_run=dry_run,
             )
         if action == "rename":
             return lifecycle.rename_record(
                 self.root,
-                _require_str(args, "id"),
-                _require_str(args, "revision"),
-                _require_str(args, "new_title"),
+                require_str(args, "id"),
+                require_str(args, "revision"),
+                require_str(args, "new_title"),
                 dry_run=dry_run,
             )
         if action == "merge_people":
             return lifecycle.merge_people(
                 self.root,
-                _require_str(args, "keep_id"),
-                _require_str(args, "merge_id"),
-                _require_str(args, "keep_revision"),
-                _require_str(args, "merge_revision"),
+                require_str(args, "keep_id"),
+                require_str(args, "merge_id"),
+                require_str(args, "keep_revision"),
+                require_str(args, "merge_revision"),
                 dry_run=dry_run,
             )
         if action == "promote_to_project":
-            title = _optional_str(args, "title") or _optional_str(args, "new_title")
+            title = optional_str(args, "title") or optional_str(args, "new_title")
             if not title:
                 raise ValueError("Parameter 'title' is required for promote_to_project.")
             return lifecycle.promote_to_project(
                 self.root,
-                _require_str(args, "id"),
-                _require_str(args, "revision"),
+                require_str(args, "id"),
+                require_str(args, "revision"),
                 title,
                 entry_ids=args.get("entry_ids"),
                 desk_texts=args.get("desk_texts"),
-                summary=_optional_str(args, "summary"),
-                status=_optional_str(args, "status"),
-                due=_optional_str(args, "due"),
-                project_start=_optional_str(args, "project_start"),
-                next_step=_optional_str(args, "next_step"),
-                close_desk_items=_optional_bool(args, "close_desk_items", True),
+                summary=optional_str(args, "summary"),
+                status=optional_str(args, "status"),
+                due=optional_str(args, "due"),
+                project_start=optional_str(args, "project_start"),
+                next_step=optional_str(args, "next_step"),
+                close_desk_items=optional_bool(args, "close_desk_items", True),
                 dry_run=dry_run,
-                request_id=_optional_str(args, "request_id"),
+                request_id=optional_str(args, "request_id"),
             )
         raise ValueError(f"Unsupported record_lifecycle action '{action}'.")
 
-    def _tool_inbox_manage(self, args):
-        action = _require_str(args, "action")
+    def tool_inbox_manage(self, args):
+        action = require_str(args, "action")
         max_limit = 80 if action in ("read", "original") else 100
-        limit = _int_param(args, "limit", 10, minimum=1, maximum=max_limit)
-        offset = _int_param(args, "offset", 0, minimum=0)
+        limit = int_param(args, "limit", 10, minimum=1, maximum=max_limit)
+        offset = int_param(args, "offset", 0, minimum=0)
         if action == "capture_text":
             return capture.Capture(self.root).save_text(
-                _require_str(args, "text"),
-                _optional_str(args, "title"),
+                require_str(args, "text"),
+                optional_str(args, "title"),
             )
         if action == "capture_file":
-            raw_path = _require_str(args, "file_path")
+            raw_path = require_str(args, "file_path")
             if "\0" in raw_path:
                 raise ValueError("Укажите путь к обычному файлу.")
             file_path = Path(raw_path).expanduser()
@@ -555,20 +555,20 @@ class SecondBrainMCPServer:
                     raise ValueError("Укажите путь к обычному файлу.")
                 data = stream.read(capture.MAX_FILE_BYTES + 1)
             saved = capture.Capture(self.root).save_file(file_path.name, data)
-            if _optional_bool(args, "ocr", False) and extract_text.is_extractable(saved["path"]):
+            if optional_bool(args, "ocr", False) and extract_text.is_extractable(saved["path"]):
                 saved["extracted"] = extract_text.extract_inbox_text(
                     self.root,
                     saved["path"],
-                    max_pages=_int_param(args, "max_pages", extract_text.DEFAULT_MAX_PAGES, minimum=1, maximum=extract_text.MAX_PAGES_LIMIT),
+                    max_pages=int_param(args, "max_pages", extract_text.DEFAULT_MAX_PAGES, minimum=1, maximum=extract_text.MAX_PAGES_LIMIT),
                     language=self._effective_lang(),
                 )
             return saved
         if action == "extract_text":
             return extract_text.extract_inbox_text(
                 self.root,
-                _require_str(args, "path"),
-                force=_optional_bool(args, "force", False),
-                max_pages=_int_param(args, "max_pages", extract_text.DEFAULT_MAX_PAGES, minimum=1, maximum=extract_text.MAX_PAGES_LIMIT),
+                require_str(args, "path"),
+                force=optional_bool(args, "force", False),
+                max_pages=int_param(args, "max_pages", extract_text.DEFAULT_MAX_PAGES, minimum=1, maximum=extract_text.MAX_PAGES_LIMIT),
                 language=self._effective_lang(),
             )
         if action == "list":
@@ -576,32 +576,32 @@ class SecondBrainMCPServer:
         if action == "new":
             return brief.page(batch.Batch(self.root).pending(), limit, offset)
         if action == "read":
-            start = _int_param(args, "start", 1, minimum=1)
-            column = _int_param(args, "column", 1, minimum=1)
-            page = inbox.Inbox(self.root).preview(_require_str(args, "path"), start, limit)
-            return intake_cli._excerpt(page, column)
+            start = int_param(args, "start", 1, minimum=1)
+            column = int_param(args, "column", 1, minimum=1)
+            page = inbox.Inbox(self.root).preview(require_str(args, "path"), start, limit)
+            return intake_cli.excerpt_page(page, column)
         if action == "original":
-            source_id = _pick_id(args, "source_id", "id")
-            start = _int_param(args, "start", 1, minimum=1)
-            column = _int_param(args, "column", 1, minimum=1)
-            remaining_only = _optional_bool(args, "remaining", False)
+            source_id = pick_id(args, "source_id", "id")
+            start = int_param(args, "start", 1, minimum=1)
+            column = int_param(args, "column", 1, minimum=1)
+            remaining_only = optional_bool(args, "remaining", False)
             svc = inbox.Inbox(self.root)
             page = svc.remaining(source_id, start, limit) if remaining_only else svc.original(source_id, start, limit)
-            return intake_cli._excerpt(page, column)
+            return intake_cli.excerpt_page(page, column)
         if action == "prepare_chunk":
             start_line = args.get("start_line")
             if start_line is not None and (type(start_line) is not int or start_line < 1):
                 raise ValueError("Parameter 'start_line' must be a positive integer.")
-            window_size = _int_param(args, "window_size", 40, minimum=10, maximum=60)
-            overlap = _int_param(args, "overlap", 5, minimum=0, maximum=10)
+            window_size = int_param(args, "window_size", 40, minimum=10, maximum=60)
+            overlap = int_param(args, "overlap", 5, minimum=0, maximum=10)
             return inbox_chunks.prepare_chunk(
                 self.root,
-                path=_optional_str(args, "path"),
+                path=optional_str(args, "path"),
                 start_line=start_line,
                 window_size=window_size,
                 overlap=overlap,
-                direction=_optional_str(args, "direction"),
-                include_krs=_optional_bool(args, "include_krs", True),
+                direction=optional_str(args, "direction"),
+                include_krs=optional_bool(args, "include_krs", True),
             )
         if action == "apply_chunk":
             actions = args.get("actions")
@@ -612,25 +612,25 @@ class SecondBrainMCPServer:
                 raise ValueError("Parameter 'suggestions' must be an array of objects.")
             return inbox_chunks.apply_chunk(
                 self.root,
-                chunk_id=_require_str(args, "chunk_id"),
+                chunk_id=require_str(args, "chunk_id"),
                 actions=actions,
-                default_context=_optional_bool(args, "default_context", False),
+                default_context=optional_bool(args, "default_context", False),
                 suggestions=suggestions,
             )
         if action == "process":
-            person = _require_dict(args.get("person"), "person")
+            person = require_dict(args.get("person"), "person")
             if not person:
                 raise ValueError("Parameter 'person' must be a non-empty object.")
             facts = args.get("facts")
             if not isinstance(facts, list) or not all(isinstance(item, dict) for item in facts):
                 raise ValueError("Parameter 'facts' must be an array of objects.")
             request = {
-                "path": _require_str(args, "path"),
-                "revision": _require_str(args, "revision"),
+                "path": require_str(args, "path"),
+                "revision": require_str(args, "revision"),
                 "person": person,
                 "facts": facts,
             }
-            remaining = _optional_str(args, "remaining")
+            remaining = optional_str(args, "remaining")
             if remaining is not None:
                 request["remaining"] = remaining
             return inbox.Inbox(self.root).process(request)
@@ -638,37 +638,37 @@ class SecondBrainMCPServer:
             return brief.page(batch.Batch(self.root).triage(), limit, offset)
         if action == "resolve":
             return batch.Batch(self.root).resolve(
-                _require_str(args, "id"),
-                _require_str(args, "clarification"),
-                revision=_optional_str(args, "revision"),
+                require_str(args, "id"),
+                require_str(args, "clarification"),
+                revision=optional_str(args, "revision"),
             )
         if action == "apply":
             actions = args.get("actions")
             if not isinstance(actions, list) or not all(isinstance(item, dict) for item in actions):
                 raise ValueError("Parameter 'actions' must be an array of objects.")
             plan = {
-                "path": _require_str(args, "path"),
-                "revision": _require_str(args, "revision"),
+                "path": require_str(args, "path"),
+                "revision": require_str(args, "revision"),
                 "actions": actions,
             }
-            triage_id = _optional_str(args, "triage_id")
+            triage_id = optional_str(args, "triage_id")
             if triage_id is not None:
                 plan["triage_id"] = triage_id
-            clarification_revision = _optional_str(args, "clarification_revision")
+            clarification_revision = optional_str(args, "clarification_revision")
             if clarification_revision is not None:
                 plan["clarification_revision"] = clarification_revision
             return batch.Batch(self.root).apply(plan)
         if action == "archive":
-            apply_move = _optional_bool(args, "apply", False)
+            apply_move = optional_bool(args, "apply", False)
             return inbox_archive.archive_inbox(self.root, apply=apply_move, limit=limit)
         if action == "rules":
-            direction = _optional_str(args, "direction")
+            direction = optional_str(args, "direction")
             rows = routing.Routing(self.root).rules()
             return brief.page((r for r in rows if not direction or r["direction"] == direction), limit, offset)
         if action == "save_rule":
             data = {
-                "direction": _require_str(args, "direction"),
-                "instructions": _require_str(args, "instructions"),
+                "direction": require_str(args, "direction"),
+                "instructions": require_str(args, "instructions"),
             }
             if "project_fields" in args and args["project_fields"] is not None:
                 data["project_fields"] = args["project_fields"]
@@ -676,46 +676,46 @@ class SecondBrainMCPServer:
                 data["direction_fields"] = args["direction_fields"]
             if "person_visibilities" in args and args["person_visibilities"] is not None:
                 data["person_visibilities"] = args["person_visibilities"]
-            revision = _optional_str(args, "revision")
+            revision = optional_str(args, "revision")
             if revision is not None:
                 data["expected_revision"] = revision
             return routing.Routing(self.root).save_rule(data)
         raise ValueError(f"Unsupported inbox_manage action '{action}'.")
 
-    def _tool_people_manage(self, args, *, default_compact=False):
-        action = _require_str(args, "action")
+    def tool_people_manage(self, args, *, default_compact=False):
+        action = require_str(args, "action")
         if action == "list":
-            limit = _int_param(args, "limit", 20, minimum=1, maximum=100)
-            offset = _int_param(args, "offset", 0, minimum=0)
+            limit = int_param(args, "limit", 20, minimum=1, maximum=100)
+            offset = int_param(args, "offset", 0, minimum=0)
             return org_graph.list_people(
                 self.root,
-                match=_optional_str(args, "match") or "",
-                direction_id=_optional_str(args, "direction"),
-                team_id=_optional_str(args, "team_id"),
-                subtree=_optional_bool(args, "subtree", False),
-                placement=_optional_str(args, "placement"),
-                status=_optional_str(args, "status") or "active",
-                leads_only=_optional_bool(args, "leads_only", False),
+                match=optional_str(args, "match") or "",
+                direction_id=optional_str(args, "direction"),
+                team_id=optional_str(args, "team_id"),
+                subtree=optional_bool(args, "subtree", False),
+                placement=optional_str(args, "placement"),
+                status=optional_str(args, "status") or "active",
+                leads_only=optional_bool(args, "leads_only", False),
                 limit=limit,
                 offset=offset,
             )
         if action == "org_tree":
-            depth = _int_param(args, "depth", 3, minimum=1, maximum=12)
-            compact = _optional_bool(args, "compact", default_compact)
+            depth = int_param(args, "depth", 3, minimum=1, maximum=12)
+            compact = optional_bool(args, "compact", default_compact)
             tree = org_graph.org_tree(
                 self.root,
-                root_id=_optional_str(args, "root_id"),
+                root_id=optional_str(args, "root_id"),
                 depth=depth,
-                include_members=_optional_bool(args, "include_members", False),
-                include_inactive=_optional_bool(args, "include_inactive", False),
+                include_members=optional_bool(args, "include_members", False),
+                include_inactive=optional_bool(args, "include_inactive", False),
             )
             return mcp_compact.compact_org_tree(tree) if compact else tree
         if action == "org_chain":
-            compact = _optional_bool(args, "compact", default_compact)
+            compact = optional_bool(args, "compact", default_compact)
             chain = org_graph.org_chain(
                 self.root,
-                _require_str(args, "id"),
-                include_peers=_optional_bool(args, "include_peers", False),
+                require_str(args, "id"),
+                include_peers=optional_bool(args, "include_peers", False),
             )
             return mcp_compact.compact_org_chain(chain) if compact else chain
         if action == "org_sync":
@@ -723,20 +723,20 @@ class SecondBrainMCPServer:
                 self.root,
                 units=args.get("units"),
                 people_items=args.get("people"),
-                payload_path=_optional_str(args, "payload_path"),
-                mode=_optional_str(args, "mode"),
-                default_placement=_optional_str(args, "default_placement"),
-                source_path=_optional_str(args, "source_path"),
-                dry_run=_optional_bool(args, "dry_run", True),
-                plan_hash=_optional_str(args, "plan_hash"),
+                payload_path=optional_str(args, "payload_path"),
+                mode=optional_str(args, "mode"),
+                default_placement=optional_str(args, "default_placement"),
+                source_path=optional_str(args, "source_path"),
+                dry_run=optional_bool(args, "dry_run", True),
+                plan_hash=optional_str(args, "plan_hash"),
             )
         if action == "show":
-            limit = _int_param(args, "limit", 10, minimum=1, maximum=100)
-            offset = _int_param(args, "offset", 0, minimum=0)
-            direction = _optional_str(args, "direction")
-            personal = _optional_bool(args, "personal", False)
-            include_history = _optional_bool(args, "history", False)
-            card = people.People(self.root).detail(_require_str(args, "id"), personal=personal)
+            limit = int_param(args, "limit", 10, minimum=1, maximum=100)
+            offset = int_param(args, "offset", 0, minimum=0)
+            direction = optional_str(args, "direction")
+            personal = optional_bool(args, "personal", False)
+            include_history = optional_bool(args, "history", False)
+            card = people.People(self.root).detail(require_str(args, "id"), personal=personal)
             facts = (f for f in card["facts"] if not direction or f["direction"] == direction)
             page = brief.page(facts, limit, offset)
             displayed = []
@@ -749,18 +749,18 @@ class SecondBrainMCPServer:
             return {**card, "facts": displayed, "total": page["total"], "truncated": page["truncated"]}
         if action == "evidence":
             return inbox.Inbox(self.root).fact_evidence(
-                _require_str(args, "id"),
-                _require_str(args, "fact_id"),
-                _optional_bool(args, "personal", False),
+                require_str(args, "id"),
+                require_str(args, "fact_id"),
+                optional_bool(args, "personal", False),
             )
         if action == "correct":
             updated = people.People(self.root).correct(
                 {
-                    "id": _require_str(args, "id"),
-                    "factId": _require_str(args, "fact_id"),
-                    "revision": _require_str(args, "revision"),
-                    "text": _require_str(args, "text"),
-                    "personal": _optional_bool(args, "personal", False),
+                    "id": require_str(args, "id"),
+                    "factId": require_str(args, "fact_id"),
+                    "revision": require_str(args, "revision"),
+                    "text": require_str(args, "text"),
+                    "personal": optional_bool(args, "personal", False),
                 }
             )
             return brief.named_card({key: updated[key] for key in ("id", "name", "path", "revision")})
@@ -771,50 +771,50 @@ class SecondBrainMCPServer:
                 if key in args
             }
             updated = people.People(self.root).update(
-                _require_str(args, "id"),
-                _require_str(args, "revision"),
+                require_str(args, "id"),
+                require_str(args, "revision"),
                 **changes,
             )
             return brief.named_card({k: updated[k] for k in ("id", "name", "path", "placement", "status", "role", "focus", "contacts", "manager", "aliases", "externalId", "revision") if k in updated})
 
         service = teams.Teams(self.root)
         if action == "create":
-            kind = _optional_str(args, "kind") or "person"
+            kind = optional_str(args, "kind") or "person"
             if kind not in ("person", "team"):
                 raise ValueError("Parameter 'kind' must be 'person' or 'team'.")
-            name = _require_str(args, "name")
-            req_id = _request_id(args)
+            name = require_str(args, "name")
+            req_id = request_id(args)
             if kind == "person":
                 created = service.create_person(
                     name,
                     request_id=req_id,
-                    placement=_optional_str(args, "placement") or "root",
-                    role=_optional_str(args, "role"),
-                    focus=_optional_str(args, "focus"),
+                    placement=optional_str(args, "placement") or "root",
+                    role=optional_str(args, "role"),
+                    focus=optional_str(args, "focus"),
                     contacts=args.get("contacts"),
-                    status=_optional_str(args, "status"),
-                    external_id=_optional_str(args, "external_id"),
+                    status=optional_str(args, "status"),
+                    external_id=optional_str(args, "external_id"),
                     aliases=args.get("aliases"),
-                    manager=_optional_str(args, "manager"),
+                    manager=optional_str(args, "manager"),
                 )
             else:
                 created = service.create(
                     name,
                     request_id=req_id,
-                    group_kind=_optional_str(args, "group_kind"),
-                    summary=_optional_str(args, "summary"),
-                    parent=_optional_str(args, "parent"),
+                    group_kind=optional_str(args, "group_kind"),
+                    summary=optional_str(args, "summary"),
+                    parent=optional_str(args, "parent"),
                     leads=args.get("leads"),
-                    status=_optional_str(args, "status"),
+                    status=optional_str(args, "status"),
                     aliases=args.get("aliases"),
-                    external_id=_optional_str(args, "external_id"),
+                    external_id=optional_str(args, "external_id"),
                 )
             return brief.named_card({k: created[k] for k in ("id", "name", "path", "placement", "status", "groupKind", "revision") if k in created})
         if action == "teams":
-            limit = _int_param(args, "limit", 20, minimum=1, maximum=100)
-            offset = _int_param(args, "offset", 0, minimum=0)
-            person_id = _optional_str(args, "person")
-            match = _optional_str(args, "match") or ""
+            limit = int_param(args, "limit", 20, minimum=1, maximum=100)
+            offset = int_param(args, "offset", 0, minimum=0)
+            person_id = optional_str(args, "person")
+            match = optional_str(args, "match") or ""
             page = (
                 service.for_person(person_id, match=match, limit=limit, offset=offset)
                 if person_id is not None
@@ -822,23 +822,23 @@ class SecondBrainMCPServer:
             )
             return {**page, "items": [brief.named_card(t) for t in page["items"]]}
         if action == "team_show":
-            limit = _int_param(args, "limit", 20, minimum=1, maximum=100)
-            offset = _int_param(args, "offset", 0, minimum=0)
-            team = service.show(_require_str(args, "id"), limit=limit, offset=offset)
+            limit = int_param(args, "limit", 20, minimum=1, maximum=100)
+            offset = int_param(args, "offset", 0, minimum=0)
+            team = service.show(require_str(args, "id"), limit=limit, offset=offset)
             return {**brief.named_card(team), "members": [brief.named_card(m) for m in team["members"]]}
         if action == "team_member":
             result = service.member(
-                _require_str(args, "id"),
-                _require_str(args, "person"),
-                present=_require_bool(args, "present"),
-                revision=_require_str(args, "revision"),
+                require_str(args, "id"),
+                require_str(args, "person"),
+                present=require_bool(args, "present"),
+                revision=require_str(args, "revision"),
             )
             return brief.named_card({k: result[k] for k in ("id", "name", "path", "revision", "total") if k in result})
         if action == "team_rename":
             result = service.rename(
-                _require_str(args, "id"),
-                _require_str(args, "name"),
-                _require_str(args, "revision"),
+                require_str(args, "id"),
+                require_str(args, "name"),
+                require_str(args, "revision"),
             )
             return brief.named_card({k: result[k] for k in ("id", "name", "path", "revision", "total") if k in result})
         if action == "team_update":
@@ -848,17 +848,17 @@ class SecondBrainMCPServer:
                 if key in args
             }
             result = service.update(
-                _require_str(args, "id"),
-                _require_str(args, "revision"),
+                require_str(args, "id"),
+                require_str(args, "revision"),
                 **changes,
             )
             return brief.named_card({k: result[k] for k in ("id", "name", "path", "groupKind", "status", "summary", "parent", "leads", "aliases", "externalId", "revision", "total") if k in result})
         if action == "owner_context":
-            limit = _int_param(args, "limit", 10, minimum=1, maximum=100)
-            offset = _int_param(args, "offset", 0, minimum=0)
+            limit = int_param(args, "limit", 10, minimum=1, maximum=100)
+            offset = int_param(args, "offset", 0, minimum=0)
             changes = {key: args[key] for key in ("owner", "team") if key in args}
             if changes:
-                revision = _require_str(args, "revision")
+                revision = require_str(args, "revision")
                 result = service.set_context(revision=revision, **changes)
                 receipt = {
                     k: result[k] for k in ("owner", "team", "ownerLine", "teamLine", "path", "revision", "total")
@@ -866,34 +866,34 @@ class SecondBrainMCPServer:
                 return brief.owner_context(receipt)
             return brief.owner_context(org_graph.owner_context(self.root, limit=limit, offset=offset))
         if action == "review_packet":
-            limit = _int_param(args, "limit", 20, minimum=1, maximum=100)
-            compact = _optional_bool(args, "compact", default_compact)
+            limit = int_param(args, "limit", 20, minimum=1, maximum=100)
+            compact = optional_bool(args, "compact", default_compact)
             pkt = direction_analytics.person_review_packet(
                 self.root,
-                _require_str(args, "id"),
-                start=_optional_str(args, "start"),
-                end=_optional_str(args, "end"),
-                personal=_optional_bool(args, "personal", False),
+                require_str(args, "id"),
+                start=optional_str(args, "start"),
+                end=optional_str(args, "end"),
+                personal=optional_bool(args, "personal", False),
                 limit=limit,
             )
             return mcp_compact.compact_review_packet(pkt) if compact else pkt
         raise ValueError(f"Unsupported people_manage action '{action}'.")
 
     def _tool_project_updates(self, args, *, default_compact=False):
-        action = _require_str(args, "action")
-        project_id = _require_str(args, "id")
+        action = require_str(args, "action")
+        project_id = require_str(args, "id")
         if action == "read":
-            limit = _int_param(args, "limit", 5, minimum=1, maximum=100)
-            offset = _int_param(args, "offset", 0, minimum=0)
-            include_archived = _optional_bool(args, "include_archived", True)
-            compact = _optional_bool(args, "compact", default_compact)
+            limit = int_param(args, "limit", 5, minimum=1, maximum=100)
+            offset = int_param(args, "offset", 0, minimum=0)
+            include_archived = optional_bool(args, "include_archived", True)
+            compact = optional_bool(args, "compact", default_compact)
             result = project_updates.read_updates(
                 self.root,
                 project_id,
                 limit=limit,
                 offset=offset,
-                start=_optional_str(args, "start"),
-                end=_optional_str(args, "end"),
+                start=optional_str(args, "start"),
+                end=optional_str(args, "end"),
                 include_archived=include_archived,
             )
             if compact:
@@ -902,35 +902,35 @@ class SecondBrainMCPServer:
             result = project_updates.write_update(
                 self.root,
                 project_id,
-                field=_require_str(args, "field"),
-                revision=_require_str(args, "revision"),
-                text=_require_str(args, "text"),
-                actor=_optional_str(args, "actor") or "ai",
+                field=require_str(args, "field"),
+                revision=require_str(args, "revision"),
+                text=require_str(args, "text"),
+                actor=optional_str(args, "actor") or "ai",
                 sources=args.get("sources"),
-                date=_optional_str(args, "date"),
-                accepted_manual_revision=_optional_str(args, "accepted_manual_revision"),
+                date=optional_str(args, "date"),
+                accepted_manual_revision=optional_str(args, "accepted_manual_revision"),
             )
         elif action == "close_desk":
             result = project_updates.close_desk(
                 self.root,
                 project_id,
-                revision=_require_str(args, "revision"),
-                entry_id=_optional_str(args, "entry_id"),
-                text=_optional_str(args, "text"),
-                actor=_optional_str(args, "actor") or "ai",
-                resolution=_optional_str(args, "resolution"),
-                date=_optional_str(args, "date"),
+                revision=require_str(args, "revision"),
+                entry_id=optional_str(args, "entry_id"),
+                text=optional_str(args, "text"),
+                actor=optional_str(args, "actor") or "ai",
+                resolution=optional_str(args, "resolution"),
+                date=optional_str(args, "date"),
                 sources=args.get("sources"),
-                record_event=_optional_bool(args, "record_event", True),
+                record_event=optional_bool(args, "record_event", True),
             )
         elif action == "archive_history":
             return history_archive.rotate(
                 self.root,
                 project_id,
-                as_of=_optional_str(args, "as_of"),
-                apply=_optional_str(args, "apply"),
+                as_of=optional_str(args, "as_of"),
+                apply=optional_str(args, "apply"),
                 reviewed_links=args.get("reviewed_links"),
-                auto_archive=_optional_bool(args, "auto_archive", False),
+                auto_archive=optional_bool(args, "auto_archive", False),
             )
         else:
             raise ValueError(f"Unsupported project_updates action '{action}'.")
@@ -940,146 +940,146 @@ class SecondBrainMCPServer:
                 brief.clip_fields(row, ("text",))
         return result
 
-    def _tool_plan_gantt(self, args):
+    def tool_plan_gantt(self, args):
         return mcp_planning.tool_plan_gantt(self.root, args)
 
     def _tool_task_manage(self, args):
         return mcp_planning.tool_task_manage(self.root, args)
 
-    def _tool_okr_manage(self, args):
+    def tool_okr_manage(self, args):
         return mcp_planning.tool_okr_manage(self.root, args)
 
     def _tool_report_manage(self, args, *, default_compact=False):
-        action = _require_str(args, "action")
-        limit = _int_param(args, "limit", 20, minimum=1, maximum=100)
-        offset = _int_param(args, "offset", 0, minimum=0)
-        language = _optional_str(args, "language")
+        action = require_str(args, "action")
+        limit = int_param(args, "limit", 20, minimum=1, maximum=100)
+        offset = int_param(args, "offset", 0, minimum=0)
+        language = optional_str(args, "language")
         if action == "list":
             return reports.list_issues(
                 self.root,
-                series_id=_optional_str(args, "series_id"),
-                match=_optional_str(args, "match"),
-                status=_optional_str(args, "status"),
+                series_id=optional_str(args, "series_id"),
+                match=optional_str(args, "match"),
+                status=optional_str(args, "status"),
                 limit=limit,
                 offset=offset,
             )
         if action == "show":
-            issue = reports.get_issue(self.root, _require_str(args, "id"))
-            return report_cli._receipt(issue) if _optional_bool(args, "brief", False) else issue
+            issue = reports.get_issue(self.root, require_str(args, "id"))
+            return report_cli.issue_receipt(issue) if optional_bool(args, "brief", False) else issue
         if action == "source":
             return reports.read_issue_source(
                 self.root,
-                _require_str(args, "id"),
-                _int_param(args, "index", required=True, minimum=0),
+                require_str(args, "id"),
+                int_param(args, "index", required=True, minimum=0),
             )
         if action == "save":
             return reports.save_issue(
                 self.root,
-                title=_require_str(args, "title"),
-                template_id=_require_str(args, "template_id"),
-                template_version=_int_param(args, "template_version", required=True, minimum=1),
-                body=_require_str(args, "body"),
+                title=require_str(args, "title"),
+                template_id=require_str(args, "template_id"),
+                template_version=int_param(args, "template_version", required=True, minimum=1),
+                body=require_str(args, "body"),
                 sources=args.get("sources"),
-                series_id=_optional_str(args, "series_id"),
-                start=_optional_str(args, "start"),
-                end=_optional_str(args, "end"),
-                as_of=_optional_str(args, "as_of"),
-                request_id=_optional_str(args, "request_id"),
-                template_revision=_optional_str(args, "template_revision"),
-                draft=_optional_bool(args, "draft", False),
+                series_id=optional_str(args, "series_id"),
+                start=optional_str(args, "start"),
+                end=optional_str(args, "end"),
+                as_of=optional_str(args, "as_of"),
+                request_id=optional_str(args, "request_id"),
+                template_revision=optional_str(args, "template_revision"),
+                draft=optional_bool(args, "draft", False),
                 language=language,
             )
         if action == "edit":
             return reports.edit_issue(
                 self.root,
-                _require_str(args, "id"),
-                revision=_require_str(args, "revision"),
-                body=_require_str(args, "body"),
+                require_str(args, "id"),
+                revision=require_str(args, "revision"),
+                body=require_str(args, "body"),
                 sources=args.get("sources"),
             )
         if action == "finalize":
             return reports.finalize_issue(
                 self.root,
-                _require_str(args, "id"),
-                revision=_require_str(args, "revision"),
+                require_str(args, "id"),
+                revision=require_str(args, "revision"),
                 reviewed_unavailable=args.get("reviewed_unavailable"),
             )
         if action == "templates":
-            body = _optional_str(args, "body")
+            body = optional_str(args, "body")
             if body is not None:
                 return reports.save_template(
                     self.root,
-                    title=_require_str(args, "title"),
-                    audience=_require_str(args, "audience"),
-                    guidance=_require_str(args, "guidance"),
+                    title=require_str(args, "title"),
+                    audience=require_str(args, "audience"),
+                    guidance=require_str(args, "guidance"),
                     body=body,
-                    id=_optional_str(args, "id"),
-                    revision=_optional_str(args, "revision"),
-                    request_id=_optional_str(args, "request_id"),
+                    id=optional_str(args, "id"),
+                    revision=optional_str(args, "revision"),
+                    request_id=optional_str(args, "request_id"),
                     language=language,
                 )
-            template_id = _optional_str(args, "id")
+            template_id = optional_str(args, "id")
             if template_id is not None:
                 return reports.get_template(
                     self.root,
                     template_id,
-                    version=_int_param(args, "version", None, minimum=1),
+                    version=int_param(args, "version", None, minimum=1),
                     language=language,
                 )
             return reports.list_templates(
                 self.root,
-                origin=_optional_str(args, "origin"),
-                match=_optional_str(args, "match"),
+                origin=optional_str(args, "origin"),
+                match=optional_str(args, "match"),
                 language=language,
                 limit=limit,
                 offset=offset,
             )
         if action == "series":
-            title = _optional_str(args, "title")
+            title = optional_str(args, "title")
             if title is not None:
                 return reports.create_series(
                     self.root,
                     title=title,
-                    template_id=_require_str(args, "template_id"),
-                    cadence=_require_str(args, "cadence"),
-                    start=_require_str(args, "start"),
-                    request_id=_optional_str(args, "request_id"),
+                    template_id=require_str(args, "template_id"),
+                    cadence=require_str(args, "cadence"),
+                    start=require_str(args, "start"),
+                    request_id=optional_str(args, "request_id"),
                     language=language,
                 )
-            series_id = _optional_str(args, "id")
+            series_id = optional_str(args, "id")
             if series_id is not None:
                 return reports.get_series(self.root, series_id)
             return reports.list_series(
                 self.root,
-                due_on=_optional_str(args, "due_on"),
+                due_on=optional_str(args, "due_on"),
                 limit=limit,
                 offset=offset,
             )
         if action == "weekly_review":
-            limit_wr = _int_param(args, "limit", brief.DEFAULT_LIMIT, minimum=1, maximum=100)
+            limit_wr = int_param(args, "limit", brief.DEFAULT_LIMIT, minimum=1, maximum=100)
             return weekly_report.weekly_review(
                 self.root,
-                _pick_id(args, "plan_id", "id"),
-                start=_optional_str(args, "start"),
-                end=_optional_str(args, "end"),
-                timezone_name=_optional_str(args, "timezone") or "UTC",
-                gantt_url=_optional_str(args, "gantt_url"),
-                previous=_optional_str(args, "previous"),
-                save=_optional_bool(args, "save", False),
-                warnings_only=_optional_bool(args, "warnings_only", False),
+                pick_id(args, "plan_id", "id"),
+                start=optional_str(args, "start"),
+                end=optional_str(args, "end"),
+                timezone_name=optional_str(args, "timezone") or "UTC",
+                gantt_url=optional_str(args, "gantt_url"),
+                previous=optional_str(args, "previous"),
+                save=optional_bool(args, "save", False),
+                warnings_only=optional_bool(args, "warnings_only", False),
                 limit=limit_wr,
                 offset=offset,
             )
         if action == "period_events":
-            compact = _optional_bool(args, "compact", default_compact)
+            compact = optional_bool(args, "compact", default_compact)
             res = direction_analytics.period_events(
                 self.root,
-                start=_require_str(args, "start"),
-                end=_require_str(args, "end"),
-                direction=_optional_str(args, "direction"),
-                include_directions=_optional_bool(args, "include_directions", True),
-                include_projects=_optional_bool(args, "include_projects", True),
-                include_desk=_optional_bool(args, "include_desk", False),
+                start=require_str(args, "start"),
+                end=require_str(args, "end"),
+                direction=optional_str(args, "direction"),
+                include_directions=optional_bool(args, "include_directions", True),
+                include_projects=optional_bool(args, "include_projects", True),
+                include_desk=optional_bool(args, "include_desk", False),
                 limit=limit,
                 offset=offset,
             )
@@ -1087,15 +1087,15 @@ class SecondBrainMCPServer:
         raise ValueError(f"Unsupported report_manage action '{action}'.")
 
     def _tool_vault_check(self, args):
-        action = _optional_str(args, "action") or "check"
-        limit = _int_param(args, "limit", brief.DEFAULT_LIMIT, minimum=1, maximum=100)
-        offset = _int_param(args, "offset", 0, minimum=0)
+        action = optional_str(args, "action") or "check"
+        limit = int_param(args, "limit", brief.DEFAULT_LIMIT, minimum=1, maximum=100)
+        offset = int_param(args, "offset", 0, minimum=0)
         if action == "check":
             return vault_check_mod.check_vault(
                 self.root,
                 limit=limit,
                 offset=offset,
-                snapshot=_optional_str(args, "snapshot"),
+                snapshot=optional_str(args, "snapshot"),
             )
         if action == "refresh_all":
             return refresh.refresh_all(self.root, limit=limit, offset=offset)
@@ -1103,7 +1103,7 @@ class SecondBrainMCPServer:
             search.rebuild(self.root)
             return {"vault": str(self.root), "index": "rebuilt"}
         if action == "init":
-            lang = _optional_str(args, "language")
+            lang = optional_str(args, "language")
             if lang is not None and lang not in web_language.LANGUAGES:
                 raise ValueError("Parameter 'language' must be 'ru' or 'en'.")
             storage.initialize(self.root, language=lang or self.lang)
@@ -1112,44 +1112,44 @@ class SecondBrainMCPServer:
                 "initialized": True,
                 "language": storage.vault_language(self.root),
             }
-            if _optional_bool(args, "with_skills", False):
+            if optional_bool(args, "with_skills", False):
                 payload["skills"] = skills_install.install_skills(
                     self.root,
                     language=lang or self.lang,
-                    force=_optional_bool(args, "force", False),
+                    force=optional_bool(args, "force", False),
                 )
             return payload
         if action == "install_skills":
-            lang = _optional_str(args, "language")
+            lang = optional_str(args, "language")
             if lang is not None and lang not in web_language.LANGUAGES:
                 raise ValueError("Parameter 'language' must be 'ru' or 'en'.")
             return skills_install.install_skills(
                 self.root,
                 language=lang or self.lang,
-                force=_optional_bool(args, "force", False),
+                force=optional_bool(args, "force", False),
             )
         if action == "verify_citations":
             return self._verify_citations(args.get("citations"))
         raise ValueError(f"Unsupported vault_check action '{action}'.")
 
     def _tool_inbox_read(self, args):
-        action = _require_str(args, "action")
+        action = require_str(args, "action")
         allowed = {"list", "new", "read", "original", "triage", "rules", "prepare_chunk"}
         if action not in allowed:
             raise ValueError(f"Action '{action}' is not read-only; use inbox_manage for writes.")
-        return self._tool_inbox_manage(args)
+        return self.tool_inbox_manage(args)
 
     def _tool_people_read(self, args):
-        action = _require_str(args, "action")
+        action = require_str(args, "action")
         allowed = {"list", "show", "teams", "team_show", "org_tree", "org_chain", "owner_context", "evidence", "review_packet"}
         if action not in allowed:
             raise ValueError(f"Action '{action}' is not read-only; use people_manage for writes.")
         if action == "owner_context" and ({"owner", "team", "revision"} & args.keys()):
             raise ValueError("Modifying owner context is not allowed in people_read; use people_manage.")
-        return self._tool_people_manage(args, default_compact=True)
+        return self.tool_people_manage(args, default_compact=True)
 
     def _tool_plan_read(self, args):
-        action = _require_str(args, "action")
+        action = require_str(args, "action")
         plan_actions = {
             "list", "view", "project_gantt", "offplan_gantt", "feedback",
             "tree", "project_history", "activity", "unpackaged_activity", "work_suggestions",
@@ -1161,7 +1161,7 @@ class SecondBrainMCPServer:
         if action == "task_show":
             return self._tool_task_manage({**args, "action": "show"})
         if action == "task_scenario":
-            if "revision" in args or _optional_bool(args, "apply", False):
+            if "revision" in args or optional_bool(args, "apply", False):
                 raise ValueError("Applying a forecast scenario is not allowed in plan_read; use task_manage.")
             clean = {k: v for k, v in args.items() if k not in ("revision", "apply")}
             return self._tool_task_manage({**clean, "action": "scenario"})
@@ -1174,14 +1174,14 @@ class SecondBrainMCPServer:
         raise ValueError(f"Action '{action}' is not supported in plan_read.")
 
     def _tool_okr_read(self, args):
-        action = _require_str(args, "action")
+        action = require_str(args, "action")
         allowed = {"board", "list", "show", "progress", "criterion_show", "unpackaged_activity", "work_suggestions"}
         if action not in allowed:
             raise ValueError(f"Action '{action}' is not read-only; use okr_manage for writes.")
         return mcp_planning.tool_okr_manage(self.root, args, default_compact=True)
 
     def _tool_report_read(self, args):
-        action = _require_str(args, "action")
+        action = require_str(args, "action")
         allowed = {"list", "show", "source", "templates", "series", "weekly_review", "period_events"}
         if action not in allowed:
             raise ValueError(f"Action '{action}' is not read-only; use report_manage for writes.")
@@ -1189,22 +1189,22 @@ class SecondBrainMCPServer:
             raise ValueError("Saving a report template is not allowed in report_read; use report_manage.")
         if action == "series" and args.get("title") is not None:
             raise ValueError("Creating a report series is not allowed in report_read; use report_manage.")
-        if action == "weekly_review" and _optional_bool(args, "save", False):
+        if action == "weekly_review" and optional_bool(args, "save", False):
             raise ValueError("Saving a weekly review is not allowed in report_read; use report_manage.")
         clean = {**args, "save": False} if action == "weekly_review" else args
         return self._tool_report_manage(clean, default_compact=True)
 
     def _tool_vault_inspect(self, args):
-        action = _optional_str(args, "action") or "check"
+        action = optional_str(args, "action") or "check"
         if action == "check":
-            snapshot = _optional_str(args, "snapshot")
+            snapshot = optional_str(args, "snapshot")
             if snapshot == "new":
                 raise ValueError("Creating a check snapshot writes to disk; omit snapshot or use vault_check.")
             return self._tool_vault_check({**args, "action": "check"})
         if action == "verify_citations":
             return self._verify_citations(args.get("citations"))
         if action == "find_references":
-            return lifecycle.find_references(self.root, _require_str(args, "id"))
+            return lifecycle.find_references(self.root, require_str(args, "id"))
         raise ValueError(f"Unsupported vault_inspect action '{action}'.")
 
     def _verify_citations(self, citations):
@@ -1258,14 +1258,14 @@ class SecondBrainMCPServer:
                         "kind": "card",
                         "id": raw.get("id"),
                         "line": raw.get("line"),
-                        "error": _format_error(exc, lang),
+                        "error": format_error(exc, lang),
                     })
                 continue
             if has_path:
                 try:
-                    rel_path = _require_str(raw, "path")
-                    line = _int_param(raw, "line", required=True, minimum=1)
-                    quote_text = _optional_str(raw, "quote")
+                    rel_path = require_str(raw, "path")
+                    line = int_param(raw, "line", required=True, minimum=1)
+                    quote_text = optional_str(raw, "quote")
                     excerpt = search.read_lines(self.root, rel_path, line, line)
                     actual = excerpt["text"]
                     item = {
@@ -1301,7 +1301,7 @@ class SecondBrainMCPServer:
                         "kind": "path",
                         "path": raw.get("path"),
                         "line": raw.get("line"),
-                        "error": _format_error(exc, lang),
+                        "error": format_error(exc, lang),
                     })
                 continue
             failed += 1
@@ -1319,14 +1319,14 @@ class SecondBrainMCPServer:
         }
 
     def _tool_open_web(self, args):
-        view = _optional_str(args, "view") or "overview"
-        record_id = _optional_str(args, "id")
-        present = _optional_bool(args, "present", False)
-        lang = _optional_str(args, "lang")
+        view = optional_str(args, "view") or "overview"
+        record_id = optional_str(args, "id")
+        present = optional_bool(args, "present", False)
+        lang = optional_str(args, "lang")
         if lang is not None and lang not in web_language.LANGUAGES:
             raise ValueError("Parameter 'lang' must be 'ru' or 'en'.")
-        open_browser = _optional_bool(args, "open_browser", False)
-        restart = _optional_bool(args, "restart", False)
+        open_browser = optional_bool(args, "open_browser", False)
+        restart = optional_bool(args, "restart", False)
 
         fragment = self._web_hash(view, record_id, present)
         origin, port, restarted, port_fallback = self._ensure_web_server(lang=lang, restart=restart)
@@ -1356,18 +1356,18 @@ class SecondBrainMCPServer:
 
     def call_tool(self, name, arguments):
         handlers = {
-            "vault_overview": self._tool_vault_overview,
+            "vault_overview": self.tool_vault_overview,
             "vault_search": self._tool_vault_search,
             "read_lines": self._tool_read_lines,
-            "record_get": self._tool_record_get,
+            "record_get": self.tool_record_get,
             "record_write": self._tool_record_write,
             "record_lifecycle": self._tool_record_lifecycle,
-            "inbox_manage": self._tool_inbox_manage,
-            "people_manage": self._tool_people_manage,
+            "inbox_manage": self.tool_inbox_manage,
+            "people_manage": self.tool_people_manage,
             "project_updates": self._tool_project_updates,
-            "plan_gantt": self._tool_plan_gantt,
+            "plan_gantt": self.tool_plan_gantt,
             "task_manage": self._tool_task_manage,
-            "okr_manage": self._tool_okr_manage,
+            "okr_manage": self.tool_okr_manage,
             "report_manage": self._tool_report_manage,
             "vault_check": self._tool_vault_check,
             "inbox_read": self._tool_inbox_read,
@@ -1385,7 +1385,7 @@ class SecondBrainMCPServer:
                 "isError": True,
             }
         try:
-            args = _require_dict(arguments)
+            args = require_dict(arguments)
             with redirect_stdout(sys.stderr):
                 result = handler(args)
             if not isinstance(result, dict):
@@ -1396,7 +1396,7 @@ class SecondBrainMCPServer:
                 "isError": False,
             }
         except (ValueError, FileNotFoundError, OSError, sqlite3.Error, UnicodeError, TypeError) as exc:
-            message = _format_error(exc, self._effective_lang())
+            message = format_error(exc, self._effective_lang())
             return {
                 "content": [{"type": "text", "text": message}],
                 "isError": True,
@@ -1447,7 +1447,7 @@ class SecondBrainMCPServer:
             return {"jsonrpc": "2.0", "id": req_id, "result": {}}
 
         if method == "tools/list":
-            return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": _tool_definitions()}}
+            return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": tool_definitions()}}
 
         if method == "tools/call":
             if not isinstance(params, dict) or not isinstance(params.get("name"), str):

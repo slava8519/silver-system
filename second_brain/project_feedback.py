@@ -52,7 +52,7 @@ def _legacy_history(record, path):
         yield {**event, "path": path, "line": number}
 
 
-def _events_for(root, record, path):
+def events_for(root, record, path):
     present, raw = state_store.get_domain(root, "plan", record.get("id"), "projectChanges")
     if present:
         state_rel = state_store.relative_path(root, "plan", record["id"])
@@ -70,7 +70,7 @@ def _events_for(root, record, path):
 
 
 def _history(record, path, *, root=None):
-    yield from _events_for(root, record, path)
+    yield from events_for(root, record, path)
 
 
 class ProjectFeedback:
@@ -80,7 +80,7 @@ class ProjectFeedback:
     def _receipt(self, plan_id):
         # Acknowledging a closed plan leaves the sealed Markdown and its evidence lines unchanged.
         key = hashlib.sha256(plan_id.encode()).hexdigest()
-        return storage._inside(self.planning.root, f"Settings/Reviews/PlanProjects/{key}.txt")
+        return storage.inside_vault(self.planning.root, f"Settings/Reviews/PlanProjects/{key}.txt")
 
     def _state(self, entry):
         path, _, record, _ = entry
@@ -89,7 +89,7 @@ class ProjectFeedback:
         previous = receipt.read_text(encoding="ascii").strip() if receipt.exists() else None
         if previous is not None and not re.fullmatch(_PREFIX + "[0-9a-f]{64}", previous):
             raise storage.ConflictError("Проверьте отметку сверки проектов плана в Settings/Reviews.")
-        events = _events_for(self.planning.root, record, relative)
+        events = events_for(self.planning.root, record, relative)
         digest = hashlib.sha256(record["id"].encode())
         pending = []
         token = None
@@ -107,8 +107,8 @@ class ProjectFeedback:
 
     def pending(self, plan_id=None):
         rows = []
-        with storage._vault_lock(self.planning.root, write=False):
-            entries = [self.planning._find("plan", plan_id)] if plan_id is not None else self.planning._entries("plan")
+        with storage.vault_lock(self.planning.root, write=False):
+            entries = [self.planning.find("plan", plan_id)] if plan_id is not None else self.planning.entries("plan")
             for entry in entries:
                 if _MARK not in entry[2]["body"] and not state_store.has_state(self.planning.root, "plan", entry[2]["id"]):
                     continue
@@ -122,8 +122,8 @@ class ProjectFeedback:
         return rows
 
     def history(self, plan_id, *, pending, limit, offset):
-        with storage._vault_lock(self.planning.root, write=False):
-            entry = self.planning._find("plan", plan_id)
+        with storage.vault_lock(self.planning.root, write=False):
+            entry = self.planning.find("plan", plan_id)
             events, unread, _, token = self._state(entry)
             page = brief.page(reversed(unread if pending else events), limit, offset)
         for item in page["items"]:
@@ -131,8 +131,8 @@ class ProjectFeedback:
         return {"id": plan_id, "token": token, **page}
 
     def acknowledge(self, plan_id, token):
-        with storage._write_lock(self.planning.root):
-            entry = self.planning._find("plan", plan_id)
+        with storage.write_lock(self.planning.root):
+            entry = self.planning.find("plan", plan_id)
             _, _, previous, current = self._state(entry)
             if current is None or current != token:
                 raise storage.ConflictError("После чтения изменился выбор проектов или работ. Перечитайте историю плана.")
