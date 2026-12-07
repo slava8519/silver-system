@@ -2,7 +2,7 @@
   "max_file_lines": 650,
   "max_function_lines": 150,
   "oversized_files": {
-    "extract_text.py": 1127,
+    "inbox/extract_text.py": 1127,
     "mcp_compact.py": 689,
     "okr/okr_criteria.py": 661,
     "people/teams.py": 1485,

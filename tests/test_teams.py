@@ -6,7 +6,7 @@ from unittest.mock import patch
 from urllib.parse import unquote
 
 from second_brain import storage
-from second_brain.inbox import Inbox
+from second_brain.inbox.api import Inbox
 from second_brain.people.api import People, Teams
 from second_brain.search import fragment
 

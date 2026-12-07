@@ -267,7 +267,9 @@ class StateStoreTests(unittest.TestCase):
         self.assertEqual(vault_check.check_vault(self.root)["issues"]["total"], 0)
 
     def test_stage1_inbox_markers_and_brief_history_in_state_with_composite_revisions(self):
-        from second_brain import batch, project_updates, routing, workspace
+        from second_brain import project_updates, workspace
+        from second_brain.inbox import api as batch
+        from second_brain.inbox import api as routing
 
         area_path = storage.create(self.root, "direction", "Парфюмерия")
         area = storage.read_record(area_path)

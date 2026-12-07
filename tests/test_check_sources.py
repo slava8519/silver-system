@@ -6,9 +6,8 @@ import unittest
 from unittest.mock import patch
 
 from second_brain import state_store, storage
-from second_brain.batch import Batch
 from second_brain.check_sources import check_sources
-from second_brain.inbox import Inbox
+from second_brain.inbox.api import Batch, Inbox
 
 
 class Findings:
@@ -80,7 +79,7 @@ class CheckSourcesTests(unittest.TestCase):
         selected, original, _ = self.process("Large.bin", b"x" * (2 * 1024 * 1024 + 7))
         _, changed, _ = self.process("Changed.txt", b"good")
         changed.write_text("bad")
-        from second_brain import inbox_core
+        from second_brain.inbox import inbox_core
         iterdir = Path.iterdir
         def check_directory(directory):
             self.assertNotEqual(directory, self.root / "Sources/Processed")

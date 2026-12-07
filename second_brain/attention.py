@@ -9,7 +9,7 @@ from typing import Any, cast
 from . import check_snapshots, plan_scope_rules, project_layout, storage
 from .okr import api as okr_api
 from .people import api as people_api
-from .batch import Batch
+from .inbox.api import Batch
 from .cycle_snapshots import closed_metadata, frozen_rows
 from .gantt_feedback import GanttFeedback
 from .planning import Planning

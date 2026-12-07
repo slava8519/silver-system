@@ -13,8 +13,8 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from second_brain import inbox, state_store, storage
-from second_brain.batch import Batch
+from second_brain import state_store, storage
+from second_brain.inbox.api import Batch
 from second_brain.vault_check import check_after_intake, check_vault
 from second_brain.webserver import server
 
@@ -64,7 +64,7 @@ class VaultCheckInterfaces(unittest.TestCase):
             content = b"private original, not in diagnostic cache"
             identifier = hashlib.sha256(content).hexdigest()
             (self.root / "Sources/Originals" / (identifier + ".txt")).write_bytes(content)
-            from second_brain import inbox_core
+            from second_brain.inbox import inbox_core
             with patch.object(inbox_core, "file_digest", wraps=inbox_core.file_digest) as digest:
                 first = self.request("/api/check?snapshot=new&limit=1")
                 digest.assert_called_once()

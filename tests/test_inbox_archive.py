@@ -4,10 +4,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from second_brain import inbox_archive, storage
-from second_brain.batch import Batch
-from second_brain.capture import Capture
-from second_brain.inbox import Inbox
+from second_brain import storage
+from second_brain.inbox import inbox_archive
+from second_brain.inbox.api import Batch, Capture, Inbox
 
 
 class InboxArchiveTests(unittest.TestCase):

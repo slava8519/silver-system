@@ -118,8 +118,7 @@ class OverviewPageTests(unittest.TestCase):
             self.browser_html("record/" + project["id"] + "?line=110", profile, "workspace-back.mjs")
 
     def test_inbox_and_directory_restore_drafts_filters_and_parent_routes(self):
-        from second_brain.capture import Capture
-        from second_brain.inbox import Inbox
+        from second_brain.inbox.api import Capture, Inbox
         from second_brain.people.api import Teams
         people = Teams(self.root)
         for number in range(1, 26):

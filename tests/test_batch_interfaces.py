@@ -9,7 +9,7 @@ import unittest
 
 from examples.inbox_vault import generate
 from second_brain import storage
-from second_brain.inbox import Inbox
+from second_brain.inbox.api import Inbox
 from second_brain.webserver import server
 
 

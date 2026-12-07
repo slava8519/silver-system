@@ -5,10 +5,10 @@ import json
 from pathlib import Path
 import re
 
-from . import state_store, storage
+from .. import state_store, storage
 from .inbox import Inbox, KINDS, VISIBILITY
-from .storage import markdown_label as _label, markdown_link as _link, replace_bytes as _replace
-from .people.api import is_single_line
+from ..storage import markdown_label as _label, markdown_link as _link, replace_bytes as _replace
+from ..people.api import is_single_line
 
 
 _HEX64 = re.compile(r"[0-9a-f]{64}")
@@ -390,8 +390,8 @@ class Routing:
 
     def apply_project_event_locked(self, action, source):
         """Store only the reviewed public excerpt from the immutable Inbox original."""
-        from . import project_updates
-        from .evidence import require_event_date
+        from .. import project_updates
+        from ..evidence import require_event_date
 
         project_id, line, quote = action["project"], action["line"], action["quote"]
         if action.get("visibility", "shared") != "shared":
@@ -446,8 +446,8 @@ class Routing:
 
     def apply_direction_event_locked(self, action, source):
         """Store a reviewed public event or desk item directly on a direction card."""
-        from . import project_updates
-        from .evidence import require_event_date
+        from .. import project_updates
+        from ..evidence import require_event_date
 
         kind = action.get("kind")
         if kind not in ("direction_event", "direction_desk"):
@@ -512,7 +512,7 @@ class Routing:
 
     def apply_direction_locked(self, action, source, *, clarification=None):
         """Update next_step on a direction card under the vault write lock."""
-        from .project_updates import append_field_change
+        from ..project_updates import append_field_change
         field = action.get("field")
         if field != "next_step" or action.get("visibility", "shared") != "shared":
             raise ValueError("Для направления из Inbox можно обновлять только общедоступное поле next_step.")
@@ -572,7 +572,7 @@ class Routing:
 
     def apply_project_locked(self, action, source, *, clarification=None):
         """Caller holds the vault write lock, including while checking the rule revision."""
-        from .project_updates import append_field_change
+        from ..project_updates import append_field_change
         field = action.get("field")
         if field not in storage.STATE_FIELDS or action.get("visibility", "shared") != "shared":
             raise ValueError("Укажите общедоступное поле проекта.")

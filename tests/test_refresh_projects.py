@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from second_brain import history_archive, project_updates, state_store, storage
-from second_brain.batch import Batch
+from second_brain.inbox.api import Batch
 from second_brain.refresh_projects import refresh_projects
 from second_brain.workspace import Workspace
 

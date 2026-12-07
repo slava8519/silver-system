@@ -16,8 +16,8 @@ from urllib.parse import quote
 import xml.etree.ElementTree as ET
 import zipfile
 
-from . import capture, storage
-
+from . import capture
+from .. import storage
 
 IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".heic", ".heif", ".tif", ".tiff", ".bmp", ".gif"})
 PDF_EXTENSIONS = frozenset({".pdf"})

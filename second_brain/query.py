@@ -3,7 +3,8 @@
 from pathlib import Path
 import re
 
-from . import archive_reader, evidence, inbox, project_layout, storage
+from . import archive_reader, evidence, project_layout, storage
+from .inbox import api as inbox
 from .people import api as people
 from .citations import line_ref, source_link, state_sources, open_card_citation, source_fragment
 from .markdown_sections import quote_is_visible

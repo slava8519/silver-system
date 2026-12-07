@@ -10,7 +10,7 @@ import unittest
 from second_brain import state_store, storage
 from second_brain.citations import state_sources
 from second_brain.query import WorkspaceQuery
-from second_brain.routing import Routing
+from second_brain.inbox.api import Routing
 from second_brain.webserver import server
 
 

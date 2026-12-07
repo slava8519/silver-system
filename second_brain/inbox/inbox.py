@@ -8,8 +8,9 @@ from pathlib import Path
 import re
 import stat
 
-from . import inbox_archive, inbox_core, state_store, storage
-from .people import people
+from . import inbox_archive, inbox_core
+from .. import state_store, storage
+from ..people import people
 from .inbox_core import (
     EXTENSIONS,
     KINDS,
@@ -27,7 +28,7 @@ from .inbox_core import (
     review_lines,
     without_remainder,
 )
-from .storage import id_marker as _receipt_marker, markdown_label as _label, markdown_link as _link
+from ..storage import id_marker as _receipt_marker, markdown_label as _label, markdown_link as _link
 
 
 def _page(lines, start, limit):

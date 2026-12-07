@@ -8,8 +8,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from examples.planning_vault import create_examples
 from second_brain import storage
-from second_brain.inbox import Inbox
-from second_brain.routing import Routing
+from second_brain.inbox.api import Inbox, Routing
 
 
 RULES = {

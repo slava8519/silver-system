@@ -10,7 +10,8 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from second_brain import extract_text, mcp_server, search, storage, vault_check, webserver
+from second_brain import mcp_server, search, storage, vault_check, webserver
+from second_brain.inbox import extract_text
 
 
 class ExtractTextTests(unittest.TestCase):

@@ -6,9 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from second_brain import storage
-from second_brain.batch import Batch
-from second_brain.inbox import Inbox
-from second_brain.routing import Routing
+from second_brain.inbox.api import Batch, Inbox, Routing
 
 
 class AttachmentIntake(unittest.TestCase):

@@ -341,7 +341,7 @@ def _run_overview(workspace: Any, root: Path, args: argparse.Namespace) -> dict[
     if args.arrivals:
         if args.brief or args.folders or args.states or args.direction:
             raise ValueError("Для истории поступлений выберите только --arrivals.")
-        from ...inbox_activity import inbox_activity
+        from ...inbox.api import inbox_activity
 
         return cast("dict[str, Any]", inbox_activity(root, kind=args.kind, day=args.day, limit=args.limit or 3, offset=args.offset or 0))
     if args.kind or args.day:
@@ -459,22 +459,22 @@ def _run_vault_commands(root: Path, args: argparse.Namespace) -> tuple[bool, Any
 
         return True, refresh_all(root, limit=args.limit, offset=args.offset)
     if args.command == "extract-text":
-        from ... import extract_text
+        from ...inbox import api as extract_text
 
         return True, extract_text.extract_inbox_text(
             root, args.path, force=args.force, max_pages=args.max_pages, language=args.lang
         )
     if args.command == "quick-capture":
-        from ... import capture, extract_text
+        from ...inbox import api as inbox_api
 
-        svc = capture.Capture(root)
+        svc = inbox_api.Capture(root)
         if args.file is not None:
             file_path = args.file.expanduser()
             if not file_path.is_file() or file_path.is_symlink():
                 raise ValueError(f"Ожидался обычный файл: {file_path}")
             saved = svc.save_file(file_path.name, file_path.read_bytes())
-            if args.ocr and extract_text.is_extractable(saved["path"]):
-                saved["extracted"] = extract_text.extract_inbox_text(root, saved["path"], language=args.lang)
+            if args.ocr and inbox_api.is_extractable(saved["path"]):
+                saved["extracted"] = inbox_api.extract_inbox_text(root, saved["path"], language=args.lang)
             return True, saved
         raw_text = sys.stdin.read() if args.stdin else args.text
         return True, svc.save_text(raw_text, args.title)

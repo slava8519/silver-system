@@ -9,20 +9,10 @@ import re
 import time
 from typing import Any, Mapping, Sequence
 
-from . import (
-    batch,
-    cycles,
-    direction_overview,
-    inbox,
-    inbox_core,
-    planning,
-    project_layout,
-    routing,
-    state_store,
-    storage,
-)
-from .okr import api as okr_api
-from .people import api as people_api
+from . import batch, inbox, inbox_core, routing
+from .. import cycles, direction_overview, planning, project_layout, state_store, storage
+from ..okr import api as okr_api
+from ..people import api as people_api
 
 
 CHUNK_ID_RE = re.compile(r"^chk_[0-9a-f]{12}$")

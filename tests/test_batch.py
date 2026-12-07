@@ -5,11 +5,9 @@ import unittest
 from unittest.mock import patch
 
 from second_brain import state_store, storage
-from second_brain.batch import Batch
-from second_brain.inbox import Inbox
+from second_brain.inbox.api import Batch, Inbox, Routing
 from second_brain.people.api import People
 from second_brain.project_updates import read_updates, write_update
-from second_brain.routing import Routing
 
 
 class BatchTests(unittest.TestCase):
@@ -292,7 +290,7 @@ class BatchTests(unittest.TestCase):
         self.assertNotEqual(self.batch.pending()[0]["revision"], second["revision"])
 
     def test_obsidian_formatting_skips_only_metadata_and_keeps_decisions_and_source_lines(self):
-        from second_brain.inbox import review_lines
+        from second_brain.inbox.api import review_lines
         lines = ["---", "type: meeting", "cssclasses:", "  - minutes", "решение: Перенести встречу.", "---",
                  "# Протокол", "Подтверждена роль.", "---", "Следующая тема."]
         self.assertEqual(review_lines(lines), {5, 8, 9, 10})

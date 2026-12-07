@@ -104,28 +104,31 @@ def excerpt_page(page, column):
 
 
 def run(root, args):
-    from ...inbox import Inbox
+    from ...inbox.api import (
+        Batch,
+        Capture,
+        Inbox,
+        MAX_FILE_BYTES,
+        MAX_TEXT_BYTES,
+        Routing,
+        archive_inbox,
+    )
     from ...people.api import People, list_people
 
     if args.command == "inbox-archive":
-        from ...inbox_archive import archive_inbox
         return archive_inbox(root, apply=args.apply, limit=args.limit)
     if args.command == "inbox-text":
-        from ...capture import Capture, MAX_TEXT_BYTES
         raw = sys.stdin.buffer.read(MAX_TEXT_BYTES + 1)
         if len(raw) > MAX_TEXT_BYTES:
             raise ValueError("Максимальный размер текста — 1 МиБ.")
         return Capture(root).save_text(raw.decode("utf-8"), args.title)
     if args.command == "inbox-file":
-        from ...capture import Capture, MAX_FILE_BYTES
         path = args.file.expanduser()
         if not path.is_file():
             raise ValueError("Укажите путь к обычному файлу.")
         with path.open("rb") as stream:
             return Capture(root).save_file(path.name, stream.read(MAX_FILE_BYTES + 1))
     if args.command in {"inbox-new", "inbox-rules", "inbox-rule", "inbox-triage", "inbox-apply", "inbox-resolve"}:
-        from ...batch import Batch
-        from ...routing import Routing
 
         if args.command == "inbox-rules":
             rules = Routing(root).rules()

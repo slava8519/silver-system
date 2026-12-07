@@ -4,14 +4,14 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from second_brain import (
-    inbox_chunks,
     mcp_server,
     planning,
     project_updates,
-    routing,
     storage,
     vault_check,
 )
+from second_brain.inbox import api as inbox_chunks
+from second_brain.inbox import api as routing
 from second_brain.okr import api as okr
 from second_brain.people import people, teams
 

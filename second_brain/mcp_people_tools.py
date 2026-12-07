@@ -5,7 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from . import brief, direction_analytics, inbox, mcp_compact
+from . import brief, direction_analytics, mcp_compact
+from .inbox import api as inbox
 from .mcp_schemas import int_param, optional_bool, optional_str, request_id, require_bool, require_str
 from .people import api as people_api
 

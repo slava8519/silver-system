@@ -11,16 +11,14 @@ from typing import Any
 from urllib.parse import quote, unquote
 
 from . import brief, report_web, state_store, storage, web_language
-from .batch import Batch
 from .citations import line_ref
 from .gantt import Gantt
 from .guide_web import handbook
-from .inbox import Inbox
+from .inbox.api import Batch, Inbox, Routing
 from .people.api import People, list_people
 from .planning import Planning
 from .query import WorkspaceQuery
 from .reports.api import read_issue_source
-from .routing import Routing
 from .search import visible_body_lines
 
 STATIC_ASSET_EXTENSIONS = frozenset({".css", ".js", ".jpg", ".jpeg", ".webp", ".png", ".svg", ".ico", ".woff2"})

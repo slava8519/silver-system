@@ -10,9 +10,9 @@ from threading import Thread
 import unittest
 from unittest.mock import patch
 
-from second_brain import inbox_activity as activity, storage
-from second_brain.batch import Batch
-from second_brain.capture import Capture
+from second_brain import storage
+from second_brain.inbox import inbox_activity as activity
+from second_brain.inbox.api import Batch, Capture
 from second_brain.webserver import server
 
 

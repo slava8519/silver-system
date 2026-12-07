@@ -10,7 +10,8 @@ import subprocess
 import sys
 from urllib.parse import urlencode
 
-from . import brief, inbox_core, storage
+from . import inbox_core
+from .. import brief, storage
 from .inbox_core import EXTENSIONS, ARCHIVE_SUFFIX, file_digest
 
 

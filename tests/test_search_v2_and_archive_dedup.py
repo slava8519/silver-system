@@ -10,7 +10,6 @@ from contextlib import closing
 from second_brain import (
     gantt_groups,
     history_archive,
-    inbox_archive,
     mcp_schemas,
     mcp_server,
     planning,
@@ -21,7 +20,8 @@ from second_brain import (
     vault_check,
     web_language,
 )
-from second_brain.batch import Batch
+from second_brain.inbox import api as inbox_archive
+from second_brain.inbox.api import Batch
 from second_brain.reports import api as reports
 
 

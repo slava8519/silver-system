@@ -9,7 +9,7 @@ from urllib.parse import unquote
 
 from second_brain import storage
 from second_brain.__main__ import command_line, run
-from second_brain.batch import Batch
+from second_brain.inbox.api import Batch
 from second_brain.cycles import Cycles
 from second_brain.gantt import Gantt
 from second_brain.plan_dates import Deadlines

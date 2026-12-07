@@ -5,7 +5,8 @@ import os
 from pathlib import Path
 import re
 
-from . import brief, check_sources, inbox_activity, inbox_core, storage
+from . import inbox_activity, inbox_core
+from .. import brief, check_sources, storage
 
 
 _INBOX_SETTINGS = "Settings/Inbox.md"

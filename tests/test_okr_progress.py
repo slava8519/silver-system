@@ -11,7 +11,7 @@ from second_brain import storage
 from second_brain.interfaces.cli import okr_progress_cli
 from second_brain.cycles import Cycles
 from second_brain.gantt import Gantt
-from second_brain.inbox import Inbox
+from second_brain.inbox.api import Inbox
 from second_brain.project_gantt import ProjectGantt
 from second_brain.okr.api import Progress, enrich_board, enrich_card
 from second_brain.refresh_planning import refresh_planning
@@ -351,7 +351,7 @@ class WeightedProgress(unittest.TestCase):
             self.assertEqual(source["quote"], quote)
             self.assertEqual(source["href"], f'/original/{original["id"]}?start={line}')
             self.assertNotIn("Соседнее замечание", str(reopened))
-        from second_brain import inbox_core
+        from second_brain.inbox import inbox_core
         with patch.object(inbox_core, "original_text", wraps=inbox_core.original_text) as read:
             board = self.results.board(self.plan)
             self.assertEqual(read.call_count, 1)

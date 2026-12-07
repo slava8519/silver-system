@@ -7,7 +7,21 @@ from pathlib import Path
 import stat
 from typing import Any
 
-from . import batch, brief, capture, extract_text, inbox, inbox_archive, inbox_chunks, routing
+from . import brief
+from .inbox.api import (
+    Batch,
+    Capture,
+    DEFAULT_MAX_PAGES,
+    Inbox,
+    MAX_FILE_BYTES,
+    MAX_PAGES_LIMIT,
+    Routing,
+    apply_chunk,
+    archive_inbox,
+    extract_inbox_text,
+    is_extractable,
+    prepare_chunk,
+)
 from .interfaces.cli import intake_cli
 from .mcp_schemas import int_param, optional_bool, optional_str, pick_id, require_dict, require_str
 
@@ -37,17 +51,17 @@ def inbox_capture_file(root: Path, args: dict[str, Any], *, lang: str) -> dict[s
     with os.fdopen(fd, "rb") as stream:
         if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
             raise ValueError("Укажите путь к обычному файлу.")
-        data = stream.read(capture.MAX_FILE_BYTES + 1)
-    saved: dict[str, Any] = capture.Capture(root).save_file(file_path.name, data)
-    if optional_bool(args, "ocr", False) and extract_text.is_extractable(saved["path"]):
+        data = stream.read(MAX_FILE_BYTES + 1)
+    saved: dict[str, Any] = Capture(root).save_file(file_path.name, data)
+    if optional_bool(args, "ocr", False) and is_extractable(saved["path"]):
         max_pages = _int_arg(
             args,
             "max_pages",
-            int(extract_text.DEFAULT_MAX_PAGES),
+            int(DEFAULT_MAX_PAGES),
             minimum=1,
-            maximum=int(extract_text.MAX_PAGES_LIMIT),
+            maximum=int(MAX_PAGES_LIMIT),
         )
-        saved["extracted"] = extract_text.extract_inbox_text(
+        saved["extracted"] = extract_inbox_text(
             root,
             saved["path"],
             max_pages=max_pages,
@@ -63,7 +77,7 @@ def inbox_chunk_action(root: Path, action: str, args: dict[str, Any]) -> dict[st
             raise ValueError("Parameter 'start_line' must be a positive integer.")
         window_size = _int_arg(args, "window_size", 40, minimum=10, maximum=60)
         overlap = _int_arg(args, "overlap", 5, minimum=0, maximum=10)
-        return inbox_chunks.prepare_chunk(
+        return prepare_chunk(
             root,
             path=optional_str(args, "path"),
             start_line=start_line,
@@ -80,7 +94,7 @@ def inbox_chunk_action(root: Path, action: str, args: dict[str, Any]) -> dict[st
         not isinstance(suggestions, list) or not all(isinstance(item, dict) for item in suggestions)
     ):
         raise ValueError("Parameter 'suggestions' must be an array of objects.")
-    return inbox_chunks.apply_chunk(
+    return apply_chunk(
         root,
         chunk_id=require_str(args, "chunk_id"),
         actions=actions,
@@ -106,7 +120,7 @@ def inbox_process_or_apply(root: Path, action: str, args: dict[str, Any]) -> dic
         remaining = optional_str(args, "remaining")
         if remaining is not None:
             request["remaining"] = remaining
-        processed: dict[str, Any] = inbox.Inbox(root).process(request)
+        processed: dict[str, Any] = Inbox(root).process(request)
         return processed
     if action == "apply":
         actions = args.get("actions")
@@ -123,7 +137,7 @@ def inbox_process_or_apply(root: Path, action: str, args: dict[str, Any]) -> dic
         clarification_revision = optional_str(args, "clarification_revision")
         if clarification_revision is not None:
             plan["clarification_revision"] = clarification_revision
-        applied: dict[str, Any] = batch.Batch(root).apply(plan)
+        applied: dict[str, Any] = Batch(root).apply(plan)
         return applied
     data: dict[str, Any] = {
         "direction": require_str(args, "direction"),
@@ -138,7 +152,7 @@ def inbox_process_or_apply(root: Path, action: str, args: dict[str, Any]) -> dic
     revision = optional_str(args, "revision")
     if revision is not None:
         data["expected_revision"] = revision
-    saved_rule: dict[str, Any] = routing.Routing(root).save_rule(data)
+    saved_rule: dict[str, Any] = Routing(root).save_rule(data)
     return saved_rule
 
 
@@ -148,7 +162,7 @@ def tool_inbox_manage(root: Path, args: dict[str, Any], *, lang: str) -> dict[st
     limit = _int_arg(args, "limit", 10, minimum=1, maximum=max_limit)
     offset = _int_arg(args, "offset", 0, minimum=0)
     if action == "capture_text":
-        captured_text: dict[str, Any] = capture.Capture(root).save_text(
+        captured_text: dict[str, Any] = Capture(root).save_text(
             require_str(args, "text"),
             optional_str(args, "title"),
         )
@@ -159,11 +173,11 @@ def tool_inbox_manage(root: Path, args: dict[str, Any], *, lang: str) -> dict[st
         max_pages = _int_arg(
             args,
             "max_pages",
-            int(extract_text.DEFAULT_MAX_PAGES),
+            int(DEFAULT_MAX_PAGES),
             minimum=1,
-            maximum=int(extract_text.MAX_PAGES_LIMIT),
+            maximum=int(MAX_PAGES_LIMIT),
         )
-        extracted: dict[str, Any] = extract_text.extract_inbox_text(
+        extracted: dict[str, Any] = extract_inbox_text(
             root,
             require_str(args, "path"),
             force=optional_bool(args, "force", False),
@@ -172,13 +186,13 @@ def tool_inbox_manage(root: Path, args: dict[str, Any], *, lang: str) -> dict[st
         )
         return extracted
     if action == "list":
-        return brief.page(inbox.Inbox(root).list_items(), limit, offset)
+        return brief.page(Inbox(root).list_items(), limit, offset)
     if action == "new":
-        return brief.page(batch.Batch(root).pending(), limit, offset)
+        return brief.page(Batch(root).pending(), limit, offset)
     if action == "read":
         start = _int_arg(args, "start", 1, minimum=1)
         column = _int_arg(args, "column", 1, minimum=1)
-        page = inbox.Inbox(root).preview(require_str(args, "path"), start, limit)
+        page = Inbox(root).preview(require_str(args, "path"), start, limit)
         read_out: dict[str, Any] = intake_cli.excerpt_page(page, column)
         return read_out
     if action == "original":
@@ -186,7 +200,7 @@ def tool_inbox_manage(root: Path, args: dict[str, Any], *, lang: str) -> dict[st
         start = _int_arg(args, "start", 1, minimum=1)
         column = _int_arg(args, "column", 1, minimum=1)
         remaining_only = optional_bool(args, "remaining", False)
-        svc = inbox.Inbox(root)
+        svc = Inbox(root)
         page = svc.remaining(source_id, start, limit) if remaining_only else svc.original(source_id, start, limit)
         orig_out: dict[str, Any] = intake_cli.excerpt_page(page, column)
         return orig_out
@@ -195,9 +209,9 @@ def tool_inbox_manage(root: Path, args: dict[str, Any], *, lang: str) -> dict[st
     if action in ("process", "apply", "save_rule"):
         return inbox_process_or_apply(root, action, args)
     if action == "triage":
-        return brief.page(batch.Batch(root).triage(), limit, offset)
+        return brief.page(Batch(root).triage(), limit, offset)
     if action == "resolve":
-        resolved: dict[str, Any] = batch.Batch(root).resolve(
+        resolved: dict[str, Any] = Batch(root).resolve(
             require_str(args, "id"),
             require_str(args, "clarification"),
             revision=optional_str(args, "revision"),
@@ -205,11 +219,11 @@ def tool_inbox_manage(root: Path, args: dict[str, Any], *, lang: str) -> dict[st
         return resolved
     if action == "archive":
         apply_move = optional_bool(args, "apply", False)
-        archived: dict[str, Any] = inbox_archive.archive_inbox(root, apply=apply_move, limit=limit)
+        archived: dict[str, Any] = archive_inbox(root, apply=apply_move, limit=limit)
         return archived
     if action == "rules":
         direction = optional_str(args, "direction")
-        rows = routing.Routing(root).rules()
+        rows = Routing(root).rules()
         return brief.page((r for r in rows if not direction or r["direction"] == direction), limit, offset)
     raise ValueError(f"Unsupported inbox_manage action '{action}'.")
 

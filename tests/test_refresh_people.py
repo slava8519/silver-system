@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from second_brain import storage
-from second_brain.inbox import Inbox
+from second_brain.inbox.api import Inbox
 from second_brain.people.api import People, Teams, refresh_people
 
 

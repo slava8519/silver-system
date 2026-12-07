@@ -179,7 +179,7 @@ class TransactionTests(unittest.TestCase):
     def test_project_brief_and_routing_roll_back_markdown_on_state_failure(self):
         import hashlib
         from second_brain import project_updates
-        from second_brain.routing import Routing
+        from second_brain.inbox.api import Routing
 
         proj_before = self.project_path.read_bytes()
         state_path = state_store.state_path(self.root, "project", self.project["id"])

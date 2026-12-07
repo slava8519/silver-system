@@ -5,10 +5,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 import re
 
-from . import brief, check_snapshots, inbox_core, storage
+from . import brief, check_snapshots, storage
 from .check_records import check_records
 from .check_sources import SourceFindings, check_after_intake, check_quotes, check_sources
-from .routing import Routing, parse_rule_parts
+from .inbox import api as inbox_core
+from .inbox.api import Routing, parse_rule_parts
 
 
 class Findings(SourceFindings):
