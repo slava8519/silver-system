@@ -6,11 +6,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from . import mcp_compact
+from . import mcp_budgets, mcp_compact, mcp_plan_budgets
 from ...core import api as core
 from ..cli import okr_cli, okr_progress_cli
 from .mcp_planning_common import call_close_with_cascade, int_arg, resolve_plan_id
-from .mcp_schemas import optional_bool, optional_str, pick_id, request_id, require_bool, require_dict, require_str
+from .mcp_schemas import int_param, optional_bool, optional_str, pick_id, request_id, require_bool, require_dict, require_str
 from ...okr import api as okr_api
 from ...projects import api as direction_analytics
 
@@ -243,7 +243,9 @@ def okr_activity_action(
     limit: int,
     offset: int,
     compact: bool,
+    max_chars: int | None = None,
 ) -> dict[str, Any]:
+    budget = max_chars if max_chars is not None else mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS
     if action == "unpackaged_activity":
         res = direction_analytics.unpackaged_activity(
             root,
@@ -255,8 +257,7 @@ def okr_activity_action(
             offset=offset,
         )
         if compact:
-            compacted_unpackaged: dict[str, Any] = mcp_compact.compact_unpackaged_activity(res)
-            return compacted_unpackaged
+            return mcp_plan_budgets.budget_unpackaged_activity(res, max_chars=budget)
         return res
     suggestions = direction_analytics.work_suggestions(
         root,
@@ -267,8 +268,7 @@ def okr_activity_action(
         limit=limit,
     )
     if compact:
-        compacted_suggestions: dict[str, Any] = mcp_compact.compact_work_suggestions(suggestions)
-        return compacted_suggestions
+        return mcp_plan_budgets.budget_work_suggestions(suggestions, max_chars=budget)
     return suggestions
 
 
@@ -277,6 +277,13 @@ def tool_okr_manage(root: Path, args: dict[str, Any], *, default_compact: bool =
     limit = int_arg(args, "limit", core.DEFAULT_LIMIT, minimum=1, maximum=100)
     offset = int_arg(args, "offset", 0, minimum=0)
     compact = optional_bool(args, "compact", default_compact)
+    max_chars = int_param(
+        args,
+        "max_chars",
+        None,
+        minimum=mcp_budgets.MIN_BUDGET_CHARS,
+        maximum=mcp_budgets.MAX_BUDGET_CHARS,
+    )
     service = okr_api.KeyResults(root)
     if action == "board":
         return okr_board(service, root, args, limit=limit, offset=offset, compact=compact)
@@ -399,5 +406,13 @@ def tool_okr_manage(root: Path, args: dict[str, Any], *, default_compact: bool =
     if action == "close_with_cascade":
         return call_close_with_cascade(root, args, default_kind="key_result")
     if action in ("unpackaged_activity", "work_suggestions"):
-        return okr_activity_action(root, action, args, limit=limit, offset=offset, compact=compact)
+        return okr_activity_action(
+            root,
+            action,
+            args,
+            limit=limit,
+            offset=offset,
+            compact=compact,
+            max_chars=max_chars,
+        )
     raise ValueError(f"Unsupported okr_manage action '{action}'.")

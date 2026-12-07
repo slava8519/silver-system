@@ -71,18 +71,18 @@ def _plan_read(root: Path, args: dict[str, Any]) -> dict[str, Any]:
     if action in plan_actions:
         return mcp_planning.tool_plan_gantt(root, args, default_compact=True)
     if action == "task_list":
-        return mcp_planning.tool_task_manage(root, {**args, "action": "list"})
+        return mcp_planning.tool_task_manage(root, {**args, "action": "list"}, default_compact=True)
     if action == "task_show":
-        return mcp_planning.tool_task_manage(root, {**args, "action": "show"})
+        return mcp_planning.tool_task_manage(root, {**args, "action": "show"}, default_compact=True)
     if action == "task_scenario":
         if "revision" in args or optional_bool(args, "apply", False):
             raise ValueError("Applying a forecast scenario is not allowed in plan_read; use task_manage.")
         clean = {k: v for k, v in args.items() if k not in ("revision", "apply")}
-        return mcp_planning.tool_task_manage(root, {**clean, "action": "scenario"})
+        return mcp_planning.tool_task_manage(root, {**clean, "action": "scenario"}, default_compact=True)
     if action == "task_readiness":
         if any(k in args for k in ("value", "count", "revision", "source", "sources")):
             raise ValueError("Recording task readiness is not allowed in plan_read; use task_manage.")
-        return mcp_planning.tool_task_manage(root, {**args, "action": "readiness"})
+        return mcp_planning.tool_task_manage(root, {**args, "action": "readiness"}, default_compact=True)
     if action == "project_updates":
         return mcp_report_tools.tool_project_updates(root, {**args, "action": "read"}, default_compact=True)
     raise ValueError(f"Action '{action}' is not supported in plan_read.")

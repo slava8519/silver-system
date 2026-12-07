@@ -23,6 +23,7 @@ from ...inbox.api import (
     prepare_chunk,
 )
 from ..cli import intake_cli
+from . import mcp_budgets, mcp_plan_budgets
 from .mcp_schemas import int_param, optional_bool, optional_str, pick_id, require_dict, require_str
 
 
@@ -77,6 +78,14 @@ def inbox_chunk_action(root: Path, action: str, args: dict[str, Any]) -> dict[st
             raise ValueError("Parameter 'start_line' must be a positive integer.")
         window_size = _int_arg(args, "window_size", 40, minimum=10, maximum=60)
         overlap = _int_arg(args, "overlap", 5, minimum=0, maximum=10)
+        include_catalog = args.get("include_catalog", "auto")
+        max_chars = int_param(
+            args,
+            "max_chars",
+            mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS,
+            minimum=mcp_budgets.MIN_BUDGET_CHARS,
+            maximum=mcp_budgets.MAX_BUDGET_CHARS,
+        )
         return prepare_chunk(
             root,
             path=optional_str(args, "path"),
@@ -85,6 +94,8 @@ def inbox_chunk_action(root: Path, action: str, args: dict[str, Any]) -> dict[st
             overlap=overlap,
             direction=optional_str(args, "direction"),
             include_krs=optional_bool(args, "include_krs", True),
+            include_catalog=include_catalog,
+            max_chars=max_chars,
         )
     actions = args.get("actions")
     if not isinstance(actions, list) or not all(isinstance(item, dict) for item in actions):
@@ -156,11 +167,25 @@ def inbox_process_or_apply(root: Path, action: str, args: dict[str, Any]) -> dic
     return saved_rule
 
 
-def tool_inbox_manage(root: Path, args: dict[str, Any], *, lang: str) -> dict[str, Any]:
+def tool_inbox_manage(
+    root: Path,
+    args: dict[str, Any],
+    *,
+    lang: str,
+    default_compact: bool = False,
+) -> dict[str, Any]:
     action = require_str(args, "action")
     max_limit = 80 if action in ("read", "original") else 100
     limit = _int_arg(args, "limit", 10, minimum=1, maximum=max_limit)
     offset = _int_arg(args, "offset", 0, minimum=0)
+    compact = optional_bool(args, "compact", default_compact)
+    max_chars = int_param(
+        args,
+        "max_chars",
+        None,
+        minimum=mcp_budgets.MIN_BUDGET_CHARS,
+        maximum=mcp_budgets.MAX_BUDGET_CHARS,
+    )
     if action == "capture_text":
         captured_text: dict[str, Any] = Capture(root).save_text(
             require_str(args, "text"),
@@ -194,7 +219,8 @@ def tool_inbox_manage(root: Path, args: dict[str, Any], *, lang: str) -> dict[st
         column = _int_arg(args, "column", 1, minimum=1)
         page = Inbox(root).preview(require_str(args, "path"), start, limit)
         read_out: dict[str, Any] = intake_cli.excerpt_page(page, column)
-        return read_out
+        budget = max_chars if max_chars is not None else mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS
+        return mcp_plan_budgets.budget_inbox_excerpt(read_out, max_chars=budget)
     if action == "original":
         source_id = pick_id(args, "source_id", "id")
         start = _int_arg(args, "start", 1, minimum=1)
@@ -203,7 +229,8 @@ def tool_inbox_manage(root: Path, args: dict[str, Any], *, lang: str) -> dict[st
         svc = Inbox(root)
         page = svc.remaining(source_id, start, limit) if remaining_only else svc.original(source_id, start, limit)
         orig_out: dict[str, Any] = intake_cli.excerpt_page(page, column)
-        return orig_out
+        budget = max_chars if max_chars is not None else mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS
+        return mcp_plan_budgets.budget_inbox_excerpt(orig_out, max_chars=budget)
     if action in ("prepare_chunk", "apply_chunk"):
         return inbox_chunk_action(root, action, args)
     if action in ("process", "apply", "save_rule"):
@@ -224,7 +251,17 @@ def tool_inbox_manage(root: Path, args: dict[str, Any], *, lang: str) -> dict[st
     if action == "rules":
         direction = optional_str(args, "direction")
         rows = Routing(root).rules()
-        return brief.page((r for r in rows if not direction or r["direction"] == direction), limit, offset)
+        paged = brief.page((r for r in rows if not direction or r["direction"] == direction), limit, offset)
+        if compact or max_chars is not None:
+            budget = max_chars if max_chars is not None else mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS
+            return mcp_plan_budgets.budget_inbox_rules(
+                paged,
+                compact=compact,
+                direction_filter=direction,
+                max_chars=budget,
+                offset=offset,
+            )
+        return paged
     raise ValueError(f"Unsupported inbox_manage action '{action}'.")
 
 
@@ -233,4 +270,4 @@ def tool_inbox_read(root: Path, args: dict[str, Any], *, lang: str) -> dict[str,
     allowed = {"list", "new", "read", "original", "triage", "rules", "prepare_chunk"}
     if action not in allowed:
         raise ValueError(f"Action '{action}' is not read-only; use inbox_manage for writes.")
-    return tool_inbox_manage(root, args, lang=lang)
+    return tool_inbox_manage(root, args, lang=lang, default_compact=True)

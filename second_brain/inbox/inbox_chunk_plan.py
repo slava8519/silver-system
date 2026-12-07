@@ -194,6 +194,7 @@ def build_people_maps(
     team_member_ids: set[str],
     owner_ctx: Mapping[str, Any] | None,
     *,
+    unit_by_person: Mapping[str, str] | None = None,
     limit: int = 30,
 ) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]], dict[str, Any] | None]:
     ranked_people: list[tuple[bool, bool, str, str, Mapping[str, Any]]] = []
@@ -208,6 +209,7 @@ def build_people_maps(
     person_code_by_id: dict[str, str] = {}
     session_people: dict[str, dict[str, Any]] = {}
     prompt_people: list[dict[str, Any]] = []
+    units_map = unit_by_person or {}
     for idx, (_, _, _, pid, p_rec) in enumerate(ranked_people[:limit], 1):
         code = f"U{idx}"
         person_code_by_id[pid] = code
@@ -218,7 +220,15 @@ def build_people_maps(
         }
         u_out: dict[str, Any] = {"code": code, "name": p_rec["title"]}
         if p_rec.get("aliases"):
-            u_out["aliases"] = list(p_rec["aliases"])
+            u_out["aliases"] = list(p_rec["aliases"])[:4]
+        role = clip(p_rec.get("role"), 48)
+        if role:
+            u_out["role"] = role
+        unit_name = clip(units_map.get(pid), 36)
+        if unit_name:
+            u_out["unit"] = unit_name
+        if p_rec.get("status") == "inactive":
+            u_out["inactive"] = True
         if pid == owner_id:
             u_out["isOwner"] = True
         elif pid in team_member_ids:

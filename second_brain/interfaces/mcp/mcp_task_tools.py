@@ -6,8 +6,9 @@ from pathlib import Path
 from typing import Any
 
 from ...core import api as core
+from . import mcp_budgets, mcp_plan_budgets
 from .mcp_planning_common import call_close_with_cascade, int_arg, resolve_plan_id
-from .mcp_schemas import optional_bool, optional_str, pick_id, require_str
+from .mcp_schemas import int_param, optional_bool, optional_str, pick_id, require_str
 from ...okr import api as okr_api
 from ...planning.api import (
     Deadlines,
@@ -41,12 +42,21 @@ def task_list(root: Path, args: dict[str, Any], *, limit: int, offset: int) -> d
     return page
 
 
-def task_show(root: Path, args: dict[str, Any], *, limit: int, offset: int) -> dict[str, Any]:
+def task_show(
+    root: Path,
+    args: dict[str, Any],
+    *,
+    limit: int,
+    offset: int,
+    compact: bool = False,
+    max_chars: int | None = None,
+) -> dict[str, Any]:
     row_id = pick_id(args, "id", "task_id")
     kind = optional_str(args, "kind") or "task"
     manual = optional_bool(args, "manual", False)
     changes = optional_bool(args, "changes", False)
     work_events = optional_bool(args, "work_events", False)
+    budget = max_chars if max_chars is not None else mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS
     if kind == "task":
         if optional_str(args, "plan_id") is not None or changes or work_events:
             raise ValueError(
@@ -55,11 +65,18 @@ def task_show(root: Path, args: dict[str, Any], *, limit: int, offset: int) -> d
             )
         if not manual:
             detail: dict[str, Any] = Gantt(root).detail(row_id)
+            if compact or max_chars is not None:
+                return mcp_plan_budgets.budget_task_show(
+                    detail,
+                    limit=limit,
+                    offset=offset,
+                    max_chars=budget,
+                )
             return detail
         row = Gantt(root).detail(row_id, all_entries=True)
         entries = (e for e in row["latest"] if e["manual"])
         page = core.page(entries, limit, offset)
-        return {
+        manual_out: dict[str, Any] = {
             **{
                 k: row[k]
                 for k in (
@@ -83,6 +100,14 @@ def task_show(root: Path, args: dict[str, Any], *, limit: int, offset: int) -> d
             "latestTotal": page["total"],
             "truncated": page["truncated"],
         }
+        if compact or max_chars is not None:
+            return mcp_plan_budgets.budget_paged_list(
+                manual_out,
+                list_key="latest",
+                offset=offset,
+                max_chars=budget,
+            )
+        return manual_out
     if kind in ("plan", "objective", "key_result", "group"):
         plan_id = require_str(args, "plan_id")
         if sum(bool(flag) for flag in (manual, changes, work_events)) > 1:
@@ -179,7 +204,15 @@ def task_dependency(root: Path, args: dict[str, Any], *, limit: int, offset: int
     return links_out
 
 
-def task_readiness(root: Path, args: dict[str, Any], *, limit: int, offset: int) -> dict[str, Any]:
+def task_readiness(
+    root: Path,
+    args: dict[str, Any],
+    *,
+    limit: int,
+    offset: int,
+    compact: bool = False,
+    max_chars: int | None = None,
+) -> dict[str, Any]:
     plan_id = optional_str(args, "plan_id")
     has_task = bool(optional_str(args, "id") or optional_str(args, "task_id"))
     if (plan_id is not None or not has_task) and "value" not in args:
@@ -192,6 +225,9 @@ def task_readiness(root: Path, args: dict[str, Any], *, limit: int, offset: int)
             limit=limit,
             offset=offset,
         )
+        if compact or max_chars is not None:
+            budget = max_chars if max_chars is not None else mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS
+            return mcp_plan_budgets.budget_paged_list(plan_out, offset=offset, max_chars=budget)
         return plan_out
     task_id = pick_id(args, "id", "task_id")
     svc = okr_api.Progress(root)
@@ -264,14 +300,26 @@ def task_set_resolution(root: Path, args: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def tool_task_manage(root: Path, args: dict[str, Any]) -> dict[str, Any]:
+def tool_task_manage(root: Path, args: dict[str, Any], *, default_compact: bool = False) -> dict[str, Any]:
     action = require_str(args, "action")
     limit = int_arg(args, "limit", 10, minimum=1, maximum=100)
     offset = int_arg(args, "offset", 0, minimum=0)
+    compact = optional_bool(args, "compact", default_compact)
+    max_chars = int_param(
+        args,
+        "max_chars",
+        None,
+        minimum=mcp_budgets.MIN_BUDGET_CHARS,
+        maximum=mcp_budgets.MAX_BUDGET_CHARS,
+    )
     if action == "list":
-        return task_list(root, args, limit=limit, offset=offset)
+        listed = task_list(root, args, limit=limit, offset=offset)
+        if compact or max_chars is not None:
+            budget = max_chars if max_chars is not None else mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS
+            return mcp_plan_budgets.budget_paged_list(listed, offset=offset, max_chars=budget)
+        return listed
     if action == "show":
-        return task_show(root, args, limit=limit, offset=offset)
+        return task_show(root, args, limit=limit, offset=offset, compact=compact, max_chars=max_chars)
     if action == "create":
         kind = optional_str(args, "kind") or "task"
         if kind not in ("task", "milestone"):
@@ -310,7 +358,7 @@ def tool_task_manage(root: Path, args: dict[str, Any]) -> dict[str, Any]:
         )
         return scenario_out
     if action == "readiness":
-        return task_readiness(root, args, limit=limit, offset=offset)
+        return task_readiness(root, args, limit=limit, offset=offset, compact=compact, max_chars=max_chars)
     if action == "gantt_edit":
         return task_gantt_edit(root, args)
     if action == "set_resolution":

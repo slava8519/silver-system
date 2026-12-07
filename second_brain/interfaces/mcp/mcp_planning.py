@@ -6,12 +6,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from . import mcp_compact
+from . import mcp_budgets, mcp_compact, mcp_plan_budgets
 from ...core import api as core
 from ..cli import project_activity_cli
 from .mcp_okr_tools import tool_okr_manage as tool_okr_manage
 from .mcp_planning_common import call_close_with_cascade, int_arg, resolve_plan_id
-from .mcp_schemas import optional_bool, optional_str, pick_id, require_bool, require_str
+from .mcp_schemas import int_param, optional_bool, optional_str, pick_id, require_bool, require_str
 from .mcp_task_tools import tool_task_manage as tool_task_manage
 from ...okr import api as okr_api
 from ...planning.api import (
@@ -52,7 +52,9 @@ def plan_gantt_activity(
     limit: int,
     offset: int,
     compact: bool,
+    max_chars: int | None,
 ) -> dict[str, Any]:
+    budget = max_chars if max_chars is not None else mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS
     if action == "activity":
         view = optional_str(args, "view") or "projects"
         if view not in ("projects", "plans", "unassigned"):
@@ -82,8 +84,7 @@ def plan_gantt_activity(
             offset=offset,
         )
         if compact:
-            compacted_unpackaged: dict[str, Any] = mcp_compact.compact_unpackaged_activity(res)
-            return compacted_unpackaged
+            return mcp_plan_budgets.budget_unpackaged_activity(res, max_chars=budget)
         return res
     if action == "offplan_gantt":
         offplan_res: dict[str, Any] = OffplanGantt(root).view(
@@ -104,16 +105,24 @@ def plan_gantt_activity(
         limit=limit,
     )
     if compact:
-        compacted_suggestions: dict[str, Any] = mcp_compact.compact_work_suggestions(suggestions)
-        return compacted_suggestions
+        return mcp_plan_budgets.budget_work_suggestions(suggestions, max_chars=budget)
     return suggestions
 
 
 def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool = False) -> dict[str, Any]:
     action = require_str(args, "action")
-    limit = int_arg(args, "limit", 10, minimum=1, maximum=100)
+    default_lim = 20 if action == "view" else 10
+    limit = int_arg(args, "limit", default_lim, minimum=1, maximum=100)
     offset = int_arg(args, "offset", 0, minimum=0)
     compact = optional_bool(args, "compact", default_compact)
+    max_chars = int_param(
+        args,
+        "max_chars",
+        None,
+        minimum=mcp_budgets.MIN_BUDGET_CHARS,
+        maximum=mcp_budgets.MAX_BUDGET_CHARS,
+    )
+    budget = max_chars if max_chars is not None else mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS
     if action == "list":
         query = core.normalize((optional_str(args, "match") or "").strip())
         rows = Planning(root).plans()
@@ -123,9 +132,21 @@ def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool =
         return page
     if action == "view":
         view: dict[str, Any] = Gantt(root).view(resolve_plan_id(root, args, "id", "plan_id"))
-        if compact:
-            compacted_view: dict[str, Any] = mcp_compact.compact_plan_view(view)
-            return compacted_view
+        if compact or max_chars is not None:
+            inc_obj = args.get("include_objectives")
+            if inc_obj is not None and type(inc_obj) is not bool:
+                raise ValueError("Parameter 'include_objectives' must be a boolean.")
+            return mcp_plan_budgets.budget_plan_view(
+                view,
+                direction=optional_str(args, "direction"),
+                objective_id=optional_str(args, "objective_id"),
+                result_id=optional_str(args, "result_id"),
+                project_id=optional_str(args, "project_id"),
+                include_objectives=inc_obj,
+                limit=limit,
+                offset=offset,
+                max_chars=budget,
+            )
         return view
     if action == "project_gantt":
         proj_view: dict[str, Any] = projects_api.ProjectGantt(root).view(pick_id(args, "id", "project_id"))
@@ -168,7 +189,10 @@ def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool =
         return close_out
     if action == "feedback":
         feedback_plan_id = optional_str(args, "plan_id") or optional_str(args, "id")
-        return core.page(GanttFeedback(root).pending(feedback_plan_id), limit, offset)
+        fb_page = core.page(GanttFeedback(root).pending(feedback_plan_id), limit, offset)
+        if compact or max_chars is not None:
+            return mcp_plan_budgets.budget_paged_list(fb_page, offset=offset, max_chars=budget)
+        return fb_page
     if action == "ack_feedback":
         ack_out: dict[str, Any] = GanttFeedback(root).acknowledge(
             require_str(args, "id"),
@@ -211,7 +235,15 @@ def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool =
         )
         return hist_out
     if action in ("activity", "unpackaged_activity", "offplan_gantt", "work_suggestions"):
-        return plan_gantt_activity(root, action, args, limit=limit, offset=offset, compact=compact)
+        return plan_gantt_activity(
+            root,
+            action,
+            args,
+            limit=limit,
+            offset=offset,
+            compact=compact,
+            max_chars=max_chars,
+        )
     if action == "close_with_cascade":
         return call_close_with_cascade(root, args, default_kind="project")
     raise ValueError(f"Unsupported plan_gantt action '{action}'.")

@@ -71,6 +71,47 @@ def load_session(root: Path, chunk_id: str) -> dict[str, Any]:
     return {str(k): v for k, v in data.items()}
 
 
+def find_reusable_session(
+    root: Path,
+    rel_path: str,
+    digest: str,
+    *,
+    direction: str | None,
+    include_krs: bool,
+) -> dict[str, Any] | None:
+    """Return the most recent non-expired chunk session for the same (path, revision, scope)."""
+    folder = storage.inside_vault(root, ".second-brain/chunk_sessions")
+    if not folder.is_dir():
+        return None
+    cutoff = time.time() - SESSION_TTL_SECONDS
+    candidates: list[tuple[float, Path]] = []
+    for entry in folder.glob("chk_*.json"):
+        try:
+            st = entry.stat()
+        except OSError:
+            continue
+        if st.st_mtime >= cutoff:
+            candidates.append((st.st_mtime, entry))
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    for _, entry in candidates[:20]:
+        try:
+            data = json.loads(entry.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        if (
+            data.get("path") == rel_path
+            and data.get("revision") == digest
+            and data.get("directionFilter") == direction
+            and bool(data.get("includeKrs", True)) == include_krs
+            and isinstance(data.get("directions"), dict)
+            and data.get("directions")
+        ):
+            return {str(k): v for k, v in data.items()}
+    return None
+
+
 def read_verified_lines(
     inbox_svc: inbox.Inbox,
     rel_path: str,
@@ -234,7 +275,7 @@ def enrich_selected_projects(
 
 def collect_people_context(
     root: Path,
-) -> tuple[list[Mapping[str, Any]], str | None, set[str], dict[str, Any] | None]:
+) -> tuple[list[Mapping[str, Any]], str | None, set[str], dict[str, Any] | None, dict[str, str]]:
     owner_ctx: dict[str, Any] | None = None
     team_member_ids: set[str] = set()
     owner_id: str | None = None
@@ -250,9 +291,19 @@ def collect_people_context(
     except (OSError, ValueError):
         pass
 
+    unit_by_person: dict[str, str] = {}
+    try:
+        listing = people_api.list_people(root, status="all", limit=100)
+        for row in listing.get("items") or ():
+            units = row.get("units") or ()
+            if units:
+                unit_by_person[str(row["id"])] = str(units[0]["name"])
+    except (OSError, ValueError):
+        pass
+
     people_svc = people_api.People(root)
     people_records: list[Mapping[str, Any]] = [p_rec for _, _, p_rec in people_svc.cards()]
-    return people_records, owner_id, team_member_ids, owner_ctx
+    return people_records, owner_id, team_member_ids, owner_ctx, unit_by_person
 
 
 def collect_active_krs(
