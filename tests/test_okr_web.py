@@ -5,7 +5,8 @@ import tempfile
 import threading
 import unittest
 
-from second_brain import history_archive, storage
+from second_brain import storage
+from second_brain.vault import api as history_archive
 from second_brain.okr.api import KeyResults
 from second_brain.planning.api import Cycles, Planning
 from second_brain.webserver import server

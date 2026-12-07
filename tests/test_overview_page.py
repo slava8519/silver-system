@@ -9,7 +9,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlencode
 
-from second_brain import history_archive, storage
+from second_brain import storage
+from second_brain.vault import api as history_archive
 from second_brain.planning.api import Gantt, Planning
 from second_brain.projects import api as project_updates
 from second_brain.webserver import server

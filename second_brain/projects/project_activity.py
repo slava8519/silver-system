@@ -7,7 +7,7 @@ from .. import storage
 from ..planning.api import closed_metadata, frozen_rows, membership
 from ..okr.api import KeyResults, context_projects
 from .project_membership import included_projects
-from ..workspace import Workspace
+from ..vault.workspace import Workspace
 
 
 def _by_title(row):

@@ -12,7 +12,7 @@ import sysconfig
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
-from . import storage
+from .. import storage
 
 
 MANIFEST_PATH = ".agents/second-brain-manifest.json"
@@ -49,9 +49,9 @@ def skills_source_dir() -> Path:
     """Locate shipped agent skills in repo checkouts, editable installs, and installed wheels."""
     here = Path(__file__).resolve()
     candidates = [
-        here.parents[1] / ".agents" / "skills",
-        here.parent / "skills",
-        here.parents[1] / "share" / "second-brain" / "skills",
+        here.parents[2] / ".agents" / "skills",
+        here.parents[1] / "skills",
+        here.parents[2] / "share" / "second-brain" / "skills",
         Path(sys.prefix) / "share" / "second-brain" / "skills",
     ]
     data_dir = sysconfig.get_path("data")

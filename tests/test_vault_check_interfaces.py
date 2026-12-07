@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 from second_brain import state_store, storage
 from second_brain.inbox.api import Batch
-from second_brain.vault_check import check_after_intake, check_vault
+from second_brain.vault.api import check_after_intake, check_vault
 from second_brain.webserver import server
 
 
@@ -111,7 +111,7 @@ class VaultCheckInterfaces(unittest.TestCase):
         expected = self.cli("check", "--limit", "1", status=1)
         for cache in (self.root, self.root.parent / "cache"):
             with self.subTest(cache=cache), patch.dict(os.environ, {"XDG_CACHE_HOME": str(cache), "LOCALAPPDATA": str(cache)}):
-                with patch("second_brain.check_snapshots.sqlite3.connect", side_effect=sqlite3.OperationalError()):
+                with patch("second_brain.vault.check_snapshots.sqlite3.connect", side_effect=sqlite3.OperationalError()):
                     result = self.request("/api/check?snapshot=new&limit=1")
                 self.assertEqual({key: result[key] for key in expected}, expected)
                 self.assertIsNone(result["snapshot"])
@@ -215,7 +215,7 @@ class VaultCheckInterfaces(unittest.TestCase):
     def test_postcommit_check_problem_keeps_the_browser_receipt_and_skips_capture(self):
         check = {"status": "incomplete", "scope": "source", "checked": {"cards": 0, "receipts": 0, "originals": 0},
                  "issues": {"total": 1, "items": [], "truncated": True}}
-        with patch("second_brain.check_sources.check_after_intake", return_value=check) as diagnose:
+        with patch("second_brain.vault.check_sources.check_after_intake", return_value=check) as diagnose:
             area = storage.read_record(storage.create(self.root, "direction", "ИТ-проекты"))["id"]
             quote = "Передали документы."
             capture = self.request("/api/inbox/text", {"text": quote}, status=201)

@@ -6,7 +6,7 @@ import unittest
 from examples.inbox_vault import generate
 from second_brain.__main__ import command_line, run
 from second_brain.people.api import People, Teams
-from second_brain.workspace import Workspace
+from second_brain.vault.api import Workspace
 
 
 class TeamDecisionTests(unittest.TestCase):

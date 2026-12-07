@@ -5,7 +5,8 @@ import sys
 import tempfile
 import unittest
 
-from second_brain import archive_reader, evidence, history_archive, storage
+from second_brain import archive_reader, evidence, storage
+from second_brain.vault import api as history_archive
 
 
 class ReviewedHistoryLinksTests(unittest.TestCase):

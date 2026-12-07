@@ -5,7 +5,8 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from second_brain import history_archive, storage
+from second_brain import storage
+from second_brain.vault import api as history_archive
 from second_brain.planning import api as cycles
 from second_brain.planning import api as planning
 from second_brain.inbox.api import Inbox

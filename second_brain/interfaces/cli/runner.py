@@ -336,7 +336,7 @@ def _run_overview(workspace: Any, root: Path, args: argparse.Namespace) -> dict[
     if args.attention:
         if args.brief or args.folders or args.states or args.arrivals or args.direction or args.kind or args.day or args.offset is not None:
             raise ValueError("Для сводки внимания укажите только --attention и необязательный --limit.")
-        from ...attention import overview_attention
+        from ...vault.api import overview_attention
 
         return overview_attention(root, upcoming_limit=args.limit or 5)
     if args.arrivals:
@@ -366,7 +366,7 @@ def _run_overview(workspace: Any, root: Path, args: argparse.Namespace) -> dict[
 
 
 def _run_workspace_crud(root: Path, args: argparse.Namespace) -> dict[str, Any]:
-    from ...workspace import Workspace
+    from ...vault.api import Workspace
 
     workspace = Workspace(root)
     if args.command == "overview":
@@ -452,11 +452,11 @@ def _run_search_read(root: Path, args: argparse.Namespace) -> tuple[bool, Any]:
 
 def _run_vault_commands(root: Path, args: argparse.Namespace) -> tuple[bool, Any]:
     if args.command == "check":
-        from ...vault_check import check_vault
+        from ...vault.api import check_vault
 
         return True, check_vault(root, limit=args.limit, offset=args.offset, snapshot=args.snapshot)
     if args.command == "refresh-all":
-        from ...refresh import refresh_all
+        from ...vault.api import refresh_all
 
         return True, refresh_all(root, limit=args.limit, offset=args.offset)
     if args.command == "extract-text":
@@ -483,7 +483,7 @@ def _run_vault_commands(root: Path, args: argparse.Namespace) -> tuple[bool, Any
         return True, list_records(root, args)
     if args.command == "show":
         if args.brief:
-            from ...workspace import Workspace
+            from ...vault.api import Workspace
 
             return True, brief.record(Workspace(root).get_record(args.id, current=True))
         path = storage.find_record(root, args.id)
@@ -505,14 +505,14 @@ def run(args: argparse.Namespace) -> Any:
         storage.initialize(root, language=args.lang)
         result: dict[str, Any] = {"vault": str(root)}
         if getattr(args, "with_skills", False):
-            from ... import skills_install
+            from ...vault.api import install_skills
 
-            result["skills"] = skills_install.install_skills(root, language=args.lang)
+            result["skills"] = install_skills(root, language=args.lang)
         return result
     if args.command == "install-skills":
-        from ... import skills_install
+        from ...vault.api import install_skills
 
-        return skills_install.install_skills(root, language=args.lang, force=args.force)
+        return install_skills(root, language=args.lang, force=args.force)
     if args.command == "mcp":
         if root.exists() and not root.is_dir():
             raise ValueError(f"Ожидался каталог хранилища: {root}")

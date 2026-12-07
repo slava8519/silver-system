@@ -50,7 +50,7 @@ class RelationMapTests(unittest.TestCase):
 
     def test_duplicate_reports_paths_and_leaves_independent_records_and_relations_open(self):
         from second_brain import brief
-        from second_brain.workspace import Workspace
+        from second_brain.vault.api import Workspace
         area = self.card("direction", "Огород")
         unique = self.card("project", "Полив", direction=area)
         duplicate = self.card("project", "Теплица", direction=area)

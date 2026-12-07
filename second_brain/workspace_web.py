@@ -6,16 +6,14 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
 
-from . import attention, brief, lifecycle, report_web
-from .history_archive import rotate
+from . import brief, report_web
 from .inbox import api as extract_text
 from .inbox.api import Batch, Capture, Inbox, Routing, inbox_activity
 from .people.api import People
 from .planning.api import Planning
 from .projects.api import close_desk, direction_overview, read_updates, write_update
 from .search.api import RelationMap, WorkspaceQuery, unified_search
-from .vault_check import check_vault
-from .workspace import Workspace
+from .vault.api import Workspace, check_vault, overview_attention, promote_to_project, rotate
 
 
 def unified_search_payload(root: Path, params: Mapping[str, str]) -> dict[str, Any]:
@@ -92,7 +90,7 @@ def _post_stream_or_promote(root: Path, path: str, data: Mapping[str, Any]) -> t
         }
         if not {"id", "revision", "title"} <= data.keys() or data.keys() - allowed:
             raise ValueError("Для выделения проекта укажите id направления, revision и title.")
-        result = lifecycle.promote_to_project(
+        result = promote_to_project(
             root,
             data["id"],
             data["revision"],
@@ -235,7 +233,7 @@ def get_workspace_route(
     if path == "/api/search":
         return 200, unified_search_payload(root, params)
     if path == "/api/overview/attention":
-        return 200, attention.overview_attention(root)
+        return 200, overview_attention(root)
     if path == "/api/check":
         limit = int(params.get("limit", brief.DEFAULT_LIMIT))
         offset = int(params.get("offset", 0))

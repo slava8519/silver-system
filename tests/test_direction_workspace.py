@@ -7,15 +7,15 @@ import unittest
 
 from second_brain import (
     archive_reader,
-    attention,
-    history_archive,
-    lifecycle,
     mcp_server,
     state_store,
     storage,
-    vault_check,
-    workspace,
 )
+from second_brain.vault import api as attention
+from second_brain.vault import api as history_archive
+from second_brain.vault import api as lifecycle
+from second_brain.vault import api as vault_check
+from second_brain.vault import api as workspace
 from second_brain.inbox import api as batch
 from second_brain.inbox import api as routing
 from second_brain.projects import api as direction_overview

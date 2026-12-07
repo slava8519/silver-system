@@ -93,7 +93,7 @@ class StorageTests(unittest.TestCase):
                 self.assertEqual(record["aliases"], expected)
 
     def test_bom_cards_keep_identity_source_coordinates_and_bytes_on_edit(self):
-        from second_brain import vault_check
+        from second_brain.vault import api as vault_check
         from second_brain.__main__ import command_line, run
         from second_brain.search import api as search
 

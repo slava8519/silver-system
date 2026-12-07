@@ -7,13 +7,13 @@ from typing import Any
 
 from . import (
     brief,
-    history_archive,
     mcp_compact,
 )
 from .interfaces.cli import report_cli
 from .mcp_schemas import int_param, optional_bool, optional_str, pick_id, require_str
 from .projects import api as projects_api
 from .reports import api as reports
+from .vault.api import rotate
 
 
 def _int_arg(
@@ -87,7 +87,7 @@ def tool_project_updates(root: Path, args: dict[str, Any], *, default_compact: b
             record_event=optional_bool(args, "record_event", True),
         )
     elif action == "archive_history":
-        archived: dict[str, Any] = history_archive.rotate(
+        archived: dict[str, Any] = rotate(
             root,
             project_id,
             as_of=optional_str(args, "as_of"),

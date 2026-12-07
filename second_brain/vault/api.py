@@ -1,0 +1,33 @@
+"""Public facade for the vault domain."""
+
+from __future__ import annotations
+
+from .attention import overview_attention as overview_attention
+from .check_sources import check_after_intake as check_after_intake
+from .history_archive import rotate as rotate
+from .lifecycle import archive_record as archive_record
+from .lifecycle import delete_record as delete_record
+from .lifecycle import find_references as find_references
+from .lifecycle import merge_people as merge_people
+from .lifecycle import promote_to_project as promote_to_project
+from .lifecycle import rename_record as rename_record
+from .refresh import refresh_all as refresh_all
+from .skills_install import install_skills as install_skills
+from .vault_check import check_vault as check_vault
+from .workspace import Workspace as Workspace
+
+__all__ = [
+    "Workspace",
+    "archive_record",
+    "check_after_intake",
+    "check_vault",
+    "delete_record",
+    "find_references",
+    "install_skills",
+    "merge_people",
+    "overview_attention",
+    "promote_to_project",
+    "refresh_all",
+    "rename_record",
+    "rotate",
+]

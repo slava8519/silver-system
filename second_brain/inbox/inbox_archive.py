@@ -6,7 +6,8 @@ from pathlib import Path
 import re
 
 from . import inbox_activity, inbox_core
-from .. import brief, check_sources, storage
+from .. import brief, storage
+from ..vault import check_sources
 
 
 _INBOX_SETTINGS = "Settings/Inbox.md"

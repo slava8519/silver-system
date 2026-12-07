@@ -7,13 +7,13 @@ import unittest
 from unittest.mock import patch
 
 from second_brain import (
-    history_archive,
-    lifecycle,
     mcp_server,
     storage,
-    vault_check,
     webserver,
 )
+from second_brain.vault import api as history_archive
+from second_brain.vault import api as lifecycle
+from second_brain.vault import api as vault_check
 from second_brain.__main__ import command_line, run as run_cli
 from second_brain.okr import okr, okr_links, okr_progress
 from second_brain.planning import api as cycles

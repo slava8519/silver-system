@@ -5,12 +5,12 @@ import tempfile
 import unittest
 
 from second_brain import (
-    lifecycle,
     mcp_server,
     state_store,
     storage,
-    vault_check,
 )
+from second_brain.vault import api as lifecycle
+from second_brain.vault import api as vault_check
 from second_brain.okr import okr, okr_editing, okr_progress
 from second_brain.planning import api as dependencies
 from second_brain.planning import api as gantt
@@ -267,7 +267,7 @@ class StateStoreTests(unittest.TestCase):
         self.assertEqual(vault_check.check_vault(self.root)["issues"]["total"], 0)
 
     def test_stage1_inbox_markers_and_brief_history_in_state_with_composite_revisions(self):
-        from second_brain import workspace
+        from second_brain.vault import api as workspace
         from second_brain.projects import api as project_updates
         from second_brain.inbox import api as batch
         from second_brain.inbox import api as routing

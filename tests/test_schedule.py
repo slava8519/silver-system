@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from second_brain import storage
 from second_brain.planning.api import Deadlines, Gantt, GanttFeedback, Planning, Schedule
-from second_brain.vault_check import check_vault
+from second_brain.vault.api import check_vault
 
 
 class ScheduleTests(unittest.TestCase):

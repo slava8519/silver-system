@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import unicodedata
 
-from . import state_store, storage
+from .. import state_store, storage
 
 
 # Public API spelling and the corresponding user-editable YAML fields.
@@ -94,14 +94,14 @@ class Workspace:
         if record["type"] in ("project", "direction"):
             if (not current and type(line) is int and line > 0 and isinstance(revision, str) and revision != record["revision"]
                     and re.fullmatch("[0-9a-f]{64}", revision)):
-                from .archive_reader import ARCHIVE_TYPES, revision_line
+                from ..archive_reader import ARCHIVE_TYPES, revision_line
                 target = revision_line(self.root, path, record, revision, line)
                 if target:
                     _, owner, number = target
                     if owner["type"] in ARCHIVE_TYPES:
                         return {**owner, "type": "markdown", "resolvedLine": number}
                     result["resolvedLine"] = number
-            from .projects import project_updates
+            from ..projects import project_updates
             try:
                 updates = project_updates.read_record_updates(self.root, path, record, limit=3, include_archived=not current)
             except (OSError, ValueError) as error:
@@ -143,7 +143,7 @@ class Workspace:
             raise ValueError("Укажите путь к Markdown в папке карточек.")
         path = None if name_only else storage.inside_vault(self.root, Path(*parts))
         if archive:
-            from .archive_reader import read_path
+            from ..archive_reader import read_path
             return {**read_path(self.root, path), "type": "markdown"}
         if short and (path is None or not path.exists()):
             # Obsidian's short filenames may refer to another folder. Never guess

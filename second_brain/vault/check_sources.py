@@ -8,9 +8,9 @@ import re
 import stat
 from urllib.parse import unquote
 
-from . import brief, storage
-from .inbox import inbox_core
-from .people import people
+from .. import brief, storage
+from ..inbox import inbox_core
+from ..people import people
 
 
 _DIGEST = re.compile(r"[0-9a-f]{64}")

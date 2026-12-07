@@ -4,11 +4,12 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from second_brain import lifecycle, state_store, storage
+from second_brain import state_store, storage
+from second_brain.vault import api as lifecycle
 from second_brain.inbox.api import Inbox
 from second_brain.people.api import People, Teams
 from second_brain.search import api as search
-from second_brain.vault_check import check_vault
+from second_brain.vault.api import check_vault
 
 
 class OrgStructureWave1Tests(unittest.TestCase):
@@ -229,7 +230,8 @@ class OrgStructureWave2Tests(unittest.TestCase):
 
     def test_turn0_anchor_unconfigured_is_clean_noop(self):
         import json
-        from second_brain import attention, mcp_schemas, mcp_server
+        from second_brain import mcp_schemas, mcp_server
+        from second_brain.vault import api as attention
 
         srv = mcp_server.SecondBrainMCPServer(self.root)
         resp = srv.handle_message(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}))
@@ -239,7 +241,8 @@ class OrgStructureWave2Tests(unittest.TestCase):
 
     def test_turn0_anchor_budget_hierarchy_manager_subteams_and_privacy(self):
         import json
-        from second_brain import attention, mcp_extensions, mcp_schemas, mcp_server
+        from second_brain import mcp_extensions, mcp_schemas, mcp_server
+        from second_brain.vault import api as attention
         from second_brain.people import api as org_graph
 
         direction = storage.read_record(storage.create(self.root, "direction", "НТ"))

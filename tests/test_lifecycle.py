@@ -7,7 +7,9 @@ import unittest
 from unittest.mock import patch
 
 from examples.inbox_vault import generate as generate_inbox_vault
-from second_brain import lifecycle, state_store, storage, vault_check
+from second_brain import state_store, storage
+from second_brain.vault import api as lifecycle
+from second_brain.vault import api as vault_check
 from second_brain.inbox.api import Batch, Inbox, Routing
 from second_brain.okr.api import KeyResults
 from second_brain.people import people

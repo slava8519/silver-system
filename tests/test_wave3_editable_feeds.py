@@ -8,11 +8,11 @@ import tempfile
 import unittest
 
 from second_brain import (
-    lifecycle,
     state_store,
     storage,
-    vault_check,
 )
+from second_brain.vault import api as lifecycle
+from second_brain.vault import api as vault_check
 from second_brain.inbox.api import Inbox
 from second_brain.people import api as people_api
 from second_brain.people.api import People

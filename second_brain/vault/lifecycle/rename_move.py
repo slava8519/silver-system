@@ -9,8 +9,8 @@ from pathlib import Path
 import re
 from typing import Any
 
-from .. import entry_matcher, link_sections, plan_transaction, state_store, storage
-from ..planning import api as planning
+from ... import entry_matcher, link_sections, plan_transaction, state_store, storage
+from ...planning import api as planning
 from .common import (
     LINK_REWRITE_FOLDERS,
     MANAGED_KINDS,

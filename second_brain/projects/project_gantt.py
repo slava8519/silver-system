@@ -3,7 +3,7 @@
 from .. import storage
 from ..okr.api import current_readiness
 from ..planning.api import Planning, predecessor_section
-from ..workspace import Workspace
+from ..vault.workspace import Workspace
 
 
 class ProjectGantt:

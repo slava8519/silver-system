@@ -9,7 +9,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from second_brain import storage
 from second_brain.inbox.api import Inbox
-from second_brain.workspace import Workspace
+from second_brain.vault.api import Workspace
 
 
 def add_meetings(root, printshop, audio):

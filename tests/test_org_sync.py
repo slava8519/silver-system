@@ -10,7 +10,7 @@ from second_brain.__main__ import command_line, run as run_cli
 from second_brain.inbox.api import Inbox
 from second_brain.people import org_graph, org_sync
 from second_brain.people.api import People, Teams
-from second_brain.vault_check import check_vault
+from second_brain.vault.api import check_vault
 
 
 class OrgSyncTests(unittest.TestCase):

@@ -12,10 +12,10 @@ import unittest
 from second_brain import (
     mcp_schemas,
     mcp_server,
-    skills_install,
     storage,
-    vault_check,
 )
+from second_brain.vault import skills_install
+from second_brain.vault import api as vault_check
 from second_brain.okr import okr, okr_links
 from second_brain.people import api as people
 from second_brain.planning import api as cycles

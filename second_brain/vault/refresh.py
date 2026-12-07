@@ -2,12 +2,12 @@
 
 import sqlite3
 
-from . import brief, storage
-from .search import api as search
-from .people.api import refresh_people
-from .planning.api import refresh_planning
-from .projects.api import refresh_projects
 from .workspace import Workspace
+from .. import brief, storage
+from ..search import api as search
+from ..people.api import refresh_people
+from ..planning.api import refresh_planning
+from ..projects.api import refresh_projects
 
 
 def _other_cards(root, issues):

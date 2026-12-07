@@ -6,16 +6,10 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import (
-    attention,
     brief,
-    lifecycle,
     mcp_compact,
-    refresh,
-    skills_install,
     storage,
-    vault_check as vault_check_mod,
     web_language,
-    workspace,
 )
 from .inbox import api as inbox_activity
 from .mcp_schemas import format_error, int_param, optional_bool, optional_str, require_str
@@ -23,6 +17,7 @@ from .people.api import owner_context
 from .projects import api as direction_overview
 from .search import api as search
 from .search.api import RelationMap, WorkspaceQuery
+from .vault import api as vault_api
 
 
 def _int_arg(
@@ -126,12 +121,12 @@ def tool_vault_overview(
     if mode == "brief":
         if kind is not None or day is not None:
             raise ValueError("Parameters 'kind' and 'day' require mode='arrivals'.")
-        return brief.overview(workspace.Workspace(root).overview(), direction)
+        return brief.overview(vault_api.Workspace(root).overview(), direction)
     if mode == "attention":
         if direction is not None or kind is not None or day is not None or offset != 0:
             raise ValueError("Attention overview only accepts optional limit.")
         return {
-            **attention.overview_attention(root, upcoming_limit=limit or 5),
+            **vault_api.overview_attention(root, upcoming_limit=limit or 5),
             "server": server_diagnostics() if server_diagnostics is not None else {},
         }
     if mode == "states":
@@ -159,7 +154,7 @@ def tool_vault_overview(
         if direction is not None or kind is not None or day is not None:
             raise ValueError("Folder listing only accepts limit and offset.")
         return brief.page(
-            workspace.Workspace(root).overview()["folders"],
+            vault_api.Workspace(root).overview()["folders"],
             limit or brief.DEFAULT_LIMIT,
             offset,
         )
@@ -388,7 +383,7 @@ def tool_vault_check(
     limit = _int_arg(args, "limit", brief.DEFAULT_LIMIT, minimum=1, maximum=100)
     offset = _int_arg(args, "offset", 0, minimum=0)
     if action == "check":
-        check_out: dict[str, Any] = vault_check_mod.check_vault(
+        check_out: dict[str, Any] = vault_api.check_vault(
             root,
             limit=limit,
             offset=offset,
@@ -396,7 +391,7 @@ def tool_vault_check(
         )
         return check_out
     if action == "refresh_all":
-        refreshed: dict[str, Any] = refresh.refresh_all(root, limit=limit, offset=offset)
+        refreshed: dict[str, Any] = vault_api.refresh_all(root, limit=limit, offset=offset)
         return refreshed
     if action == "rebuild":
         search.rebuild(root)
@@ -412,7 +407,7 @@ def tool_vault_check(
             "language": storage.vault_language(root),
         }
         if optional_bool(args, "with_skills", False):
-            payload["skills"] = skills_install.install_skills(
+            payload["skills"] = vault_api.install_skills(
                 root,
                 language=lang or default_lang,
                 force=optional_bool(args, "force", False),
@@ -422,7 +417,7 @@ def tool_vault_check(
         lang = optional_str(args, "language")
         if lang is not None and lang not in web_language.LANGUAGES:
             raise ValueError("Parameter 'language' must be 'ru' or 'en'.")
-        installed: dict[str, Any] = skills_install.install_skills(
+        installed: dict[str, Any] = vault_api.install_skills(
             root,
             language=lang or default_lang,
             force=optional_bool(args, "force", False),
@@ -454,5 +449,5 @@ def tool_vault_inspect(
     if action == "verify_citations":
         return verify_citations(root, args.get("citations"), lang=effective_lang)
     if action == "find_references":
-        return lifecycle.find_references(root, require_str(args, "id"))
+        return vault_api.find_references(root, require_str(args, "id"))
     raise ValueError(f"Unsupported vault_inspect action '{action}'.")

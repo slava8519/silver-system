@@ -4,11 +4,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from second_brain import history_archive, state_store, storage
+from second_brain import state_store, storage
+from second_brain.vault import api as history_archive
 from second_brain.inbox.api import Batch
 from second_brain.projects import api as project_updates
 from second_brain.projects.api import refresh_projects
-from second_brain.workspace import Workspace
+from second_brain.vault.api import Workspace
 
 
 class RefreshProjectsTests(unittest.TestCase):

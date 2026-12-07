@@ -12,7 +12,7 @@ from second_brain import storage
 from second_brain.inbox.api import Inbox
 from second_brain.planning.api import Gantt, Planning
 from second_brain.projects import api as project_updates
-from second_brain.refresh import refresh_all
+from second_brain.vault.api import refresh_all
 from second_brain.search import api as search
 
 

@@ -11,10 +11,10 @@ import unittest
 
 from second_brain import (
     archive_reader,
-    history_archive,
     state_store,
     storage,
 )
+from second_brain.vault import api as history_archive
 from second_brain.projects import api as project_updates
 from second_brain.inbox.api import Batch, Inbox
 from second_brain.okr.api import KeyResults
@@ -23,7 +23,7 @@ from second_brain.planning import cycle_snapshots, cycles
 from second_brain.planning.api import Planning
 from second_brain.reports import reports
 from second_brain.search import api as search
-from second_brain.vault_check import check_vault
+from second_brain.vault.api import check_vault
 
 
 class Wave4SealedDomainsTests(unittest.TestCase):

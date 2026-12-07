@@ -17,7 +17,7 @@ from . import intake_web, planning_web, storage, teams_web, web_language, work_c
 from .inbox.api import Capture, CaptureTooLarge, MAX_FILE_BYTES, MAX_TEXT_BYTES
 from .people.api import People
 from .search.api import WorkspaceQuery
-from .workspace import Workspace
+from .vault.api import Workspace
 
 WEB = Path(__file__).resolve().parent / "web"
 

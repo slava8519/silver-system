@@ -5,9 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
-from . import brief, lifecycle, state_store, storage, text_utils, workspace
+from . import brief, state_store, storage, text_utils
 from .mcp_schemas import int_param, optional_bool, optional_str, require_str
 from .search import api as search_index
+from .vault import api as vault_api
 
 
 def _int_arg(
@@ -26,7 +27,7 @@ def tool_record_get(root: Path, args: dict[str, Any]) -> dict[str, Any]:
     record_id = optional_str(args, "id")
     if record_id is not None:
         if optional_bool(args, "brief", False):
-            return brief.record(workspace.Workspace(root).get_record(record_id, current=True))
+            return brief.record(vault_api.Workspace(root).get_record(record_id, current=True))
         path = storage.find_record(root, record_id)
         record = storage.read_record(path)
         state_store.apply_revision(root, record)
@@ -87,7 +88,7 @@ def tool_record_get(root: Path, args: dict[str, Any]) -> dict[str, Any]:
 
 def tool_record_write(root: Path, args: dict[str, Any]) -> dict[str, Any]:
     action = require_str(args, "action")
-    ws = workspace.Workspace(root)
+    ws = vault_api.Workspace(root)
     field_map = (
         ("title", "title"),
         ("body", "body"),
@@ -132,10 +133,10 @@ def tool_record_lifecycle(root: Path, args: dict[str, Any]) -> dict[str, Any]:
     force = optional_bool(args, "force", False)
     if action == "find_references":
         record_id = require_str(args, "id")
-        refs = lifecycle.find_references(root, record_id)
+        refs = vault_api.find_references(root, record_id)
         return {"id": record_id, "references": refs, "total": len(refs)}
     if action == "archive":
-        return lifecycle.archive_record(
+        return vault_api.archive_record(
             root,
             require_str(args, "id"),
             require_str(args, "revision"),
@@ -143,7 +144,7 @@ def tool_record_lifecycle(root: Path, args: dict[str, Any]) -> dict[str, Any]:
             dry_run=dry_run,
         )
     if action == "delete":
-        return lifecycle.delete_record(
+        return vault_api.delete_record(
             root,
             require_str(args, "id"),
             require_str(args, "revision"),
@@ -151,7 +152,7 @@ def tool_record_lifecycle(root: Path, args: dict[str, Any]) -> dict[str, Any]:
             dry_run=dry_run,
         )
     if action == "rename":
-        return lifecycle.rename_record(
+        return vault_api.rename_record(
             root,
             require_str(args, "id"),
             require_str(args, "revision"),
@@ -159,7 +160,7 @@ def tool_record_lifecycle(root: Path, args: dict[str, Any]) -> dict[str, Any]:
             dry_run=dry_run,
         )
     if action == "merge_people":
-        return lifecycle.merge_people(
+        return vault_api.merge_people(
             root,
             require_str(args, "keep_id"),
             require_str(args, "merge_id"),
@@ -171,7 +172,7 @@ def tool_record_lifecycle(root: Path, args: dict[str, Any]) -> dict[str, Any]:
         title = optional_str(args, "title") or optional_str(args, "new_title")
         if not title:
             raise ValueError("Parameter 'title' is required for promote_to_project.")
-        return lifecycle.promote_to_project(
+        return vault_api.promote_to_project(
             root,
             require_str(args, "id"),
             require_str(args, "revision"),

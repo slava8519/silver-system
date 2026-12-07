@@ -8,14 +8,14 @@ import unittest
 from contextlib import closing
 
 from second_brain import (
-    history_archive,
     mcp_schemas,
     mcp_server,
     state_store,
     storage,
-    vault_check,
     web_language,
 )
+from second_brain.vault import api as history_archive
+from second_brain.vault import api as vault_check
 from second_brain.inbox import api as inbox_archive
 from second_brain.inbox.api import Batch
 from second_brain.planning import api as gantt_groups

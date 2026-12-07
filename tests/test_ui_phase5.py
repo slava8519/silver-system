@@ -9,10 +9,11 @@ from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import urlencode
 
-from second_brain import check_snapshots, storage, webserver
+from second_brain import storage, webserver
+from second_brain.vault import check_snapshots
 from second_brain.inbox.api import Capture
 from second_brain.planning.api import Planning
-from second_brain.vault_check import check_vault
+from second_brain.vault.api import check_vault
 
 
 class UIPhase5Tests(unittest.TestCase):

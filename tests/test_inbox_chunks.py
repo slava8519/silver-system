@@ -6,8 +6,8 @@ import unittest
 from second_brain import (
     mcp_server,
     storage,
-    vault_check,
 )
+from second_brain.vault import api as vault_check
 from second_brain.inbox import api as inbox_chunks
 from second_brain.inbox import api as routing
 from second_brain.okr import api as okr

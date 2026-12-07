@@ -2,12 +2,13 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from second_brain import archive_reader, evidence, history_archive, state_store, storage
+from second_brain import archive_reader, evidence, state_store, storage
+from second_brain.vault import api as history_archive
 from second_brain.projects import api as project_updates
 from second_brain.reports import report_sources
 from second_brain.search import api as query
 from second_brain.search import api as search
-from second_brain.vault_check import check_vault
+from second_brain.vault.api import check_vault
 
 
 class ArchivedProjectLinksTests(unittest.TestCase):

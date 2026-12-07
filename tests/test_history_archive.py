@@ -7,7 +7,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from second_brain import history_archive as archive, state_store, storage
+from second_brain import state_store, storage
+from second_brain.vault import history_archive as archive
 from second_brain.projects import project_updates
 
 

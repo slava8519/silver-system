@@ -7,9 +7,9 @@ from pathlib import Path
 import re
 from typing import Any, Mapping
 
-from .. import link_sections, state_store, storage
-from ..inbox import api as inbox_core
-from ..people import api as people_api
+from ... import link_sections, state_store, storage
+from ...inbox import api as inbox_core
+from ...people import api as people_api
 from .common import iter_md_files, rewrite_links_in_text, split_frontmatter
 
 
