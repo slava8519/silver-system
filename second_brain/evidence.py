@@ -1,10 +1,14 @@
 """Resolve and verify line citations to vault cards and preserved Inbox originals."""
 
-from pathlib import PurePosixPath
+from __future__ import annotations
+
+from pathlib import Path, PurePosixPath
 import re
+from typing import Any, Iterator, Mapping, Sequence, cast
 
 from . import archive_reader, citations, inbox_core, storage
 from .markdown_sections import same_section
+from .types import EvidenceRef
 
 
 _MONTHS = ("января", "февраля", "марта", "апреля", "мая", "июня",
@@ -41,23 +45,23 @@ _WITHDRAWAL = re.compile(
     r"(?:task|work)\s+(?:was\s+)?reopened|completion\s+(?:was\s+)?(?:withdrawn|revoked))\b", re.I)
 
 
-def is_original_path(relative):
+def is_original_path(relative: str) -> bool:
     return _ORIGINAL.fullmatch(relative) is not None
 
 
-def original_lines(root, relative, *, cache=None):
+def original_lines(root: Path, relative: PurePosixPath, *, cache: dict[Path, Any] | None = None) -> list[str]:
     expected = root / relative
     if cache is not None and expected in cache:
-        return cache[expected]
+        return cast("list[str]", cache[expected])
     path, lines = inbox_core.original_text(root, relative.stem)
     if path != expected:
         raise storage.ConflictError("Путь не совпадает с сохранённым оригиналом.")
     if cache is not None:
         cache[path] = lines
-    return lines
+    return cast("list[str]", lines)
 
 
-def date_spans(line):
+def date_spans(line: str) -> dict[tuple[int, int], str]:
     dates = {}
     for pattern in _DATE_PATTERNS:
         for match in pattern.finditer(line):
@@ -67,7 +71,7 @@ def date_spans(line):
     return dates
 
 
-def _source_shape(relative, allow_originals):
+def _source_shape(relative: Any, allow_originals: bool) -> PurePosixPath:
     if not isinstance(relative, str) or not relative or "\\" in relative or any(ord(c) < 32 for c in relative):
         raise ValueError("Укажите путь к заметке или проекту внутри хранилища.")
     path = PurePosixPath(relative)
@@ -83,7 +87,7 @@ def _source_shape(relative, allow_originals):
     return path
 
 
-def linked_source(source, *, allow_originals=False):
+def linked_source(source: Mapping[str, Any], *, allow_originals: bool = False) -> EvidenceRef:
     # Reconstruct links locally even if someone edited metadata in their text editor.
     path = _source_shape(source["path"], allow_originals)
     if (not isinstance(source["id"], str) or not source["id"] or type(source["line"]) is not int
@@ -95,11 +99,13 @@ def linked_source(source, *, allow_originals=False):
     if path.parts[0] == "Sources":
         if source["id"] != path.stem:
             raise ValueError("ID оригинала не совпадает с путём.")
-        return {**source, "href": f'/original/{path.stem}?start={source["line"]}'}
-    return {**source, "href": citations.source_link(source, source["line"], source["ref"], section=source.get("section"))}
+        return cast(EvidenceRef, {**source, "href": f'/original/{path.stem}?start={source["line"]}'})
+    return cast(EvidenceRef, {**source, "href": citations.source_link(source, source["line"], source["ref"], section=source.get("section"))})
 
 
-def verify_source_line(root, item, *, records=None, allow_originals=False, bind_section=False):
+def verify_source_line(
+    root: Path, item: Any, *, records: dict[Path, Any] | None = None, allow_originals: bool = False, bind_section: bool = False
+) -> tuple[EvidenceRef, str]:
     """Read the caller's quote and its complete line from the same file revision."""
     if not isinstance(item, dict):
         raise ValueError("Проверьте формат ссылки на строку.")
@@ -114,6 +120,7 @@ def verify_source_line(root, item, *, records=None, allow_originals=False, bind_
             raise ValueError("Укажите существующую строку оригинала.")
         line_text = lines[number - 1]
         return _verified(item, relative.stem, citations.line_ref(line_text), line_text)
+    record: Mapping[str, Any]
     if records is not None and path in records:
         record = records[path]
     else:
@@ -129,9 +136,10 @@ def verify_source_line(root, item, *, records=None, allow_originals=False, bind_
         number = fragment["start"]
         item = {**item, "path": fragment["path"], "line": number, "id": record["id"]}
     elif number < record["body_start"]:
-        fragment = next((s for _, s in citations.state_sources(root, path, record) if s["start"] == number), None)
-        if not fragment:
+        maybe_fragment = next((s for _, s in citations.state_sources(root, path, record) if s["start"] == number), None)
+        if maybe_fragment is None:
             raise ValueError("В шапке карточки доступны статус, срок, следующий шаг и владелец.")
+        fragment = maybe_fragment
     else:
         fragment = citations.source_fragment(root, path, record, number, cited_ref=item.get("ref"),
                                              bind_section=bind_section or "section" in item)
@@ -147,18 +155,18 @@ def verify_source_line(root, item, *, records=None, allow_originals=False, bind_
     return source, line_text
 
 
-def _verified(item, identifier, fingerprint, line_text):
+def _verified(item: Mapping[str, Any], identifier: str, fingerprint: str, line_text: str) -> tuple[EvidenceRef, str]:
     quote = item.get("quote", line_text.strip())
     if not isinstance(quote, str) or not quote.strip() or len(quote) > 600 or quote not in line_text:
         raise ValueError("Укажите точную цитату из выбранной строки (до 600 символов).")
     if (("ref" in item and item["ref"] != fingerprint)
             or ("id" in item and item["id"] != identifier)):
         raise storage.ConflictError("Строка источника изменилась. Перечитайте основание.")
-    source = {"path": item["path"], "line": item["line"], "id": identifier, "ref": fingerprint, "quote": quote}
+    source: EvidenceRef = {"path": item["path"], "line": item["line"], "id": identifier, "ref": fingerprint, "quote": quote}
     return source, line_text
 
 
-def _completion_statements(line, dates):
+def _completion_statements(line: str, dates: Mapping[tuple[int, int], str]) -> Iterator[tuple[int, int]]:
     start = 0
     for stop in re.finditer(r"[;!?]|\.(?!\d)|\Z", line):
         # "2026-11-20. Проверка завершена." is a single dated observation.
@@ -171,7 +179,7 @@ def _completion_statements(line, dates):
         start = stop.end()
 
 
-def _completion_date_in_quote(date, quote, line):
+def _completion_date_in_quote(date: str, quote: str, line: str) -> bool:
     """Check the result and its date together, including the context outside a shortened quote."""
     dates = date_spans(line)
     for match in _DAY_MONTH.finditer(line):
@@ -183,7 +191,7 @@ def _completion_date_in_quote(date, quote, line):
         claimed = {(a, b): v for (a, b), v in dates.items() if quoted.start() <= a and b <= quoted.end()}
         if date not in claimed.values():
             continue
-        completed = set()
+        completed: set[str] = set()
         for left, right in _completion_statements(line, dates):
             if _TENTATIVE_RESULT.search(line, left, right):
                 continue
@@ -197,7 +205,7 @@ def _completion_date_in_quote(date, quote, line):
     return False
 
 
-def _withdrawal_in_quote(quote, line):
+def _withdrawal_in_quote(quote: str, line: str) -> bool:
     for left, right in _completion_statements(line, date_spans(line)):
         if _TENTATIVE_RESULT.search(line, left, right):
             continue
@@ -208,10 +216,17 @@ def _withdrawal_in_quote(quote, line):
     return False
 
 
-def verify_sources(root, provided, *, allow_originals=False, completion_date=None, clear_completion=False):
+def verify_sources(
+    root: Path,
+    provided: Any,
+    *,
+    allow_originals: bool = False,
+    completion_date: str | None = None,
+    clear_completion: bool = False,
+) -> list[EvidenceRef]:
     if not isinstance(provided, list) or len(provided) > 8:
         raise ValueError("Укажите до восьми ссылок на отдельные строки.")
-    sources = []
+    sources: list[EvidenceRef] = []
     confirmed_date = False
     withdrawn = False
     for item in provided:
@@ -230,20 +245,27 @@ def verify_sources(root, provided, *, allow_originals=False, completion_date=Non
     return sources
 
 
-def dated_quote(date, sources):
+def dated_quote(date: str, sources: Sequence[Mapping[str, Any]]) -> str | None:
     """Find a supplied quotation that states the complete event date."""
     for source in sources:
         if date in date_spans(source["quote"]).values():
-            return source["quote"]
+            return cast(str, source["quote"])
     return None
 
 
-def require_event_date(date, sources):
+def require_event_date(date: str, sources: Sequence[Mapping[str, Any]]) -> None:
     if dated_quote(date, sources) is None:
         raise ValueError("Дата события должна быть подтверждена цитатой источника.")
 
 
-def resolve_source(root, reference, *, records=None, allow_originals=False, bind_section=False):
+def resolve_source(
+    root: Path,
+    reference: Mapping[str, Any],
+    *,
+    records: dict[Path, Any] | None = None,
+    allow_originals: bool = False,
+    bind_section: bool = False,
+) -> EvidenceRef:
     """Resolve a previously saved passage after a file rename or a line move."""
     ref = linked_source(reference, allow_originals=allow_originals)
     try:
@@ -258,15 +280,16 @@ def resolve_source(root, reference, *, records=None, allow_originals=False, bind
         line = next(v["text"] for v in fragment["lines"] if v["n"] == fragment["start"])
         if ref["quote"] not in line:
             raise storage.ConflictError("Цитата в исходной записи изменилась.")
-        resolved = {**ref, "path": fragment["path"], "id": record["id"], "line": fragment["start"],
-                    "href": fragment["href"]}
+        updated: dict[str, Any] = {**ref, "path": fragment["path"], "id": record["id"], "line": fragment["start"],
+                                   "href": fragment["href"]}
         if record["type"] in archive_reader.ARCHIVE_TYPES:
-            resolved.pop("section", None)
+            updated.pop("section", None)
         elif bind_section and fragment.get("section"):
-            resolved["section"] = fragment["section"]
-        resolved.pop("archivePlan", None)
+            updated["section"] = fragment["section"]
+        updated.pop("archivePlan", None)
         if fragment.get("archivePlan"):
-            resolved["archivePlan"] = fragment["archivePlan"]
+            updated["archivePlan"] = fragment["archivePlan"]
+        resolved = cast(EvidenceRef, updated)
     if bind_section and resolved.get("section") and not reference.get("section"):
         resolved["sectionState"] = "legacy"
     return resolved

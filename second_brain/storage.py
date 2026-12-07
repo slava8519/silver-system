@@ -15,20 +15,12 @@ from contextlib import contextmanager, suppress
 from datetime import date
 from html import escape
 from pathlib import Path
+from typing import Any, BinaryIO, Callable, Collection, Iterable, Iterator, Mapping, Sequence, cast
 from urllib.parse import quote
 
-from .fs_ops import (
-    BOM_UTF8,
-    ConflictError,
-    UnmanagedMarkdown,
-    UnsupportedSchema,
-    HELD_LOCKS,
-    LINK_FALLBACK_ERRNOS,
-    inside_vault,
-    link_exclusive,
-    staged_write,
-    vault_lock,
-)
+from .fs_ops import (BOM_UTF8, HELD_LOCKS, LINK_FALLBACK_ERRNOS, ConflictError, UnmanagedMarkdown, UnsupportedSchema,
+                     inside_vault, link_exclusive, staged_write, vault_lock)
+from .types import Record, Resolution
 
 
 KINDS = {"direction": "Directions", "note": "Notes", "project": "Projects"}
@@ -41,26 +33,23 @@ PERSON_OPTIONAL_SCALARS = ("role", "focus", "external_id")
 TEAM_OPTIONAL_SCALARS = ("group_kind", "external_id")
 _COMMENT_ESCAPES = {ord(c): f"\\u{ord(c):04x}" for c in "<>\u0085\u2028\u2029"}
 PROJECT_EVIDENCE_FIELDS = (*STATE_FIELDS, "owner")
-REPORT_ISSUE_FIELDS = (
-    "template_id", "template_version", "template_revision", "series_id", "period_start",
-    "period_end", "created_at", "as_of", "release_date",
-    "editorial_status", "finalized_at", "finalized_unavailable", "finalized_hash",
-    "publication_status", "draft", "source_path", "published_source", "draft_attempt",
-    "draft_write_hash",
-)
+REPORT_ISSUE_FIELDS = ("template_id", "template_version", "template_revision", "series_id", "period_start",
+                       "period_end", "created_at", "as_of", "release_date", "editorial_status", "finalized_at",
+                       "finalized_unavailable", "finalized_hash", "publication_status", "draft", "source_path",
+                       "published_source", "draft_attempt", "draft_write_hash")
 WEEKLY_REPORT_FIELDS = ("plan_id", "period_start", "period_end", "timezone")
 EDITABLE = {"title", "aliases", "direction", "project_start", "resolution", *STATE_FIELDS}
 
 
-def validate_resolution(value):
+def validate_resolution(value: object) -> Resolution | None:
     if value is None:
         return None
     if not isinstance(value, str) or value not in RESOLUTIONS:
         raise ValueError("Выберите статус закрытия: measured, accepted_by_stakeholder или cancelled.")
-    return value
+    return cast(Resolution, value)
 
 
-def validate_group_kind(value):
+def validate_group_kind(value: object) -> str | None:
     if value is None:
         return None
     if not isinstance(value, str) or value not in GROUP_KINDS:
@@ -68,7 +57,7 @@ def validate_group_kind(value):
     return value
 
 
-def validate_team_status(value):
+def validate_team_status(value: object) -> str | None:
     if value is None:
         return None
     if not isinstance(value, str) or value not in TEAM_STATUSES:
@@ -76,7 +65,7 @@ def validate_team_status(value):
     return value
 
 
-def validate_person_status(value):
+def validate_person_status(value: object) -> str | None:
     if value is None:
         return None
     if not isinstance(value, str) or value not in PERSON_STATUSES:
@@ -84,11 +73,11 @@ def validate_person_status(value):
     return value
 
 
-def _one_line_text(value):
+def _one_line_text(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip()) and value.splitlines() == [value] and "\0" not in value
 
 
-def validate_contacts(value):
+def validate_contacts(value: object) -> str | list[str] | dict[str, str] | None:
     if value is None:
         return None
     if isinstance(value, str):
@@ -105,12 +94,12 @@ def validate_contacts(value):
             cleaned.append(item.strip())
         return cleaned or None
     if isinstance(value, dict):
-        cleaned = {}
+        cleaned_map: dict[str, str] = {}
         for k, v in value.items():
             if not _one_line_text(k) or not _one_line_text(v):
                 raise ValueError("Ключи и значения contacts должны быть непустыми строками.")
-            cleaned[k.strip()] = v.strip()
-        return cleaned or None
+            cleaned_map[k.strip()] = v.strip()
+        return cleaned_map or None
     raise ValueError("Поле contacts должно быть строкой, списком строк или словарём контактов.")
 FOLDERS = (
     "Inbox", *KINDS.values(), "People", "Plans", "Tasks", "Reports", "Sources/Originals",
@@ -145,7 +134,7 @@ ENGLISH_START_PAGES = {
 LANGUAGE_FILE = "Settings/interface-language.txt"
 
 
-def vault_language(root):
+def vault_language(root: str | Path) -> str:
     """Unconfigured vaults keep their original Russian first-run experience."""
     try:
         path = inside_vault(Path(root), LANGUAGE_FILE)
@@ -156,7 +145,7 @@ def vault_language(root):
     return "ru"
 
 
-def replace_bytes(path, before, after):
+def replace_bytes(path: Path, before: bytes | None, after: bytes) -> None:
     """Atomically publish a new file or replace a known, unchanged version."""
     if before == after:
         return
@@ -173,26 +162,26 @@ def replace_bytes(path, before, after):
         os.replace(staged, path)
 
 
-def comment_json(obj):
+def comment_json(obj: Any) -> str:
     # Keep one Markdown comment line even when a quote contains Unicode breaks or HTML.
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":")).translate(_COMMENT_ESCAPES)
 
 
-def markdown_label(text):
+def markdown_label(text: str) -> str:
     # Keep imported text on one Markdown line even when a title contains markup.
     return re.sub(r"([\\\[\]*_`])", r"\\\1", escape(" ".join(text.splitlines()), quote=False))
 
 
-def markdown_link(label, path, base):
+def markdown_link(label: str, path: str | Path, base: str | Path) -> str:
     relative = Path(os.path.relpath(path, start=base)).as_posix()
     return f"[{markdown_label(label)}]({quote(relative)})"
 
 
-def id_marker(entity, identifier):
+def id_marker(entity: str, identifier: str) -> str:
     return f"<!-- {entity}-id: {quote(identifier, safe='')} -->"
 
 
-def initialize(root: Path, language=None):
+def initialize(root: str | Path, language: str | None = None) -> Path:
     if language not in (None, "en", "ru"):
         raise ValueError("Choose English (en) or Russian (ru).")
     root = Path(root).resolve()
@@ -215,13 +204,13 @@ def initialize(root: Path, language=None):
     return root
 
 
-def parse_scalar(value):
+def parse_scalar(value: str) -> str:
     """Read simple YAML strings used for the record's own fields."""
     value = value.strip()
     if value.startswith('"'):
         parsed, pos = json.JSONDecoder().raw_decode(value)
         if not value[pos:].strip() or value[pos:].lstrip().startswith("#"):
-            return parsed
+            return str(parsed)
         raise ValueError(f"Некорректное строковое поле: {value}")
     if value.startswith("'"):
         match = re.fullmatch(r"'((?:[^']|'')*)'(?:\s+#.*)?", value)
@@ -231,7 +220,7 @@ def parse_scalar(value):
     return re.split(r"\s+#", value, maxsplit=1)[0].strip()
 
 
-def parse_aliases(value):
+def parse_aliases(value: str) -> list[str]:
     """Accept a flat YAML flow sequence of strings; block lists are read below."""
     if (not value.strip() or value.lstrip().startswith("#")
             or re.fullmatch(r"\s*(?:null|~)(?:\s+#.*)?\s*", value, re.I)):
@@ -250,7 +239,7 @@ def parse_aliases(value):
     return aliases
 
 
-def _parse_contacts_inline(value):
+def _parse_contacts_inline(value: str) -> str | list[str] | dict[str, str] | None:
     """Parse an inline YAML contacts field: scalar string, flow list, flow dict, or empty."""
     stripped = value.strip()
     if (not stripped or stripped.startswith("#")
@@ -287,24 +276,24 @@ def _parse_contacts_inline(value):
     return validate_contacts(scalar)
 
 
-def record_content(data, body):
+def record_content(data: bytes, body: bytes) -> dict[str, str]:
     return {"body": body.decode("utf-8"), "revision": hashlib.sha256(data).hexdigest()}
 
 
-def frontmatter_start(first):
+def frontmatter_start(first: bytes) -> bool:
     return first.removeprefix(BOM_UTF8).rstrip(b"\r\n") == b"---"
 
 
-def header_newline(header):
+def header_newline(header: bytes) -> str:
     return "\r\n" if header.startswith((b"---\r\n", BOM_UTF8 + b"---\r\n")) else "\n"
 
 
-def schema_version_error(value):
+def schema_version_error(value: object) -> str:
     version = " " + value if isinstance(value, str) and re.fullmatch(r"[0-9]{1,8}", value) else ""
     return f"Неподдерживаемая версия схемы{version}. Поддерживается schema_version 1."
 
 
-def parse_record(path, data, *, kinds=KINDS, optional_scalars=()):
+def parse_record(path: str | Path, data: bytes, *, kinds: Collection[str] = KINDS, optional_scalars: Sequence[str] = ()) -> tuple[Record, bytes]:
     lines = data.splitlines(keepends=True)
     if not lines or not frontmatter_start(lines[0]):
         raise UnmanagedMarkdown(path)
@@ -324,9 +313,9 @@ def parse_record(path, data, *, kinds=KINDS, optional_scalars=()):
         optional_scalars = (*optional_scalars, *PERSON_OPTIONAL_SCALARS, "contacts")
     if "team" in types:
         optional_scalars = (*optional_scalars, *TEAM_OPTIONAL_SCALARS)
-    fields = {}
-    field_lines = {}
-    key = None
+    fields: dict[str, Any] = {}
+    field_lines: dict[str, int] = {}
+    key: str | None = None
     contacts_block = False
     for number, raw in enumerate(header_lines, 2):
         line = raw.decode("utf-8").rstrip("\r\n")
@@ -411,10 +400,10 @@ def parse_record(path, data, *, kinds=KINDS, optional_scalars=()):
         _path=str(path),
         **record_content(data, b"".join(lines[end + 1:])),
     )
-    return fields, b"".join(lines[:end + 1])
+    return cast(Record, fields), b"".join(lines[:end + 1])
 
 
-def read_record(path: Path, *, include_raw=False) -> dict:
+def read_record(path: str | Path, *, include_raw: bool = False) -> Record:
     path = Path(path)
     if path.is_symlink() or not path.is_file():
         raise ValueError(f"Ожидался обычный файл: {path}")
@@ -425,13 +414,13 @@ def read_record(path: Path, *, include_raw=False) -> dict:
     return record
 
 
-def read_header(path):
+def read_header(path: Path) -> bytes:
     """Read the complete frontmatter without loading the Markdown body."""
     with path.open("rb") as stream:
         return read_header_from(stream)
 
 
-def read_header_from(stream):
+def read_header_from(stream: BinaryIO) -> bytes:
     first = stream.readline()
     if not frontmatter_start(first):
         return b""
@@ -443,7 +432,7 @@ def read_header_from(stream):
     return b"".join(header)
 
 
-def iter_markdown_paths(root: Path, *, folders=None):
+def iter_markdown_paths(root: str | Path, *, folders: Iterable[str] | None = None) -> Iterator[Path]:
     root = Path(root).resolve()
     for folder in KINDS.values() if folders is None else folders:
         start = inside_vault(root, folder)
@@ -458,7 +447,7 @@ def iter_markdown_paths(root: Path, *, folders=None):
                 yield path
 
 
-def iter_records(root: Path, *, direction_ids=None, on_error=None):
+def iter_records(root: str | Path, *, direction_ids: Iterable[str] | None = None, on_error: Callable[[Path, Exception], object] | None = None) -> Iterator[tuple[Path, Record]]:
     """When scoped, load bodies only for records belonging to the requested directions."""
     allowed = frozenset(direction_ids) if direction_ids is not None else None
     for path in iter_markdown_paths(root):
@@ -480,11 +469,11 @@ def iter_records(root: Path, *, direction_ids=None, on_error=None):
             yield path, record
 
 
-def header_has(header, field, value):
+def header_has(header: bytes, field: bytes, value: str) -> bool:
     return header_matches(header, field, (value,))
 
 
-def header_matches(header, field, values):
+def header_matches(header: bytes, field: bytes, values: Collection[str]) -> bool:
     for line in header.splitlines():
         if line.startswith(field):
             try:
@@ -495,9 +484,10 @@ def header_matches(header, field, values):
     return False
 
 
-def partition_records(records, key):
+def partition_records(records: Iterable[tuple[Path, Record]], key: Callable[[Record], Any]) -> tuple[Iterable[tuple[Path, Record]], dict[Any, list[Path]]]:
     """Keep unique cards and retain all paths for every ambiguous lookup key."""
-    unique, conflicts = {}, {}
+    unique: dict[Any, tuple[Path, Record]] = {}
+    conflicts: dict[Any, list[Path]] = {}
     for path, record in records:
         identity = key(record)
         if identity in conflicts:
@@ -510,13 +500,13 @@ def partition_records(records, key):
     return unique.values(), conflicts
 
 
-def duplicate_message(paths):
+def duplicate_message(paths: Sequence[str | Path]) -> str:
     shown = ", ".join(map(str, paths[:3]))
     remainder = f" (ещё {len(paths) - 3})" if len(paths) > 3 else ""
     return f"Один ID найден в нескольких файлах: {shown}{remainder}. Сверьте ID карточек."
 
 
-def record_headers(root, kinds, identifiers=None, *, skip_invalid=False):
+def record_headers(root: str | Path, kinds: Collection[str], identifiers: Collection[str] | None = None, *, skip_invalid: bool = False) -> Iterator[Record]:
     """Read metadata by type and ID, also after moves between managed folders."""
     if identifiers is not None and not identifiers:
         return
@@ -542,11 +532,11 @@ def record_headers(root, kinds, identifiers=None, *, skip_invalid=False):
         yield record
 
 
-def direction_headers(root):
+def direction_headers(root: str | Path) -> Iterator[Record]:
     return record_headers(root, ("direction",))
 
 
-def find_record(root: Path, record_id: str) -> Path:
+def find_record(root: str | Path, record_id: str) -> Path:
     root = Path(root).resolve()
     matches = []
     for path in iter_markdown_paths(root):
@@ -565,7 +555,7 @@ def find_record(root: Path, record_id: str) -> Path:
     return matches[0]
 
 
-def safe_filename(title):
+def safe_filename(title: str) -> str:
     # Keep user-facing titles intact in YAML, including punctuation unsafe in filenames.
     safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "-", title).strip(" .")
     safe = safe.encode("utf-8")[:166].decode("utf-8", errors="ignore").rstrip(" .") or "Record"
@@ -574,7 +564,7 @@ def safe_filename(title):
     return safe
 
 
-def validate_fields(values):
+def validate_fields(values: Mapping[str, Any]) -> None:
     if "title" in values and not (isinstance(values["title"], str) and values["title"].strip()):
         raise ValueError("Укажите непустое название записи.")
     if "body" in values and not isinstance(values["body"], str):
@@ -591,7 +581,7 @@ def validate_fields(values):
         validate_resolution(values["resolution"])
 
 
-def iso_date(value):
+def iso_date(value: object) -> date | None:
     if isinstance(value, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
         try:
             return date.fromisoformat(value)
@@ -600,7 +590,7 @@ def iso_date(value):
     return None
 
 
-def validate_project_dates(kind, record, changes):
+def validate_project_dates(kind: str, record: Mapping[str, Any], changes: Mapping[str, Any]) -> None:
     if kind != "project":
         if "project_start" in changes:
             raise ValueError("Согласованное начало указывается только в карточке проекта.")
@@ -615,18 +605,18 @@ def validate_project_dates(kind, record, changes):
         raise ValueError("Согласованное начало проекта позже его срока.")
 
 
-def check_direction(root, kind, direction):
+def check_direction(root: str | Path, kind: str, direction: str | None) -> None:
     if direction is not None:
         if kind == "direction" or read_record(find_record(root, direction))["type"] != "direction":
             raise ValueError("Связь должна указывать на направление для заметки или проекта.")
 
 
-def create(root: Path, kind: str, title: str, body: str = "", aliases=None, direction=None,
-           *, status=None, due=None, next_step=None, project_start=None, request_id=None) -> Path:
+def create(root: str | Path, kind: str, title: str, body: str = "", aliases: list[str] | None = None, direction: str | None = None,
+           *, status: str | None = None, due: str | None = None, next_step: str | None = None, project_start: str | None = None, request_id: str | None = None) -> Path:
     root = Path(root).resolve()
     if not isinstance(kind, str) or kind not in KINDS:
         raise ValueError("Укажите тип записи.")
-    fields = {"type": kind, "schema_version": 1, "title": title, "aliases": [] if aliases is None else aliases}
+    fields: dict[str, Any] = {"type": kind, "schema_version": 1, "title": title, "aliases": [] if aliases is None else aliases}
     optional = {"direction": direction, "status": status, "due": due, "next_step": next_step,
                 "project_start": project_start}
     fields.update({key: value for key, value in optional.items() if value is not None})
@@ -653,7 +643,7 @@ def create(root: Path, kind: str, title: str, body: str = "", aliases=None, dire
         return previous
 
 
-def prepare_record_bytes(root, fields, body, *, kinds=KINDS):
+def prepare_record_bytes(root: str | Path, fields: Mapping[str, Any], body: str, *, kinds: Mapping[str, str] = KINDS) -> tuple[Path, bytes]:
     kind = fields["type"]
     check_direction(root, kind, fields.get("direction"))
     header = "".join(f"{k}: {json.dumps(v, ensure_ascii=False)}\n" for k, v in fields.items())
@@ -665,7 +655,7 @@ def prepare_record_bytes(root, fields, body, *, kinds=KINDS):
     return path, data
 
 
-def publish_record(root, fields, body, *, kinds=KINDS):
+def publish_record(root: str | Path, fields: Mapping[str, Any], body: str, *, kinds: Mapping[str, str] = KINDS) -> Path:
     kind = fields["type"]
     check_direction(root, kind, fields.get("direction"))
     header = "".join(f"{k}: {json.dumps(v, ensure_ascii=False)}\n" for k, v in fields.items())
@@ -685,7 +675,7 @@ PENDING_JOURNAL = ".second-brain-forecast-pending.json"
 _TX_CARD_ROOTS = frozenset(("Directions", "Projects", "Notes", "Tasks", "Plans", "People", "Reports", "Archive"))
 
 
-def tx_journal(root):
+def tx_journal(root: str | Path) -> Path:
     return inside_vault(root, PENDING_JOURNAL)
 
 
@@ -703,14 +693,14 @@ def tx_allowed_path(rel: Path) -> bool:
     return rel.parts[:2] == ("Sources", "Processed")
 
 
-def tx_read_journal(root):
+def tx_read_journal(root: str | Path) -> tuple[dict[Path, tuple[bytes | None, str | None]], dict[Path, Path]]:
     journal = tx_journal(root)
     if not journal.exists():
         return {}, {}
     try:
         entries = json.loads(journal.read_bytes())
-        versions = {}
-        paired = {}
+        versions: dict[Path, tuple[bytes | None, str | None]] = {}
+        paired: dict[Path, Path] = {}
         if not isinstance(entries, list) or not entries:
             raise ValueError
         for entry in entries:
@@ -748,11 +738,11 @@ def tx_read_journal(root):
         raise ConflictError(f"Повреждён журнал незавершённого сценария {journal.name}.") from error
 
 
-def previous_versions(root):
+def previous_versions(root: str | Path) -> dict[Path, tuple[bytes | None, str | None]]:
     return tx_read_journal(root)[0]
 
 
-def recover_transaction(root):
+def recover_transaction(root: str | Path) -> None:
     """Restore only our published bytes. Leave an external editor's version intact."""
     versions, paired = tx_read_journal(root)
     if not versions:
@@ -760,7 +750,7 @@ def recover_transaction(root):
     external = []
     external_paths = set()
 
-    def _restore_one(path, before, after_hash):
+    def _restore_one(path: Path, before: bytes | None, after_hash: str | None) -> None:
         if before is None:
             if not path.exists():
                 return
@@ -806,7 +796,7 @@ def recover_transaction(root):
         raise ConflictError("При отмене сценария сохранены внешние правки: " + ", ".join(external))
 
 
-def publish_transaction(root, changes):
+def publish_transaction(root: str | Path, changes: Sequence[tuple[Any, ...]]) -> None:
     """Caller holds the exclusive lock and has verified the full scenario."""
     if not changes:
         return
@@ -852,7 +842,7 @@ def publish_transaction(root, changes):
 
 
 @contextmanager
-def write_lock(root):
+def write_lock(root: str | Path) -> Iterator[None]:
     with vault_lock(root, write=True):
         recover_transaction(root)
         yield
@@ -861,7 +851,7 @@ def write_lock(root):
 _QUOTES_OR_COMMENT = re.compile(rb'''"(?:\\.|[^"\\])*"|'(?:''|[^'])*'|(?:^|\s)(#.*)$''')
 
 
-def editable_scalar(record, header, field):
+def editable_scalar(record: Mapping[str, Any], header: bytes, field: str) -> Any:
     """Read an optional scalar for editing, refusing opaque YAML owned by the user."""
     value = record.get(field)
     number = record["field_lines"].get(field)
@@ -877,14 +867,14 @@ def editable_scalar(record, header, field):
     return value
 
 
-def extract_comment(value):
+def extract_comment(value: bytes) -> bytes:
     for match in _QUOTES_OR_COMMENT.finditer(value.rstrip(b"\r\n")):
         if match[1]:
             return match[1]
     return b""
 
 
-def patch_header(header, record, changes):
+def patch_header(header: bytes, record: Mapping[str, Any], changes: Mapping[str, Any]) -> bytes:
     """Rewrite only requested fields; leave order, unknown YAML and comments intact."""
     if not changes:
         return header
@@ -895,7 +885,7 @@ def patch_header(header, record, changes):
     by_line = {n: k for k, n in record["field_lines"].items()}
     active = None
 
-    def write_field(key, comment=b""):
+    def write_field(key: str, comment: bytes = b"") -> None:
         value = pending.pop(key)
         if value is not None:
             line = f"{key}: {json.dumps(value, ensure_ascii=False)}".encode()
@@ -905,7 +895,7 @@ def patch_header(header, record, changes):
 
     for number, raw in enumerate(lines[1:-1], 2):
         key = by_line.get(number)
-        if key in changes:
+        if key is not None and key in changes:
             active = key
             write_field(key, extract_comment(raw.partition(b":")[2]))
         elif not raw.strip() or raw.lstrip().startswith(b"#"):
@@ -928,13 +918,13 @@ def patch_header(header, record, changes):
     return b"".join([*output, lines[-1]])
 
 
-def markdown_newline(body, header):
+def markdown_newline(body: str, header: bytes) -> str:
     """Use the note's existing line ending when a text editor normalized its input."""
     first = re.search(r"\r\n|\n|\r", body)
     return first[0] if first else header_newline(header)
 
 
-def edit(root: Path, record_id: str, revision: str, changes: dict, *, preserve_newlines=False, with_content=False):
+def edit(root: str | Path, record_id: str, revision: str, changes: Mapping[str, Any], *, preserve_newlines: bool = False, with_content: bool = False) -> Path | tuple[Path, bytes]:
     """Return the edited path, optionally with the exact bytes committed by this operation."""
     root = Path(root).resolve()
     if changes.keys() - (EDITABLE | {"body"}):
@@ -978,5 +968,5 @@ def edit(root: Path, record_id: str, revision: str, changes: dict, *, preserve_n
     return (path, updated) if with_content else path
 
 
-def update(root: Path, record_id: str, body: str, revision: str) -> Path:
-    return edit(root, record_id, revision, {"body": body})
+def update(root: str | Path, record_id: str, body: str, revision: str) -> Path:
+    return cast(Path, edit(root, record_id, revision, {"body": body}))

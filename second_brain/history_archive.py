@@ -7,6 +7,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+from typing import Optional
 
 from . import archive_reader, entry_matcher, evidence, project_updates, state_store, storage
 from .archive_reader import ORIGIN, POINTER, original_lines
@@ -51,9 +52,9 @@ class Entry:
     start: int  # inclusive, zero-based, measured from the first file line
     stop: int   # exclusive
     day: date
-    native: dict = None
+    native: Optional[dict] = None
     linked_block: bool = False
-    footer_line: int = None  # One-based, confirmed to belong to the project.
+    footer_line: Optional[int] = None  # One-based, confirmed to belong to the project.
 
 
 def _legacy_entries(lines, code, heading_at, start, stop, section):

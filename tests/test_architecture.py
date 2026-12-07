@@ -391,11 +391,11 @@ class ArchitectureTests(unittest.TestCase):
 
     def test_layer_zero_and_storage_boundaries(self):
         _, edges = _module_import_graph(PACKAGE_DIR)
-        for leaf in ("fs_ops", "text_utils", "markdown_sections"):
+        for leaf in ("types", "fs_ops", "text_utils", "markdown_sections"):
             self.assertEqual(edges.get(leaf, set()), set(), f"{leaf}.py не должен импортировать модули second_brain")
-        self.assertEqual(edges.get("storage", set()), {"fs_ops"})
-        self.assertEqual(edges.get("plan_transaction", set()), {"storage"})
-        self.assertEqual(edges.get("state_store", set()), {"storage"})
+        self.assertLessEqual(edges.get("storage", set()), {"fs_ops", "types"})
+        self.assertLessEqual(edges.get("plan_transaction", set()), {"storage", "types"})
+        self.assertLessEqual(edges.get("state_store", set()), {"storage", "types"})
 
     def test_no_reverse_layer_imports(self):
         violations = find_reverse_layer_imports(PACKAGE_DIR)

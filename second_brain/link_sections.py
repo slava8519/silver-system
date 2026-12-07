@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import posixpath
 import re
+from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from . import plan_transaction, state_store, storage
@@ -117,7 +118,7 @@ def read_card_id(root: Path, norm_rel: str, allowed_kinds: tuple[str, ...]) -> s
     return None
 
 
-def state_path_map(state_items) -> dict[str, str]:
+def state_path_map(state_items: Any) -> dict[str, str]:
     """Build norm_rel -> id lookup from a Settings/State/ relationship array."""
     mapping: dict[str, str] = {}
     if isinstance(state_items, list):
@@ -131,7 +132,7 @@ def state_path_map(state_items) -> dict[str, str]:
     return mapping
 
 
-def _state_basename_map(state_items) -> dict[str, str]:
+def _state_basename_map(state_items: Any) -> dict[str, str]:
     """Build unique basename -> id lookup for fallback when the containing card moved across folder depths."""
     counts: dict[str, set[str]] = {}
     items = state_items if isinstance(state_items, list) else (list(state_items.values()) if isinstance(state_items, dict) else [])
@@ -173,7 +174,7 @@ def read_clean_bullet_links(
     *,
     allowed_kinds: tuple[str, ...],
     target_prefixes: tuple[str, ...],
-    state_items=None,
+    state_items: Any = None,
     location: str = "карточке",
     allow_plain: bool = False,
 ) -> tuple[dict[str, tuple[int, str]], tuple[int, int, int] | None]:

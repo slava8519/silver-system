@@ -10,31 +10,24 @@ import os
 from pathlib import Path
 import posixpath
 import re
+from typing import Any, Mapping
 import uuid
-from urllib.parse import quote, unquote, urlsplit, urlunsplit
+from urllib.parse import SplitResult, quote, unquote, urlsplit, urlunsplit
 
 from . import inbox_core, cycle_snapshots, entry_matcher, evidence, link_sections, okr_core, okr_progress, people, plan_scope_rules, plan_transaction, plan_tree_core, planning, project_updates, state_store, storage, teams
 from .gantt_group_cards import GROUP_FIELDS
 from .markdown_sections import fenced_lines
+from .types import Record
 
 
 _MANAGED_FOLDERS = (*storage.KINDS.values(), "Tasks")
 _MANAGED_KINDS = {**storage.KINDS, "task": "Tasks"}
 _ALL_CARD_FOLDERS = (*_MANAGED_FOLDERS, "Plans", "People")
-_LINK_REWRITE_FOLDERS = (
-    "Plans", "Tasks", "Projects", "Notes", "Directions", "People",
-    "Settings/Intake", "Settings/Formats", "Settings/Owner.md", "Home.md",
-)
-_ALL_TYPES = {
-    **dict.fromkeys(storage.KINDS, ()),
-    "task": planning.TASK_SCALARS,
-    "plan": (cycle_snapshots.CYCLE_SEAL,),
-    "objective": ("plan_id",),
-    "key_result": okr_core.KR_FIELDS,
-    "gantt_group": GROUP_FIELDS,
-    "person": (),
-    "team": (),
-}
+_LINK_REWRITE_FOLDERS = ("Plans", "Tasks", "Projects", "Notes", "Directions", "People",
+                         "Settings/Intake", "Settings/Formats", "Settings/Owner.md", "Home.md")
+_ALL_TYPES = {**dict.fromkeys(storage.KINDS, ()), "task": planning.TASK_SCALARS, "plan": (cycle_snapshots.CYCLE_SEAL,),
+              "objective": ("plan_id",), "key_result": okr_core.KR_FIELDS, "gantt_group": GROUP_FIELDS,
+              "person": (), "team": ()}
 _ID_MARKER = re.compile(
     r"<!-- (task|predecessor|member|person|team|owner|project|objective)-id: ([A-Za-z0-9._~%\-]+) -->"
 )
@@ -145,7 +138,7 @@ def _header_kind(header: bytes) -> str | None:
     return None
 
 
-def _parse_any_card(path: Path, data: bytes) -> dict | None:
+def _parse_any_card(path: Path, data: bytes) -> Record | None:
     header, _ = _split_frontmatter(data)
     kind = _header_kind(header)
     if kind is None:
@@ -182,7 +175,7 @@ def _raw_header_scalars(header: bytes) -> dict[str, str]:
     return values
 
 
-def _locate_card_in_vault(root: Path, record_id: str, *, folders=_ALL_CARD_FOLDERS) -> list[tuple[Path, bytes, dict, bytes]]:
+def _locate_card_in_vault(root: Path, record_id: str, *, folders=_ALL_CARD_FOLDERS) -> list[tuple[Path, bytes, Record, bytes]]:
     matches = []
     for path in _iter_md_files(root, folders):
         header = storage.read_header(path)
@@ -196,7 +189,7 @@ def _locate_card_in_vault(root: Path, record_id: str, *, folders=_ALL_CARD_FOLDE
     return matches
 
 
-def _locate_managed_card(root: Path, record_id: str) -> tuple[Path, bytes, dict, bytes]:
+def _locate_managed_card(root: Path, record_id: str) -> tuple[Path, bytes, Record, bytes]:
     matches = []
     for path in _iter_md_files(root, _MANAGED_FOLDERS):
         header = storage.read_header(path)
@@ -237,7 +230,7 @@ def _locate_managed_card(root: Path, record_id: str) -> tuple[Path, bytes, dict,
     return matches[0]
 
 
-def _resolve_relative_link(root: Path, src_parent: Path, raw_url: str) -> tuple[str, object] | None:
+def _resolve_relative_link(root: Path, src_parent: Path, raw_url: str) -> tuple[str, SplitResult] | None:
     try:
         parsed = urlsplit(raw_url)
     except ValueError:
@@ -419,6 +412,7 @@ def _archive_target(root: Path, old_rel: str) -> Path:
         candidate = base_dir / f"{short_stem}{tag}"
         if not os.path.lexists(candidate):
             return candidate
+    raise AssertionError("unreachable")
 
 
 def _safe_id_suffix(record_id: str) -> str:
@@ -494,11 +488,11 @@ def _scan_file_references(
     record = None if is_owner_profile else _parse_any_card(src_path, raw)
     reasons: list[str] = []
 
+    header_fields: Mapping[str, Any] = {}
     if is_owner_profile:
         card_id = None
         card_type = "owner_profile"
         card_title = _extract_heading(text) or "Профиль владельца"
-        header_fields = {}
     elif record is not None:
         card_id = record["id"]
         card_type = record["type"]
@@ -947,7 +941,7 @@ def rename_record(
                     compact_entries = s_data.get(entry_map_key)
                     if not isinstance(compact_entries, dict):
                         continue
-                    owner_card_info = rewritten_cards_by_id.get(s_data.get("id"))
+                    owner_card_info = rewritten_cards_by_id.get(s_data["id"]) if isinstance(s_data.get("id"), str) else None
                     owner_is_clean = False
                     owner_dir = None
                     if owner_card_info is not None:
@@ -1037,8 +1031,8 @@ def rename_record(
         }
         if dry_run:
             return result
-
         case_only = False
+        tx_ops: list[tuple[Any, ...]]
         if old_path == new_path:
             tx_ops = [(old_path, old_bytes, new_bytes), *pending_link_updates]
         elif os.path.lexists(new_path):
@@ -1503,7 +1497,7 @@ def _prepare_owner_update(
     if is_legacy:
         teams.strip_legacy_owner_markers(owner_lines)
     owner_after = "".join(owner_lines).encode("utf-8")
-    existing_state = state_store.read_state(root, "owner", "profile") or {}
+    existing_state: Mapping[str, Any] = state_store.read_state(root, "owner", "profile") or {}
     hist = list(existing_state.get("history", [])) if isinstance(existing_state.get("history"), list) else []
     hist.append({
         "updated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -1653,7 +1647,7 @@ def merge_people(
         parsed_keep, _ = storage.parse_record(keep_path, keep_after, kinds={"person"})
         keep_state_ops = []
         keep_state_bytes = state_store.UNSET
-        keep_state_updates = {}
+        keep_state_updates: dict[str, Any] = {}
         if keep_state_facts:
             keep_state_updates["facts"] = keep_state_facts
         if clear_keep_manager:

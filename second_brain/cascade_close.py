@@ -7,23 +7,12 @@ from datetime import date as date_cls, datetime, timezone
 import hashlib
 import json
 from pathlib import Path
+from typing import Any, Mapping
 
-from . import (
-    cycles,
-    direction_overview,
-    evidence,
-    okr,
-    okr_criteria,
-    okr_links,
-    okr_readiness,
-    plan_core,
-    plan_tree_core,
-    planning,
-    schedule,
-    state_store,
-    storage,
-)
+from . import (cycles, direction_overview, evidence, okr, okr_criteria, okr_links, okr_readiness,
+               plan_core, plan_tree_core, planning, schedule, state_store, storage)
 from .okr_core import measured_date, require_line, valid_revision
+from .types import EvidenceRef, Record
 
 
 def _validate_bool(value, name: str) -> bool:
@@ -41,7 +30,7 @@ def _prepare_resolution_request(
     source: dict | None,
     actor: str,
     owner_confirmed: bool,
-) -> tuple[str, str, str | None, dict | None]:
+) -> tuple[str, str, str | None, EvidenceRef | None]:
     status = storage.validate_resolution(resolution)
     if status is None:
         raise ValueError("Укажите статус закрытия: measured, accepted_by_stakeholder или cancelled.")
@@ -56,13 +45,13 @@ def _prepare_resolution_request(
             raise ValueError("Для приёмки заказчиком (accepted_by_stakeholder) укажите краткое основание решения.")
     elif source is None and not (clean_reason and (actor == "manual" or owner_confirmed)):
         raise ValueError("Укажите источник решения или пояснение с подтверждением владельца.")
-    checked_source = None
+    checked_source: EvidenceRef | None = None
     if source is not None:
         checked_source, _ = evidence.verify_source_line(root, source, allow_originals=True)
     return status, res_date, clean_reason, checked_source
 
 
-def _is_task_already_closed(record: dict, resolution: dict | None) -> bool:
+def _is_task_already_closed(record: Mapping[str, Any], resolution: dict | None) -> bool:
     if record.get("completed"):
         return True
     if record.get("resolution") == "cancelled":
@@ -76,13 +65,13 @@ def _prepare_task_close(
     root: Path,
     path: Path,
     raw: bytes,
-    record: dict,
+    record: Mapping[str, Any],
     header: bytes,
     *,
     status: str,
     res_date: str,
     reason: str | None,
-    checked_source: dict | None,
+    checked_source: EvidenceRef | None,
     actor: str,
     owner_confirmed: bool,
     stamp: str,
@@ -97,7 +86,7 @@ def _prepare_task_close(
     before_completed = record.get("completed")
     before_resolution = record.get("resolution")
 
-    header_changes = {}
+    header_changes: dict[str, Any] = {}
     if before_resolution != status:
         header_changes["resolution"] = status
     if before_completed != target_completed:
@@ -183,13 +172,13 @@ def _prepare_project_close(
     root: Path,
     path: Path,
     raw: bytes,
-    record: dict,
+    record: Mapping[str, Any],
     header: bytes,
     *,
     status: str,
     res_date: str,
     reason: str | None,
-    checked_source: dict | None,
+    checked_source: EvidenceRef | None,
     actor: str,
     owner_confirmed: bool,
     stamp: str,
@@ -197,7 +186,7 @@ def _prepare_project_close(
     """Prepare atomic Markdown + Settings/State mutations for closing one project."""
     rel = path.relative_to(root).as_posix()
     new_project_status = "cancelled" if status == "cancelled" else "done"
-    header_changes = {}
+    header_changes: dict[str, Any] = {}
     if record.get("status") != new_project_status:
         header_changes["status"] = new_project_status
     if record.get("resolution") != status:
@@ -395,7 +384,7 @@ def close_with_cascade(
             if t_rec.get("project"):
                 tasks_by_project[t_rec["project"]].append(t_rec["id"])
 
-        all_projects: dict[str, tuple[Path, bytes, dict, bytes]] = {}
+        all_projects: dict[str, tuple[Path, bytes, Record, bytes]] = {}
         for p_path in storage.iter_markdown_paths(root, folders=(storage.KINDS["project"],)):
             p_raw = p_path.read_bytes()
             try:
@@ -525,7 +514,7 @@ def close_with_cascade(
                 task_previews.append({**row_info, "willUpdate": True})
 
         # Determine which related projects can safely be closed.
-        projects_to_close: list[tuple[Path, bytes, dict, bytes]] = []
+        projects_to_close: list[tuple[Path, bytes, Record, bytes]] = []
         project_previews: list[dict] = []
         new_proj_status = "cancelled" if status == "cancelled" else "done"
         for pid in candidate_project_ids:
@@ -628,7 +617,7 @@ def close_with_cascade(
                 okr_criteria.event_to_state(e) for e in new_events
             ]
             # Validate full criteria event stream before committing
-            check_criteria = {}
+            check_criteria: dict[str, Any] = {}
             for item in all_events:
                 okr_criteria.replay_event(check_criteria, item)
             s_path, s_before, s_after = state_store.prepare_domains(

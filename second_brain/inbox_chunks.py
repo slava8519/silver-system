@@ -9,25 +9,11 @@ from pathlib import Path
 import re
 import secrets
 import time
+from typing import Any, Mapping
 import unicodedata
 
-from . import (
-    batch,
-    brief,
-    cycles,
-    direction_overview,
-    inbox,
-    inbox_core,
-    okr,
-    okr_links,
-    people,
-    planning,
-    project_layout,
-    routing,
-    state_store,
-    storage,
-    teams,
-)
+from . import (batch, brief, cycles, direction_overview, inbox, inbox_core, okr, okr_links,
+               people, planning, project_layout, routing, state_store, storage, teams)
 
 _CHUNK_ID_RE = re.compile(r"^chk_[0-9a-f]{12}$")
 _SESSION_TTL_SECONDS = 24 * 3600
@@ -104,7 +90,7 @@ def _load_session(root: Path, chunk_id: str) -> dict:
     return data
 
 
-def _brief_and_desk_count(root: Path, record: dict) -> tuple[str | None, int]:
+def _brief_and_desk_count(root: Path, record: Mapping[str, Any]) -> tuple[str | None, int]:
     try:
         _, entries, _ = project_layout.parse_layout(record, root=root)
     except ValueError:
@@ -236,7 +222,7 @@ def prepare_chunk(
     if type(include_krs) is not bool:
         raise ValueError("Параметр include_krs должен быть логическим значением.")
 
-    root = inbox_core.ensure_inbox_folders(root)
+    root = Path(inbox_core.ensure_inbox_folders(root))
     with storage.vault_lock(root, write=False):
         target = _select_target(root, path)
         if target["status"] != "ok":
@@ -344,7 +330,7 @@ def prepare_chunk(
             code = f"P{idx}"
             proj_code_by_id[pid] = code
             d_id = p_rec.get("direction")
-            d_code = dir_code_by_id.get(d_id)
+            d_code = dir_code_by_id.get(d_id) if d_id else None
             eff_rev = state_store.effective_revision(root, "project", pid, p_rec["revision"])
             summary, _ = _brief_and_desk_count(root, p_rec)
             session_projects[code] = {
@@ -599,7 +585,7 @@ def apply_chunk(
     if suggestions is not None and not isinstance(suggestions, list):
         raise ValueError("Параметр suggestions должен быть списком предложений.")
 
-    root = inbox_core.ensure_inbox_folders(root)
+    root = Path(inbox_core.ensure_inbox_folders(root))
     session = _load_session(root, chunk_id)
     win_start, win_end = session["window"]
     digest = session["revision"]

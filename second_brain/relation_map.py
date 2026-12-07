@@ -1,6 +1,7 @@
 """Paged, one-hop views of relationships explicitly recorded in Markdown."""
 from collections import defaultdict
 from dataclasses import dataclass
+from typing import Optional
 
 from . import brief, planning, storage
 from .text_utils import normalize
@@ -32,7 +33,7 @@ class Edge:
     kind: str
     relation: str
     source: dict
-    snapshot: dict = None
+    snapshot: Optional[dict] = None
 
 
 def _plan_links(record, closed, *, root=None):

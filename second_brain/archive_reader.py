@@ -1,10 +1,13 @@
 """Read immutable quarterly project and monthly direction history parts linked by their owner card."""
 
+from __future__ import annotations
+
 from collections import Counter
 from hashlib import sha256
 import json
-from pathlib import Path
+from pathlib import Path, PurePath
 import re
+from typing import Any, Iterator, Mapping, Sequence
 from urllib.parse import quote, unquote
 
 from . import project_layout, state_store, storage
@@ -22,27 +25,27 @@ POINTER = "<!-- brain-history-archive: "
 ORIGIN = "<!-- brain-history-origin: "
 
 
-def base_for(owner_type):
+def base_for(owner_type: str) -> Path:
     return DIRECTION_BASE if owner_type == "direction" else BASE
 
 
-def part_pattern_for(owner_type):
+def part_pattern_for(owner_type: str) -> re.Pattern[str]:
     return _MONTH_PART if owner_type == "direction" else _QUARTER_PART
 
 
-def content_revision(raw):
+def content_revision(raw: str) -> str:
     """Fingerprint all text and coordinates without depending on the archive's own digest."""
     lines = raw.splitlines(keepends=True)
     return sha256("".join(POINTER + line[len(line.rstrip("\r\n")):] if line.startswith(POINTER) else line
                           for line in lines).encode()).hexdigest()
 
 
-def owner_folder(identifier):
+def owner_folder(identifier: str) -> str:
     encoded = quote(identifier, safe="")
     return "%2E" + encoded[1:] if encoded.startswith(".") else encoded
 
 
-def archive_kind(relative):
+def archive_kind(relative: str | PurePath) -> str | None:
     path = Path(relative)
     if len(path.parts) != 4 or owner_folder(unquote(path.parent.name)) != path.parent.name:
         return None
@@ -53,21 +56,31 @@ def archive_kind(relative):
     return None
 
 
-def archive_path(relative):
+def archive_path(relative: str | PurePath) -> bool:
     return archive_kind(relative) is not None
 
 
-def archive_state_key(relative):
+def archive_state_key(relative: str | PurePath) -> str:
     """Deterministic collision-free Archive/State/history/ key for an archive file path."""
     return sha256(Path(relative).as_posix().encode("utf-8")).hexdigest()
 
 
-def _validate_pointer_item(owner, item, expected_base, result, counts, *, allow_identical_dup=False):
+def _validate_pointer_item(
+    owner: Mapping[str, Any],
+    item: Any,
+    expected_base: Path,
+    result: dict[str, dict[str, Any]],
+    counts: Counter[str],
+    *,
+    allow_identical_dup: bool = False,
+) -> None:
     if not isinstance(item, dict):
         raise ValueError
     relative = item["path"]
-    rel_path = Path(relative) if isinstance(relative, str) else None
-    if (not isinstance(relative, str) or not archive_path(relative) or rel_path.as_posix() != relative
+    if not isinstance(relative, str) or not archive_path(relative):
+        raise ValueError
+    rel_path = Path(relative)
+    if (rel_path.as_posix() != relative
             or rel_path.parent.parent != expected_base
             or rel_path.parent.name != owner_folder(owner["id"])
             or not re.fullmatch("[0-9a-f]{64}", item["sha256"])
@@ -85,9 +98,9 @@ def _validate_pointer_item(owner, item, expected_base, result, counts, *, allow_
     counts[item["plan"]] += 1
 
 
-def pointers(owner, *, root=None):
-    result = {}
-    counts = Counter()
+def pointers(owner: Mapping[str, Any], *, root: str | Path | None = None) -> dict[str, dict[str, Any]]:
+    result: dict[str, dict[str, Any]] = {}
+    counts: Counter[str] = Counter()
     owner_type = owner.get("type", "project")
     expected_base = base_for(owner_type)
     if root is not None and owner_type in ("project", "direction") and owner.get("id"):
@@ -120,7 +133,7 @@ def pointers(owner, *, root=None):
     return result
 
 
-def original_lines(lines, meta):
+def original_lines(lines: Sequence[str], meta: Mapping[str, Any]) -> list[str]:
     """Restore bytes of citation lines before resolving old source hashes."""
     result = list(lines)
     for key, value in meta.get("originalLines", {}).items():
@@ -131,19 +144,19 @@ def original_lines(lines, meta):
     return result
 
 
-def original_citation(record, number, ref):
+def original_citation(record: Mapping[str, Any], number: int, ref: str | None) -> str | None:
     """Return the authenticated pre-rotation wording when this hash requests it."""
     if not ref:
         return None
     original = record.get("archiveOrigin", {}).get("originalLines", {}).get(str(number))
-    if original is not None:
+    if isinstance(original, str):
         text = original.rstrip("\r\n")
         if sha256(text.encode()).hexdigest() == ref:
             return text
     return None
 
 
-def _read(root, owner_path, owner, relative, pointer):
+def _read(root: Path, owner_path: Path, owner: Mapping[str, Any], relative: str, pointer: Mapping[str, Any]) -> dict[str, Any]:
     raw = storage.inside_vault(root, relative).read_bytes()
     digest = sha256(raw).hexdigest()
     text = raw.decode("utf-8")
@@ -182,7 +195,7 @@ def _read(root, owner_path, owner, relative, pointer):
         if "entries" in origin:
             project_layout.validate_entries(origin["entries"])
         original = original_lines(lines, origin)
-        occupied = set()
+        occupied: set[int] = set()
         for span in origin["ranges"]:
             a, b, at = (span[k] for k in ("start", "end", "archiveStart"))
             if any(type(n) is not int for n in (a, b, at)) or a < 1 or b < a or at < 2 or at+b-a > len(lines):
@@ -203,7 +216,7 @@ def _read(root, owner_path, owner, relative, pointer):
             "archiveOrigin": origin, "raw": text, "body": body, "body_start": body_start, "field_lines": {}}
 
 
-def read_path(root, path, *, owner=None):
+def read_path(root: str | Path, path: str | PurePath, *, owner: tuple[Path, Mapping[str, Any]] | None = None) -> dict[str, Any]:
     root = Path(root).resolve()
     path = Path(path)
     relative = (path.relative_to(root) if path.is_absolute() else path).as_posix()
@@ -222,32 +235,32 @@ def read_path(root, path, *, owner=None):
     raise FileNotFoundError("Ссылка на архив истории отсутствует в карточке.")
 
 
-def is_archive_id(identifier):
+def is_archive_id(identifier: str) -> bool:
     if not identifier.startswith("history:"):
         return False
     owner, _, stem = identifier[len("history:"):].rpartition(":")
     return bool(owner and (_QUARTER_PART.fullmatch(stem + ".md") or _MONTH_PART.fullmatch(stem + ".md")))
 
 
-def by_id(root, identifier):
+def by_id(root: str | Path, identifier: str) -> dict[str, Any]:
     owner_id, stem = identifier[len("history:"):].rsplit(":", 1)
     base = DIRECTION_BASE if _MONTH_PART.fullmatch(stem + ".md") else BASE
     return read_path(root, base / owner_folder(owner_id) / (stem + ".md"))
 
 
-def parts(root, path, owner, *, warnings=None):
+def parts(root: str | Path, path: Path, owner: Mapping[str, Any], *, warnings: list[str] | None = None) -> Iterator[tuple[Path, dict[str, Any]]]:
     for relative, pointer in pointers(owner, root=root).items():
         try:
-            archived = _read(root, path, owner, relative, pointer)
+            archived = _read(Path(root), path, owner, relative, pointer)
         except (OSError, ValueError):
             if warnings is None:
                 raise
             warnings.append(f"Часть истории недоступна. Проверьте архив {relative}.")
             continue
-        yield root / relative, archived
+        yield Path(root) / relative, archived
 
 
-def visible_lines(record):
+def visible_lines(record: Mapping[str, Any]) -> dict[int, str]:
     state_entries = record.get("archiveOrigin", {}).get("entries")
     _, hidden = project_layout.projection(record, state_entries=state_entries)
     lines = record["body"].splitlines()
@@ -261,13 +274,14 @@ def visible_lines(record):
     return result
 
 
-def latest_plan(project, *, root=None):
+def latest_plan(project: Mapping[str, Any], *, root: str | Path | None = None) -> str | None:
     """New rotations insert their pointers before the previously published parts."""
     first = next(iter(pointers(project, root=root).values()), {})
-    return first.get("plan")
+    plan = first.get("plan")
+    return plan if isinstance(plan, str) else None
 
 
-def _retained_line(span, number, candidates, raw):
+def _retained_line(span: Mapping[str, Any], number: int, candidates: Sequence[int], raw: Sequence[str]) -> int | None:
     """Locate a retained passage by hashing its complete, unmodified original range."""
     offset = number - span["start"]
     length = span["end"] - span["start"] + 1
@@ -283,9 +297,17 @@ def _retained_line(span, number, candidates, raw):
     return positions[0] if len(positions) == 1 else None
 
 
-def citation_line(root, path, project, number, ref, candidates, archive_plan=None):
+def citation_line(
+    root: Path,
+    path: Path,
+    project: Mapping[str, Any],
+    number: int,
+    ref: str,
+    candidates: Sequence[int],
+    archive_plan: str | None = None,
+) -> tuple[Path, Mapping[str, Any], int]:
     """Follow old coordinates through rotations, including unchanged duplicate sentences."""
-    groups = {}
+    groups: dict[str, list[tuple[str, dict[str, Any]]]] = {}
     for relative, pointer in pointers(project, root=root).items():
         groups.setdefault(pointer["plan"], []).append((relative, pointer))
     if archive_plan and archive_plan not in groups:
@@ -309,7 +331,7 @@ def citation_line(root, path, project, number, ref, candidates, archive_plan=Non
             if record["type"] in ARCHIVE_TYPES and n in visible_lines(record):
                 return root / record["path"], record, n
         raise storage.ConflictError("Строка источника изменилась. Задайте вопрос ещё раз.")
-    possible = []
+    possible: list[tuple[Path, Mapping[str, Any], int]] = []
     retained_coordinate = False
     raw = project["raw"].splitlines(keepends=True)
     for files in reversed(pending):
@@ -360,18 +382,18 @@ def citation_line(root, path, project, number, ref, candidates, archive_plan=Non
     return possible[0]
 
 
-def _retained_start(lines, span, intact):
+def _retained_start(lines: Mapping[int, tuple[str, Mapping[str, Any], int]], span: Mapping[str, Any], intact: bool) -> int | None:
     """Find the authenticated original passage in a possibly edited, sparse revision."""
     width = span["end"] - span["start"] + 1
     if width < 1 or width > len(lines):
         return None
 
-    def matches(at):
+    def matches(at: int) -> bool:
         try:
             text = "".join(lines[i][0] for i in range(at, at + width))
         except KeyError:
             return False
-        return sha256(text.encode()).hexdigest() == span["sha256"]
+        return bool(sha256(text.encode()).hexdigest() == span["sha256"])
 
     predicted = span["currentStart"]
     found = predicted if matches(predicted) else None
@@ -387,19 +409,21 @@ def _retained_start(lines, span, intact):
     return found
 
 
-def revision_line(root, path, project, revision, number):
+def revision_line(root: Path, path: Path, project: Mapping[str, Any], revision: str, number: int) -> tuple[str, Mapping[str, Any], int] | None:
     """Reconstruct the cited source coordinate, keeping its actual present-day location."""
-    groups = {}
+    groups: dict[str, list[tuple[str, dict[str, Any]]]] = {}
     for relative, pointer in pointers(project, root=root).items():
         groups.setdefault(Path(relative).stem[8:], []).append((relative, pointer))
     if revision not in groups:
         return None
-    active = {n: (text, project, n) for n, text in enumerate(project["raw"].splitlines(keepends=True), 1)}
-    content = content_revision(project["raw"])
+    active: dict[int, tuple[str, Mapping[str, Any], int]] = {
+        n: (text, project, n) for n, text in enumerate(project["raw"].splitlines(keepends=True), 1)
+    }
+    content: str | None = content_revision(project["raw"])
     # New rotations insert their pointers ahead of the previous parts. Reconstruct
     # newer original revisions first so a retained passage can span later moves.
     for original_revision, files in groups.items():
-        previous = {}
+        previous: dict[int, tuple[str, Mapping[str, Any], int]] = {}
         prior_content = None
         for relative, pointer in files:
             part = _read(root, path, project, relative, pointer)

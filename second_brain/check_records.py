@@ -99,7 +99,7 @@ def _kind(data):
         if sep and key == b"type":
             types.append(raw)
     if b"id" not in fields and b"schema_version" not in fields:
-        return None  # type: note occurs in ordinary Obsidian frontmatter too.
+        return None  # YAML "type: note" occurs in ordinary Obsidian frontmatter too.
     for raw in types:
         value = storage.parse_scalar(raw.decode())
         if value in _FIELDS:

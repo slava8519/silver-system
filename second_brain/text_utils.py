@@ -6,6 +6,7 @@ Layer 0 module: pure Python stdlib with zero imports from other second_brain mod
 from __future__ import annotations
 
 import re
+from typing import Iterator
 import unicodedata
 
 
@@ -31,11 +32,11 @@ ENDINGS = (
 _LONG_STEM_ENDINGS = ("ил", "ал", "ял", "ел")
 
 
-def normalize(text):
+def normalize(text: str) -> str:
     return unicodedata.normalize("NFKC", text).casefold().replace("ё", "е")
 
 
-def word_stems(text):
+def word_stems(text: str) -> Iterator[str]:
     """Yield normalized search terms in order, keeping phrase boundaries comparable."""
     for word in WORD_RE.findall(normalize(text)):
         if word in STOP_WORDS:

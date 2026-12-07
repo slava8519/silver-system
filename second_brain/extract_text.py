@@ -352,9 +352,9 @@ def _extract_xlsx(file_path: Path, *, max_pages: int = DEFAULT_MAX_PAGES) -> dic
                     continue
                 title = el.attrib.get("name") or f"Sheet {len(sheets) + 1}"
                 rid = next((v for k, v in el.attrib.items() if _local_tag(k) == "id"), None)
-                target = rels.get(rid or "")
-                if target and target in names:
-                    sheets.append((title, target))
+                sheet_target = rels.get(rid or "")
+                if sheet_target and sheet_target in names:
+                    sheets.append((title, sheet_target))
         if not sheets:
             ws_files = sorted(
                 (n for n in names if n.startswith("xl/worksheets/") and n.endswith(".xml")),
@@ -526,13 +526,13 @@ def _extract_pptx(file_path: Path, *, max_pages: int = DEFAULT_MAX_PAGES) -> dic
         names = set(zf.namelist())
         slides = sorted(
             (n for n in names if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)),
-            key=lambda s: int(re.search(r"(\d+)", Path(s).stem).group(1)),
+            key=lambda s: int(re.sub(r"\D+", "", Path(s).stem) or 0),
         )
         total_pages = len(slides)
         selected = slides[:max_pages]
         pages = []
         for idx, slide_xml in enumerate(selected, 1):
-            slide_num = re.search(r"(\d+)", Path(slide_xml).stem).group(1)
+            slide_match = re.search(r"(\d+)", Path(slide_xml).stem); slide_num = slide_match.group(1) if slide_match else ""
             body = _slide_text(_safe_zip_read(zf, slide_xml, budget))
             notes_path = f"ppt/notesSlides/notesSlide{slide_num}.xml"
             if notes_path in names:

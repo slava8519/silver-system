@@ -516,7 +516,7 @@ def list_people(
         else:
             target_units = {team_id}
 
-    person_units = {}
+    person_units: dict[str, list] = {}
     for tid, unit in sorted(teams_map.items(), key=lambda kv: (kv[1]["name"].casefold(), kv[0])):
         lead_set = set(unit.get("leadIds", ()))
         mem_set = set(unit.get("memberIds", ()))

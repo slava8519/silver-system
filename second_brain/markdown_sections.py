@@ -1,16 +1,18 @@
 """Keep fenced Markdown examples outside the sections managed by card editors."""
 
+from __future__ import annotations
+
 from bisect import bisect_right
 from collections import Counter
 from hashlib import sha256
 import re
-from typing import NamedTuple
+from typing import Iterator, NamedTuple, Sequence
 
 
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)")
 
 
-def fenced_lines(lines, *, comments=False):
+def fenced_lines(lines: Sequence[str], *, comments: bool = False) -> tuple[set[int], int]:
     """Return the protected line indices and a safe position for appending new sections."""
     code = set()
     fence = ""
@@ -38,7 +40,9 @@ def fenced_lines(lines, *, comments=False):
     return code, opening
 
 
-def write_section_row(body, heading, marker, entry, newline, *, index=None):
+def write_section_row(
+    body: str, heading: str, marker: str, entry: str | None, newline: str, *, index: int | None = None
+) -> str:
     """Keep marked list rows in their section, in their original journal order."""
     lines = body.splitlines(keepends=True)
     fenced, append_at = fenced_lines(lines, comments=True)
@@ -76,7 +80,7 @@ def write_section_row(body, heading, marker, entry, newline, *, index=None):
 _INLINE_OR_COMMENT = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|\\[\\<%`]|(?P<opener><!--|%%)")
 
 
-def has_marker(line, marker):
+def has_marker(line: str, marker: str) -> bool:
     """Recognize a trailing metadata comment outside literal code and other comments."""
     at = line.rfind(marker)
     if at < 0:
@@ -97,7 +101,7 @@ def has_marker(line, marker):
     return False
 
 
-def prose_lines(lines, *, keep_markers=()):
+def prose_lines(lines: Sequence[str], *, keep_markers: tuple[str, ...] = ()) -> Iterator[tuple[int, str]]:
     """Yield visible prose with source line indices, omitting comments and fenced examples."""
     fence = ""
     closer = ""
@@ -136,13 +140,13 @@ def prose_lines(lines, *, keep_markers=()):
                 yield index, text
 
 
-def _body_start(lines):
+def _body_start(lines: Sequence[str]) -> int:
     if lines and lines[0] == "---":
         return next((i + 1 for i in range(1, len(lines)) if lines[i] in ("---", "...")), 0)
     return 0
 
 
-def quote_is_visible(lines, number, quote):
+def quote_is_visible(lines: Sequence[str], number: int, quote: str) -> bool:
     """Check a one-based citation against Markdown prose or an explicitly cited property."""
     body = _body_start(lines)
     if number <= body:
@@ -159,7 +163,7 @@ _LIST_ITEM = re.compile(r"^\s*(?:[-+*]|\d+[.)])\s")
 _TABLE_TOKEN = re.compile(r"\\.|\[\[[^\]]*\]\]|(?<!`)(?P<ticks>`+)(?!`).+?(?<!`)(?P=ticks)(?!`)|\|")
 
 
-def _table_starts(header, separator):
+def _table_starts(header: str, separator: str) -> bool:
     if "|" not in header or "|" not in separator or "-" not in separator:
         return False
     columns = separator.strip().strip("|").split("|")
@@ -170,7 +174,7 @@ def _table_starts(header, separator):
     return width == len(columns)
 
 
-def headings(lines, *, start=0):
+def headings(lines: Sequence[str], *, start: int = 0) -> dict[int, tuple[int, str, int]]:
     """Map an ATX/Setext heading's first line to (level, title, first body line).
 
     Coordinates are zero-based. Setext underlining can close a multi-line
@@ -216,17 +220,18 @@ def headings(lines, *, start=0):
 
 
 class SectionIndex(NamedTuple):
-    numbers: list
-    locations: dict
-    headings: dict
-    lines: list
+    numbers: list[int]
+    locations: dict[int, tuple[str, str]]
+    headings: dict[int, tuple[int, str, int]]
+    lines: Sequence[str]
 
 
-def section_index(lines, *, start=None):
+def section_index(lines: Sequence[str], *, start: int | None = None) -> SectionIndex:
     """Index heading paths and distinguish repeated sibling headings by occurrence."""
     if start is None:
         start = _body_start(lines)
-    rows, parents = [], []
+    rows: list[tuple[int, int, str]] = []
+    parents: list[tuple[int, int]] = []
     parsed = headings(lines, start=start)
     for index, (level, title, _) in parsed.items():
         while parents and parents[-1][0] >= level:
@@ -235,7 +240,7 @@ def section_index(lines, *, start=None):
         rows.append((index + 1, parent, title))
         parents.append((level, index + 1))
     totals = Counter((parent, title) for _, parent, title in rows)
-    seen = Counter()
+    seen: Counter[tuple[int, str]] = Counter()
     numbers = [0]
     locations = {0: ("", "")}
     for number, parent, title in rows:
@@ -249,11 +254,11 @@ def section_index(lines, *, start=None):
     return SectionIndex(numbers, locations, parsed, lines)
 
 
-def section_at(index, number):
+def section_at(index: SectionIndex, number: int) -> tuple[str, str]:
     return index.locations[index.numbers[bisect_right(index.numbers, number) - 1]]
 
 
-def section_fingerprint(index, number, *, unique=False, project=False):
+def section_fingerprint(index: SectionIndex, number: int, *, unique: bool = False, project: bool = False) -> str:
     """Bind a quote to its heading; a unique line may follow an isolated heading rename."""
     title, position = section_at(index, number)
     primary = sha256((title + "\0" + position).encode()).hexdigest()
@@ -283,7 +288,7 @@ def section_fingerprint(index, number, *, unique=False, project=False):
     return primary + "." + sha256("\n".join(outline).encode()).hexdigest()
 
 
-def same_section(saved, current):
+def same_section(saved: str, current: str) -> bool:
     name, _, outline = saved.partition(".")
     current_name, _, current_outline = current.partition(".")
     return name == current_name or bool(outline and outline == current_outline)

@@ -8,11 +8,13 @@ from __future__ import annotations
 from codecs import BOM_UTF8
 from contextlib import contextmanager, suppress
 import errno
+import importlib
 import os
-from pathlib import Path
+from pathlib import Path, PurePath
 import stat
 import tempfile
 import threading
+from typing import Any, Iterator
 
 
 class ConflictError(ValueError):
@@ -27,7 +29,7 @@ class UnsupportedSchema(ValueError):
     """A managed record whose schema cannot be read by this version."""
 
 
-def inside_vault(root, relative):
+def inside_vault(root: str | Path, relative: str | PurePath) -> Path:
     path = Path(root)
     for part in Path(relative).parts:
         path = path / part
@@ -37,7 +39,7 @@ def inside_vault(root, relative):
 
 
 @contextmanager
-def staged_write(path, data):
+def staged_write(path: Path, data: bytes) -> Iterator[Path]:
     fd, name = tempfile.mkstemp(prefix=".brain-", suffix=".tmp", dir=path.parent)
     try:
         with os.fdopen(fd, "wb") as stream:
@@ -56,7 +58,7 @@ LINK_FALLBACK_ERRNOS = frozenset(
 )
 
 
-def link_exclusive(staged, target):
+def link_exclusive(staged: str | Path, target: str | Path) -> None:
     """Link staged to target exclusively, with an O_EXCL fallback for cloud/exFAT filesystems."""
     try:
         os.link(staged, target)
@@ -93,7 +95,7 @@ def link_exclusive(staged, target):
 _WIN_LOCKFILE_EXCLUSIVE_LOCK = 0x00000002
 
 
-def _win_overlapped():
+def _win_overlapped() -> Any:
     import ctypes
 
     class _OVERLAPPED(ctypes.Structure):
@@ -108,38 +110,40 @@ def _win_overlapped():
     return _OVERLAPPED()
 
 
-def _win_lock(fd, *, write):
+def _win_lock(fd: int, *, write: bool) -> None:
     """Acquire a real shared or exclusive blocking file lock on Windows via LockFileEx."""
     import ctypes
-    import msvcrt
 
-    handle = msvcrt.get_osfhandle(fd)
+    ctypes_mod: Any = ctypes
+    msvcrt_mod: Any = importlib.import_module("msvcrt")
+    handle = msvcrt_mod.get_osfhandle(fd)
     overlapped = _win_overlapped()
     flags = _WIN_LOCKFILE_EXCLUSIVE_LOCK if write else 0
-    ok = ctypes.windll.kernel32.LockFileEx(
-        ctypes.c_void_p(handle),
-        ctypes.c_uint32(flags),
-        ctypes.c_uint32(0),
-        ctypes.c_uint32(1),
-        ctypes.c_uint32(0),
-        ctypes.byref(overlapped),
+    ok = ctypes_mod.windll.kernel32.LockFileEx(
+        ctypes_mod.c_void_p(handle),
+        ctypes_mod.c_uint32(flags),
+        ctypes_mod.c_uint32(0),
+        ctypes_mod.c_uint32(1),
+        ctypes_mod.c_uint32(0),
+        ctypes_mod.byref(overlapped),
     )
     if not ok:
-        raise ctypes.WinError()
+        raise ctypes_mod.WinError()
 
 
-def _win_unlock(fd):
+def _win_unlock(fd: int) -> None:
     import ctypes
-    import msvcrt
 
-    handle = msvcrt.get_osfhandle(fd)
+    ctypes_mod: Any = ctypes
+    msvcrt_mod: Any = importlib.import_module("msvcrt")
+    handle = msvcrt_mod.get_osfhandle(fd)
     overlapped = _win_overlapped()
-    ctypes.windll.kernel32.UnlockFileEx(
-        ctypes.c_void_p(handle),
-        ctypes.c_uint32(0),
-        ctypes.c_uint32(1),
-        ctypes.c_uint32(0),
-        ctypes.byref(overlapped),
+    ctypes_mod.windll.kernel32.UnlockFileEx(
+        ctypes_mod.c_void_p(handle),
+        ctypes_mod.c_uint32(0),
+        ctypes_mod.c_uint32(1),
+        ctypes_mod.c_uint32(0),
+        ctypes_mod.byref(overlapped),
     )
 
 
@@ -147,7 +151,7 @@ HELD_LOCKS = threading.local()
 
 
 @contextmanager
-def vault_lock(root, *, write):
+def vault_lock(root: str | Path, *, write: bool) -> Iterator[None]:
     # A separate lock inode survives replacement of the record; the OS releases
     # the lock on process exit, even if the process is killed.
     lock = inside_vault(root, ".second-brain.lock")

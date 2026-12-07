@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 from . import (
     brief,
@@ -117,7 +118,7 @@ class OffplanGantt:
             task_cards = {}
             task_rows_by_id = {}
             project_directions = {pid: rec.get("direction") for pid, (_, rec) in all_projects.items()}
-            sources_cache = {}
+            sources_cache: dict[Path, Any] = {}
             for t_path, _, t_rec, _ in self.planning.entries("task"):
                 task_cards[t_rec["id"]] = (t_path, t_rec)
             for tid, (t_path, t_rec) in task_cards.items():
@@ -173,7 +174,7 @@ class OffplanGantt:
                         planned_project_ids.add(t_row["project"])
 
             active_krs = []
-            plan_kr_count = defaultdict(int)
+            plan_kr_count: defaultdict[str, int] = defaultdict(int)
             for _, _, kr_rec, _ in self.results.entries():
                 goal = obj_by_id.get(kr_rec.get("objective_id"))
                 if not goal or goal["planId"] not in active_plan_ids:
@@ -266,7 +267,7 @@ class OffplanGantt:
                     "path": path.relative_to(self.root).as_posix(),
                     "revision": state_store.effective_revision(self.root, "project", pid, record["revision"]),
                     "direction": proj_dir,
-                    "directionTitle": directions.get(proj_dir, {}).get("title"),
+                    "directionTitle": directions.get(proj_dir or "", {}).get("title"),
                     "status": record.get("status"),
                     "closed": is_closed,
                     "projectStart": p_start,

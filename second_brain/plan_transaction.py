@@ -8,6 +8,8 @@ Delegates directly to storage's Layer-1 transaction primitives (one-way import:
 plan_transaction -> storage).
 """
 
+from __future__ import annotations
+
 from . import storage
 
 _PENDING = storage.PENDING_JOURNAL

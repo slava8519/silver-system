@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
+from typing import Any
 import uuid
 
 from . import link_sections, people, plan_transaction, state_store, storage, teams
@@ -172,19 +173,20 @@ def _validate_unit_spec(raw: dict) -> dict:
     name = raw["name"].strip() if has_name and people.is_single_line(raw["name"]) else (path_parts[-1] if path_parts else None)
     if not name or not people.is_single_line(name):
         raise ValueError("Название подразделения должно быть одной непустой строкой.")
-    spec = {
+    ext_id = raw.get("external_id")
+    if ext_id is not None:
+        if not people.is_single_line(ext_id):
+            raise ValueError("Поле external_id подразделения должно быть непустой строкой.")
+        ext_id = str(ext_id).strip()
+    spec: dict[str, Any] = {
         "name": name,
         "unit_path_parts": path_parts,
         "parent_ref": raw.get("parent_path_or_id", raw.get("parent")),
         "id": raw.get("id"),
-        "external_id": raw.get("external_id"),
+        "external_id": ext_id,
     }
     if spec["id"] is not None and not people.is_single_line(spec["id"]):
         raise ValueError("Поле id подразделения должно быть непустой строкой.")
-    if spec["external_id"] is not None:
-        if not people.is_single_line(spec["external_id"]):
-            raise ValueError("Поле external_id подразделения должно быть непустой строкой.")
-        spec["external_id"] = spec["external_id"].strip()
     if "group_kind" in raw:
         spec["group_kind"] = storage.validate_group_kind(raw["group_kind"])
     if "summary" in raw:
@@ -210,7 +212,7 @@ def _validate_person_spec(raw: dict, default_placement: str) -> dict:
     if placement not in people.PLACEMENTS:
         raise ValueError("Поле placement должно быть 'directory' или 'root'.")
     spec = {
-        "name": name.strip(),
+        "name": str(name).strip(),
         "placement": placement,
         "id": raw.get("id"),
         "external_id": raw.get("external_id"),
@@ -896,7 +898,7 @@ def org_sync(
             new_header = storage.patch_header(orig["header"], orig["record"], header_patch)
             newline = storage.header_newline(orig["header"])
             body_lines = orig["record"]["body"].splitlines(keepends=True)
-            state_updates = {}
+            state_updates: dict[str, Any] = {}
             if mgr_changed:
                 if p_obj["managerId"] and p_obj["managerId"] in planned_people:
                     mgr = planned_people[p_obj["managerId"]]
@@ -1036,14 +1038,8 @@ def org_sync(
                     before_headings=(teams.LEADS_HEADING, teams.ROSTER_HEADING),
                 )
             if "leads" in changed_fields:
-                l_lines = ["- " + _person_link(lid, orig["path"].parent) for lid in u_obj["leadIds"] if lid in planned_people]
-                link_sections.replace_section_content(
-                    body_lines,
-                    teams.LEADS_HEADING,
-                    l_lines or None,
-                    newline,
-                    before_headings=(teams.ROSTER_HEADING,),
-                )
+                lead_lines = ["- " + _person_link(lid, orig["path"].parent) for lid in u_obj["leadIds"] if lid in planned_people]
+                link_sections.replace_section_content(body_lines, teams.LEADS_HEADING, lead_lines or None, newline, before_headings=(teams.ROSTER_HEADING,))
             if "members" in changed_fields:
                 is_legacy = (
                     teams.ROSTER_MARKERS[0] in orig["record"]["body"]
@@ -1052,13 +1048,8 @@ def org_sync(
                 )
                 if is_legacy:
                     teams.strip_legacy_team_markers(body_lines)
-                m_lines = ["- " + _person_link(mid, orig["path"].parent) for mid in u_obj["memberIds"] if mid in planned_people]
-                link_sections.replace_section_content(
-                    body_lines,
-                    teams.ROSTER_HEADING,
-                    m_lines or None,
-                    newline,
-                )
+                member_lines = ["- " + _person_link(mid, orig["path"].parent) for mid in u_obj["memberIds"] if mid in planned_people]
+                link_sections.replace_section_content(body_lines, teams.ROSTER_HEADING, member_lines or None, newline)
             after = new_header + "".join(body_lines).encode("utf-8")
             storage.parse_record(orig["path"], after, kinds=teams.TEAM_KINDS)
             if after != orig["raw"]:
@@ -1109,6 +1100,17 @@ def org_sync(
             json.dumps(hash_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
         ).hexdigest()
 
+        sync_summary: dict[str, int] = {
+            "createUnits": len(create_units_diff),
+            "updateUnits": len(update_units_diff),
+            "createPeople": len(create_people_diff),
+            "updatePeople": len(update_people_diff),
+            "moveMemberships": len(move_memberships),
+            "markInactive": len(mark_inactive),
+            "ambiguous": len(ambiguous),
+            "cycles": len(cycles),
+            "appliedFiles": 0,
+        }
         response = {
             "dryRun": dry_run,
             "mode": mode,
@@ -1122,17 +1124,7 @@ def org_sync(
             "markInactive": mark_inactive,
             "ambiguous": ambiguous,
             "cycles": cycles,
-            "summary": {
-                "createUnits": len(create_units_diff),
-                "updateUnits": len(update_units_diff),
-                "createPeople": len(create_people_diff),
-                "updatePeople": len(update_people_diff),
-                "moveMemberships": len(move_memberships),
-                "markInactive": len(mark_inactive),
-                "ambiguous": len(ambiguous),
-                "cycles": len(cycles),
-                "appliedFiles": 0,
-            },
+            "summary": sync_summary,
         }
         if dry_run:
             return response
@@ -1146,5 +1138,5 @@ def org_sync(
 
         if tx_ops:
             plan_transaction.publish(resolved, tx_ops)
-        response["summary"]["appliedFiles"] = len(tx_ops)
+        sync_summary["appliedFiles"] = len(tx_ops)
         return response

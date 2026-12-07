@@ -237,8 +237,8 @@ def install_skills(root: Path, *, language: str | None = None, force: bool = Fal
             planned.append((agents_path, None, agents_block))
         elif not (b".agents/skills" in agents_before and (b"second-brain" in agents_before or b"second_brain" in agents_before)):
             nl = b"\r\n" if b"\r\n" in agents_before else b"\n"
-            extra = agents_block.replace(b"\n", nl)
-            planned.append((agents_path, agents_before, agents_before + (nl * 2 if agents_before else b"") + extra))
+            extra_bytes = agents_block.replace(b"\n", nl)
+            planned.append((agents_path, agents_before, agents_before + (nl * 2 if agents_before else b"") + extra_bytes))
 
         claude_path = storage.inside_vault(root, "CLAUDE.md")
         claude_before = claude_path.read_bytes() if claude_path.is_file() else None

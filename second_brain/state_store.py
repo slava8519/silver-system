@@ -17,8 +17,10 @@ import json
 import os
 from pathlib import Path
 import re
+from typing import Any, Iterator, Mapping, cast
 
 from . import storage
+from .types import Record, StateDocument
 
 
 STATE_DIR = "Settings/State"
@@ -73,7 +75,7 @@ def filename_for(entity_id: str) -> str:
     return f"id-{digest}.json"
 
 
-def state_path(root: Path, kind: str, entity_id: str) -> Path:
+def state_path(root: str | Path, kind: str, entity_id: str) -> Path:
     """Resolve the canonical JSON path for one entity inside Settings/State/."""
     kind = _validate_kind(kind)
     return storage.inside_vault(Path(root), f"{STATE_DIR}/{BUCKETS[kind]}/{filename_for(entity_id)}")
@@ -102,7 +104,7 @@ def has_state(root: Path, kind: str, entity_id: str) -> bool:
     return read_bytes(root, kind, entity_id) is not None
 
 
-def read_bytes(root: Path, kind: str, entity_id: str) -> bytes | None:
+def read_bytes(root: str | Path, kind: str, entity_id: str) -> bytes | None:
     if kind not in BUCKETS or not isinstance(entity_id, str) or not entity_id.strip():
         return None
     try:
@@ -116,7 +118,7 @@ def read_bytes(root: Path, kind: str, entity_id: str) -> bytes | None:
     return pending_version(Path(root), path, path.read_bytes())
 
 
-def parse_state(root: Path, path: Path, raw: bytes, *, expected_kind: str | None = None, expected_id: str | None = None) -> dict:
+def parse_state(root: Path, path: Path, raw: bytes, *, expected_kind: str | None = None, expected_id: str | None = None) -> StateDocument:
     rel = path.relative_to(Path(root)).as_posix()
     try:
         data = json.loads(raw.decode("utf-8"))
@@ -136,10 +138,10 @@ def parse_state(root: Path, path: Path, raw: bytes, *, expected_kind: str | None
             raise ValueError("filename mismatch")
     except (UnicodeDecodeError, ValueError, TypeError) as error:
         raise storage.ConflictError(f"Проверьте файл структурированного состояния: {rel}") from error
-    return data
+    return cast(StateDocument, data)
 
 
-def read_state(root: Path, kind: str, entity_id: str) -> dict | None:
+def read_state(root: Path, kind: str, entity_id: str) -> StateDocument | None:
     """Read and validate one entity's canonical JSON state, or return None if absent."""
     kind = _validate_kind(kind)
     entity_id = _validate_id(entity_id)
@@ -157,30 +159,30 @@ def get_domain(root: Path | None, kind: str, entity_id: str | None, domain: str)
     data = read_state(root, kind, entity_id)
     if data is None or domain not in data:
         return False, None
-    return True, data[domain]
+    return True, cast(Mapping[str, Any], data)[domain]
 
 
-def serialize(kind: str, entity_id: str, payload: dict) -> bytes:
+def serialize(kind: str, entity_id: str, payload: Mapping[str, Any]) -> bytes:
     kind = _validate_kind(kind)
     entity_id = _validate_id(entity_id)
-    body = {"schema_version": SCHEMA_VERSION, "kind": kind, "id": entity_id}
+    body: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "kind": kind, "id": entity_id}
     for key in sorted(k for k in payload if k not in ("schema_version", "kind", "id")):
         body[key] = payload[key]
     return (json.dumps(body, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 
-def prepare_domains(root: Path, kind: str, entity_id: str, updates: dict) -> tuple[Path, bytes | None, bytes]:
+def prepare_domains(root: Path, kind: str, entity_id: str, updates: Mapping[str, Any]) -> tuple[Path, bytes | None, bytes]:
     """Build updated JSON bytes in memory without writing to disk yet."""
     kind = _validate_kind(kind)
     entity_id = _validate_id(entity_id)
     path = state_path(root, kind, entity_id)
     before = None
-    data = {}
+    data: dict[str, Any] = {}
     if path.exists():
         if path.is_symlink() or not path.is_file():
             raise storage.ConflictError(f"Проверьте файл структурированного состояния: {path.relative_to(Path(root)).as_posix()}")
         before = path.read_bytes()
-        data = parse_state(root, path, before, expected_kind=kind, expected_id=entity_id)
+        data = dict(parse_state(root, path, before, expected_kind=kind, expected_id=entity_id))
     merged = dict(data)
     for key, value in updates.items():
         if key in ("schema_version", "kind", "id"):
@@ -190,7 +192,7 @@ def prepare_domains(root: Path, kind: str, entity_id: str, updates: dict) -> tup
     return path, before, after
 
 
-def write_domains(root: Path, kind: str, entity_id: str, updates: dict) -> tuple[Path, bytes]:
+def write_domains(root: Path, kind: str, entity_id: str, updates: Mapping[str, Any]) -> tuple[Path, bytes]:
     """Atomically write one or more domain keys to Settings/State/<bucket>/<id>.json."""
     path, before, after = prepare_domains(root, kind, entity_id, updates)
     if before != after:
@@ -199,7 +201,7 @@ def write_domains(root: Path, kind: str, entity_id: str, updates: dict) -> tuple
     return path, after
 
 
-def write_domain(root: Path, kind: str, entity_id: str, domain: str, value) -> tuple[Path, bytes]:
+def write_domain(root: Path, kind: str, entity_id: str, domain: str, value: Any) -> tuple[Path, bytes]:
     return write_domains(root, kind, entity_id, {domain: value})
 
 
@@ -234,7 +236,7 @@ def archive_state(root: Path, kind: str, entity_id: str) -> Path | None:
     return dst
 
 
-def effective_revision(root: Path | None, kind: str, entity_id: str, md_revision: str, *, state_bytes=UNSET) -> str:
+def effective_revision(root: str | Path | None, kind: str, entity_id: str, md_revision: str, *, state_bytes: Any = UNSET) -> str:
     """Combine Markdown and structured JSON state into one optimistic-lock SHA-256."""
     if root is None or kind not in REVISION_KINDS or not isinstance(entity_id, str) or not entity_id.strip():
         return md_revision
@@ -247,7 +249,7 @@ def effective_revision(root: Path | None, kind: str, entity_id: str, md_revision
     return hashlib.sha256(combined).hexdigest()
 
 
-def apply_revision(root: Path | None, record: dict, *, state_bytes=UNSET) -> dict:
+def apply_revision(root: str | Path | None, record: Record, *, state_bytes: Any = UNSET) -> Record:
     """Preserve raw md_revision and set composite revision when structured state exists."""
     md_rev = record.get("md_revision", record["revision"])
     record["md_revision"] = md_rev
@@ -255,7 +257,7 @@ def apply_revision(root: Path | None, record: dict, *, state_bytes=UNSET) -> dic
     return record
 
 
-def iter_state_files(root: Path, kind: str | None = None):
+def iter_state_files(root: Path, kind: str | None = None) -> Iterator[tuple[str, Path]]:
     """Yield (kind, path) for all JSON files under Settings/State/."""
     base = storage.inside_vault(Path(root), STATE_DIR)
     if not base.is_dir() or base.is_symlink():
@@ -282,7 +284,7 @@ def archive_state_path(root: Path, bucket_kind: str, entity_id: str) -> Path:
     return storage.inside_vault(Path(root), f"{ARCHIVE_STATE_DIR}/{ARCHIVE_BUCKETS[bucket_kind]}/{filename_for(entity_id)}")
 
 
-def read_archive_state(root: Path, bucket_kind: str, entity_id: str) -> dict | None:
+def read_archive_state(root: Path, bucket_kind: str, entity_id: str) -> StateDocument | None:
     if bucket_kind not in ARCHIVE_BUCKETS or not isinstance(entity_id, str) or not entity_id.strip():
         return None
     try:
@@ -306,22 +308,22 @@ def read_archive_state(root: Path, bucket_kind: str, entity_id: str) -> dict | N
             raise ValueError("archive state mismatch")
     except (UnicodeDecodeError, ValueError, TypeError) as error:
         raise storage.ConflictError(f"Проверьте архивный файл состояния: {rel}") from error
-    return data
+    return cast(StateDocument, data)
 
 
-def prepare_archive_state(root: Path, bucket_kind: str, entity_id: str, updates: dict) -> tuple[Path, bytes | None, bytes]:
+def prepare_archive_state(root: Path, bucket_kind: str, entity_id: str, updates: Mapping[str, Any]) -> tuple[Path, bytes | None, bytes]:
     if bucket_kind not in ARCHIVE_BUCKETS:
         raise ValueError(f"Неизвестный архивный бакет состояния: {bucket_kind!r}")
     entity_id = _validate_id(entity_id)
     path = archive_state_path(root, bucket_kind, entity_id)
     before = None
-    data = {}
+    data: dict[str, Any] = {}
     if path.exists():
         if path.is_symlink() or not path.is_file():
             raise storage.ConflictError(f"Проверьте архивный файл состояния: {path.relative_to(Path(root)).as_posix()}")
         before = path.read_bytes()
-        data = read_archive_state(root, bucket_kind, entity_id) or {}
-    merged = {"schema_version": SCHEMA_VERSION, "kind": bucket_kind, "id": entity_id}
+        data = dict(read_archive_state(root, bucket_kind, entity_id) or {})
+    merged: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "kind": bucket_kind, "id": entity_id}
     for k, v in data.items():
         if k not in ("schema_version", "kind", "id"):
             merged[k] = v
@@ -329,14 +331,14 @@ def prepare_archive_state(root: Path, bucket_kind: str, entity_id: str, updates:
         if k in ("schema_version", "kind", "id"):
             raise ValueError(f"Служебное поле {k} нельзя переопределять.")
         merged[k] = v
-    ordered = {"schema_version": SCHEMA_VERSION, "kind": bucket_kind, "id": entity_id}
+    ordered: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "kind": bucket_kind, "id": entity_id}
     for k in sorted(k for k in merged if k not in ("schema_version", "kind", "id")):
         ordered[k] = merged[k]
     after = (json.dumps(ordered, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     return path, before, after
 
 
-def iter_archive_state_files(root: Path, bucket_kind: str | None = None):
+def iter_archive_state_files(root: Path, bucket_kind: str | None = None) -> Iterator[tuple[str, Path]]:
     base = storage.inside_vault(Path(root), ARCHIVE_STATE_DIR)
     if not base.is_dir() or base.is_symlink():
         return

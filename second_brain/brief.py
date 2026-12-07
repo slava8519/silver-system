@@ -1,6 +1,9 @@
 """Small CLI views over the same records and citations used by the browser."""
 
+from __future__ import annotations
+
 import argparse
+from typing import Any, Iterable, Mapping
 
 from . import storage
 
@@ -10,22 +13,22 @@ MAX_LIMIT = 100
 EXCERPT_LENGTH = 600
 
 
-def result_limit(value):
+def result_limit(value: Any) -> int:
     size = int(value)
     if not 1 <= size <= MAX_LIMIT:
         raise argparse.ArgumentTypeError(f"Число результатов должно быть от 1 до {MAX_LIMIT}.")
     return size
 
 
-def offset(value):
+def offset(value: Any) -> int:
     skip = int(value)
     if skip < 0:
         raise argparse.ArgumentTypeError("Смещение должно быть неотрицательным.")
     return skip
 
 
-def page(rows, limit, skip=0):
-    items = []
+def page(rows: Iterable[Any], limit: int, skip: int = 0) -> dict[str, Any]:
+    items: list[Any] = []
     total = 0
     for row in rows:
         if total >= skip and len(items) < limit:
@@ -34,7 +37,7 @@ def page(rows, limit, skip=0):
     return {"items": items, "total": total, "truncated": total > skip + len(items)}
 
 
-def clip_fields(item, fields):
+def clip_fields(item: dict[str, Any], fields: Iterable[str]) -> None:
     for field in fields:
         value = item[field]
         if isinstance(value, str) and len(value) > EXCERPT_LENGTH:
@@ -42,13 +45,13 @@ def clip_fields(item, fields):
             item.setdefault("truncatedFields", []).append(field)
 
 
-def named_card(card):
+def named_card(card: Mapping[str, Any]) -> dict[str, Any]:
     result = dict(card)
     clip_fields(result, ("name",))
     return result
 
 
-def owner_context(context):
+def owner_context(context: Mapping[str, Any]) -> dict[str, Any]:
     result = dict(context)
     for key in ("owner", "team"):
         if result[key] is not None:
@@ -76,9 +79,9 @@ def owner_context(context):
     return result
 
 
-def overview(full, direction_id):
+def overview(full: Mapping[str, Any], direction_id: str | None) -> dict[str, Any]:
     counts = dict.fromkeys(storage.KINDS, 0)
-    result = {"name": full["name"], "counts": counts}
+    result: dict[str, Any] = {"name": full["name"], "counts": counts}
     if full.get("warnings"):
         result.update(warnings=full["warnings"], warningTotal=full["warningTotal"])
     if direction_id is None and full["peopleCount"]:
@@ -86,8 +89,9 @@ def overview(full, direction_id):
     for record in full["records"]:
         if direction_id is not None:
             if record["id"] == direction_id and record["type"] == "direction":
-                result["direction"] = {key: record[key] for key in ("id", "title", "path")}
-                clip_fields(result["direction"], ("title",))
+                direction_summary = {key: record[key] for key in ("id", "title", "path")}
+                clip_fields(direction_summary, ("title",))
+                result["direction"] = direction_summary
             elif record["direction"] != direction_id:
                 continue
         counts[record["type"]] += 1
@@ -96,14 +100,16 @@ def overview(full, direction_id):
     return result
 
 
-def record(detail):
-    result = {key: detail[key] for key in ("id", "type", "title", "direction", "path", "revision",
-                                            "status", "due", "nextStep")}
+def record(detail: Mapping[str, Any]) -> dict[str, Any]:
+    result: dict[str, Any] = {
+        key: detail[key]
+        for key in ("id", "type", "title", "direction", "path", "revision", "status", "due", "nextStep")
+    }
     if detail["type"] == "project":
         result["projectStart"] = detail["projectStart"]
     if detail["type"] in ("project", "direction") and "projectUpdates" in detail:
         updates = detail["projectUpdates"]
-        result["projectUpdates"] = {
+        project_updates: dict[str, Any] = {
             "brief": project_entry(updates["brief"]) if updates["brief"] else None,
             "desk": [project_entry(item) for item in updates.get("desk", ())],
             "deskTotal": updates.get("deskTotal", 0),
@@ -111,7 +117,8 @@ def record(detail):
             "total": updates["total"],
         }
         if updates.get("warnings"):
-            result["projectUpdates"]["warnings"] = updates["warnings"]
+            project_updates["warnings"] = updates["warnings"]
+        result["projectUpdates"] = project_updates
     clip_fields(result, (key for key in ("title", "status", "projectStart", "due", "nextStep") if key in result))
     aliases = detail["aliases"]
     result["aliases"] = [name[:EXCERPT_LENGTH] for name in aliases[:DEFAULT_LIMIT]]
@@ -123,8 +130,10 @@ def record(detail):
     return result
 
 
-def project_entry(entry):
-    result = {key: entry[key] for key in ("text", "date", "line", "author", "entryId") if entry.get(key) is not None}
+def project_entry(entry: Mapping[str, Any]) -> dict[str, Any]:
+    result: dict[str, Any] = {
+        key: entry[key] for key in ("text", "date", "line", "author", "entryId") if entry.get(key) is not None
+    }
     if entry["end"] != entry["line"]:
         result["end"] = entry["end"]
     clip_fields(result, ("text",))
@@ -134,7 +143,7 @@ def project_entry(entry):
     return result
 
 
-def origin_location(source):
+def origin_location(source: Mapping[str, Any]) -> dict[str, Any]:
     result = {key: source[key] for key in ("path", "line")}
     if source.get("sectionState"):
         result["sectionState"] = source["sectionState"]

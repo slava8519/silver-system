@@ -48,6 +48,39 @@ Issues = "https://github.com/slava8519/silver-system/issues"
 second-brain = "second_brain.__main__:main"
 second-brain-mcp = "second_brain.mcp_server:main"
 
+[dependency-groups]
+dev = ["mypy>=1.11,<1.19"]
+
+[tool.mypy]
+python_version = "3.9"
+files = ["second_brain"]
+warn_unused_configs = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+no_implicit_optional = true
+strict_equality = true
+check_untyped_defs = false
+
+[[tool.mypy.overrides]]
+module = [
+    "second_brain.types",
+    "second_brain.fs_ops",
+    "second_brain.text_utils",
+    "second_brain.markdown_sections",
+    "second_brain.entry_matcher",
+    "second_brain.storage",
+    "second_brain.state_store",
+    "second_brain.plan_transaction",
+    "second_brain.citations",
+    "second_brain.evidence",
+    "second_brain.link_sections",
+    "second_brain.archive_reader",
+    "second_brain.brief",
+]
+disallow_untyped_defs = true
+check_untyped_defs = true
+warn_return_any = true
+
 [tool.setuptools]
 include-package-data = false
 
