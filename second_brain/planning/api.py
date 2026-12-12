@@ -29,6 +29,7 @@ from .plan_core import membership as membership
 from .plan_core import membership_lines as membership_lines
 from .plan_core import validate_due as validate_due
 from .plan_dates import Deadlines as Deadlines
+from .plan_dates import date_event as date_event
 from .plan_dates import read_history as read_history
 from .plan_readiness import plan_readiness as plan_readiness
 from .plan_scope import set_scope as set_scope
@@ -50,9 +51,12 @@ from .schedule import entry_to_state as entry_to_state
 from .schedule import owner_basis as owner_basis
 from .schedule import payload_hash as payload_hash
 from .schedule import read_entries as read_schedule_entries
+from .schedule import resolved_history as resolved_history
 from .schedule import schedule_history as schedule_history
 
 from .plan_view import filter_plan_scope as filter_plan_scope
+from .plan_view import plan_list as plan_list
+from .plan_view import plan_summary as plan_summary
 
 __all__ = [
     "filter_plan_scope",
@@ -78,6 +82,7 @@ __all__ = [
     "check_parents",
     "closed_metadata",
     "decisions",
+    "date_event",
     "dependency_history",
     "entry_to_state",
     "frozen_rows",
@@ -91,12 +96,15 @@ __all__ = [
     "parent_links",
     "payload_hash",
     "plan_readiness",
+    "plan_list",
+    "plan_summary",
     "predecessor_section",
     "read_gantt_entries",
     "read_history",
     "read_schedule_entries",
     "refresh_planning",
     "resolve_active_plan_id",
+    "resolved_history",
     "row_fields",
     "schedule_history",
     "set_parent",

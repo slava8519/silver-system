@@ -21,6 +21,8 @@ from ...planning.api import (
     OffplanGantt,
     Planning,
     outline,
+    plan_list,
+    plan_summary,
     set_parent,
     set_scope,
 )
@@ -134,7 +136,26 @@ def _plan_view(
             compact=compact,
             max_chars=budget if compact else max_chars,
         )
-    return view
+    size = len(view["items"])
+    return {**view, "pageSize": size, "totalMatching": size, "itemsTotal": size}
+
+
+def _plan_summary(root: Path, args: dict[str, Any], *, budget: int) -> dict[str, Any]:
+    result = plan_summary(
+        root, resolve_plan_id(root, args, "id", "plan_id"),
+        direction=optional_str(args, "direction"), objective_id=optional_str(args, "objective_id"),
+        result_id=optional_str(args, "result_id"), project_id=optional_str(args, "project_id"),
+    )
+    # Keep every counter, filter and source identifier exact. Drop the least
+    # common optional status labels first, recording how many are not shown.
+    while mcp_budgets.json_utf8_bytes(result) > budget and result["taskStatuses"]:
+        result["taskStatuses"].popitem()
+        result["taskStatusesOmitted"] = result.get("taskStatusesOmitted", 0) + 1
+    if mcp_budgets.json_utf8_bytes(result) > budget:
+        result["title"] = mcp_compact.clip_text(result["title"], 64)
+        if mcp_budgets.json_utf8_bytes(result) > budget:
+            raise ValueError("max_chars is too small for the plan summary.")
+    return result
 
 
 def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool = False) -> dict[str, Any]:
@@ -153,11 +174,17 @@ def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool =
     budget = max_chars if max_chars is not None else mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS
     if action == "list":
         query = core.normalize((optional_str(args, "match") or "").strip())
-        rows = Planning(root).plans()
+        counts = optional_bool(args, "include_counts", False)
+        status = optional_str(args, "status")
+        rows = plan_list(root, status=status, include_counts=counts)
         page = core.page((item for item in rows if query in core.normalize(item["title"])), limit, offset)
         for item in page["items"]:
             core.clip_fields(item, ("title",))
+        if counts or status is not None:
+            return mcp_plan_budgets.budget_paged_list(page, offset=offset, max_chars=budget)
         return page
+    if action == "summary":
+        return _plan_summary(root, args, budget=budget)
     if action == "view":
         return _plan_view(root, args, limit=limit, offset=offset, compact=compact, max_chars=max_chars)
     if action == "project_gantt":

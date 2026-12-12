@@ -1,4 +1,4 @@
-"""MCP task_manage tool handlers."""
+"""MCP task and schedule operations for plan_read and task_manage."""
 
 from __future__ import annotations
 
@@ -17,7 +17,11 @@ from ...planning.api import (
     GanttGroups,
     Planning,
     Schedule,
+    date_event,
     plan_readiness,
+    read_history,
+    resolved_history,
+    schedule_history,
     work_events as gantt_work_events,
 )
 from ...projects import api as cascade_close
@@ -42,6 +46,77 @@ def task_list(root: Path, args: dict[str, Any], *, limit: int, offset: int) -> d
     return page
 
 
+def _date_field(args: dict[str, Any]) -> str:
+    field = optional_str(args, "field")
+    if field is None:
+        return "due"
+    if field not in ("due", "forecast", "completed"):
+        raise ValueError("History field must be 'due', 'forecast', or 'completed'.")
+    return field
+
+
+def _task_state_path(root: Path, task_id: str) -> str:
+    return core.state_path(root, "task", task_id).relative_to(root).as_posix()
+
+
+def task_history(root: Path, args: dict[str, Any]) -> dict[str, Any]:
+    """Read one date field, newest first. Only resolve evidence for the requested page."""
+    allowed = {"action", "task_id", "id", "field", "limit", "offset", "max_chars", "compact"}
+    if set(args) - allowed:
+        raise ValueError("task_history accepts only task_id, field, limit, offset, max_chars and compact.")
+    optional_bool(args, "compact", True)  # Both modes preserve complete events within the byte budget.
+    task_id = pick_id(args, "task_id", "id")
+    if any(optional_str(args, key) not in (None, task_id) for key in ("task_id", "id")):
+        raise ValueError("Specify a single task ID for task_history.")
+    field = _date_field(args)
+    limit = int_arg(args, "limit", 10, minimum=1, maximum=100)
+    offset = int_arg(args, "offset", 0, minimum=0)
+    budget = int_arg(args, "max_chars", mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS,
+                     minimum=mcp_budgets.MIN_BUDGET_CHARS, maximum=mcp_budgets.MAX_BUDGET_CHARS)
+    planning = Planning(root)
+    with core.vault_lock(planning.root, write=False):
+        path, _, record, _ = planning.find("task", task_id)
+        relative = path.relative_to(planning.root).as_posix()
+        state = _task_state_path(planning.root, task_id)
+        if field == "due":
+            events = read_history(record, relative, root=planning.root)
+        else:
+            events = [entry for entry in schedule_history(record, relative, root=planning.root)
+                      if entry["field"] == field]
+        end = max(0, len(events) - offset)
+        start = max(0, end - limit)
+        selected = reversed(events[start:end])
+        rows = selected if field == "due" else resolved_history(planning.root, selected)
+        header = {
+            "id": task_id, "path": relative, "taskRevision": record["revision"],
+            "field": field, "current": record.get(field),
+        }
+        if field in record["field_lines"]:
+            header["currentLine"] = record["field_lines"][field]
+        return mcp_plan_budgets.budget_task_history(
+            header, (date_event(entry, state) for entry in rows),
+            total=len(events), offset=offset, requested=end - start, max_chars=budget,
+        )
+
+
+def _task_detail(root: Path, task_id: str, *, all_entries: bool, history_field: str) -> dict[str, Any]:
+    """Keep Gantt edits, agreed dates and forecast/completion events separate."""
+    deadlines = Deadlines(root)
+    with core.vault_lock(deadlines.root, write=False):
+        detail = Gantt(deadlines.root).detail(task_id, all_entries=all_entries)
+        due = deadlines.history(task_id)
+        state = _task_state_path(deadlines.root, task_id)
+    detail["scheduleHistory"] = [date_event(event, state) for event in detail["scheduleHistory"]]
+    detail["dueHistory"] = [date_event(event, state) for event in reversed(due[-8:])]
+    detail["dueHistoryTotal"] = len(due)
+    detail["historyHint"] = {
+        "tool": "plan_read",
+        "arguments": {"action": "task_history", "task_id": task_id, "field": history_field},
+        "scheduleFields": ["forecast", "completed"],
+    }
+    return detail
+
+
 def task_show(
     root: Path,
     args: dict[str, Any],
@@ -57,24 +132,25 @@ def task_show(
     changes = optional_bool(args, "changes", False)
     work_events = optional_bool(args, "work_events", False)
     budget = max_chars if max_chars is not None else mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS
+    history = optional_bool(args, "history", False)
     if kind == "task":
         if optional_str(args, "plan_id") is not None or changes or work_events:
             raise ValueError(
                 "Parameters 'plan_id', 'changes', and 'work_events' apply only when kind is "
                 "'plan', 'objective', 'key_result', or 'group'."
             )
+        paged = compact or max_chars is not None
+        row = _task_detail(root, row_id, all_entries=paged or manual,
+                           history_field=_date_field(args) if history else "due")
         if not manual:
-            paged = compact or max_chars is not None
-            detail: dict[str, Any] = Gantt(root).detail(row_id, all_entries=paged)
             if paged:
                 return mcp_plan_budgets.budget_task_show(
-                    detail,
+                    row,
                     limit=limit,
                     offset=offset,
                     max_chars=budget,
                 )
-            return detail
-        row = Gantt(root).detail(row_id, all_entries=True)
+            return row
         entries = (e for e in row["latest"] if e["manual"])
         page = core.page(entries, limit, offset)
         manual_out: dict[str, Any] = {
@@ -94,6 +170,9 @@ def task_show(
                     "baseline",
                     "baselineLine",
                     "readiness",
+                    "dueHistoryTotal",
+                    "scheduleHistoryTotal",
+                    "historyHint",
                 )
                 if k in row
             },
@@ -141,12 +220,13 @@ def task_schedule(root: Path, args: dict[str, Any], *, limit: int, offset: int) 
     task_id = pick_id(args, "id", "task_id")
     field = optional_str(args, "field")
     if optional_bool(args, "history", False):
-        rows = (
-            Deadlines(root).history(task_id)
-            if field == "due"
-            else Schedule(root).history(task_id)
-        )
-        return core.page(reversed(rows), limit, offset)
+        # Preserve the older combined forecast/completion stream for task_manage.
+        service = Deadlines(root) if field == "due" else Schedule(root)
+        with core.vault_lock(service.root, write=False):
+            page = core.page(reversed(service.history(task_id)), limit, offset)
+            state = _task_state_path(service.root, task_id)
+        page["items"] = [date_event(event, state) for event in page["items"]]
+        return page
     if field is None:
         row = Planning(root).task(task_id)
         return {

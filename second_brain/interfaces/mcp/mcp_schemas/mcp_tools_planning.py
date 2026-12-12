@@ -5,6 +5,16 @@ from __future__ import annotations
 from typing import Any
 
 
+def _plan_list_options() -> dict[str, Any]:
+    return {
+        "status": {"type": "string", "enum": ["active", "closed"], "description": "Filter list before paging."},
+        "include_counts": {
+            "type": "boolean", "default": False,
+            "description": "For list, sort by descending taskCount (distinct member IDs). Use summary for verified counts.",
+        },
+    }
+
+
 def tool_project_updates() -> dict[str, Any]:
     return {
         "name": "project_updates",
@@ -68,6 +78,7 @@ def tool_plan_gantt() -> dict[str, Any]:
                     "type": "string",
                     "enum": [
                         "list",
+                        "summary",
                         "view",
                         "project_gantt",
                         "create",
@@ -89,6 +100,7 @@ def tool_plan_gantt() -> dict[str, Any]:
                 },
                 "id": {"type": "string"},
                 "plan_id": {"type": "string"},
+                **_plan_list_options(),
                 "kr_id": {"type": "string", "description": "For set_project with present=true, also link the project to this KR of the same plan atomically. Requires kr_revision."},
                 "kr_revision": {"type": "string", "description": "KR revision read before the joint membership change. Requires kr_id."},
                 "project_id": {"type": "string"},
@@ -113,7 +125,7 @@ def tool_plan_gantt() -> dict[str, Any]:
                 "include_tasks": {"type": "boolean", "default": True},
                 "include_criteria": {"type": "boolean", "default": True},
                 "force_project": {"type": "boolean", "default": False},
-                "dry_run": {"type": "boolean", "default": False},
+                "dry_run": {"type": "boolean", "default": False, "description": "Preview close_with_cascade only. To preview closing a plan, use close_preview."},
                 "title": {"type": "string"},
                 "present": {"type": "boolean"},
                 "pending": {"type": "boolean", "default": False},
@@ -139,7 +151,11 @@ def tool_plan_gantt() -> dict[str, Any]:
 def tool_task_manage() -> dict[str, Any]:
     return {
         "name": "task_manage",
-        "description": "List, inspect, create, schedule, link dependencies, run forecast scenarios, update readiness, and edit Gantt details for tasks and plan summary rows.",
+        "description": (
+            "Create tasks, schedule dates, link dependencies, preview forecasts, update readiness and edit Gantt rows. "
+            "create requires title and writes immediately. For schedule, send id, field and value without revision to preview. "
+            "Apply only with the revision from that preview. For date history use plan_read(action='task_history')."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -163,7 +179,7 @@ def tool_task_manage() -> dict[str, Any]:
                 "plan_id": {"type": "string"},
                 "task_id": {"type": "string"},
                 "task_ids": {"type": "array", "items": {"type": "string"}},
-                "title": {"type": "string"},
+                "title": {"type": "string", "description": "Required for create. Use text for Gantt edits only."},
                 "kind": {"type": "string"},
                 "target_kind": {"type": "string", "enum": ["project", "key_result", "task"]},
                 "resolution": {"type": "string", "enum": ["measured", "accepted_by_stakeholder", "cancelled"]},
@@ -171,12 +187,15 @@ def tool_task_manage() -> dict[str, Any]:
                 "include_tasks": {"type": "boolean", "default": True},
                 "include_criteria": {"type": "boolean", "default": True},
                 "force_project": {"type": "boolean", "default": False},
-                "dry_run": {"type": "boolean", "default": False},
+                "dry_run": {
+                    "type": "boolean", "default": False,
+                    "description": "Only for close_with_cascade or revision-free schedule/scenario previews. Unsupported uses, including create, fail before writing.",
+                },
                 "project": {"type": "string"},
                 "direction": {"type": "string"},
                 "due": {"type": "string"},
-                "field": {"type": "string"},
-                "value": {},
+                "field": {"type": "string", "description": "For schedule, choose due (agreed), forecast or completed."},
+                "value": {"description": "For schedule use YYYY-MM-DD or null to clear. The date parameter does not set a task date."},
                 "text": {"type": "string"},
                 "date": {"type": ["string", "null"]},
                 "forecast": {"type": "string"},
@@ -184,9 +203,9 @@ def tool_task_manage() -> dict[str, Any]:
                 "remove": {"type": "boolean", "default": False},
                 "history": {"type": "boolean", "default": False},
                 "manual": {"type": "boolean", "default": False},
-                "changes": {"type": "boolean", "default": False},
+                "changes": {"type": "boolean", "default": False, "description": "Text changes on plan, group, objective or key_result rows only."},
                 "work_events": {"type": "boolean", "default": False},
-                "revision": {"type": "string"},
+                "revision": {"type": "string", "description": "For schedule/scenario, only the matching preview revision applies the change."},
                 "actor": {"type": "string", "enum": ["ai", "manual"], "default": "ai"},
                 "reason": {"type": "string"},
                 "source": {"type": "object"},
@@ -269,7 +288,7 @@ def tool_okr_manage() -> dict[str, Any]:
                 "include_tasks": {"type": "boolean", "default": True},
                 "include_criteria": {"type": "boolean", "default": True},
                 "force_project": {"type": "boolean", "default": False},
-                "dry_run": {"type": "boolean", "default": False},
+                "dry_run": {"type": "boolean", "default": False, "description": "Preview close_with_cascade only."},
                 "actor": {"type": "string", "enum": ["ai", "manual"], "default": "ai"},
                 "present": {"type": "boolean"},
                 "primary": {"type": "boolean", "default": False},
@@ -299,13 +318,15 @@ def tool_plan_read() -> dict[str, Any]:
     return {
         "name": "plan_read",
         "description": (
-            "Read-only inspection of plans, Gantt views, project Gantt, off-plan (non-OKR) projects Gantt, "
-            "plan tree/activity/history, unpackaged direction activity outside OKRs, project/OKR link suggestions, "
-            "pending Gantt feedback, tasks, readiness summaries, forecast scenario previews, and project/direction updates. "
-            "When plan_id/id is omitted and exactly one active plan exists, it is selected automatically. "
-            "For view, compact=false returns all fields and respects explicit filters and limits. "
-            "Follow nextOffset for tasks and nextObjectivesOffset via objectives_offset for goals. "
-            "Compact suggestions, activity outside OKRs and offplan use one nextOffset across all lists."
+            "Read-only plans, Gantt, tasks, readiness, activity, suggestions and updates. "
+            "Use summary for whole-plan counts, status breakdown, exclusions and coverage in one call. "
+            "Use list with status='active', include_counts=true to find the largest active plan. "
+            "summary and view auto-select a sole active plan and intersect direction, project_id, objective_id and result_id. "
+            "For view, itemsTotal counts all matches and pageSize counts this page. Follow nextOffset for tasks "
+            "and nextObjectivesOffset via objectives_offset for goals. "
+            "Use task_history with task_id and field='due' for agreed date changes. scheduleHistory excludes due. "
+            "Cite the task path and currentLine for its current date. JSON changes are identified by domain "
+            "and revision in task_history. Do not call read_lines on Settings/State."
         ),
         "inputSchema": {
             "type": "object",
@@ -314,6 +335,7 @@ def tool_plan_read() -> dict[str, Any]:
                     "type": "string",
                     "enum": [
                         "list",
+                        "summary",
                         "view",
                         "project_gantt",
                         "offplan_gantt",
@@ -325,6 +347,7 @@ def tool_plan_read() -> dict[str, Any]:
                         "work_suggestions",
                         "task_list",
                         "task_show",
+                        "task_history",
                         "task_scenario",
                         "task_readiness",
                         "project_updates",
@@ -332,8 +355,11 @@ def tool_plan_read() -> dict[str, Any]:
                 },
                 "id": {"type": "string"},
                 "plan_id": {"type": "string"},
+                **_plan_list_options(),
                 "project_id": {"type": "string"},
                 "task_id": {"type": "string"},
+                "field": {"type": "string", "enum": ["due", "forecast", "completed"],
+                          "description": "task_history only. Defaults to due. Returns the selected date's changes, newest first."},
                 "objective_id": {"type": "string"},
                 "result_id": {"type": "string"},
                 "objectives_offset": {"type": "integer", "minimum": 0, "description": "View goals only, starting at nextObjectivesOffset. Task pages use offset independently."},
@@ -344,10 +370,10 @@ def tool_plan_read() -> dict[str, Any]:
                 "start": {"type": "string"},
                 "end": {"type": "string"},
                 "pending": {"type": "boolean", "default": False},
-                "history": {"type": "boolean", "default": False},
+                "history": {"type": "boolean", "default": False, "description": "For date changes use action='task_history' and field instead."},
                 "manual": {"type": "boolean", "default": False},
-                "changes": {"type": "boolean", "default": False},
-                "work_events": {"type": "boolean", "default": False},
+                "changes": {"type": "boolean", "default": False, "description": "Text changes for plan, group, objective or key_result only. Omit for task cards."},
+                "work_events": {"type": "boolean", "default": False, "description": "Nested work on plan, group, objective or key_result rows only."},
                 "include_archived": {"type": "boolean", "default": True},
                 "include_standalone": {"type": "boolean", "default": False},
                 "include_completed": {"type": "boolean", "default": False},
@@ -355,7 +381,7 @@ def tool_plan_read() -> dict[str, Any]:
                 "review_on": {"type": "string"},
                 "candidates": {"type": "boolean", "default": False},
                 "compact": {"type": "boolean", "default": True, "description": "Return compact, byte-budgeted payloads (default true, <=8800 B; false preserves full fields, filters and explicit limits. For suggestions and offplan use nextOffset across all lists)."},
-                "max_chars": {"type": "integer", "minimum": 1000, "maximum": 40000, "description": "UTF-8 byte budget for view/tree/feedback/task_show/task_readiness/work_suggestions/offplan_gantt/unpackaged_activity (default ~8800 B)."},
+                "max_chars": {"type": "integer", "minimum": 1000, "maximum": 40000, "description": "UTF-8 byte budget for view/tree/feedback/task_show/task_history/task_readiness/work_suggestions/offplan_gantt/unpackaged_activity (default ~8800 B)."},
                 "match": {"type": "string"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                 "offset": {"type": "integer", "minimum": 0},
@@ -372,6 +398,8 @@ def tool_okr_read() -> dict[str, Any]:
             "Read-only inspection of OKR boards, objectives, key results (action='show' accepts either a KR ID or an Objective ID), "
             "criteria, weighted OKR progress, unpackaged activity outside OKR key results (action='unpackaged_activity'; start/end optional), "
             "and suggestions for off-plan projects or extra KR initiatives (action='work_suggestions'). "
+            "show with section='tasks' lists task IDs and their project IDs (project absent for standalone tasks). "
+            "Use plan_read(summary or view) with result_id and project_id to cross-check. "
             "When plan_id/id is omitted on board/progress and exactly one active plan exists, it is selected automatically. "
             "Responses default to compact=true (pass compact=false for full raw payloads)."
         ),

@@ -108,7 +108,7 @@ def okr_show(
         )
         if section == "tasks":
             rows = [
-                {key: task[key] for key in ("id", "title", "path", "missing") if key in task}
+                {key: task[key] for key in ("id", "title", "path", "project", "missing") if key in task}
                 for task in page["items"]
             ]
             for row in rows:
@@ -123,6 +123,7 @@ def okr_show(
             section + "Total": page["total"],
             "projectsTotal": len(record["contextProjects"]),
             "truncated": page["truncated"],
+            **({"nextOffset": offset + len(page["items"])} if page["truncated"] else {}),
         }
     raise ValueError("Parameter 'section' must be 'tasks', 'history', 'criteria', or 'projects'.")
 

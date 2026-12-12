@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from argparse import ArgumentParser, Namespace, _SubParsersAction
-from typing import Any
+from typing import Any, Iterable
 from ...planning.api import Planning
 
 import argparse
@@ -22,6 +22,21 @@ def _paging(parser: ArgumentParser) -> None:
 def _plans_page(result: dict[str, Any], args: Namespace) -> dict[str, Any]:
     plans = core.page(result["plans"], args.limit, args.offset)
     return {**result, "plans": plans["items"], "plansTotal": plans["total"], "truncated": plans["truncated"]}
+
+
+def _date_history(root: Path, args: Namespace, field: str | None) -> dict[str, Any]:
+    from ...planning.api import Deadlines, Schedule, date_event
+
+    if field == "due":
+        rows = Deadlines(root).history(args.task_id)
+    else:
+        rows = Schedule(root).history(args.task_id)
+        if field:
+            rows = [row for row in rows if row["field"] == field]
+    state = core.state_path(root, "task", args.task_id).relative_to(root).as_posix()
+    page = core.page(reversed(rows), args.limit, args.offset)
+    page["items"] = [date_event(row, state) for row in page["items"]]
+    return page
 
 
 def _schedule_command(commands: _SubParsersAction[ArgumentParser]) -> None:
@@ -53,7 +68,7 @@ def _schedule(root: Path, planning: Planning, args: Namespace) -> dict[str, Any]
         if any(v is not None for v in (args.apply, args.reason, args.source, args.line, args.quote)) or args.owner_confirmed:
             raise ValueError("Для записи выберите --forecast, --completed или соответствующее снятие даты.")
         if args.history:
-            return core.page(reversed(service.history(args.task_id)), args.limit, args.offset)
+            return _date_history(planning.root, args, None)
         row = planning.task(args.task_id)
         return {key: row[key] for key in ("id", "title", "path", "baseline", "baselineLine", "due", "dueLine",
                                           "forecast", "forecastLine", "completed", "completedLine") if key in row}
@@ -102,6 +117,8 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
 
     tasks = commands.add_parser("task-list", help="найти задачи по названию, направлению или проекту")
     plans = commands.add_parser("plan-list", help="найти планы по названию")
+    plans.add_argument("--status", choices=("active", "closed"), help="отобрать активные или закрытые планы")
+    plans.add_argument("--include-counts", action="store_true", help="посчитать ID задач и показать крупные планы первыми")
     for parser in (tasks, plans):
         parser.add_argument("--match", default="", help="часть названия")
         _paging(parser)
@@ -121,11 +138,20 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     date.add_argument("--date", metavar="YYYY-MM-DD")
     date.add_argument("--clear", action="store_true", help="снять срок")
     move.add_argument("--apply", metavar="REV", help="применить изменение по ревизии из предпросмотра")
-    history = commands.add_parser("task-history", help="показать последние изменения срока задачи")
+    history = commands.add_parser("task-history", help="показать изменения выбранной даты задачи")
+    history.add_argument("--field", choices=("due", "forecast", "completed"), default="due",
+                         help="согласованный срок (по умолчанию), прогноз или подтверждённое завершение")
     for parser in (show_task, move, history):
         parser.add_argument("task_id")
-    show_plan.add_argument("plan_id", nargs="?")
-    show_plan.add_argument("--plan-id", "--plan", dest="plan_flag", metavar="ID", help="ID плана (если не указан — единственный активный)")
+    summary = commands.add_parser("plan-summary", help="посчитать задачи, завершения и исключения по всему плану")
+    for parser in (show_plan, summary):
+        parser.add_argument("plan_id", nargs="?")
+        parser.add_argument("--plan-id", "--plan", dest="plan_flag", metavar="ID", help="ID плана (по умолчанию единственный активный)")
+    summary.add_argument("--direction", metavar="ID", help="направление задачи")
+    summary.add_argument("--project", metavar="ID", help="проект задачи")
+    summary.add_argument("--objective", metavar="ID", help="цель плана")
+    summary.add_argument("--result", "--kr", metavar="ID", help="ключевой результат")
+    summary.set_defaults(planning=True)
     show_plan.add_argument("--task", metavar="ID", help="показать только строку выбранной работы")
     close.add_argument("plan_id")
     close.add_argument("--task", metavar="ID", help="показать только строку выбранной работы")
@@ -239,12 +265,14 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
         plan = planning.create_plan(args.title, request_id=args.request_id)
         return {key: plan[key] for key in ("id", "title", "path", "revision")}
     if command in ("task-list", "plan-list"):
+        rows: Iterable[dict[str, Any]]
         if command == "task-list":
             rows = (item for item in planning.tasks()
                     if (not args.project or item["project"] == args.project)
                     and (not args.direction or item["direction"] == args.direction))
         else:
-            rows = (item for item in planning.plans())
+            from ...planning.api import plan_list
+            rows = plan_list(root, status=args.status, include_counts=args.include_counts)
         query = core.normalize(args.match.strip())
         result = core.page((item for item in rows if query in core.normalize(item["title"])), args.limit, args.offset)
         for item in result["items"]:
@@ -257,6 +285,12 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
     if command == "plan-add":
         plan = planning.add_task(args.plan_id, args.task_id, expected_revision=args.revision)
         return {key: plan[key] for key in ("id", "title", "path", "revision")} | {"taskId": args.task_id}
+    if command == "plan-summary":
+        from ...planning.api import plan_summary
+        if args.plan_id and args.plan_flag and args.plan_id != args.plan_flag:
+            raise ValueError("Укажите один ID плана.")
+        return plan_summary(root, args.plan_id or args.plan_flag, direction=args.direction,
+                            project_id=args.project, objective_id=args.objective, result_id=args.result)
     if command in {"plan-show", "plan-close"}:
         if command == "plan-close":
             from ...planning.api import Cycles
@@ -273,10 +307,10 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
             core.clip_fields(item, (field for field in ("title", "projectTitle", "directionTitle") if field in item))
         return {**plan, **page, "planItemsTotal": len(plan["items"])}
 
+    if command == "task-history":
+        return _date_history(planning.root, args, args.field)
     from ...planning.api import Deadlines
     deadlines = Deadlines(root)
-    if command == "task-history":
-        return core.page(reversed(deadlines.history(args.task_id)), args.limit, args.offset)
     due = None if args.clear else args.date
     if args.apply is None:
         result = deadlines.preview(args.task_id, due)

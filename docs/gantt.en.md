@@ -8,11 +8,23 @@ In **Projects and Gantt**, the **Plans** filter shows plans and periods. **Open 
 
 ## Reading a plan through MCP
 
+Use `plan_read(action="summary", plan_id=ID)` or the CLI command `plan-summary ID` to count tasks across all pages. Omit the ID for a single active plan. To find the largest active plan use `plan_read(action="list", status="active", include_counts=true, limit=1)` or `plan-list --status active --include-counts --limit 1`. The list counts distinct task references including missing ones. The summary checks the current cards or the frozen snapshot of a closed plan. For older snapshots without recorded OKR links (`hierarchyRecorded=false`), the overall summary remains available. Filters by objective or key result are rejected.
+
+`uniqueTasks` counts distinct IDs. `completed` counts tasks with a confirmed completion date. `withoutCompleted` includes tasks at 100% readiness without confirmation (`readyWithoutCompleted`). Tasks excluded from calculations remain in the plan and contribute to `excluded`. Check `taskStatuses` for explicit labels, `withoutStatus` for unlabeled tasks and `taskStatusesOmitted` for labels omitted from the breakdown. If `complete=false`, inspect missing links, duplicates and invalid dates. The revision identifies the plan card. Refresh the summary after editing a task. With project or area filters, `unresolvedMembership` counts missing cards whose membership could not be established.
+
 Call `plan_read(action="view", id=ID, limit=20)` for the plan membership and revision. Combine `direction`, `project_id`, `objective_id` and `result_id` to narrow the results before paging. For a task supporting a key result in another area, specify the key result ID and the task’s own area. Rows excluded from progress calculations retain their decision markers.
+
+The same filters apply to `summary`. Use `--direction`, `--project`, `--objective` and `--result` with `plan-summary`. In `view`, `pageSize` counts tasks on this page and `itemsTotal` counts the entire selection.
 
 Use `offset=nextOffset` for more tasks. Objectives have an independent cursor. If the first page contains `nextObjectivesOffset`, pass it as `objectives_offset` with the same filters, even when the value is zero. This returns objectives only. With `compact=false` the response keeps full fields and respects explicit filters and limits.
 
 Compact `work_suggestions`, `unpackaged_activity` and `offplan_gantt` responses use one `nextOffset` for all lists. When `tasksInItems=true`, read project tasks from `items`. The `max_chars` parameter limits UTF-8 JSON bytes. If a single entry exceeds the budget, raise the limit and retry at the same offset.
+
+### Changing dates and checking their history
+
+Use `plan_read(action="task_history", task_id=ID, field="due")` or `task-history ID --field due` for agreed deadlines. Select `forecast` or `completed` for forecast or confirmed completion changes. In `task_show`, `dueHistoryTotal` counts agreed date changes and `scheduleHistoryTotal` combines forecast and completion changes. Machine events carry a state path, domain and revision. Markdown events include a source line.
+
+`task_manage(action="create", title=...)` saves the task immediately. To preview a deadline change, send `task_manage(action="schedule", id=ID, field="due", value="2027-01-15")` without a revision. Repeat with the returned `revision` to save. Setting `dry_run=true` on task creation or when applying the change fails before writing.
 
 ## Project Gantt at any time scale
 

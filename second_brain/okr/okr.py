@@ -231,8 +231,11 @@ class KeyResults:
         if detailed:
             ids, _ = plan_core.membership(record["body"], root=self.root, record=record, card_path=path)
             needed = set(ids)
-            tasks = {r["id"]: {"id": r["id"], "title": r["title"], "path": p.relative_to(self.root).as_posix()}
-                     for p, _, r, _ in self.planning.entries("task") if r["id"] in needed} if ids else {}
+            tasks = {
+                r["id"]: {"id": r["id"], "title": r["title"], "path": p.relative_to(self.root).as_posix(),
+                          **({"project": r["project"]} if r.get("project") else {})}
+                for p, _, r, _ in self.planning.entries("task", needed)
+            } if ids else {}
             result["tasks"] = [tasks.get(k, {"id": k, "title": None, "path": None, "missing": True}) for k in ids]
             result["history"] = history
         result["contextProjects"] = okr_links.context_projects(self.root, record, project_cache, catalog=catalog)

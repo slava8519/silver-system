@@ -4,6 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from second_brain.core import state_store, storage
+from second_brain.mcp_server import SecondBrainMCPServer
 from second_brain.okr.api import KeyResults
 from second_brain.planning import cycle_snapshots
 from second_brain.planning.api import Cycles, Deadlines, Planning
@@ -283,6 +284,16 @@ class OkrBoardTests(unittest.TestCase):
         self.assertTrue(board["historical"])
         self.assertFalse(board["hierarchyRecorded"])
         self.assertEqual(board["objectives"], [])
+        server = SecondBrainMCPServer(self.root)
+        self.addCleanup(server.close)
+        for action in ("summary", "view"):
+            query = {"action": action, "plan_id": pid}
+            response = server.call_tool("plan_read", query)
+            self.assertFalse(response["structuredContent"]["hierarchyRecorded"])
+            for key in ("objective_id", "result_id"):
+                filtered = server.call_tool("plan_read", {**query, key: "unknown"})
+                self.assertTrue(filtered["isError"])
+                self.assertIn(key, filtered["content"][0]["text"])
         self.assertEqual(path.read_bytes(), before)
 
     def test_cli_creation_assignment_and_bounded_board_sections(self):

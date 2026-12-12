@@ -147,7 +147,8 @@ def tool_read_lines() -> dict[str, Any]:
             "Safely read 1..200 lines (1-based) from one vault Markdown/text file (path, start, end) "
             "or up to 15 excerpts (max 600 lines total across all items) in one batch call via "
             "items=[{path, start, end}]. Lines are prefixed with '<line>: ' by default (numbered=true). "
-            "Responses stay within a UTF-8 byte budget (max_chars, default ~9000) to avoid output spilling "
+            "Use Markdown or text sources only, never Settings/State JSON. "
+            "Responses stay within a UTF-8 byte budget (max_chars 1000..40000, default ~9000) to avoid output spilling "
             "and return truncated=true with nextStart when trimmed. Resume each trimmed excerpt with "
             "start=nextStart, char_offset=nextCharOffset (default 0), same end and numbered. "
             "If nextOffset is present, also repeat the original batch with offset=nextOffset for remaining items."
@@ -195,6 +196,31 @@ def tool_read_lines() -> dict[str, Any]:
     }
 
 
+def _citations() -> dict[str, Any]:
+    return {
+        "type": "array",
+        "description": (
+            "For each citation use path + line + optional quote, or id + line + ref. "
+            "Never include ref with path. Check available and quoteMatched for literal quotations."
+        ),
+        "minItems": 1,
+        "maxItems": 20,
+        "items": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "ref": {"type": "string"},
+                "section": {"type": "string"},
+                "archivePlan": {"type": "string"},
+                "path": {"type": "string"},
+                "line": {"type": "integer", "minimum": 1},
+                "quote": {"type": "string"},
+            },
+            "required": ["line"],
+        },
+    }
+
+
 def tool_vault_check() -> dict[str, Any]:
     return {
         "name": "vault_check",
@@ -225,24 +251,7 @@ def tool_vault_check() -> dict[str, Any]:
                 "with_skills": {"type": "boolean", "default": False},
                 "force": {"type": "boolean", "default": False},
                 "language": {"type": "string", "enum": ["ru", "en"]},
-                "citations": {
-                    "type": "array",
-                    "minItems": 1,
-                    "maxItems": 20,
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "id": {"type": "string"},
-                            "ref": {"type": "string"},
-                            "section": {"type": "string"},
-                            "archivePlan": {"type": "string"},
-                            "path": {"type": "string"},
-                            "line": {"type": "integer", "minimum": 1},
-                            "quote": {"type": "string"},
-                        },
-                        "required": ["line"],
-                    },
-                },
+                "citations": _citations(),
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                 "offset": {"type": "integer", "minimum": 0},
             },
@@ -269,24 +278,7 @@ def tool_vault_inspect() -> dict[str, Any]:
                 "snapshot": {"type": "string"},
                 "links": {"type": "boolean", "default": False,
                           "description": "Check local Markdown and wiki links only. Omit snapshot."},
-                "citations": {
-                    "type": "array",
-                    "minItems": 1,
-                    "maxItems": 20,
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "id": {"type": "string"},
-                            "ref": {"type": "string"},
-                            "section": {"type": "string"},
-                            "archivePlan": {"type": "string"},
-                            "path": {"type": "string"},
-                            "line": {"type": "integer", "minimum": 1},
-                            "quote": {"type": "string"},
-                        },
-                        "required": ["line"],
-                    },
-                },
+                "citations": _citations(),
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                 "offset": {"type": "integer", "minimum": 0},
             },

@@ -61,6 +61,16 @@ def read_history(record: Mapping[str, Any], path: str, *, root: Path | None = No
     return _legacy_history(record, path)
 
 
+def date_event(entry: Mapping[str, Any], state_path: str) -> dict[str, Any]:
+    """Expose the actual storage location of a change, keeping its stable revision."""
+    event = {"field": "due", **entry}
+    if event.get("line") == 0:
+        del event["line"]
+        event["path"] = state_path
+        event["domain"] = "dueHistory" if event["field"] == "due" else "scheduleHistory"
+    return event
+
+
 def _change_to_state(change: Mapping[str, Any]) -> dict[str, Any]:
     return {"before": change["before"], "after": change["after"], "revision": change["revision"]}
 

@@ -56,7 +56,7 @@ class Gantt:
                                 for kr in goal["results"]]}
                    for goal in board["objectives"]]
         return {**board["plan"], "items": board["items"], "objectives": outline, "tree": plan_outline(board),
-                "progress": board.get("progress")}
+                "progress": board.get("progress"), "hierarchyRecorded": board["hierarchyRecorded"]}
 
     def detail(self, task_id: str, *, all_entries: bool = False) -> dict[str, Any]:
         path, _, record, _ = self.planning.find("task", task_id)

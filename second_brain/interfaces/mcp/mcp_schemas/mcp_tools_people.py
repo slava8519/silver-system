@@ -71,7 +71,7 @@ def tool_people_manage() -> dict[str, Any]:
                 "mode": {"type": "string", "enum": ["upsert", "full"], "default": "upsert"},
                 "default_placement": {"type": "string", "enum": ["directory", "root"], "default": "directory"},
                 "source_path": {"type": "string", "description": "Optional relative source path in Sources/Originals/ or Inbox/ for org_sync audit history."},
-                "dry_run": {"type": "boolean", "default": True},
+                "dry_run": {"type": "boolean", "default": True, "description": "Only for org_sync. Omit for all other actions."},
                 "plan_hash": {"type": "string", "description": "Required SHA-256 planHash from dry_run=true when applying org_sync with dry_run=false."},
                 "owner": {"type": ["string", "null"]},
                 "team": {"type": ["string", "null"]},

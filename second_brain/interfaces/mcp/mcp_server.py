@@ -17,6 +17,7 @@ from urllib.parse import quote
 import webbrowser
 
 from . import mcp_extensions, tool_registry
+from .mcp_arguments import validate_dry_run
 from ..web import web_language, webserver
 from ...core.api import vault_language
 from ...people.api import build_server_instructions
@@ -144,6 +145,7 @@ class SecondBrainMCPServer:
         return f"#{view}"
 
     def tool_vault_overview(self, args: dict[str, Any]) -> dict[str, Any]:
+        validate_dry_run("vault_overview", args)
         return tool_registry.tool_vault_overview(
             self.root,
             args,
@@ -151,18 +153,23 @@ class SecondBrainMCPServer:
         )
 
     def tool_record_get(self, args: dict[str, Any]) -> dict[str, Any]:
+        validate_dry_run("record_get", args)
         return tool_registry.tool_record_get(self.root, args)
 
     def tool_inbox_manage(self, args: dict[str, Any]) -> dict[str, Any]:
+        validate_dry_run("inbox_manage", args)
         return tool_registry.tool_inbox_manage(self.root, args, lang=self._effective_lang())
 
     def tool_people_manage(self, args: dict[str, Any], *, default_compact: bool = False) -> dict[str, Any]:
+        validate_dry_run("people_manage", args)
         return tool_registry.tool_people_manage(self.root, args, default_compact=default_compact)
 
     def tool_plan_gantt(self, args: dict[str, Any]) -> dict[str, Any]:
+        validate_dry_run("plan_gantt", args)
         return tool_registry.tool_plan_gantt(self.root, args)
 
     def tool_okr_manage(self, args: dict[str, Any]) -> dict[str, Any]:
+        validate_dry_run("okr_manage", args)
         return tool_registry.tool_okr_manage(self.root, args)
 
     def _tool_open_web(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -217,6 +224,7 @@ class SecondBrainMCPServer:
             }
         try:
             args = require_dict(arguments)
+            validate_dry_run(name, args)
             with redirect_stdout(sys.stderr):
                 result = handler(args)
             if not isinstance(result, dict):

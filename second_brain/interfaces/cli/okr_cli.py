@@ -308,7 +308,7 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
         field = "history" if args.history else "tasks"
         page = core.page(reversed(record["history"]) if args.history else record["tasks"], args.limit, args.offset)
         if not args.history:
-            task_rows = [{key: task[key] for key in ("id", "title", "path", "missing") if key in task}
+            task_rows = [{key: task[key] for key in ("id", "title", "path", "project", "missing") if key in task}
                     for task in page["items"]]
             for row in task_rows:
                 core.clip_fields(row, ("title",))

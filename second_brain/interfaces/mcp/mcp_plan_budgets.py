@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from itertools import islice
-from typing import Any, Mapping, Sequence
+from typing import Any, Iterable, Mapping, Sequence
 
 from ...planning.api import filter_plan_scope, outline
 from . import mcp_budgets, mcp_compact
@@ -189,6 +189,7 @@ def budget_plan_view(
     goals, items = filter_plan_scope(
         list(raw_view.get("objectives") or ()), list(raw_view.get("items") or ()),
         direction=direction, objective_id=objective_id, result_id=result_id, project_id=project_id,
+        hierarchy_recorded=raw_view.get("hierarchyRecorded", True),
     )
     goals_only = objectives_offset is not None
     if goals_only and include_objectives is False:
@@ -215,7 +216,8 @@ def budget_plan_view(
         if goals_only:
             out["objectivesOnly"] = True
         else:
-            out.update(items=rows[:count], offset=offset, total=count, truncated=offset+count < len(items))
+            out.update(items=rows[:count], offset=offset, total=count, pageSize=count,
+                       totalMatching=len(items), truncated=offset+count < len(items))
             if out["truncated"]:
                 out["nextOffset"] = offset+count
             if count < len(rows):
@@ -384,6 +386,42 @@ def _compact_task_entry(entry: Mapping[str, Any]) -> dict[str, Any]:
     return row
 
 
+def budget_task_history(
+    header: Mapping[str, Any], rows: Iterable[dict[str, Any]], *,
+    total: int, offset: int, requested: int, max_chars: int,
+) -> dict[str, Any]:
+    """Keep complete date changes with all their evidence, or give a retryable budget error."""
+    items: list[dict[str, Any]] = []
+
+    def page(count: int) -> dict[str, Any]:
+        end = offset + count
+        out = {**header, "items": [], "offset": offset, "pageSize": count,
+               "total": total, "totalMatching": total, "truncated": end < total}
+        if end < total:
+            out["nextOffset"] = end
+        if count < requested:
+            out["budgetTruncated"] = True
+        return out
+
+    # The envelope varies with the cursor, while previously measured item bytes stay fixed.
+    used = 0
+    for event in rows:
+        used += mcp_budgets.json_utf8_bytes(event) + (1 if items else 0)
+        needed = mcp_budgets.json_utf8_bytes(page(len(items) + 1)) + used
+        if needed > max_chars:
+            if not items:
+                if needed > mcp_budgets.MAX_BUDGET_CHARS:
+                    raise ValueError(f"Task history at offset {offset} exceeds the max_chars limit "
+                                     f"of {mcp_budgets.MAX_BUDGET_CHARS} UTF-8 bytes for a single entry.")
+                raise ValueError(f"One complete task_history entry at offset {offset} requires "
+                                 f"max_chars >= {needed} UTF-8 bytes.")
+            break
+        items.append(event)
+    result = {**page(len(items)), "items": items}
+    _require_fit(result, max_chars)
+    return result
+
+
 def budget_task_show(
     detail: Mapping[str, Any],
     *,
@@ -398,7 +436,7 @@ def budget_task_show(
             "id", "title", "kind", "revision", "path", "project", "direction",
             "start", "due", "forecast", "completed", "baseline", "baselineLine",
             "dueLine", "forecastLine", "completedLine", "readiness", "resolution",
-            "predecessors", "dependents", "manualEntries", "token",
+            "predecessors", "dependents", "manualEntries", "token", "historyHint",
         )
         if k in detail and detail[k] is not None
     }
@@ -409,46 +447,36 @@ def budget_task_show(
     elif isinstance(brief, str):
         out["brief"] = mcp_compact.clip_text(brief, 360)
 
-    for hist_key in ("scheduleHistory", "dueHistory"):
-        hist = detail.get(hist_key)
-        if isinstance(hist, list) and hist:
-            out[hist_key] = hist[-5:]
-            if len(hist) > 5:
-                out[f"{hist_key}Total"] = len(hist)
+    histories = ("dueHistory", "scheduleHistory")
+    for key in histories:
+        out[key + "Total"] = detail.get(key + "Total", len(detail.get(key) or ()))
 
     raw_latest = list(detail.get("latest") or ())
     # all_entries also appends deletion markers for manual review. Only page live journal entries.
     latest_total = int(detail.get("latestTotal", len(raw_latest)))
     sliced = [_compact_task_entry(e) for e in raw_latest[offset : min(latest_total, offset + limit)]]
 
-    probe_shell = {
-        **out,
-        "latest": [],
-        "latestTotal": latest_total,
-        "offset": offset,
-        "truncated": True,
-        "nextOffset": offset + len(sliced),
-        "budgetTruncated": True,
-    }
-    used = mcp_budgets.json_utf8_bytes(probe_shell)
-    kept: list[dict[str, Any]] = []
-    budget_truncated = False
-    for idx, entry in enumerate(sliced):
-        eb = mcp_budgets.json_utf8_bytes(entry) + (1 if idx > 0 else 0)
-        if kept and used + eb > max_chars:
-            budget_truncated = True
-            break
-        kept.append(entry)
-        used += eb
+    def page(count: int) -> dict[str, Any]:
+        end = offset + count
+        result = {**out, "latest": sliced[:count], "latestTotal": latest_total,
+                  "offset": offset, "truncated": end < latest_total}
+        if end < latest_total:
+            result["nextOffset"] = end
+        if count < len(sliced):
+            result["budgetTruncated"] = True
+        return result
 
-    truncated = budget_truncated or bool(detail.get("truncated")) or (offset + len(kept)) < latest_total
-    out["latest"] = kept
-    out["latestTotal"] = latest_total
-    out["offset"] = offset
-    out["truncated"] = truncated
-    if truncated:
-        out["nextOffset"] = offset + len(kept)
-    if budget_truncated:
-        out["budgetTruncated"] = True
-    _require_fit(out, max_chars)
-    return out
+    # Show the newest date changes that fit, preserving both totals and at least
+    # one journal entry when available. The journal cursor never pages the dates.
+    count = min(1, len(sliced))
+    for key in histories:
+        preview = detail.get(key) or []
+        for size in range(1, min(5, len(preview)) + 1):
+            if not _fits({**page(count), key: preview[:size]}, max_chars):
+                break
+            out[key] = preview[:size]
+    while count < len(sliced) and _fits(page(count + 1), max_chars):
+        count += 1
+    result = page(count)
+    _require_fit(result, max_chars)
+    return result

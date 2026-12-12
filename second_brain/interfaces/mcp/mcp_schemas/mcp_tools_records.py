@@ -71,7 +71,7 @@ def tool_record_lifecycle() -> dict[str, Any]:
                 "new_title": {"type": "string"},
                 "title": {"type": "string"},
                 "force": {"type": "boolean", "default": False},
-                "dry_run": {"type": "boolean", "default": False},
+                "dry_run": {"type": "boolean", "default": False, "description": "Preview archive, delete, rename, merge_people or promote_to_project."},
                 "keep_id": {"type": "string"},
                 "merge_id": {"type": "string"},
                 "keep_revision": {"type": "string"},

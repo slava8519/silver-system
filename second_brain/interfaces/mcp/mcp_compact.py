@@ -264,7 +264,7 @@ def _compact_task_row(row: Mapping[str, Any]) -> dict[str, Any]:
         k: row[k]
         for k in (
             "id", "title", "path", "project", "direction",
-            "missing", "start", "baseline", "due", "forecast", "completed", "exclusion", "resolution",
+            "missing", "status", "start", "baseline", "due", "forecast", "completed", "exclusion", "resolution",
             "parentId", "snapshotLine",
         )
         if k in row and row[k] is not None
@@ -356,7 +356,7 @@ def compact_okr_show(record: Mapping[str, Any]) -> dict[str, Any]:
         ]
     if "tasks" in record:
         out["tasks"] = [
-            {k: t[k] for k in ("id", "title", "path", "missing") if k in t}
+            {k: t[k] for k in ("id", "title", "path", "project", "missing") if k in t}
             for t in record["tasks"]
         ]
     if "history" in record:
@@ -398,7 +398,7 @@ def compact_plan_view(view: Mapping[str, Any]) -> dict[str, Any]:
     """Compact plan_read(view) (often >200 KB raw) by omitting giant nested feeds and duplicate tree."""
     out = {
         k: view[k]
-        for k in ("id", "title", "path", "historical", "closedAt")
+        for k in ("id", "title", "path", "historical", "closedAt", "hierarchyRecorded")
         if k in view and view[k] is not None
     }
     out["compact"] = True

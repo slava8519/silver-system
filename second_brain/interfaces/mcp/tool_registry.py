@@ -11,6 +11,7 @@ from . import (
     mcp_planning,
     mcp_record_tools,
     mcp_report_tools,
+    mcp_task_tools,
     mcp_vault_tools,
 )
 from .mcp_schemas import optional_bool, require_str
@@ -58,6 +59,7 @@ def _plan_read(root: Path, args: dict[str, Any]) -> dict[str, Any]:
     action = require_str(args, "action")
     plan_actions = {
         "list",
+        "summary",
         "view",
         "project_gantt",
         "offplan_gantt",
@@ -71,7 +73,13 @@ def _plan_read(root: Path, args: dict[str, Any]) -> dict[str, Any]:
     if action in plan_actions:
         return mcp_planning.tool_plan_gantt(root, args, default_compact=True)
     if action == "task_list":
+        if args.get("project_id"):
+            if args.get("project") and args["project"] != args["project_id"]:
+                raise ValueError("Provide one project ID for task_list.")
+            args = {**args, "project": args["project_id"]}
         return mcp_planning.tool_task_manage(root, {**args, "action": "list"}, default_compact=True)
+    if action == "task_history":
+        return mcp_task_tools.task_history(root, args)
     if action == "task_show":
         return mcp_planning.tool_task_manage(root, {**args, "action": "show"}, default_compact=True)
     if action == "task_scenario":
