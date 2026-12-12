@@ -11,6 +11,7 @@ from typing import Any
 
 from ...core import entry_matcher, link_sections, plan_transaction, state_store, storage
 from ...planning import api as planning
+from .navigation import preview_links
 from .common import (
     LINK_REWRITE_FOLDERS,
     MANAGED_KINDS,
@@ -327,6 +328,7 @@ def rename_record(
             "revision": new_rev,
         }
         if dry_run:
+            result["affectedLinks"] = preview_links(root, old_rel, new_rel)
             return result
         case_only = False
         tx_ops: list[tuple[Any, ...]]

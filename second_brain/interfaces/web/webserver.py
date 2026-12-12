@@ -108,7 +108,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             content = self._body(MAX_FILE_BYTES, allow_empty=True)
             if content is not None:
-                self._send(201, Capture(self.server.vault.root).save_file(params.get("name"), content))
+                self._send(201, Capture(self.server.vault.root).save_file(params.get("name", ""), content))
             return
         if self.headers.get_content_type() != "application/json":
             self._send(415, {"error": "Ожидался запрос JSON."})

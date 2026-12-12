@@ -1,5 +1,7 @@
 """Arrival dates and a compact, source-linked history of distinct Inbox materials."""
 
+from __future__ import annotations
+
 from collections import Counter, defaultdict
 from datetime import date, datetime
 from functools import lru_cache
@@ -8,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from typing import Any, Iterable, Iterator, TypedDict
 from urllib.parse import urlencode
 
 from . import inbox_core
@@ -30,9 +33,25 @@ _PATTERNS = (
 _UNDATED = "undated"
 
 
-def _folder_dates(files):
+class _Description(TypedDict):
+    title: str
+    kind: str
+
+
+class _Material(_Description, total=False):
+    meetingDate: str
+    day: str | None
+    dateSource: str
+    dateBasis: str | None
+    receivedAt: str
+    path: str
+    originalPath: str
+    href: str
+
+
+def _folder_dates(files: Iterable[Path]) -> dict[Path, datetime]:
     """Finder's date added to the containing directory. mtime/birthtime can predate arrival."""
-    result = {}
+    result: dict[Path, datetime] = {}
     if sys.platform != "darwin":
         return result
     files = list(files)
@@ -55,7 +74,9 @@ def _folder_dates(files):
     return result
 
 
-def record_arrival(root, path, digest, *, received_at=None, basis="capture"):
+def record_arrival(
+    root: Path, path: str, digest: str, *, received_at: datetime | None = None, basis: str = "capture",
+) -> None:
     """Keep the first recorded intake date. Called under the writer's vault lock."""
     if not _DIGEST.fullmatch(digest):
         raise ValueError("Некорректный SHA-256 входящего.")
@@ -73,7 +94,7 @@ def record_arrival(root, path, digest, *, received_at=None, basis="capture"):
     storage.replace_bytes(record, None, body.encode())
 
 
-def remember_inbox_date(root, incoming, digest):
+def remember_inbox_date(root: Path, incoming: Path, digest: str) -> None:
     """Preserve a known folder-arrival date before the queue copy is moved."""
     if storage.inside_vault(root, f"Sources/Arrivals/{digest}.md").exists():
         return
@@ -83,7 +104,7 @@ def remember_inbox_date(root, incoming, digest):
         record_arrival(root, incoming.relative_to(root).as_posix(), digest, received_at=stamp, basis="folder")
 
 
-def read_metadata(path):
+def read_metadata(path: Path) -> dict[str, str]:
     values = {}
     for row in storage.read_header(path).decode().splitlines()[1:-1]:
         field, _, value = row.partition(":")
@@ -92,7 +113,7 @@ def read_metadata(path):
     return values
 
 
-def _same_arrival(receipt, name, stamp):
+def _same_arrival(receipt: Path, name: Path, stamp: datetime) -> bool:
     # An old review followed by a new copy, possibly under another name,
     # supplies no evidence for the intake date of the originally reviewed file.
     if not receipt.exists():
@@ -101,7 +122,7 @@ def _same_arrival(receipt, name, stamp):
             read_metadata(receipt).get("inbox_path") == name.as_posix())
 
 
-def _headers(root, relative, kind):
+def _headers(root: Path, relative: str, kind: str) -> Iterator[tuple[str, Path, dict[str, str]]]:
     folder = storage.inside_vault(root, relative)
     for path in sorted(folder.glob("*.md")):
         if path.is_symlink() or not _DIGEST.fullmatch(path.stem) or not path.is_file():
@@ -119,13 +140,13 @@ def _headers(root, relative, kind):
 
 
 @lru_cache(maxsize=2048)
-def _active_digest(path, fingerprint):
+def _active_digest(path: Path, fingerprint: tuple[int, ...]) -> str:
     # The metadata only keys the cache. The content hash identifies the source.
     return file_digest(path)[0]
 
 
-def _kind(name, heading):
-    def detect(text):
+def _kind(name: Path, heading: str) -> str:
+    def detect(text: str) -> str | None:
         for kind, pattern in _PATTERNS:
             if re.search(pattern, text, re.I):
                 return kind
@@ -145,7 +166,7 @@ def _kind(name, heading):
     return "other" if name.suffix.lower() in EXTENSIONS else "attachment"
 
 
-def _describe(name, source):
+def _describe(name: Path, source: Path | None) -> _Material:
     lines = []
     if source and source.suffix.lower() in EXTENSIONS:
         with source.open("rb") as stream:
@@ -153,7 +174,7 @@ def _describe(name, source):
     lines = [line.strip(" #*\t") for line in lines]
     heading = next((line for line in lines if line), "")[:300]
     kind = _kind(name, heading)
-    details = {"title": name.name, "kind": kind}
+    details: _Material = {"title": name.name, "kind": kind}
     if kind == "meeting":
         for line in lines[:8]:
             prefix = _MEETING_DATE_PREFIX.match(line)
@@ -169,30 +190,30 @@ def _describe(name, source):
     return details
 
 
-def _materials(root):
+def _materials(root: Path) -> Iterator[_Material]:
     root = inbox_core.ensure_inbox_folders(root)
     names = {}
     arrivals = {}
     for digest, name, fields in _headers(root, "Sources/Arrivals", "inbox_arrival"):
         try:
-            stamp = datetime.fromisoformat(fields["received_at"])
-            if stamp.utcoffset() is None:
+            received = datetime.fromisoformat(fields["received_at"])
+            if received.utcoffset() is None:
                 continue
         except (KeyError, ValueError, TypeError):
             continue
-        arrivals[digest] = (stamp, fields.get("date_basis", "capture"))
+        arrivals[digest] = (received, fields.get("date_basis", "capture"))
         names[digest] = name
     reviewed = set()
     for digest, name, _ in _headers(root, "Sources/Processed", "processed_source"):
         names.setdefault(digest, name)
         reviewed.add(digest)
-    originals = {}
+    originals: dict[str, Path | None] = {}
     for path in storage.inside_vault(root, "Sources/Originals").iterdir():
         if path.stem in reviewed and ARCHIVE_SUFFIX.fullmatch(path.suffix):
             # A duplicate or unsafe original cannot provide a unique document link.
             unique = path.stem not in originals and not path.is_symlink() and path.is_file()
             originals[path.stem] = path if unique else None
-    active = {}
+    active: dict[str, Path] = {}
     for path in inbox_core.list_inbox_files(root):
         try:
             info = path.stat()
@@ -215,8 +236,9 @@ def _materials(root):
         stamp, basis = arrivals.get(digest, (None, None))
         if stamp:
             item["dateSource"] = f"Sources/Arrivals/{digest}.md"
-        elif current in external_dates and _same_arrival(inbox_core.receipt_path(root, digest), current.relative_to(root),
-                                                        external_dates[current]):
+        elif current is not None and current in external_dates and _same_arrival(
+            inbox_core.receipt_path(root, digest), current.relative_to(root), external_dates[current],
+        ):
             stamp, basis = external_dates[current], "folder"
             item["dateSource"] = current.relative_to(root).as_posix()
         item["day"] = stamp.date().isoformat() if stamp else None
@@ -234,7 +256,9 @@ def _materials(root):
         yield item
 
 
-def inbox_activity(root, *, kind=None, day=None, limit=3, offset=0):
+def inbox_activity(
+    root: Path | str, *, kind: str | None = None, day: str | None = None, limit: int = 3, offset: int = 0,
+) -> dict[str, Any]:
     if kind and kind not in KINDS:
         raise ValueError("Неизвестный вид входящего.")
     if day and day != _UNDATED:
@@ -253,7 +277,7 @@ def inbox_activity(root, *, kind=None, day=None, limit=3, offset=0):
     rows.sort(key=lambda r: r.get("meetingDate", ""), reverse=True)
     if day:
         return brief.page((r for r in rows if (r["day"] or _UNDATED) == day), limit, offset)
-    days = defaultdict(list)
+    days: defaultdict[str, list[_Material]] = defaultdict(list)
     for item in rows:
         days[item["day"] or ""].append(item)
     result = brief.page(({"day": key or None, "count": len(days[key]),

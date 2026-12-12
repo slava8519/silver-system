@@ -125,7 +125,7 @@ def _prepare_task_close(
     if updated_raw != raw:
         ops.append((path, raw, updated_raw))
     if s_after != s_before:
-        ops.append((s_path, s_before, s_after, path))
+        ops.append((s_path, s_before, s_after, path if updated_raw != raw else None))
 
     new_rev = state_store.effective_revision(
         root, "task", record["id"], hashlib.sha256(updated_raw).hexdigest(), state_bytes=s_after
@@ -186,7 +186,7 @@ def _prepare_project_close(
     if updated_raw != raw:
         ops.append((path, raw, updated_raw))
     if s_after != s_before:
-        ops.append((s_path, s_before, s_after, path))
+        ops.append((s_path, s_before, s_after, path if updated_raw != raw else None))
 
     new_rev = state_store.effective_revision(
         root, "project", record["id"], hashlib.sha256(updated_raw).hexdigest(), state_bytes=s_after
@@ -244,7 +244,8 @@ def _prepare_kr_criteria_ops(
     s_path, s_before, s_after = state_store.prepare_domains(
         root, "key_result", kr_rec["id"], {"criteriaEvents": all_events}
     )
-    ops: list[tuple[Any, ...]] = [(s_path, s_before, s_after, kr_path)] if s_after != s_before else []
+    # Criteria are state-only. A journal pair requires an actual Markdown operation to recover.
+    ops: list[tuple[Any, ...]] = [(s_path, s_before, s_after)] if s_after != s_before else []
     return ops, resolved_criteria
 
 
@@ -280,11 +281,11 @@ def resolve_item(
         stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
         if kind == "task":
             plan_svc = planning.Planning(root)
-            path, raw, record, header = plan_svc.find("task", item_id)
-            if revision is not None and record["revision"] != revision:
+            path, raw, task_record, header = plan_svc.find("task", item_id)
+            if revision is not None and task_record["revision"] != revision:
                 raise storage.ConflictError("Карточка задачи изменилась. Перечитайте её перед закрытием.")
             ops, info = _prepare_task_close(
-                root, path, raw, record, header,
+                root, path, raw, task_record, header,
                 status=status, res_date=res_date, reason=clean_reason, checked_source=checked_source,
                 actor=actor, owner_confirmed=owner_confirmed, stamp=stamp,
             )

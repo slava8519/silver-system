@@ -1,10 +1,17 @@
 """Bounded command-line views of the project catalogue and the actual project chart."""
 
+from __future__ import annotations
+
+from argparse import Namespace
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, Collection, Mapping
+
 from ...core import api as brief
 from ...projects.api import ProjectActivity, ProjectFeedback, ProjectGantt, ProjectMembership
 
 
-def add_commands(commands):
+def add_commands(commands: Any) -> None:
     membership = commands.add_parser("plan-project", help="выбрать проект или его работу в план, прочитать историю выбора")
     membership.add_argument("plan_id")
     action = membership.add_mutually_exclusive_group(required=True)
@@ -14,6 +21,8 @@ def add_commands(commands):
     action.add_argument("--history", action="store_true", help="показать изменения от новых к старым")
     membership.add_argument("--project", metavar="ID", help="проект для выбранной работы")
     membership.add_argument("--revision", metavar="REV", help="прочитанная версия активного плана для записи")
+    membership.add_argument("--kr-id", help="вместе с --include связать проект с КР этого плана")
+    membership.add_argument("--kr-revision", help="версия КР, прочитанная перед включением")
     membership.add_argument("--pending", action="store_true", help="показать только несверенные ручные правки")
     membership.add_argument("--limit", type=brief.result_limit, default=brief.DEFAULT_LIMIT)
     membership.add_argument("--offset", type=brief.offset, default=0)
@@ -32,17 +41,17 @@ def add_commands(commands):
         command.set_defaults(project_activity=True)
 
 
-def _compact(row, exclude):
+def _compact(row: dict[str, Any], exclude: Collection[str]) -> dict[str, Any]:
     result = {k: v for k, v in row.items() if k not in exclude}
     brief.clip_fields(result, (k for k in ("title", "directionTitle", "status", "projectStart", "due", "nextStep", "objective") if k in result))
     return result
 
 
-def _matches(row, query):
+def _matches(row: dict[str, Any], query: str) -> bool:
     return not query or query in row["title"].casefold()
 
 
-def activity_page(catalog, args):
+def activity_page(catalog: Mapping[str, Any], args: Namespace | SimpleNamespace) -> dict[str, Any]:
     collection = "unassignedResults" if args.view == "unassigned" else args.view
     result = []
     query = args.match.strip().casefold()
@@ -75,8 +84,10 @@ def activity_page(catalog, args):
     return {"view": args.view, **brief.page(result, args.limit, args.offset)}
 
 
-def run(root, args):
+def run(root: Path, args: Namespace) -> dict[str, Any]:
     if args.command == "plan-project":
+        if (args.kr_id is not None or args.kr_revision is not None) and not args.include:
+            raise ValueError("Для связи с КР используйте --include с --kr-id и --kr-revision.")
         if args.history:
             if args.project or args.revision:
                 raise ValueError("Для просмотра истории достаточно ID плана.")
@@ -87,7 +98,7 @@ def run(root, args):
         if args.task:
             return service.add_task(args.plan_id, args.project, args.task, revision=args.revision, actor="ai")
         return service.set(args.plan_id, args.include or args.exclude, present=args.include is not None,
-                           revision=args.revision, actor="ai")
+                           revision=args.revision, actor="ai", kr_id=args.kr_id, kr_revision=args.kr_revision)
     if args.command == "activity-list":
         result = activity_page(ProjectActivity(root).catalog(), args)
     else:

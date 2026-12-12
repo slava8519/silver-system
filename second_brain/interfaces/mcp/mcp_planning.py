@@ -80,11 +80,11 @@ def plan_gantt_activity(
             end=optional_str(args, "end"),
             direction=optional_str(args, "direction"),
             plan_id=optional_str(args, "plan_id") or optional_str(args, "id"),
-            limit=limit,
-            offset=offset,
+            limit=None if compact else limit,
+            offset=0 if compact else offset,
         )
         if compact:
-            return mcp_plan_budgets.budget_unpackaged_activity(res, max_chars=budget)
+            return mcp_plan_budgets.budget_unpackaged_activity(res, max_chars=budget, limit=limit, offset=offset)
         return res
     if action == "offplan_gantt":
         offplan_res: dict[str, Any] = OffplanGantt(root).view(
@@ -93,8 +93,9 @@ def plan_gantt_activity(
             include_completed=optional_bool(args, "include_completed", False),
         )
         if compact:
-            compacted_offplan: dict[str, Any] = mcp_compact.compact_offplan_gantt(offplan_res)
-            return compacted_offplan
+            return mcp_plan_budgets.budget_offplan(
+                offplan_res, limit=limit if "limit" in args else None, offset=offset, max_chars=budget,
+            )
         return offplan_res
     suggestions = projects_api.work_suggestions(
         root,
@@ -102,11 +103,38 @@ def plan_gantt_activity(
         end=optional_str(args, "end"),
         direction=optional_str(args, "direction"),
         plan_id=optional_str(args, "plan_id") or optional_str(args, "id"),
-        limit=limit,
+        limit=None,
     )
-    if compact:
-        return mcp_plan_budgets.budget_work_suggestions(suggestions, max_chars=budget)
-    return suggestions
+    return mcp_plan_budgets.budget_work_suggestions(
+        suggestions, max_chars=budget if compact else max_chars, limit=limit, offset=offset, compact=compact,
+    )
+
+
+def _plan_view(
+    root: Path, args: dict[str, Any], *, limit: int, offset: int, compact: bool, max_chars: int | None,
+) -> dict[str, Any]:
+    budget = max_chars if max_chars is not None else mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS
+    view: dict[str, Any] = Gantt(root).view(resolve_plan_id(root, args, "id", "plan_id"))
+    selectors = ("direction", "objective_id", "result_id", "project_id", "limit",
+                 "offset", "include_objectives", "objectives_offset")
+    if compact or max_chars is not None or any(key in args for key in selectors):
+        inc_obj = args.get("include_objectives")
+        if inc_obj is not None and type(inc_obj) is not bool:
+            raise ValueError("Parameter 'include_objectives' must be a boolean.")
+        return mcp_plan_budgets.budget_plan_view(
+            view,
+            direction=optional_str(args, "direction"),
+            objective_id=optional_str(args, "objective_id"),
+            result_id=optional_str(args, "result_id"),
+            project_id=optional_str(args, "project_id"),
+            include_objectives=inc_obj,
+            objectives_offset=int_param(args, "objectives_offset", None, minimum=0),
+            limit=limit if compact or "limit" in args else None,
+            offset=offset,
+            compact=compact,
+            max_chars=budget if compact else max_chars,
+        )
+    return view
 
 
 def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool = False) -> dict[str, Any]:
@@ -131,28 +159,16 @@ def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool =
             core.clip_fields(item, ("title",))
         return page
     if action == "view":
-        view: dict[str, Any] = Gantt(root).view(resolve_plan_id(root, args, "id", "plan_id"))
-        if compact or max_chars is not None:
-            inc_obj = args.get("include_objectives")
-            if inc_obj is not None and type(inc_obj) is not bool:
-                raise ValueError("Parameter 'include_objectives' must be a boolean.")
-            return mcp_plan_budgets.budget_plan_view(
-                view,
-                direction=optional_str(args, "direction"),
-                objective_id=optional_str(args, "objective_id"),
-                result_id=optional_str(args, "result_id"),
-                project_id=optional_str(args, "project_id"),
-                include_objectives=inc_obj,
-                limit=limit,
-                offset=offset,
-                max_chars=budget,
-            )
-        return view
+        return _plan_view(root, args, limit=limit, offset=offset, compact=compact, max_chars=max_chars)
     if action == "project_gantt":
         proj_view: dict[str, Any] = projects_api.ProjectGantt(root).view(pick_id(args, "id", "project_id"))
         if compact:
             compacted_proj: dict[str, Any] = mcp_compact.compact_project_gantt(proj_view)
-            return compacted_proj
+            rows = compacted_proj.get("items", [])
+            compacted_proj.update(items=rows[offset:offset+limit], total=len(rows), truncated=offset+limit < len(rows))
+            if compacted_proj["truncated"]:
+                compacted_proj["nextOffset"] = offset+limit
+            return mcp_plan_budgets.budget_paged_list(compacted_proj, offset=offset, max_chars=budget)
         return proj_view
     if action == "create":
         plan = Planning(root).create_plan(
@@ -167,6 +183,8 @@ def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool =
         actor = optional_str(args, "actor") or "ai"
         membership = projects_api.ProjectMembership(root)
         task_id = optional_str(args, "task_id")
+        if task_id is not None and ("kr_id" in args or "kr_revision" in args):
+            raise ValueError("Choose either a project KR link or a task.")
         if task_id is not None:
             added_task: dict[str, Any] = membership.add_task(plan_id, project_id, task_id, revision=revision, actor=actor)
             return added_task
@@ -176,6 +194,8 @@ def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool =
             present=require_bool(args, "present"),
             revision=revision,
             actor=actor,
+            kr_id=require_str(args, "kr_id") if "kr_id" in args else None,
+            kr_revision=require_str(args, "kr_revision") if "kr_revision" in args else None,
         )
         return set_out
     if action == "close_preview":
@@ -200,7 +220,10 @@ def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool =
         )
         return ack_out
     if action == "tree":
-        return plan_gantt_tree(root, args, limit=limit, offset=offset)
+        tree = plan_gantt_tree(root, args, limit=limit, offset=offset)
+        if tree["truncated"]:
+            tree["nextOffset"] = offset + len(tree["items"])
+        return mcp_plan_budgets.budget_paged_list(tree, offset=offset, max_chars=budget) if compact else tree
     if action == "set_parent":
         if "parent_id" not in args:
             raise ValueError("Provide 'parent_id' (task ID or null to clear).")

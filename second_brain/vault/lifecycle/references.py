@@ -16,6 +16,7 @@ from ...planning import api as plan_scope_rules
 from ...planning import api as plan_tree_core
 from ...core.markdown_sections import fenced_lines
 from ...people import api as people_api
+from ...reports import api as reports
 from ...core.types import Record
 from .common import (
     ALL_CARD_FOLDERS,
@@ -308,7 +309,17 @@ def _scan_file_references(
     )
     _scan_yaml_reasons(header_fields, record_id, reasons)
     _scan_body_references(root, src_path, body_text, record, record_id, target_rel, target_path, reasons)
-    _scan_state_references(root, record, record_id, is_owner_profile=is_owner_profile, reasons=reasons)
+    if record is not None and record["type"] == "report_issue":
+        try:
+            _, sources = reports.issue_content(record, root=root)
+        except (ValueError, OSError):
+            # A damaged appendix must not silently permit deletion of a possible source.
+            reasons.append("report evidence unreadable")
+        else:
+            if any(ref.get("id") == record_id or (target_rel and ref.get("path") == target_rel) for ref in sources):
+                reasons.append("report evidence")
+    else:
+        _scan_state_references(root, record, record_id, is_owner_profile=is_owner_profile, reasons=reasons)
 
     if not reasons:
         return None
@@ -333,7 +344,7 @@ def find_references(root: Path, record_id: str) -> list[dict[str, Any]]:
         target_rel = target_path.relative_to(root).as_posix() if target_path is not None else None
 
         references: list[dict[str, Any]] = []
-        for src_path in iter_md_files(root, ALL_CARD_FOLDERS):
+        for src_path in iter_md_files(root, (*ALL_CARD_FOLDERS, "Reports")):
             if target_path is not None and (src_path == target_path or os.path.samefile(src_path, target_path)):
                 continue
             item = _scan_file_references(root, src_path, record_id, target_rel, target_path)

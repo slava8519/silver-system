@@ -21,3 +21,6 @@ export const uiLocale = english ? "en-US" : "ru-RU";
 export function uiText(message) {
   return english ? enMessages[message] ?? message : message;
 }
+
+// Vault search accepts Russian spelling variants regardless of the interface language.
+export const catalogSearchText = value => (value || "").normalize("NFKC").toLocaleLowerCase("ru").replace(/ё/g, "е");

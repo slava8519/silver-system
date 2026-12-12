@@ -10,7 +10,7 @@ from typing import Any, Iterator, Mapping, Sequence, cast
 from urllib.parse import quote
 
 from . import archive_reader, citations, storage
-from ..inbox import inbox_core
+from . import originals
 from .markdown_sections import same_section
 from .types import EvidenceRef
 
@@ -71,7 +71,9 @@ def is_original_path(relative: str | PurePosixPath | Path) -> bool:
     return _ORIGINAL.fullmatch(rel_posix) is not None or _is_nested_original(rel_posix)
 
 
-def _read_nested_original(root: Path, relative: PurePosixPath, *, cache: dict[Path, Any] | None = None) -> tuple[str, list[str]]:
+def _read_nested_original(
+    root: Path, relative: PurePosixPath, *, cache: dict[Path, Any] | None = None,
+) -> tuple[str, list[str]]:
     target = storage.inside_vault(root, relative)
     cache_key = target.with_name(target.name + "\0nested")
     if cache is not None and cache_key in cache:
@@ -94,8 +96,8 @@ def _read_nested_original(root: Path, relative: PurePosixPath, *, cache: dict[Pa
         raw = stream.read(_MAX_ORIGINAL_BYTES + 1)
     if len(raw) > _MAX_ORIGINAL_BYTES or b"\x00" in raw:
         raise ValueError("Файл оригинала нельзя прочитать как текст.")
-    digest = str(inbox_core.bytes_digest(raw))
-    lines = cast("list[str]", inbox_core.decode_lines(raw))
+    digest = str(originals.bytes_digest(raw))
+    lines = originals.decode_lines(raw)
     result = (digest, lines)
     if cache is not None:
         cache[cache_key] = result
@@ -115,12 +117,12 @@ def original_lines(root: Path, relative: str | PurePosixPath | Path, *, cache: d
     if cache is not None and expected in cache:
         return cast("list[str]", cache[expected])
     if _ORIGINAL.fullmatch(rel_posix) is not None:
-        path, lines = inbox_core.original_text(root, rel_path.stem)
+        path, lines = originals.original_text(root, rel_path.stem)
         if path != expected:
             raise storage.ConflictError("Путь не совпадает с сохранённым оригиналом.")
         if cache is not None:
             cache[path] = lines
-        return cast("list[str]", lines)
+        return lines
     if _is_nested_original(rel_posix):
         _, lines = _read_nested_original(root, rel_path, cache=cache)
         return lines

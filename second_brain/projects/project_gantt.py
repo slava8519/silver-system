@@ -1,29 +1,36 @@
 """A live timeline of the work explicitly assigned to one project."""
 
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Mapping
+
 from ..core import storage
 from ..okr.api import current_readiness
 from ..planning.api import Planning, predecessor_section
-from ..vault.workspace import Workspace
+from .card_api import CardReader
 
 
 class ProjectGantt:
-    def __init__(self, root):
+    def __init__(self, root: Path | str) -> None:
         self.planning = Planning(root)
         self.root = self.planning.root
 
-    def view(self, project_id):
+    def view(self, project_id: str) -> dict[str, Any]:
         with storage.vault_lock(self.root, write=False):
-            project = Workspace(self.root).get_record(project_id, current=True)
+            project = CardReader(self.root).get_record(project_id, current=True)
             if project["type"] != "project":
                 raise ValueError("Выберите ID проекта для Ганта.")
             fields = ("id", "title", "path", "revision")
             summary = {key: project[key] for key in fields}
             state = ("status", "projectStart", "due", "nextStep")
             project_fields = {key: project[key] for key in ("direction", *state)}
-            project_fields["stateSources"] = {key: project["fieldSources"][key] for key in state
-                                               if key in project["fieldSources"]}
+            sources_by_field = project["fieldSources"]
+            if not isinstance(sources_by_field, dict):
+                raise ValueError("Проверьте поля карточки проекта.")
+            project_fields["stateSources"] = {key: sources_by_field[key] for key in state if key in sources_by_field}
             project_fields["projectUpdates"] = project["projectUpdates"]
-            view = {**summary, "scope": "project", "project": {**summary, **project_fields},
+            view: dict[str, Any] = {**summary, "scope": "project", "project": {**summary, **project_fields},
                     "items": [], "tree": [], "objectives": []}
 
             # Index task cards once for resolving predecessor IDs across project boundaries.
@@ -34,8 +41,9 @@ class ProjectGantt:
                 cards[record["id"]] = (path, record)
                 if record.get("project") == project_id:
                     selected.append((path, record))
-            directions = {project_id: project["direction"]}
-            sources = {}
+            direction = project["direction"]
+            directions = {project_id: direction if isinstance(direction, str) else None}
+            sources: dict[Path, Any] = {}
             for path, record in selected:
                 row = self.planning.task_summary(path, record, directions)
                 row.update(projectLine=record["field_lines"].get("project"),
@@ -46,7 +54,10 @@ class ProjectGantt:
             self.planning.group_titles(view)
             return view
 
-    def _predecessors(self, row, record, cards):
+    def _predecessors(
+        self, row: Mapping[str, Any], record: Mapping[str, Any],
+        cards: Mapping[str, tuple[Path, Mapping[str, Any]]],
+    ) -> list[dict[str, Any]]:
         _, links, _ = predecessor_section(record, root=self.root)
         predecessors = []
         for key, index in links.items():

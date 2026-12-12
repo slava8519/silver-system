@@ -2,111 +2,17 @@
 
 from __future__ import annotations
 
-import re
+from typing import Any, Mapping
 
-from ...core.api import normalize, word_stems
-
-
-SEARCH_SNIPPET_LEN = 300
-DEFAULT_TEXT_LEN = 320
-
-
-def clip_text(value, max_len=DEFAULT_TEXT_LEN):
-    """Clip plain prose string to max_len characters with an ellipsis when truncated."""
-    if not isinstance(value, str) or len(value) <= max_len:
-        return value
-    cut = value[: max_len - 1].rstrip(" ,;:-")
-    return cut + "…"
+from .mcp_excerpts import (
+    DEFAULT_TEXT_LEN as DEFAULT_TEXT_LEN, SEARCH_SNIPPET_LEN as SEARCH_SNIPPET_LEN,
+    clip_text as clip_text, clip_search_snippet as clip_search_snippet,
+    compact_search_hits as compact_search_hits, compact_source as compact_source,
+    compact_sources as compact_sources,
+)
 
 
-def clip_search_snippet(text, query="", max_len=SEARCH_SNIPPET_LEN):
-    """Clip a search hit line to max_len chars, centered around the earliest matching query term."""
-    if not isinstance(text, str) or len(text) <= max_len:
-        return text
-    terms = [t for t in word_stems(query or "") if len(t) >= 2]
-    folded = normalize(text)
-    pos = -1
-    if terms:
-        best = None
-        for term in terms:
-            idx = folded.find(term)
-            if idx != -1 and (best is None or idx < best):
-                best = idx
-        if best is not None:
-            pos = best
-    if pos <= 0 or pos < max_len - 80:
-        cut = text[: max_len - 1].rstrip(" ,;:-")
-        return cut + "…"
-    # Center window around pos with ~60 chars of leading context
-    budget = max_len - 2  # room for leading/trailing ellipses
-    start = max(0, pos - 60)
-    end = start + budget
-    if end >= len(text):
-        end = len(text)
-        start = max(0, end - budget)
-    # Snap start slightly forward to a whitespace boundary if close
-    if start > 0:
-        space = text.find(" ", start, min(len(text), start + 24))
-        if space != -1 and space < pos:
-            start = space + 1
-    snippet = text[start:end].strip()
-    if start > 0:
-        snippet = "…" + snippet
-    if end < len(text):
-        snippet = snippet.rstrip(" ,;:-") + "…"
-    return snippet
-
-
-def compact_search_hits(hits, query="", *, max_len=SEARCH_SNIPPET_LEN):
-    """Return search hit dicts with clipped query-centered snippets."""
-    out = []
-    for hit in hits:
-        item = dict(hit)
-        if "title" in item:
-            item["title"] = clip_text(item["title"], 160)
-        if "text" in item:
-            item["text"] = clip_search_snippet(item["text"], query, max_len=max_len)
-        out.append(item)
-    return out
-
-
-def compact_source(src):
-    """Shrink a resolved source citation to minimal verifiable coordinates {path, line}."""
-    if not isinstance(src, dict):
-        return src
-    out = {}
-    for key in ("path", "line"):
-        if key in src and src[key] is not None:
-            out[key] = src[key]
-    if src.get("available") is False:
-        out["available"] = False
-    if src.get("unavailable") is True:
-        out["unavailable"] = True
-    state = src.get("sectionState")
-    if state and state != "ok":
-        out["sectionState"] = state
-    return out
-
-
-def compact_sources(sources):
-    """Compact and deduplicate a list of source citations."""
-    if not isinstance(sources, list):
-        return sources
-    seen = set()
-    out = []
-    for src in sources:
-        item = compact_source(src)
-        if isinstance(item, dict):
-            key = (item.get("path"), item.get("line"))
-            if key != (None, None):
-                if key in seen:
-                    continue
-                seen.add(key)
-        out.append(item)
-    return out
-
-
-def _compact_update_entry(entry, *, text_len=360):
+def _compact_update_entry(entry: dict[str, Any] | None, *, text_len: int = 360) -> dict[str, Any] | None:
     if not isinstance(entry, dict):
         return entry
     out = {}
@@ -122,7 +28,7 @@ def _compact_update_entry(entry, *, text_len=360):
     return out
 
 
-def compact_project_updates(payload):
+def compact_project_updates(payload: Mapping[str, Any]) -> dict[str, Any]:
     """Compact project_updates(read) while preserving top-level card revision and counts."""
     out = {k: v for k, v in payload.items() if k not in ("brief", "desk", "events")}
     out["brief"] = _compact_update_entry(payload.get("brief"), text_len=480)
@@ -132,7 +38,7 @@ def compact_project_updates(payload):
     return out
 
 
-def compact_period_events(payload):
+def compact_period_events(payload: Mapping[str, Any]) -> dict[str, Any]:
     """Eliminate duplicate items/groups in period_events and shrink per-event source quotes."""
     groups = []
     for grp in payload.get("groups", ()):
@@ -177,7 +83,7 @@ def compact_period_events(payload):
     }
 
 
-def compact_review_packet(payload):
+def compact_review_packet(payload: Mapping[str, Any]) -> dict[str, Any]:
     """Compact person_review_packet by shrinking source quotes and long texts."""
     out = dict(payload)
     out["facts"] = [
@@ -200,6 +106,8 @@ def compact_review_packet(payload):
             ]
         projects.append(p)
     out["projects"] = projects
+    for key in ("standaloneTasks", "items"):
+        out[key] = [_compact_task_row(item) for item in payload.get(key, ())]
     tasks = []
     for task in payload.get("tasks", ()):
         t = {k: v for k, v in task.items() if v is not None and k != "keyResults"}
@@ -223,7 +131,7 @@ def compact_review_packet(payload):
     return out
 
 
-def compact_unpackaged_activity(payload):
+def compact_unpackaged_activity(payload: Mapping[str, Any]) -> dict[str, Any]:
     """Compact unpackaged_activity by shrinking per-item source quotes and text."""
     out = dict(payload)
     items = []
@@ -241,7 +149,7 @@ def compact_unpackaged_activity(payload):
     return out
 
 
-def compact_work_suggestions(payload):
+def compact_work_suggestions(payload: Mapping[str, Any]) -> dict[str, Any]:
     """Compact work_suggestions while keeping actionable IDs and revisions for direct follow-up."""
     out = dict(payload)
     p_cands = []
@@ -273,7 +181,7 @@ def compact_work_suggestions(payload):
     return out
 
 
-def compact_offplan_gantt(payload):
+def compact_offplan_gantt(payload: Mapping[str, Any]) -> dict[str, Any]:
     """Compact offplan_gantt by stripping heavy nested fields while preserving timeline & IDs."""
     out = dict(payload)
     projects = []
@@ -299,6 +207,8 @@ def compact_offplan_gantt(payload):
             ]
         projects.append(row)
     out["projects"] = projects
+    for key in ("standaloneTasks", "items"):
+        out[key] = [_compact_task_row(item) for item in payload.get(key, ())]
     if "activeKeyResults" in payload:
         out["activeKeyResults"] = [
             {
@@ -311,7 +221,7 @@ def compact_offplan_gantt(payload):
     return out
 
 
-def _compact_progress(prog):
+def _compact_progress(prog: dict[str, Any] | None) -> dict[str, Any] | None:
     if not isinstance(prog, dict):
         return prog
     out = {
@@ -326,7 +236,7 @@ def _compact_progress(prog):
     return out
 
 
-def _compact_measurement(meas):
+def _compact_measurement(meas: dict[str, Any] | None) -> dict[str, Any] | None:
     if not isinstance(meas, dict):
         return meas
     out = {k: meas[k] for k in ("value", "date") if k in meas}
@@ -335,7 +245,7 @@ def _compact_measurement(meas):
     return out
 
 
-def _compact_criterion(crit):
+def _compact_criterion(crit: dict[str, Any] | None) -> dict[str, Any] | None:
     if not isinstance(crit, dict):
         return crit
     out = {
@@ -349,7 +259,7 @@ def _compact_criterion(crit):
     return out
 
 
-def _compact_task_row(row):
+def _compact_task_row(row: Mapping[str, Any]) -> dict[str, Any]:
     out = {
         k: row[k]
         for k in (
@@ -373,7 +283,7 @@ def _compact_task_row(row):
     return out
 
 
-def compact_okr_board(board):
+def compact_okr_board(board: Mapping[str, Any]) -> dict[str, Any]:
     """Compact full okr_read(board) (often 160-210 KB raw) into a dense ~12-18 KB tree."""
     plan = board.get("plan") or {}
     compact_plan = {
@@ -428,7 +338,7 @@ def compact_okr_board(board):
     return out
 
 
-def compact_okr_show(record):
+def compact_okr_show(record: Mapping[str, Any]) -> dict[str, Any]:
     """Compact okr_read(show) without section while keeping full revision, tasks, criteria, and recent history."""
     out = {
         k: v
@@ -456,7 +366,7 @@ def compact_okr_show(record):
     return out
 
 
-def compact_objective_show(obj):
+def compact_objective_show(obj: Mapping[str, Any]) -> dict[str, Any]:
     """Compact okr_read(show) when an Objective ID is passed."""
     results = []
     for res in obj.get("keyResults", ()):
@@ -484,7 +394,7 @@ def compact_objective_show(obj):
     }
 
 
-def compact_plan_view(view):
+def compact_plan_view(view: Mapping[str, Any]) -> dict[str, Any]:
     """Compact plan_read(view) (often >200 KB raw) by omitting giant nested feeds and duplicate tree."""
     out = {
         k: view[k]
@@ -508,7 +418,7 @@ def compact_plan_view(view):
     return out
 
 
-def compact_project_gantt(view):
+def compact_project_gantt(view: Mapping[str, Any]) -> dict[str, Any]:
     """Compact plan_read(project_gantt) by shrinking project brief/events and task feeds."""
     out = {k: v for k, v in view.items() if k not in ("project", "items")}
     proj = view.get("project")
@@ -526,7 +436,7 @@ def compact_project_gantt(view):
     return out
 
 
-def _compact_org_lead(lead):
+def _compact_org_lead(lead: dict[str, Any] | None) -> dict[str, Any] | None:
     if not isinstance(lead, dict):
         return lead
     out = {k: lead[k] for k in ("id", "name", "role", "missing") if k in lead and lead[k] is not None}
@@ -537,7 +447,7 @@ def _compact_org_lead(lead):
     return out
 
 
-def _compact_org_tree_node(node):
+def _compact_org_tree_node(node: Mapping[str, Any]) -> dict[str, Any]:
     out = {
         k: node[k]
         for k in ("id", "name", "groupKind", "status", "memberCount", "totalSubtreeCount", "childCount", "truncatedChildren")
@@ -561,7 +471,7 @@ def _compact_org_tree_node(node):
     return out
 
 
-def compact_org_tree(payload):
+def compact_org_tree(payload: Mapping[str, Any]) -> dict[str, Any]:
     """Compact org_tree by keeping counts, leads, clipped summaries, and nested tree structure."""
     return {
         "roots": [_compact_org_tree_node(root) for root in payload.get("roots", ())],
@@ -571,7 +481,7 @@ def compact_org_tree(payload):
     }
 
 
-def compact_org_chain(payload):
+def compact_org_chain(payload: Mapping[str, Any]) -> dict[str, Any]:
     """Compact org_chain by preserving IDs, paths, escalation links, and concise roles."""
     out = {"entityType": payload.get("entityType")}
     if payload.get("entityType") == "person":

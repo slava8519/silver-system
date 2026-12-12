@@ -1,21 +1,25 @@
 """Catalogue of projects and period plans based on their explicit Markdown links."""
 
+from __future__ import annotations
+
 from collections import defaultdict
 from datetime import date
+from pathlib import Path
+from typing import Any, Mapping, Sequence
 
 from ..core import storage
 from ..planning.api import closed_metadata, frozen_rows, membership
 from ..okr.api import KeyResults, context_projects
 from .direction_overview import project_status_group
 from .project_membership import included_projects
-from ..vault.workspace import Workspace
+from .card_api import CardReader
 
 
-def _by_title(row):
+def _by_title(row: Mapping[str, Any]) -> tuple[str, str]:
     return (row.get("title") or "").casefold(), row["id"]
 
 
-def _dated_work(rows):
+def _dated_work(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """The span of recorded work dates, independent of a project's own deadline."""
     values = []
     completed = 0
@@ -35,9 +39,10 @@ def _dated_work(rows):
             "start": min(values, default=None), "end": max(values, default=None)}
 
 
-def _cards(root):
-    directions, projects = {}, {}
-    workspace = Workspace(root)
+def _cards(root: Path) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+    directions: dict[str, dict[str, Any]] = {}
+    projects: dict[str, dict[str, Any]] = {}
+    workspace = CardReader(root)
     folders = [storage.KINDS[k] for k in ("direction", "project")]
     for path in storage.iter_markdown_paths(root, folders=folders):
         try:
@@ -55,18 +60,24 @@ def _cards(root):
             directions[key] = row
         else:
             state = ("status", "projectStart", "due", "nextStep")
+            sources = summary["fieldSources"]
+            if not isinstance(sources, dict):
+                raise ValueError("Проверьте поля карточки проекта.")
             projects[key] = {**row, **{k: summary[k] for k in ("direction", *state)},
                              "statusGroup": project_status_group(summary.get("status")), "plans": [],
-                             "stateSources": {k: summary["fieldSources"][k] for k in state if k in summary["fieldSources"]}}
+                             "stateSources": {k: sources[k] for k in state if k in sources}}
     for project in projects.values():
         project["directionTitle"] = directions.get(project["direction"], {}).get("title")
     return directions, projects
 
 
-def _project_links(rows, results, projects, included, *, historical):
+def _project_links(
+    rows: Sequence[Mapping[str, Any]], results: Sequence[Mapping[str, Any]],
+    projects: Mapping[str, Mapping[str, Any]], included: Sequence[Mapping[str, Any]], *, historical: bool,
+) -> list[dict[str, Any]]:
     """Keep explicit inclusion, ownership of work and KR context independent."""
-    links = {}
-    def link(identifier, title):
+    links: dict[str, dict[str, Any]] = {}
+    def link(identifier: str, title: str | None) -> dict[str, Any]:
         if identifier not in links:
             project = projects.get(identifier)
             name = title if historical else (project or {}).get("title")
@@ -91,32 +102,32 @@ def _project_links(rows, results, projects, included, *, historical):
 
 
 class ProjectActivity:
-    def __init__(self, root):
+    def __init__(self, root: Path | str) -> None:
         self.results = KeyResults(root)
         self.planning = self.results.planning
         self.root = self.results.root
 
-    def catalog(self):
+    def catalog(self) -> dict[str, Any]:
         with storage.vault_lock(self.root, write=False):
             return self._catalog()
 
-    def _catalog(self):
+    def _catalog(self) -> dict[str, Any]:
         directions, projects = _cards(self.root)
         plans = list(self.planning.entries("plan"))
         plan_ids = {record["id"] for _, _, record, _ in plans}
         tasks, project_tasks = {}, defaultdict(list)
         inherited = {key: p["direction"] for key, p in projects.items()}
-        for path, _, record, _ in self.planning.entries("task"):
-            row = self.planning.task_summary(path, record, inherited)
+        for path, _, task, _ in self.planning.entries("task"):
+            row = self.planning.task_summary(path, task, inherited)
             tasks[row["id"]] = row
             if row["project"] in projects:
                 project_tasks[row["project"]].append(row)
 
         goals = {g["id"]: g for g in self.results.iter_objectives()}
         by_plan = defaultdict(list)
-        for goal in goals.values():
-            goal["results"] = []
-            by_plan[goal["planId"]].append(goal)
+        for objective in goals.values():
+            objective["results"] = []
+            by_plan[objective["planId"]].append(objective)
         live_links = set()
         unassigned = []
         project_cache = {key: {k: p[k] for k in ("id", "title", "path")} for key, p in projects.items()}
@@ -124,7 +135,7 @@ class ProjectActivity:
             ids, _ = membership(record["body"], root=self.root, record=record, card_path=path)
             live_links.update(ids)
             contexts = context_projects(self.root, record, project_cache)
-            goal = goals.get(record.get("objective_id"))
+            goal = goals.get(record["objective_id"]) if record.get("objective_id") else None
             if goal and goal["planId"] in plan_ids:
                 goal["results"].append({"id": record["id"], "title": record["title"], "taskIds": ids, "contextProjects": contexts})
             else:
@@ -132,7 +143,7 @@ class ProjectActivity:
                 scope.update(p["id"] for p in contexts)
                 unassigned.append({"id": record["id"], "title": record["title"], "path": path.relative_to(self.root).as_posix(),
                                    "direction": record.get("direction"),
-                                   "directionTitle": directions.get(record.get("direction"), {}).get("title"),
+                                   "directionTitle": directions.get(record.get("direction") or "", {}).get("title"),
                                    "objective": goal["title"] if goal else record.get("objective"),
                                    "missingObjective": bool(record.get("objective_id") and not goal),
                                    "missingPlan": bool(goal), "projectIds": sorted(scope)})

@@ -70,6 +70,7 @@ class PackagingTests(unittest.TestCase):
         if uv:
             subprocess.run(
                 [uv, "build", "--offline", "--wheel", str(source_dir), "--out-dir", str(dist_dir)],
+                cwd=dist_dir, env=_clean_env(),
                 check=True,
                 capture_output=True,
                 text=True,
@@ -77,6 +78,8 @@ class PackagingTests(unittest.TestCase):
             return next(dist_dir.glob("*.whl"))
         check = subprocess.run(
             [sys.executable, "-c", "import setuptools, wheel; assert int(setuptools.__version__.split('.')[0]) >= 61"],
+            cwd=dist_dir,
+            env=_clean_env(),
             capture_output=True,
             text=True,
         )
@@ -93,6 +96,8 @@ class PackagingTests(unittest.TestCase):
                     str(dist_dir),
                     str(source_dir),
                 ],
+                cwd=dist_dir,
+                env=_clean_env(),
                 check=True,
                 capture_output=True,
                 text=True,
@@ -177,21 +182,32 @@ class PackagingTests(unittest.TestCase):
                 for forbidden in ("private/", "tests/", "examples/", "plugins/", "tools/"):
                     self.assertFalse(any(n.startswith(forbidden) for n in names), forbidden)
 
+                guides = [n for n in names if "/share/second-brain/docs/" in n]
+                self.assertEqual(len(guides), 13)
+                for name in guides:
+                    self.assertFalse(name.endswith("-plan.md") or "simplification" in name, name)
+                    self.assertNotRegex(archive.read(name).decode(), r"/Users/(?!YOUR_USER/)[^/\s]+/")
+
+            outside = tmp / "outside"
+            outside.mkdir()
+            env = _clean_env()
             venv = tmp / "venv"
-            subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True, capture_output=True)
+            subprocess.run([sys.executable, "-m", "venv", str(venv)], cwd=outside, env=env,
+                           check=True, capture_output=True)
             venv_python = venv / "bin" / "python"
             subprocess.run(
                 [str(venv_python), "-m", "pip", "install", "--no-index", "--no-deps", str(wheel)],
+                cwd=outside,
+                env=env,
                 check=True,
                 capture_output=True,
                 text=True,
             )
 
-            outside = tmp / "outside"
-            outside.mkdir()
             vault = tmp / "Vault"
             cli = venv / "bin" / "second-brain"
-            env = _clean_env()
+            self.assertTrue(cli.is_file())
+            self.assertTrue((cli.parent / "second-brain-mcp").is_file())
 
             init = subprocess.run(
                 [str(cli), "--vault", str(vault), "init", "--lang", "en", "--with-skills"],
@@ -241,6 +257,8 @@ with webserver.server(Path({str(vault)!r}), port=0, mode="work") as httpd:
             ("/", 200, "workspace.js"),
             ("/tokens.css", 200, "--paper"),
             ("/base.css", 200, "body"),
+            ("/en", 200, "Second Brain"),
+            ("/en/", 200, "Second Brain"),
             ("/en/workspace.html", 200, "Second Brain"),
             ("/guide?page=guide&lang=en", 200, "User guide"),
             ("/guide?page=guide&lang=ru", 200, "Справочник"),

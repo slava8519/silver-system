@@ -316,11 +316,11 @@ class UnifiedSearchTests(unittest.TestCase):
         (self.root / "Sources" / "Originals" / "bad.md").write_bytes(b"\xff\xfe\x00\x00")
         (self.root / "Inbox" / "valid.txt").write_text("валидноеслововходящего\n", encoding="utf-8")
 
-        with patch.object(search_index, "MAX_PLAIN_BYTES", 64):
-            (self.root / "Inbox" / "huge.txt").write_text("гигантскийтекст " * 20, encoding="utf-8")
-            search.rebuild(self.root)
-            self.assertEqual(search.unified_search(self.root, "гигантскийтекст"), [])
-            self.assertEqual(len(search.unified_search(self.root, "валидноеслововходящего")), 1)
+        oversized = "гигантскийтекст".encode().ljust(search_index.MAX_PLAIN_BYTES + 1)
+        (self.root / "Inbox" / "huge.txt").write_bytes(oversized)
+        search.rebuild(self.root)
+        self.assertEqual(search.unified_search(self.root, "гигантскийтекст"), [])
+        self.assertEqual(len(search.unified_search(self.root, "валидноеслововходящего")), 1)
 
         # Moving a shared fact out of ## Общие факты into ## Личные наблюдения wipes it from FTS and sqlite bytes
         person_path.write_text(

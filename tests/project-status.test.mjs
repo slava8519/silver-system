@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
 import test from "node:test";
 
 import {
@@ -59,4 +60,9 @@ test("formatProjectStatus localizes canonical tokens and preserves custom status
   assert.equal(formatProjectStatus(""), "");
   assert.deepEqual(canonicalProjectStatuses().map(s => s.value), ["active", "planned", "on_hold", "done", "cancelled"]);
   assert.deepEqual(statusFilterOptions().map(s => s.value), ["", "active", "planned", "on_hold", "closed", "cancelled"]);
+});
+
+test("status fallback uses the same free-form boundary cases as the server", () => {
+  const cases = JSON.parse(readFileSync(new URL("./helpers/project-status.json", import.meta.url), "utf8"));
+  for (const [status, group] of cases) assert.equal(projectStatusGroup(status), group, status);
 });

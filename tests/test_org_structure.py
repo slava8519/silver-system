@@ -353,7 +353,7 @@ class OrgStructureWave3Tests(unittest.TestCase):
 
     def test_fts5_v19_team_and_person_profile_indexing_and_privacy_delta(self):
         from unittest.mock import patch
-        from second_brain.search import search_index
+        from second_brain.search import index_sources
 
         direction = storage.read_record(storage.create(self.root, "direction", "Инфраструктура"))
         lead = self.teams.create_person(
@@ -417,7 +417,7 @@ class OrgStructureWave3Tests(unittest.TestCase):
         # Privacy-delta optimization: updating a directory person's shared focus does NOT re-read Inbox/Originals.
         eng_detail = self.people.detail(eng["id"])
         self.people.update(eng["id"], eng_detail["revision"], focus="Балансировка Envoy и сервис-меш")
-        with patch.object(search_index, "_read_plain_text", wraps=search_index._read_plain_text) as plain_reads:
+        with patch.object(index_sources, "_read_plain_text", wraps=index_sources._read_plain_text) as plain_reads:
             envoy_hits = search.unified_search(self.root, "Envoy", scopes=["person"])
         self.assertEqual([h["id"] for h in envoy_hits], [eng["id"]])
         self.assertEqual(plain_reads.call_count, 0)

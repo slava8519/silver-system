@@ -672,6 +672,8 @@
   "Укажите вид действия: person, project, project_event, triage или context.": "Choose an action type: person, project, project_event, triage or context.",
   "Укажите вид и ID выбранной строки Ганта.": "Specify the type and ID of the selected Gantt row.",
   "Укажите вид факта о человеке: role, fact или observation.": "Choose a person fact type: role, fact or observation.",
+  "Для включения проекта в план и КР укажите ID и версию КР.": "To add the project to a plan and key result, specify the key result ID and revision.",
+  "Ключевой результат не входит в выбранный план.": "This key result does not belong to the selected plan.",
   "Укажите включение или исключение проекта.": "Specify whether to include or exclude the project.",
   "Укажите владельца или выбранную команду.": "Specify the owner or the selected team.",
   "Укажите выбранного человека или явно создайте новую карточку.": "Select the person or explicitly create a new card.",
@@ -888,5 +890,16 @@
   "Смещение offset должно быть целым неотрицательным числом.": "Parameter offset must be a non-negative integer.",
   "Параметр hits_per_file должен быть целым числом от 1 до 10.": "Parameter hits_per_file must be an integer between 1 and 10.",
   "Укажите логическое значение для include_snapshots.": "Specify a boolean value for include_snapshots.",
-  "Укажите либо path, либо path_prefix, но не оба сразу.": "Specify either path or path_prefix, not both."
+  "Укажите либо path, либо path_prefix, но не оба сразу.": "Specify either path or path_prefix, not both.",
+  "Незавершённая запись. Повторите проверку после восстановления при следующей записи.": "An interrupted write is pending. Run the check again after recovery on the next write.",
+  "Не удалось подтвердить основание выпуска №{0}.": "Could not verify report citation #{0}.",
+  "Не удалось прочитать основания выпуска. Сверьте Markdown и файл состояния.": "Could not read the report evidence. Check the Markdown and the state file.",
+  "В файле состояния отсутствует список оснований выпуска.": "The state file is missing the list of report citations.",
+  "Одновременно найдены встроенные и отдельные основания. Сверьте обе версии.": "Found both embedded and separate evidence. Compare both versions.",
+  "Основания выпуска изменились или отсутствуют. Сверьте Markdown и файл состояния.": "The report evidence has changed or is missing. Check the Markdown and the state file.",
+  "Список оснований в Markdown расходится с файлом состояния. Сверьте обе версии.": "The Markdown evidence list differs from the state file. Compare both versions.",
+  "Не удалось подтвердить полный список оснований прежнего выпуска. Сверьте обе версии.": "Could not verify the full evidence list for this older issue. Compare both versions.",
+  "Основания выпуска изменились. Перечитайте выпуск.": "The report evidence has changed. Reload the issue.",
+  "Для личных карточек используйте профильный просмотр.": "Open personal cards through the dedicated profile view.",
+  "Состояние карточки изменилось. Перечитайте запись.": "The card state changed. Reload the record."
 }

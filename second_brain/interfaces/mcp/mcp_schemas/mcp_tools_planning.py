@@ -89,11 +89,14 @@ def tool_plan_gantt() -> dict[str, Any]:
                 },
                 "id": {"type": "string"},
                 "plan_id": {"type": "string"},
+                "kr_id": {"type": "string", "description": "For set_project with present=true, also link the project to this KR of the same plan atomically. Requires kr_revision."},
+                "kr_revision": {"type": "string", "description": "KR revision read before the joint membership change. Requires kr_id."},
                 "project_id": {"type": "string"},
                 "task_id": {"type": "string"},
                 "task_ids": {"type": "array", "items": {"type": "string"}},
                 "objective_id": {"type": "string"},
                 "result_id": {"type": "string"},
+                "objectives_offset": {"type": "integer", "minimum": 0, "description": "View goals only, starting at nextObjectivesOffset. Task pages use offset independently."},
                 "include_objectives": {"type": "boolean", "description": "For 'view' with compact=true: include objectives tree (default true on offset=0, false on later pages)."},
                 "compact": {"type": "boolean", "default": False, "description": "Return compact, byte-budgeted payloads for view/feedback/work_suggestions/unpackaged_activity."},
                 "max_chars": {"type": "integer", "minimum": 1000, "maximum": 40000, "description": "UTF-8 byte budget (default ~8800 B when compact=true)."},
@@ -300,7 +303,9 @@ def tool_plan_read() -> dict[str, Any]:
             "plan tree/activity/history, unpackaged direction activity outside OKRs, project/OKR link suggestions, "
             "pending Gantt feedback, tasks, readiness summaries, forecast scenario previews, and project/direction updates. "
             "When plan_id/id is omitted and exactly one active plan exists, it is selected automatically. "
-            "Responses default to compact=true (pass compact=false for full raw Web-UI/quote payloads)."
+            "For view, compact=false returns all fields and respects explicit filters and limits. "
+            "Follow nextOffset for tasks and nextObjectivesOffset via objectives_offset for goals. "
+            "Compact suggestions, activity outside OKRs and offplan use one nextOffset across all lists."
         ),
         "inputSchema": {
             "type": "object",
@@ -331,6 +336,7 @@ def tool_plan_read() -> dict[str, Any]:
                 "task_id": {"type": "string"},
                 "objective_id": {"type": "string"},
                 "result_id": {"type": "string"},
+                "objectives_offset": {"type": "integer", "minimum": 0, "description": "View goals only, starting at nextObjectivesOffset. Task pages use offset independently."},
                 "include_objectives": {"type": "boolean", "description": "For 'view': include objectives tree (default true on offset=0, false on offset>0)."},
                 "kind": {"type": "string"},
                 "view": {"type": "string", "enum": ["projects", "plans", "unassigned"], "default": "projects"},
@@ -348,8 +354,8 @@ def tool_plan_read() -> dict[str, Any]:
                 "forecast": {"type": "string"},
                 "review_on": {"type": "string"},
                 "candidates": {"type": "boolean", "default": False},
-                "compact": {"type": "boolean", "default": True, "description": "Return compact, byte-budgeted payloads (default true, <=8800 B; pass false for full raw payload)."},
-                "max_chars": {"type": "integer", "minimum": 1000, "maximum": 40000, "description": "UTF-8 byte budget for view/feedback/task_show/task_readiness/work_suggestions/unpackaged_activity (default ~8800 B)."},
+                "compact": {"type": "boolean", "default": True, "description": "Return compact, byte-budgeted payloads (default true, <=8800 B; false preserves full fields, filters and explicit limits. For suggestions and offplan use nextOffset across all lists)."},
+                "max_chars": {"type": "integer", "minimum": 1000, "maximum": 40000, "description": "UTF-8 byte budget for view/tree/feedback/task_show/task_readiness/work_suggestions/offplan_gantt/unpackaged_activity (default ~8800 B)."},
                 "match": {"type": "string"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                 "offset": {"type": "integer", "minimum": 0},
@@ -387,7 +393,7 @@ def tool_okr_read() -> dict[str, Any]:
                 "view": {"type": "string", "enum": ["objectives", "results", "tasks", "gaps"]},
                 "section": {"type": "string", "enum": ["tasks", "history", "criteria", "projects"]},
                 "history": {"type": "string", "enum": ["measurements", "baselines", "targets", "resolutions"]},
-                "compact": {"type": "boolean", "default": True, "description": "Return compact OKR board/show/analytics payloads (default true; pass false for full raw payload)."},
+                "compact": {"type": "boolean", "default": True, "description": "Return compact OKR board/show/analytics payloads (default true; false preserves full fields, filters and explicit limits. For suggestions and offplan use nextOffset across all lists)."},
                 "max_chars": {"type": "integer", "minimum": 1000, "maximum": 40000, "description": "UTF-8 byte budget for work_suggestions/unpackaged_activity (default ~8800 B)."},
                 "match": {"type": "string"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100},

@@ -111,6 +111,23 @@ class OverviewPageTests(unittest.TestCase):
                 return html
         self.fail(f"Страница #{route} не дождалась ответа API.")
 
+    def test_project_and_kr_conflict_survives_reload_in_chromium(self):
+        from second_brain.okr.api import KeyResults
+
+        direction = storage.read_record(storage.create(self.root, "direction", "ИТ"))["id"]
+        projects = [storage.read_record(storage.create(self.root, "project", name, direction=direction))["id"]
+                    for name in ("Маяк", "Кедр")]
+        results = KeyResults(self.root)
+        plan = results.planning.create_plan("План квартала")
+        objective = results.create_objective("Цель квартала", plan_id=plan["id"], direction=direction)
+        kr = results.create("Отклик сервиса", objective_id=objective["id"], target=25, unit="мс")
+        with TemporaryDirectory() as profile:
+            self.browser_html("offplan-gantt", profile, "offplan-membership.mjs")
+        self.assertCountEqual([row["id"] for row in results.show(kr["id"])["contextProjects"]], projects)
+        activity = self.get("/api/plan/activity")
+        included = [p["id"] for p in activity["projects"] if any(link["explicitlyIncluded"] for link in p["plans"])]
+        self.assertEqual(included, projects[:1])
+
     def test_back_from_source_and_gantt_restores_filtered_list(self):
         body = "\n".join(f"Проверка {i}" for i in range(150))
         project = storage.read_record(storage.create(self.root, "project", "Маяк", body))

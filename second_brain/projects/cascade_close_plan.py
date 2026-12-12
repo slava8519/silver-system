@@ -16,10 +16,10 @@ from . import direction_overview
 from ..okr import api as okr_api
 from ..okr.api import measured_date, require_line
 from ..planning import api as planning
-from ..core.types import EvidenceRef, Record
+from ..core.types import EvidenceRef, Record, TaskRecord
 
 
-TaskEntry = tuple[Path, bytes, dict[str, Any], bytes]
+TaskEntry = tuple[Path, bytes, TaskRecord, bytes]
 ProjectEntry = tuple[Path, bytes, Record, bytes]
 
 

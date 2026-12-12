@@ -1,7 +1,7 @@
 ---
 type: doc
 schema_version: 1
-updated: 2026-11-28
+updated: 2026-12-12
 status: implemented
 ---
 
@@ -38,6 +38,20 @@ Checks use card IDs so a renamed person file remains linked to its fact. Correct
 Immediately after a write the check knows which receipt to expect. A missing receipt is a finding. During a full scan an archived file may legitimately exist before its receipt. In this case the scan verifies its bytes and checks that its ID is unambiguous.
 
 Coverage includes managed cards, SHA-256-named originals and quarterly project history. To verify an older citation after archiving, follow its saved line link or run `report-source ID --index N` for the issue and compare the text. [Archiving rules](guide.en.md#quarterly-project-archive). Reading the source still matters for arbitrary hand-written Markdown links, what a decision means, and whether all relevant facts were captured. Empty areas, tasks without dates, people with identical names and multiple template versions are valid.
+
+## Report coverage
+
+The full pass counts cards (`checked.cards`), originals checked by SHA-256 (`originals`), report issues (`reportIssues`), individual citations checked (`reportSources`) and unavailable citations (`unavailableReportSources`). `skippedReports` counts incomplete issue checks. A `report.source_unavailable` finding gives the issue file and a one-based citation number. The check uses the same lookup as `report-source` and counts multiple citations from one original separately.
+
+New issues store `evidence_hash` in Markdown to identify their evidence set. The value `empty` marks an intentionally empty set. When present, `reportInline`, `reportLegacy`, `reportLinked` and `reportEmpty` count the corresponding formats. Earlier issues with embedded evidence, no editorial status or no citations remain readable. For `report.evidence`, compare both Markdown and JSON with a backup. An unfinished write yields `incomplete` and `transaction.pending`. The next write first attempts to restore the previous version.
+
+## Local navigation
+
+Run `check --links --limit 20`, `vault_inspect(action="check", links=true)` or `vault_check(action="check", links=true)` for a read-only navigation pass. Omit `snapshot`. Each page requested with `offset` runs a fresh pass. See `checkedAt` and `issueCounts` for the time and totals by category.
+
+The pass checks relative Markdown links, wiki links, headings, blocks and links in YAML. It covers cards, plans, reports, archived cards, starter pages, templates and rules, navigation under `Sources/Processed/`, and `Archive/Migration/Catalog*.md` and `Catalog/`. It excludes personal and owner profiles, SHA-256 receipts, manifests and original contents. `checked.examples` counts placeholders, and `checked.skipped` counts external or excluded links. Import provenance fields alone do not constitute links.
+
+Review missing destinations (`link.missing`), ambiguous names (`link.ambiguous`) and missing anchors (`link.anchor`). When a closed plan row has exactly one matching card ID, `link.moved` provides the current path in `redirect`. A mismatched ID without a confirmed successor yields `link.identity`. Rename and archive previews list `affectedLinks`. Use the suggested paths to navigate while keeping signed content intact. Run the full integrity check separately for citations, snapshot seals and originals. [Navigation tests](../tests/test_navigation_check.py)
 
 ## Reproduce the check
 

@@ -5,78 +5,43 @@ from __future__ import annotations
 from collections import Counter
 from pathlib import Path
 import re
+from typing import Any, Iterator, Mapping, Optional, Sequence
 from urllib.parse import quote
 
+from ..core.types import EvidenceRef, Record
 from ..core import state_store, storage
 from . import project_updates
 from ..core.markdown_sections import fenced_lines, headings
-from ..planning import gantt_core
-from ..planning.plan_core import validate_due
-from ..planning.planning import Planning
+from ..planning import work_api as gantt_core
+from ..core.entry_dates import validate_due
+from ..planning.work_api import Planning
 from ..core.citations import line_ref
-from ..planning.schedule import schedule_history
+from ..planning.work_api import schedule_history
+from ..project_records.api import (
+    project_status_group as project_status_group,
+    is_closed_project_status as is_closed_project_status,
+)
 
 
 _DATE_PREFIX = re.compile(r"^(\d{4}-\d{2}-\d{2}|\d{2}\.\d{2}\.\d{4})(?:\s*[·:—–]\s*|\.\s+|\s+)(.+)$")
 _BULLET = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)")
 _MD_LINK = re.compile(r"\[([^\]\n]+)\]\((?:<[^>]*>|[^)]+)\)")
 _WIKI = re.compile(r"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]")
-_CANCELLED_PROJECT_STATUS = re.compile(
-    r"^(?:[\W_]*)(?:cancelled|canceled|отмен[её]н[аоы]?|отмена)(?:\b|$)",
-    re.I,
-)
-_DONE_PROJECT_STATUS = re.compile(
-    r"^(?:[\W_]*)(?:done|completed|complete|finished|closed|archived|"
-    r"заверш[её]н[аоы]?|закрыт[аоы]?|выполнен[аоы]?|сдан[аоы]?|в\s+архиве|архив)(?:\b|$)",
-    re.I,
-)
-_ON_HOLD_PROJECT_STATUS = re.compile(
-    r"^(?:[\W_]*)(?:on[\s_-]*hold|hold|paused?|frozen|deferred|postponed|blocked|"
-    r"на\s+паузе|пауза|заморожен[аоы]?|приостановлен[аоы]?|отложен[аоы]?|заблокирован[аоы]?|на\s+удержании)(?:\b|$)",
-    re.I,
-)
-_PLANNED_PROJECT_STATUS = re.compile(
-    r"^(?:[\W_]*)(?:planned|idea|draft|backlog|proposed|"
-    r"идея|планируется|в\s+планах|черновик|бэклог)(?:\b|$)",
-    re.I,
-)
 
 
-def project_status_group(value: object) -> str:
-    """Classify a free-form project status into a canonical lifecycle bucket."""
-    if not isinstance(value, str):
-        return "active"
-    text = value.strip()
-    if not text:
-        return "active"
-    if _CANCELLED_PROJECT_STATUS.match(text):
-        return "cancelled"
-    if _DONE_PROJECT_STATUS.match(text):
-        return "done"
-    if _ON_HOLD_PROJECT_STATUS.match(text):
-        return "on_hold"
-    if _PLANNED_PROJECT_STATUS.match(text):
-        return "planned"
-    return "active"
-
-
-def is_closed_project_status(value: object) -> bool:
-    return project_status_group(value) in ("done", "cancelled")
-
-
-def _short(value, limit=220):
+def _short(value: str, limit: int = 220) -> str:
     text = " ".join(value.split())
     return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
 
 
-def _plain(value):
+def _plain(value: str) -> str:
     text = re.sub(r"<!--.*?(?:-->|$)", "", value, flags=re.S)
     text = _MD_LINK.sub(lambda m: m[1], text)
     text = _WIKI.sub(lambda m: m[2] or Path(m[1]).name, text)
     return _short(_BULLET.sub("", text))
 
 
-def _dated(text, date=None):
+def _dated(text: str, date: str | None = None) -> tuple[str | None, str]:
     match = _DATE_PREFIX.match(text)
     if match:
         recorded = match[1]
@@ -91,12 +56,12 @@ def _dated(text, date=None):
     return date, text
 
 
-def _card(record, path, root, kind=None):
+def _card(record: Mapping[str, Any], path: Path, root: Path, kind: str | None = None) -> dict[str, Any]:
     return {"id": record["id"], "type": kind or record["type"], "title": _short(record["title"], 100),
             "path": path.relative_to(root).as_posix()}
 
 
-def _location(card, record, number):
+def _location(card: Mapping[str, Any], record: Mapping[str, Any], number: int) -> dict[str, Any]:
     identifier = quote(card["id"], safe="")
     if card["type"] in ("task", "milestone"):
         digest = line_ref(record["source_lines"][number - 1])
@@ -106,11 +71,11 @@ def _location(card, record, number):
     return {"path": card["path"], "line": number, "href": href}
 
 
-def _item(text, card, record, line, kind):
+def _item(text: str, card: Mapping[str, Any], record: Mapping[str, Any], line: int, kind: str) -> dict[str, Any]:
     return {"kind": kind, "text": _plain(text), "record": card, "source": _location(card, record, line)}
 
 
-def _manual(record):
+def _manual(record: Mapping[str, Any]) -> Iterator[tuple[str, str, int]]:
     """An explicit event section gives ordinary Markdown its meaning without guessing from titles or dates."""
     lines = record["body"].splitlines()
     sections = headings(lines)
@@ -143,7 +108,13 @@ def _manual(record):
                 yield kind, text, record["body_start"] + index
 
 
-def _resolved(root, refs, fallback, cache, scope):
+SourceCache = dict[tuple[object, ...], Optional[EvidenceRef]]
+
+
+def _resolved(
+    root: Path, refs: Sequence[Mapping[str, Any]], fallback: dict[str, Any] | None, cache: SourceCache,
+    scope: _Direction,
+) -> dict[str, Any] | None:
     """Only show available supporting passages. Archive originals may contain adjacent personal details."""
     if not refs:
         return fallback
@@ -164,16 +135,19 @@ def _resolved(root, refs, fallback, cache, scope):
 
 
 class _Direction:
-    def __init__(self, root, record, path, source_areas, cache):
+    def __init__(
+        self, root: Path, record: Mapping[str, Any], path: Path, source_areas: Mapping[str, str | None],
+        cache: SourceCache,
+    ) -> None:
         self.source_areas = source_areas
         self.card = _card(record, path, root)
-        self.own = None
-        self.description = None
-        self.desk = []
-        self.choices = {}
-        self.events = {}
+        self.own: dict[str, Any] | None = None
+        self.description: dict[str, Any] | None = None
+        self.desk: list[dict[str, Any]] = []
+        self.choices: dict[str, tuple[tuple[int, int, str, str], dict[str, Any]]] = {}
+        self.events: dict[tuple[str | None, str, str, int], dict[str, Any]] = {}
         self.projects = self.tasks = 0
-        covered = set()
+        covered: set[int] = set()
         try:
             _, entries, _ = project_updates.parse_layout(record, root=root)
         except ValueError:
@@ -214,24 +188,24 @@ class _Direction:
         if self.own is None:
             self.own = _state(record, self.card)
 
-    def offer(self, group, priority, entry, *, closed=False):
+    def offer(self, group: str, priority: int, entry: dict[str, Any] | None, *, closed: bool = False) -> None:
         if not entry or not entry["text"]:
             return
         rank = (int(bool(closed)), priority, entry["record"]["title"].casefold(), entry["record"]["id"])
         if group not in self.choices or rank < self.choices[group][0]:
             self.choices[group] = rank, entry
 
-    def event(self, entry, date=None, *, dated_prose=False):
+    def event(self, entry: dict[str, Any], date: str | None = None, *, dated_prose: bool = False) -> None:
         if not entry["source"] or not entry["text"]:
             return
         text = entry["text"]
         if date or dated_prose:
             date, text = _dated(text, date)
-        event = {"text": text, "date": date, "record": entry["record"], "source": entry["source"]}
+        event: dict[str, Any] = {"text": text, "date": date, "record": entry["record"], "source": entry["source"]}
         key = (date, text, event["source"]["path"], event["source"]["line"])
         self.events.setdefault(key, event)
 
-    def output(self):
+    def output(self) -> dict[str, Any]:
         if self.own:
             briefs, brief_total = [self.own], 1
         else:
@@ -251,7 +225,7 @@ class _Direction:
                 "hasUndated": any(e["date"] is None for e in events)}
 
 
-def _state(record, card):
+def _state(record: Mapping[str, Any], card: Mapping[str, Any]) -> dict[str, Any] | None:
     for field, label in (("status", "Статус"), ("completed", "Завершено"), ("next_step", "Следующий шаг"),
                          ("forecast", "Прогноз"), ("due", "Согласованный срок")):
         if record.get(field):
@@ -259,7 +233,7 @@ def _state(record, card):
     return None
 
 
-def _project(root, scope, path, record, cache):
+def _project(root: Path, scope: _Direction, path: Path, record: Record, cache: SourceCache) -> None:
     state_store.apply_revision(root, record)
     card = _card(record, path, root)
     closed = is_closed_project_status(record.get("status"))
@@ -279,7 +253,10 @@ def _project(root, scope, path, record, cache):
             scope.event(entry, event["date"], dated_prose=event["updated"] is None and not event["sources"])
 
 
-def _work(root, scope, path, record, group, cache, *, closed_project=False):
+def _work(
+    root: Path, scope: _Direction, path: Path, record: Mapping[str, Any], group: str, cache: SourceCache, *,
+    closed_project: bool = False,
+) -> None:
     card = _card(record, path, root, "milestone" if record.get("task_kind") == "milestone" else "task")
     closed = closed_project or bool(record.get("completed"))
     scope.tasks += 1
@@ -311,7 +288,9 @@ def _work(root, scope, path, record, group, cache, *, closed_project=False):
         scope.event(entry, day)
 
 
-def direction_overview(root, *, limit=5, offset=0, direction=None):
+def direction_overview(
+    root: Path | str, *, limit: int = 5, offset: int = 0, direction: str | None = None,
+) -> dict[str, Any]:
     if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
         raise ValueError("Укажите размер страницы от 1 до 100 и неотрицательное смещение.")
     root = Path(root).expanduser().resolve()
@@ -324,7 +303,7 @@ def direction_overview(root, *, limit=5, offset=0, direction=None):
         if direction is not None and not areas:
             raise ValueError("Направление не найдено или его ID неоднозначен.")
         source_areas = {r["id"]: r.get("direction") for _, r in records if ids[r["id"]] == 1}
-        cache = {}
+        cache: SourceCache = {}
         scopes = {
             r["id"]: _Direction(root, state_store.apply_revision(root, r), path, source_areas, cache)
             for path, r in areas[offset:offset + limit]
@@ -348,11 +327,11 @@ def direction_overview(root, *, limit=5, offset=0, direction=None):
                             scopes[area].offer(card["id"], 4, _item(text, card, record, line, kind))
                         elif kind == "event":
                             scopes[area].event(_item(text, card, record, line, kind), dated_prose=True)
-            for path, data, record, _ in Planning(root).entries("task"):
-                project = record.get("project")
-                area = record.get("direction") or project_areas.get(project)
-                if area in scopes:
-                    group = project if project_areas.get(project) == area else record["id"]
-                    record["source_lines"] = data.decode("utf-8").splitlines()
-                    _work(root, scopes[area], path, record, group, cache, closed_project=project in closed_projects)
+            for path, data, task, _ in Planning(root).entries("task"):
+                project = task.get("project")
+                area = task.get("direction") or (project_areas.get(project) if project else None)
+                if area and area in scopes:
+                    group = project if project and project_areas.get(project) == area else task["id"]
+                    with_lines = {**task, "source_lines": data.decode("utf-8").splitlines()}
+                    _work(root, scopes[area], path, with_lines, group, cache, closed_project=project in closed_projects)
         return {"items": [s.output() for s in scopes.values()], "total": len(areas), "truncated": offset + limit < len(areas)}

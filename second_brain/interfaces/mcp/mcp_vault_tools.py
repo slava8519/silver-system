@@ -9,37 +9,13 @@ from . import mcp_budgets, mcp_compact
 from ..web import web_language
 from ...core import api as core
 from ...inbox import api as inbox_activity
+from .mcp_arguments import int_arg, required_int_arg
 from .mcp_schemas import format_error, int_param, optional_bool, optional_str, require_str
 from ...people.api import owner_context
 from ...projects import api as direction_overview
 from ...search import api as search
 from ...search.api import RelationMap, WorkspaceQuery
 from ...vault import api as vault_api
-
-
-def _int_arg(
-    args: dict[str, Any],
-    key: str,
-    default: int,
-    *,
-    minimum: int | None = None,
-    maximum: int | None = None,
-) -> int:
-    value = int_param(args, key, default, minimum=minimum, maximum=maximum)
-    return default if value is None else value
-
-
-def _req_int_arg(
-    args: dict[str, Any],
-    key: str,
-    *,
-    minimum: int | None = None,
-    maximum: int | None = None,
-) -> int:
-    value = int_param(args, key, required=True, minimum=minimum, maximum=maximum)
-    if value is None:
-        raise ValueError(f"Missing required integer parameter '{key}'.")
-    return value
 
 
 def overview_map(root: Path, args: dict[str, Any], *, limit: int | None, offset: int) -> dict[str, Any]:
@@ -50,7 +26,7 @@ def overview_map(root: Path, args: dict[str, Any], *, limit: int | None, offset:
             raise ValueError("Parameters 'group' and 'query' are not supported for map_action='source'.")
         source_out: dict[str, Any] = service.read_source(
             require_str(args, "id"),
-            _req_int_arg(args, "line", minimum=1),
+            required_int_arg(args, "line", minimum=1),
             optional_str(args, "revision"),
         )
         return source_out
@@ -111,7 +87,7 @@ def tool_vault_overview(
     kind = optional_str(args, "kind")
     day = optional_str(args, "day")
     limit = int_param(args, "limit", None, minimum=1, maximum=100)
-    offset = _int_arg(args, "offset", 0, minimum=0)
+    offset = int_arg(args, "offset", 0, minimum=0)
     map_keys = ("map_action", "id", "group", "query", "line", "revision")
     if mode != "map" and any(args.get(k) is not None for k in map_keys):
         raise ValueError("Parameters 'map_action', 'id', 'group', 'query', 'line', and 'revision' require mode='map'.")
@@ -187,10 +163,10 @@ def tool_vault_search(root: Path, args: dict[str, Any]) -> dict[str, Any]:
     path_filter = optional_str(args, "path")
     path_prefix = optional_str(args, "path_prefix")
     scopes = args.get("scopes")
-    limit = _int_arg(args, "limit", 10, minimum=1, maximum=100)
-    offset = _int_arg(args, "offset", 0, minimum=0)
+    limit = int_arg(args, "limit", 10, minimum=1, maximum=100)
+    offset = int_arg(args, "offset", 0, minimum=0)
     default_hpf = 5 if path_filter is not None else 1
-    hits_per_file = _int_arg(args, "hits_per_file", default_hpf, minimum=1, maximum=10)
+    hits_per_file = int_arg(args, "hits_per_file", default_hpf, minimum=1, maximum=10)
     max_chars = int_param(
         args,
         "max_chars",
@@ -230,6 +206,15 @@ def tool_vault_search(root: Path, args: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def _excerpt(root: Path, path: str, start: int, end: int, numbered: bool, char_offset: int) -> dict[str, Any]:
+    item = search.read_lines(root, path, start, end, numbered=numbered)
+    if char_offset:
+        if char_offset >= len(item["text"].partition("\n")[0]):
+            raise ValueError("char_offset must point inside the first requested line.")
+        item.update(text=item["text"][char_offset:], charOffset=char_offset)
+    return item
+
+
 def tool_read_lines(root: Path, args: dict[str, Any], *, lang: str) -> dict[str, Any]:
     items = args.get("items")
     numbered = optional_bool(args, "numbered", True)
@@ -240,31 +225,32 @@ def tool_read_lines(root: Path, args: dict[str, Any], *, lang: str) -> dict[str,
         minimum=mcp_budgets.MIN_BUDGET_CHARS,
         maximum=mcp_budgets.MAX_BUDGET_CHARS,
     )
-    has_single = any(args.get(k) is not None for k in ("path", "start", "end"))
+    has_single = any(args.get(k) is not None for k in ("path", "start", "end", "char_offset"))
     if items is not None:
         if has_single:
             raise ValueError("Specify either 'items' or ('path', 'start', 'end'), not both.")
         if not isinstance(items, list) or not 1 <= len(items) <= 15:
             raise ValueError("Parameter 'items' must be a list of 1 to 15 read requests.")
-        parsed: list[tuple[str, int, int]] = []
+        offset = int_arg(args, "offset", 0, minimum=0, maximum=len(items) - 1)
+        parsed: list[tuple[str, int, int, int]] = []
         total_requested = 0
         for idx, entry in enumerate(items):
             if not isinstance(entry, dict):
                 raise ValueError(f"Item #{idx + 1} in 'items' must be an object.")
             path = require_str(entry, "path")
-            start = _req_int_arg(entry, "start", minimum=1)
-            end = _req_int_arg(entry, "end", minimum=1)
+            start = required_int_arg(entry, "start", minimum=1)
+            end = required_int_arg(entry, "end", minimum=1)
             if end < start:
                 raise ValueError(f"Item #{idx + 1}: 'end' must be >= 'start'.")
             total_requested += end - start + 1
-            parsed.append((path, start, end))
+            parsed.append((path, start, end, int_arg(entry, "char_offset", 0, minimum=0)))
         if total_requested > 600:
             raise ValueError("Total requested lines across batch 'items' must not exceed 600.")
         results: list[dict[str, Any]] = []
         errors = 0
-        for path, start, end in parsed:
+        for path, start, end, char_offset in parsed[offset:]:
             try:
-                results.append(search.read_lines(root, path, start, end, numbered=numbered))
+                results.append(_excerpt(root, path, start, end, numbered, char_offset))
             except (ValueError, FileNotFoundError, OSError, UnicodeError) as exc:
                 errors += 1
                 results.append({
@@ -277,11 +263,14 @@ def tool_read_lines(root: Path, args: dict[str, Any], *, lang: str) -> dict[str,
             {"items": results, "total": len(results), "errors": errors},
             max_chars=max_chars,
             is_batch=True,
+            offset=offset,
         )
+    if args.get("offset") is not None:
+        raise ValueError("offset applies only to batch items. Use char_offset for a single line.")
     path = require_str(args, "path")
-    start = _req_int_arg(args, "start", minimum=1)
-    end = _req_int_arg(args, "end", minimum=1)
-    single_out: dict[str, Any] = search.read_lines(root, path, start, end, numbered=numbered)
+    start = required_int_arg(args, "start", minimum=1)
+    end = required_int_arg(args, "end", minimum=1)
+    single_out = _excerpt(root, path, start, end, numbered, int_arg(args, "char_offset", 0, minimum=0))
     return mcp_budgets.apply_read_lines_budget(single_out, max_chars=max_chars, is_batch=False)
 
 
@@ -316,7 +305,7 @@ def verify_card_citation(reader: Any, index: int, raw: dict[str, Any], *, lang: 
 def verify_path_citation(root: Path, index: int, raw: dict[str, Any], *, lang: str) -> dict[str, Any]:
     try:
         rel_path = require_str(raw, "path")
-        line = _req_int_arg(raw, "line", minimum=1)
+        line = required_int_arg(raw, "line", minimum=1)
         quote_text = optional_str(raw, "quote")
         excerpt = search.read_lines(root, rel_path, line, line)
         actual = excerpt["text"]
@@ -410,14 +399,15 @@ def tool_vault_check(
     effective_lang: str,
 ) -> dict[str, Any]:
     action = optional_str(args, "action") or "check"
-    limit = _int_arg(args, "limit", core.DEFAULT_LIMIT, minimum=1, maximum=100)
-    offset = _int_arg(args, "offset", 0, minimum=0)
+    limit = int_arg(args, "limit", core.DEFAULT_LIMIT, minimum=1, maximum=100)
+    offset = int_arg(args, "offset", 0, minimum=0)
     if action == "check":
         check_out: dict[str, Any] = vault_api.check_vault(
             root,
             limit=limit,
             offset=offset,
             snapshot=optional_str(args, "snapshot"),
+            links=optional_bool(args, "links", False),
         )
         return check_out
     if action == "refresh_all":

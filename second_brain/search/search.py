@@ -2,21 +2,18 @@
 
 from __future__ import annotations
 
-import os
-import re
 import sqlite3
-import stat
 import unicodedata
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
-from . import line_reader, query_parser, search_index, search_sections
+from . import query_parser, search_index
 from .line_reader import MAX_READ_LINES as _MAX_READ_LINES, read_lines as read_lines
 from .search_index import rebuild
-from .search_sections import source_lines as _source_lines, visible_body_lines
-from ..core import storage
+from .search_sections import visible_body_lines as visible_body_lines
+from ..core.types import SearchHit
 from ..core.storage import KINDS
-from ..core.text_utils import ENDINGS, STOP_WORDS, WORD_RE, normalize, word_stems
+from ..core.text_utils import word_stems
 
 
 UNIFIED_SCOPES = (
@@ -57,7 +54,7 @@ HISTORY_MODES = ("exclude", "include", "only")
 MATCH_MODES = ("any", "all")
 
 
-def _match_query(query, *, joiner=" OR "):
+def _match_query(query: str, *, joiner: str = " OR ") -> str:
     if len(query) > 1000:
         raise ValueError("Сократите запрос до 1000 символов.")
     terms = list(dict.fromkeys(word_stems(query)))
@@ -65,13 +62,14 @@ def _match_query(query, *, joiner=" OR "):
     return joiner.join(f'"{term}"*' for term in terms)
 
 
-def refresh_index(root: Path):
+def refresh_index(root: Path) -> bool:
     """Bring the shared search index up to date; return whether it was rebuilt."""
     with search_index.current(Path(root).resolve()) as (_, rebuilt):
         return rebuilt
 
 
-def _results(db, expression, limit, record_id, name, history):
+def _results(db: sqlite3.Connection, expression: str, limit: int, record_id: str | None,
+             name: str, history: bool) -> list[dict[str, Any]]:
     db.row_factory = sqlite3.Row
     rows = db.execute("""
         WITH candidates AS (
@@ -90,12 +88,12 @@ def _results(db, expression, limit, record_id, name, history):
     return [dict(row) for row in rows]
 
 
-def people_warning(paths):
+def people_warning(paths: Iterable[str]) -> str:
     return "Проверьте разметку пропущенных карточек людей (" + ", ".join(paths) + ")."
 
 
-def search(root: Path, query: str, limit: int = 5, *, record_id: Optional[str] = None, history=False,
-           warnings=None) -> list[dict]:
+def search(root: Path, query: str, limit: int = 5, *, record_id: Optional[str] = None, history: bool = False,
+           warnings: list[str] | None = None) -> list[dict[str, Any]]:
     """Return the best matching source line per file. The consumer interprets it."""
     if not 1 <= limit <= 100:
         raise ValueError("Количество результатов должно быть от 1 до 100.")
@@ -106,7 +104,7 @@ def search(root: Path, query: str, limit: int = 5, *, record_id: Optional[str] =
         return []
     root = Path(root).resolve()
     name = "\x1f" + " ".join(word_stems(query)) + "\x1f"
-    def read_results(db):
+    def read_results(db: sqlite3.Connection) -> list[dict[str, Any]]:
         hits = _results(db, expression, limit, record_id, name, history)
         if warnings is not None:
             skipped = search_index.skipped_people(db)
@@ -139,12 +137,12 @@ def fragment(root: Path, path: str, start: int, end: int) -> str:
             raise ValueError("Нужен относительный путь к Markdown-файлу в области поиска.")
         link = Teams(root).link_fragment(relative, start, end)
         if link is not None:
-            return link
+            return str(link)
         from ..people.api import People
         if start == end and start > 0:
             for fact in People(root).shared_facts(skipped=lambda path: None):
                 if relative.as_posix() == fact["path"] and start == fact["cardLine"]:
-                    return fact["text"]
+                    return str(fact["text"])
         raise ValueError("Укажите одну подтверждённую общую строку карточки человека.")
     if (relative.is_absolute() or ".." in relative.parts or not relative.parts
             or relative.parts[0] not in KINDS.values() or relative.suffix.lower() != ".md"):
@@ -170,7 +168,7 @@ def fragment(root: Path, path: str, start: int, end: int) -> str:
     raise ValueError(f"В файле только {number} строк.")
 
 
-def _normalize_history_mode(history):
+def _normalize_history_mode(history: object) -> str:
     if type(history) is bool:
         return "only" if history else "exclude"
     if isinstance(history, str) and history in HISTORY_MODES:
@@ -192,45 +190,72 @@ def _validate_filter_path(value: Any, label: str) -> str:
     return unicodedata.normalize("NFC", "/".join(parts))
 
 
-def _dedupe_original_twins(rows: list[dict[str, Any]], *, include_snapshots: bool) -> tuple[list[dict[str, Any]], int]:
-    """Collapse byte-identical original hits sharing (revision, line), preferring readable Import paths."""
-    if include_snapshots:
-        return rows, 0
-    best_by_key: dict[tuple[str, int], int] = {}
-    out: list[dict[str, Any]] = []
-    removed = 0
-    for row in rows:
-        rev = row.get("_doc_revision")
-        if row["type"] == "original" and rev:
-            key = (rev, row["start"])
-            prev_idx = best_by_key.get(key)
-            if prev_idx is not None:
-                removed += 1
-                prev = out[prev_idx]
-                prefer_new = (
-                    row["path"].startswith("Sources/Originals/Import/")
-                    and not prev["path"].startswith("Sources/Originals/Import/")
-                    and row["score"] >= prev["score"] - 0.5
-                )
-                if prefer_new:
-                    out[prev_idx] = row
-                continue
-            best_by_key[key] = len(out)
-        out.append(row)
-    return out, removed
+class _Page:
+    """Count the complete ordered stream, retaining only this page and compact identity keys."""
 
+    def __init__(self, offset: int, limit: int, hits_per_file: int, include_snapshots: bool) -> None:
+        self.offset = offset
+        self.limit = limit
+        self.hits_per_file = hits_per_file
+        self.include_snapshots = include_snapshots
+        self.total = 0
+        self.rows: list[sqlite3.Row] = []
+        self.originals: dict[tuple[str, int], int] = {}
+        self.documents: dict[int, set[int]] = {}
 
-def _strip_internal_fields(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [
-        {k: v for k, v in row.items() if not k.startswith("_")}
-        for row in rows
-    ]
+    def add(self, rows: Iterable[sqlite3.Row], *, merging: bool) -> None:
+        pass_start = self.total
+        for row in rows:
+            if merging:
+                # The two SQL passes have their own per-document windows. A strict hit
+                # consumes a slot before any partial matches are considered.
+                seen = self.documents.setdefault(row["doc_key"], set())
+                if len(seen) >= self.hits_per_file or row["line"] in seen:
+                    continue
+                seen.add(row["line"])
+            revision = row["original_revision"]
+            if revision and not self.include_snapshots:
+                key = (revision, row["line"])
+                position = self.originals.setdefault(key, self.total)
+                if position < self.total:
+                    # Keep the first rank, but show an equally relevant readable import
+                    # path in place of its hash-named copy, even across a page boundary.
+                    index = position - self.offset
+                    if position >= pass_start and 0 <= index < len(self.rows) and row["imported"]:
+                        old = self.rows[index]
+                        if not old["imported"] and row["score"] >= old["score"] - 0.5:
+                            self.rows[index] = row
+                    continue
+            if self.offset <= self.total < self.offset + self.limit:
+                self.rows.append(row)
+            self.total += 1
+
+    def result(self, db: sqlite3.Connection) -> dict[str, Any]:
+        # Retrieve large text only for the selected rows, within the same read transaction.
+        hits: list[SearchHit] = []
+        if self.rows:
+            keys = [row["line_key"] for row in self.rows]
+            detail = {r["key"]: r for r in db.execute(f"""
+                SELECT l.key, l.text, d.path, d.id, d.type, d.title
+                FROM lines l JOIN documents d ON d.key=l.document
+                WHERE l.key IN ({",".join("?" for _ in keys)})
+            """, keys)}
+            for row in self.rows:
+                item = detail[row["line_key"]]
+                hits.append({
+                    "path": item["path"], "id": item["id"], "type": item["type"], "title": item["title"],
+                    "direction": row["direction"], "start": row["line"], "end": row["line"],
+                    "text": item["text"], "score": round(max(float(row["score"]), 0.000001), 6),
+                })
+        return {
+            "items": hits, "total": len(hits), "totalMatching": self.total, "offset": self.offset,
+            "truncated": self.offset + len(hits) < self.total,
+        }
 
 
 def _unified_results(
     db: sqlite3.Connection,
     expression: str,
-    fetch_limit: int,
     doc_types: tuple[str, ...],
     direction_ids: tuple[str, ...] | None,
     name: str,
@@ -242,7 +267,7 @@ def _unified_results(
     path_prefix: str | None = None,
     hits_per_file: int = 1,
     include_snapshots: bool = False,
-) -> tuple[list[dict[str, Any]], int]:
+) -> sqlite3.Cursor:
     db.row_factory = sqlite3.Row
     placeholders = ",".join("?" for _ in doc_types)
     extra_clauses: list[str] = []
@@ -253,8 +278,8 @@ def _unified_results(
         extra_clauses.append("nfc(d.path) = ?")
         extra_params.append(path_filter)
     elif path_prefix is not None:
-        extra_clauses.append("(nfc(d.path) = ? OR nfc(d.path) LIKE ?)")
-        extra_params.extend([path_prefix, path_prefix + "/%"])
+        extra_clauses.append("instr(nfc(d.path), ?) = 1")
+        extra_params.append(path_prefix + "/")
     extra_sql = (" AND " + " AND ".join(extra_clauses)) if extra_clauses else ""
 
     if direction_ids is None:
@@ -286,9 +311,10 @@ def _unified_results(
             ) * (CASE WHEN is_orig AND ? THEN 0.55 ELSE 1.0 END)
         """
         score_params = (demote_flag,)
-    rows = db.execute(f"""
+    return db.execute(f"""
         WITH candidates AS (
-            SELECT d.key AS doc_key, d.path, d.id, d.type, d.title, d.revision AS doc_revision,
+            SELECT d.key AS doc_key, l.key AS line_key, d.path, d.id, d.type,
+                   CASE WHEN d.type = 'original' THEN d.revision END AS original_revision,
                    COALESCE(
                        l.direction,
                        d.direction,
@@ -296,7 +322,7 @@ def _unified_results(
                            (SELECT p.direction FROM documents p WHERE p.id = d.project_id AND p.type = 'project' LIMIT 1)
                        END
                    ) AS resolved_direction,
-                   l.line, l.text,
+                   l.line,
                    bm25(fragments, 4.0, 7.0, 1.5, 2.0) AS raw_rank,
                    (bm25(fragments, 0.0, 0.0, 0.0, 1.0) < 0.0) AS body_hit,
                    exact_stems(d.title, d.alias_terms, l.heading, l.text) AS exact_hits,
@@ -313,7 +339,7 @@ def _unified_results(
               {extra_sql}
         ),
         filtered AS (
-            SELECT path, id, type, title, doc_revision, resolved_direction, line, text,
+            SELECT doc_key, line_key, path, original_revision, resolved_direction, line,
                    raw_rank, body_hit, exact_hits, exact_full, is_orig, exact_brief,
                    row_number() OVER (
                        PARTITION BY doc_key
@@ -322,37 +348,13 @@ def _unified_results(
                    ) AS position
             FROM candidates
             WHERE {dir_clause}
-        ),
-        ranked AS (
-            SELECT path, id, type, title, doc_revision, resolved_direction AS direction,
-                   line AS start, line AS end, text,
-                   ({score_expr}) AS score
-            FROM filtered
-            WHERE position <= ?
         )
-        SELECT path, id, type, title, doc_revision, direction, start, end, text, score,
-               COUNT(*) OVER () AS raw_total
-        FROM ranked
-        ORDER BY score DESC, path ASC, start ASC
-        LIMIT ?
-    """, (name, expression, *doc_types, *extra_params, *dir_params, *score_params, hits_per_file, fetch_limit)).fetchall()
-    raw_total = int(rows[0]["raw_total"]) if rows else 0
-    items = [
-        {
-            "path": row["path"],
-            "id": row["id"],
-            "type": row["type"],
-            "title": row["title"],
-            "direction": row["direction"],
-            "start": row["start"],
-            "end": row["end"],
-            "text": row["text"],
-            "score": round(max(float(row["score"]), 0.000001), 6),
-            "_doc_revision": row["doc_revision"],
-        }
-        for row in rows
-    ]
-    return items, raw_total
+        SELECT doc_key, line_key, original_revision, resolved_direction AS direction, line,
+               instr(path, 'Sources/Originals/Import/') = 1 AS imported, ({score_expr}) AS score
+        FROM filtered
+        WHERE position <= ?
+        ORDER BY score DESC, path ASC, line ASC, line_key ASC
+    """, (name, expression, *doc_types, *extra_params, *dir_params, *score_params, hits_per_file))
 
 
 def _validate_unified_args(
@@ -453,33 +455,32 @@ def unified_search_page(
 
     root = Path(root).expanduser().resolve()
     name = "\x1f" + " ".join(parsed.all_terms) + "\x1f"
-    fetch_cap = max(500, offset + limit + 50)
+    scorer = query_parser.compile_scorer(parsed)
 
     def run_query(db: sqlite3.Connection) -> dict[str, Any]:
-        last_row: list[Any] = [None, (0, False)]
+        last_key: tuple[str, ...] | None = None
+        last_score = (0, False)
 
-        def score_row(t: Any, a: Any, h: Any, b: Any) -> tuple[int, bool]:
-            key = (t, a, h, b)
-            if last_row[0] == key:
-                return last_row[1]
-            res = query_parser.score_branch_hits(parsed, (t, a, h, b))
-            last_row[0] = key
-            last_row[1] = res
-            return res
+        def score_row(title: str, aliases: str, heading: str, body: str) -> tuple[int, bool]:
+            nonlocal last_key, last_score
+            key = (title, aliases, heading, body)
+            if last_key != key:
+                last_key = key
+                last_score = scorer(key)
+            return last_score
 
-        db.create_function("exact_stems", 4, lambda t, a, h, b: score_row(t, a, h, b)[0])
-        db.create_function("exact_full_fn", 4, lambda t, a, h, b: 1 if score_row(t, a, h, b)[1] else 0)
-        db.create_function("body_stems", 1, lambda b: query_parser.score_branch_hits(parsed, (b,))[0])
+        db.create_function("exact_stems", 4, lambda *args: score_row(*args)[0])
+        db.create_function("exact_full_fn", 4, lambda *args: int(score_row(*args)[1]))
+        db.create_function("body_stems", 1, lambda b: scorer((b,))[0])
         db.create_function("nfc", 1, lambda s: unicodedata.normalize("NFC", s) if isinstance(s, str) else s)
         if warnings is not None and direction_ids is None:
             skipped = search_index.skipped_people(db)
             if skipped:
                 warnings.append(people_warning(skipped))
-        def fetch(expr: str, *, strict: bool) -> tuple[list[dict[str, Any]], int]:
+        def fetch(expr: str, *, strict: bool) -> sqlite3.Cursor:
             return _unified_results(
                 db,
                 expr,
-                fetch_cap,
                 doc_types,
                 direction_ids,
                 name,
@@ -492,36 +493,12 @@ def unified_search_page(
                 include_snapshots=include_snapshots,
             )
 
-        if not parsed.multi_term:
-            raw_hits, raw_total = fetch(parsed.strict_expr, strict=False)
-            combined, removed = _dedupe_original_twins(raw_hits, include_snapshots=include_snapshots)
-            total_matching = max(len(combined), raw_total - removed)
-        else:
-            strict_raw, strict_total = fetch(parsed.strict_expr, strict=True)
-            strict_hits, strict_removed = _dedupe_original_twins(strict_raw, include_snapshots=include_snapshots)
-            if match_mode == "all" or (parsed.has_or and strict_hits):
-                combined = strict_hits
-                total_matching = max(len(combined), strict_total - strict_removed)
-            else:
-                fb_raw, fb_total = fetch(parsed.fallback_expr, strict=False)
-                fb_deduped, fb_removed = _dedupe_original_twins(fb_raw, include_snapshots=include_snapshots)
-                seen = {(h["path"], h["start"]) if hits_per_file > 1 else (h["path"], 0) for h in strict_hits}
-                combined = list(strict_hits)
-                for hit in fb_deduped:
-                    key = (hit["path"], hit["start"]) if hits_per_file > 1 else (hit["path"], 0)
-                    if key not in seen:
-                        seen.add(key)
-                        combined.append(hit)
-                total_matching = max(len(combined), fb_total - fb_removed)
-        page_items = _strip_internal_fields(combined[offset : offset + limit])
-        truncated = (offset + len(page_items)) < total_matching
-        return {
-            "items": page_items,
-            "total": len(page_items),
-            "totalMatching": total_matching,
-            "offset": offset,
-            "truncated": truncated,
-        }
+        page = _Page(offset, limit, hits_per_file, include_snapshots)
+        fallback = parsed.multi_term and match_mode == "any"
+        page.add(fetch(parsed.strict_expr, strict=parsed.multi_term), merging=fallback)
+        if fallback and not (parsed.has_or and page.total):
+            page.add(fetch(parsed.fallback_expr, strict=False), merging=True)
+        return page.result(db)
 
     try:
         with search_index.unified_current(root) as (db, _):

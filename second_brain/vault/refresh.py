@@ -1,5 +1,8 @@
 """One vault-wide pass over supported summaries and sourced histories."""
 
+from __future__ import annotations
+
+from pathlib import Path
 import sqlite3
 
 from .workspace import Workspace
@@ -10,7 +13,7 @@ from ..planning.api import refresh_planning
 from ..projects.api import refresh_projects
 
 
-def _other_cards(root, issues):
+def _other_cards(root: Path, issues: list[dict[str, str]]) -> dict[str, int]:
     """Count source cards and historical snapshots that have no generated summary."""
     cards = dict.fromkeys(("direction", "note", "group", "okr", "weeklyReview"), 0)
     for folders, kinds in (
@@ -19,7 +22,7 @@ def _other_cards(root, issues):
         (("Plans/OKR",), {"objective": "okr", "key_result": "okr"}),
         (("Reports",), {"weekly_review": "weeklyReview"}),
     ):
-        seen = {}
+        seen: dict[str, str] = {}
         for path in storage.iter_markdown_paths(root, folders=folders):
             relative = path.relative_to(root).as_posix()
             try:
@@ -38,9 +41,9 @@ def _other_cards(root, issues):
     return cards
 
 
-def refresh_all(root, *, limit=brief.DEFAULT_LIMIT, offset=0):
+def refresh_all(root: Path | str, *, limit: int = brief.DEFAULT_LIMIT, offset: int = 0) -> dict[str, object]:
     root = Workspace(root).root
-    issues = []
+    issues: list[dict[str, str]] = []
     with storage.write_lock(root):
         cards = _other_cards(root, issues)
         projects = refresh_projects(root)
@@ -53,9 +56,11 @@ def refresh_all(root, *, limit=brief.DEFAULT_LIMIT, offset=0):
             rebuilt = False
 
     cards.update(project=projects["examined"], task=work["examined"], plan=work["plans"], person=people["examined"])
-    changes = {"projects": projects, "work": work, "people": people}
-    for result in changes.values():
-        issues.extend(result.pop("issues", []))
+    issues.extend(projects["issues"])
+    issues.extend(work.pop("issues", []))
+    issues.extend(people.pop("issues", []))
+    changes = {"projects": {key: value for key, value in projects.items() if key != "issues"},
+               "work": work, "people": people}
     # The inventory and the evidence pass can encounter the same invalid card.
     unique = {(issue["path"], issue["reason"]): issue for issue in issues}
     page = brief.page(unique.values(), limit, offset)
@@ -63,7 +68,7 @@ def refresh_all(root, *, limit=brief.DEFAULT_LIMIT, offset=0):
         brief.clip_fields(issue, ("reason",))
     return {
         "cards": cards, "totalCards": sum(cards.values()),
-        "changedCards": sum(result["changed"] for result in changes.values()),
+        "changedCards": projects["changed"] + work["changed"] + people["changed"],
         "eventsAdded": projects["eventsAdded"] + work["eventsAdded"],
         "summariesUpdated": projects["summariesUpdated"] + work["summariesUpdated"],
         "personHistoryAdded": people["historyAdded"],

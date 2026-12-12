@@ -2,22 +2,36 @@
 
 from __future__ import annotations
 
+from typing import Any, Protocol, TypedDict
+from pathlib import Path
+
 import json
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from ...search import api as search
 
 
+class ResourceServer(Protocol):
+    root: Path
+
+    def tool_vault_overview(self, args: dict[str, Any]) -> dict[str, Any]: ...
+    def tool_people_manage(self, args: dict[str, Any]) -> dict[str, Any]: ...
+    def tool_inbox_manage(self, args: dict[str, Any]) -> dict[str, Any]: ...
+    def tool_record_get(self, args: dict[str, Any]) -> dict[str, Any]: ...
+    def tool_plan_gantt(self, args: dict[str, Any]) -> dict[str, Any]: ...
+    def tool_okr_manage(self, args: dict[str, Any]) -> dict[str, Any]: ...
+
+
 class MCPProtocolError(Exception):
     """JSON-RPC protocol error carrying a numeric code and message."""
 
-    def __init__(self, code: int, message: str):
+    def __init__(self, code: int, message: str) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
 
 
-def list_resources(lang="ru"):
+def list_resources(lang: str = "ru") -> list[dict[str, Any]]:
     """Return static MCP resource definitions for the bound vault."""
     is_en = lang == "en"
     return [
@@ -64,7 +78,7 @@ def list_resources(lang="ru"):
     ]
 
 
-def list_resource_templates(lang="ru"):
+def list_resource_templates(lang: str = "ru") -> list[dict[str, Any]]:
     """Return MCP resource URI templates for dynamic vault entities."""
     is_en = lang == "en"
     return [
@@ -121,7 +135,7 @@ def list_resource_templates(lang="ru"):
     ]
 
 
-def _json_contents(uri, payload):
+def _json_contents(uri: str, payload: object) -> dict[str, Any]:
     return {
         "contents": [
             {
@@ -133,7 +147,7 @@ def _json_contents(uri, payload):
     }
 
 
-def _parse_int_query(qs, key, default):
+def _parse_int_query(qs: dict[str, list[str]], key: str, default: int) -> int:
     values = qs.get(key)
     if not values:
         return default
@@ -147,7 +161,7 @@ def _parse_int_query(qs, key, default):
     return value
 
 
-def read_resource(server, uri):
+def read_resource(server: ResourceServer, uri: str) -> dict[str, Any]:
     """Resolve and read a vault:// MCP resource safely."""
     if not isinstance(uri, str) or not uri.strip():
         raise MCPProtocolError(-32602, "Parameter 'uri' must be a non-empty string.")
@@ -207,7 +221,23 @@ def read_resource(server, uri):
     raise MCPProtocolError(-32002, f"Resource not found: {uri}")
 
 
-_PROMPT_SPECS = (
+class PromptArgument(TypedDict):
+    name: str
+    desc_ru: str
+    desc_en: str
+    required: bool
+
+
+class PromptSpec(TypedDict):
+    name: str
+    title_ru: str
+    title_en: str
+    desc_ru: str
+    desc_en: str
+    arguments: list[PromptArgument]
+
+
+_PROMPT_SPECS: tuple[PromptSpec, ...] = (
     {
         "name": "morning-brief",
         "title_ru": "Утренняя сводка",
@@ -284,7 +314,7 @@ _PROMPT_SPECS = (
 _PROMPTS_BY_NAME = {spec["name"]: spec for spec in _PROMPT_SPECS}
 
 
-def list_prompts(lang="ru"):
+def list_prompts(lang: str = "ru") -> list[dict[str, Any]]:
     """Return localized MCP prompt descriptors."""
     is_en = lang == "en"
     items = []
@@ -307,7 +337,7 @@ def list_prompts(lang="ru"):
     return items
 
 
-def get_prompt(name, arguments=None, *, lang="ru"):
+def get_prompt(name: str, arguments: dict[str, Any] | None = None, *, lang: str = "ru") -> dict[str, Any]:
     """Render an MCP prompt into a GetPromptResult with user messages."""
     if not isinstance(name, str) or name not in _PROMPTS_BY_NAME:
         raise MCPProtocolError(-32602, f"Unknown prompt: {name}")
@@ -345,7 +375,7 @@ def get_prompt(name, arguments=None, *, lang="ru"):
     }
 
 
-def _render_prompt_text(name, args, *, is_en):
+def _render_prompt_text(name: str, args: dict[str, Any], *, is_en: bool) -> str:
     if name == "morning-brief":
         focus = args.get("direction")
         if is_en:

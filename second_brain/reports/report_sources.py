@@ -1,10 +1,12 @@
 """Line-level evidence for reports, including plain Markdown in older vaults."""
 
-from pathlib import PurePosixPath, PureWindowsPath
+from __future__ import annotations
+
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Any, Iterable, Mapping
 import re
 
 from ..core import archive_reader, evidence, storage
-from ..projects import project_updates
 from ..core import citations
 from ..core.markdown_sections import (
     quote_is_visible,
@@ -17,7 +19,7 @@ from ..search.api import ProjectEntrySources
 _PROJECT_FIELD_PREFIXES = tuple(key + ":" for key in storage.PROJECT_EVIDENCE_FIELDS)
 
 
-def relative_source_path(value):
+def relative_source_path(value: object) -> PurePosixPath:
     if not isinstance(value, str) or not value or "\\" in value or any(ord(c) < 32 for c in value):
         raise ValueError("Укажите путь к Markdown-файлу внутри хранилища.")
     path = PurePosixPath(value)
@@ -29,7 +31,7 @@ def relative_source_path(value):
     return path
 
 
-def _identity(lines):
+def _identity(lines: Iterable[str]) -> str | None:
     rows = iter(lines)
     if next(rows, "").rstrip("\r\n") != "---":
         return None
@@ -42,19 +44,25 @@ def _identity(lines):
     return None
 
 
-def _read(root, relative, *, originals=None):
+def _private(path: PurePosixPath) -> bool:
+    return any(part.casefold() == "people" for part in path.parts) or path.as_posix().casefold() == "settings/owner.md"
+
+
+def _read(root: Path, relative: object, *, originals: dict[Path, Any] | None = None) -> list[str]:
     relative = relative_source_path(relative)
     if archive_reader.archive_path(relative):
-        return archive_reader.read_path(root, relative)["raw"].splitlines()
+        return str(archive_reader.read_path(root, relative)["raw"]).splitlines()
     if evidence.is_original_path(relative.as_posix()):
         return evidence.original_lines(root, relative, cache=originals)
     path = storage.inside_vault(root, relative)
+    if _private(relative):
+        raise ValueError("Для личных карточек используйте профильный просмотр.")
     if not path.is_file():
         raise FileNotFoundError(f"Источник недоступен: {relative}")
     return path.read_text(encoding="utf-8-sig").splitlines()
 
 
-def _project_field_refs(root, relative, lines):
+def _project_field_refs(root: Path, relative: str, lines: list[str]) -> dict[int, str] | None:
     """Use the same public field lines and fingerprints as a project-state citation."""
     if not lines or lines[0] != "---":
         return None
@@ -72,7 +80,7 @@ def _project_field_refs(root, relative, lines):
     return {source["start"]: source["ref"] for _, source in citations.state_sources(root, path, record)}
 
 
-def _is_stream_card(root, relative, lines):
+def _is_stream_card(root: Path, relative: str, lines: list[str]) -> bool:
     """Return True if the Markdown frontmatter declares a project or direction card."""
     if not lines or lines[0] != "---":
         return False
@@ -87,7 +95,8 @@ def _is_stream_card(root, relative, lines):
         return False
 
 
-def _supports_quote(root, path, lines, number, quote, *, archived=None):
+def _supports_quote(root: Path, path: str, lines: list[str], number: int, quote: str, *,
+                    archived: Mapping[str, Any] | None = None) -> bool:
     """A visible quotation from generated project or direction prose also depends on its primary evidence."""
     if PurePosixPath(path).suffix.lower() != ".md":
         return True
@@ -104,10 +113,10 @@ def _supports_quote(root, path, lines, number, quote, *, archived=None):
             record, _ = storage.parse_record(root / path, "\n".join(lines).encode(), kinds=("project", "direction"))
         except storage.UnmanagedMarkdown:
             return True
-    return ProjectEntrySources(root, require_originals=True).accepts_line(record, number)
+    return bool(ProjectEntrySources(root, require_originals=True).accepts_line(record, number))
 
 
-def validate_saved(item):
+def validate_saved(item: object) -> None:
     if not isinstance(item, dict):
         raise ValueError("Повреждён раздел оснований выпуска.")
     relative_source_path(item.get("path"))
@@ -124,17 +133,17 @@ def validate_saved(item):
         raise ValueError("Проверьте ссылку и цитату в разделе оснований выпуска.")
 
 
-def verify(root, provided):
+def verify(root: Path, provided: object) -> list[dict[str, Any]]:
     if provided is None:
         return []
     if not isinstance(provided, list) or len(provided) > 60:
         raise ValueError("Укажите до 60 ссылок на строки источников.")
     result = []
-    originals = {}
+    originals: dict[Path, Any] = {}
     for item in provided:
         if not isinstance(item, dict):
             raise ValueError("Для основания укажите путь и номер строки.")
-        relative = item.get("path")
+        relative = relative_source_path(item.get("path")).as_posix()
         try:
             lines = _read(root, relative, originals=originals)
         except FileNotFoundError as error:
@@ -214,7 +223,7 @@ def verify(root, provided):
     return result
 
 
-def _locate(root, saved, originals):
+def _locate(root: Path, saved: Mapping[str, Any], originals: dict[Path, Any] | None) -> tuple[str, list[str]]:
     relative = relative_source_path(saved["path"])
     if archive_reader.archive_path(relative):
         part = archive_reader.read_path(root, relative)
@@ -246,7 +255,7 @@ def _locate(root, saved, originals):
     folders = storage.KINDS.values() if folder in storage.KINDS.values() else (folder,)
     for candidate in storage.iter_markdown_paths(root, folders=folders):
         name = candidate.relative_to(root)
-        if any(part.startswith(".") for part in name.parts):
+        if any(part.startswith(".") for part in name.parts) or _private(PurePosixPath(name.as_posix())):
             continue
         try:
             with candidate.open(encoding="utf-8-sig") as stream:
@@ -266,7 +275,8 @@ def _locate(root, saved, originals):
     return path, lines
 
 
-def resolve(root, saved, href, *, context=False, originals=None):
+def resolve(root: Path, saved: Mapping[str, Any], href: str, *, context: bool = False,
+            originals: dict[Path, Any] | None = None) -> dict[str, Any]:
     """Keep the original quote on a missing, edited or ambiguously moved line."""
     result = {**saved, "available": False, "href": href}
     if context:
@@ -277,7 +287,7 @@ def resolve(root, saved, href, *, context=False, originals=None):
         fields = _project_field_refs(root, path, lines)
         sections = _section_index(lines) if "sectionRef" in saved else None
         legacy_project = scope is None and saved.get("id") and saved["path"].startswith("Projects/")
-        def matches_line(n):
+        def matches_line(n: int) -> bool:
             text = lines[n - 1]
             if sections is not None:
                 section, slot = _section_at(sections, n)
@@ -292,7 +302,7 @@ def resolve(root, saved, href, *, context=False, originals=None):
                     return False
                 if scope is None and (fields is None or n not in fields):
                     return False
-            return citations.line_ref(text) == saved["ref"]
+            return bool(citations.line_ref(text) == saved["ref"])
 
         number = saved["line"]
         stream_card = None
@@ -303,7 +313,7 @@ def resolve(root, saved, href, *, context=False, originals=None):
         prior_rotation = (stream_card is not None and latest_plan is not None
                           and number >= stream_card["body_start"]
                           and latest_plan != saved.get("archivePlan"))
-        if prior_rotation:
+        if prior_rotation and stream_card is not None:
             matches = [n for n in range(stream_card["body_start"], len(lines) + 1) if matches_line(n)]
             selected, selected_record, number = archive_reader.citation_line(
                 root, root / path, stream_card, number, saved["ref"], matches, saved.get("archivePlan"))

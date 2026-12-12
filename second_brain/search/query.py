@@ -1,10 +1,14 @@
 """Resolve durable, line-level citations and verify project entry sources."""
 
+from __future__ import annotations
+
 from pathlib import Path
+from typing import Any, Iterable, Mapping, Optional
 import re
 
 from ..core import archive_reader, evidence, storage
-from ..projects import project_layout
+from ..core import project_layout
+from ..core.types import Citation
 from ..inbox import api as inbox
 from ..people import api as people
 from ..core.citations import line_ref, source_link, state_sources, open_card_citation, source_fragment
@@ -12,20 +16,23 @@ from ..core.markdown_sections import quote_is_visible
 from .search_sections import visible_body_lines
 
 
+SourceKey = tuple[str, str, str, int, Optional[str], Optional[str]]
+
+
 class ProjectEntrySources:
     """Check the underlying sources of a generated project summary or event."""
 
-    def __init__(self, root, *, require_originals=False):
+    def __init__(self, root: Path, *, require_originals: bool = False) -> None:
         self.root = root
         self.require_originals = require_originals
-        self.records = {}
-        self.checked = {}
-        self.checking = set()
-        self.visible_notes = {}
-        self.rows = {}
-        self.warnings = set()
+        self.records: dict[Path, Any] = {}
+        self.checked: dict[SourceKey, bool] = {}
+        self.checking: set[SourceKey] = set()
+        self.visible_notes: dict[Path, dict[int, str]] = {}
+        self.rows: dict[str, dict[int, dict[str, Any]]] = {}
+        self.warnings: set[str] = set()
 
-    def _available(self, source):
+    def _available(self, source: Mapping[str, Any]) -> bool:
         # An immutable Inbox original has its own verification and availability
         # indicator. Markdown origins can additionally move into comments or examples.
         if evidence.is_original_path(source["path"]):
@@ -73,13 +80,13 @@ class ProjectEntrySources:
             self.checked[key] = available
         return available
 
-    def accepts(self, entry, title):
+    def accepts(self, entry: Mapping[str, Any], title: str) -> bool:
         if entry["manual"] or any(self._available(src) for src in entry["sources"]):
             return True
         self.warnings.add(f"«{title}» — основание автоматической записи требует сверки.")
         return False
 
-    def accepts_line(self, record, number):
+    def accepts_line(self, record: Mapping[str, Any], number: int) -> bool:
         key = record["id"]
         if key not in self.rows:
             rows = {}
@@ -91,28 +98,29 @@ class ProjectEntrySources:
                         for n in range(entry["line"], entry["end"] + 1):
                             rows[n] = entry
             self.rows[key] = rows
-        entry = self.rows[key].get(number)
-        return not entry or self.accepts(entry, record["title"])
+        matched = self.rows[key].get(number)
+        return not matched or self.accepts(matched, record["title"])
 
 
 class WorkspaceQuery:
     """Resolve durable, line-level citations in a vault, optionally limited to named direction IDs."""
 
-    def __init__(self, root, direction_ids=None, *, include_people=True):
+    def __init__(self, root: Path | str, direction_ids: Iterable[str] | None = None, *, include_people: bool = True) -> None:
         self.root = Path(root).expanduser().resolve()
         if not self.root.is_dir():
             raise FileNotFoundError(f"Хранилище не найдено: {self.root}")
         self.direction_ids = None if direction_ids is None else frozenset(direction_ids)
         self.include_people = include_people
 
-    def _fact_record(self, fact):
+    def _fact_record(self, fact: Mapping[str, Any]) -> dict[str, Any]:
         kind = {"role": "роль role", "fact": "факт fact", "observation": "наблюдение observation"}
         return {"id": f"person:{fact['personId']}:{fact['id']}", "title": fact["personName"],
                 "aliases": fact.get("aliases", []), "direction": fact["direction"], "type": "person-fact",
                 "body": fact["text"], "body_start": fact["cardLine"], "search_kind": kind[fact["kind"]],
                 "evidence": {"personId": fact["personId"], "factId": fact["id"]}}
 
-    def _verify_person_source(self, source, cards, originals):
+    def _verify_person_source(self, source: Citation, cards: dict[str, dict[str, dict[str, Any]]],
+                              originals: dict[str, Any]) -> None:
         ref = source["evidence"]
         person = ref["personId"]
         if person not in cards:
@@ -126,7 +134,7 @@ class WorkspaceQuery:
         except (OSError, ValueError):
             ref.update(available=False, quote=fact["quote"], line=fact["line"])
 
-    def open_citation(self, data):
+    def open_citation(self, data: Mapping[str, Any]) -> tuple[Mapping[str, Any], Citation]:
         record_id, number, ref = data.get("id"), data.get("line"), data.get("ref")
         plan = data.get("archivePlan")
         section = data.get("section")
@@ -136,7 +144,7 @@ class WorkspaceQuery:
                 or section is not None and (not isinstance(section, str) or not re.fullmatch(r"[0-9a-f]{64}(?:\.[0-9a-f]{64})?", section))):
             raise ValueError("Ссылка на строку источника неполна.")
         if self.include_people and record_id.startswith("person:"):
-            for fact in people.People(self.root).shared_facts(direction_ids=self.direction_ids, skipped=lambda path: None):
+            for fact in people.People(self.root).shared_facts(direction_ids=tuple(self.direction_ids) if self.direction_ids is not None else None, skipped=lambda path: None):
                 record = self._fact_record(fact)
                 if record["id"] == record_id:
                     if line_ref(fact["text"]) != ref:

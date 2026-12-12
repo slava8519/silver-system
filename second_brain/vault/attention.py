@@ -8,6 +8,7 @@ from typing import Any, cast
 
 from . import check_snapshots
 from ..core import storage
+from ..core.types import TaskRecord
 from ..projects import api as project_layout
 from ..okr import api as okr_api
 from ..people import api as people_api
@@ -20,35 +21,78 @@ _CLOSED_STATUSES = frozenset(
 )
 
 
-def _inbox_attention(vault_root: Path) -> tuple[int, int]:
-    try:
-        batch_svc = Batch(vault_root)
-        inbox_new = len(batch_svc.pending())
-        inbox_questions = sum(1 for item in batch_svc.triage() if item.get("status") in ("open", "damaged"))
-        return inbox_new, inbox_questions
-    except (OSError, ValueError):
-        return 0, 0
+_DEADLINE_FIELDS = {"overdueCount", "delayCount", "soonCount", "upcoming"}
 
 
-def _gantt_feedback_attention(vault_root: Path) -> tuple[int, str | None]:
+def _inbox_attention(vault_root: Path, incomplete: set[str]) -> tuple[int | None, int | None]:
     try:
-        pending_fb: list[dict[str, Any]] = list(GanttFeedback(vault_root).pending())
-        gantt_feedback = len(pending_fb)
-        feedback_plan_id: str | None = None
-        if pending_fb:
-            feedback_plan_id = cast("str | None", pending_fb[0].get("planId") or pending_fb[0].get("plan_id"))
-        return gantt_feedback, feedback_plan_id
+        batch = Batch(vault_root)
     except (OSError, ValueError):
-        return 0, None
+        incomplete.update(("inboxNew", "inboxQuestions"))
+        return None, None
+    inbox_new = inbox_questions = None
+    try:
+        inbox_new = len(batch.pending())
+    except (OSError, ValueError):
+        incomplete.add("inboxNew")
+    try:
+        questions = batch.triage()
+        inbox_questions = sum(1 for item in questions if item.get("status") in ("open", "damaged"))
+        if any(item.get("status") == "damaged" for item in questions):
+            incomplete.update(("inboxNew", "inboxQuestions"))
+    except (OSError, ValueError):
+        incomplete.add("inboxQuestions")
+    return inbox_new, inbox_questions
+
+
+def _unique_tasks(vault_root: Path, incomplete: set[str]) -> tuple[list[tuple[Path, TaskRecord]], list[str]]:
+    """Drop every copy of an ambiguous ID, never pick a winner by filename."""
+    def failed(path: Path, error: Exception) -> None:
+        incomplete.update(_DEADLINE_FIELDS)
+        incomplete.add("ganttFeedback")
+
+    try:
+        planning = Planning(vault_root)
+        with storage.vault_lock(vault_root, write=False):
+            rows = planning.read_entries("task", include_duplicates=True, on_error=failed)
+            unique, conflicts = storage.partition_records(
+                ((path, record) for path, _, record, _ in rows), lambda rec: rec["id"],
+            )
+            if conflicts:
+                incomplete.update(_DEADLINE_FIELDS)
+                incomplete.add("ganttFeedback")
+            return [(path, cast(TaskRecord, record)) for path, record in unique], sorted(conflicts)
+    except (OSError, ValueError):
+        incomplete.update(_DEADLINE_FIELDS)
+        incomplete.add("ganttFeedback")
+        return [], []
+
+
+def _gantt_feedback_attention(
+    vault_root: Path, tasks: list[tuple[Path, TaskRecord]], incomplete: set[str],
+) -> tuple[int, str | None]:
+    count = 0
+    first_plan = None
+    try:
+        pending = GanttFeedback(vault_root).pending(
+            task_rows=tasks, on_error=lambda: incomplete.add("ganttFeedback"),
+        )
+        for item in pending:
+            if not count:
+                first_plan = item.get("planId") or item.get("plan_id")
+            count += 1
+    except (OSError, ValueError):
+        incomplete.add("ganttFeedback")
+    return count, first_plan
 
 
 def _plan_membership_index(
-    planning_svc: Planning,
+    planning_svc: Planning, incomplete: set[str],
 ) -> tuple[list[dict[str, Any]], dict[str, tuple[str, str]], set[str], set[str]]:
     plan_entries = list(planning_svc.read_entries("plan"))
     closed_by_id = {rec["id"]: closed_metadata(rec) for _, _, rec, _ in plan_entries}
     active_records = [(p, rec) for p, _, rec, _ in plan_entries if closed_by_id[rec["id"]] is None]
-    active_plans = [cast("dict[str, Any]", planning_svc.plan_summary(p, rec, None)) for p, rec in active_records]
+    active_plans = [planning_svc.plan_summary(p, rec, None) for p, rec in active_records]
     active_ids = {rec["id"] for _, rec in active_records}
     linked = okr_api.plan_task_ids(planning_svc.root, active_ids) if active_ids else {}
 
@@ -67,7 +111,8 @@ def _plan_membership_index(
                 if item.get("kind") == "task"
             }
         except (OSError, ValueError):
-            pass
+            incomplete.update(_DEADLINE_FIELDS)
+            excluded = set(members)
         for tid in members:
             all_active_members.add(tid)
             if tid not in excluded and tid not in active_task_plan:
@@ -78,9 +123,9 @@ def _plan_membership_index(
         closed = closed_by_id[rec["id"]]
         if closed is not None:
             for row in frozen_rows(rec, closed):
-                tid = row.get("id")
-                if tid and tid not in all_active_members:
-                    closed_only_tasks.add(tid)
+                closed_id = row.get("id")
+                if closed_id and closed_id not in all_active_members:
+                    closed_only_tasks.add(closed_id)
 
     return active_plans, active_task_plan, all_active_members, closed_only_tasks
 
@@ -89,6 +134,8 @@ def _deadline_attention(
     vault_root: Path,
     today_iso: str,
     soon_iso: str,
+    task_rows: list[tuple[Path, TaskRecord]],
+    incomplete: set[str],
 ) -> tuple[list[dict[str, Any]], int, int, int, list[tuple[int, str, str, dict[str, Any]]]]:
     active_plans: list[dict[str, Any]] = []
     upcoming_candidates: list[tuple[int, str, str, dict[str, Any]]] = []
@@ -98,14 +145,15 @@ def _deadline_attention(
     try:
         planning_svc = Planning(vault_root)
         with storage.vault_lock(planning_svc.root, write=False):
-            active_plans, active_task_plan, all_active_members, closed_only_tasks = _plan_membership_index(planning_svc)
-            task_rows = [(p, rec) for p, _, rec, _ in planning_svc.read_entries("task")]
+            active_plans, active_task_plan, all_active_members, closed_only_tasks = _plan_membership_index(planning_svc, incomplete)
+    except (OSError, ValueError):
+        incomplete.update(_DEADLINE_FIELDS)
+        incomplete.add("activePlans")
+        return [], 0, 0, 0, []
 
+    try:
         parent_ids = {
-            rec[field]
-            for _, rec in task_rows
-            for field in ("project", "direction")
-            if rec.get(field)
+            identifier for _, rec in task_rows for identifier in (rec.get("project"), rec.get("direction")) if identifier
         }
         parent_titles: dict[str, str] = (
             {r["id"]: r["title"] for r in storage.record_headers(planning_svc.root, ("project", "direction"), parent_ids, skip_invalid=True)}
@@ -113,66 +161,69 @@ def _deadline_attention(
             else {}
         )
 
-        for _, rec in task_rows:
-            tid = rec.get("id")
-            if not tid or rec.get("completed"):
-                continue
-            # Skip tasks excluded from every active plan they belong to, or tasks
-            # archived solely inside closed historical snapshots.
-            if tid in all_active_members and tid not in active_task_plan:
-                continue
-            if tid in closed_only_tasks:
-                continue
-            status_val = str(rec.get("status") or "").strip().lower()
-            if status_val in _CLOSED_STATUSES:
-                continue
-            due = rec.get("due")
-            forecast = rec.get("forecast")
-            state: str | None = None
-            priority = 9
-            if due and due < today_iso:
-                state = "overdue"
-                priority = 0
-                overdue_count += 1
-            elif due and forecast and forecast > due:
-                state = "delay"
-                priority = 1
-                delay_count += 1
-            elif due and today_iso <= due <= soon_iso:
-                state = "soon"
-                priority = 2
-                soon_count += 1
-            if state is not None:
-                plan_id, plan_title = active_task_plan.get(tid, (None, ""))
-                project_id = rec.get("project")
-                direction_id = rec.get("direction")
-                context_title = (
-                    plan_title
-                    or (parent_titles.get(project_id) if isinstance(project_id, str) else None)
-                    or (parent_titles.get(direction_id) if isinstance(direction_id, str) else None)
-                    or ""
-                )
-                item: dict[str, Any] = {
-                    "id": tid,
-                    "title": rec.get("title") or tid,
-                    "kind": "milestone" if rec.get("task_kind") == "milestone" else "task",
-                    "planId": plan_id,
-                    "planTitle": context_title,
-                    "due": due,
-                    "forecast": forecast,
-                    "state": state,
-                }
-                if project_id:
-                    item["projectId"] = project_id
-                if direction_id:
-                    item["directionId"] = direction_id
-                upcoming_candidates.append((priority, due or forecast or "", str(item["title"]), item))
     except (OSError, ValueError):
-        pass
+        # An ambiguous parent title should not suppress the task's own dates.
+        incomplete.add("upcoming")
+        parent_titles = {}
+
+    for _, rec in task_rows:
+        tid = rec.get("id")
+        if not tid or rec.get("completed"):
+            continue
+        # Skip tasks excluded from every active plan they belong to, or tasks
+        # archived solely inside closed historical snapshots.
+        if tid in all_active_members and tid not in active_task_plan:
+            continue
+        if tid in closed_only_tasks:
+            continue
+        status_val = str(rec.get("status") or "").strip().lower()
+        if status_val in _CLOSED_STATUSES:
+            continue
+        due = rec.get("due")
+        forecast = rec.get("forecast")
+        state: str | None = None
+        priority = 9
+        if due and due < today_iso:
+            state = "overdue"
+            priority = 0
+            overdue_count += 1
+        elif due and forecast and forecast > due:
+            state = "delay"
+            priority = 1
+            delay_count += 1
+        elif due and today_iso <= due <= soon_iso:
+            state = "soon"
+            priority = 2
+            soon_count += 1
+        if state is not None:
+            plan_id, plan_title = active_task_plan.get(tid, (None, ""))
+            project_id = rec.get("project")
+            direction_id = rec.get("direction")
+            context_title = (
+                plan_title
+                or (parent_titles.get(project_id) if isinstance(project_id, str) else None)
+                or (parent_titles.get(direction_id) if isinstance(direction_id, str) else None)
+                or ""
+            )
+            item: dict[str, Any] = {
+                "id": tid,
+                "title": rec.get("title") or tid,
+                "kind": "milestone" if rec.get("task_kind") == "milestone" else "task",
+                "planId": plan_id,
+                "planTitle": context_title,
+                "due": due,
+                "forecast": forecast,
+                "state": state,
+            }
+            if project_id:
+                item["projectId"] = project_id
+            if direction_id:
+                item["directionId"] = direction_id
+            upcoming_candidates.append((priority, due or forecast or "", str(item["title"]), item))
     return active_plans, overdue_count, delay_count, soon_count, upcoming_candidates
 
 
-def _directions_archive_attention(vault_root: Path, today: date) -> tuple[int, str | None]:
+def _directions_archive_attention(vault_root: Path, today: date, incomplete: set[str]) -> tuple[int, str | None]:
     directions_need_archive = 0
     archive_direction_id: str | None = None
     try:
@@ -184,6 +235,7 @@ def _directions_archive_attention(vault_root: Path, today: date) -> tuple[int, s
                 try:
                     _, entries, _ = project_layout.parse_layout(rec, root=vault_root)
                 except ValueError:
+                    incomplete.add("directionsNeedArchive")
                     continue
                 dated = sorted(
                     (entry["date"] for entry, _, _ in entries
@@ -195,7 +247,7 @@ def _directions_archive_attention(vault_root: Path, today: date) -> tuple[int, s
                     if archive_direction_id is None:
                         archive_direction_id = rec["id"]
     except (OSError, ValueError):
-        pass
+        incomplete.add("directionsNeedArchive")
     return directions_need_archive, archive_direction_id
 
 
@@ -206,22 +258,28 @@ def overview_attention(root: Path | str, *, upcoming_limit: int = 5) -> dict[str
     today_iso = today.isoformat()
     soon_iso = (today + timedelta(days=14)).isoformat()
 
-    inbox_new, inbox_questions = _inbox_attention(vault_root)
-    gantt_feedback, feedback_plan_id = _gantt_feedback_attention(vault_root)
+    incomplete: set[str] = set()
+    inbox_new, inbox_questions = _inbox_attention(vault_root, incomplete)
+    tasks, conflicts = _unique_tasks(vault_root, incomplete)
+    gantt_feedback, feedback_plan_id = _gantt_feedback_attention(vault_root, tasks, incomplete)
     active_plans, overdue_count, delay_count, soon_count, upcoming_candidates = _deadline_attention(
-        vault_root, today_iso, soon_iso
+        vault_root, today_iso, soon_iso, tasks, incomplete
     )
-    directions_need_archive, archive_direction_id = _directions_archive_attention(vault_root, today)
+    directions_need_archive, archive_direction_id = _directions_archive_attention(vault_root, today, incomplete)
 
     owner_anchor: dict[str, Any] | None = None
     try:
         owner_anchor = people_api.owner_anchor(vault_root)
     except (OSError, ValueError):
-        pass
+        incomplete.add("ownerAnchor")
 
     upcoming_candidates.sort(key=lambda item: (item[0], item[1], item[2]))
     limit = max(1, min(int(upcoming_limit), 20))
-    return {
+    result: dict[str, Any] = {
+        "complete": not incomplete,
+        "incompleteFields": sorted(incomplete),
+        "conflictingTaskIds": conflicts[:10],
+        "conflictingTaskCount": len(conflicts),
         "inboxNew": inbox_new,
         "inboxQuestions": inbox_questions,
         "ganttFeedback": gantt_feedback,
@@ -237,3 +295,8 @@ def overview_attention(root: Path | str, *, upcoming_limit: int = 5) -> dict[str
         "ownerAnchor": owner_anchor,
         "lastCheck": check_snapshots.latest(vault_root),
     }
+    # Positive counts in a partial section represent confirmed observations only.
+    for field in incomplete:
+        if result.get(field) == 0:
+            result[field] = None
+    return result

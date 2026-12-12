@@ -1,9 +1,11 @@
 """Save a new text capture or an unchanged attachment in the selected Inbox."""
 
+from __future__ import annotations
+
 from hashlib import sha256
-from itertools import count
 import os
 from pathlib import Path, PureWindowsPath
+from typing import Any
 
 from ..core import storage
 
@@ -17,10 +19,10 @@ class CaptureTooLarge(ValueError):
 
 
 class Capture:
-    def __init__(self, root):
+    def __init__(self, root: Path | str) -> None:
         self.root = Path(root).expanduser().resolve()
 
-    def save_text(self, text, title=None):
+    def save_text(self, text: str, title: str | None = None) -> dict[str, Any]:
         if not isinstance(text, str) or not text.strip() or "\0" in text:
             raise ValueError("Введите непустой текст без нулевых символов.")
         if title is not None and not isinstance(title, str):
@@ -33,7 +35,7 @@ class Capture:
             name = name[:-3]
         return self._save(storage.safe_filename(name or "Заметка"), ".md", data)
 
-    def save_file(self, name, data):
+    def save_file(self, name: str, data: bytes) -> dict[str, Any]:
         if not isinstance(data, bytes):
             raise ValueError("Передайте содержимое файла.")
         if len(data) > MAX_FILE_BYTES:
@@ -49,7 +51,7 @@ class Capture:
         extension = storage.safe_filename("x" + suffix)[1:].encode()[:64].decode(errors="ignore")
         return self._save(storage.safe_filename(stem), extension, data)
 
-    def _save(self, stem, suffix, data):
+    def _save(self, stem: str, suffix: str, data: bytes) -> dict[str, Any]:
         folder = storage.inside_vault(self.root, "Inbox")
         if not folder.is_dir():
             raise ValueError("Сначала подготовьте Inbox хранилища командой init.")
@@ -67,7 +69,9 @@ class Capture:
                 return {"path": reviewed.relative_to(self.root).as_posix(), "size": len(data),
                         "revision": digest, "alreadyProcessed": True}
             with storage.staged_write(folder / stem, data) as staged:
-                for number in count(1):
+                number = 0
+                while True:
+                    number += 1
                     name = (stem if number == 1 else f"{stem} ({number})") + suffix
                     target = storage.inside_vault(self.root, "Inbox") / name
                     try:

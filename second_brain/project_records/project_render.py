@@ -1,0 +1,169 @@
+"""Render project and direction stream edits while retaining Markdown and citation positions."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+import secrets
+from typing import Any, Mapping, Sequence
+
+from ..core import entry_matcher, evidence, storage
+from ..core.markdown_sections import fenced_lines
+from ..core.project_layout import SECTION_HEADINGS, entry_digest, parse_layout
+
+_ID_PREFIX = {"brief": "br", "desk": "dk", "event": "ev"}
+
+
+def _new_entry_id(field: str, existing_entries: Mapping[str, Any]) -> str:
+    prefix = _ID_PREFIX[field]
+    while True:
+        candidate = f"{prefix}_{secrets.token_hex(6)}"
+        if candidate not in existing_entries:
+            return candidate
+
+
+def _format_footer(
+    root: Path, path: Path, field: str, date: str | None, sources: Sequence[Mapping[str, Any]],
+) -> str:
+    raw_footer = " · ".join(filter(None, [date, *(storage.markdown_link(
+        f"Источник, строка {s['line']}", root / s["path"], path.parent) for s in sources)]))
+    if field == "desk" and raw_footer:
+        return "  " + raw_footer
+    return raw_footer
+
+
+def _entry_metadata(
+    value: str, footer: str, sources: Sequence[Mapping[str, Any]], base_dir: str,
+) -> dict[str, Any]:
+    return {
+        "sources": sources,
+        "footer": footer,
+        "footerLinks": entry_matcher.extract_footer_links(footer, base_dir=base_dir),
+        "digest": entry_digest(value + "\0" + footer),
+        "textDigest": entry_matcher.text_digest(value, footer),
+        "textSnapshot": value,
+    }
+
+
+def update_source_labels(
+    root: Path, path: Path, record: Mapping[str, Any], lines: list[str], moved: Mapping[int, int],
+    newline: str, *, entries_state: dict[str, Any] | None = None,
+) -> bool:
+    """Relocate same-card citations using the original lines retained by this edit."""
+    _, entries, _ = parse_layout(
+        {**record, "body": "".join(lines)}, strict=True, root=root, state_entries=entries_state
+    )
+    records: dict[Path, Any] = {}
+    state_changed = False
+    for entry, begin, end in reversed(entries):
+        changed = False
+        for index, source in enumerate(entry["sources"]):
+            if source["id"] != record["id"]:
+                continue
+            try:
+                # Check the section and any rotations against the pre-edit revision.
+                # A line hash alone cannot distinguish the same wording in another section.
+                resolved = evidence.resolve_source(root, source, records=records, bind_section=True)
+            except (OSError, ValueError):
+                continue
+            if resolved["id"] != record["id"]:
+                continue
+            updated = {**source, "path": resolved["path"], "line": moved.get(resolved["line"], resolved["line"])}
+            if resolved.get("archivePlan"):
+                updated["archivePlan"] = resolved["archivePlan"]
+            else:
+                updated.pop("archivePlan", None)
+            if "section" in source and "section" in resolved:
+                updated["section"] = resolved["section"]
+            if source != updated:
+                entry["sources"][index] = updated
+                changed = True
+        if changed:
+            footer = _format_footer(root, path, entry["field"], entry["date"], entry["sources"])
+            base_dir = path.parent.relative_to(root).as_posix()
+            base_dir = "" if base_dir == "." else base_dir
+            if entry.get("entryId") and entries_state is not None and entry["entryId"] in entries_state:
+                entry_id = entry["entryId"]
+                meta = dict(entries_state[entry_id])
+                old_footer = meta.get("footer", "")
+                meta.update(_entry_metadata(entry["text"], footer, entry["sources"], base_dir))
+                entries_state[entry_id] = meta
+                min_lines_with_footer = 3 if entry.get("compact") else 2
+                if old_footer and end - begin >= min_lines_with_footer:
+                    lines[end - 1] = footer + newline
+                elif footer:
+                    lines.insert(end, footer + newline)
+                state_changed = True
+    return state_changed
+
+
+@dataclass(frozen=True)
+class StreamEdit:
+    root: Path
+    path: Path
+    actor: str
+    date: str | None
+    sources: Sequence[Mapping[str, Any]]
+    accepted: bool
+    stamp: str
+    newline: str
+
+    def _block(self, field: str, value: str, next_entries: dict[str, Any]) -> list[str]:
+        entry_id = _new_entry_id(field, next_entries)
+        footer = _format_footer(self.root, self.path, field, self.date, self.sources)
+        base = self.path.parent.relative_to(self.root).as_posix()
+        meta = _entry_metadata(value, footer, self.sources, "" if base == "." else base)
+        meta.update(field=field, author=self.actor, updated=self.stamp, date=self.date)
+        if self.accepted and field == "brief":
+            meta["acceptedByOwner"] = True
+        next_entries[entry_id] = meta
+        block = ["- " + value if field == "desk" else value]
+        if footer:
+            block.append(footer)
+        return [line + self.newline for line in block]
+
+    def render(
+        self, record: Mapping[str, Any], changes: Mapping[str, str], sections: Mapping[str, int | None],
+        entries: Sequence[tuple[dict[str, Any], int, int]], entries_state: Mapping[str, Any],
+    ) -> tuple[str, dict[str, Any]]:
+        # Edit from bottom to top so each parsed offset still refers to the original body.
+        lines = record["body"].splitlines(keepends=True)
+        first = record["body_start"]
+        origins: list[int | None] = list(range(first, first + len(lines)))
+        next_entries = dict(entries_state)
+        newline = self.newline
+
+        def replace(start: int, end: int, rows: list[str]) -> None:
+            lines[start:end] = rows
+            origins[start:end] = [None] * len(rows)
+
+        positions = [(at, field) for field, at in sections.items() if field in changes and at is not None]
+        for at, field in sorted(positions, reverse=True):
+            block = self._block(field, changes[field], next_entries)
+            spans = [(a, b) for e, a, b in entries if e["field"] == "brief"] if field == "brief" else []
+            if spans:
+                for entry, _, _ in entries:
+                    if entry["field"] == "brief" and entry.get("entryId"):
+                        next_entries.pop(entry["entryId"], None)
+                for a, b in reversed(spans[1:]):
+                    replace(a, b, [])
+                a, b = spans[0]
+                replace(a, b, block)
+            else:
+                pos = at + 1
+                separate = pos < len(lines) and bool(lines[pos].strip()) and not lines[pos].startswith(("# ", "## "))
+                replace(pos, pos, [newline, *block, *([newline] if separate else [])])
+
+        missing = []
+        for field in ("brief", "desk", "event"):
+            if field in changes and field not in sections:
+                block = self._block(field, changes[field], next_entries)
+                missing.extend([newline, SECTION_HEADINGS[field] + newline, newline, *block])
+        if missing:
+            _, append_at = fenced_lines(lines, comments=True)
+            if append_at and not lines[append_at - 1].endswith(("\n", "\r")):
+                lines[append_at - 1] += newline
+            replace(append_at, append_at, missing)
+        moved = {old: first + i for i, old in enumerate(origins) if old is not None and old != first + i}
+        update_source_labels(self.root, self.path, record, lines, moved, newline, entries_state=next_entries)
+        return "".join(lines), next_entries

@@ -1,5 +1,11 @@
 """People groups, org structure commands, and the explicitly selected owner context of a vault."""
 
+from __future__ import annotations
+
+from pathlib import Path
+from argparse import ArgumentParser, Namespace, _SubParsersAction
+from typing import Any
+
 import argparse
 import json
 
@@ -7,19 +13,22 @@ from ...core import api as core
 from ...people import api as people_api
 
 
-def _parse_contacts_arg(raw):
+def _parse_contacts_arg(raw: str | None) -> str | list[str] | dict[str, str] | None:
     if raw is None:
         return None
     text = raw.strip()
     if text.startswith(("{", "[")):
         try:
-            return json.loads(text)
+            parsed = json.loads(text)
+            if isinstance(parsed, (list, dict)):
+                return parsed
+            raise ValueError
         except ValueError as exc:
             raise ValueError("Некорректный JSON для --contacts.") from exc
     return text
 
 
-def add_commands(commands):
+def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     person = commands.add_parser("person-create", help="создать карточку человека")
     person.add_argument("name", help="имя человека")
     person.add_argument("--request-id", required=True, help="устойчивый ключ одного запроса на создание")
@@ -129,7 +138,7 @@ def add_commands(commands):
         parser.set_defaults(teams=True)
 
 
-def run(root, args):
+def run(root: Path, args: Namespace) -> dict[str, Any]:
     import sys
 
     service = people_api.Teams(root)

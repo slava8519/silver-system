@@ -70,7 +70,9 @@ test("offplan-dialogs open compact modals, filter KRs by direction/plan, and han
     krSel.value = "kr1";
     await incForm.trigger("submit");
     assert.ok(calls.some(c => c.endpoint === "plan/project-membership" && c.payload.id === "pl1"));
-    assert.ok(calls.some(c => c.endpoint === "plan/okr/context" && c.payload.id === "kr1"));
+    assert.deepEqual(calls.at(-1), {endpoint: "plan/project-membership",
+      payload: {id:"pl1", projectId:"pr1", present:true, revision:"r1", krId:"kr1", krRevision:"kr-r1"}});
+    assert.equal(calls.some(c => c.endpoint === "plan/okr/context"), false);
 
     openLinkTaskDialog(ui, {id: "t1", title: "Task 1", direction: "d1"}, {
       activeKeyResults: [{id: "kr1", planTitle: "Q4", title: "KR Match", direction: "d1", revision: "kr-r1"}],
@@ -83,11 +85,11 @@ test("offplan-dialogs open compact modals, filter KRs by direction/plan, and han
   }
 });
 
-test("offplan-suggestions mounts board candidates, handles 2-step project link, and renders empty state", async () => {
+test("offplan-suggestions mounts board candidates, handles atomic project link, and renders empty state", async () => {
   const {doc, cleanup} = installDOM();
   try {
     const calls = [];
-    let failOnce = true;
+    let failOnce = true, conflict = true;
     const api = async (endpoint, payload) => {
       calls.push({endpoint, payload});
       if (endpoint.startsWith("plan/suggestions")) {
@@ -96,6 +98,10 @@ test("offplan-suggestions mounts board candidates, handles 2-step project link, 
             {kind: "task", taskId: "t1", taskTitle: "Task 1", krId: "kr1", krTitle: "KR 1", krRevision: "r1", planTitle: "Q4", reason: "Fit", suggestedAction: "link_task_to_kr"},
           ],
         };
+      }
+      if (endpoint === "plan/project-membership" && conflict) {
+        conflict = false;
+        throw Object.assign(new Error("Конфликт версий"), {status: 409});
       }
       if (endpoint === "plan/okr/link" && failOnce) {
         failOnce = false;
@@ -122,9 +128,17 @@ test("offplan-suggestions mounts board candidates, handles 2-step project link, 
       okrCandidates: [{kind: "project", projectId: "pr1", projectTitle: "Proj 1", krId: "kr1", krTitle: "KR 1", krRevision: "r1", planId: "pl1", planRevision: "pr-r1", planTitle: "Q4", reason: "Match", suggestedAction: "link_project_to_kr"}],
     }, () => { applied += 1; });
     assert.ok(box.querySelector(".offplan-suggestions"));
-    await box.querySelectorAll("button.button-secondary")[0].trigger("click");
-    assert.ok(calls.some(c => c.endpoint === "plan/project-membership"));
-    assert.ok(calls.some(c => c.endpoint === "plan/okr/context"));
+    const projectButton = box.querySelector("button.button-secondary");
+    await projectButton.trigger("click");
+    assert.equal(applied, 1, "conflict does not apply or refresh the project");
+    assert.equal(projectButton.disabled, false);
+    assert.ok(doc.body.textAll().includes("Конфликт версий"));
+    await projectButton.trigger("click");
+    assert.equal(applied, 2);
+    assert.equal(calls.filter(c => c.endpoint === "plan/project-membership").length, 2);
+    assert.deepEqual(calls.at(-1), {endpoint: "plan/project-membership",
+      payload: {id:"pl1", projectId:"pr1", present:true, revision:"pr-r1", krId:"kr1", krRevision:"r1"}});
+    assert.equal(calls.some(c => c.endpoint === "plan/okr/context"), false);
 
     const emptyBox = doc.createElement("div");
     renderOffplanSuggestions(ui, emptyBox, {projectCandidates: [], okrCandidates: []}, () => {}, {showEmpty: true});
@@ -299,4 +313,96 @@ test("offplan-timeline and offplanGanttView handle windowing, list mode, filters
   } finally {
     cleanup();
   }
+});
+
+test("joint membership failure keeps the form and does not reload, plan-only submission is explicit", async () => {
+  const {doc, cleanup} = installDOM();
+  try {
+    let saved = 0;
+    const calls = [];
+    const ui = makeUI(doc, {api: async (route, payload) => {
+      calls.push({route, payload});
+      if (payload.krId) throw Object.assign(new Error("Конфликт версий"), {status:409});
+    }});
+    const trigger = ui.button("Open");
+    doc.body.append(trigger);
+    openIncludeProjectDialog(ui, {id:"p", title:"Проект"}, {
+      activePlans:[{id:"plan", title:"План", revision:"v1"}],
+      activeKeyResults:[{id:"kr", planId:"plan", revision:"r1", title:"КР"}],
+    }, trigger, () => {saved++;});
+    const form = doc.body.querySelector(".editor-dialog form");
+    const [, kr] = form.querySelectorAll("select");
+    kr.value = "kr";
+    await form.trigger("submit");
+    assert.equal(calls.length, 1);
+    assert.equal(saved, 0);
+    assert.equal(form.isConnected, true);
+    assert.match(form.textAll(), /Конфликт версий/);
+    kr.value = "";
+    await form.trigger("submit");
+    assert.equal(saved, 1);
+    assert.deepEqual(calls[1].payload, {id:"plan", projectId:"p", revision:"v1", present:true});
+  } finally {
+    if (editorDialogOpen()) leaveEditor(() => {});
+    cleanup();
+  }
+});
+
+test("offplan discards stale filter responses and distinguishes unavailable suggestions from no matches", async () => {
+  const {doc, getHash, cleanup} = installDOM({initialHref:"http://127.0.0.1:8765/#offplan-gantt"});
+  try {
+    const directions = [{id:"it",title:"ИТ"}, {id:"life",title:"Личное"}, {id:"perfume",title:"Парфюмерия"}];
+    let release, releaseSecond, fail = true, delaySecond = true;
+    const api = async path => {
+      if (path.startsWith("plan/suggestions")) {
+        if (fail) throw new Error("Offline");
+        return {projectCandidates:[], okrCandidates:[]};
+      }
+      const dir = new URLSearchParams(path.split("?")[1]).get("direction");
+      if (dir === "it") await new Promise(resolve => {release = resolve;});
+      if (dir === "perfume" && delaySecond) await new Promise(resolve => {releaseSecond = resolve;});
+      const projects = directions.filter(d => !dir || d.id === dir).map(d => ({
+        id:"p-" + d.id, title:"Проект " + d.title, direction:d.id, directionTitle:d.title, taskCount:0, tasks:[],
+      }));
+      return {directions, projects, activePlans:[], activeKeyResults:[], standaloneTasks:[], items:[]};
+    };
+    const view = doc.createElement("div");
+    doc.body.append(view);
+    await offplanGanttView(makeUI(doc, {api}), view);
+    const change = id => {
+      const field = view.querySelector(".offplan-dir-filter");
+      field.value = id;
+      field.dispatch("change");
+    };
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+    change("it");
+    change("life");
+    await flush();
+    assert.match(view.querySelector(".offplan-project-row").textAll(), /Проект Личное/);
+    release();
+    await flush();
+    assert.match(getHash(), /direction=life/);
+    assert.equal(view.querySelector(".offplan-dir-filter").value, "life");
+    assert.match(view.querySelector(".offplan-project-row").textAll(), /Проект Личное/);
+    // Resolve the older request first while the newer one is still loading.
+    change("it");
+    change("perfume");
+    release();
+    await flush();
+    assert.doesNotMatch(view.querySelector(".offplan-project-row").textAll(), /Проект ИТ/);
+    delaySecond = false;
+    releaseSecond();
+    await flush();
+    assert.match(getHash(), /direction=perfume/);
+    assert.equal(view.querySelector(".offplan-dir-filter").value, "perfume");
+    assert.match(view.querySelector(".offplan-project-row").textAll(), /Парфюмерия/);
+    view.querySelector('[data-control="suggestions"]').click();
+    const board = view.querySelector(".offplan-suggestions-board");
+    assert.doesNotMatch(board.textAll(), /Новых предложений/);
+    assert.match(board.textAll(), /Повторить загрузку/);
+    fail = false;
+    await board.querySelector("button").trigger("click");
+    await flush();
+    assert.match(view.querySelector(".offplan-suggestions-board").textAll(), /Новых предложений/);
+  } finally {cleanup();}
 });

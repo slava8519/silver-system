@@ -1,13 +1,17 @@
 """Markdown for a named grouping of work within one plan."""
+
+from __future__ import annotations
+
 import json
 from pathlib import Path
+from typing import Any, Iterator
 from uuid import NAMESPACE_URL, uuid5
 
 from ..core import brief, state_store, storage
-from .gantt_core import read_entries
 from ..okr.api import KeyResults
+from ..work.api import CardEntry, GroupEntry, PlanCards
+from .gantt_core import read_entries
 from .plan_tree_core import group_title, outline
-
 
 GROUP_FIELDS = ("plan_id", "group_key")
 GROUP_FOLDER = "Plans/Groups"
@@ -15,33 +19,33 @@ GROUP_FOLDER = "Plans/Groups"
 _JOURNAL_MAINTENANCE = {"сводка", "влияние пересчитано", "нагрузка применена", "правки возвращены"}
 
 
-def _directory(plan_id):
+def _directory(plan_id: str) -> Path:
     # Imported record IDs are opaque and may contain filename punctuation.
     return Path(GROUP_FOLDER) / str(uuid5(NAMESPACE_URL, "second-brain/plan/" + plan_id))
 
 
-def _identifier(plan_id, key):
+def _identifier(plan_id: str, key: str) -> str:
     return str(uuid5(NAMESPACE_URL, json.dumps(["second-brain/gantt-group", plan_id, key], ensure_ascii=False)))
 
 
-def iter_group_entries(planning, plan_entry):
+def iter_group_entries(planning: PlanCards, plan_entry: CardEntry) -> Iterator[tuple[str, CardEntry]]:
     plan_id = plan_entry[2]["id"]
     seen = set()
-    for path in storage.iter_markdown_paths(planning.root, folders=(_directory(plan_id),)):
+    for path in storage.iter_markdown_paths(planning.root, folders=(str(_directory(plan_id)),)):
         data = path.read_bytes()
         try:
             record, header = storage.parse_record(path, data, kinds=("gantt_group",), optional_scalars=GROUP_FIELDS)
         except storage.UnmanagedMarkdown:
             continue
         key = record.get("group_key")
-        if not key or record.get("plan_id") != plan_id or record["id"] != _identifier(plan_id, key) or key in seen:
+        if not isinstance(key, str) or not key or record.get("plan_id") != plan_id or record["id"] != _identifier(plan_id, key) or key in seen:
             raise storage.ConflictError(f"Проверьте идентификатор группы плана в {path.name}.")
         seen.add(key)
         state_store.apply_revision(planning.root, record)
         yield key, (path, data, record, header)
 
 
-def group_entry(planning, plan_entry, identifier):
+def group_entry(planning: PlanCards, plan_entry: CardEntry, identifier: str) -> GroupEntry:
     plan = plan_entry[2]
     board = KeyResults(planning.root).board(plan["id"])
     has_outside = identifier == "outside" and any(row["kind"] == "outside" for row in outline(board))
@@ -63,7 +67,7 @@ def group_entry(planning, plan_entry, identifier):
     return path, None, record, header
 
 
-def work_events(root, plan_id, kind, identifier, *, limit, offset):
+def work_events(root: Path, plan_id: str, kind: str, identifier: str, *, limit: int, offset: int) -> dict[str, Any]:
     """A bounded, attributed view of the work below a row, independent of its own journal."""
     if not isinstance(identifier, str) or not identifier:
         raise ValueError("Укажите ID выбранной строки.")

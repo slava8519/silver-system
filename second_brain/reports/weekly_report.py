@@ -1,6 +1,10 @@
 """Publish a weekly review as one vault note with a citation for each finding."""
 
+from __future__ import annotations
+
 from collections import defaultdict
+import argparse
+from typing import Mapping, cast
 from datetime import date, datetime, timezone
 from pathlib import Path
 import posixpath
@@ -11,7 +15,12 @@ from zoneinfo import ZoneInfo
 
 from ..core import brief, storage
 from ..planning.api import Planning
-from .weekly_evidence import review_period, build_weekly_evidence
+from .weekly_evidence import (
+    Snapshot, WeeklyEvidence, WeeklyFact, WeeklySource, WeeklyWarning, review_period, build_weekly_evidence,
+)
+
+Issue = dict[str, str]
+SnapshotLinks = dict[str, dict[str, dict[str, str]]]
 
 
 _REPORT_TYPE = "weekly_review"
@@ -32,13 +41,14 @@ _MONTHS = ("января", "февраля", "марта", "апреля", "ма
            "июля", "августа", "сентября", "октября", "ноября", "декабря")
 
 
-def issue_catalog(root, plan_id=None):
+def issue_catalog(root: str | Path, plan_id: str | None = None) -> tuple[list[Issue], dict[str, set[str]]]:
     """Read report headers; leave free-form reports and owner-edited bodies alone."""
     root = Path(root).resolve()
-    issues = []
-    claimed = defaultdict(set)
-    for path in storage.iter_markdown_paths(root, folders=("Reports",)):
-        raw = storage.read_header(path)
+    issues: list[Issue] = []
+    claimed: dict[str, set[str]] = defaultdict(set)
+    pending = storage.previous_versions(root)
+    for path in storage.versioned_paths(root, ("Reports",), pending):
+        raw = storage.read_header(path) if path not in pending else storage.read_version(path, pending)
         # The same report ID stays reserved when its owner renames the note or
         # edits another YAML field into a value the report reader cannot parse.
         for identity in re.findall(rb'''(?m)^id:[ \t]*["']?([a-f0-9-]{36})["']?[ \t]*(?:#.*)?\r?$''', raw):
@@ -46,8 +56,9 @@ def issue_catalog(root, plan_id=None):
         if not re.search(rb'''(?m)^type:[ \t]*["']?weekly_review["']?[ \t]*(?:\#.*)?\r?$''', raw):
             continue
         try:
-            record, _ = storage.parse_record(path, raw, kinds=(_REPORT_TYPE,),
+            parsed, _ = storage.parse_record(path, raw, kinds=(_REPORT_TYPE,),
                                               optional_scalars=(*_REPORT_FIELDS, "closed_at"))
+            record = cast("Mapping[str, str]", parsed)
             start, end = (date.fromisoformat(record[key]).isoformat() for key in ("period_start", "period_end"))
             if record.get("closed_at"):
                 close_time = record["closed_at"]
@@ -70,18 +81,19 @@ def issue_catalog(root, plan_id=None):
     return issues, claimed
 
 
-def published_issues(root, plan_id=None):
+def published_issues(root: Path | str, plan_id: str | None = None) -> list[Issue]:
     return issue_catalog(root, plan_id)[0]
 
 
 _LEGACY_ROW_LINK = re.compile(r" · строка ([1-9][0-9]*)\]\(([^()\s]+)#" + quote("Итог цикла") + r"\)")
 
 
-def legacy_snapshot_links(root, issue, body):
+def legacy_snapshot_links(root: Path, issue: Issue, body: str) -> SnapshotLinks:
     """Locate earlier reports' heading links by the finding's task in the sealed snapshot."""
     from ..planning.api import CYCLE_SEAL, closed_metadata, frozen_rows
 
-    plans, links = {}, {}
+    plans: SnapshotLinks = {}
+    links: SnapshotLinks = {}
     for line in body.splitlines():
         if not line.startswith("- "):
             continue
@@ -112,7 +124,7 @@ def legacy_snapshot_links(root, issue, body):
     return links
 
 
-def _format(root):
+def _format(root: Path) -> dict[str, str]:
     result = {"title": "Недельный обзор", "group_by": "direction"}
     path = storage.inside_vault(root, _FORMAT_PATH)
     if not path.exists():
@@ -136,7 +148,7 @@ def _format(root):
     return result
 
 
-def _origin(value):
+def _origin(value: str | None) -> str | None:
     if value is None:
         return None
     uri = urlsplit(value)
@@ -148,7 +160,13 @@ def _origin(value):
     return f"{uri.scheme}://{uri.netloc}"
 
 
-def _prior_issue(root, issues, current, selection):
+def _plan_snapshot(root: Path, identifier: str) -> Snapshot:
+    plan = Planning(root).view(identifier)
+    return {"status": plan["status"], "id": plan["id"], "path": plan["path"], "items": plan["items"]}
+
+
+def _prior_issue(root: Path, issues: list[Issue], current: WeeklyEvidence,
+                 selection: str | None) -> tuple[Issue | None, Snapshot | None]:
     cutoff = datetime.fromisoformat(current["closedAt"])
     earlier = [issue for issue in issues if issue["end"] < current["start"] and issue["timezone"] == current["timezone"]
                and datetime.fromisoformat(issue["closedAt"]) < cutoff]
@@ -156,15 +174,15 @@ def _prior_issue(root, issues, current, selection):
         selected = [issue for issue in earlier if issue["id"] == selection]
         if len(selected) != 1:
             raise ValueError("Укажите предыдущий выпуск с более ранним периодом в том же часовом поясе.")
-        return selected[0], Planning(root).view(selected[0]["planId"])
+        return selected[0], _plan_snapshot(root, selected[0]["planId"])
     tasks = {f["taskId"] for f in current["facts"]}
     directions = {f["directionId"] for f in current["facts"] if f["directionId"]}
-    matches = []
+    matches: list[tuple[Issue, Snapshot]] = []
     for issue in earlier:
         if matches and matches[0][0]["end"] != issue["end"]:
             break
         try:
-            old = Planning(root).view(issue["planId"])
+            old = _plan_snapshot(root, issue["planId"])
         except (ValueError, FileNotFoundError):
             continue
         if old["status"] == "closed" and any(
@@ -176,23 +194,24 @@ def _prior_issue(root, issues, current, selection):
     return matches[0] if matches else (None, None)
 
 
-def _changes(old, facts):
+def _changes(old: Snapshot, facts: list[WeeklyFact]) -> list[WeeklyFact]:
     if old["status"] != "closed":
         raise ValueError("Для сравнения нужен снимок плана предыдущего выпуска.")
     rows = {row["id"]: row for row in old["items"] if not row.get("missing")}
-    changes = []
+    changes: list[WeeklyFact] = []
     for fact in facts:
-        if fact["kind"] != "snapshot" or fact.get("missing") or fact["taskId"] not in rows:
+        if fact["kind"] != "snapshot" or fact.get("missing") or not fact["taskId"] or fact["taskId"] not in rows:
             continue
         row = rows[fact["taskId"]]
+        earlier: Mapping[str, object] = row
         changed = []
         for key, name in _DATE_LABELS.items():
-            before, after = row[key], fact["dates"][key]
+            before, after = earlier[key], fact["dates"][key]
             if before != after:
                 changed.append(f"{name} {before or '—'} → {after or '—'}")
         if changed:
             href = "/#plan/" + quote(old["id"], safe="") + "?task=" + quote(row["id"], safe="")
-            evidence = {"kind": "snapshot", "path": old["path"], "line": row["snapshotLine"], "href": href,
+            evidence: WeeklySource = {"kind": "snapshot", "path": old["path"], "line": row["snapshotLine"], "href": href,
                         "planId": old["id"], "taskId": row["id"]}
             changes.append({**fact, "kind": "change",
                             "text": fact["title"] + " — " + ", ".join(changed) + ".",
@@ -200,13 +219,13 @@ def _changes(old, facts):
     return changes
 
 
-def _display_date(value, year=None):
+def _display_date(value: str, year: int | None = None) -> str:
     moment = date.fromisoformat(value)
     suffix = "" if moment.year == year else f" {moment.year}"
     return f"{moment.day} {_MONTHS[moment.month - 1]}" + suffix
 
 
-def _finding(fact, year):
+def _finding(fact: WeeklyFact, year: int) -> str:
     title, text = fact["title"], fact["text"]
     if fact["kind"] == "event":
         prefix = _display_date(fact["date"], year) + " · "
@@ -219,7 +238,7 @@ def _finding(fact, year):
     return storage.markdown_label((prefix if text.startswith(prefix) else "") + rendered)
 
 
-def _sources(root, folder, sources, origin):
+def _sources(root: Path, folder: Path, sources: list[WeeklySource], origin: str | None) -> str:
     links = []
     for item in sources:
         path, line = item["path"], item["line"]
@@ -244,7 +263,8 @@ def _sources(root, folder, sources, origin):
     return " · ".join(links)
 
 
-def _render(root, folder, title, data, format_, previous, origin):
+def _render(root: Path, folder: Path, title: str, data: WeeklyEvidence, format_: dict[str, str],
+            previous: Issue | None, origin: str | None) -> str:
     zone = timezone.utc if data["timezone"] == "UTC" else ZoneInfo(data["timezone"])
     local_time = datetime.fromisoformat(data["closedAt"]).astimezone(zone)
     lines = ["# " + storage.markdown_label(title), "",
@@ -254,7 +274,7 @@ def _render(root, folder, title, data, format_, previous, origin):
     if previous:
         lines += ["Предыдущий выпуск — " + storage.markdown_link(previous["title"], root / previous["path"], folder), ""]
     by_direction = format_["group_by"] == "direction"
-    groups = defaultdict(lambda: defaultdict(list))
+    groups: defaultdict[tuple[str | None, str], defaultdict[str, list[WeeklyFact]]] = defaultdict(lambda: defaultdict(list))
     for fact in data["facts"]:
         direction = (fact.get("directionId"), fact.get("directionTitle") or "Без направления")
         groups[direction][fact["kind"]].append(fact)
@@ -285,17 +305,20 @@ def _render(root, folder, title, data, format_, previous, origin):
     return "\n".join(lines)
 
 
-def _preview_item(item, origin):
-    view = {**item, "sources": [dict(source) for source in item["sources"]]}
+def _preview_item(item: WeeklyWarning, origin: str | None) -> dict[str, object]:
+    sources = [source.copy() for source in item["sources"]]
+    view: dict[str, object] = {**item, "sources": sources}
     brief.clip_fields(view, (field for field in ("text", "title", "directionTitle") if field in view))
     if origin:
-        for source in view["sources"]:
+        for source in sources:
             source["href"] = origin + source["href"]
     return view
 
 
-def weekly_review(root, plan_id, *, start=None, end=None, timezone_name="UTC", gantt_url=None,
-                  previous=None, save=False, warnings_only=False, limit=brief.DEFAULT_LIMIT, offset=0):
+def weekly_review(root: Path | str, plan_id: str, *, start: str | None = None, end: str | None = None,
+                  timezone_name: str = "UTC", gantt_url: str | None = None, previous: str | None = None,
+                  save: bool = False, warnings_only: bool = False, limit: int = brief.DEFAULT_LIMIT,
+                  offset: int = 0) -> dict[str, object]:
     root = Path(root).resolve()
     origin = _origin(gantt_url)
     lock = storage.write_lock(root) if save else storage.vault_lock(root, write=False)
@@ -323,7 +346,7 @@ def weekly_review(root, plan_id, *, start=None, end=None, timezone_name="UTC", g
         format_ = _format(root)
         title = f"{format_['title']} · {data['start']} — {data['end']}"
         previous_issue, old = _prior_issue(root, issues, data, previous)
-        if previous_issue:
+        if previous_issue and old:
             data["facts"] += _changes(old, data["facts"])
         folder = storage.inside_vault(root, "Reports")
         if not folder.is_dir():
@@ -353,7 +376,7 @@ def weekly_review(root, plan_id, *, start=None, end=None, timezone_name="UTC", g
                 "published": bool(existing)}
 
 
-def add_command(commands):
+def add_command(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     parser = commands.add_parser("weekly-review", help="подготовить обзор закрытой недели со ссылками")
     parser.add_argument("plan_id")
     parser.add_argument("--start", help="первый день событий, YYYY-MM-DD")
@@ -368,7 +391,7 @@ def add_command(commands):
     parser.add_argument("--offset", type=brief.offset, default=0)
 
 
-def run(root, args):
+def run(root: Path, args: argparse.Namespace) -> dict[str, object]:
     return weekly_review(root, args.plan_id, start=args.start, end=args.end, timezone_name=args.timezone,
                          gantt_url=args.gantt_url, previous=args.previous, save=args.save,
                          warnings_only=args.warnings, limit=args.limit, offset=args.offset)

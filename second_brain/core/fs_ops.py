@@ -8,13 +8,16 @@ from __future__ import annotations
 from codecs import BOM_UTF8
 from contextlib import contextmanager, suppress
 import errno
+import hashlib
+import json
+import re
 import importlib
 import os
 from pathlib import Path, PurePath
 import stat
 import tempfile
 import threading
-from typing import Any, Iterator
+from typing import Any, BinaryIO, Callable, Iterable, Iterator, Mapping, Optional, Sequence
 
 
 class ConflictError(ValueError):
@@ -186,3 +189,357 @@ def vault_lock(root: str | Path, *, write: bool) -> Iterator[None]:
             with suppress(OSError):
                 _win_unlock(fd)
         os.close(fd)
+
+
+def replace_bytes(path: Path, before: bytes | None, after: bytes) -> None:
+    """Atomically publish a new file or replace a known, unchanged version."""
+    if before == after:
+        return
+    with staged_write(path, after) as staged:
+        if before is None:
+            try:
+                link_exclusive(staged, path)
+            except FileExistsError as error:
+                raise ConflictError("Файл уже создан. Перечитайте его.") from error
+            return
+        if path.is_symlink() or not path.is_file() or path.read_bytes() != before:
+            raise ConflictError("Файл изменился. Перечитайте его.")
+        staged.chmod(stat.S_IMODE(path.stat().st_mode))
+        os.replace(staged, path)
+
+
+def safe_filename(title: str) -> str:
+    # Keep user-facing titles intact in YAML, including punctuation unsafe in filenames.
+    safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "-", title).strip(" .")
+    safe = safe.encode("utf-8")[:166].decode("utf-8", errors="ignore").rstrip(" .") or "Record"
+    if re.match(r"^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)", safe, re.I):
+        safe = "_" + safe
+    return safe
+
+
+def frontmatter_start(first: bytes) -> bool:
+    return first.removeprefix(BOM_UTF8).rstrip(b"\r\n") == b"---"
+
+
+def header_newline(header: bytes) -> str:
+    return "\r\n" if header.startswith((b"---\r\n", BOM_UTF8 + b"---\r\n")) else "\n"
+
+
+def read_header(path: Path) -> bytes:
+    """Read the complete frontmatter without loading the Markdown body."""
+    with path.open("rb") as stream:
+        return read_header_from(stream)
+
+
+def read_header_from(stream: BinaryIO) -> bytes:
+    first = stream.readline()
+    if not frontmatter_start(first):
+        return b""
+    header = [first]
+    for line in stream:
+        header.append(line)
+        if line.rstrip(b"\r\n") in (b"---", b"..."):
+            break
+    return b"".join(header)
+
+
+_QUOTES_OR_COMMENT = re.compile(rb'''"(?:\\.|[^"\\])*"|'(?:''|[^'])*'|(?:^|\s)(#.*)$''')
+
+
+def extract_comment(value: bytes) -> bytes:
+    for match in _QUOTES_OR_COMMENT.finditer(value.rstrip(b"\r\n")):
+        if match[1]:
+            return match[1]
+    return b""
+
+
+def patch_header(header: bytes, record: Mapping[str, Any], changes: Mapping[str, Any]) -> bytes:
+    """Rewrite only requested fields; leave order, unknown YAML and comments intact."""
+    if not changes:
+        return header
+    lines = header.splitlines(keepends=True)
+    newline = b"\r\n" if lines[0].endswith(b"\r\n") else b"\n"
+    output = [lines[0]]
+    pending = dict(changes)
+    by_line = {n: k for k, n in record["field_lines"].items()}
+    active = None
+
+    def write_field(key: str, comment: bytes = b"") -> None:
+        value = pending.pop(key)
+        if value is not None:
+            line = f"{key}: {json.dumps(value, ensure_ascii=False)}".encode()
+            output.append(line + (b"  " + comment if comment else b"") + newline)
+        elif comment:
+            output.append(comment + newline)
+
+    for number, raw in enumerate(lines[1:-1], 2):
+        key = by_line.get(number)
+        if key is not None and key in changes:
+            active = key
+            write_field(key, extract_comment(raw.partition(b":")[2]))
+        elif not raw.strip() or raw.lstrip().startswith(b"#"):
+            output.append(raw)
+        elif active == "aliases" and re.match(rb"^\s*-\s", raw):
+            comment = extract_comment(raw)
+            if comment:
+                output.append(comment + newline)
+        elif active == "contacts" and raw[:1].isspace():
+            comment = extract_comment(raw)
+            if comment:
+                output.append(comment + newline)
+        elif active and raw[:1].isspace():
+            raise ValueError(f"Для изменения многострочного поля {active} откройте Markdown.")
+        else:
+            active = None
+            output.append(raw)
+    for key in list(pending):
+        write_field(key)
+    return b"".join([*output, lines[-1]])
+
+
+def markdown_newline(body: str, header: bytes) -> str:
+    """Use the note's existing line ending when a text editor normalized its input."""
+    first = re.search(r"\r\n|\n|\r", body)
+    return first[0] if first else header_newline(header)
+
+
+def walk_markdown(root: str | Path, folders: Iterable[str]) -> Iterator[Path]:
+    root = Path(root).resolve()
+    for folder in folders:
+        start = inside_vault(root, folder)
+        if not start.is_dir():
+            continue
+        for current, directories, files in os.walk(start):
+            directories[:] = sorted(d for d in directories if not (Path(current) / d).is_symlink())
+            for name in sorted(files):
+                path = Path(current) / name
+                if path.suffix.lower() != ".md" or path.is_symlink() or not path.is_file():
+                    continue
+                yield path
+
+
+ReplaceBytes = Callable[[Path, Optional[bytes], bytes], None]
+PreviousVersions = Mapping[Path, tuple[Optional[bytes], Optional[str]]]
+PENDING_JOURNAL = ".second-brain-forecast-pending.json"
+_TX_CARD_ROOTS = frozenset(("Directions", "Projects", "Notes", "Tasks", "Plans", "People", "Reports", "Archive"))
+
+
+def tx_journal(root: str | Path) -> Path:
+    return inside_vault(root, PENDING_JOURNAL)
+
+
+def tx_allowed_path(rel: Path) -> bool:
+    if rel.is_absolute() or ".." in rel.parts or not rel.parts or any(part.startswith(".") for part in rel.parts):
+        return False
+    if rel.parts[:2] in (("Settings", "State"), ("Archive", "State")) and rel.suffix.lower() == ".json":
+        return True
+    if rel.suffix.lower() != ".md":
+        return False
+    if rel.parts[0] in _TX_CARD_ROOTS or rel.parts[0] == "Settings" or rel.as_posix() == "Home.md":
+        return True
+    if rel.parts[:2] in (("Archive", "Tasks"), ("Archive", "ProjectHistory"), ("Archive", "DirectionHistory")):
+        return True
+    return rel.parts[:2] == ("Sources", "Processed")
+
+
+def tx_read_journal(root: str | Path) -> tuple[dict[Path, tuple[bytes | None, str | None]], dict[Path, Path]]:
+    journal = tx_journal(root)
+    if not journal.exists():
+        return {}, {}
+    try:
+        entries = json.loads(journal.read_bytes())
+        versions: dict[Path, tuple[bytes | None, str | None]] = {}
+        paired: dict[Path, Path] = {}
+        if not isinstance(entries, list) or not entries:
+            raise ValueError
+        for entry in entries:
+            rel = Path(entry["path"])
+            after_hash = entry["afterHash"]
+            if not tx_allowed_path(rel):
+                raise ValueError
+            if after_hash is not None and not (isinstance(after_hash, str) and re.fullmatch("[0-9a-f]{64}", after_hash)):
+                raise ValueError
+            path = inside_vault(root, rel)
+            if path in versions:
+                raise ValueError
+            raw_before = entry["before"]
+            if raw_before is None:
+                if after_hash is None:
+                    raise ValueError
+                before_bytes = None
+            elif isinstance(raw_before, str):
+                before_bytes = raw_before.encode("utf-8")
+            else:
+                raise ValueError
+            versions[path] = (before_bytes, after_hash)
+            raw_paired = entry.get("pairedPath")
+            if raw_paired is not None:
+                if not isinstance(raw_paired, str) or rel.parts[:2] != ("Settings", "State"):
+                    raise ValueError
+                p_rel = Path(raw_paired)
+                if not tx_allowed_path(p_rel) or p_rel.parts[:2] == ("Settings", "State"):
+                    raise ValueError
+                paired[path] = inside_vault(root, p_rel)
+        if any(target not in versions for target in paired.values()):
+            raise ValueError
+        return versions, paired
+    except (TypeError, KeyError, AttributeError, ValueError) as error:
+        raise ConflictError(f"Повреждён журнал незавершённого сценария {journal.name}.") from error
+
+
+def previous_versions(root: str | Path) -> dict[Path, tuple[bytes | None, str | None]]:
+    return tx_read_journal(root)[0]
+
+
+def recover_files(root: str | Path, replace_bytes: ReplaceBytes) -> None:
+    """Restore only our published bytes. Leave an external editor's version intact."""
+    versions, paired = tx_read_journal(root)
+    if not versions:
+        return
+    external = []
+    external_paths = set()
+
+    def _restore_one(path: Path, before: bytes | None, after_hash: str | None) -> None:
+        if before is None:
+            if not path.exists():
+                return
+            if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == after_hash:
+                path.unlink()
+                return
+            external.append(path.name)
+            external_paths.add(path)
+            return
+        if after_hash is None:
+            # Transaction deleted this file; restore it unless someone replaced it.
+            if not path.exists():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                replace_bytes(path, None, before)
+                return
+            if path.is_file() and path.read_bytes() == before:
+                return
+            external.append(path.name)
+            external_paths.add(path)
+            return
+        if path.is_file():
+            current = path.read_bytes()
+            if current == before:
+                return
+            if hashlib.sha256(current).hexdigest() == after_hash:
+                replace_bytes(path, current, before)
+                return
+        external.append(path.name)
+        external_paths.add(path)
+
+    for path, (before, after_hash) in versions.items():
+        if path not in paired:
+            _restore_one(path, before, after_hash)
+    for path, (before, after_hash) in versions.items():
+        if path in paired:
+            # If the paired Markdown card kept our new version plus an owner's external edit,
+            # keep its matching structured state on the same generation too.
+            if paired[path] in external_paths:
+                continue
+            _restore_one(path, before, after_hash)
+    tx_journal(root).unlink()
+    if external:
+        raise ConflictError("При отмене сценария сохранены внешние правки: " + ", ".join(external))
+
+
+def publish_files(root: str | Path, changes: Sequence[tuple[Any, ...]], replace_bytes: ReplaceBytes) -> None:
+    """Caller holds the exclusive lock and has verified the full scenario."""
+    if not changes:
+        return
+    journal = tx_journal(root)
+    entries = []
+    normalized = []
+    paths: set[Path] = set()
+    paired: set[Path] = set()
+    for item in changes:
+        if len(item) == 4:
+            path, before, after, paired_path = item
+        else:
+            path, before, after = item
+            paired_path = None
+        rel = path.relative_to(root)
+        if not tx_allowed_path(rel):
+            raise ValueError(f"Недопустимый путь для транзакционной записи: {rel.as_posix()}")
+        if before is None and after is None:
+            continue
+        if path in paths:
+            raise ValueError(f"Файл указан в транзакции дважды: {rel}")
+        paths.add(path)
+        if paired_path is not None:
+            if rel.parts[:2] != ("Settings", "State") or paired_path.relative_to(root).parts[:2] == ("Settings", "State"):
+                raise ValueError("Неверная связь карточки с файлом состояния.")
+            paired.add(paired_path)
+        entry = {
+            "path": rel.as_posix(),
+            "before": None if before is None else before.decode("utf-8"),
+            "afterHash": None if after is None else hashlib.sha256(after).hexdigest(),
+        }
+        if paired_path is not None:
+            entry["pairedPath"] = paired_path.relative_to(root).as_posix()
+        entries.append(entry)
+        normalized.append((path, before, after))
+    if paired - paths:
+        raise ValueError("Отсутствует парная карточка в транзакции.")
+    if not entries:
+        return
+    replace_bytes(journal, None, json.dumps(entries, ensure_ascii=False).encode())
+    try:
+        for path, before, after in normalized:
+            if after is None:
+                if path.is_symlink() or not path.is_file() or path.read_bytes() != before:
+                    raise ConflictError("Файл изменился. Перечитайте его.")
+                path.unlink()
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                replace_bytes(path, before, after)
+        journal.unlink()
+    except BaseException:
+        recover_files(root, replace_bytes)
+        raise
+
+
+
+def visible_version(path: Path, current: bytes | None, versions: PreviousVersions) -> bytes | None:
+    """Undo our journalled write in memory while preserving later external edits."""
+    if path not in versions:
+        return current
+    before, after_hash = versions[path]
+    if after_hash is None:
+        return before if current is None else current
+    if current is not None and hashlib.sha256(current).hexdigest() == after_hash:
+        return before
+    return current
+
+
+def read_version(path: Path, versions: PreviousVersions) -> bytes:
+    """Read the generation before the pending transaction, including restored deletes."""
+    try:
+        raw: bytes | None = path.read_bytes()
+    except FileNotFoundError:
+        if path not in versions:
+            raise
+        raw = None
+    content = visible_version(path, raw, versions)
+    if content is None:
+        raise FileNotFoundError(path)
+    return content
+
+
+def visible_paths(paths: Iterable[Path], versions: PreviousVersions, folders: Iterable[Path]) -> Iterator[Path]:
+    """Hide uncommitted creations and include deletions in the pre-commit directory view."""
+    if not versions:
+        yield from paths
+        return
+    found = set(paths)
+    roots = tuple(folders)
+    for path, (before, after_hash) in versions.items():
+        if not any(folder in path.parents for folder in roots):
+            continue
+        if before is None and path in found and visible_version(path, path.read_bytes(), versions) is None:
+            found.remove(path)
+        elif after_hash is None and not path.exists():
+            found.add(path)
+    yield from sorted(found)

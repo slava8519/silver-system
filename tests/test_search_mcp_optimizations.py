@@ -148,7 +148,8 @@ class SearchMcpOptimizationTests(unittest.TestCase):
         clipped = self._mcp("read_lines", {"path": huge_rel, "start": 1, "end": 2, "max_chars": 1500})
         self.assertTrue(clipped.get("truncated"))
         self.assertTrue(clipped.get("lineTruncated"))
-        self.assertEqual(clipped["nextStart"], 2)
+        self.assertEqual(clipped["nextStart"], 1)
+        self.assertEqual(clipped["nextCharOffset"], len(clipped["text"]))
         self.assertLessEqual(mcp_budgets.json_utf8_bytes(clipped), 1500)
 
     def test_s2_or_groups_quoted_phrases_stop_words_and_atomic_dates(self) -> None:

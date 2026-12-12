@@ -66,6 +66,7 @@ def _add_core_commands(commands: argparse._SubParsersAction[argparse.ArgumentPar
     check = commands.add_parser("check", help="проверить целостность хранилища и связи с источниками")
     check.add_argument("--limit", type=core.result_limit, default=core.DEFAULT_LIMIT, help="сколько замечаний показать после полного обхода (1–100)")
     check.add_argument("--offset", type=core.offset, default=0, help="сколько замечаний пропустить в выдаче")
+    check.add_argument("--links", action="store_true", help="проверить только локальные переходы в Markdown и YAML")
     check.add_argument("--snapshot", metavar="new|ID", help="сохранить результат или прочитать его страницу по ID")
     refresh = commands.add_parser("refresh-all", help="обновить все сводки и истории по подтверждённым записям")
     refresh.add_argument("--limit", type=core.result_limit, default=core.DEFAULT_LIMIT, help="сколько замечаний показать после полного обхода (1–100)")
@@ -230,10 +231,10 @@ def list_records(root: Path, args: argparse.Namespace) -> dict[str, Any] | list[
     with search_index.optional(root, allow_sync=False) as db:
         if args.direction:
             if db is None:
-                direction = core.read_record(core.find_record(root, args.direction))
+                direction_kind = core.read_record(core.find_record(root, args.direction))["type"]
             else:
-                direction = search_index.find(db, args.direction)
-            if direction["type"] != "direction":
+                direction_kind = search_index.find(db, args.direction)["type"]
+            if direction_kind != "direction":
                 raise ValueError("Для --direction требуется ID направления.")
         records = search_index.records(root, db, kind=args.type, direction=args.direction) if db is not None else core.iter_records(root)
         if args.type or match or args.limit or args.offset is not None:
@@ -301,7 +302,7 @@ def _run_overview(workspace: Any, root: Path, args: argparse.Namespace) -> dict[
             raise ValueError("Для истории поступлений выберите только --arrivals.")
         from ...inbox.api import inbox_activity
 
-        return cast("dict[str, Any]", inbox_activity(root, kind=args.kind, day=args.day, limit=args.limit or 3, offset=args.offset or 0))
+        return inbox_activity(root, kind=args.kind, day=args.day, limit=args.limit or 3, offset=args.offset or 0)
     if args.kind or args.day:
         raise ValueError("Для вида и дня поступления укажите --arrivals.")
     if args.states:
@@ -309,7 +310,7 @@ def _run_overview(workspace: Any, root: Path, args: argparse.Namespace) -> dict[
             raise ValueError("Для сводок направлений выберите только --states.")
         from ...projects.api import direction_overview
 
-        return cast("dict[str, Any]", direction_overview(root, direction=args.direction, limit=args.limit or core.DEFAULT_LIMIT, offset=args.offset or 0))
+        return direction_overview(root, direction=args.direction, limit=args.limit or core.DEFAULT_LIMIT, offset=args.offset or 0)
     if args.folders:
         if args.direction:
             raise ValueError("Папки относятся ко всему хранилищу. Уберите --direction.")
@@ -343,7 +344,8 @@ def _run_workspace_crud(root: Path, args: argparse.Namespace) -> dict[str, Any]:
     receipt: dict[str, Any] = {key: record[key] for key in ("id", "type", "title", "direction", "path")}
     if args.command == "update":
         receipt["revision"] = record["revision"]
-    warnings = record.get("projectUpdates", {}).get("warnings")
+    updates = record.get("projectUpdates")
+    warnings = updates.get("warnings") if isinstance(updates, dict) else None
     if warnings:
         receipt["warnings"] = warnings
     return receipt
@@ -429,7 +431,7 @@ def _run_vault_commands(root: Path, args: argparse.Namespace) -> tuple[bool, Any
     if args.command == "check":
         from ...vault.api import check_vault
 
-        return True, check_vault(root, limit=args.limit, offset=args.offset, snapshot=args.snapshot)
+        return True, check_vault(root, limit=args.limit, offset=args.offset, snapshot=args.snapshot, links=args.links)
     if args.command == "refresh-all":
         from ...vault.api import refresh_all
 

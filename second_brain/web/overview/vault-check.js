@@ -48,6 +48,13 @@ export async function showVaultCheck(view, params, {node, link, button, section,
     counted(originals, [uiText("оригинал"), uiText("оригинала"), uiText("оригиналов")]),
     counted(rules, [uiText("правило направления"), uiText("правила направлений"), uiText("правил направлений")])
   ].join(" · ")));
+  const {reportIssues, reportSources, unavailableReportSources, skippedReports} = result.checked;
+  if (Number.isInteger(reportIssues)) {
+    panel.append(node("p", "", [
+      uiText("Выпусков проверено · ") + reportIssues, uiText("Оснований проверено · ") + reportSources,
+      uiText("Недоступных оснований · ") + unavailableReportSources, uiText("Неполных проверок выпусков · ") + skippedReports
+    ].join("  /  ")));
+  }
   const {items, total, truncated} = result.issues;
   if (items.length) {
     const list = node("ol", "vault-check-issues");

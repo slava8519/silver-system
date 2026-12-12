@@ -8,43 +8,19 @@ from typing import Any
 from . import mcp_compact
 from ...core import api as brief
 from ..cli import report_cli
+from .mcp_arguments import int_arg, required_int_arg
 from .mcp_schemas import int_param, optional_bool, optional_str, pick_id, require_str
 from ...projects import api as projects_api
 from ...reports import api as reports
 from ...vault.api import rotate
 
 
-def _int_arg(
-    args: dict[str, Any],
-    key: str,
-    default: int,
-    *,
-    minimum: int | None = None,
-    maximum: int | None = None,
-) -> int:
-    value = int_param(args, key, default, minimum=minimum, maximum=maximum)
-    return default if value is None else value
-
-
-def _req_int_arg(
-    args: dict[str, Any],
-    key: str,
-    *,
-    minimum: int | None = None,
-    maximum: int | None = None,
-) -> int:
-    value = int_param(args, key, required=True, minimum=minimum, maximum=maximum)
-    if value is None:
-        raise ValueError(f"Missing required integer parameter '{key}'.")
-    return value
-
-
 def tool_project_updates(root: Path, args: dict[str, Any], *, default_compact: bool = False) -> dict[str, Any]:
     action = require_str(args, "action")
     project_id = require_str(args, "id")
     if action == "read":
-        limit = _int_arg(args, "limit", 5, minimum=1, maximum=100)
-        offset = _int_arg(args, "offset", 0, minimum=0)
+        limit = int_arg(args, "limit", 5, minimum=1, maximum=100)
+        offset = int_arg(args, "offset", 0, minimum=0)
         include_archived = optional_bool(args, "include_archived", True)
         compact = optional_bool(args, "compact", default_compact)
         result: dict[str, Any] = projects_api.read_updates(
@@ -172,8 +148,8 @@ def report_templates_or_series(
 
 def tool_report_manage(root: Path, args: dict[str, Any], *, default_compact: bool = False) -> dict[str, Any]:
     action = require_str(args, "action")
-    limit = _int_arg(args, "limit", 20, minimum=1, maximum=100)
-    offset = _int_arg(args, "offset", 0, minimum=0)
+    limit = int_arg(args, "limit", 20, minimum=1, maximum=100)
+    offset = int_arg(args, "offset", 0, minimum=0)
     language = optional_str(args, "language")
     if action == "list":
         issues: dict[str, Any] = reports.list_issues(
@@ -195,7 +171,7 @@ def tool_report_manage(root: Path, args: dict[str, Any], *, default_compact: boo
         src_out: dict[str, Any] = reports.read_issue_source(
             root,
             require_str(args, "id"),
-            _req_int_arg(args, "index", minimum=0),
+            required_int_arg(args, "index", minimum=0),
         )
         return src_out
     if action == "save":
@@ -203,7 +179,7 @@ def tool_report_manage(root: Path, args: dict[str, Any], *, default_compact: boo
             root,
             title=require_str(args, "title"),
             template_id=require_str(args, "template_id"),
-            template_version=_req_int_arg(args, "template_version", minimum=1),
+            template_version=required_int_arg(args, "template_version", minimum=1),
             body=require_str(args, "body"),
             sources=args.get("sources"),
             series_id=optional_str(args, "series_id"),
@@ -243,7 +219,7 @@ def tool_report_manage(root: Path, args: dict[str, Any], *, default_compact: boo
             offset=offset,
         )
     if action == "weekly_review":
-        limit_wr = _int_arg(args, "limit", brief.DEFAULT_LIMIT, minimum=1, maximum=100)
+        limit_wr = int_arg(args, "limit", brief.DEFAULT_LIMIT, minimum=1, maximum=100)
         review_out: dict[str, Any] = reports.weekly_review(
             root,
             pick_id(args, "plan_id", "id"),

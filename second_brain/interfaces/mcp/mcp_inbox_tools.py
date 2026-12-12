@@ -24,19 +24,8 @@ from ...inbox.api import (
 )
 from ..cli import intake_cli
 from . import mcp_budgets, mcp_plan_budgets
+from .mcp_arguments import int_arg
 from .mcp_schemas import int_param, optional_bool, optional_str, pick_id, require_dict, require_str
-
-
-def _int_arg(
-    args: dict[str, Any],
-    key: str,
-    default: int,
-    *,
-    minimum: int | None = None,
-    maximum: int | None = None,
-) -> int:
-    value = int_param(args, key, default, minimum=minimum, maximum=maximum)
-    return default if value is None else value
 
 
 def inbox_capture_file(root: Path, args: dict[str, Any], *, lang: str) -> dict[str, Any]:
@@ -55,7 +44,7 @@ def inbox_capture_file(root: Path, args: dict[str, Any], *, lang: str) -> dict[s
         data = stream.read(MAX_FILE_BYTES + 1)
     saved: dict[str, Any] = Capture(root).save_file(file_path.name, data)
     if optional_bool(args, "ocr", False) and is_extractable(saved["path"]):
-        max_pages = _int_arg(
+        max_pages = int_arg(
             args,
             "max_pages",
             int(DEFAULT_MAX_PAGES),
@@ -76,8 +65,8 @@ def inbox_chunk_action(root: Path, action: str, args: dict[str, Any]) -> dict[st
         start_line = args.get("start_line")
         if start_line is not None and (type(start_line) is not int or start_line < 1):
             raise ValueError("Parameter 'start_line' must be a positive integer.")
-        window_size = _int_arg(args, "window_size", 40, minimum=10, maximum=60)
-        overlap = _int_arg(args, "overlap", 5, minimum=0, maximum=10)
+        window_size = int_arg(args, "window_size", 40, minimum=10, maximum=60)
+        overlap = int_arg(args, "overlap", 5, minimum=0, maximum=10)
         include_catalog = args.get("include_catalog", "auto")
         max_chars = int_param(
             args,
@@ -176,8 +165,8 @@ def tool_inbox_manage(
 ) -> dict[str, Any]:
     action = require_str(args, "action")
     max_limit = 80 if action in ("read", "original") else 100
-    limit = _int_arg(args, "limit", 10, minimum=1, maximum=max_limit)
-    offset = _int_arg(args, "offset", 0, minimum=0)
+    limit = int_arg(args, "limit", 10, minimum=1, maximum=max_limit)
+    offset = int_arg(args, "offset", 0, minimum=0)
     compact = optional_bool(args, "compact", default_compact)
     max_chars = int_param(
         args,
@@ -195,7 +184,7 @@ def tool_inbox_manage(
     if action == "capture_file":
         return inbox_capture_file(root, args, lang=lang)
     if action == "extract_text":
-        max_pages = _int_arg(
+        max_pages = int_arg(
             args,
             "max_pages",
             int(DEFAULT_MAX_PAGES),
@@ -215,16 +204,16 @@ def tool_inbox_manage(
     if action == "new":
         return brief.page(Batch(root).pending(), limit, offset)
     if action == "read":
-        start = _int_arg(args, "start", 1, minimum=1)
-        column = _int_arg(args, "column", 1, minimum=1)
+        start = int_arg(args, "start", 1, minimum=1)
+        column = int_arg(args, "column", 1, minimum=1)
         page = Inbox(root).preview(require_str(args, "path"), start, limit)
         read_out: dict[str, Any] = intake_cli.excerpt_page(page, column)
         budget = max_chars if max_chars is not None else mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS
         return mcp_plan_budgets.budget_inbox_excerpt(read_out, max_chars=budget)
     if action == "original":
         source_id = pick_id(args, "source_id", "id")
-        start = _int_arg(args, "start", 1, minimum=1)
-        column = _int_arg(args, "column", 1, minimum=1)
+        start = int_arg(args, "start", 1, minimum=1)
+        column = int_arg(args, "column", 1, minimum=1)
         remaining_only = optional_bool(args, "remaining", False)
         svc = Inbox(root)
         page = svc.remaining(source_id, start, limit) if remaining_only else svc.original(source_id, start, limit)

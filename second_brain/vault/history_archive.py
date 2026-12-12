@@ -1,13 +1,20 @@
 """Move cold, dated project (quarterly) and direction (monthly) history into immutable Markdown files."""
 
+from __future__ import annotations
+
 from collections import Counter, defaultdict
-from dataclasses import dataclass
 from datetime import date
 import hashlib
 import json
 from pathlib import Path
 import re
-from typing import Optional
+from typing import Collection, Iterator, Mapping, Sequence, cast
+
+from .history_types import (
+    ArchivePart, ArchiveResult, ArchiveWrite, ArchivedRange, Entry, EntryState, FrozenEntry,
+    HistoryEvent, Lineage, Origin, ReadCache, Rendered, RetainedRange,
+)
+from ..core.types import EvidenceRef, Record
 
 from ..core import archive_reader, entry_matcher, evidence, state_store, storage
 from ..projects import api as project_updates
@@ -29,11 +36,11 @@ _WIKI = re.compile(r"!?\[\[([^\[\]\n]+)\]\]")
 _EXTERNAL = re.compile(r"!?\[[^\[\]\n]*\]\(<?(?:https?://|mailto:)[^\n()]+>?\)", re.I)
 
 
-def _hash(data):
+def _hash(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _dated(label):
+def _dated(label: str) -> date | None:
     match = _DATE.match(label)
     if match:
         try:
@@ -47,23 +54,13 @@ def _dated(label):
     return None
 
 
-@dataclass
-class Entry:
-    section: str
-    start: int  # inclusive, zero-based, measured from the first file line
-    stop: int   # exclusive
-    day: date
-    native: Optional[dict] = None
-    linked_block: bool = False
-    footer_line: Optional[int] = None  # One-based, confirmed to belong to the project.
-
-
-def _legacy_entries(lines, code, heading_at, start, stop, section):
+def _legacy_entries(lines: list[str], code: set[int], heading_at: Mapping[int, tuple[int, str, int]],
+                    start: int, stop: int, section: str) -> Iterator[Entry]:
     """Only H3 snapshots and top-level bullets own their subordinate Markdown."""
     # Obsidian can name a whole list on a separate ^block-id line after it.
     # All items then contribute to one existing link, including items separated by blanks.
     linked_items = set()
-    list_items = []
+    list_items: list[int] = []
     for j in range(start, stop):
         line = lines[j]
         if j in heading_at:
@@ -98,6 +95,7 @@ def _legacy_entries(lines, code, heading_at, start, stop, section):
                 i += 1
             day = _dated(title) if level == 3 else None
         else:
+            assert bullet is not None
             day = _dated(bullet[1])
             while i < stop:
                 if i not in code and (i in heading_at or _BULLET.match(lines[i])):
@@ -116,7 +114,8 @@ def _legacy_entries(lines, code, heading_at, start, stop, section):
             yield Entry(section, begin, end, day, linked_block=begin in linked_items)
 
 
-def _entries(record, lines, *, root=None, state_entries=None):
+def _entries(record: Record, lines: list[str], *, root: Path | None = None,
+             state_entries: EntryState | None = None) -> Iterator[Entry]:
     plain = [line.rstrip("\r\n") for line in lines]
     code, _ = fenced_lines(plain, comments=True)
     heading_at = headings(plain, start=record["body_start"]-1)
@@ -161,20 +160,19 @@ def _entries(record, lines, *, root=None, state_entries=None):
         while after < native_section[1] and not plain[after].strip():
             after += 1
         linked = after < native_section[1] and after not in code and _BLOCK_ID.fullmatch(plain[after])
-        yield Entry(_NATIVE, start, finish, date.fromisoformat(row["date"]), row, bool(linked))
+        yield Entry(_NATIVE, start, finish, date.fromisoformat(row["date"]), cast(HistoryEvent, row), bool(linked))
 
 
-def _has_fragment(path, fragment, cache):
+def _has_fragment(path: Path, fragment: str, cache: ReadCache) -> bool:
     if path.suffix.lower() != ".md" or not fragment:
         return False
-    key = ("archive-link-fragments", path)
-    if key not in cache:
+    if path not in cache.anchors:
         lines = path.read_text(encoding="utf-8").splitlines()
         start = 0
         if lines and lines[0] == "---":
             start = next((i+1 for i, line in enumerate(lines[1:], 1) if line in ("---", "...")), len(lines))
         code, _ = fenced_lines(lines, comments=True)
-        targets = Counter()
+        targets: Counter[str] = Counter()
         for _, title, _ in headings(lines, start=start).values():
             # Markup inside a heading may display differently in Obsidian.
             if not re.search(r"[*_\x60\[\]<>\\~]|&[#\w]+;", title):
@@ -183,11 +181,11 @@ def _has_fragment(path, fragment, cache):
             block = re.search(r"(?:^|\s)(\^[A-Za-z0-9-]+)\s*$", lines[i])
             if i not in code and block:
                 targets[block[1]] += 1
-        cache[key] = targets
-    return cache[key][fragment] == 1
+        cache.anchors[path] = targets
+    return cache.anchors[path][fragment] == 1
 
 
-def _portable(root, text, cache):
+def _portable(root: Path, text: str, cache: ReadCache) -> bool:
     """Ambiguous Markdown stays in place. Absolute vault wikilinks keep their target."""
     if re.search(r"(?:^|\s)\^[\w-]+\s*$|<[a-z][^>]*\b(?:id|name)\s*=", text, re.I | re.M):
         return False  # A saved Obsidian block link or HTML fragment points here.
@@ -216,12 +214,19 @@ def _portable(root, text, cache):
     return not re.search(r"\[|\]\(|\b(?:href|src)\s*=|^[ \t]*!include\b", remaining, re.I | re.M)
 
 
-def _render_entry(root, source, parent, entry, raw, cache, *, state_entries=None):
+def _render_entry(root: Path, source: Path, parent: Path, entry: Entry, raw: list[str], cache: ReadCache,
+                  *, state_entries: EntryState | None = None) -> tuple[list[str] | None, FrozenEntry | None]:
     if entry.linked_block:
         return None, None
     if entry.native is None:
         return (list(raw), None) if _portable(root, "".join(raw), cache) else (None, None)
     row = entry.native
+
+    def source_footer(refs: Sequence[EvidenceRef], base: Path) -> str:
+        links = [storage.markdown_link(f"Источник, строка {ref['line']}", root / ref["path"], base)
+                 for ref in refs]
+        return " · ".join(filter(None, [row["date"], *links]))
+
     if not _portable(root, row["text"], cache):
         return None, None
     if row.get("entryId") and not raw[0].rstrip("\r\n").startswith(project_updates.ENTRY_MARKER):
@@ -230,18 +235,15 @@ def _render_entry(root, source, parent, entry, raw, cache, *, state_entries=None
         if not meta:
             return None, None
         footer = meta.get("footer", "")
+        if not isinstance(footer, str):
+            return None, None
         if not row["sources"]:
             return list(raw), (entry_id, meta)
         try:
-            references = [evidence.resolve_source(root, item, records=cache, allow_originals=True)
+            references = [evidence.resolve_source(root, item, records=cache.sources, allow_originals=True)
                           for item in row["sources"]]
         except (ValueError, OSError):
             return None, None
-
-        def source_footer(refs, base):
-            links = [storage.markdown_link(f"Источник, строка {ref['line']}", root / ref["path"], base)
-                     for ref in refs]
-            return " · ".join(filter(None, [row["date"], *links]))
 
         min_len = 3 if row.get("compact") else 2
         if footer != source_footer(row["sources"], source.parent) or len(raw) < min_len or footer != raw[-1].rstrip("\r\n"):
@@ -265,15 +267,10 @@ def _render_entry(root, source, parent, entry, raw, cache, *, state_entries=None
     if not row["sources"]:
         return list(raw), None
     try:
-        references = [evidence.resolve_source(root, item, records=cache, allow_originals=True)
+        references = [evidence.resolve_source(root, item, records=cache.sources, allow_originals=True)
                       for item in row["sources"]]
     except (ValueError, OSError):
         return None, None
-
-    def source_footer(refs, base):
-        links = [storage.markdown_link(f"Источник, строка {ref['line']}", root / ref["path"], base)
-                 for ref in refs]
-        return " · ".join(filter(None, [row["date"], *links]))
 
     if footer != source_footer(row["sources"], source.parent) or footer != raw[-2].rstrip("\r\n"):
         return None, None
@@ -285,11 +282,12 @@ def _render_entry(root, source, parent, entry, raw, cache, *, state_entries=None
     return rendered, None
 
 
-def _archive(path, record, relative, entries, lines, lineage):
+def _archive(path: Path, record: Record, relative: str, entries: list[Rendered], lines: list[str],
+             lineage: Lineage | None) -> tuple[bytes, Origin]:
     newline = "\r\n" if lines[0].endswith("\r\n") else "\n"
     output = [f"# {record['title']} · {path.name[:7]}{newline}"]
     old_lines = {}
-    spans = []
+    spans: list[ArchivedRange] = []
     frozen_entries = {}
     for section in (*_LEGACY, _NATIVE):
         selected = [(entry, rendered, frozen) for entry, rendered, frozen in entries if entry.section == section]
@@ -319,7 +317,7 @@ def _archive(path, record, relative, entries, lines, lineage):
                 if end in anchors:
                     output.extend([newline, f"^sb-history-{entry.start+anchors[end]+1}" + newline, newline])
                 begin = end
-    meta = {"id": record["id"], "path": relative, "revision": record["revision"],
+    meta: Origin = {"id": record["id"], "path": relative, "revision": record["revision"],
             "ranges": spans, "originalLines": old_lines}
     if frozen_entries:
         meta["entries"] = frozen_entries
@@ -328,7 +326,7 @@ def _archive(path, record, relative, entries, lines, lineage):
     return "".join(output).encode(), meta
 
 
-def _verify(data, meta, record, source_lines):
+def _verify(data: bytes, meta: Origin, record: Record, source_lines: list[str]) -> None:
     archived = data.decode().splitlines(keepends=True)
     if (meta["id"], meta["revision"]) != (record["id"], record["revision"]):
         raise storage.ConflictError("Архив относится к другой версии карточки.")
@@ -340,11 +338,14 @@ def _verify(data, meta, record, source_lines):
             raise storage.ConflictError("Строки архива отличаются от исходной карточки.")
 
 
-def _receipt(root, previous, folder, owner_type):
-    archives = []
+def _receipt(root: Path, previous: Sequence[Mapping[str, object]], folder: Path, owner_type: str) -> list[ArchivePart]:
+    archives: list[ArchivePart] = []
     pattern = archive_reader.part_pattern_for(owner_type)
     for item in previous:
-        rel = Path(item["path"])
+        path_string, count = item["path"], item["entries"]
+        if not isinstance(path_string, str) or not isinstance(count, int):
+            raise storage.ConflictError("Некорректный путь подтверждённого архива.")
+        rel = Path(path_string)
         if rel.parent != folder or not pattern.fullmatch(rel.name):
             raise storage.ConflictError("Некорректный путь подтверждённого архива.")
         path = storage.inside_vault(root, rel)
@@ -355,7 +356,7 @@ def _receipt(root, previous, folder, owner_type):
             if not arc_state.is_file() or _hash(arc_state.read_bytes()) != item["originSha256"]:
                 raise storage.ConflictError("Метаданные подтверждённого архива истории изменились.")
         bucket = rel.name[:7]
-        row = {"path": rel.as_posix(), "quarter": bucket, "entries": item["entries"]}
+        row: ArchivePart = {"path": rel.as_posix(), "quarter": bucket, "entries": count}
         if owner_type == "direction":
             row["period"] = bucket
         archives.append(row)
@@ -364,7 +365,8 @@ def _receipt(root, previous, folder, owner_type):
     return archives
 
 
-def _reviewed_entries(root, source, record, lines, entries, review):
+def _reviewed_entries(root: Path, source: Path, record: Record, lines: list[str], entries: list[Entry],
+                      review: object) -> tuple[int, str, str] | None:
     """Bind an operator's link decisions to exact source bytes before moving anything."""
     if (not isinstance(review, dict) or not set(review) <= {"revision", "sourceFooter", "wikiLink"}
             or not set(review) & {"sourceFooter", "wikiLink"}):
@@ -405,15 +407,18 @@ def _reviewed_entries(root, source, record, lines, entries, review):
             old, new = item["old"], item["new"]
             if (not all(isinstance(value, str) and _WIKI.fullmatch(value) for value in (old, new))
                     or old == new or [m[0] for m in _WIKI.finditer(line)].count(old) != 1
-                    or not _portable(root, new, {})):
+                    or not _portable(root, new, ReadCache())):
                 raise ValueError("Проверьте исходную вики-ссылку и точный адрес назначения.")
             replacement = (number, old, new)
     return replacement
 
 
-def rotate(root, card_id, *, as_of=None, keep_days=None, min_kept=5, max_live=None,
-           apply=None, reviewed_links=None, auto_archive=False):
+def rotate(root: Path | str, card_id: str | None, *, as_of: date | str | None = None,
+           keep_days: int | None = None, min_kept: int = 5, max_live: int | None = None,
+           apply: str | None = None, reviewed_links: object = None, auto_archive: bool = False) -> dict[str, object]:
     """Preview one project/direction or publish exactly the preview revision under an exclusive lock."""
+    if not card_id:
+        raise ValueError("Укажите ID записи.")
     if keep_days is not None and (type(keep_days) is not int or keep_days < 0):
         raise ValueError("Возраст записей должен быть неотрицательным целым.")
     if type(min_kept) is not int or min_kept < 0:
@@ -442,28 +447,28 @@ def rotate(root, card_id, *, as_of=None, keep_days=None, min_kept=5, max_live=No
         folder = archive_reader.base_for(record["type"]) / archive_reader.owner_folder(card_id)
         lines = original.decode().splitlines(keepends=True)
         active = archive_reader.pointers(record, root=root)
-        for rel in active:
+        for pointer in active:
             # Also reject a new rotation if an older referenced part was edited or lost.
-            archive_reader.read_path(root, rel, owner=(source, record))
+            archive_reader.read_path(root, pointer, owner=(source, record))
         previous = [item for item in active.values() if apply and item.get("plan") == apply]
-        result = {"id": card_id, "type": record["type"], "path": relative, "asOf": day.isoformat(),
+        result: ArchiveResult = {"id": card_id, "type": record["type"], "path": relative, "asOf": day.isoformat(),
                   "applied": False, "archives": [], "moved": 0, "skippedLinks": 0}
         if previous:
-            archives = _receipt(root, previous, folder, record["type"])
+            confirmed = _receipt(root, previous, folder, record["type"])
             return {**result, "applied": True, "alreadyApplied": True, "revision": apply,
-                    "moved": sum(item["entries"] for item in archives), "archives": archives}
+                    "moved": sum(item["entries"] for item in confirmed), "archives": confirmed}
 
         entries_state = project_updates.load_entries_state(root, record)
-        sections = defaultdict(list)
+        sections: defaultdict[str, list[Entry]] = defaultdict(list)
         candidates = list(_entries(record, lines, root=root, state_entries=entries_state))
         replacement = None
         if reviewed_links is not None:
             replacement = _reviewed_entries(root, source, record, lines, candidates, reviewed_links)
         for entry in candidates:
             sections[entry.section].append(entry)
-        buckets = defaultdict(list)
+        buckets: defaultdict[str, list[Rendered]] = defaultdict(list)
         archived_compact_ids = set()
-        cache = {}
+        cache = ReadCache()
         parent = storage.inside_vault(root, folder)
         for entries in sections.values():
             dated = sorted(entries, key=lambda item: item.day, reverse=True)
@@ -488,19 +493,19 @@ def rotate(root, card_id, *, as_of=None, keep_days=None, min_kept=5, max_live=No
                 bucket = (f"{entry.day.year:04d}-{entry.day.month:02d}" if is_direction
                           else f"{entry.day.year:04d}-Q{(entry.day.month-1)//3+1}")
                 buckets[bucket].append((entry, rendered, frozen))
-        for bucket, entries in sorted(buckets.items()):
-            entries.sort(key=lambda item: item[0].start)
+        for bucket, batch in sorted(buckets.items()):
+            batch.sort(key=lambda item: item[0].start)
             rel = folder / f"{bucket}-{record['revision']}.md"
-            row = {"path": rel.as_posix(), "quarter": bucket, "entries": len(entries)}
+            row: ArchivePart = {"path": rel.as_posix(), "quarter": bucket, "entries": len(batch)}
             if is_direction:
                 row["period"] = bucket
             result["archives"].append(row)
-            result["moved"] += len(entries)
-        archives = []
-        body = None
+            result["moved"] += len(batch)
+        archives: list[ArchiveWrite] = []
+        body: list[str] = []
         if buckets:
             body, retained = _project_layout(root, source, lines, buckets, result["archives"])
-            lineage = {"retained": retained, "beforeContent": archive_reader.content_revision("".join(lines)),
+            lineage: Lineage | None = {"retained": retained, "beforeContent": archive_reader.content_revision("".join(lines)),
                        "afterContent": archive_reader.content_revision("".join(body))}
             for item in result["archives"]:
                 rel = Path(item["path"])
@@ -520,7 +525,7 @@ def rotate(root, card_id, *, as_of=None, keep_days=None, min_kept=5, max_live=No
         token = _hash(storage.comment_json(verdict).encode())
         result["revision"] = token
         if apply is None and not auto_archive:
-            return result
+            return dict(result)
         if apply is not None and token != apply:
             raise storage.ConflictError("План архивации изменился. Получите новый предпросмотр.")
         if archives:
@@ -529,8 +534,9 @@ def rotate(root, card_id, *, as_of=None, keep_days=None, min_kept=5, max_live=No
         return {**result, "applied": True}
 
 
-def _publish(root, source, record, original, lines, archives, result, body, *,
-             entries_state=None, archived_compact_ids=()):
+def _publish(root: Path, source: Path, record: Record, original: bytes, lines: list[str], archives: list[ArchiveWrite],
+             result: ArchiveResult, body: list[str], *, entries_state: EntryState | None = None,
+             archived_compact_ids: Collection[str] = ()) -> None:
     # Archives and their Archive/State/history/ files are inert until the owner card's
     # state points at them. An interrupted publisher reuses exact matches.
     new_pointers = []
@@ -565,7 +571,7 @@ def _publish(root, source, record, original, lines, archives, result, body, *,
 
     present_hist, existing_hist = state_store.get_domain(root, record["type"], record["id"], "historyArchives")
     prior_pointers = list(existing_hist) if present_hist and isinstance(existing_hist, list) else []
-    updates = {"historyArchives": [*new_pointers, *prior_pointers]}
+    updates: dict[str, object] = {"historyArchives": [*new_pointers, *prior_pointers]}
     if archived_compact_ids and entries_state is not None:
         updates["entries"] = {k: v for k, v in entries_state.items() if k not in archived_compact_ids}
     s_path, s_before, s_after = state_store.prepare_domains(root, record["type"], record["id"], updates)
@@ -573,10 +579,11 @@ def _publish(root, source, record, original, lines, archives, result, body, *,
     storage.publish_transaction(root, [(source, original, after_md), (s_path, s_before, s_after, source)])
 
 
-def _project_layout(root, source, lines, quarters, archives):
+def _project_layout(root: Path, source: Path, lines: list[str], quarters: Mapping[str, list[Rendered]],
+                    archives: list[ArchivePart]) -> tuple[list[str], list[RetainedRange]]:
     """Build the clean working file with Markdown archive links and retained line maps."""
     newline = "\r\n" if lines[0].endswith("\r\n") else "\n"
-    remaining = list(enumerate(lines, 1))
+    remaining: list[tuple[int | None, str]] = list(enumerate(lines, 1))
     destinations = {item["quarter"]: root / item["path"] for item in archives}
     moved = [(entry, destinations[quarter]) for quarter, entries in quarters.items() for entry, _, _ in entries]
     for entry, dest in sorted(moved, key=lambda item: item[0].start, reverse=True):
@@ -590,7 +597,7 @@ def _project_layout(root, source, lines, quarters, archives):
                 suffix += 1
             remaining[at:at] = [(None, "## " + label + newline), (None, newline)]
         # Keep original Obsidian heading anchors next to their precise archive links.
-        stubs = []
+        stubs: list[tuple[int | None, str]] = []
         raw = lines[entry.start:entry.stop]
         for i, (_, _, body) in headings(raw).items():
             link = storage.markdown_link("Открыть запись в архиве", dest, source.parent)
@@ -615,7 +622,7 @@ def _project_layout(root, source, lines, quarters, archives):
         pointer_lines.append((None, link + newline))
     remaining[append_at:append_at] = pointer_lines
 
-    retained = []
+    retained: list[RetainedRange] = []
     for position, (original, _) in enumerate(remaining, 1):
         if original is None:
             continue

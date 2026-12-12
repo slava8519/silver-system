@@ -1,0 +1,75 @@
+import assert from "node:assert/strict";
+import {setTimeout as delay} from "node:timers/promises";
+import {connectPage} from "./chromium.mjs";
+
+const [file, url] = process.argv.slice(2);
+const {command, diagnostics, close} = await connectPage(file);
+async function read(fn) {
+  const {result, exceptionDetails} = await command("Runtime.evaluate", {
+    expression: "(" + fn + ")()", returnByValue: true, awaitPromise: true,
+  });
+  if (exceptionDetails) throw Error(exceptionDetails.exception?.description || exceptionDetails.text);
+  return result.value;
+}
+
+async function until(fn) {
+  const deadline = Date.now() + 6000;
+  while (Date.now() < deadline) {
+    if (await read(fn)) return;
+    await delay(30);
+  }
+  throw Error("Timed out waiting for " + fn);
+}
+
+async function reload() {
+  await read(() => {document.body.dataset.beforeReload = "1";});
+  await command("Page.reload");
+  await until(() => document.body && !document.body.dataset.beforeReload
+    && document.querySelector(".offplan-dir-filter") && !document.querySelector("main[aria-busy]"));
+}
+
+async function chooseKr() {
+  await until(() => !!document.querySelector(".offplan-inspector-actions .button-primary"));
+  await read(() => document.querySelector(".offplan-inspector-actions .button-primary").click());
+  await until(() => !!document.querySelector("dialog[open] form select"));
+  const value = await read(() => {
+    const [, kr] = document.querySelectorAll("dialog[open] form select");
+    kr.selectedIndex = 1;
+    return kr.value;
+  });
+  assert.ok(value);
+}
+
+try {
+  await command("Page.navigate", {url});
+  await until(() => document.querySelectorAll(".offplan-project-select").length === 2);
+  await read(() => {
+    const row = [...document.querySelectorAll(".offplan-project-select")].find(el => el.textContent.includes("Маяк"));
+    row.click();
+  });
+  await chooseKr();
+  // A concurrent owner decision changes only the KR revision after this form has opened.
+  await read(async () => {
+    const {api} = await import("/shared/api.js");
+    const {activeKeyResults, projects} = await api("plan/offplan-gantt");
+    const kr = activeKeyResults[0];
+    const other = projects.find(p => p.title === "Кедр");
+    await api("plan/okr/context", {id: kr.id, revision: kr.revision, projectId: other.id, present: true});
+  });
+  await read(() => document.querySelector("dialog[open] form").requestSubmit());
+  await until(() => !!document.querySelector("dialog[open] .field-error"));
+  assert.equal(await read(() => performance.getEntriesByType("resource")
+    .find(r => r.name.endsWith("/api/plan/project-membership")).responseStatus), 409);
+  assert.ok(await read(() => !!document.querySelector(".offplan-project-row.is-selected")));
+  await reload();
+  assert.equal(await read(() => document.querySelectorAll(".offplan-project-row").length), 1);
+  assert.match(await read(() => document.querySelector(".offplan-project-row").textContent), /Маяк/);
+  await chooseKr();
+  await read(() => document.querySelector("dialog[open] form").requestSubmit());
+  await until(() => !document.querySelector("dialog[open]") && !document.querySelector(".offplan-project-row"));
+  await reload();
+  assert.equal(await read(() => document.querySelectorAll(".offplan-project-row").length), 0);
+  assert.deepEqual(diagnostics.filter(msg => !msg.includes("409")), []);
+} finally {
+  await close();
+}

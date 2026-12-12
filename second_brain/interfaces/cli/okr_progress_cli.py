@@ -1,15 +1,22 @@
 """Compact CLI for the readiness of work and the arithmetic of a period plan."""
 
-from ...core import api as brief
+from __future__ import annotations
+
+from types import SimpleNamespace
+from pathlib import Path
+from argparse import ArgumentParser, Namespace, _SubParsersAction
+from typing import Any
 from ...okr.api import Progress
 
+from ...core import api as brief
 
-def _page_arguments(command):
+
+def _page_arguments(command: ArgumentParser) -> None:
     command.add_argument("--limit", type=brief.result_limit, default=brief.DEFAULT_LIMIT)
     command.add_argument("--offset", type=brief.offset, default=0)
 
 
-def add_commands(commands):
+def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     weight = commands.add_parser("okr-weight", help="указать вес КР в цели или работы в КР")
     weight.add_argument("result")
     weight.add_argument("--task")
@@ -45,7 +52,7 @@ def add_commands(commands):
         command.set_defaults(okr_progress=True)
 
 
-def _readiness(row):
+def _readiness(row: dict[str, Any]) -> dict[str, Any] | None:
     if row is None:
         return None
     result = dict(row)
@@ -55,13 +62,13 @@ def _readiness(row):
     return result
 
 
-def _short_card(row):
+def _short_card(row: dict[str, Any]) -> dict[str, Any]:
     result = dict(row)
     brief.clip_fields(result, ("title",))
     return result
 
 
-def progress_page(service, args):
+def progress_page(service: Progress, args: Namespace | SimpleNamespace) -> dict[str, Any]:
     board = service.results.board(args.plan)
     selected = board["plan"]
     members = board["objectives"]
@@ -109,7 +116,7 @@ def progress_page(service, args):
     return {**_short_card(output), **rows, "items": items, "limit": args.limit, "offset": args.offset}
 
 
-def run(root, args):
+def run(root: Path, args: Namespace) -> dict[str, Any]:
     if args.command == "plan-readiness":
         from ...planning.api import plan_readiness, resolve_active_plan_id
         plan_id = resolve_active_plan_id(root, args.plan or getattr(args, "plan_flag", None))

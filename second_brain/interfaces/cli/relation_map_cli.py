@@ -1,9 +1,15 @@
 """Command-line navigation through the same direct links as the workspace map."""
 
+from __future__ import annotations
+
+from pathlib import Path
+from argparse import ArgumentParser, Namespace, _SubParsersAction
+from typing import Any
+
 from ...core import api as brief
 
 
-def add_commands(commands):
+def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     catalog = commands.add_parser("map", help="открыть карту направлений и связей карточек")
     actions = catalog.add_subparsers(dest="map_action")
     search = actions.add_parser("search", help="найти карточку по названию или другому имени")
@@ -23,7 +29,7 @@ def add_commands(commands):
         command.add_argument("--offset", type=brief.offset, default=0)
 
 
-def run(root, args):
+def run(root: Path, args: Namespace) -> dict[str, Any]:
     from ...search.api import RelationMap
 
     service = RelationMap(root)

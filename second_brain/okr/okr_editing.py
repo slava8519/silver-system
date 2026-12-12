@@ -1,11 +1,16 @@
 """Attributed wording changes on the original cards and creation of linked initiatives."""
 
+from __future__ import annotations
+
 from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Mapping
 import uuid
 
 from . import okr_links
+from .contracts import CardEntry, ResultService
 from ..core import plan_transaction, state_store, storage
-from ..planning import plan_core
+from ..work import api as plan_core
 from .okr_core import check_revision, require_line, valid_revision
 from ..people.api import marker_bounds, ensure_section
 
@@ -15,7 +20,7 @@ _MANUAL_MARK = " <!-- okr-wording: manual -->"
 _AI_MARK = " <!-- okr-wording: ai -->"
 
 
-def _legacy_wording_entries(record):
+def _legacy_wording_entries(record: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Parse explicitly attributed legacy wording entries inside the history block."""
     if _MANUAL_MARK not in record["body"] and _AI_MARK not in record["body"]:
         return []
@@ -33,11 +38,11 @@ def _legacy_wording_entries(record):
     return entries
 
 
-def wording_history(record, *, root=None):
+def wording_history(record: Mapping[str, Any], *, root: Path | None = None) -> list[dict[str, Any]]:
     """Return attributed wording changes, oldest first."""
-    kind = record.get("type")
+    kind = record["type"]
     present, raw = state_store.get_domain(root, kind, record.get("id"), "wordingHistory")
-    if present:
+    if present and root is not None:
         state_rel = state_store.relative_path(root, kind, record["id"])
         if not isinstance(raw, list):
             raise storage.ConflictError(f"Проверьте историю формулировок в {state_rel}.")
@@ -51,12 +56,12 @@ def wording_history(record, *, root=None):
     return _legacy_wording_entries(record)
 
 
-def manual_wording(record, *, root=None):
+def manual_wording(record: Mapping[str, Any], *, root: Path | None = None) -> list[tuple[int, str]]:
     """Older unmarked entries labelled every writer as the owner; their actor is unknown."""
     return [(entry["line"], entry["text"]) for entry in wording_history(record, root=root) if entry["actor"] == "manual"]
 
 
-def _active_result(service, result_id):
+def _active_result(service: ResultService, result_id: str) -> CardEntry:
     entry = service.find(result_id)
     parent = entry[2].get("objective_id")
     if parent:
@@ -64,12 +69,15 @@ def _active_result(service, result_id):
     return entry
 
 
-def _receipt(root, path, record):
+def _receipt(root: Path, path: Path, record: Mapping[str, Any]) -> dict[str, Any]:
     return {"id": record["id"], "title": record["title"], "path": path.relative_to(root).as_posix(),
             "revision": record["revision"], "titleLine": record["field_lines"]["title"]}
 
 
-def rename(service, identifier, *, kind, title, revision, result_id=None, actor="manual"):
+def rename(
+    service: ResultService, identifier: str, *, kind: str, title: str, revision: str, result_id: str | None = None,
+    actor: str = "manual",
+) -> dict[str, Any]:
     if actor not in ("manual", "ai"):
         raise ValueError("Укажите автора изменения формулировки.")
     title = require_line(title, "новую формулировку")
@@ -118,7 +126,10 @@ def rename(service, identifier, *, kind, title, revision, result_id=None, actor=
         return _receipt(service.root, path, saved)
 
 
-def create_initiative(service, result_id, *, title, revision, request_id, project=None):
+def create_initiative(
+    service: ResultService, result_id: str, *, title: str, revision: str, request_id: str,
+    project: str | None = None,
+) -> dict[str, Any]:
     """Atomically create a task card and link it to the key result; safe across retries."""
     title = require_line(title, "название инициативы")
     valid_revision(revision)
@@ -143,7 +154,7 @@ def create_initiative(service, result_id, *, title, revision, request_id, projec
         prepared_link = okr_links.prepare_connection(
             service, entry, identifier, kind="task", present=True, revision=revision, linked_override=linked_override
         )
-        changes = []
+        changes: list[tuple[Path, bytes | None, bytes] | tuple[Path, bytes | None, bytes, Path]] = []
         if task_data is not None:
             changes.append((task_path, None, task_data))
         if prepared_link is not None:

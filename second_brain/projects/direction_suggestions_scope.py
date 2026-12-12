@@ -233,7 +233,10 @@ def collect_active_krs(
     empty_stems: frozenset[str] = frozenset()
 
     for _, _, kr_rec, _ in kr_svc.entries():
-        any_goal = all_objectives.get(kr_rec.get("objective_id"))
+        objective_id = kr_rec.get("objective_id")
+        if not objective_id:
+            continue
+        any_goal = all_objectives.get(objective_id)
         if not any_goal:
             continue
         any_plan_id = str(any_goal["planId"])
@@ -242,7 +245,7 @@ def collect_active_krs(
         scope.all_planned_task_ids.update(task_id_set)
         scope.plan_kr_task_ids[any_plan_id].update(task_id_set)
 
-        goal = objectives.get(kr_rec.get("objective_id"))
+        goal = objectives.get(objective_id)
         if not goal:
             continue
         kr_dir: str | None = goal.get("direction")

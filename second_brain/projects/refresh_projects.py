@@ -1,11 +1,14 @@
 """Refresh project events and summaries from verified, explicitly attributed vault records."""
 
+from __future__ import annotations
+
 from collections import defaultdict
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import re
+from typing import Any, Iterator, Mapping, Sequence, TypedDict
 from urllib.parse import unquote, urlsplit
 
 from ..core import archive_reader, evidence, state_store, storage
@@ -32,25 +35,43 @@ _STATE = "<!-- brain-project-refresh: "
 _LEGACY_MARK = re.compile(rb"(?:^|  )# project-refresh-(event|brief) ([a-f0-9]{64})(?=\s|$)")
 
 
-def _state_line(body):
+class RefreshState(TypedDict, total=False):
+    events: list[str]
+    brief: str
+
+
+class _RefreshTotals(TypedDict):
+    examined: int
+    changed: int
+    eventsAdded: int
+    summariesUpdated: int
+    manualPreserved: int
+    issues: list[dict[str, str]]
+
+
+class RefreshCounts(_RefreshTotals, total=False):
+    example: dict[str, str]
+
+
+def _state_line(body: str) -> tuple[int | None, str | None]:
     rows = [(i, s) for i, s in prose_lines(body.splitlines(), keep_markers=(_STATE,)) if s.startswith(_STATE)]
     if len(rows) > 1:
         raise ValueError("В проекте повторяется отметка обновления истории.")
     return next(iter(rows), (None, None))
 
 
-def validate_state(state):
+def validate_state(state: object) -> RefreshState:
     if (not isinstance(state, dict) or not isinstance(state.get("events"), list)
             or not all(isinstance(s, str) and re.fullmatch("[0-9a-f]{64}", s)
                        for s in state["events"] + ([state["brief"]] if "brief" in state else []))):
         raise ValueError("Проверьте отметку обновления истории проекта.")
-    result = {"events": list(state["events"])}
+    result: RefreshState = {"events": list(state["events"])}
     if "brief" in state:
         result["brief"] = state["brief"]
     return result
 
 
-def _legacy_refresh_state(header, record):
+def _legacy_refresh_state(header: bytes, record: Mapping[str, Any]) -> tuple[RefreshState, str | None]:
     _, line = _state_line(record["body"])
     if line is not None:
         if not line.endswith(" -->"):
@@ -69,7 +90,7 @@ def _legacy_refresh_state(header, record):
     return state, ("yaml" if (state["events"] or "brief" in state) else None)
 
 
-def _refresh_state(root, header, record):
+def _refresh_state(root: Path, header: bytes, record: Mapping[str, Any]) -> tuple[RefreshState, bool]:
     present, raw = state_store.get_domain(root, "project", record.get("id"), "refreshState")
     if present:
         return validate_state(raw), False
@@ -77,12 +98,12 @@ def _refresh_state(root, header, record):
     return state, source_kind == "yaml"
 
 
-def _hash(value):
+def _hash(value: str) -> str:
     return sha256(value.encode("utf-8")).hexdigest()
 
 
-def _receipts(root, issues):
-    grouped = defaultdict(list)
+def _receipts(root: Path, issues: list[dict[str, str]]) -> defaultdict[str, list[dict[str, Any]]]:
+    grouped: defaultdict[str, list[dict[str, Any]]] = defaultdict(list)
     folder = storage.inside_vault(root, "Sources/Processed")
     if not folder.is_dir():
         return grouped
@@ -125,7 +146,7 @@ def _receipts(root, issues):
     return grouped
 
 
-def _decisions(record, path, root):
+def _decisions(record: Mapping[str, Any], path: Path, root: Path) -> Iterator[dict[str, Any]]:
     managed = set()
     archive_plan = None
     if record["type"] == "project":
@@ -170,11 +191,14 @@ def _decisions(record, path, root):
         yield {"source": source, "text": f"«{plain.strip()}»", "date": match[1]}
 
 
-def _linked_notes(root, projects, note_paths, issues):
+def _linked_notes(
+    root: Path, projects: Mapping[str, list[tuple[Path, str | None, str]]], note_paths: Sequence[Path],
+    issues: list[dict[str, str]],
+) -> defaultdict[str, list[dict[str, Any]]]:
     by_path = {p: key for key, copies in projects.items() for p, _, _ in copies}
     project_stems = {p.stem.casefold() for p in by_path}
     filenames = None
-    grouped = defaultdict(list)
+    grouped: defaultdict[str, list[dict[str, Any]]] = defaultdict(list)
     for path in note_paths:
         try:
             record = storage.read_record(path)
@@ -182,7 +206,7 @@ def _linked_notes(root, projects, note_paths, issues):
                 continue
             for item in _decisions(record, path, root):
                 source = item["source"]
-                targets = set()
+                targets: set[str | None] = set()
                 for link in _LINK.finditer(source["quote"]):
                     url = urlsplit(link[2] or link[3])
                     relative = Path(unquote(url.path))
@@ -210,8 +234,8 @@ def _linked_notes(root, projects, note_paths, issues):
                                         filenames[Path(file).stem.casefold()].append(Path(folder) / file)
                         matches = filenames[name.casefold()]
                         targets.add(by_path.get(matches[0]) if len(matches) == 1 else None)
-                if len(targets) == 1 and None not in targets:
-                    key, = targets
+                key = next(iter(targets), None)
+                if len(targets) == 1 and key is not None:
                     item["stableKey"] = [record["id"], item["text"], item["date"]]
                     grouped[key].append(item)
                 elif targets:
@@ -223,7 +247,9 @@ def _linked_notes(root, projects, note_paths, issues):
     return grouped
 
 
-def _field_summary(record, path, root, raw):
+def _field_summary(
+    record: Mapping[str, Any], path: Path, root: Path, raw: bytes,
+) -> tuple[str, list[dict[str, Any]]]:
     parts, sources = [], []
     lines = raw.splitlines()
     for field, label in _LABELS.items():
@@ -241,20 +267,14 @@ def _field_summary(record, path, root, raw):
     return ". ".join(parts), sources
 
 
-def _key(source):
+def _key(source: Mapping[str, Any]) -> tuple[str | None, str | int, str]:
     return source.get("id"), source.get("ref") or source["line"], source["quote"]
 
 
-def _apply_card(root, path, expected_revision, permissions, receipt_rows, notes, counts):
-    before = path.read_bytes()
-    record, header = storage.parse_record(path, before)
-    state_store.apply_revision(root, record)
-    first_revision = record["revision"]
-    if first_revision != expected_revision:
-        raise storage.ConflictError("Проект изменился после чтения. Повторите обновление.")
-    present_applied, raw_applied = state_store.get_domain(root, "project", record["id"], "appliedInboxEvents")
-    applied_inbox = raw_applied if present_applied and isinstance(raw_applied, dict) else {}
-    rows = [row for row in receipt_rows if row["direction"] == record.get("direction")]
+def _receipt_candidates(
+    receipt_rows: list[dict[str, Any]], direction: str | None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    rows = [row for row in receipt_rows if row["direction"] == direction]
     # Existing reviewed events cover legacy field changes from the same source fragment.
     reviewed = [r for r in rows if r["kind"] == "project_event"]
     candidates = reviewed.copy()
@@ -266,24 +286,42 @@ def _apply_card(root, path, expected_revision, permissions, receipt_rows, notes,
         src = row["source"]
         if row["kind"] == "project" and not any(src["quote"] in q for q in event_quotes[(src["id"], src["line"])]):
             candidates.append(row)
+    return reviewed, candidates
+
+
+def _apply_card(
+    root: Path, path: Path, expected_revision: str, permissions: set[str], receipt_rows: list[dict[str, Any]],
+    notes: list[dict[str, Any]], counts: RefreshCounts,
+) -> None:
+    before = path.read_bytes()
+    record, header = storage.parse_record(path, before)
+    state_store.apply_revision(root, record)
+    first_revision = record["revision"]
+    if first_revision != expected_revision:
+        raise storage.ConflictError("Проект изменился после чтения. Повторите обновление.")
+    present_applied, raw_applied = state_store.get_domain(root, "project", record["id"], "appliedInboxEvents")
+    applied_inbox = raw_applied if present_applied and isinstance(raw_applied, dict) else {}
+    reviewed, candidates = _receipt_candidates(receipt_rows, record.get("direction"))
     candidates.extend(_decisions(record, path, root))
     candidates.extend(notes)
 
     state, migrate_state = _refresh_state(root, header, record)
     card_changed = False
 
-    def save(body, *, brief_change=None, entries_state=None):
+    def save(
+        body: str, *, brief_change: dict[str, Any] | None = None, entries_state: dict[str, Any] | None = None,
+    ) -> None:
         nonlocal before, record, header, card_changed
         newline = storage.header_newline(header)
         updated = header if header.endswith((b"\r", b"\n")) else header + newline.encode()
         after = updated + body.encode("utf-8")
-        state_updates = {"refreshState": state}
+        state_updates: dict[str, object] = {"refreshState": state}
         if entries_state is not None:
             state_updates["entries"] = entries_state
         if brief_change is not None:
             state_updates["briefHistory"] = updates.next_brief_history(root, record, brief_change)
         s_path, s_before, s_after = state_store.prepare_domains(root, "project", record["id"], state_updates)
-        tx_changes = []
+        tx_changes: list[tuple[Path, bytes | None, bytes] | tuple[Path, bytes | None, bytes, Path]] = []
         parsed = new_header = None
         if after != before:
             parsed, new_header = storage.parse_record(path, after)
@@ -295,7 +333,7 @@ def _apply_card(root, path, expected_revision, permissions, receipt_rows, notes,
             tx_changes.append((s_path, s_before, s_after))
         if tx_changes:
             storage.publish_transaction(root, tx_changes)
-        if parsed is not None:
+        if parsed is not None and new_header is not None:
             before, record, header = after, parsed, new_header
         state_store.apply_revision(root, record, state_bytes=s_after)
         if not card_changed:
@@ -305,11 +343,11 @@ def _apply_card(root, path, expected_revision, permissions, receipt_rows, notes,
 
     if migrate_state:
         lines = record["body"].splitlines(keepends=True)
-        entries_state = updates.load_entries_state(root, record)
+        migration_entries = updates.load_entries_state(root, record)
         state_changed = updates.update_source_labels(
-            root, path, record, lines, {}, storage.header_newline(header), entries_state=entries_state
+            root, path, record, lines, {}, storage.header_newline(header), entries_state=migration_entries
         )
-        save("".join(lines), entries_state=(entries_state if state_changed else None))
+        save("".join(lines), entries_state=(migration_entries if state_changed else None))
 
     for item in candidates:
         source = item["source"]
@@ -369,11 +407,12 @@ def _apply_card(root, path, expected_revision, permissions, receipt_rows, notes,
     newest = max((e["date"] for e in events if e["date"]), default=None)
     latest = [e for e in events if e["date"] == newest] if newest else events
     curated = current and _hash(current["text"]) != state.get("brief")
-    if curated and not (current["date"] and newest and newest > current["date"] and len(latest) == 1):
+    if current and curated and not (current["date"] and newest and newest > current["date"] and len(latest) == 1):
         return
     # A dated new event takes priority over a previously dated brief. Other
     # updates use the current, explicitly recorded project fields first.
     use_event = curated or (current and current["date"] and newest and newest >= current["date"] and len(latest) == 1)
+    sources: Sequence[Mapping[str, Any]]
     text, sources = ("", []) if use_event else _field_summary(record, path, root, before)
     summary_date = None
     if not sources:
@@ -393,14 +432,14 @@ def _apply_card(root, path, expected_revision, permissions, receipt_rows, notes,
         counts["summariesUpdated"] += 1
 
 
-def refresh_projects(root):
+def refresh_projects(root: Path | str) -> RefreshCounts:
     """Called under the vault write lock. Each replacement checks the project revision."""
     root = Path(root).resolve()
-    counts = {"examined": 0, "changed": 0, "eventsAdded": 0, "summariesUpdated": 0,
+    counts: RefreshCounts = {"examined": 0, "changed": 0, "eventsAdded": 0, "summariesUpdated": 0,
               "manualPreserved": 0, "issues": []}
     receipts = _receipts(root, counts["issues"])
     routing = Routing(root)
-    projects = defaultdict(list)
+    projects: defaultdict[str, list[tuple[Path, str | None, str]]] = defaultdict(list)
     note_paths = []
     for path in storage.iter_markdown_paths(root):
         try:

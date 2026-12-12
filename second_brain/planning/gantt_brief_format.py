@@ -1,4 +1,6 @@
 """The short, structured brief written by AI for a Gantt summary row."""
+
+from __future__ import annotations
 import re
 
 # Keep one semantic order across languages, including existing Russian cards.
@@ -8,7 +10,7 @@ SECTION_ORDER = {label: i for labels in (SECTIONS, EN_SECTIONS) for i, label in 
 SECTION_ORDER.update({"Outcome": 0, "Blockers": 2})
 
 
-def validate_group_brief(text):
+def validate_group_brief(text: str) -> None:
     if not isinstance(text, str) or not text.strip() or len(text.strip()) > 700:
         raise ValueError("Укажите сводку длиной до 700 знаков.")
     lead, *parts = re.split(r"\s+•\s+", text.strip())

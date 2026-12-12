@@ -1,6 +1,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from second_brain.core import storage
 from second_brain.okr.api import Progress
@@ -235,6 +236,11 @@ class GanttGroupTests(unittest.TestCase):
         feedback.acknowledge("project/", first["token"])
         self.assertTrue(any(row["token"] == second["token"] for row in feedback.pending(self.other)))
         self.assertFalse(any(row["token"] == first["token"] for row in feedback.pending(self.period)))
+        with patch.object(self.service.okr, "board", wraps=self.service.okr.board) as build:
+            self.service.pending(self.period)
+            build.assert_not_called()
+            self.service.pending(self.other)
+            build.assert_called_once_with(self.other)
         cycles = Cycles(self.root)
         cycles.close(self.period, cycles.preview(self.period)["revision"])
         self.assertEqual(self.service.detail(self.period, "group", "project/")["brief"]["text"], self.period)

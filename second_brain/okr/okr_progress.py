@@ -1,14 +1,14 @@
 """Optional edge weights and sourced readiness of canonical task cards."""
 
-from decimal import Decimal, Inexact, localcontext
-from fractions import Fraction
-import hashlib
-import json
-import re
+from __future__ import annotations
+
+from decimal import Decimal, localcontext
+from pathlib import Path
+from typing import Any, Sequence
 
 from ..core import brief, evidence, state_store, storage
-from ..planning import plan_core, plan_scope_rules
-from ..planning.cycle_snapshots import closed_metadata
+from ..work import api as plan_core
+from ..work.api import closed_metadata
 from .okr import KeyResults
 from .okr_core import latest_observation, measured_date, require_line, valid_revision
 from .okr_readiness import (
@@ -52,7 +52,7 @@ from .okr_readiness import (
 )
 
 
-def enrich_card(root, card):
+def enrich_card(root: Path, card: dict[str, Any]) -> None:
     # Live KR cards can also be opened independently of the period page.
     if card.get("planId"):
         service = KeyResults(root)
@@ -63,11 +63,11 @@ def enrich_card(root, card):
         active = plan is not None and closed_metadata(plan) is None
         if active:
             card["effectiveWeight"] = card.get("weight")
-        if active and plan_scope_rules.decisions(plan, root=root):
+        if plan is not None and active and plan_core.decisions(plan, root=root):
             board = service.board(plan["id"])
             parent = next((g for g in board["objectives"] if g["id"] == card["objectiveId"]), None)
             selected = next((kr for kr in parent["results"] if kr["id"] == card["id"]), None) if parent else None
-            if selected is None or selected["revision"] != card["revision"]:
+            if parent is None or selected is None or selected["revision"] != card["revision"]:
                 raise storage.ConflictError("Ключевой результат изменился. Откройте его ещё раз.")
             card["progress"] = selected["progress"]
             card["effectiveWeight"] = parent["progress"]["effectiveWeights"][card["id"]]
@@ -97,12 +97,14 @@ def enrich_card(root, card):
 
 
 class Progress:
-    def __init__(self, root):
+    def __init__(self, root: Path | str) -> None:
         self.results = KeyResults(root)
         self.planning = self.results.planning
         self.root = self.results.root
 
-    def set_weight(self, result_id, *, weight, revision, task_id=None):
+    def set_weight(
+        self, result_id: str, *, weight: str | int | float | None, revision: str, task_id: str | None = None,
+    ) -> dict[str, Any]:
         valid_revision(revision)
         if weight is not None:
             weight = bounded_number(weight, 1)
@@ -159,7 +161,7 @@ class Progress:
             )
             return {**answer, "revision": new_rev}
 
-    def readiness(self, task_id, *, limit=20, offset=0):
+    def readiness(self, task_id: str, *, limit: int = 20, offset: int = 0) -> dict[str, Any]:
         if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
             raise ValueError("Укажите размер страницы 1–100 и неотрицательное смещение.")
         with storage.vault_lock(self.root, write=False):
@@ -170,8 +172,11 @@ class Progress:
                     "readiness": resolve_reading(self.root, latest_observation(rows)),
                     "items": [resolve_reading(self.root, row) for row in page["items"]]}
 
-    def set_readiness(self, task_id, *, value, date, kind, revision, actor, reason=None, source=None,
-                      owner_confirmed=False, count=None, from_gantt=False):
+    def set_readiness(
+        self, task_id: str, *, value: str | int | float, date: str, kind: str, revision: str, actor: str,
+        reason: str | None = None, source: object = None, owner_confirmed: bool = False,
+        count: Sequence[int] | None = None, from_gantt: bool = False,
+    ) -> dict[str, Any]:
         valid_revision(revision)
         value = bounded_number(value, 100)
         date = measured_date(date, observed=kind == "fact")
@@ -213,6 +218,6 @@ class Progress:
                 raise storage.ConflictError("Для изменения подтверждённой готовности нужно явное решение владельца.")
             stored_rows = [*(reading_to_state(r) for r in rows), reading_to_state(decision)]
             _, state_bytes = state_store.write_domain(self.root, "task", task_id, "readiness", stored_rows)
-            updated_record = state_store.apply_revision(self.root, dict(record), state_bytes=state_bytes)
+            updated_record = state_store.apply_revision(self.root, record.copy(), state_bytes=state_bytes)
             latest = latest_observation(read_readings(updated_record, root=self.root))
             return {**self.planning.summary(path, updated_record), "readiness": resolve_reading(self.root, latest)}

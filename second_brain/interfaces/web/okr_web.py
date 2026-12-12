@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Iterator, Mapping
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from ...core import api as core
 from ...core import archive_reader, citations
@@ -68,59 +68,59 @@ def write(root: Path, action: str, data: Mapping[str, Any], *, gantt_view: bool 
     if action == "rename":
         from ...okr.api import rename
         _fields(data, common | {"title", "kind"}, ("resultId",))
-        return cast("dict[str, Any]", rename(
+        return rename(
             kr, data["id"], kind=data["kind"], title=data["title"], revision=data["revision"],
             result_id=data.get("resultId"), actor="manual",
-        ))
+        )
     if action == "initiative":
         from ...okr.api import create_initiative
         _fields(data, common | {"title", "requestId"}, ("projectId",))
-        return cast("dict[str, Any]", create_initiative(
+        return create_initiative(
             kr, data["id"], title=data["title"], revision=data["revision"],
             request_id=data["requestId"], project=data.get("projectId"),
-        ))
+        )
     if action == "criterion":
         optional = ("unit", "operator", "target", "primary", "baseline", "weight")
         _fields(data, common | {"title", "kind", "requestId"}, optional)
-        return cast("dict[str, Any]", kr.add_criterion(
+        return kr.add_criterion(
             data["id"], title=data["title"], kind=data["kind"], revision=data["revision"],
             request_id=data["requestId"], **{k: data[k] for k in optional if k in data},
-        ))
+        )
     if action == "criterion-target":
         _fields(data, common | {"criterionId", "target", "operator"})
-        return cast("dict[str, Any]", kr.set_criterion_target(
+        return kr.set_criterion_target(
             data["id"], data["criterionId"], operator=data["operator"], target=data["target"], revision=data["revision"],
-        ))
+        )
     if action == "criterion-weight":
         _fields(data, common | {"criterionId", "weight"})
-        return cast("dict[str, Any]", kr.set_criterion_weight(
+        return kr.set_criterion_weight(
             data["id"], data["criterionId"], weight=data["weight"], revision=data["revision"],
-        ))
+        )
     if action == "criterion-resolve":
         _fields(data, common | {"criterionId", "resolution", "date"}, ("source", "reason", "ownerConfirmed"))
-        return cast("dict[str, Any]", kr.resolve_criterion(
+        return kr.resolve_criterion(
             data["id"], data["criterionId"],
             resolution=data["resolution"], date=data["date"],
             source=data.get("source"), reason=data.get("reason"),
             actor="manual", owner_confirmed=data.get("ownerConfirmed", True),
             revision=data["revision"],
-        ))
+        )
     if action in ("measure", "observe"):
         fields = {"value", "date", "source", "revision"}
         required = fields | {"id"}
         if action == "observe":
             _fields(data, required | {"criterionId"}, ("baseline",))
-            return cast("dict[str, Any]", kr.observe_criterion(
+            return kr.observe_criterion(
                 data["id"], data["criterionId"], baseline=data.get("baseline", False),
                 **{k: data[k] for k in fields},
-            ))
+            )
         _fields(data, required)
-        return cast("dict[str, Any]", kr.measure(data["id"], **{k: data[k] for k in fields}))
+        return kr.measure(data["id"], **{k: data[k] for k in fields})
     if action == "weight":
         _fields(data, common | {"weight"}, ("taskId",))
-        return cast("dict[str, Any]", Progress(root).set_weight(
+        return Progress(root).set_weight(
             data["id"], weight=data["weight"], revision=data["revision"], task_id=data.get("taskId"),
-        ))
+        )
     required = common | {"value", "date", "kind"}
     if not gantt_view:
         if not {"resultId", "expectedPlanId"} <= data.keys():
@@ -140,9 +140,9 @@ def write(root: Path, action: str, data: Mapping[str, Any], *, gantt_view: bool 
                 raise core.ConflictError("Карточка КР или её план больше недоступны. Обновите карточку.") from error
             if plan_id != data["expectedPlanId"] or data["id"] not in membership(result["body"], root=root, record=result)[0]:
                 raise core.ConflictError("План или состав инициатив КР изменился. Обновите карточку.")
-        return cast("dict[str, Any]", Progress(root).set_readiness(
+        return Progress(root).set_readiness(
             data["id"], value=data["value"], date=data["date"], kind=data["kind"],
             revision=data["revision"], actor="manual", reason=data.get("reason"),
             source=data.get("source"), owner_confirmed=data.get("ownerConfirmed", False),
             count=data.get("count"), from_gantt=gantt_view,
-        ))
+        )

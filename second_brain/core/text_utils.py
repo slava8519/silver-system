@@ -36,20 +36,26 @@ def normalize(text: str) -> str:
     return unicodedata.normalize("NFKC", text).casefold().replace("ё", "е")
 
 
+def stem_normalized_word(word: str) -> str:
+    """Apply the shared suffix rules to one already normalized, non-stop token."""
+    for ending in ENDINGS:
+        if word.endswith(ending) and len(word) - len(ending) >= 3:
+            return word[:-len(ending)]
+    for ending in _LONG_STEM_ENDINGS:
+        if word.endswith(ending) and len(word) - len(ending) >= 4:
+            return word[:-len(ending)]
+    return word
+
+
 def word_stems(text: str) -> Iterator[str]:
     """Yield normalized search terms in order, keeping phrase boundaries comparable."""
     for word in WORD_RE.findall(normalize(text)):
         if word in STOP_WORDS:
             continue
-        stemmed = False
-        for ending in ENDINGS:
-            if word.endswith(ending) and len(word) - len(ending) >= 3:
-                word = word[:-len(ending)]
-                stemmed = True
-                break
-        if not stemmed:
-            for ending in _LONG_STEM_ENDINGS:
-                if word.endswith(ending) and len(word) - len(ending) >= 4:
-                    word = word[:-len(ending)]
-                    break
-        yield word
+        yield stem_normalized_word(word)
+
+
+def require_line(value: object, label: str) -> str:
+    if not isinstance(value, str) or not value.strip() or value.splitlines() != [value] or "\0" in value:
+        raise ValueError(f"Укажите {label} одной строкой.")
+    return value.strip()

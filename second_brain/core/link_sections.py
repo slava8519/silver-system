@@ -1,4 +1,4 @@
-"""Pure-CommonMark heading-delimited link sections backed by Settings/State/ graphs (§9.2.А & §9.2.Б)."""
+"""Markdown link sections backed by Settings/State/ graphs and legacy ID markers."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from urllib.parse import unquote, urlsplit
 
 from . import plan_transaction, state_store, storage
 from .markdown_sections import fenced_lines
+from .text_utils import require_line
 
 
 _INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
@@ -18,6 +19,37 @@ _LINK_RE = re.compile(
 )
 _GENERATED_BULLET = re.compile(r"^\s*[-*+]\s+\[(?:\\.|[^\]\\])*\]\([^)]+\)\s*$")
 GENERATED_LABELED_RE = re.compile(r"^(?:Моя карточка|Моя команда)\s+—\s+\[(?:\\.|[^\]\\])*\]\([^)]+\)\s*$")
+
+
+def marker_bounds(lines: list[str], markers: tuple[str, str]) -> tuple[int, int] | None:
+    starts = [i for i, line in enumerate(lines) if line.rstrip("\r\n") == markers[0]]
+    ends = [i for i, line in enumerate(lines) if line.rstrip("\r\n") == markers[1]]
+    if not starts and not ends:
+        return None
+    if len(starts) != 1 or len(ends) != 1 or starts[0] >= ends[0]:
+        raise storage.ConflictError("Проверьте границы раздела связей в Markdown.")
+    return starts[0], ends[0]
+
+
+def connections(
+    lines: list[str], markers: tuple[str, str], kind: str, *, location: str = "карточке КР",
+) -> tuple[dict[str, tuple[int, re.Match[str]]], tuple[int, int] | None]:
+    bounds = marker_bounds(lines, markers)
+    rows = {}
+    if bounds:
+        prefix = f"<!-- {kind}-id:"
+        pattern = re.compile(r"(?<=\s)" + re.escape(prefix) + r" ([A-Za-z0-9._~%\-]+) -->")
+        for index in range(bounds[0] + 1, bounds[1]):
+            line = lines[index]
+            marker = pattern.search(line)
+            if prefix in line and (not marker or line.count(prefix) != 1):
+                raise storage.ConflictError(f"Проверьте ID связи в {location}.")
+            if marker:
+                identifier = require_line(unquote(marker[1], errors="strict"), "ID связи")
+                if identifier in rows:
+                    raise storage.ConflictError(f"Одна связь дважды указана в {location}.")
+                rows[identifier] = (index, marker)
+    return rows, bounds
 
 
 def section_window(lines: list[str], heading: str) -> tuple[int, int, int] | None:
@@ -306,7 +338,10 @@ def insert_clean_link(lines: list[str], heading: str, link_line: str, newline: s
         lines.insert(insert_at, link_line + newline)
 
 
-def remove_clean_link(lines: list[str], index: int, *, root: Path | None = None, card_dir: Path | None = None, norm_rel: str | None = None) -> None:
+def remove_clean_link(
+    lines: list[str], index: int, *, root: Path | None = None, card_dir: Path | None = None,
+    norm_rel: str | None = None,
+) -> None:
     """Remove a generated link line, or strip only the link when owner prose surrounds it."""
     raw = lines[index]
     ending = raw[len(raw.rstrip("\r\n")):]

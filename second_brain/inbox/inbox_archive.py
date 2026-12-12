@@ -1,19 +1,28 @@
 """Move reviewed Inbox files while keeping their immutable originals and receipts."""
 
-from itertools import count
+from __future__ import annotations
+
 import os
 from pathlib import Path
 import re
+from typing import Any, Mapping, Protocol, Union
 
 from . import inbox_activity, inbox_core
 from ..core import brief, storage
-from ..vault import check_sources
+from . import receipts_api as check_sources
 
 
 _INBOX_SETTINGS = "Settings/Inbox.md"
 
 
-def _vault_root(service):
+class _VaultService(Protocol):
+    root: Path
+
+
+_Vault = Union[_VaultService, Path, str]
+
+
+def _vault_root(service: _Vault) -> Path:
     return Path(service) if isinstance(service, (str, Path)) else service.root
 
 
@@ -40,7 +49,7 @@ def archive_copy_enabled(root: Path) -> bool:
     return True
 
 
-def completed_original(service, digest, check=None):
+def completed_original(service: _Vault, digest: str, check: Mapping[str, Any] | None = None) -> Path | None:
     """A damaged, unfinished or deferred review must keep its incoming copy."""
     root = _vault_root(service)
     receipt = inbox_core.receipt_path(root, digest)
@@ -50,18 +59,20 @@ def completed_original(service, digest, check=None):
     jobs, questions = inbox_core.read_journal(raw, digest, root=root)
     if questions or any(not job["done"] for job in jobs.values()) or inbox_core.window_remaining(jobs):
         return None
-    checked = check if check is not None else check_sources.check_after_intake(root, digest)
+    checked: Mapping[str, Any] = check if check is not None else check_sources.check_after_intake(root, digest)
     if checked["status"] != "ok":
         message = checked["issues"]["items"][0]["message"]
         raise storage.ConflictError(message)
     return inbox_core.original_path(root, digest)
 
 
-def _target(root, incoming, digest):
+def _target(root: Path, incoming: Path, digest: str) -> Path:
     relative = incoming.relative_to(root / "Inbox")
     folder = Path("Archive/Inbox")
     generated = relative.parent == Path("Transcripts") and re.fullmatch(r"[0-9a-f]{64}\.md", relative.name)
-    for number in count(1):
+    number = 0
+    while True:
+        number += 1
         if generated:
             # The transcript header links to ../../Sources/Originals from a depth of two.
             version = "" if number == 1 else f" ({number})"
@@ -75,7 +86,7 @@ def _target(root, incoming, digest):
             return target
 
 
-def _link_transcript(service, incoming, original):
+def _link_transcript(service: _Vault, incoming: Path, original: Path) -> None:
     """A generated receipt should still open its transcript after the Inbox copy moves."""
     root = _vault_root(service)
     if (incoming.parent != root / "Inbox/Transcripts" or incoming.suffix != ".md"
@@ -93,7 +104,7 @@ def _link_transcript(service, incoming, original):
     storage.replace_bytes(receipt, previous, updated)
 
 
-def _move(service, incoming, digest, target, original):
+def _move(service: _Vault, incoming: Path, digest: str, target: Path, original: Path) -> None:
     root = _vault_root(service)
     # Refuse a changed input and never replace a same-named archived version.
     if inbox_core.file_digest(incoming)[0] != digest:
@@ -115,7 +126,7 @@ def _move(service, incoming, digest, target, original):
     incoming.unlink()
 
 
-def finish_review(service, path, digest):
+def finish_review(service: _Vault, path: str, digest: str) -> dict[str, Any]:
     root = _vault_root(service)
     with storage.write_lock(root):
         checked = check_sources.check_after_intake(root, digest)
@@ -133,7 +144,7 @@ def finish_review(service, path, digest):
         return {"check": checked}
 
 
-def archive_inbox(root, *, apply=False, limit=10):
+def archive_inbox(root: Path | str, *, apply: bool = False, limit: int = 10) -> dict[str, Any]:
     resolved = inbox_core.ensure_inbox_folders(root)
     files, errors = [], []
     moved = 0

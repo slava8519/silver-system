@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping
 from html import escape
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from .source_html import render_source_lines
 
@@ -27,30 +27,30 @@ def read(root: Path, name: str, data: Mapping[str, Any], *, language: str | None
 
     if name == "issue-request":
         _fields(data, ("requestId",))
-        return cast("dict[str, Any]", reports.issue_request(root, data["requestId"]))
+        return reports.issue_request(root, data["requestId"])
     if name == "issues":
         _fields(data, optional=("limit", "offset", "seriesId", "match", "status"))
-        return cast("dict[str, Any]", reports.list_issues(
+        return reports.list_issues(
             root, series_id=data.get("seriesId"), match=data.get("match"), status=data.get("status"), **_page(data)
-        ))
+        )
     if name == "issue":
         _fields(data, ("id",))
-        return cast("dict[str, Any]", reports.get_issue(root, data["id"]))
+        return reports.get_issue(root, data["id"])
     if name == "templates":
         _fields(data, optional=("limit", "offset", "origin", "match"))
-        return cast("dict[str, Any]", reports.list_templates(
+        return reports.list_templates(
             root, origin=data.get("origin"), match=data.get("match"), language=language, **_page(data)
-        ))
+        )
     if name == "template":
         _fields(data, ("id",), ("version",))
         version = int(data["version"]) if "version" in data else None
-        return cast("dict[str, Any]", reports.get_template(root, data["id"], version=version, language=language))
+        return reports.get_template(root, data["id"], version=version, language=language)
     if name == "series" and "id" in data:
         _fields(data, ("id",))
-        return cast("dict[str, Any]", reports.get_series(root, data["id"]))
+        return reports.get_series(root, data["id"])
     if name == "series":
         _fields(data, optional=("limit", "offset", "dueOn"))
-        return cast("dict[str, Any]", reports.list_series(root, due_on=data.get("dueOn"), **_page(data)))
+        return reports.list_series(root, due_on=data.get("dueOn"), **_page(data))
     raise FileNotFoundError()
 
 
@@ -59,31 +59,31 @@ def write(root: Path, name: str, data: Mapping[str, Any], *, language: str | Non
 
     if name == "template":
         _fields(data, ("title", "audience", "guidance", "body"), ("id", "revision", "requestId"))
-        return cast("dict[str, Any]", reports.save_template(
+        return reports.save_template(
             root, title=data["title"], audience=data["audience"], guidance=data["guidance"],
             body=data["body"], id=data.get("id"), revision=data.get("revision"),
             request_id=data.get("requestId"), language=language,
-        ))
+        )
     if name == "series":
         _fields(data, ("title", "templateId", "cadence", "start"), ("requestId",))
-        return cast("dict[str, Any]", reports.create_series(
+        return reports.create_series(
             root, title=data["title"], template_id=data["templateId"], cadence=data["cadence"],
             start=data["start"], request_id=data.get("requestId"), language=language,
-        ))
+        )
     if name == "finalize":
         _fields(data, ("id", "revision"), ("reviewedUnavailable",))
-        return cast("dict[str, Any]", reports.finalize_issue(
+        return reports.finalize_issue(
             root, data["id"], revision=data["revision"], reviewed_unavailable=data.get("reviewedUnavailable")
-        ))
+        )
     if name == "edit":
         _fields(data, ("id", "revision", "body"), ("sources",))
-        return cast("dict[str, Any]", reports.edit_issue(
+        return reports.edit_issue(
             root, data["id"], revision=data["revision"], body=data["body"], sources=data.get("sources")
-        ))
+        )
     if name == "issue":
         _fields(data, ("title", "templateId", "templateVersion", "body"),
                 ("sources", "seriesId", "start", "end", "asOf", "requestId", "templateRevision", "draft", "draftAttempt", "retryRevision"))
-        return cast("dict[str, Any]", reports.save_issue(
+        return reports.save_issue(
             root, title=data["title"], template_id=data["templateId"],
             template_version=data["templateVersion"], body=data["body"], sources=data.get("sources"),
             template_revision=data.get("templateRevision"),
@@ -91,7 +91,7 @@ def write(root: Path, name: str, data: Mapping[str, Any], *, language: str | Non
             as_of=data.get("asOf"), draft=data.get("draft", False),
             request_id=data.get("requestId"), draft_attempt=data.get("draftAttempt"),
             retry_revision=data.get("retryRevision"), language=language,
-        ))
+        )
     raise FileNotFoundError()
 
 

@@ -1,5 +1,12 @@
 """Bounded CLI views of the optional task and plan records."""
 
+from __future__ import annotations
+
+from pathlib import Path
+from argparse import ArgumentParser, Namespace, _SubParsersAction
+from typing import Any
+from ...planning.api import Planning
+
 import argparse
 import json
 import sys
@@ -7,17 +14,17 @@ import sys
 from ...core import api as core
 
 
-def _paging(parser):
+def _paging(parser: ArgumentParser) -> None:
     parser.add_argument("--limit", type=core.result_limit, default=10)
     parser.add_argument("--offset", type=core.offset, default=0)
 
 
-def _plans_page(result, args):
+def _plans_page(result: dict[str, Any], args: Namespace) -> dict[str, Any]:
     plans = core.page(result["plans"], args.limit, args.offset)
     return {**result, "plans": plans["items"], "plansTotal": plans["total"], "truncated": plans["truncated"]}
 
 
-def _schedule_command(commands):
+def _schedule_command(commands: _SubParsersAction[ArgumentParser]) -> None:
     schedule = commands.add_parser("task-schedule", help="показать согласованный срок, изменить прогноз или записать факт завершения")
     schedule.add_argument("task_id")
     action = schedule.add_mutually_exclusive_group()
@@ -37,7 +44,7 @@ def _schedule_command(commands):
     schedule.set_defaults(planning=True)
 
 
-def _schedule(root, planning, args):
+def _schedule(root: Path, planning: Planning, args: Namespace) -> dict[str, Any]:
     from ...planning.api import Schedule
 
     service = Schedule(root)
@@ -67,7 +74,7 @@ def _schedule(root, planning, args):
     return _plans_page(result, args)
 
 
-def add_commands(commands):
+def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     _schedule_command(commands)
     task = commands.add_parser("task-create", help="записать задачу с необязательными проектом и сроком")
     plan = commands.add_parser("plan-create", help="создать именованный план работ")
@@ -147,7 +154,7 @@ def add_commands(commands):
         parser.set_defaults(planning=True)
 
 
-def _dependency_command(root, args):
+def _dependency_command(root: Path, args: Namespace) -> dict[str, Any]:
     from ...planning.api import Dependencies
 
     service = Dependencies(root)
@@ -176,7 +183,7 @@ def _dependency_command(root, args):
     return {**result, "rows": rows, "rowsTotal": page["total"], "truncated": page["truncated"]}
 
 
-def run(root, args):
+def run(root: Path, args: Namespace) -> dict[str, Any]:
     from ...planning.api import Planning
 
     planning = Planning(root)
@@ -203,7 +210,7 @@ def run(root, args):
                 saved = gantt.edit({**data, "actor": "ai"}, accepted_manual_revision=args.accept_manual)
             else:
                 from ...planning.api import GanttGroups
-                saved = GanttGroups(root).edit(data.pop("planId", None), kind, data.get("id"),
+                saved = GanttGroups(root).edit(data.pop("planId", ""), kind, data.get("id", ""),
                                                {**data, "actor": "ai"}, accepted_manual_revision=args.accept_manual)
             return {key: saved[key] for key in ("id", "path", "revision", "latestTotal")}
         if args.kind != "task":
@@ -237,7 +244,7 @@ def run(root, args):
                     if (not args.project or item["project"] == args.project)
                     and (not args.direction or item["direction"] == args.direction))
         else:
-            rows = planning.plans()
+            rows = (item for item in planning.plans())
         query = core.normalize(args.match.strip())
         result = core.page((item for item in rows if query in core.normalize(item["title"])), args.limit, args.offset)
         for item in result["items"]:

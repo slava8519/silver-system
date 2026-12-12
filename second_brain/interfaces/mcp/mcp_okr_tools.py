@@ -253,11 +253,11 @@ def okr_activity_action(
             end=optional_str(args, "end"),
             direction=optional_str(args, "direction"),
             plan_id=optional_str(args, "plan_id") or optional_str(args, "id"),
-            limit=limit,
-            offset=offset,
+            limit=None if compact else limit,
+            offset=0 if compact else offset,
         )
         if compact:
-            return mcp_plan_budgets.budget_unpackaged_activity(res, max_chars=budget)
+            return mcp_plan_budgets.budget_unpackaged_activity(res, max_chars=budget, limit=limit, offset=offset)
         return res
     suggestions = direction_analytics.work_suggestions(
         root,
@@ -265,11 +265,11 @@ def okr_activity_action(
         end=optional_str(args, "end"),
         direction=optional_str(args, "direction"),
         plan_id=optional_str(args, "plan_id") or optional_str(args, "id"),
-        limit=limit,
+        limit=None,
     )
-    if compact:
-        return mcp_plan_budgets.budget_work_suggestions(suggestions, max_chars=budget)
-    return suggestions
+    return mcp_plan_budgets.budget_work_suggestions(
+        suggestions, max_chars=budget if compact else max_chars, limit=limit, offset=offset, compact=compact,
+    )
 
 
 def tool_okr_manage(root: Path, args: dict[str, Any], *, default_compact: bool = False) -> dict[str, Any]:
@@ -292,13 +292,13 @@ def tool_okr_manage(root: Path, args: dict[str, Any], *, default_compact: bool =
     if action == "show":
         return okr_show(service, args, limit=limit, offset=offset, compact=compact)
     if action == "create_objective":
-        created_obj: dict[str, Any] = service.create_objective(
+        created_obj = service.create_objective(
             require_str(args, "title"),
             plan_id=require_str(args, "plan_id"),
             direction=require_str(args, "direction"),
             request_id=optional_str(args, "request_id"),
         )
-        return created_obj
+        return dict(created_obj)
     if action == "create_kr":
         created_kr: dict[str, Any] = service.create(
             require_str(args, "title"),

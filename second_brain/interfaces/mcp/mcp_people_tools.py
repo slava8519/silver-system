@@ -8,27 +8,16 @@ from typing import Any
 from . import mcp_budgets, mcp_compact
 from ...core import api as brief
 from ...inbox import api as inbox
-from .mcp_schemas import int_param, optional_bool, optional_str, request_id, require_bool, require_str
+from .mcp_arguments import int_arg
+from .mcp_schemas import optional_bool, optional_str, request_id, require_bool, require_str
 from ...people import api as people_api
 from ...projects import api as direction_analytics
 
 
-def _int_arg(
-    args: dict[str, Any],
-    key: str,
-    default: int,
-    *,
-    minimum: int | None = None,
-    maximum: int | None = None,
-) -> int:
-    value = int_param(args, key, default, minimum=minimum, maximum=maximum)
-    return default if value is None else value
-
-
 def people_person_action(root: Path, action: str, args: dict[str, Any]) -> dict[str, Any]:
     if action == "list":
-        limit = _int_arg(args, "limit", 20, minimum=1, maximum=100)
-        offset = _int_arg(args, "offset", 0, minimum=0)
+        limit = int_arg(args, "limit", 20, minimum=1, maximum=100)
+        offset = int_arg(args, "offset", 0, minimum=0)
         listed: dict[str, Any] = people_api.list_people(
             root,
             match=optional_str(args, "match") or "",
@@ -43,8 +32,8 @@ def people_person_action(root: Path, action: str, args: dict[str, Any]) -> dict[
         )
         return listed
     if action == "show":
-        limit = _int_arg(args, "limit", 10, minimum=1, maximum=100)
-        offset = _int_arg(args, "offset", 0, minimum=0)
+        limit = int_arg(args, "limit", 10, minimum=1, maximum=100)
+        offset = int_arg(args, "offset", 0, minimum=0)
         direction = optional_str(args, "direction")
         personal = optional_bool(args, "personal", False)
         include_history = optional_bool(args, "history", False)
@@ -117,7 +106,7 @@ def people_org_action(
     default_compact: bool,
 ) -> dict[str, Any]:
     if action == "org_tree":
-        depth = _int_arg(args, "depth", 3, minimum=1, maximum=12)
+        depth = int_arg(args, "depth", 3, minimum=1, maximum=12)
         compact = optional_bool(args, "compact", default_compact)
         tree: dict[str, Any] = people_api.org_tree(
             root,
@@ -155,7 +144,7 @@ def people_org_action(
             plan_hash=optional_str(args, "plan_hash"),
         )
         return mcp_budgets.compact_org_sync_response(synced, compact=compact)
-    limit = _int_arg(args, "limit", 20, minimum=1, maximum=100)
+    limit = int_arg(args, "limit", 20, minimum=1, maximum=100)
     compact = optional_bool(args, "compact", default_compact)
     pkt = direction_analytics.person_review_packet(
         root,
@@ -208,8 +197,8 @@ def people_team_action(root: Path, action: str, args: dict[str, Any]) -> dict[st
             {k: created[k] for k in ("id", "name", "path", "placement", "status", "groupKind", "revision") if k in created}
         )
     if action == "teams":
-        limit = _int_arg(args, "limit", 20, minimum=1, maximum=100)
-        offset = _int_arg(args, "offset", 0, minimum=0)
+        limit = int_arg(args, "limit", 20, minimum=1, maximum=100)
+        offset = int_arg(args, "offset", 0, minimum=0)
         person_id = optional_str(args, "person")
         match = optional_str(args, "match") or ""
         page = (
@@ -219,8 +208,8 @@ def people_team_action(root: Path, action: str, args: dict[str, Any]) -> dict[st
         )
         return {**page, "items": [brief.named_card(t) for t in page["items"]]}
     if action == "team_show":
-        limit = _int_arg(args, "limit", 20, minimum=1, maximum=100)
-        offset = _int_arg(args, "offset", 0, minimum=0)
+        limit = int_arg(args, "limit", 20, minimum=1, maximum=100)
+        offset = int_arg(args, "offset", 0, minimum=0)
         team = service.show(require_str(args, "id"), limit=limit, offset=offset)
         return {**brief.named_card(team), "members": [brief.named_card(m) for m in team["members"]]}
     if action == "team_member":
@@ -270,8 +259,8 @@ def people_team_action(root: Path, action: str, args: dict[str, Any]) -> dict[st
             }
         )
     if action == "owner_context":
-        limit = _int_arg(args, "limit", 10, minimum=1, maximum=100)
-        offset = _int_arg(args, "offset", 0, minimum=0)
+        limit = int_arg(args, "limit", 10, minimum=1, maximum=100)
+        offset = int_arg(args, "offset", 0, minimum=0)
         changes = {key: args[key] for key in ("owner", "team") if key in args}
         if changes:
             revision = require_str(args, "revision")

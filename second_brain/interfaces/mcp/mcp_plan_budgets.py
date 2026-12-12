@@ -2,59 +2,60 @@
 
 from __future__ import annotations
 
+from itertools import islice
 from typing import Any, Mapping, Sequence
 
+from ...planning.api import filter_plan_scope, outline
 from . import mcp_budgets, mcp_compact
 
 DEFAULT_PLAN_MAX_CHARS = 8800
 
 
-def _clip_utf8(text: str, max_bytes: int) -> tuple[str, bool]:
-    if len(text.encode("utf-8")) <= max_bytes:
-        return text, False
-    cut = text
-    while len(cut.encode("utf-8")) > max(40, max_bytes - 4) and len(cut) > 16:
-        cut = cut[: max(16, int(len(cut) * 0.78))]
-    return cut.rstrip() + "…", True
-
-
 def budget_inbox_excerpt(payload: Mapping[str, Any], *, max_chars: int = DEFAULT_PLAN_MAX_CHARS) -> dict[str, Any]:
-    """Fit inbox_read/manage(read | original) response into max_chars while updating nextStart."""
+    """Fit complete lines first, then resume a long first line at its exact Unicode column."""
     out = dict(payload)
-    if mcp_budgets.json_utf8_bytes(out) <= max_chars:
+    if _fits(out, max_chars):
         return out
     rows = list(out.get("lines") or ())
     if not rows:
+        _require_fit(out, max_chars)
         return out
 
-    shell = {k: v for k, v in out.items() if k != "lines"}
-    shell["lines"] = []
-    shell["truncated"] = True
-    shell["budgetTruncated"] = True
-    shell["nextStart"] = int(rows[-1]["n"]) + 1
-    used = mcp_budgets.json_utf8_bytes(shell)
+    def page(count: int) -> dict[str, Any]:
+        result = {**out, "lines": rows[:count], "budgetTruncated": True}
+        if count < len(rows):
+            result.update(truncated=True, nextStart=rows[count]["n"])
+        return result
 
-    kept: list[dict[str, Any]] = []
-    for idx, row in enumerate(rows):
-        row_b = mcp_budgets.json_utf8_bytes(row) + (1 if idx > 0 else 0)
-        if kept and used + row_b > max_chars:
-            break
-        kept.append(dict(row))
-        used += row_b
+    # Full result already failed. Find the largest prefix with the cursor included.
+    lo, hi = 0, len(rows) - 1
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if _fits(page(mid), max_chars):
+            lo = mid
+        else:
+            hi = mid - 1
+    if lo:
+        return page(lo)
 
-    if len(kept) == 1 and used > max_chars:
-        avail = max(80, max_chars - mcp_budgets.json_utf8_bytes(shell) - 40)
-        clipped, did_clip = _clip_utf8(str(kept[0].get("text") or ""), avail)
-        if did_clip:
-            kept[0]["text"] = clipped
-            out["lineTruncated"] = True
+    first = rows[0]
+    text = first["text"]
+    start = first.get("column", 1)
 
-    out["lines"] = kept
-    if len(kept) < len(rows):
-        out["truncated"] = True
-        out["budgetTruncated"] = True
-        out["nextStart"] = int(kept[-1]["n"]) + 1
-    return out
+    def fragment(length: int) -> dict[str, Any]:
+        row = {**first, "text": text[:length], "nextColumn": start + length}
+        return {**page(1), "lineTruncated": True, "lines": [row]}
+
+    lo, hi = 0, len(text) - 1
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if _fits(fragment(mid), max_chars):
+            lo = mid
+        else:
+            hi = mid - 1
+    if not lo:
+        raise ValueError("max_chars is too small for a line and its cursor.")
+    return fragment(lo)
 
 
 def budget_inbox_rules(
@@ -124,6 +125,7 @@ def budget_inbox_rules(
         out["nextOffset"] = offset + len(kept)
     if budget_truncated:
         out["budgetTruncated"] = True
+    _require_fit(out, max_chars)
     return out
 
 
@@ -160,46 +162,13 @@ def _shrink_objectives(objectives: Sequence[Mapping[str, Any]]) -> list[dict[str
     return compact_goals
 
 
-def _filter_plan_scope(
-    objectives: list[dict[str, Any]],
-    items: list[dict[str, Any]],
-    *,
-    direction: str | None,
-    objective_id: str | None,
-    result_id: str | None,
-    project_id: str | None,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    filtered_goals = objectives
-    if direction is not None:
-        filtered_goals = [g for g in filtered_goals if g.get("direction") == direction]
-    if objective_id is not None:
-        filtered_goals = [g for g in filtered_goals if g.get("id") == objective_id]
-    if result_id is not None:
-        narrowed: list[dict[str, Any]] = []
-        for g in filtered_goals:
-            matches = [r for r in (g.get("results") or ()) if r.get("id") == result_id]
-            if matches:
-                narrowed.append({**g, "results": matches})
-        filtered_goals = narrowed
+def _fits(payload: dict[str, Any], max_chars: int | None) -> bool:
+    return max_chars is None or mcp_budgets.json_utf8_bytes(payload) <= max_chars
 
-    scoped_task_ids: set[str] | None = None
-    if objective_id is not None or result_id is not None:
-        scoped_task_ids = set()
-        for g in filtered_goals:
-            for r in g.get("results") or ():
-                for tid in r.get("taskIds") or ():
-                    scoped_task_ids.add(str(tid))
 
-    filtered_items: list[dict[str, Any]] = []
-    for item in items:
-        if direction is not None and item.get("direction") != direction:
-            continue
-        if project_id is not None and item.get("project") != project_id:
-            continue
-        if scoped_task_ids is not None and str(item.get("id")) not in scoped_task_ids:
-            continue
-        filtered_items.append(item)
-    return filtered_goals, filtered_items
+def _require_fit(payload: dict[str, Any], max_chars: int | None) -> None:
+    if not _fits(payload, max_chars):
+        raise ValueError("max_chars is too small for one complete entry. Increase the UTF-8 byte budget.")
 
 
 def budget_plan_view(
@@ -210,190 +179,142 @@ def budget_plan_view(
     result_id: str | None = None,
     project_id: str | None = None,
     include_objectives: bool | None = None,
-    limit: int = 20,
+    objectives_offset: int | None = None,
+    limit: int | None = 20,
     offset: int = 0,
-    max_chars: int = DEFAULT_PLAN_MAX_CHARS,
+    compact: bool = True,
+    max_chars: int | None = DEFAULT_PLAN_MAX_CHARS,
 ) -> dict[str, Any]:
-    """Filter, paginate, and byte-budget compact plan_read(view) so active plans stay <= max_chars."""
-    compacted: dict[str, Any] = mcp_compact.compact_plan_view(raw_view)
-    if raw_view.get("revision") is not None:
-        compacted["revision"] = raw_view["revision"]
-
-    raw_goals = list(compacted.get("objectives") or ())
-    raw_items = list(compacted.get("items") or ())
-    goals, items = _filter_plan_scope(
-        raw_goals,
-        raw_items,
-        direction=direction,
-        objective_id=objective_id,
-        result_id=result_id,
-        project_id=project_id,
+    """Scope before paging. Explicit objectives_offset requests the separate goals stream."""
+    goals, items = filter_plan_scope(
+        list(raw_view.get("objectives") or ()), list(raw_view.get("items") or ()),
+        direction=direction, objective_id=objective_id, result_id=result_id, project_id=project_id,
     )
+    goals_only = objectives_offset is not None
+    if goals_only and include_objectives is False:
+        raise ValueError("objectives_offset requires include_objectives.")
+    show = goals_only or (include_objectives if include_objectives is not None else offset == 0)
+    start = objectives_offset or 0
+    selected = [] if goals_only else items[offset:None if limit is None else offset + limit]
+    scoped = {**raw_view, "items": selected, "objectives": goals}
+    view = mcp_compact.compact_plan_view(scoped) if compact else scoped
+    base = {k: v for k, v in view.items() if k not in ("tree", "items", "objectives", "gaps")}
+    if raw_view.get("revision") is not None:
+        base["revision"] = raw_view["revision"]
+    goal_rows = _shrink_objectives(goals) if compact else goals
+    rows = view["items"]
 
-    show_goals = (offset == 0) if include_objectives is None else include_objectives
-    out: dict[str, Any] = {
-        k: v
-        for k, v in compacted.items()
-        if k not in ("objectives", "items", "gaps")
-    }
-    if show_goals:
-        shrunk_goals = _shrink_objectives(goals)
-        # Keep objectives within 45% of budget so items always have generous room
-        goal_cap = int(max_chars * 0.45)
-        kept_goals: list[dict[str, Any]] = []
-        g_used = 0
-        for idx, g in enumerate(shrunk_goals):
-            gb = mcp_budgets.json_utf8_bytes(g) + (1 if idx > 0 else 0)
-            if kept_goals and g_used + gb > goal_cap:
+    def page(count: int, n_goals: int) -> dict[str, Any]:
+        out = {**base, "itemsTotal": len(items), "objectivesTotal": len(goals)}
+        if show:
+            out.update(objectives=goal_rows[start:start+n_goals], objectivesOffset=start)
+            if start + n_goals < len(goals):
+                out.update(objectivesTruncated=True, nextObjectivesOffset=start+n_goals)
+        else:
+            out["objectivesOmitted"] = True
+        if goals_only:
+            out["objectivesOnly"] = True
+        else:
+            out.update(items=rows[:count], offset=offset, total=count, truncated=offset+count < len(items))
+            if out["truncated"]:
+                out["nextOffset"] = offset+count
+            if count < len(rows):
+                out["budgetTruncated"] = True
+            if not compact:
+                out["tree"] = outline({"items": rows[:count], "objectives": goals if show else []})
+        return out
+
+    # Reserve one whole task before including optional goals. An explicit goals
+    # page must advance even when the first goal needs the full byte budget.
+    n = min(len(rows), 1)
+    g = 0
+    if show:
+        end = len(goals) if not goals_only or limit is None else min(len(goals), start+limit)
+        if max_chars is None:
+            g = max(0, end-start)
+        else:
+            for i in range(start, end):
+                if not _fits(page(n, g+1), max_chars):
+                    break
+                g += 1
+            if goals_only and start < len(goals) and not g:
+                _require_fit(page(0, 1), max_chars)
+    if max_chars is None:
+        return page(len(rows), g)
+    while n < len(rows) and _fits(page(n+1, g), max_chars):
+        n += 1
+    result = page(n, g)
+    _require_fit(result, max_chars)
+    return result
+
+
+def budget_columns(
+    payload: Mapping[str, Any], keys: Sequence[str], *, offset: int, limit: int, max_chars: int | None,
+) -> dict[str, Any]:
+    """Page a stable round-robin stream. Count only complete records across all columns."""
+    columns = {key: payload.get(key) or [] for key in keys}
+    total = sum(len(rows) for rows in columns.values())
+    stream = ((key, rows[i]) for i in range(max(map(len, columns.values())))
+              for key, rows in columns.items() if i < len(rows))
+    out: dict[str, Any] = {**payload, "offset": offset}
+    for key, rows in columns.items():
+        out[key] = []
+        out[key + "Total"] = len(rows)
+
+    def metadata(count: int, trimmed: bool = False) -> dict[str, Any]:
+        result = {**out, "truncated": offset+count < total, "totalReturned": count}
+        if result["truncated"]:
+            result["nextOffset"] = offset+count
+        if trimmed:
+            result["budgetTruncated"] = True
+        return result
+
+    kept = 0
+    for key, row in islice(stream, offset, offset+limit):
+        out[key].append(row)
+        if not _fits(metadata(kept+1, offset+kept+1 < total), max_chars):
+            if not kept:
+                _require_fit(metadata(1), max_chars)
+                kept += 1
                 break
-            kept_goals.append(g)
-            g_used += gb
-        out["objectives"] = kept_goals
-        out["objectivesTotal"] = len(goals)
-        if len(kept_goals) < len(goals):
-            out["objectivesTruncated"] = True
-    else:
-        out["objectivesTotal"] = len(goals)
-        out["objectivesOmitted"] = True
-
-    sliced = items[offset : offset + limit]
-    probe_shell = {
-        **out,
-        "items": [],
-        "total": len(sliced),
-        "itemsTotal": len(items),
-        "offset": offset,
-        "truncated": True,
-        "nextOffset": offset + len(sliced),
-        "budgetTruncated": True,
-    }
-    used = mcp_budgets.json_utf8_bytes(probe_shell)
-    kept_items: list[dict[str, Any]] = []
-    budget_truncated = False
-    for idx, item in enumerate(sliced):
-        ib = mcp_budgets.json_utf8_bytes(item) + (1 if idx > 0 else 0)
-        if kept_items and used + ib > max_chars:
-            budget_truncated = True
-            break
-        kept_items.append(item)
-        used += ib
-
-    truncated = budget_truncated or (offset + len(kept_items)) < len(items)
-    out["items"] = kept_items
-    out["total"] = len(kept_items)
-    out["itemsTotal"] = len(items)
-    out["offset"] = offset
-    out["truncated"] = truncated
-    if truncated:
-        out["nextOffset"] = offset + len(kept_items)
-    if budget_truncated:
-        out["budgetTruncated"] = True
-    return out
-
-
-def _waterfill_two_lists(
-    base: dict[str, Any],
-    key_a: str,
-    list_a: Sequence[dict[str, Any]],
-    key_b: str,
-    list_b: Sequence[dict[str, Any]],
-    *,
-    max_chars: int,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
-    shell = {
-        **base,
-        key_a: [],
-        key_b: [],
-        f"{key_a}Total": len(list_a),
-        f"{key_b}Total": len(list_b),
-        "truncated": True,
-        "budgetTruncated": True,
-    }
-    avail = max(400, max_chars - mcp_budgets.json_utf8_bytes(shell))
-    kept_a: list[dict[str, Any]] = []
-    kept_b: list[dict[str, Any]] = []
-    used = 0
-    idx_a = 0
-    idx_b = 0
-    # Alternate taking items from both lists so neither list starves the other
-    while idx_a < len(list_a) or idx_b < len(list_b):
-        progressed = False
-        if idx_a < len(list_a):
-            cand_a = list_a[idx_a]
-            cb = mcp_budgets.json_utf8_bytes(cand_a) + (1 if kept_a else 0)
-            if used + cb <= avail or (not kept_a and not kept_b):
-                kept_a.append(cand_a)
-                used += cb
-                idx_a += 1
-                progressed = True
-        if idx_b < len(list_b):
-            cand_b = list_b[idx_b]
-            cb = mcp_budgets.json_utf8_bytes(cand_b) + (1 if kept_b else 0)
-            if used + cb <= avail or (not kept_b and not kept_a):
-                kept_b.append(cand_b)
-                used += cb
-                idx_b += 1
-                progressed = True
-        if not progressed:
-            break
-    trimmed = len(kept_a) < len(list_a) or len(kept_b) < len(list_b)
-    return kept_a, kept_b, trimmed
+            out[key].pop()
+            return metadata(kept, True)
+        kept += 1
+    page = metadata(kept)
+    _require_fit(page, max_chars)
+    return page
 
 
 def budget_work_suggestions(
-    payload: Mapping[str, Any],
-    *,
-    max_chars: int = DEFAULT_PLAN_MAX_CHARS,
+    payload: Mapping[str, Any], *, max_chars: int | None = DEFAULT_PLAN_MAX_CHARS,
+    limit: int = 20, offset: int = 0, compact: bool = True,
 ) -> dict[str, Any]:
-    """Fit compact work_suggestions into max_chars using balanced water-filling across both candidate lists."""
-    compacted: dict[str, Any] = mcp_compact.compact_work_suggestions(payload)
-    if mcp_budgets.json_utf8_bytes(compacted) <= max_chars:
-        return compacted
-    proj_cands = list(compacted.get("projectCandidates") or ())
-    okr_cands = list(compacted.get("okrCandidates") or ())
-    base = {k: v for k, v in compacted.items() if k not in ("projectCandidates", "okrCandidates")}
-    kept_p, kept_o, trimmed = _waterfill_two_lists(
-        base, "projectCandidates", proj_cands, "okrCandidates", okr_cands, max_chars=max_chars,
-    )
-    out = {
-        **base,
-        "projectCandidates": kept_p,
-        "okrCandidates": kept_o,
-        "projectCandidatesTotal": len(proj_cands),
-        "okrCandidatesTotal": len(okr_cands),
-    }
-    if trimmed:
-        out["truncated"] = True
-        out["budgetTruncated"] = True
-    return out
+    """Return both candidate types with one cursor, before either list is truncated."""
+    shaped = mcp_compact.compact_work_suggestions(payload) if compact else payload
+    return budget_columns(shaped, ("projectCandidates", "okrCandidates"),
+                          offset=offset, limit=limit, max_chars=max_chars)
+
+
+def budget_offplan(
+    payload: Mapping[str, Any], *, max_chars: int, limit: int | None, offset: int,
+) -> dict[str, Any]:
+    """Page projects and tasks separately so a large single project is still readable."""
+    shaped: dict[str, Any] = mcp_compact.compact_offplan_gantt(payload)
+    keys = ("projects", "standaloneTasks", "items", "activeKeyResults", "directions", "activePlans")
+    if limit is None and not offset and _fits(shaped, max_chars):
+        return shaped
+    shaped["projects"] = [{k: v for k, v in row.items() if k != "tasks"} for row in shaped["projects"]]
+    shaped["tasksInItems"] = True
+    return budget_columns(shaped, keys, offset=offset, limit=limit or 10, max_chars=max_chars)
 
 
 def budget_unpackaged_activity(
-    payload: Mapping[str, Any],
-    *,
-    max_chars: int = DEFAULT_PLAN_MAX_CHARS,
+    payload: Mapping[str, Any], *, max_chars: int = DEFAULT_PLAN_MAX_CHARS,
+    limit: int = 20, offset: int = 0,
 ) -> dict[str, Any]:
-    """Fit compact unpackaged_activity into max_chars while keeping summary and balanced items/openDesk."""
-    compacted: dict[str, Any] = mcp_compact.compact_unpackaged_activity(payload)
-    if mcp_budgets.json_utf8_bytes(compacted) <= max_chars:
-        return compacted
-    items = list(compacted.get("items") or ())
-    desk = list(compacted.get("openDesk") or ())
-    base = {k: v for k, v in compacted.items() if k not in ("items", "openDesk")}
-    kept_i, kept_d, trimmed = _waterfill_two_lists(
-        base, "items", items, "openDesk", desk, max_chars=max_chars,
-    )
-    out = {
-        **base,
-        "items": kept_i,
-        "openDesk": kept_d,
-        "itemsReturned": len(kept_i),
-        "openDeskTotal": len(desk),
-    }
-    if trimmed:
-        out["truncated"] = True
-        out["budgetTruncated"] = True
-    return out
+    """Page open desk entries together with events without losing either tail."""
+    shaped = mcp_compact.compact_unpackaged_activity(payload)
+    return budget_columns(shaped, ("items", "openDesk"), offset=offset, limit=limit, max_chars=max_chars)
 
 
 def budget_paged_list(
@@ -405,12 +326,15 @@ def budget_paged_list(
 ) -> dict[str, Any]:
     """Fit any paginated {items, total, truncated} MCP response into max_chars with nextOffset."""
     out = dict(payload)
-    if mcp_budgets.json_utf8_bytes(out) <= max_chars:
-        return out
     rows = list(out.get(list_key) or ())
-    if not rows:
+    if out.get("truncated") and rows:
+        out["nextOffset"] = offset + len(rows)
+    if _fits(out, max_chars):
         return out
-    orig_total = int(out.get("total") or len(rows))
+    if not rows:
+        _require_fit(out, max_chars)
+        return out
+    orig_total = int(out.get("totalMatching") or out.get(list_key + "Total") or out.get("total") or len(rows))
     orig_truncated = bool(out.get("truncated"))
 
     shell = {
@@ -443,6 +367,7 @@ def budget_paged_list(
         out["nextOffset"] = offset + len(kept)
     if budget_truncated:
         out["budgetTruncated"] = True
+    _require_fit(out, max_chars)
     return out
 
 
@@ -492,8 +417,9 @@ def budget_task_show(
                 out[f"{hist_key}Total"] = len(hist)
 
     raw_latest = list(detail.get("latest") or ())
-    latest_total = int(detail.get("latestTotal") or len(raw_latest))
-    sliced = [_compact_task_entry(e) for e in raw_latest[offset : offset + limit]]
+    # all_entries also appends deletion markers for manual review. Only page live journal entries.
+    latest_total = int(detail.get("latestTotal", len(raw_latest)))
+    sliced = [_compact_task_entry(e) for e in raw_latest[offset : min(latest_total, offset + limit)]]
 
     probe_shell = {
         **out,
@@ -524,4 +450,5 @@ def budget_task_show(
         out["nextOffset"] = offset + len(kept)
     if budget_truncated:
         out["budgetTruncated"] = True
+    _require_fit(out, max_chars)
     return out

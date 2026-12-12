@@ -7,10 +7,10 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Mapping, cast
 
-from ..core import brief, state_store, storage
+from ..core import brief, project_layout, state_store, storage
 from . import cycles, dependencies, gantt_core, plan_core, planning
 from ..okr import api as okr_api
-from ..projects import direction_overview, project_layout, project_membership
+from ..project_records.api import included_projects, project_status_group
 from ..core.types import Record
 
 
@@ -132,8 +132,8 @@ def _index_tasks(
     task_rows_by_id: dict[str, dict[str, Any]] = {}
     project_directions = {pid: rec.get("direction") for pid, (_, rec) in all_projects.items()}
     sources_cache: dict[Path, Any] = {}
-    for t_path, _, t_rec, _ in planning_svc.entries("task"):
-        task_cards[t_rec["id"]] = (t_path, t_rec)
+    for task_path, _, task, _ in planning_svc.entries("task"):
+        task_cards[task["id"]] = (task_path, task)
     for tid, (t_path, t_rec) in task_cards.items():
         row: dict[str, Any] = planning_svc.task_summary(t_path, t_rec, project_directions)
         row.update(
@@ -152,7 +152,7 @@ def _index_tasks(
 def _collect_active_plans(
     root: Path,
     planning_svc: planning.Planning,
-    project_cache: Mapping[str, dict[str, Any]],
+    project_cache: dict[str, dict[str, Any]],
     task_rows_by_id: Mapping[str, dict[str, Any]],
 ) -> tuple[dict[str, tuple[Path, Record]], set[str], set[str], set[str], set[str]]:
     active_plan_records: dict[str, tuple[Path, Record]] = {}
@@ -173,7 +173,7 @@ def _collect_active_plans(
         pid = p_rec["id"]
         active_plan_ids.add(pid)
         active_plan_records[pid] = (p_path, p_rec)
-        for inc in project_membership.included_projects(root, p_rec, project_cache):
+        for inc in included_projects(root, p_rec, project_cache):
             planned_project_ids.add(inc["id"])
         for tid in planning_svc.member_ids(p_rec):
             planned_task_ids.add(tid)
@@ -188,16 +188,17 @@ def _collect_active_krs(
     results_svc: okr_api.KeyResults,
     active_plan_ids: set[str],
     active_plan_records: Mapping[str, tuple[Path, Record]],
-    project_cache: Mapping[str, dict[str, Any]],
+    project_cache: dict[str, dict[str, Any]],
     task_rows_by_id: Mapping[str, dict[str, Any]],
     planned_project_ids: set[str],
     planned_task_ids: set[str],
 ) -> tuple[list[dict[str, Any]], dict[str, int], dict[str, list[dict[str, Any]]]]:
     obj_by_plan: defaultdict[str, list[dict[str, Any]]] = defaultdict(list)
     obj_by_id: dict[str, dict[str, Any]] = {}
-    for goal in results_svc.iter_objectives():
-        obj_by_plan[goal["planId"]].append(goal)
-        obj_by_id[goal["id"]] = goal
+    for objective in results_svc.iter_objectives():
+        goal_row: dict[str, Any] = dict(objective)
+        obj_by_plan[goal_row["planId"]].append(goal_row)
+        obj_by_id[goal_row["id"]] = goal_row
 
     active_krs: list[dict[str, Any]] = []
     plan_kr_count: defaultdict[str, int] = defaultdict(int)
@@ -247,7 +248,7 @@ def _build_offplan_projects(
         proj_dir = record.get("direction")
         if direction and proj_dir != direction:
             continue
-        status_group = direction_overview.project_status_group(record.get("status"))
+        status_group = project_status_group(record.get("status"))
         is_closed = status_group in ("done", "cancelled")
         if is_closed:
             completed_project_count += 1

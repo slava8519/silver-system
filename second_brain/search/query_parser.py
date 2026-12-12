@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 import re
-from typing import Iterable
+from typing import Callable, Iterable
 
-from ..core.text_utils import WORD_RE, normalize, word_stems
+from ..core.text_utils import STOP_WORDS, WORD_RE, normalize, stem_normalized_word, word_stems
 
 _MAX_QUERY_LEN = 1000
 _QUOTED_RE = re.compile(r'"([^"]+)"')
@@ -180,41 +181,61 @@ def _contains_phrase(tokens: list[str], phrase: tuple[str, ...]) -> bool:
     return False
 
 
+def compile_scorer(parsed: ParsedQuery) -> Callable[[Iterable[str | None]], tuple[int, bool]]:
+    """Compile bounded caches scoped to one query. No card text survives the request.
+
+    Each term or phrase has one bit. OR across fields counts a hit once and
+    phrase matching stays within each field, even when titles/headings repeat.
+    """
+    stems = dict.fromkeys(s for branch in parsed.branches for s in branch.stems)
+    phrases = dict.fromkeys(p for branch in parsed.branches for p in branch.phrases)
+    stem_bits = {s: 1 << i for i, s in enumerate(stems)}
+    phrase_bits = {p: 1 << i for i, p in enumerate(phrases, len(stems))}
+    masks = tuple(
+        sum(stem_bits[s] for s in branch.stems) + sum(phrase_bits[p] for p in branch.phrases)
+        for branch in parsed.branches
+    )
+
+    @lru_cache(maxsize=16384)
+    def token_bit(word: str) -> int:
+        return 0 if word in STOP_WORDS else stem_bits.get(stem_normalized_word(word), 0)
+
+    def match_field(text: str) -> int:
+        tokens = WORD_RE.findall(normalize(text))
+        bits = 0
+        if stem_bits:
+            for word in tokens:
+                if len(word) <= 64:
+                    bits |= token_bit(word)
+                else:
+                    bits |= stem_bits.get(stem_normalized_word(word), 0)
+        for phrase, mask in phrase_bits.items():
+            if _contains_phrase(tokens, phrase):
+                bits |= mask
+        return bits
+
+    cached_field = lru_cache(maxsize=4096)(match_field)
+
+    def score(texts: Iterable[str | None]) -> tuple[int, bool]:
+        found = 0
+        for text in texts:
+            if text:
+                found |= cached_field(text) if len(text) <= 384 else match_field(text)
+        if not found:
+            return 0, False
+        # bin().count() also supports Python 3.9 (before int.bit_count).
+        if len(masks) == 1:
+            return bin(found).count("1"), found == masks[0]
+        best, full = 0, False
+        for mask in masks:
+            hits = found & mask
+            best = max(best, bin(hits).count("1"))
+            full |= hits == mask
+        return best, full
+
+    return score
+
+
 def score_branch_hits(parsed: ParsedQuery, texts: Iterable[str | None]) -> tuple[int, bool]:
-    """Return (best_branch_hit_count, any_full_branch_matched) across supplied text fields."""
-    if not parsed.branches:
-        return 0, False
-    needed_stems: set[str] = set()
-    need_tokens = False
-    for br in parsed.branches:
-        needed_stems.update(br.stems)
-        if br.phrases:
-            need_tokens = True
-
-    found_stems: set[str] = set()
-    token_lists: list[list[str]] = []
-    for text in texts:
-        if not text:
-            continue
-        if needed_stems:
-            for stem in word_stems(text):
-                if stem in needed_stems:
-                    found_stems.add(stem)
-        if need_tokens:
-            token_lists.append(WORD_RE.findall(normalize(text)))
-
-    best_hits = 0
-    any_full = False
-    for br in parsed.branches:
-        stem_hits = sum(1 for s in br.stems if s in found_stems)
-        phrase_hits = 0
-        if br.phrases:
-            for ph in br.phrases:
-                if any(_contains_phrase(toks, ph) for toks in token_lists):
-                    phrase_hits += 1
-        hits = stem_hits + phrase_hits
-        if hits > best_hits:
-            best_hits = hits
-        if br.weight > 0 and hits >= br.weight:
-            any_full = True
-    return best_hits, any_full
+    """Return (best_branch_hit_count, any_full_branch_matched) for one standalone record."""
+    return compile_scorer(parsed)(texts)

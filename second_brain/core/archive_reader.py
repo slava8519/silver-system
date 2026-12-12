@@ -11,7 +11,7 @@ from typing import Any, Iterator, Mapping, Sequence
 from urllib.parse import quote, unquote
 
 from . import state_store, storage
-from ..projects import project_layout
+from . import project_layout
 from .markdown_sections import fenced_lines
 
 
@@ -157,7 +157,9 @@ def original_citation(record: Mapping[str, Any], number: int, ref: str | None) -
     return None
 
 
-def _read(root: Path, owner_path: Path, owner: Mapping[str, Any], relative: str, pointer: Mapping[str, Any]) -> dict[str, Any]:
+def _read(
+    root: Path, owner_path: Path, owner: Mapping[str, Any], relative: str, pointer: Mapping[str, Any],
+) -> dict[str, Any]:
     raw = storage.inside_vault(root, relative).read_bytes()
     digest = sha256(raw).hexdigest()
     text = raw.decode("utf-8")
@@ -217,7 +219,9 @@ def _read(root: Path, owner_path: Path, owner: Mapping[str, Any], relative: str,
             "archiveOrigin": origin, "raw": text, "body": body, "body_start": body_start, "field_lines": {}}
 
 
-def read_path(root: str | Path, path: str | PurePath, *, owner: tuple[Path, Mapping[str, Any]] | None = None) -> dict[str, Any]:
+def read_path(
+    root: str | Path, path: str | PurePath, *, owner: tuple[Path, Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
     root = Path(root).resolve()
     path = Path(path)
     relative = (path.relative_to(root) if path.is_absolute() else path).as_posix()
@@ -249,7 +253,9 @@ def by_id(root: str | Path, identifier: str) -> dict[str, Any]:
     return read_path(root, base / owner_folder(owner_id) / (stem + ".md"))
 
 
-def parts(root: str | Path, path: Path, owner: Mapping[str, Any], *, warnings: list[str] | None = None) -> Iterator[tuple[Path, dict[str, Any]]]:
+def parts(
+    root: str | Path, path: Path, owner: Mapping[str, Any], *, warnings: list[str] | None = None,
+) -> Iterator[tuple[Path, dict[str, Any]]]:
     for relative, pointer in pointers(owner, root=root).items():
         try:
             archived = _read(Path(root), path, owner, relative, pointer)
@@ -383,7 +389,9 @@ def citation_line(
     return possible[0]
 
 
-def _retained_start(lines: Mapping[int, tuple[str, Mapping[str, Any], int]], span: Mapping[str, Any], intact: bool) -> int | None:
+def _retained_start(
+    lines: Mapping[int, tuple[str, Mapping[str, Any], int]], span: Mapping[str, Any], intact: bool,
+) -> int | None:
     """Find the authenticated original passage in a possibly edited, sparse revision."""
     width = span["end"] - span["start"] + 1
     if width < 1 or width > len(lines):
@@ -410,7 +418,9 @@ def _retained_start(lines: Mapping[int, tuple[str, Mapping[str, Any], int]], spa
     return found
 
 
-def revision_line(root: Path, path: Path, project: Mapping[str, Any], revision: str, number: int) -> tuple[str, Mapping[str, Any], int] | None:
+def revision_line(
+    root: Path, path: Path, project: Mapping[str, Any], revision: str, number: int,
+) -> tuple[str, Mapping[str, Any], int] | None:
     """Reconstruct the cited source coordinate, keeping its actual present-day location."""
     groups: dict[str, list[tuple[str, dict[str, Any]]]] = {}
     for relative, pointer in pointers(project, root=root).items():

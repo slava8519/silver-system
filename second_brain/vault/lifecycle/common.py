@@ -41,6 +41,7 @@ ALL_TYPES: dict[str, tuple[str, ...]] = {
     "plan": (cycle_snapshots.CYCLE_SEAL,),
     "objective": ("plan_id",),
     "key_result": KR_FIELDS,
+    "report_issue": storage.REPORT_ISSUE_FIELDS,
     "gantt_group": GROUP_FIELDS,
     "person": (),
     "team": (),
@@ -51,6 +52,7 @@ LINK_PATTERN = (
     r'''(?P<title>\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)'''
 )
 INLINE_OR_LINK = re.compile(r"(?<!`)(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`)|" + LINK_PATTERN)
+LINKS_WITH_WIKI = re.compile(INLINE_OR_LINK.pattern + r"|(?<!\\)\[\[(?P<wiki>[^\[\]\n]+)\]\]")
 SEALED_BLOCKS: tuple[tuple[str, str], ...] = (
     ("<!-- brain-cycle: ", "<!-- /brain-cycle -->"),
     ("<!-- brain-cycle-projects -->", "<!-- /brain-cycle-projects -->"),
@@ -344,6 +346,28 @@ def rewrite_links_in_text(
             nonlocal changed
             if match.group("ticks") is not None:
                 return match.group(0)
+            if match["wiki"]:
+                # A bare wiki name may belong to another folder. Only rewrite an explicit path.
+                destination, sep, label = match["wiki"].partition("|")
+                target, hash_mark, anchor = destination.partition("#")
+                if not old_target_rel or not new_target_path or "/" not in target or target.startswith("/"):
+                    return match[0]
+                local = target.startswith(("../", "./"))
+                base = old_src_dir if local else root
+                relative = resolve_relative_link(root, base, target)
+                if relative is None:
+                    return match[0]
+                has_suffix = target.lower().endswith(".md")
+                known = relative[0] if has_suffix else relative[0] + ".md"
+                if known != old_target_rel:
+                    return match[0]
+                updated = Path(os.path.relpath(new_target_path, new_src_dir if local else root)).as_posix()
+                if not has_suffix:
+                    updated = updated[:-3]
+                if local and not updated.startswith("../"):
+                    updated = "./" + updated
+                changed = True
+                return f"[[{updated}{hash_mark}{anchor}{sep}{label}]]"
             label_bracket = match.group("label")
             bracketed = match.group("bracketed")
             plain = match.group("plain")
@@ -370,7 +394,7 @@ def rewrite_links_in_text(
                 changed = True
             return rebuilt
 
-        return INLINE_OR_LINK.sub(replace_match, content)
+        return LINKS_WITH_WIKI.sub(replace_match, content)
 
     output = [header_text] if header_text else []
     for offset, raw_line in enumerate(body_lines):

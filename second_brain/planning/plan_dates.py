@@ -1,5 +1,10 @@
 """Preview and record a change to the single due date shared by a task's plans."""
 
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Mapping
+
 import hashlib
 import json
 import re
@@ -14,7 +19,7 @@ _DATE = r"(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|без срока)"
 _ENTRY = re.compile(rf"- Срок: ({_DATE}) → ({_DATE}) <!-- brain-due:([0-9a-f]{{64}}) -->")
 
 
-def _legacy_history(record, path):
+def _legacy_history(record: Mapping[str, Any], path: str) -> list[dict[str, Any]]:
     changes = []
     seen = set()
     for number, line in enumerate(record["body"].splitlines(), record["body_start"]):
@@ -31,9 +36,9 @@ def _legacy_history(record, path):
     return changes
 
 
-def read_history(record, path, *, root=None):
+def read_history(record: Mapping[str, Any], path: str, *, root: Path | None = None) -> list[dict[str, Any]]:
     present, raw = state_store.get_domain(root, "task", record.get("id"), "dueHistory")
-    if present:
+    if present and root is not None:
         state_rel = state_store.relative_path(root, "task", record["id"])
         if not isinstance(raw, list):
             raise storage.ConflictError(f"Проверьте историю сроков в {state_rel}.")
@@ -56,16 +61,16 @@ def read_history(record, path, *, root=None):
     return _legacy_history(record, path)
 
 
-def _change_to_state(change):
+def _change_to_state(change: Mapping[str, Any]) -> dict[str, Any]:
     return {"before": change["before"], "after": change["after"], "revision": change["revision"]}
 
 
 class Deadlines:
-    def __init__(self, root):
+    def __init__(self, root: str | Path) -> None:
         self.planning = Planning(root)
         self.root = self.planning.root
 
-    def _preview(self, path, record, header, due):
+    def _preview(self, path: str, record: Mapping[str, Any], header: bytes, due: str | None) -> dict[str, Any]:
         before = validate_due(storage.editable_scalar(record, header, "due"))
         plans = [{key: plan[key] for key in ("id", "title", "path")}
                  for plan in self.planning.plans_for_task(record["id"])]
@@ -76,22 +81,23 @@ class Deadlines:
                 "due": before, "before": before, "after": due, "revision": revision,
                 "taskRevision": record["revision"], "plans": plans, "changed": before != due}
 
-    def preview(self, task_id, due):
+    def preview(self, task_id: str, due: str | None) -> dict[str, Any]:
         due = validate_due(due)
         path, _, record, header = self.planning.find("task", task_id)
         self._check_start(record, due)
         return self._preview(path.relative_to(self.root).as_posix(), record, header, due)
 
     @staticmethod
-    def _check_start(record, due):
-        if due and record.get("start") and due < validate_due(record["start"]):
+    def _check_start(record: Mapping[str, Any], due: str | None) -> None:
+        start = validate_due(record["start"]) if due and record.get("start") else None
+        if due and start and due < start:
             raise ValueError("Срок раньше начала задачи. Проверьте обе даты.")
 
-    def history(self, task_id):
+    def history(self, task_id: str) -> list[dict[str, Any]]:
         path, _, record, _ = self.planning.find("task", task_id)
         return read_history(record, path.relative_to(self.root).as_posix(), root=self.root)
 
-    def apply(self, task_id, due, revision):
+    def apply(self, task_id: str, due: str | None, revision: str) -> dict[str, Any]:
         due = validate_due(due)
         if not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{64}", revision):
             raise ValueError("Укажите версию из предварительного просмотра.")

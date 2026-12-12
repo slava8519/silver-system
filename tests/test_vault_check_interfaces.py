@@ -215,7 +215,7 @@ class VaultCheckInterfaces(unittest.TestCase):
     def test_postcommit_check_problem_keeps_the_browser_receipt_and_skips_capture(self):
         check = {"status": "incomplete", "scope": "source", "checked": {"cards": 0, "receipts": 0, "originals": 0},
                  "issues": {"total": 1, "items": [], "truncated": True}}
-        with patch("second_brain.vault.check_sources.check_after_intake", return_value=check) as diagnose:
+        with patch("second_brain.inbox.receipts_api.check_after_intake", return_value=check) as diagnose:
             area = storage.read_record(storage.create(self.root, "direction", "ИТ-проекты"))["id"]
             quote = "Передали документы."
             capture = self.request("/api/inbox/text", {"text": quote}, status=201)

@@ -1,10 +1,10 @@
 import {uiText} from "../shared/i18n.js";
 import {formatProjectStatus, projectStatusGroup} from "../shared/project-status.js";
 import {
-  dateText, dayOf, fitWindow, intervalEnd, progressText, progressValue,
-  scheduleMarks, scheduleState, timelineDates, zoomPeriod,
+  dateText, dayOf, fitWindow, progressText, progressValue,
+  scheduleState, timelineDates, zoomPeriod,
 } from "./gantt-axis.js";
-import {buildTimelineLane, renderProgressBand, renderTimeAxisHeader} from "./gantt-board.js";
+import {appendScheduleMarks, buildTimelineLane, renderProgressBand, renderTimeAxisHeader} from "./gantt-board.js";
 import {buildGanttLegend} from "./gantt-links.js";
 import {attachColResizer} from "./gantt-present.js";
 import {buildTimeGroup} from "./gantt-toolbar.js";
@@ -106,31 +106,6 @@ function renderPercentCell(ui, tr, value, {estimated = false, context = "", onEd
     cell.setAttribute("aria-label", cell.title);
   }
   return cell;
-}
-
-function appendScheduleMarks(ui, lane, row, period, value) {
-  const {node} = ui;
-  const signs = {
-    earlier: uiText("← Раньше"), later: uiText("Позже →"), outside: uiText("За пределами окна"),
-    undated: uiText("Без дат"), invalid: uiText("Проверить даты"),
-  };
-  const marks = scheduleMarks(row, period);
-  const range = marks.find(mark => mark.kind === "range");
-  if (range && !range.before) marks.push({kind: "start", at: range.at + 0.5 / period.size});
-  const soleStart = marks.length === 1 && marks[0].kind === "start";
-  for (const mark of marks) {
-    const symbol = mark.kind === "range"
-      ? renderProgressBand(ui, period, "gantt-range", mark.at, mark.end, row.start, intervalEnd(row), value)
-      : node("span", "gantt-mark gantt-" + mark.kind, signs[mark.kind]);
-    symbol.dataset.layer = soleStart ? "range" : signs[mark.kind] ? "notes" : mark.kind;
-    if (mark.at !== undefined) symbol.style.left = mark.at * 100 + "%";
-    if (timelineDates[mark.kind]) symbol.title = timelineDates[mark.kind] + " · " + dateText(row[mark.kind]);
-    if (mark.kind === "range") {
-      symbol.classList.toggle("cut-start", mark.before);
-      symbol.classList.toggle("cut-end", mark.after);
-    }
-    lane.append(symbol);
-  }
 }
 
 export function buildOffplanToolbar(ctx) {

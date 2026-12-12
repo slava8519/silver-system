@@ -59,101 +59,8 @@ warn_redundant_casts = true
 warn_unused_ignores = true
 no_implicit_optional = true
 strict_equality = true
-check_untyped_defs = false
-
-[[tool.mypy.overrides]]
-module = [
-    "second_brain.core",
-    "second_brain.core.api",
-    "second_brain.core.types",
-    "second_brain.core.fs_ops",
-    "second_brain.core.text_utils",
-    "second_brain.core.markdown_sections",
-    "second_brain.core.entry_matcher",
-    "second_brain.core.storage",
-    "second_brain.core.state_store",
-    "second_brain.core.plan_transaction",
-    "second_brain.core.citations",
-    "second_brain.core.evidence",
-    "second_brain.core.link_sections",
-    "second_brain.core.archive_reader",
-    "second_brain.core.brief",
-    "second_brain.vault",
-    "second_brain.vault.api",
-    "second_brain.vault.lifecycle",
-    "second_brain.vault.lifecycle.*",
-    "second_brain.inbox",
-    "second_brain.inbox.api",
-    "second_brain.inbox.inbox_chunks",
-    "second_brain.inbox.inbox_chunk_plan",
-    "second_brain.inbox.inbox_chunk_session",
-    "second_brain.planning",
-    "second_brain.planning.api",
-    "second_brain.planning.offplan_gantt",
-    "second_brain.planning.gantt_core",
-    "second_brain.planning.gantt_entries",
-    "second_brain.vault.attention",
-    "second_brain.vault.check_records",
-    "second_brain.mcp_server",
-    "second_brain.interfaces.mcp",
-    "second_brain.interfaces.mcp.mcp_server",
-    "second_brain.interfaces.mcp.tool_registry",
-    "second_brain.interfaces.mcp.mcp_planning",
-    "second_brain.interfaces.mcp.mcp_planning_common",
-    "second_brain.interfaces.mcp.mcp_task_tools",
-    "second_brain.interfaces.mcp.mcp_okr_tools",
-    "second_brain.interfaces.mcp.mcp_vault_tools",
-    "second_brain.interfaces.mcp.mcp_record_tools",
-    "second_brain.interfaces.mcp.mcp_inbox_tools",
-    "second_brain.interfaces.mcp.mcp_people_tools",
-    "second_brain.interfaces.mcp.mcp_report_tools",
-    "second_brain.interfaces.mcp.mcp_schemas",
-    "second_brain.interfaces.mcp.mcp_schemas.*",
-    "second_brain.interfaces.web",
-    "second_brain.interfaces.web.webserver",
-    "second_brain.interfaces.web.planning_web",
-    "second_brain.interfaces.web.teams_web",
-    "second_brain.interfaces.web.workspace_web",
-    "second_brain.interfaces.web.intake_web",
-    "second_brain.interfaces.web.source_html",
-    "second_brain.interfaces.web.guide_web",
-    "second_brain.interfaces.web.html_en",
-    "second_brain.interfaces.web.okr_web",
-    "second_brain.interfaces.web.report_web",
-    "second_brain.interfaces.web.web_language",
-    "second_brain.interfaces.web.work_control",
-    "second_brain.__main__",
-    "second_brain.interfaces",
-    "second_brain.interfaces.cli",
-    "second_brain.interfaces.cli.runner",
-    "second_brain.interfaces.cli.subcommands",
-    "second_brain.reports",
-    "second_brain.reports.api",
-    "second_brain.okr",
-    "second_brain.okr.api",
-    "second_brain.people",
-    "second_brain.people.api",
-    "second_brain.people.people",
-    "second_brain.people.people_facts",
-    "second_brain.people.org_graph",
-    "second_brain.people.org_sync",
-    "second_brain.people.org_sync_plan",
-    "second_brain.people.org_sync_apply",
-    "second_brain.search",
-    "second_brain.search.api",
-    "second_brain.projects",
-    "second_brain.projects.api",
-    "second_brain.projects.direction_analytics",
-    "second_brain.projects.direction_activity",
-    "second_brain.projects.direction_review",
-    "second_brain.projects.direction_suggestions_scope",
-    "second_brain.projects.direction_suggestions",
-    "second_brain.projects.cascade_close",
-    "second_brain.projects.cascade_close_plan",
-    "second_brain.projects.project_layout",
-]
-disallow_untyped_defs = true
 check_untyped_defs = true
+disallow_untyped_defs = true
 warn_return_any = true
 
 [tool.setuptools]
@@ -167,7 +74,15 @@ exclude = ["second_brain.web*"]
 second_brain = ["web-messages.en.json", "web/**"]
 
 [tool.setuptools.data-files]
-"share/second-brain/docs" = ["docs/*.md"]
+"share/second-brain/docs" = [
+    "docs/concept.md", "docs/concept.en.md",
+    "docs/entities-and-folders.md", "docs/entities-and-folders.en.md",
+    "docs/gantt.md", "docs/gantt.en.md",
+    "docs/guide.md", "docs/guide.en.md",
+    "docs/macos-setup.md",
+    "docs/quick-capture.md", "docs/quick-capture.en.md",
+    "docs/vault-check.md", "docs/vault-check.en.md",
+]
 "share/second-brain/skills/brain-ask" = [".agents/skills/brain-ask/SKILL.md"]
 "share/second-brain/skills/brain-chat-intake" = [".agents/skills/brain-chat-intake/SKILL.md"]
 "share/second-brain/skills/brain-intake" = [".agents/skills/brain-intake/SKILL.md"]

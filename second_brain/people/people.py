@@ -10,6 +10,7 @@ import stat
 from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence, cast
 from urllib.parse import quote
 
+from ..catalog import api as catalog
 from ..core import entry_matcher, link_sections, state_store, storage
 from ..core.markdown_sections import fenced_lines as fenced_lines
 from .people_facts import (
@@ -104,17 +105,10 @@ class People:
 
     def paths(self, identifiers: set[str] | None = None) -> Iterator[Path]:
         """Enumerate possible cards without reading any body or following a symlink."""
-        if self.directory.is_symlink():
-            raise ValueError(f"Символическая ссылка в пути хранилища: {self.directory}")
-        for current, directories, files in os.walk(self.directory):
-            directories[:] = sorted(d for d in directories if not d.startswith(".") and not (Path(current) / d).is_symlink())
-            for filename in sorted(files):
-                path = Path(current) / filename
-                if filename.startswith(".") or path.suffix.lower() != ".md" or path.is_symlink() or not path.is_file():
-                    continue
-                if identifiers is not None and not storage.header_matches(storage.read_header(path), b"id:", identifiers):
-                    continue
-                yield path
+        for path, _ in catalog.people_files(self.root):
+            if identifiers is not None and not storage.header_matches(storage.read_header(path), b"id:", identifiers):
+                continue
+            yield path
 
     def cards(
         self,

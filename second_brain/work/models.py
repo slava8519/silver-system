@@ -1,0 +1,34 @@
+"""File views read under a vault lock, including optional unpersisted grouping cards."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Collection, Mapping, Optional, Protocol, Union
+
+from ..core.types import Record, TaskRecord
+
+FileChange = Union[tuple[Path, Optional[bytes], bytes], tuple[Path, Optional[bytes], bytes, Path]]
+TaskEntry = tuple[Path, bytes, TaskRecord, bytes]
+CardEntry = tuple[Path, bytes, Record, bytes]
+GroupEntry = tuple[Path, Optional[bytes], Record, bytes]
+
+
+class PlanReader(Protocol):
+    root: Path
+
+    def find(self, kind: str, identifier: str) -> CardEntry: ...
+    def plan_view(self, path: Path, plan: Mapping[str, Any]) -> dict[str, Any]: ...
+
+
+class Readiness(Protocol):
+    """Only these operations need an OKR implementation at assembly time."""
+
+    def plan_task_ids(self, root: Path, plan_ids: Collection[str]) -> dict[str, list[str]]: ...
+
+    def current_readiness(
+        self, root: Path, record: Mapping[str, Any], *, sources: dict[Path, Any] | None = None,
+    ) -> dict[str, Any] | None: ...
+
+    def current_resolution(
+        self, root: Path, record: Mapping[str, Any], *, kind: str = "task", sources: dict[Path, Any] | None = None,
+    ) -> dict[str, Any] | None: ...

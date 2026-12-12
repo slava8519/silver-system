@@ -133,7 +133,7 @@ test("activityCatalog filters by status dropdown and 'Только активн�
         name: "V",
         directions: [{id: "d1", title: "ИТ"}],
         projects: [
-          {id: "p-done", title: "А-Закрытый", direction: "d1", directionTitle: "ИТ", status: "done", statusGroup: "done", taskCount: 0, plans: []},
+          {id: "p-done", title: "А-Закрытый", direction: "d1", directionTitle: "ИТ", status: "Принят", statusGroup: "done", taskCount: 0, plans: []},
           {id: "p-hold", title: "Б-Пауза", direction: "d1", directionTitle: "ИТ", status: "on_hold", statusGroup: "on_hold", taskCount: 0, plans: []},
           {id: "p-act", title: "Я-Активный", direction: "d1", directionTitle: "ИТ", status: "active", statusGroup: "active", taskCount: 2, plans: []},
         ],
@@ -153,7 +153,7 @@ test("activityCatalog filters by status dropdown and 'Только активн�
     assert.deepEqual(initialProjNames, ["Я-Активный", "Б-Пауза", "А-Закрытый"]);
     assert.ok(view.textAll().includes("В работе"));
     assert.ok(view.textAll().includes("На паузе"));
-    assert.ok(view.textAll().includes("Завершён"));
+    assert.ok(view.textAll().includes("Принят")); // server group controls sort and filter, raw text remains visible
 
     // Toggle "Только активные" checkbox -> hides on_hold project, done project, and closed plan
     const checks = view.querySelectorAll('.activity-okr-filter input[type="checkbox"]');

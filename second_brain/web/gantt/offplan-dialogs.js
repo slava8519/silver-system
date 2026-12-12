@@ -178,23 +178,15 @@ export function openIncludeProjectDialog(ui, project, data, trigger, onSaved) {
     errorBox.replaceChildren();
     try {
       const selectedPlan = activePlans.find(p => p.id === planSelect.value);
+      const kr = krSelect.value && activeKrs.find(k => k.id === krSelect.value && k.planId === selectedPlan.id);
+      if (krSelect.value && !kr) throw new Error(uiText("Ключевой результат не входит в выбранный план."));
       await api("plan/project-membership", {
         id: selectedPlan.id,
         projectId: project.id,
         present: true,
         revision: selectedPlan.revision,
+        ...(kr ? {krId: kr.id, krRevision: kr.revision} : {}),
       });
-      if (krSelect.value) {
-        const selectedKr = activeKrs.find(k => k.id === krSelect.value);
-        if (selectedKr) {
-          await api("plan/okr/context", {
-            id: selectedKr.id,
-            projectId: project.id,
-            present: true,
-            revision: selectedKr.revision,
-          });
-        }
-      }
       dialog.close();
       showToast(uiText("Проект перенесён в выбранный план."), {kind: "ok"});
       await onSaved?.();

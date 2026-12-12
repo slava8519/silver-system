@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 from ...core import api as core
 from . import mcp_budgets, mcp_plan_budgets
@@ -64,8 +64,9 @@ def task_show(
                 "'plan', 'objective', 'key_result', or 'group'."
             )
         if not manual:
-            detail: dict[str, Any] = Gantt(root).detail(row_id)
-            if compact or max_chars is not None:
+            paged = compact or max_chars is not None
+            detail: dict[str, Any] = Gantt(root).detail(row_id, all_entries=paged)
+            if paged:
                 return mcp_plan_budgets.budget_task_show(
                     detail,
                     limit=limit,
@@ -129,6 +130,13 @@ def task_show(
     raise ValueError("Show kind must be 'task', 'plan', 'objective', 'key_result', or 'group'.")
 
 
+class ScheduleEvidence(TypedDict):
+    actor: str
+    reason: str | None
+    sources: list[dict[str, Any]] | None
+    owner_confirmed: bool
+
+
 def task_schedule(root: Path, args: dict[str, Any], *, limit: int, offset: int) -> dict[str, Any]:
     task_id = pick_id(args, "id", "task_id")
     field = optional_str(args, "field")
@@ -171,7 +179,7 @@ def task_schedule(root: Path, args: dict[str, Any], *, limit: int, offset: int) 
         return due_result
     if field in ("forecast", "completed"):
         svc = Schedule(root)
-        evidence = {
+        evidence: ScheduleEvidence = {
             "actor": optional_str(args, "actor") or "ai",
             "reason": optional_str(args, "reason"),
             "sources": args.get("sources"),

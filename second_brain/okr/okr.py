@@ -1,20 +1,21 @@
 """Optional key results with measured evidence and references to existing tasks."""
 
-from datetime import date as calendar_date
-from decimal import Decimal
-import hashlib
-import json
-import re
-import uuid
+from __future__ import annotations
 
+from pathlib import Path
+from typing import Any, Collection, Iterator, List, Mapping, Sequence
+
+from .contracts import CardEntry, Objective
 from . import okr_core, okr_criteria, okr_links, okr_readiness
+from ..core.types import Record
 from ..core import (
     evidence,
     state_store,
     storage,
 )
-from ..planning import plan_core, plan_scope_rules, planning
-from ..planning.cycle_snapshots import closed_metadata
+from ..work import api as plan_core
+from . import readiness_api
+from ..work.api import closed_metadata
 from .okr_core import (
     AFTER_COUNT_OF,
     BOUND_AFTER,
@@ -57,30 +58,14 @@ from .okr_core import (
 
 
 class KeyResults:
-    def __init__(self, root):
-        self.planning = planning.Planning(root)
+    def __init__(self, root: Path | str) -> None:
+        self.planning = plan_core.PlanStore(root, readiness_api)
         self.root = self.planning.root
 
-    def iter_objectives(self, plan_ids=None):
-        seen = set()
-        for path in storage.iter_markdown_paths(self.root, folders=KR_KINDS.values()):
-            try:
-                record, _ = storage.parse_record(path, path.read_bytes(), kinds=OBJECTIVE_KINDS,
-                                                  optional_scalars=("plan_id",))
-            except storage.UnmanagedMarkdown:
-                continue
-            identifier = record["id"]
-            if identifier in seen:
-                raise ValueError(f"Один ID цели найден в нескольких файлах: {identifier}")
-            seen.add(identifier)
-            if plan_ids is not None and record.get("plan_id") not in plan_ids:
-                continue
-            state_store.apply_revision(self.root, record)
-            yield {"id": identifier, "title": record["title"], "planId": require_line(record.get("plan_id"), "ID плана"),
-                   "direction": require_line(record.get("direction"), "ID направления"), "revision": record["revision"],
-                   "path": path.relative_to(self.root).as_posix(), "creation_hash": record.get("creation_hash")}
+    def iter_objectives(self, plan_ids: Collection[str] | None = None) -> Iterator[Objective]:
+        yield from okr_core.iter_objectives(self.root, plan_ids)
 
-    def card_paths(self):
+    def card_paths(self) -> Iterator[Path]:
         for path in storage.iter_markdown_paths(self.root, folders=KR_KINDS.values()):
             try:
                 storage.parse_record(path, path.read_bytes(), kinds=("objective", "key_result"))
@@ -88,25 +73,29 @@ class KeyResults:
                 continue
             yield path
 
-    def objectives(self, plan_id=None):
+    def objectives(self, plan_id: str | None = None) -> list[dict[str, Any]]:
         with storage.vault_lock(self.root, write=False):
             selected = {plan_id} if plan_id is not None else None
             return [{k: v for k, v in o.items() if k != "creation_hash"} for o in self.iter_objectives(selected)]
 
-    def objective(self, identifier):
+    def objective(self, identifier: str) -> Objective:
         found = [row for row in self.iter_objectives() if row["id"] == identifier]
         if not found:
             raise FileNotFoundError(f"Цель не найдена: {identifier}")
         return found[0]
 
-    def active_plan(self, identifier, *, closed_message="План закрыт. Выберите активный план."):
+    def active_plan(
+        self, identifier: str, *, closed_message: str = "План закрыт. Выберите активный план.",
+    ) -> tuple[Path, Record]:
         path, _, record, _ = self.planning.find("plan", identifier)
         if closed_metadata(record) is not None:
             raise storage.ConflictError(closed_message)
         return path, record
 
-    def create_objective(self, title, *, plan_id, direction, request_id=None):
-        fields = {"type": "objective", "schema_version": 1, "title": require_line(title, "название цели"),
+    def create_objective(
+        self, title: str, *, plan_id: str, direction: str, request_id: str | None = None,
+    ) -> Objective:
+        fields: dict[str, Any] = {"type": "objective", "schema_version": 1, "title": require_line(title, "название цели"),
                   "plan_id": require_line(plan_id, "ID плана"), "direction": require_line(direction, "ID направления")}
         identifier = request_identity("objective", request_id, fields, fields)
         fields["id"] = identifier
@@ -132,38 +121,20 @@ class KeyResults:
             result.pop("creation_hash")
             return result
 
-    def entries(self, objective_ids=None):
-        seen = set()
-        for path in storage.iter_markdown_paths(self.root, folders=KR_KINDS.values()):
-            data = path.read_bytes()
-            try:
-                record, header = parse_key_result(path, data, objective_ids=objective_ids)
-            except storage.UnmanagedMarkdown:
-                continue
-            if record["id"] in seen:
-                raise ValueError(f'Один ID ключевого результата найден в нескольких файлах: {record["id"]}')
-            seen.add(record["id"])
-            if objective_ids is None or record.get("objective_id") in objective_ids:
-                state_store.apply_revision(self.root, record)
-                yield path, data, record, header
+    def entries(self, objective_ids: Collection[str] | None = None) -> Iterator[CardEntry]:
+        yield from okr_core.iter_key_results(self.root, objective_ids)
 
-    def plan_task_ids(self, plan_ids):
-        """Resolve only explicit parent IDs; a legacy goal title has no period."""
-        if not plan_ids:
-            return {}
-        parents = {goal["id"]: goal["planId"] for goal in self.iter_objectives(plan_ids)}
-        plan_tasks = {}
-        if parents:
-            for kr_path, _, record, _ in self.entries(parents):
-                dest = plan_tasks.setdefault(parents[record["objective_id"]], {})
-                dest.update(dict.fromkeys(plan_core.membership(record["body"], root=self.root, record=record, card_path=kr_path)[0]))
-        return {plan_id: list(tasks) for plan_id, tasks in plan_tasks.items()}
+    def plan_task_ids(self, plan_ids: Collection[str]) -> dict[str, list[str]]:
+        return okr_core.plan_task_ids(self.root, plan_ids)
 
-    def active_board(self, path, plan, *, validate_dates=False):
+    def active_board(
+        self, path: Path, plan: Mapping[str, Any], *, validate_dates: bool = False,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        catalog = storage.HeaderCatalog()
         plan_id = plan["id"]
         goals = {o["id"]: o for o in self.iter_objectives({plan_id})}
         directions = {goal["direction"] for goal in goals.values()}
-        names = {r["id"]: r["title"] for r in storage.record_headers(self.root, ("direction",), directions)}
+        names = {r["id"]: r["title"] for r in storage.record_headers(self.root, ("direction",), directions, catalog=catalog)}
         for goal in goals.values():
             goal["directionTitle"] = names.get(goal["direction"])
             goal.pop("creation_hash")
@@ -171,36 +142,36 @@ class KeyResults:
         linked = {}
         empty_results = []
         if goals:
-            project_cache = {}
+            project_cache: dict[str, dict[str, Any]] = {}
             for result_path, _, record, _ in self.entries(goals):
                 goal = goals[record["objective_id"]]
-                result = self.summarize(result_path, record, parent=goal, project_cache=project_cache)
+                result = self.summarize(result_path, record, parent=goal, project_cache=project_cache, catalog=catalog)
                 ids, _ = plan_core.membership(record["body"], root=self.root, record=record, card_path=result_path)
                 goal["results"].append({**result, "taskIds": ids})
                 linked.update(dict.fromkeys(ids))
                 if not ids:
                     empty_results.append(result["id"])
         view = self.planning.plan_view(path, plan, validate_dates=validate_dates, linked_task_ids=linked,
-                                   include_readiness=True)
-        self.planning.group_titles(view)
+                                   include_readiness=True, catalog=catalog)
+        self.planning.group_titles(view, catalog=catalog)
         items = view["items"]
         gaps = {"unlinkedTaskIds": [t["id"] for t in items if t["id"] not in linked],
                 "missingTaskIds": [t["id"] for t in items if t.get("missing")],
                 "emptyObjectiveIds": [o["id"] for o in goals.values() if not o["results"]],
                 "emptyResultIds": empty_results}
         structure = {"objectives": list(goals.values()), "gaps": gaps}
-        exclusions = plan_scope_rules.decisions(plan, root=self.root)
+        exclusions = plan_core.decisions(plan, root=self.root)
         if exclusions:
             view["exclusions"] = exclusions
         okr_readiness.enrich_board(self.root, view, structure)
         return view, structure
 
-    def board(self, plan_id):
+    def board(self, plan_id: str) -> dict[str, Any]:
         with storage.vault_lock(self.root, write=False):
             path, _, record, _ = self.planning.find("plan", plan_id)
             closed = closed_metadata(record)
             historical = closed is not None
-            if historical:
+            if closed is not None:
                 plan = self.planning.plan_view(path, record)
                 structure = closed.get("okr")
                 okr_readiness.enrich_frozen_contributions(plan["items"], structure)
@@ -208,7 +179,7 @@ class KeyResults:
                 plan, structure = self.active_board(path, record)
             okr_readiness.add_board_shares(structure)
             items = plan.pop("items")
-            empty = {"objectives": [], "gaps": {"unlinkedTaskIds": [], "emptyObjectiveIds": [],
+            empty: dict[str, Any] = {"objectives": [], "gaps": {"unlinkedTaskIds": [], "emptyObjectiveIds": [],
                                                 "missingTaskIds": [t["id"] for t in items if t.get("missing")],
                                                 "emptyResultIds": []}}
             board = structure if structure is not None else empty
@@ -219,13 +190,16 @@ class KeyResults:
             return {"plan": plan, "historical": historical, "hierarchyRecorded": structure is not None,
                     "items": items, **board}
 
-    def find(self, identifier):
+    def find(self, identifier: str) -> CardEntry:
         matches = [row for row in self.entries() if row[2]["id"] == identifier]
         if not matches:
             raise FileNotFoundError(f"Ключевой результат не найден: {identifier}")
         return matches[0]
 
-    def summarize(self, path, record, detailed=False, parent=None, project_cache=None):
+    def summarize(
+        self, path: Path, record: Record, detailed: bool = False, parent: Objective | None = None,
+        project_cache: dict[str, dict[str, Any]] | None = None, *, catalog: storage.HeaderCatalog | None = None,
+    ) -> dict[str, Any]:
         rows, _ = read_ledger(record, root=self.root)
         # Markdown shows the newest first. When two observations share a date,
         # the one added last sits above its predecessor.
@@ -239,7 +213,8 @@ class KeyResults:
                 row["source"] = evidence.resolve_source(self.root, source)
             except (ValueError, OSError):
                 row["source"] = {**source, "unavailable": True}
-        result = {k: record[k] for k in KR_LABELS}
+        result: dict[str, Any] = {"id": record["id"], "title": record["title"], "objective": record["objective"],
+                                  "direction": record["direction"], "unit": record["unit"]}
         result.update(objectiveId=record.get("objective_id"), planId=None)
         if result["objectiveId"]:
             if parent is None:
@@ -260,48 +235,75 @@ class KeyResults:
                      for p, _, r, _ in self.planning.entries("task") if r["id"] in needed} if ids else {}
             result["tasks"] = [tasks.get(k, {"id": k, "title": None, "path": None, "missing": True}) for k in ids]
             result["history"] = history
-        result["contextProjects"] = okr_links.context_projects(self.root, record, project_cache)
+        result["contextProjects"] = okr_links.context_projects(self.root, record, project_cache, catalog=catalog)
         result.update(okr_criteria.summarize(self.root, record, history, detailed),
                       **okr_readiness.weight_fields(record, root=self.root))
         return result
 
-    def add_criterion(self, identifier, **options):
-        return okr_criteria.add_criterion(self, identifier, **options)
+    def add_criterion(
+        self, identifier: str, *, title: str, kind: str, revision: str, request_id: str,
+        unit: str | None = None, operator: str | None = None, target: object = None, primary: bool = False,
+        baseline: dict[str, Any] | None = None, weight: str | int | float | None = None,
+    ) -> dict[str, Any]:
+        return okr_criteria.add_criterion(
+            self, identifier, title=title, kind=kind, revision=revision, request_id=request_id, unit=unit,
+            operator=operator, target=target, primary=primary, baseline=baseline, weight=weight,
+        )
 
-    def observe_criterion(self, identifier, criterion_id, **options):
-        return okr_criteria.observe_criterion(self, identifier, criterion_id, **options)
+    def observe_criterion(
+        self, identifier: str, criterion_id: str, *, value: object, date: str, source: object,
+        revision: str, baseline: bool = False,
+    ) -> dict[str, Any]:
+        return okr_criteria.observe_criterion(
+            self, identifier, criterion_id, value=value, date=date, source=source, revision=revision,
+            baseline=baseline,
+        )
 
-    def set_criterion_target(self, identifier, criterion_id, **options):
-        return okr_criteria.set_criterion_target(self, identifier, criterion_id, **options)
+    def set_criterion_target(
+        self, identifier: str, criterion_id: str, *, operator: str, target: object, revision: str,
+    ) -> dict[str, Any]:
+        return okr_criteria.set_criterion_target(
+            self, identifier, criterion_id, operator=operator, target=target, revision=revision,
+        )
 
-    def set_criterion_weight(self, identifier, criterion_id, **options):
-        return okr_criteria.set_criterion_weight(self, identifier, criterion_id, **options)
+    def set_criterion_weight(
+        self, identifier: str, criterion_id: str, *, weight: str | int | float | None, revision: str,
+    ) -> dict[str, Any]:
+        return okr_criteria.set_criterion_weight(
+            self, identifier, criterion_id, weight=weight, revision=revision,
+        )
 
-    def resolve_criterion(self, identifier, criterion_id, **options):
-        return okr_criteria.resolve_criterion(self, identifier, criterion_id, **options)
+    def resolve_criterion(
+        self, identifier: str, criterion_id: str, *, resolution: str, date: str, revision: str,
+        source: object = None, reason: str | None = None, actor: str = "manual", owner_confirmed: bool = True,
+    ) -> dict[str, Any]:
+        return okr_criteria.resolve_criterion(
+            self, identifier, criterion_id, resolution=resolution, date=date, revision=revision, source=source,
+            reason=reason, actor=actor, owner_confirmed=owner_confirmed,
+        )
 
-    def list(self, direction=None):
+    def list(self, direction: str | None = None) -> list[dict[str, Any]]:
         with storage.vault_lock(self.root, write=False):
             parents = {o["id"]: o for o in self.iter_objectives()}
             results = []
-            project_cache = {}
+            project_cache: dict[str, dict[str, Any]] = {}
             for path, _, record, _ in self.entries():
-                parent = parents.get(record.get("objective_id"))
+                parent = parents.get(record["objective_id"]) if record.get("objective_id") else None
                 area = parent["direction"] if parent else record["direction"]
                 if direction is None or direction == area:
                     results.append(self.summarize(path, record, parent=parent, project_cache=project_cache))
             return results
 
-    def show(self, identifier):
+    def show(self, identifier: str) -> dict[str, Any]:
         with storage.vault_lock(self.root, write=False):
             path, _, record, _ = self.find(identifier)
             return self.summarize(path, record, detailed=True)
 
-    def show_objective(self, identifier):
+    def show_objective(self, identifier: str) -> dict[str, Any]:
         with storage.vault_lock(self.root, write=False):
             goal = self.objective(identifier)
             goal.pop("creation_hash", None)
-            project_cache = {}
+            project_cache: dict[str, dict[str, Any]] = {}
             results = []
             for result_path, _, record, _ in self.entries({goal["id"]}):
                 summary = self.summarize(result_path, record, parent=goal, project_cache=project_cache)
@@ -316,14 +318,17 @@ class KeyResults:
                 "keyResultsTotal": len(results),
             }
 
-    def _task_link(self, directory, task_id):
+    def _task_link(self, directory: Path, task_id: str) -> tuple[str, str]:
         task = self.planning.task(task_id)
         link = storage.markdown_link(task["title"], self.root / task["path"], directory)
         return f"- {link}", task["path"]
 
-    def create(self, title, *, unit=None, objective=None, objective_id=None, direction=None,
-               target=None, task_ids=(), request_id=None):
-        fields = {"type": "key_result", "schema_version": 1, "title": require_line(title, "название результата")}
+    def create(
+        self, title: str, *, unit: str | None = None, objective: str | None = None, objective_id: str | None = None,
+        direction: str | None = None, target: object = None, task_ids: Sequence[str] = (),
+        request_id: str | None = None,
+    ) -> dict[str, Any]:
+        fields: dict[str, Any] = {"type": "key_result", "schema_version": 1, "title": require_line(title, "название результата")}
         if objective_id is not None:
             if objective is not None or direction is not None:
                 raise ValueError("Для цели по ID направление и название читаются из её карточки.")
@@ -370,13 +375,13 @@ class KeyResults:
                     "## Связанные работы", '',
                     *(line for line, _ in task_links), '']
             folder.mkdir(parents=True, exist_ok=True)
-            created_path = storage.publish_record(self.root, fields, "\n".join(body), kinds=KR_KINDS)
+            storage.publish_record(self.root, fields, "\n".join(body), kinds=KR_KINDS)
             if ids:
                 members_state = [{"id": tid, "path": tpath} for tid, (_, tpath) in zip(ids, task_links)]
                 state_store.write_domain(self.root, "key_result", identifier, "members", members_state)
             return self.show(identifier)
 
-    def _insert(self, entry, position, line):
+    def _insert(self, entry: CardEntry, position: int, line: str) -> dict[str, Any]:
         path, data, record, header = entry
         newline = storage.header_newline(header)
         lines = record["body"].splitlines(keepends=True)
@@ -388,7 +393,7 @@ class KeyResults:
         storage.replace_bytes(path, data, updated)
         return result
 
-    def assign_objective(self, identifier, objective_id, revision):
+    def assign_objective(self, identifier: str, objective_id: str, revision: str) -> dict[str, Any]:
         valid_revision(revision)
         objective_id = require_line(objective_id, "ID цели")
         with storage.write_lock(self.root):
@@ -413,16 +418,41 @@ class KeyResults:
             storage.replace_bytes(path, original, updated)
             return result
 
-    def link(self, identifier, task_id, revision):
+    def link(self, identifier: str, task_id: str, revision: str) -> dict[str, Any]:
         return okr_links.set_connection(self, identifier, task_id, kind="task", present=True, revision=revision)
 
-    def unlink(self, identifier, task_id, revision):
+    def unlink(self, identifier: str, task_id: str, revision: str) -> dict[str, Any]:
         return okr_links.set_connection(self, identifier, task_id, kind="task", present=False, revision=revision)
 
-    def context_project(self, identifier, project_id, *, present, revision):
+    def prepare_project_context(
+        self, identifier: str, project_id: str, *, plan_id: str, revision: str, plan_changes: bool,
+    ) -> tuple[str, List[tuple[Path, bytes, bytes] | tuple[Path, bytes | None, bytes, Path]]]:
+        """Stage a KR link for the caller's locked plan transaction. No writes here."""
+        valid_revision(revision)
+        entry = self.find(require_line(identifier, "ID ключевого результата"))
+        record = entry[2]
+        objective = record.get("objective_id")
+        if not objective or self.objective(objective)["planId"] != plan_id:
+            raise storage.ConflictError("Ключевой результат не входит в выбранный план.")
+        if plan_changes:
+            # Even an existing KR link must still match the decision the owner read.
+            check_revision(record, revision)
+        prepared = okr_links.prepare_connection(
+            self, entry, project_id, kind="project", present=True, revision=revision
+        )
+        if prepared is None:
+            return record["revision"], []
+        path, before, after, saved, state = prepared
+        state_path, old_state, new_state = state
+        state_store.apply_revision(self.root, saved, state_bytes=new_state)
+        return saved["revision"], [(path, before, after), (state_path, old_state, new_state, path)]
+
+    def context_project(self, identifier: str, project_id: str, *, present: bool, revision: str) -> dict[str, Any]:
         return okr_links.set_connection(self, identifier, project_id, kind="project", present=present, revision=revision)
 
-    def measure(self, identifier, *, value, date, source, revision):
+    def measure(
+        self, identifier: str, *, value: object, date: str, source: object, revision: str,
+    ) -> dict[str, Any]:
         valid_revision(revision)
         value, date = parse_number(value), measured_date(date, observed=True)
         with storage.write_lock(self.root):
@@ -441,6 +471,6 @@ class KeyResults:
             chronological = [measurement_to_state(past) for _, past in reversed(rows)]
             chronological.append(measurement_to_state(observation))
             _, state_bytes = state_store.write_domain(self.root, "key_result", record["id"], "measurements", chronological)
-            saved = dict(record)
+            saved = record.copy()
             state_store.apply_revision(self.root, saved, state_bytes=state_bytes)
             return self.summarize(path, saved, detailed=True)

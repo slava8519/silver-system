@@ -89,8 +89,8 @@ def intake_or_people_route(
         limit, offset = int(params.get("limit", 10)), int(params.get("offset", 0))
         if not 1 <= limit <= 100 or offset < 0:
             raise ValueError("Укажите от 1 до 100 записей и неотрицательное смещение.")
-        rows = Batch(root).triage() if path.endswith("/triage") else Routing(root).rules()
-        return 200, core.page(rows, limit, offset), "application/json; charset=utf-8", None
+        entries = Batch(root).triage() if path.endswith("/triage") else Routing(root).rules()
+        return 200, core.page(entries, limit, offset), "application/json; charset=utf-8", None
     if path == "/api/inbox/preview":
         payload = Inbox(root).preview(params.get("path", ""), int(params.get("start", 1)), int(params.get("limit", 30)))
         return 200, payload, "application/json; charset=utf-8", None
@@ -205,8 +205,10 @@ def show_source_document(
         number: int | None = int(num_str) if num_str.isdecimal() else None
         ref = params.get("ref", [None])[0]
         kind = params.get("kind", [None])[0]
+        source: Mapping[str, Any]
+        record: Mapping[str, Any]
         if kind in ("snapshot", "dependency"):
-            source = Gantt(root).row_source(kind, record_id, params.get("member", [None])[0])
+            source = Gantt(root).row_source(kind, record_id, params.get("member", [""])[0] or "")
             record = source
             visible: Any = [(source["start"], source["text"])]
         elif kind == "task":
@@ -322,7 +324,7 @@ def resolve_static_response(
     effective_language = language
     if relative.parts[:1] == ("en",):
         effective_language = "en"
-        relative = Path(*relative.parts[1:])
+        relative = Path(*relative.parts[1:]) if len(relative.parts) > 1 else Path("workspace.html")
     if relative.parts and all(not p.startswith(".") for p in relative.parts):
         file = (web_dir / relative).resolve()
         suffix = file.suffix.lower()

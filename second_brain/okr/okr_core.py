@@ -1,29 +1,31 @@
 """Low-level OKR parsers, measurement validation, and objective/KR iterators."""
 
+from __future__ import annotations
+
 from datetime import date as calendar_date
 from decimal import Decimal
 import hashlib
 import json
+from pathlib import Path
 import re
+from typing import Any, Collection, Iterable, Iterator, Mapping, Sequence
 import uuid
 
+from ..core.card_fields import KR_FIELDS as KR_FIELDS
+from ..core.entry_dates import validate_due
+from ..core.types import Record
+from ..core.text_utils import require_line as require_line
 from ..core import evidence, state_store, storage
-from ..planning import plan_core
+from ..work import api as plan_core
+from .contracts import CardEntry, Objective
 
 
 KR_KINDS = {"key_result": "Plans/OKR"}
 OBJECTIVE_KINDS = {"objective": "Plans/OKR/Objectives"}
-KR_FIELDS = ("objective", "objective_id", "unit", "target")
 KR_LABELS = ("id", "title", "objective", "direction", "unit")
 
 
-def require_line(value, label):
-    if not isinstance(value, str) or not value.strip() or value.splitlines() != [value] or "\0" in value:
-        raise ValueError(f"Укажите {label} одной строкой.")
-    return value.strip()
-
-
-def parse_number(value):
+def parse_number(value: object) -> str:
     """Preserve the decimal precision of CLI inputs, including a decimal comma."""
     if type(value) is float:
         value = format(Decimal(str(value)), "f")
@@ -37,7 +39,9 @@ def parse_number(value):
     return plain.rstrip("0").rstrip(".") if "." in plain else plain
 
 
-def parse_key_result(path, data, *, objective_ids=None):
+def parse_key_result(
+    path: Path, data: bytes, *, objective_ids: Collection[str] | None = None,
+) -> tuple[Record, bytes]:
     record, header = storage.parse_record(path, data, kinds=KR_KINDS, optional_scalars=KR_FIELDS)
     if objective_ids is not None and record.get("objective_id") not in objective_ids:
         return record, header
@@ -63,16 +67,18 @@ def parse_key_result(path, data, *, objective_ids=None):
     return record, header
 
 
-def measured_date(value, *, observed=False):
+def measured_date(value: object, *, observed: bool = False) -> str:
     if value is None:
         raise ValueError("Укажите дату измерения.")
-    value = plan_core.validate_due(value)
-    if observed and value > calendar_date.today().isoformat():
+    measured = validate_due(value)
+    if measured is None:
+        raise ValueError("Укажите дату измерения.")
+    if observed and measured > calendar_date.today().isoformat():
         raise ValueError("Дата фактического замера не может быть в будущем. Укажите дату наблюдения.")
-    return value
+    return measured
 
 
-def latest_observation(rows):
+def latest_observation(rows: Sequence[dict[str, Any]]) -> dict[str, Any] | None:
     """Latest entry effective today; future rows in older journals remain available in history."""
     today = calendar_date.today().isoformat()
     return next((row for row in reversed(rows) if row["date"] <= today), None)
@@ -86,14 +92,14 @@ AFTER_COUNT_OF = re.compile(r"[0-9]\s+из\s+$", re.IGNORECASE)
 COUNT_MODIFIER = r"(?i:[а-яё-]+(?:ых|их))"
 
 
-def check_observation_date(date, line):
+def check_observation_date(date: str, line: str) -> dict[tuple[int, int], str]:
     dates = evidence.date_spans(line)
     if dates and date not in dates.values():
         raise ValueError("Дата измерения расходится с датой в источнике.")
     return dates
 
 
-def dated_observation(date, line, quote):
+def dated_observation(date: str, line: str, quote: str) -> tuple[str, str, dict[tuple[int, int], str]]:
     """Select the same dated statement for both the source context and its quoted value."""
     dates = check_observation_date(date, line)
     if len(set(dates.values())) <= 1:
@@ -140,7 +146,7 @@ RETRACTED_AFTER = re.compile(rf"\s*(?:[—–-]\s*)?(?:(?:был[оаи]?|was|we
                               rf"(?:{RETRACTED_PATTERN})\b", re.I)
 
 
-def is_reported_quantity(line, start, end):
+def is_reported_quantity(line: str, start: int, end: int) -> bool:
     """Whether this occurrence measures a result, as opposed to stating a goal."""
     if BOUND_BEFORE.search(line[:start]) or BOUND_AFTER.match(line[end:]):
         return False
@@ -155,7 +161,10 @@ def is_reported_quantity(line, start, end):
     return not TRAILING_TARGET.match(after)
 
 
-def count_in_quote(value, unit, line, dates, excerpts, *, check_role):
+def count_in_quote(
+    value: str, unit: str, line: str, dates: dict[tuple[int, int], str], excerpts: Sequence[tuple[int, int]], *,
+    check_role: bool,
+) -> bool:
     pattern = rf"(?<![0-9])({COUNT_INTEGER})\s+(?i:из)\s+({COUNT_INTEGER})\s+(?:{COUNT_MODIFIER}\s+)*{unit}"
     for pair in re.finditer(pattern, line):
         if pair.start() and re.match(r"[\w.,:+−/-]", line[pair.start() - 1]):
@@ -171,7 +180,9 @@ def count_in_quote(value, unit, line, dates, excerpts, *, check_role):
     return False
 
 
-def check_quote(value, unit, date, quote, *, full_line=None, allow_counts=False):
+def check_quote(
+    value: str, unit: str, date: str, quote: str, *, full_line: str | None = None, allow_counts: bool = False,
+) -> None:
     line = full_line if full_line is not None else quote
     if full_line is not None:
         line, quote, dates = dated_observation(date, line, quote)
@@ -204,19 +215,21 @@ def check_quote(value, unit, date, quote, *, full_line=None, allow_counts=False)
     raise ValueError("В цитате должны быть записаны измеренное значение и его единица рядом.")
 
 
-def measurement_to_state(row):
+def measurement_to_state(row: Mapping[str, Any]) -> dict[str, Any]:
     source = {k: v for k, v in row["source"].items() if k != "href"}
     return {"date": row["date"], "value": row["value"], "source": source}
 
 
-def read_ledger(record, *, root=None):
+def read_ledger(
+    record: Mapping[str, Any], *, root: Path | None = None,
+) -> tuple[list[tuple[None, dict[str, Any]]], None]:
     """Return measurements newest-first from canonical Settings/State/ JSON."""
     present, raw = state_store.get_domain(root, "key_result", record.get("id"), "measurements")
-    if present:
+    if present and root is not None:
         state_rel = state_store.relative_path(root, "key_result", record["id"])
         if not isinstance(raw, list):
             raise storage.ConflictError(f'Проверьте историю измерений в «{record["title"]}» ({state_rel}).')
-        chronological = []
+        chronological: list[dict[str, Any]] = []
         for item in raw:
             try:
                 if not isinstance(item, dict) or not record.get("unit"):
@@ -234,17 +247,19 @@ def read_ledger(record, *, root=None):
     return [], None
 
 
-def check_revision(record, revision):
+def check_revision(record: Mapping[str, Any], revision: str) -> None:
     if revision != record["revision"]:
         raise storage.ConflictError("Карточка ключевого результата изменилась. Перечитайте её.")
 
 
-def valid_revision(revision):
+def valid_revision(revision: object) -> None:
     if not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{64}", revision):
         raise ValueError("Укажите прочитанную ревизию карточки ключевого результата.")
 
 
-def observation_replayed(newest_first, observation, *, fresh_revision):
+def observation_replayed(
+    newest_first: Iterable[Mapping[str, Any]], observation: Mapping[str, Any], *, fresh_revision: bool,
+) -> bool:
     for previous in newest_first:
         if previous["date"] != observation["date"]:
             continue
@@ -256,7 +271,7 @@ def observation_replayed(newest_first, observation, *, fresh_revision):
     return False
 
 
-def request_identity(namespace, request_id, fields, payload):
+def request_identity(namespace: str, request_id: str | None, fields: dict[str, Any], payload: object) -> str:
     if request_id is None:
         return str(uuid.uuid4())
     if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 128:
@@ -266,7 +281,7 @@ def request_identity(namespace, request_id, fields, payload):
     return str(uuid.uuid5(uuid.NAMESPACE_URL, f"second-brain/{namespace}/" + request_id))
 
 
-def iter_objectives(root, plan_ids=None):
+def iter_objectives(root: Path, plan_ids: Collection[str] | None = None) -> Iterator[Objective]:
     seen = set()
     for path in storage.iter_markdown_paths(root, folders=KR_KINDS.values()):
         try:
@@ -286,7 +301,7 @@ def iter_objectives(root, plan_ids=None):
                "path": path.relative_to(root).as_posix(), "creation_hash": record.get("creation_hash")}
 
 
-def iter_key_results(root, objective_ids=None):
+def iter_key_results(root: Path, objective_ids: Collection[str] | None = None) -> Iterator[CardEntry]:
     seen = set()
     for path in storage.iter_markdown_paths(root, folders=KR_KINDS.values()):
         data = path.read_bytes()
@@ -302,12 +317,12 @@ def iter_key_results(root, objective_ids=None):
             yield path, data, record, header
 
 
-def plan_task_ids(root, plan_ids):
+def plan_task_ids(root: Path, plan_ids: Collection[str]) -> dict[str, list[str]]:
     """Resolve only explicit parent IDs; a legacy goal title has no period."""
     if not plan_ids:
         return {}
     parents = {goal["id"]: goal["planId"] for goal in iter_objectives(root, plan_ids)}
-    plan_tasks = {}
+    plan_tasks: dict[str, dict[str, None]] = {}
     if parents:
         for kr_path, _, record, _ in iter_key_results(root, parents):
             dest = plan_tasks.setdefault(parents[record["objective_id"]], {})

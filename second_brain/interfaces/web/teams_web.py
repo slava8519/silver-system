@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from ...people.api import People, Teams, org_chain, org_tree, owner_context
 
@@ -48,11 +48,11 @@ def team_read_request(root: Path, path: str, data: Mapping[str, Any]) -> dict[st
     limit = int(data.get("limit", 20))
     offset = int(data.get("offset", 0))
     if path == "/api/teams":
-        return cast("dict[str, Any]", service.list(match=data.get("match", ""), limit=limit, offset=offset))
+        return service.list(match=data.get("match", ""), limit=limit, offset=offset)
     if path == "/api/team":
-        return cast("dict[str, Any]", service.show(data.get("id"), limit=limit, offset=offset))
+        return service.show(data.get("id", ""), limit=limit, offset=offset)
     if path == "/api/person/teams":
-        return cast("dict[str, Any]", service.for_person(data.get("id"), match=data.get("match", ""), limit=limit, offset=offset))
+        return service.for_person(data.get("id", ""), match=data.get("match", ""), limit=limit, offset=offset)
     return owner_context(root, limit=limit, offset=offset)
 
 
@@ -128,7 +128,7 @@ def team_write_request(root: Path, path: str, data: Mapping[str, Any]) -> tuple[
         if "revision" not in data or not ({"owner", "team"} & data.keys()) or data.keys() - {"revision", "owner", "team"}:
             raise ValueError("Укажите прочитанную версию профиля и выбор человека или команды.")
         result = service.set_context(**data)
-    return status, cast("dict[str, Any]", result)
+    return status, result
 
 
 def team_request(root: Path, path: str, data: Mapping[str, Any], *, post: bool) -> tuple[int, dict[str, Any]] | None:

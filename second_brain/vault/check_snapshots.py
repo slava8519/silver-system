@@ -1,10 +1,13 @@
 """Bounded, per-vault diagnostic snapshots in the current user's OS cache."""
 
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from pathlib import Path
 from contextlib import closing, suppress
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import sqlite3
 import sys
@@ -15,7 +18,7 @@ _KEEP = 8
 _MISSING = "Сохранённая проверка недоступна. Запустите новую проверку."
 
 
-def _database(root):
+def _database(root: Path) -> Path:
     configured = os.environ.get("LOCALAPPDATA" if os.name == "nt" else "XDG_CACHE_HOME")
     if configured and Path(configured).is_absolute():
         base = Path(configured)
@@ -32,11 +35,11 @@ def _database(root):
     return folder / "results.sqlite3"
 
 
-def _encode(value):
+def _encode(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def save(root, summary, issues):
+def save(root: Path, summary: Mapping[str, object], issues: Sequence[Mapping[str, object]]) -> dict[str, object]:
     path = _database(root)
     path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
     with suppress(FileExistsError):
@@ -60,7 +63,7 @@ def save(root, summary, issues):
     return metadata
 
 
-def read(root, identifier, limit, offset):
+def read(root: Path, identifier: str, limit: int, offset: int) -> dict[str, object]:
     if not isinstance(identifier, str) or not re.fullmatch("[0-9a-f]{32}", identifier):
         raise ValueError("Укажите ID сохранённой проверки или new для нового прохода.")
     path = _database(root)
@@ -81,7 +84,7 @@ def read(root, identifier, limit, offset):
     return {**json.loads(metadata), "issues": {"items": items, "total": total, "truncated": offset + len(items) < total}}
 
 
-def latest(root):
+def latest(root: Path) -> dict[str, object] | None:
     """Return metadata for the most recent cached vault check, or None when unavailable."""
     try:
         path = _database(root)

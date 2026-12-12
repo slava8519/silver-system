@@ -1,5 +1,9 @@
 // Product interface copy (common). Keys are fixed Russian UI messages.
 export const commonMessages = {
+  "Сводка неполная. Часть записей не удалось проверить.": "This overview is incomplete. Some records could not be checked.",
+  "Ключевой результат не входит в выбранный план.": "This key result does not belong to the selected plan.",
+  "Предложения недоступны": "Suggestions unavailable",
+  "Не удалось загрузить предложения. Остальные данные Ганта доступны.": "Could not load suggestions. The rest of the Gantt chart is available.",
   "Проект": "Project",
   "Гант проекта": "Project Gantt",
   "План": "Plan",

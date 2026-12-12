@@ -5,7 +5,7 @@ Layer 0 module: pure stdlib typing definitions with zero internal second_brain i
 
 from __future__ import annotations
 
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal, TypedDict, cast
 
 
 Resolution = Literal["measured", "accepted_by_stakeholder", "cancelled"]
@@ -28,6 +28,74 @@ SearchScope = Literal[
     "project_history",
     "direction_history",
 ]
+
+
+RESOLUTIONS = ("measured", "accepted_by_stakeholder", "cancelled")
+PERSON_STATUSES = ("active", "inactive")
+TEAM_STATUSES = ("active", "archived")
+GROUP_KINDS = ("company", "division", "department", "team", "group")
+
+
+def validate_resolution(value: object) -> Resolution | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or value not in RESOLUTIONS:
+        raise ValueError("Выберите статус закрытия: measured, accepted_by_stakeholder или cancelled.")
+    return cast(Resolution, value)
+
+
+def validate_group_kind(value: object) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or value not in GROUP_KINDS:
+        raise ValueError("Выберите тип подразделения: company, division, department, team или group.")
+    return value
+
+
+def validate_team_status(value: object) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or value not in TEAM_STATUSES:
+        raise ValueError("Выберите статус подразделения: active или archived.")
+    return value
+
+
+def validate_person_status(value: object) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or value not in PERSON_STATUSES:
+        raise ValueError("Выберите статус человека: active или inactive.")
+    return value
+
+
+def _one_line_text(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip()) and value.splitlines() == [value] and "\0" not in value
+
+
+def validate_contacts(value: object) -> str | list[str] | dict[str, str] | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        if not value.strip():
+            return None
+        if not _one_line_text(value):
+            raise ValueError("Контакт должен быть одной непустой строкой.")
+        return value.strip()
+    if isinstance(value, list):
+        cleaned = []
+        for item in value:
+            if not _one_line_text(item):
+                raise ValueError("Каждый элемент contacts должен быть одной непустой строкой.")
+            cleaned.append(item.strip())
+        return cleaned or None
+    if isinstance(value, dict):
+        cleaned_map: dict[str, str] = {}
+        for k, v in value.items():
+            if not _one_line_text(k) or not _one_line_text(v):
+                raise ValueError("Ключи и значения contacts должны быть непустыми строками.")
+            cleaned_map[k.strip()] = v.strip()
+        return cleaned_map or None
+    raise ValueError("Поле contacts должно быть строкой, списком строк или словарём контактов.")
 
 
 class _SearchHitBase(TypedDict):
@@ -115,6 +183,8 @@ class Record(_RecordRequired, total=False):
     archivePlan: str
     evidence: dict[str, Any]
     brain_cycle_snapshot: str
+    _closed_snapshot: dict[str, Any]
+    group_key: str
     role: str
     focus: str
     external_id: str

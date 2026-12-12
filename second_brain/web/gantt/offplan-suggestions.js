@@ -44,9 +44,7 @@ export function renderOkrCandidateItem(ui, cand, onApplied) {
       try {
         await api("plan/project-membership", {
           id: cand.planId, projectId: cand.projectId, present: true, revision: cand.planRevision,
-        });
-        await api("plan/okr/context", {
-          id: cand.krId, projectId: cand.projectId, present: true, revision: cand.krRevision,
+          krId: cand.krId, krRevision: cand.krRevision,
         });
         showToast(uiText("Проект связан с КР и включён в план."), {kind: "ok"});
         await onApplied?.();

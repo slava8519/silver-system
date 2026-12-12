@@ -10,7 +10,7 @@ from urllib.parse import quote
 
 from . import archive_reader, storage
 from .markdown_sections import same_section, section_fingerprint, section_index
-from ..search.search_sections import visible_body_lines
+from .source_lines import visible_body_lines
 from .types import Citation, CitationLine, UnlinkedCitation
 
 
@@ -18,7 +18,10 @@ def line_ref(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def source_link(record: Mapping[str, Any], number: int, ref: str, archive_plan: str | None = None, *, section: str | None = None) -> str:
+def source_link(
+    record: Mapping[str, Any], number: int, ref: str, archive_plan: str | None = None, *,
+    section: str | None = None,
+) -> str:
     plan = archive_plan or record.get("archivePlan")
     suffix = "&archivePlan=" + quote(plan, safe="") if plan else ""
     if section:

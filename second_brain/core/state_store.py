@@ -12,9 +12,11 @@ One-way dependency: state_store -> storage (no circular imports).
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 from typing import Any, Iterator, Mapping, cast
@@ -46,7 +48,7 @@ ARCHIVE_BUCKETS = {
     "history": "history",
 }
 REVISION_KINDS = frozenset((
-    "plan", "key_result", "task", "objective", "gantt_group", "project", "direction", "person", "team", "owner",
+    "plan", "key_result", "task", "objective", "gantt_group", "project", "direction", "person", "team", "owner", "report_issue",
 ))
 BUCKET_TO_KIND = {bucket: kind for kind, bucket in BUCKETS.items()}
 
@@ -86,25 +88,49 @@ def relative_path(root: Path, kind: str, entity_id: str) -> str:
 
 
 def pending_version(root: Path, path: Path, current: bytes | None) -> bytes | None:
-    pending_file = Path(root) / storage.PENDING_JOURNAL
-    if not pending_file.exists():
+    if not (root / storage.PENDING_JOURNAL).exists():
         return current
-    versions = storage.previous_versions(Path(root))
-    if path not in versions:
-        return current
-    before, after_hash = versions[path]
-    if after_hash is None:
-        return before if current is None else current
-    if current is not None and hashlib.sha256(current).hexdigest() == after_hash:
-        return before
-    return current
+    return storage.visible_version(path, current, storage.previous_versions(root))
 
 
 def has_state(root: Path, kind: str, entity_id: str) -> bool:
     return read_bytes(root, kind, entity_id) is not None
 
 
+@dataclass
+class _Snapshot:
+    raw: dict[tuple[Path, str, str], bytes | None] = field(default_factory=dict)
+    parsed: dict[tuple[Path, str, str], StateDocument | None] = field(default_factory=dict)
+
+
+_snapshot: ContextVar[_Snapshot | None] = ContextVar("state_read_snapshot", default=None)
+
+
+@contextmanager
+def read_snapshot() -> Iterator[None]:
+    """Reuse JSON while deriving one read-only projection of an entity.
+
+    Never enclose a write. Each projection starts fresh, including nested
+    scopes. Reads outside the scope always observe the current files.
+    """
+    token = _snapshot.set(_Snapshot())
+    try:
+        yield
+    finally:
+        _snapshot.reset(token)
+
+
 def read_bytes(root: str | Path, kind: str, entity_id: str) -> bytes | None:
+    snapshot = _snapshot.get()
+    if snapshot is None or not isinstance(entity_id, str):
+        return _read_bytes(root, kind, entity_id)
+    key = Path(root), kind, entity_id
+    if key not in snapshot.raw:
+        snapshot.raw[key] = _read_bytes(root, kind, entity_id)
+    return snapshot.raw[key]
+
+
+def _read_bytes(root: str | Path, kind: str, entity_id: str) -> bytes | None:
     if kind not in BUCKETS or not isinstance(entity_id, str) or not entity_id.strip():
         return None
     try:
@@ -118,7 +144,9 @@ def read_bytes(root: str | Path, kind: str, entity_id: str) -> bytes | None:
     return pending_version(Path(root), path, path.read_bytes())
 
 
-def parse_state(root: Path, path: Path, raw: bytes, *, expected_kind: str | None = None, expected_id: str | None = None) -> StateDocument:
+def parse_state(
+    root: Path, path: Path, raw: bytes, *, expected_kind: str | None = None, expected_id: str | None = None,
+) -> StateDocument:
     rel = path.relative_to(Path(root)).as_posix()
     try:
         data = json.loads(raw.decode("utf-8"))
@@ -145,11 +173,16 @@ def read_state(root: Path, kind: str, entity_id: str) -> StateDocument | None:
     """Read and validate one entity's canonical JSON state, or return None if absent."""
     kind = _validate_kind(kind)
     entity_id = _validate_id(entity_id)
+    snapshot = _snapshot.get()
+    key = Path(root), kind, entity_id
+    if snapshot is not None and key in snapshot.parsed:
+        return snapshot.parsed[key]
     path = state_path(root, kind, entity_id)
     raw = read_bytes(root, kind, entity_id)
-    if raw is None:
-        return None
-    return parse_state(root, path, raw, expected_kind=kind, expected_id=entity_id)
+    result = parse_state(root, path, raw, expected_kind=kind, expected_id=entity_id) if raw is not None else None
+    if snapshot is not None:
+        snapshot.parsed[key] = result
+    return result
 
 
 def get_domain(root: Path | None, kind: str, entity_id: str | None, domain: str) -> tuple[bool, object]:
@@ -215,28 +248,34 @@ def delete_state(root: Path, kind: str, entity_id: str) -> bool:
     return True
 
 
+def archive_destination(root: Path, kind: str, entity_id: str) -> Path:
+    """Reserve no files during preview. Publication creates the selected path exclusively."""
+    base = f"{ARCHIVE_STATE_DIR}/{BUCKETS[_validate_kind(kind)]}"
+    name = filename_for(entity_id)
+    dst = storage.inside_vault(root, f"{base}/{name}")
+    index = 2
+    while dst.exists():
+        dst = storage.inside_vault(root, f"{base}/{Path(name).stem}-{index}.json")
+        index += 1
+    return dst
+
+
 def archive_state(root: Path, kind: str, entity_id: str) -> Path | None:
-    """Move an entity's JSON state file into Archive/State/<bucket>/ on card archival."""
+    """Move state alone when its card is managed by a separate workflow."""
     if kind not in BUCKETS or not entity_id:
         return None
     src = state_path(root, kind, entity_id)
     if not src.is_file() or src.is_symlink():
         return None
     raw = src.read_bytes()
-    dst = storage.inside_vault(Path(root), f"{ARCHIVE_STATE_DIR}/{BUCKETS[kind]}/{src.name}")
-    if dst.exists():
-        base = src.stem
-        index = 2
-        while dst.exists():
-            dst = storage.inside_vault(Path(root), f"{ARCHIVE_STATE_DIR}/{BUCKETS[kind]}/{base}-{index}.json")
-            index += 1
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    storage.replace_bytes(dst, None, raw)
-    src.unlink()
+    dst = archive_destination(root, kind, entity_id)
+    storage.publish_transaction(root, [(dst, None, raw), (src, raw, None)])
     return dst
 
 
-def effective_revision(root: str | Path | None, kind: str, entity_id: str, md_revision: str, *, state_bytes: Any = UNSET) -> str:
+def effective_revision(
+    root: str | Path | None, kind: str, entity_id: str, md_revision: str, *, state_bytes: Any = UNSET,
+) -> str:
     """Combine Markdown and structured JSON state into one optimistic-lock SHA-256."""
     if root is None or kind not in REVISION_KINDS or not isinstance(entity_id, str) or not entity_id.strip():
         return md_revision
@@ -311,7 +350,9 @@ def read_archive_state(root: Path, bucket_kind: str, entity_id: str) -> StateDoc
     return cast(StateDocument, data)
 
 
-def prepare_archive_state(root: Path, bucket_kind: str, entity_id: str, updates: Mapping[str, Any]) -> tuple[Path, bytes | None, bytes]:
+def prepare_archive_state(
+    root: Path, bucket_kind: str, entity_id: str, updates: Mapping[str, Any],
+) -> tuple[Path, bytes | None, bytes]:
     if bucket_kind not in ARCHIVE_BUCKETS:
         raise ValueError(f"Неизвестный архивный бакет состояния: {bucket_kind!r}")
     entity_id = _validate_id(entity_id)

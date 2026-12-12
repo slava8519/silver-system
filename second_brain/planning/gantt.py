@@ -1,5 +1,10 @@
 """Read plan timelines and edit sourced row details on their canonical Markdown task."""
 
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Mapping
+
 from datetime import datetime, timezone
 
 from ..core import plan_transaction, state_store, storage
@@ -40,24 +45,24 @@ from .schedule import resolved_history, schedule_history
 
 
 class Gantt:
-    def __init__(self, root):
+    def __init__(self, root: str | Path) -> None:
         self.planning = Planning(root)
         self.root = self.planning.root
 
-    def view(self, plan_id):
+    def view(self, plan_id: str) -> dict[str, Any]:
         board = KeyResults(self.root).board(plan_id)
-        outline = [{**{k: goal[k] for k in ("id", "title", "exclusion") if k in goal},
+        outline = [{**{k: goal[k] for k in ("id", "title", "direction", "directionTitle", "exclusion") if k in goal},
                     "results": [{k: kr[k] for k in ("id", "title", "taskIds", "exclusion") if k in kr}
                                 for kr in goal["results"]]}
                    for goal in board["objectives"]]
         return {**board["plan"], "items": board["items"], "objectives": outline, "tree": plan_outline(board),
                 "progress": board.get("progress")}
 
-    def detail(self, task_id, *, all_entries=False):
+    def detail(self, task_id: str, *, all_entries: bool = False) -> dict[str, Any]:
         path, _, record, _ = self.planning.find("task", task_id)
         return self._detail(path, record, all_entries=all_entries)
 
-    def row_source(self, kind, identifier, member):
+    def row_source(self, kind: str, identifier: str, member: str) -> dict[str, Any]:
         """Resolve the current Markdown line by stable row or dependency IDs."""
         if kind == "snapshot":
             path, raw, record, _ = self.planning.find("plan", identifier)
@@ -74,20 +79,20 @@ class Gantt:
         return {"title": record["title"], "path": path.relative_to(self.root).as_posix(),
                 "start": line, "text": raw.decode("utf-8").splitlines()[line - 1]}
 
-    def _detail(self, path, record, *, all_entries=False):
+    def _detail(self, path: Path, record: Mapping[str, Any], *, all_entries: bool = False) -> dict[str, Any]:
         dates = schedule_history(record, path.relative_to(self.root).as_posix(), root=self.root)
         return {**self.planning.task_summary(path, record, self.planning.project_directions([record])),
                 "readiness": current_readiness(self.root, record),
                 "scheduleHistory": list(resolved_history(self.root, reversed(dates[-8:]))), "scheduleHistoryTotal": len(dates),
                 **row_fields(record, all_entries=all_entries, root=self.root)}
 
-    def edit(self, data, *, accepted_manual_revision=None):
+    def edit(self, data: dict[str, Any], *, accepted_manual_revision: str | None = None) -> dict[str, Any]:
         if not isinstance(data, dict) or data.get("actor") not in ("ai", "manual"):
             raise ValueError("Укажите автора правки: manual или ai.")
         field, actor = data.get("field"), data["actor"]
         if field not in (*HEADINGS, "start"):
             raise ValueError("Выберите поле brief, latest или start.")
-        task_id = data.get("id")
+        task_id = data.get("id", "")
         with storage.write_lock(self.root):
             path, before, record, header = self.planning.find("task", task_id)
             if record["revision"] != data.get("revision"):
@@ -100,7 +105,8 @@ class Gantt:
             newline = storage.header_newline(header)
             lines = record["body"].splitlines(keepends=True)
             updated = datetime.now(timezone.utc).isoformat(timespec="microseconds")
-            state_out = {}
+            state_out: dict[str, Any] = {}
+            change: dict[str, Any] | None
             if field == "start":
                 if actor != "manual" or "value" not in data:
                     raise ValueError("Укажите начало задачи вручную, датой или null.")

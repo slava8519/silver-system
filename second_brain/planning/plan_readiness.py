@@ -1,7 +1,13 @@
 """Page through saved readiness and evidence signals for the tasks of one plan."""
 
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Iterator, Mapping, Sequence
+from datetime import date
+
 from ..core import brief, storage
-from ..projects import project_layout
+from ..core import project_layout
 from .cycles import closed_metadata, frozen_rows
 from .gantt_core import changes_for, row_fields
 from .gantt_feedback import pending_task
@@ -9,7 +15,10 @@ from ..okr.api import current_readiness
 from .planning import Planning
 
 
-def _summary(task, reading):
+DirectionEvents = dict[str, list[tuple[str, int, str, str]]]
+
+
+def _summary(task: Mapping[str, Any], reading: Mapping[str, Any] | None) -> dict[str, Any]:
     row = {"id": task["id"], "title": task.get("title"), "value": reading["value"] if reading else None}
     brief.clip_fields(row, ("title",))
     if task.get("missing"):
@@ -28,9 +37,9 @@ def _summary(task, reading):
     return row
 
 
-def _direction_event_index(root, direction_ids):
+def _direction_event_index(root: Path, direction_ids: set[str]) -> DirectionEvents:
     """Map each direction ID to its live dated sourced events (newest first)."""
-    index = {}
+    index: DirectionEvents = {}
     if not direction_ids:
         return index
     for path, record in storage.iter_records(root, direction_ids=direction_ids):
@@ -51,7 +60,7 @@ def _direction_event_index(root, direction_ids):
     return index
 
 
-def _last_review_day(root, record):
+def _last_review_day(root: Path, record: Mapping[str, Any]) -> str | None:
     """Latest ISO date recorded in the task's Gantt history, if any."""
     changes = changes_for(record, record["body"].splitlines(keepends=True), root=root)
     dates = [
@@ -63,7 +72,10 @@ def _last_review_day(root, record):
     return max(valid) if valid else None
 
 
-def _active_row(root, path, record, sources, day, *, direction_events=None):
+def _active_row(
+    root: Path, path: Path, record: Mapping[str, Any], sources: dict[Path, Any], day: date | None, *,
+    direction_events: DirectionEvents | None = None,
+) -> dict[str, Any]:
     reading = current_readiness(root, record, sources=sources)
     row = _summary(record, reading)
     fields = row_fields(record, all_entries=True, with_lines=True, root=root)
@@ -114,18 +126,18 @@ def _active_row(root, path, record, sources, day, *, direction_events=None):
     return row
 
 
-def _active_rows(planning, identifiers, day):
+def _active_rows(planning: Planning, identifiers: Sequence[str], day: date | None) -> Iterator[dict[str, Any]]:
     wanted = set(identifiers)
     if not wanted:
         return
     selected = {record["id"]: (path, record) for path, _, record, _ in planning.read_entries("task", wanted)}
     direct_directions = {
-        record["direction"]
+        str(record["direction"])
         for _, record in selected.values()
         if not record.get("project") and not record.get("completed") and record.get("direction")
     }
     dir_events = _direction_event_index(planning.root, direct_directions)
-    sources = {}
+    sources: dict[Path, Any] = {}
     for identifier in identifiers:
         entry = selected.get(identifier)
         if entry:
@@ -134,7 +146,10 @@ def _active_rows(planning, identifiers, day):
             yield {"id": identifier, "title": None, "value": None, "missing": True, "reviewFlags": ["missingTask"]}
 
 
-def plan_readiness(root, plan_id, *, review_on=None, candidates=False, limit=20, offset=0):
+def plan_readiness(
+    root: Path, plan_id: str, *, review_on: str | None = None, candidates: bool = False, limit: int = 20,
+    offset: int = 0,
+) -> dict[str, Any]:
     if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
         raise ValueError("Укажите размер страницы 1–100 и неотрицательное смещение.")
     day = storage.iso_date(review_on)
@@ -163,7 +178,7 @@ def plan_readiness(root, plan_id, *, review_on=None, candidates=False, limit=20,
                 items, total = page["items"], page["total"]
             else:
                 items = list(_active_rows(planning, members[offset:offset + limit], day))
-    paths = {}
+    paths: dict[str, int] = {}
     for row in items:
         source = row.get("source")
         if source:

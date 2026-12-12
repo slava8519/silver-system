@@ -3,14 +3,8 @@
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   border-radius: 12px;
-  background: #304c3b;
-  color: #f6f6e9;
-}
-@media screen {
-  :root[data-resolved-theme="dark"] .work-stats {
-    background: #233b2c;
-    color: #eef5ef;
-  }
+  background: var(--stats-bg);
+  color: var(--stats-ink);
 }
 .work-stat {
   display: flex;
@@ -21,17 +15,11 @@
   padding: 12px clamp(16px, 2.1vw, 30px);
   text-decoration: none;
 }
-.work-stat + .work-stat { border-left: 1px solid #597060; }
-@media screen {
-  :root[data-resolved-theme="dark"] .work-stat + .work-stat { border-left-color: #365240; }
-}
+.work-stat + .work-stat { border-left: 1px solid var(--stats-line); }
 .work-stat:first-child { border-radius: 12px 0 0 12px; }
 .work-stat:last-child { border-radius: 0 12px 12px 0; }
-.work-stat:hover { background: #3b5945; }
-@media screen {
-  :root[data-resolved-theme="dark"] .work-stat:hover { background: #2d4a38; }
-}
-.work-stat:focus-visible { outline-offset: -4px; outline-color: #f0d491; }
+.work-stat:hover { background: var(--stats-hover); }
+.work-stat:focus-visible { outline-offset: -4px; outline-color: var(--stats-focus); }
 .metric-name { font-size: 14px; font-weight: 550; }
 .metric-count { font: 600 19px/1.1 var(--sans); font-variant-numeric: tabular-nums; }
 
@@ -128,7 +116,7 @@
   .work-stat { padding: 9px 14px; }
   .work-stat + .work-stat { border-radius: 0; }
   .work-stat:nth-child(odd) { border-left: 0; }
-  .work-stat:nth-child(n + 3) { border-top: 1px solid #597060; }
+  .work-stat:nth-child(n + 3) { border-top: 1px solid var(--stats-line); }
   .work-stat:first-child { border-radius: 12px 0 0 0; }
   .work-stat:nth-child(2) { border-radius: 0 12px 0 0; }
   .work-stat:nth-child(3) { border-radius: 0 0 0 12px; }
@@ -136,9 +124,6 @@
   .metric-name { font-size: 13px; }
   .overview-layout { margin-top: 20px; }
   .overview-command-copy { min-height: 44px; }
-}
-@media screen and (max-width: 680px) {
-  :root[data-resolved-theme="dark"] .work-stat:nth-child(n + 3) { border-top-color: #365240; }
 }
 
 .inbox-activity { padding: clamp(16px, 2vw, 24px); }

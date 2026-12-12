@@ -52,7 +52,10 @@ from .schedule import payload_hash as payload_hash
 from .schedule import read_entries as read_schedule_entries
 from .schedule import schedule_history as schedule_history
 
+from .plan_view import filter_plan_scope as filter_plan_scope
+
 __all__ = [
+    "filter_plan_scope",
     "CYCLE_SEAL",
     "Cycles",
     "Deadlines",

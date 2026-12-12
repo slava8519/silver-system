@@ -77,7 +77,7 @@ function renderIssueSources(ui, paper, aside, issue, openEdit) {
     });
     paper.append(group);
   }
-  if (issue.kind === "report_issue" && issue.editorialStatus !== "posted") {
+  if (!issue.evidenceWarning && issue.kind === "report_issue" && issue.editorialStatus !== "posted") {
     const editSources = button(uiText("Изменить источники"), secondary, () => openEdit(editSources, true));
     aside.append(editSources);
   }
@@ -153,6 +153,7 @@ export async function readIssue(ui, catalog, view, id, vault) {
   const openEdit = (trigger, focusSources = false) => openIssueEdit(ui, catalog, vault, issue, id, trigger, focusSources);
   const edit = button(uiText("Редактировать текст"), secondary, () => openEdit(edit));
   edit.dataset.editDocument = "";
+  edit.disabled = Boolean(issue.evidenceWarning);
   const localCopy = issue.publicationState === "changed" || issue.publicationState === "unknown";
   paper.append(copyControls(ui, [
     {label: localCopy ? uiText("Скопировать локальный текст") : uiText("Скопировать текст"), primary: true, text: () => reportPlainText(issue.body), success: uiText("Текст выпуска скопирован.")},
@@ -169,6 +170,7 @@ export async function readIssue(ui, catalog, view, id, vault) {
     });
   }
   aside.append(node("h3", "", uiText("Сведения о выпуске")));
+  if (issue.evidenceWarning) aside.append(node("p", "report-meta", issue.evidenceWarning));
   if (issue.publicationState === "unknown") {
     aside.append(node("p", "report-meta", uiText("Публикация записана. Совпадение локального текста с опубликованной редакцией проверить не удалось.")));
   }
@@ -187,7 +189,7 @@ export async function readIssue(ui, catalog, view, id, vault) {
   if (issue.finalizedUnavailable) aside.append(node("p", "report-meta",
     uiText("При финализации были недоступны источники № ") + issue.finalizedUnavailable + "."));
   if (issue.path) aside.append(cardLinks(ui, vault.root)(uiText("Открыть файл в Obsidian ↗"), issue.path));
-  if (issue.editorialStatus === "draft" || issue.approvalState === "legacy") {
+  if (!issue.evidenceWarning && (issue.editorialStatus === "draft" || issue.approvalState === "legacy")) {
     renderFinalizeAction(ui, catalog, view, aside, status, approvalNotice, issue, id, unavailable);
   }
   layout.append(paper, aside); view.append(layout);

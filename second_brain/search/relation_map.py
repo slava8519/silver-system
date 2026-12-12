@@ -1,14 +1,17 @@
 """Paged, one-hop views of relationships explicitly recorded in Markdown."""
+from __future__ import annotations
+
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import Optional
+from pathlib import Path
+from typing import Any, Iterable, Iterator, Mapping, Sequence, TypedDict
 
 from ..core import brief, storage
 from ..core.text_utils import normalize
+from ..core.types import Record
 from ..planning import api as planning
 from ..planning.api import SNAPSHOT_META, SNAPSHOT_ROW, closed_metadata, frozen_rows
-from ..okr.api import connections
-from ..projects.project_membership import read_members as project_members
+from ..project_records.api import read_members as project_members
 
 
 GROUPS = {
@@ -28,16 +31,35 @@ LABELS = {
 }
 
 
+class Source(TypedDict):
+    id: str
+    path: str
+    line: int
+    revision: str
+
+
+class Snapshot(TypedDict, total=False):
+    title: str | None
+    kind: str | None
+    missing: bool
+
+
+# The map augments a card with different presentation fields for each relationship.
+Card = dict[str, Any]
+
+
 @dataclass
 class Edge:
     target: str
     kind: str
     relation: str
-    source: dict
-    snapshot: Optional[dict] = None
+    source: Source
+    snapshot: Snapshot | None = None
 
 
-def _plan_links(record, closed, *, root=None):
+def _plan_links(
+    record: Record, closed: dict[str, Any] | None, *, root: Path | None = None
+) -> Iterator[tuple[str, str, int, Snapshot | None]]:
     """Yield each direct target with its evidence line and optional frozen values."""
     body = record["body"]
     lines = body.splitlines()
@@ -50,8 +72,6 @@ def _plan_links(record, closed, *, root=None):
         projects = closed.get("includedProjects", [])
         if projects:
             if "### Проекты, включённые в план на момент закрытия" in lines:
-                first = start + lines.index("### Проекты, включённые в план на момент закрытия") + 2
-            elif "### Проекты, включённые в план на момент закрытия" in lines:
                 first = start + lines.index("### Проекты, включённые в план на момент закрытия") + 2
             else:
                 first = start
@@ -70,18 +90,18 @@ def _plan_links(record, closed, *, root=None):
 class _Catalog:
     """In-memory reading of one vault generation. Bodies stay out of the response."""
 
-    def __init__(self, service, focus_id=None, *, read_source=False):
-        self.root = service.root
-        self.cards = {}
-        self.aliases = {}
-        self.edges = defaultdict(lambda: defaultdict(list))
-        self.unassigned = []
-        self.issues = {}
-        self.direction_links = {}
-        self.source_text = None
-        self.unreadable_focus = []
+    def __init__(self, service: planning.Planning, focus_id: str | None = None, *, read_source: bool = False) -> None:
+        self.root: Path = service.root
+        self.cards: dict[str, Card] = {}
+        self.aliases: dict[str, list[str]] = {}
+        self.edges: defaultdict[tuple[str, str], defaultdict[str, list[Edge]]] = defaultdict(lambda: defaultdict(list))
+        self.unassigned: list[str] = []
+        self.issues: dict[str, dict[str, str]] = {}
+        self.direction_links: dict[str, str] = {}
+        self.source_text: str | None = None
+        self.unreadable_focus: list[str] = []
 
-        def unreadable(path, error):
+        def unreadable(path: Path, error: Exception) -> None:
             relative = path.relative_to(self.root).as_posix()
             key = relative
             if focus_id:
@@ -93,7 +113,7 @@ class _Catalog:
                     pass
             self.issues[key] = {"path": relative, "message": str(error)[:brief.EXCERPT_LENGTH]}
 
-        def entries():
+        def entries() -> Iterator[tuple[Path, Record]]:
             for path, record in storage.iter_records(self.root, on_error=unreadable):
                 if read_source and record["id"] == focus_id:
                     raw = storage.read_record(path, include_raw=True)
@@ -117,11 +137,11 @@ class _Catalog:
         self.broken = [key for key, target in self.direction_links.items()
                        if self.cards.get(target, {}).get("type") != "direction"]
 
-    def _add(self, path, record):
+    def _add(self, path: Path, record: Record) -> None:
         key, kind = record["id"], record["type"]
         relative = path.relative_to(self.root).as_posix()
-        source = {"id": key, "path": relative, "line": record["field_lines"]["title"], "revision": record["revision"]}
-        card = {"id": key, "type": kind, "title": record["title"], "path": relative, "source": source}
+        source: Source = {"id": key, "path": relative, "line": record["field_lines"]["title"], "revision": record["revision"]}
+        card: Card = {"id": key, "type": kind, "title": record["title"], "path": relative, "source": source}
         self.cards[key] = card
         self.aliases[key] = record["aliases"]
         if record["aliases"]:
@@ -138,11 +158,12 @@ class _Catalog:
                            "Относится к направлению", "В этом направлении")
             elif not record.get("project"):
                 self.unassigned.append(key)
-            if kind == "task" and record.get("project"):
-                self._edge(card, record["project"], "project", {**source, "line": record["field_lines"]["project"]},
+            project = record.get("project")
+            if kind == "task" and isinstance(project, str) and project:
+                self._edge(card, project, "project", {**source, "line": record["field_lines"]["project"]},
                            "Работа проекта", "Работа проекта")
 
-    def _plan(self, card, record, source):
+    def _plan(self, card: Card, record: Record, source: Source) -> None:
         try:
             closed = closed_metadata(record)
             # Validate the whole membership before publishing any reverse or forward edge.
@@ -170,28 +191,31 @@ class _Catalog:
                 label = "Работа включена в план"
             self._edge(card, target, kind, {**source, "line": line}, label, label, snapshot)
 
-    def warnings(self, focus_id):
+    def warnings(self, focus_id: str | None) -> dict[str, object]:
         if not self.issues:
             return {}
         keys = list(self.issues)
-        if focus_id in self.issues:
+        if focus_id is not None and focus_id in self.issues:
             keys.remove(focus_id)
             keys.insert(0, focus_id)
         return {"warnings": [self.issues[key] for key in keys[:3]], "warningTotal": len(keys)}
 
-    def _edge(self, card, target, kind, source, forward, reverse, snapshot=None):
+    def _edge(
+        self, card: Card, target: str, kind: str, source: Source,
+        forward: str, reverse: str, snapshot: Snapshot | None = None,
+    ) -> None:
         # Include the expected source type. A stale ID pointing at another kind is still a broken link.
         self.edges[card["id"], card["type"]][kind].append(Edge(target, kind, forward, source, snapshot))
         self.edges[target, kind][card["type"]].append(Edge(card["id"], card["type"], reverse, source))
 
-    def grouped_edges(self, card):
+    def grouped_edges(self, card: Card) -> Mapping[str, Sequence[Edge]]:
         return self.edges.get((card["id"], card["type"]), {})
 
-    def neighbors(self, card):
+    def neighbors(self, card: Card) -> Iterator[Edge]:
         for edges in self.grouped_edges(card).values():
             yield from edges
 
-    def label(self, card, kind, edges):
+    def label(self, card: Card, kind: str, edges: Sequence[Edge]) -> str:
         if card.get("status") == "closed":
             return {"task": "Работы на момент закрытия", "project": "Проекты на момент закрытия"}.get(kind, GROUPS[kind][1])
         if kind == "plan" and edges:
@@ -202,7 +226,7 @@ class _Catalog:
                 return "Действующие и закрытые планы"
         return LABELS[card["type"]].get(kind, GROUPS[kind][1])
 
-    def focus(self, key):
+    def focus(self, key: str | None) -> Card:
         if not key:
             raise ValueError("Укажите ID карточки для карты.")
         if key in self.conflicts:
@@ -226,7 +250,7 @@ class _Catalog:
         brief.clip_fields(card, ("title",))
         return card
 
-    def related(self, edge):
+    def related(self, edge: Edge) -> Card:
         target = self.cards.get(edge.target)
         if not target or target["type"] != edge.kind:
             target = {"id": edge.target, "type": edge.kind, "path": None, "title": edge.target, "missing": True}
@@ -240,20 +264,20 @@ class _Catalog:
             item.pop("aliases", None)
         return item
 
-    def special_items(self, group):
+    def special_items(self, group: str) -> Iterator[Card]:
         if group == "unassigned":
             return (self.cards[key] for key in self.unassigned)
         return ({**self.cards[key], "relation": "Направление не найдено",
                  "source": next(edge.source for edge in self.neighbors(self.cards[key]) if edge.kind == "direction")}
                 for key in self.broken)
 
-    def page(self, items, search, offset, limit):
+    def page(self, items: Iterable[Card], search: str, offset: int, limit: int) -> dict[str, Any]:
         term = normalize(search.strip())
-        def aliases_for(card):
+        def aliases_for(card: Card) -> Sequence[str]:
             # Only current, resolved cards expose aliases. Snapshots carry their own titles.
             return self.aliases[card["id"]] if card.get("aliases") else ()
 
-        def order(card):
+        def order(card: Card) -> tuple[int, str, str, str] | None:
             title = normalize(card["title"])
             if not term or term == title:
                 rank = 0
@@ -286,10 +310,13 @@ class _Catalog:
 
 
 class RelationMap:
-    def __init__(self, root):
+    def __init__(self, root: Path | str) -> None:
         self.planning = planning.Planning(root)
 
-    def query(self, action="home", id=None, group=None, query="", offset=0, limit=5):
+    def query(
+        self, action: str = "home", id: str | None = None, group: str | None = None,
+        query: str = "", offset: int = 0, limit: int = 5,
+    ) -> dict[str, Any]:
         if action not in ("home", "focus", "group", "search"):
             raise ValueError("Выберите обзор, поиск, карточку или группу связей.")
         if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 100:
@@ -309,7 +336,7 @@ class RelationMap:
                     counts[kind] = len(edges)
                 card["counts"] = counts
             return {**result, "unassigned": len(catalog.unassigned), "broken": len(catalog.broken), **warnings}
-        if action == "group" and group in SPECIAL and not id:
+        if action == "group" and group is not None and group in SPECIAL and not id:
             return {**catalog.page(catalog.special_items(group), query, offset, limit), "label": SPECIAL[group],
                     "focus": None, **warnings}
         focus = catalog.focus(id)
@@ -333,7 +360,7 @@ class RelationMap:
             preview.append({"key": key, "label": catalog.label(focus, kind, edges), "total": len(edges), "items": items})
         return {"name": catalog.root.name, "focus": focus, "groups": preview, **warnings}
 
-    def read_source(self, id, line, revision=None):
+    def read_source(self, id: str | None, line: int, revision: str | None = None) -> dict[str, Any]:
         if type(line) is not int or line < 1:
             raise ValueError("Укажите положительный номер строки.")
         catalog = _Catalog(self.planning, id, read_source=True)
@@ -345,6 +372,8 @@ class RelationMap:
             raise storage.ConflictError("Источник изменился. Обновите карту и откройте строку заново.")
         if not any(source["line"] == line for source in sources):
             raise ValueError("Строка не является источником карточки или её прямой связи.")
+        if catalog.source_text is None:
+            raise storage.ConflictError("Источник изменился. Обновите карту и откройте строку заново.")
         text = catalog.source_text.splitlines()[line - 1].partition(SNAPSHOT_ROW)[0]
         result = {"id": id, "path": card["path"], "line": line, "text": text}
         brief.clip_fields(result, ("text",))

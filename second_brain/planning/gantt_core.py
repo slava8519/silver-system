@@ -299,20 +299,10 @@ def row_fields(
     }
 
 
-def write_entry(
-    root: Path,
-    path: Path,
-    data: Mapping[str, Any],
-    lines: list[str],
-    newline: str,
-    updated: str,
-    accepted_manual_revision: str | None,
-    *,
-    record: Mapping[str, Any] | None = None,
-    state_out: dict[str, Any] | None = None,
-) -> dict[str, Any] | None:
-    field, actor, entry_id = data["field"], data["actor"], data.get("entryId")
-    text = data.get("text")
+_EntrySpan = tuple[dict[str, Any], int, int]
+
+
+def _entry_text(text: object, field: str, actor: str) -> str:
     if not isinstance(text, str):
         raise ValueError("Введите текст правки.")
     text = text.replace("\r\n", "\n").strip()
@@ -324,11 +314,15 @@ def write_entry(
     text_lines = text.splitlines()
     if fenced_lines(text_lines)[1] != len(text_lines):
         raise ValueError("Закройте блок кода в тексте записи.")
-    code, append_at = journal_regions(lines)
-    bounds = section_window(lines, field, code, 1)
-    entries = read_entries(lines, field, bounds=bounds, code=code, record=record, root=root) if bounds else []
-    gantt_state = gantt_entries_state(root, record)
-    old: tuple[dict[str, Any], int, int] | None = None
+    return text
+
+
+def _prior_entry(
+    root: Path, record: Mapping[str, Any] | None, lines: Sequence[str], code: set[int],
+    field: str, entry_id: str | None, entries: Sequence[_EntrySpan],
+) -> tuple[_EntrySpan | None, dict[str, Any]]:
+    """An owner deletion is still a protected edit even if the body contains no block."""
+    old: _EntrySpan | None = None
     previous = empty_brief()
     if field == "brief":
         if entry_id is not None:
@@ -344,7 +338,13 @@ def write_entry(
             previous = deleted_brief()
     if old:
         previous = old[0]
-    accepted = accepted_manual_revision is not None
+    return old, previous
+
+
+def _entry_sources(
+    root: Path, data: Mapping[str, Any], previous: Mapping[str, Any], accepted: bool,
+) -> list[dict[str, Any]]:
+    actor = data["actor"]
     if accepted and not previous["manual"]:
         raise storage.ConflictError("У этой записи нет защищённой правки для согласования.")
     if actor == "ai" and previous["manual"] and not accepted:
@@ -355,6 +355,73 @@ def write_entry(
         sources = [dict(src) for src in verify_sources(root, data.get("sources", []), allow_originals=True)]
     if actor == "ai" and not sources:
         raise ValueError("Для записи ИИ требуется ссылка на строку источника.")
+    return sources
+
+
+def _check_ai_event(
+    root: Path, record: Mapping[str, Any] | None, lines: Sequence[str], code: set[int],
+    entry: Mapping[str, Any], entry_id: str | None, entries: Sequence[_EntrySpan],
+    previous: Mapping[str, Any], accepted: bool,
+) -> None:
+    sources = entry["sources"]
+    if entry["date"]:
+        if not (accepted and previous.get("date") == entry["date"]):
+            require_event_date(entry["date"], sources)
+    if entry_id is None:
+        protected = {e["id"] for e, _, _ in entries if e["manual"]}
+        live = {e["id"] for e, _, _ in entries}
+        for change in changes_for(record, lines, code, root=root):
+            if (change.get("field") == "latest" and (change["entryId"] in protected or change["entryId"] not in live)
+                    and change["after"] == entry["text"] and change.get("date") == entry.get("date")
+                    and source_keys(change.get("sources", [])) == source_keys(sources)):
+                raise storage.ConflictError("Владелец исправил или удалил это событие.")
+
+
+def _place_block(
+    lines: list[str], field: str, block: str, newline: str, code: set[int], append_at: int,
+    bounds: tuple[int, int] | None, old: _EntrySpan | None,
+) -> None:
+    block_lines = block.splitlines(keepends=True) if block else []
+    if old:
+        protected_lines = [lines[n] for n in range(old[1], old[2]) if n in code] if old[0]["updated"] is None else []
+        need_sep = (
+            field == "latest" and bool(block_lines) and old[2] < len(lines)
+            and bool(lines[old[2]].strip()) and not lines[old[2]].startswith(("# ", "## "))
+        )
+        lines[old[1]:old[2]] = [*block_lines, *([newline] if need_sep else []), *protected_lines]
+    elif bounds:
+        if block_lines:
+            need_sep = (
+                bounds[0] < len(lines) and bool(lines[bounds[0]].strip())
+                and not lines[bounds[0]].startswith(("# ", "## "))
+            )
+            lines[bounds[0]:bounds[0]] = [newline, *block_lines, *([newline] if need_sep else [])]
+    elif block_lines:
+        section = newline + "## " + HEADINGS[field] + newline + newline + block
+        lines[append_at:append_at] = section.splitlines(keepends=True)
+
+
+def write_entry(
+    root: Path,
+    path: Path,
+    data: Mapping[str, Any],
+    lines: list[str],
+    newline: str,
+    updated: str,
+    accepted_manual_revision: str | None,
+    *,
+    record: Mapping[str, Any] | None = None,
+    state_out: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    field, actor, entry_id = data["field"], data["actor"], data.get("entryId")
+    text = _entry_text(data.get("text"), field, actor)
+    code, append_at = journal_regions(lines)
+    bounds = section_window(lines, field, code, 1)
+    entries = read_entries(lines, field, bounds=bounds, code=code, record=record, root=root) if bounds else []
+    gantt_state = gantt_entries_state(root, record)
+    old, previous = _prior_entry(root, record, lines, code, field, entry_id, entries)
+    accepted = accepted_manual_revision is not None
+    sources = _entry_sources(root, data, previous, accepted)
     if field == "brief" and not text and not sources and previous["author"] is None:
         return None
     entry: dict[str, Any] = {"text": text, "author": actor, "manual": actor == "manual", "sources": sources, "updated": updated}
@@ -372,17 +439,8 @@ def write_entry(
     candidates = [previous] if old or entry_id is not None else [e for e, _, _ in entries]
     if any(same_as(candidate) for candidate in candidates):
         return None
-    if actor == "ai" and field == "latest" and entry["date"]:
-        if not (accepted and previous.get("date") == entry["date"]):
-            require_event_date(entry["date"], sources)
-    if actor == "ai" and field == "latest" and entry_id is None:
-        protected = {e["id"] for e, _, _ in entries if e["manual"]}
-        live = {e["id"] for e, _, _ in entries}
-        for change in changes_for(record, lines, code, root=root):
-            if (change.get("field") == "latest" and (change["entryId"] in protected or change["entryId"] not in live)
-                    and change["after"] == text and change.get("date") == entry.get("date")
-                    and source_keys(change.get("sources", [])) == source_keys(sources)):
-                raise storage.ConflictError("Владелец исправил или удалил это событие.")
+    if actor == "ai" and field == "latest":
+        _check_ai_event(root, record, lines, code, entry, entry_id, entries, previous, accepted)
     block, meta = _clean_block_and_meta(entry, field, root, path, newline)
     next_gantt_state = dict(gantt_state)
     state_key = "brief" if field == "brief" else entry["id"]
@@ -393,25 +451,7 @@ def write_entry(
     if state_out is not None:
         state_out["ganttEntries"] = next_gantt_state
 
-    block_lines = block.splitlines(keepends=True) if block else []
-    if old:
-        protected_lines = [lines[n] for n in range(old[1], old[2]) if n in code] if previous["updated"] is None else []
-        need_sep = (
-            field == "latest" and bool(block_lines) and old[2] < len(lines)
-            and bool(lines[old[2]].strip()) and not lines[old[2]].startswith(("# ", "## "))
-        )
-        lines[old[1]:old[2]] = [*block_lines, *([newline] if need_sep else []), *protected_lines]
-    elif bounds:
-        if block_lines:
-            need_sep = (
-                bounds[0] < len(lines) and bool(lines[bounds[0]].strip())
-                and not lines[bounds[0]].startswith(("# ", "## "))
-            )
-            lines[bounds[0]:bounds[0]] = [newline, *block_lines, *([newline] if need_sep else [])]
-    else:
-        if block_lines:
-            section = newline + "## " + HEADINGS[field] + newline + newline + block
-            lines[append_at:append_at] = section.splitlines(keepends=True)
+    _place_block(lines, field, block, newline, code, append_at, bounds, old)
     change_out: dict[str, Any] = {
         "entryId": entry.get("id"),
         "before": previous["text"],

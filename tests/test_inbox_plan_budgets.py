@@ -306,6 +306,25 @@ class InboxAndPlanBudgetsTests(unittest.TestCase):
         self.assertLessEqual(self._bytes(p2), 4000)
         self.assertEqual(p2["lines"][0]["n"], p1["nextStart"])
 
+    def test_one_long_inbox_line_resumes_at_the_next_unicode_column(self) -> None:
+        text = ('  🪻 "цветы" и обратный слеш ' + chr(92)) * 84
+        (self.root / "Inbox" / "line.md").write_text(text, encoding="utf-8")
+        pieces = []
+        column = 1
+        while True:
+            page = self._mcp("inbox_read", {
+                "action": "read", "path": "Inbox/line.md", "limit": 1, "column": column, "max_chars": 1000,
+            })
+            self.assertLessEqual(self._bytes(page), 1000)
+            row, = page["lines"]
+            pieces.append(row["text"])
+            if "nextColumn" not in row:
+                break
+            self.assertTrue(row["text"])
+            self.assertEqual(row["nextColumn"], column + len(row["text"]))
+            column = row["nextColumn"]
+        self.assertEqual("".join(pieces), text)
+
     def test_s8_plan_view_filtering_pagination_and_manual_edit_budgets(self) -> None:
         plan = planning_api.Planning(self.root).create_plan("Q4 2026")
         goal_it = self._mcp("okr_manage", {
@@ -431,6 +450,18 @@ class InboxAndPlanBudgetsTests(unittest.TestCase):
         self.assertTrue(ts.get("compact"))
         self.assertEqual(ts["latestTotal"], 17)
         self.assertTrue(ts["truncated"])
+
+        ids = [row["id"] for row in ts["latest"]]
+        while ts["truncated"]:
+            self.assertEqual(ts["nextOffset"], len(ids))
+            ts = self._mcp("plan_read", {
+                "action": "task_show", "id": t0["id"], "limit": 4, "offset": len(ids), "max_chars": 5000,
+            })
+            self.assertTrue(ts["latest"])
+            self.assertLessEqual(self._bytes(ts), 5000)
+            ids.extend(row["id"] for row in ts["latest"])
+        self.assertEqual(len(ids), 17)
+        self.assertEqual(len(set(ids)), 17)
 
         ts_manual = self._mcp("plan_read", {"action": "task_show", "id": t0["id"], "manual": True, "max_chars": 5000})
         self.assertLessEqual(self._bytes(ts_manual), 5000)

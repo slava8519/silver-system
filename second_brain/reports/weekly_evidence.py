@@ -1,14 +1,19 @@
 """Build a closed cycle's date snapshot and its independently sourced weekly events."""
 
+from __future__ import annotations
+
+from collections.abc import Iterator, Mapping, Sequence
+from typing import Optional, TypedDict
 from datetime import date, datetime, timedelta, timezone
-from hashlib import sha256
 import json
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ..core import state_store, storage
-from ..projects import project_updates
+from ..project_records.api import archived_events
+from ..core import project_layout
+from ..core.types import Record
 from ..core.citations import line_ref
 from ..core.evidence import resolve_source, verify_sources
 from ..planning.api import TASK_SCALARS, Planning, changes_for, owner_basis, read_gantt_entries, schedule_history, source_keys, validate_due
@@ -19,25 +24,118 @@ _DATE_LABELS = (("start", "плановое начало"), ("due", "согла�
                 ("forecast", "прогноз"), ("completed", "факт завершения"))
 
 
-def review_period(closed, start, end, timezone_name):
+class WeeklySource(TypedDict, total=False):
+    kind: str
+    path: str
+    line: int
+    href: str
+    quote: str
+    planId: str
+    taskId: str
+    id: str
+    ref: str
+    section: str
+    archivePlan: str
+    sectionState: str
+    unavailable: bool
+
+
+class WeeklyWarning(TypedDict):
+    text: str
+    sources: list[WeeklySource]
+
+
+class WeeklyFact(WeeklyWarning, total=False):
+    kind: str
+    title: str
+    taskId: str | None
+    recordId: str
+    recordType: str
+    directionId: str | None
+    directionTitle: str | None
+    date: str
+    missing: bool
+    dates: dict[str, str | None]
+
+
+class WeeklyEvidence(TypedDict):
+    planId: str
+    planTitle: str
+    planPath: str
+    closedAt: str
+    start: str
+    end: str
+    timezone: str
+    facts: list[WeeklyFact]
+    warnings: list[WeeklyWarning]
+
+
+class SnapshotRow(TypedDict, total=False):
+    id: str
+    title: str
+    kind: str
+    path: str
+    revision: str
+    direction: str
+    directionTitle: str
+    snapshotLine: int
+    missing: bool
+    completed: str
+    start: str
+    due: str
+    forecast: str
+
+
+class Snapshot(TypedDict):
+    status: str
+    id: str
+    path: str
+    items: list[SnapshotRow]
+
+
+class Event(TypedDict):
+    date: str
+    text: str
+    sources: list[Mapping[str, object]]
+
+
+class Change(TypedDict):
+    updated: str
+    date: str
+    before: str
+    after: str
+    beforeDate: str
+    sources: list[Mapping[str, object]]
+    beforeSources: list[Mapping[str, object]]
+
+
+Cutoff = tuple[datetime, bool]
+TaskLocation = tuple[Record, str]
+EventKey = tuple[Optional[str], str, str]
+
+
+def review_period(closed: datetime, start: str | None, end: str | None, timezone_name: str) -> tuple[str, str]:
     try:
         zone = timezone.utc if timezone_name == "UTC" else ZoneInfo(timezone_name)
     except (ValueError, TypeError, ZoneInfoNotFoundError) as error:
         raise ValueError("Укажите часовой пояс, например Europe/Minsk или UTC.") from error
     close_day = closed.astimezone(zone).date()
-    last = date.fromisoformat(validate_due(end)) if end is not None else close_day
-    first = date.fromisoformat(validate_due(start)) if start is not None else last - timedelta(days=6)
+    start, end = validate_due(start), validate_due(end)
+    last = date.fromisoformat(end) if end is not None else close_day
+    first = date.fromisoformat(start) if start is not None else last - timedelta(days=6)
     if not 0 <= (last - first).days <= 6 or last > close_day:
         raise ValueError("Выберите от одного до семи дней до даты закрытия включительно.")
     return first.isoformat(), last.isoformat()
 
 
-def _task_records(planning, rows):
+def _task_records(planning: Planning, rows: list[SnapshotRow]) -> tuple[dict[str, TaskLocation], dict[str, str]]:
     """Usually only the snapshot's named task files are needed. Follow renames by ID."""
     pending = previous_versions(planning.root)
-    records, problems, moved = {}, {}, set()
+    records: dict[str, TaskLocation] = {}
+    problems: dict[str, str] = {}
+    moved: set[str] = set()
 
-    def problem(path, error):
+    def problem(path: Path, error: Exception) -> str:
         relative = path.relative_to(planning.root).as_posix()
         return str(error).replace(str(path), relative) if str(path) in str(error) else f"{relative} — {error}"
 
@@ -50,12 +148,8 @@ def _task_records(planning, rows):
         path = planning.root / relative
         try:
             path = storage.inside_vault(planning.root, relative)
-            if path.is_file():
-                raw = path.read_bytes()
-                if path in pending:
-                    before, after_hash = pending[path]
-                    if sha256(raw).hexdigest() == after_hash:
-                        raw = before
+            if path.is_file() or path in pending:
+                raw = storage.read_version(path, pending)
                 record, _ = storage.parse_record(path, raw, kinds=("task",), optional_scalars=TASK_SCALARS)
                 state_store.apply_revision(planning.root, record)
                 if record["id"] == row["id"]:
@@ -67,7 +161,7 @@ def _task_records(planning, rows):
             problems[row["id"]] = problem(path, error)
         moved.add(row["id"])
     if moved:
-        def unreadable(path, error):
+        def unreadable(path: Path, error: Exception) -> None:
             try:
                 header = storage.read_header(path)
             except (ValueError, OSError):
@@ -81,7 +175,7 @@ def _task_records(planning, rows):
     return records, problems
 
 
-def _recorded(updated, cutoff, unchanged=False):
+def _recorded(updated: str | None, cutoff: Cutoff, unchanged: bool = False) -> bool | None:
     """True before closure, False afterwards, None for a legacy timestamp with an unresolved tie."""
     if not updated:
         return None
@@ -94,27 +188,31 @@ def _recorded(updated, cutoff, unchanged=False):
     return stamp <= closed
 
 
-def _as_of_events(record, cutoff, unchanged, start, end, title, warnings, *, root=None):
+def _as_of_events(record: Record, cutoff: Cutoff, unchanged: bool, start: str, end: str, title: str,
+                  warnings: list[str], *, root: Path | None = None) -> Iterator[Event]:
     lines = record["body"].splitlines(keepends=True)
     live = {e["id"]: e for e, _, _ in read_gantt_entries(lines, "latest", base=record["body_start"], record=record, root=root)}
-    histories = {}
+    histories: dict[str, list[Change]] = {}
     for change in changes_for(record, lines, root=root):
         if change.get("field") == "latest" and change.get("entryId"):
-            histories.setdefault(change["entryId"], []).append(change)
+            histories.setdefault(change["entryId"], []).append(
+                Change(updated=change["updated"], date=change["date"], before=change.get("before", ""),
+                       after=change["after"], beforeDate=change.get("beforeDate", ""),
+                       sources=change["sources"], beforeSources=change.get("beforeSources", [])))
     for identifier in dict.fromkeys([*live, *histories]):
         event = live.get(identifier)
         position = _recorded(event.get("updated"), cutoff, unchanged) if event else None
-        if position is True:
-            yield event
+        if position is True and event:
+            yield {"date": event["date"], "text": event["text"], "sources": event["sources"]}
             continue
         history = histories.get(identifier, [])
         prior = following = None
-        for change in history:
-            known = _recorded(change.get("updated"), cutoff, unchanged)
+        for previous in history:
+            known = _recorded(previous.get("updated"), cutoff, unchanged)
             if known is False:
-                following = change
+                following = previous
                 break
-            prior = change if known is True else None
+            prior = previous if known is True else None
         # At a managed edit the history contains both texts, dates and sources. Match both
         # sides of the boundary so a hand-edited or removed version isn't silently restored.
         if (event and position is False and prior and following and prior["after"] == following["before"]
@@ -126,17 +224,18 @@ def _as_of_events(record, cutoff, unchanged, start, end, title, warnings, *, roo
             warnings.append(f'«{title}» — версию события при закрытии нужно сверить по истории карточки.')
 
 
-def _sources(root, refs):
+def _sources(root: Path, refs: Sequence[Mapping[str, object]]) -> list[WeeklySource]:
     return [{**resolve_source(root, ref, allow_originals=True), "kind": "source"} for ref in refs]
 
 
-def _snapshot_fact(plan, row):
+def _snapshot_fact(plan_id: str, plan_path: str, row: SnapshotRow) -> WeeklyFact:
     title = row.get("title") or row["id"]
     ident = quote(row["id"], safe="")
-    target = f"/#plan/{quote(plan['id'], safe='')}?task={ident}"
-    citation = {"kind": "snapshot", "path": plan["path"], "line": row["snapshotLine"], "href": target,
-                "planId": plan["id"], "taskId": row["id"]}
-    dates = {key: row.get(key) for key, _ in _DATE_LABELS}
+    target = f"/#plan/{quote(plan_id, safe='')}?task={ident}"
+    citation: WeeklySource = {"kind": "snapshot", "path": plan_path, "line": row["snapshotLine"], "href": target,
+                "planId": plan_id, "taskId": row["id"]}
+    dates = {"start": row.get("start"), "due": row.get("due"),
+             "forecast": row.get("forecast"), "completed": row.get("completed")}
     details = [f"{label} {dates[key]}" for key, label in _DATE_LABELS if dates[key]]
     if row.get("missing"):
         description = "при закрытии карточка отсутствовала"
@@ -155,7 +254,7 @@ def _snapshot_fact(plan, row):
             "dates": dates, "text": f"{subject} — {description}.", "sources": [citation]}
 
 
-def _state_reason_line(raw, revision):
+def _state_reason_line(raw: bytes, revision: str) -> tuple[int, str] | None:
     lines = raw.decode("utf-8").splitlines()
     needle = f'"revision": {json.dumps(revision, ensure_ascii=False)}'
     for index, text in enumerate(lines):
@@ -177,35 +276,39 @@ def _state_reason_line(raw, revision):
     return None
 
 
-def _events(row, current, cutoff, start, end, snapshot, root, warnings):
+def _events(row: SnapshotRow, current: TaskLocation | None, cutoff: Cutoff, start: str, end: str,
+            snapshot: WeeklyFact, root: Path, warnings: list[str]) -> Iterator[WeeklyFact]:
     completion = row.get("completed")
     in_period = completion and start <= completion <= end
-    common = {key: snapshot[key] for key in ("taskId", "title", "directionId", "directionTitle")}
+    title = snapshot["title"]
+    def finding(day: str, text: str, refs: list[WeeklySource]) -> WeeklyFact:
+        return {"taskId": snapshot["taskId"], "title": title, "directionId": snapshot["directionId"],
+                "directionTitle": snapshot["directionTitle"], "kind": "event", "date": day, "text": text, "sources": refs}
     if not current:
         if row.get("revision") and not row.get("missing"):
-            warnings.append(f'«{common["title"]}» — карточка событий недоступна.')
+            warnings.append(f'«{title}» — карточка событий недоступна.')
         return
     record, path = current
     unchanged = record["revision"] == row["revision"]
-    for event in _as_of_events(record, cutoff, unchanged, start, end, common["title"], warnings, root=root):
+    for event in _as_of_events(record, cutoff, unchanged, start, end, title, warnings, root=root):
         day = event.get("date")
         if not day or not start <= day <= end:
             continue
         if not event["sources"]:
-            warnings.append(f'«{common["title"]}», {day} — у события нет проверяемой ссылки на запись.')
+            warnings.append(f'«{title}», {day} — у события нет проверяемой ссылки на запись.')
             continue
         try:
             sources = _sources(root, event["sources"])
         except (ValueError, OSError):
-            warnings.append(f'«{common["title"]}», {day} — исходная строка события требует сверки.')
+            warnings.append(f'«{title}», {day} — исходная строка события требует сверки.')
             continue
-        yield {**common, "kind": "event", "date": day, "text": event["text"], "sources": sources}
-    if not in_period:
+        yield finding(day, event["text"], sources)
+    if not in_period or not completion:
         return
     history = [change for change in schedule_history(record, path, root=root) if change["field"] == "completed"
                and _recorded(change["updated"], cutoff, unchanged)]
     if not history or history[-1]["after"] != completion:
-        warnings.append(f'«{common["title"]}» — основание даты завершения при закрытии требует сверки.')
+        warnings.append(f'«{title}» — основание даты завершения при закрытии требует сверки.')
         return
     change = history[-1]
     confirmed = owner_basis(change)
@@ -216,7 +319,7 @@ def _events(row, current, cutoff, start, end, snapshot, root, warnings):
             verify_sources(root, sources, completion_date=completion)
         completion_sources.extend(sources)
     except (ValueError, OSError):
-        warnings.append(f'«{common["title"]}» — исходная запись о завершении требует сверки.')
+        warnings.append(f'«{title}» — исходная запись о завершении требует сверки.')
         if not confirmed:
             return
     if confirmed:
@@ -243,11 +346,11 @@ def _events(row, current, cutoff, start, end, snapshot, root, warnings):
                 href = f"/source/{quote(row['id'], safe='')}?kind=task&line={number}&ref={digest}#cited-line"
                 completion_sources.append({"kind": "source", "path": path, "line": number,
                                            "quote": change["reason"], "href": href})
-    yield {**common, "kind": "event", "date": completion,
-           "text": f'Подтверждено завершение работы «{common["title"]}».', "sources": completion_sources}
+    yield finding(completion, f"Подтверждено завершение работы «{title}».", completion_sources)
 
 
-def _stream_card_events(root, direction_ids, cutoff, start, end, seen_events, warnings):
+def _stream_card_events(root: Path, direction_ids: set[str], cutoff: Cutoff, start: str, end: str,
+                        seen_events: set[EventKey], warnings: list[WeeklyWarning]) -> list[WeeklyFact]:
     """Collect independently sourced direction and project events recorded before cycle closure."""
     if not direction_ids:
         return []
@@ -257,17 +360,17 @@ def _stream_card_events(root, direction_ids, cutoff, start, end, seen_events, wa
         if record["type"] == "direction" and record["id"] in direction_ids:
             directions[record["id"]] = record["title"]
             cards.append((path, record, record["id"]))
-        elif record["type"] == "project" and record.get("direction") in direction_ids:
+        elif record["type"] == "project" and record["direction"] and record["direction"] in direction_ids:
             cards.append((path, record, record["direction"]))
-    results = []
+    results: list[WeeklyFact] = []
     for path, record, dir_id in cards:
         dir_title = directions.get(dir_id)
         try:
-            _, entries, _ = project_updates.parse_layout(record, root=root)
+            _, entries, _ = project_layout.parse_layout(record, root=root)
         except ValueError:
             continue
         raw_events = [entry for entry, _, _ in entries if entry["field"] == "event" and entry["text"]]
-        raw_events.extend(project_updates.archived_events(root, path, record, start=start, end=end))
+        raw_events.extend(archived_events(root, path, record, start=start, end=end))
         for event in raw_events:
             day = event.get("date")
             if not day or not start <= day <= end:
@@ -305,7 +408,8 @@ def _stream_card_events(root, direction_ids, cutoff, start, end, seen_events, wa
     return results
 
 
-def build_weekly_evidence(root, plan_id, *, start=None, end=None, timezone_name="UTC"):
+def build_weekly_evidence(root: Path | str, plan_id: str, *, start: str | None = None,
+                          end: str | None = None, timezone_name: str = "UTC") -> WeeklyEvidence:
     """Use the frozen dates for state, event dates for inclusion, and close time as the knowledge cutoff."""
     planning = Planning(root)
     with storage.vault_lock(planning.root, write=False):
@@ -315,20 +419,21 @@ def build_weekly_evidence(root, plan_id, *, start=None, end=None, timezone_name=
         closed = datetime.fromisoformat(plan["closedAt"])
         start, end = review_period(closed, start, end, timezone_name)
         cutoff = closed, "." in plan["closedAt"]
-        facts, warnings = [], []
+        facts: list[WeeklyFact] = []
+        warnings: list[WeeklyWarning] = []
         records, problems = _task_records(planning, plan["items"])
         legacy_rows = [row for row in plan["items"] if not row.get("revision") and not row.get("missing")]
         if legacy_rows:
-            source = _snapshot_fact(plan, legacy_rows[0])["sources"]
+            source = _snapshot_fact(plan["id"], plan["path"], legacy_rows[0])["sources"]
             warnings.append({"text": f"В {len(legacy_rows)} строках снимка не сохранена ревизия работы. "
                                      "Для этих строк показаны только сведения, зафиксированные в снимке.",
                              "sources": source})
-        seen_events = set()
+        seen_events: set[EventKey] = set()
         plan_directions = set()
         for row in plan["items"]:
             if row.get("direction"):
                 plan_directions.add(row["direction"])
-            snapshot = _snapshot_fact(plan, row)
+            snapshot = _snapshot_fact(plan["id"], plan["path"], row)
             facts.append(snapshot)
             notes = []
             identifier = row["id"]
@@ -337,10 +442,10 @@ def build_weekly_evidence(root, plan_id, *, start=None, end=None, timezone_name=
             else:
                 task_events = list(_events(row, records.get(identifier), cutoff, start, end, snapshot, planning.root, notes))
                 for ev in task_events:
-                    seen_events.add((ev.get("directionId"), ev.get("date"), ev.get("text")))
+                    seen_events.add((ev.get("directionId"), ev["date"], ev["text"]))
                 facts.extend(task_events)
             for note in dict.fromkeys(notes):
-                warnings.append({"text": note, "sources": [dict(snapshot["sources"][0])]})
+                warnings.append({"text": note, "sources": [snapshot["sources"][0].copy()]})
         facts.extend(_stream_card_events(planning.root, plan_directions, cutoff, start, end, seen_events, warnings))
         return {"planId": plan_id, "planTitle": plan["title"], "planPath": plan["path"], "closedAt": plan["closedAt"],
                 "start": start, "end": end, "timezone": timezone_name, "facts": facts, "warnings": warnings}

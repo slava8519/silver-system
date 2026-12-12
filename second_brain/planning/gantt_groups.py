@@ -1,35 +1,39 @@
 """Sourced briefs and journals belonging to individual Gantt groups and their snapshots."""
 
-from datetime import datetime, timezone
+from __future__ import annotations
+
 import hashlib
 import json
 import re
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterator, Mapping
 from urllib.parse import quote, unquote
 
 from ..core import brief, plan_transaction, state_store, storage
+from ..okr.api import KeyResults, manual_wording
+from ..work.api import CardEntry, GroupEntry
 from .cycle_snapshots import closed_metadata, frozen_rows
 from .gantt_core import empty_brief, prepare_history, row_fields, write_entry
 from .gantt_group_cards import group_entry, iter_group_entries
-from ..okr.api import KeyResults, manual_wording
 from .plan_tree_core import group_title, outline
-
 
 _KINDS = {"plan", "objective", "key_result", "group"}
 _PREFIX = "gantt-group:"
 
 
-def _arguments(kind, identifier, limit, offset):
+def _arguments(kind: str, identifier: str, limit: int, offset: int) -> None:
     if not isinstance(kind, str) or kind not in _KINDS or not isinstance(identifier, str) or not identifier:
         raise ValueError("Укажите вид и ID выбранной строки Ганта.")
     if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
         raise ValueError("Укажите размер страницы от 1 до 100 и неотрицательное смещение.")
 
 
-def _fields(record, *, root=None):
+def _fields(record: Mapping[str, Any], *, root: Path | None = None) -> dict[str, Any]:
     return row_fields(record, all_entries=True, all_history=True, with_lines=True, root=root)
 
 
-def _updated(fields):
+def _updated(fields: Mapping[str, Any]) -> str | None:
     # Native edits in Obsidian have no verified time. The file mtime also covers unrelated changes.
     if any(item["manual"] and not item["updated"] for item in [fields["brief"], *fields["latest"]]):
         return None
@@ -37,7 +41,7 @@ def _updated(fields):
     return changes[0]["updated"] if changes else None
 
 
-def _display(fields, *, offset, limit, manual=False):
+def _display(fields: Mapping[str, Any], *, offset: int, limit: int, manual: bool = False) -> dict[str, Any]:
     events = (item for item in fields["latest"] if (item["manual"] if manual else not item.get("deleted")))
     page = brief.page(events, limit, offset)
     return {"brief": fields["brief"] if not manual or fields["brief"]["manual"] else None,
@@ -45,18 +49,20 @@ def _display(fields, *, offset, limit, manual=False):
             "historyTotal": fields["historyTotal"], "offset": offset, "limit": limit, "truncated": page["truncated"]}
 
 
-def _metadata(root, kind, identifier, plan_id, path, record):
+def _metadata(
+    root: Path, kind: str, identifier: str, plan_id: str | None, path: Path, record: Mapping[str, Any],
+) -> dict[str, Any]:
     return {"id": identifier, "kind": kind, "planId": plan_id, "title": record["title"],
             "path": path.relative_to(root).as_posix(), "revision": record["revision"]}
 
 
 class GanttGroups:
-    def __init__(self, root):
+    def __init__(self, root: str | Path) -> None:
         self.okr = KeyResults(root)
         self.planning = self.okr.planning
         self.root = self.planning.root
 
-    def _objective_entry(self, goal):
+    def _objective_entry(self, goal: Mapping[str, Any]) -> GroupEntry:
         path = storage.inside_vault(self.root, goal["path"])
         data = path.read_bytes()
         record, header = storage.parse_record(path, data, kinds=("objective",), optional_scalars=("plan_id",))
@@ -65,7 +71,7 @@ class GanttGroups:
             raise storage.ConflictError("Цель изменилась. Перечитайте строку.")
         return path, data, record, header
 
-    def _active_entry(self, plan_entry, kind, identifier):
+    def _active_entry(self, plan_entry: CardEntry, kind: str, identifier: str) -> GroupEntry:
         plan_id = plan_entry[2]["id"]
         if kind == "plan":
             if identifier == plan_id:
@@ -82,7 +88,9 @@ class GanttGroups:
                     return matches[0]
         raise FileNotFoundError("Эта строка не входит в выбранный план.")
 
-    def _members(self, plan_entry):
+    def _members(
+        self, plan_entry: CardEntry, *, pending_groups: dict[str, dict[str, Any]] | None = None,
+    ) -> Iterator[tuple[str, str, GroupEntry]]:
         plan_id = plan_entry[2]["id"]
         yield "plan", plan_id, plan_entry
         goals = {item["id"]: item for item in self.okr.iter_objectives({plan_id})}
@@ -92,6 +100,12 @@ class GanttGroups:
             for entry in self.okr.entries(goals):
                 yield "key_result", entry[2]["id"], entry
         groups = list(iter_group_entries(self.planning, plan_entry))
+        if pending_groups is not None:
+            for identifier, entry in groups:
+                row = self._pending_row(plan_id, "group", identifier, entry)
+                if row:
+                    pending_groups[identifier] = row
+            groups = [(key, entry) for key, entry in groups if key in pending_groups]
         if groups:
             board = self.okr.board(plan_id)
             outside = any(row["kind"] == "outside" for row in outline(board))
@@ -102,7 +116,7 @@ class GanttGroups:
                     continue
                 yield "group", identifier, entry
 
-    def _contents(self, plan_entry, kind, identifier):
+    def _contents(self, plan_entry: CardEntry, kind: str, identifier: str) -> tuple[dict[str, Any], dict[str, Any]]:
         path, _, plan, _ = plan_entry
         plan_id = plan["id"]
         closed = closed_metadata(plan)
@@ -118,12 +132,12 @@ class GanttGroups:
         elif kind == "plan" and plan_id == identifier:
             title = closed["title"]
         else:
-            candidates = []
+            candidates: list[dict[str, Any]] = []
             if kind == "objective":
                 candidates = goals
             elif kind == "key_result":
-                candidates = (kr for goal in goals for kr in goal["results"])
-            title = next((item["title"] for item in candidates if item["id"] == identifier), None)
+                candidates = [kr for goal in goals for kr in goal["results"]]
+            title = next((item["title"] for item in candidates if item["id"] == identifier), "")
         if not title:
             raise FileNotFoundError("В снимке плана нет выбранной строки.")
         saved = closed.get("groupJournals", {}).get(kind, {}).get(identifier)
@@ -133,21 +147,26 @@ class GanttGroups:
             identity["textPath"] = saved["textPath"]
         return identity, saved or {"brief": empty_brief(), "latest": [], "history": [], "historyTotal": 0}
 
-    def detail(self, plan_id, kind, identifier, *, limit=5, offset=0, manual=False):
+    def detail(
+        self, plan_id: str, kind: str, identifier: str, *, limit: int = 5, offset: int = 0, manual: bool = False,
+    ) -> dict[str, Any]:
         _arguments(kind, identifier, limit, offset)
         with storage.vault_lock(self.root, write=False):
             entry = self.planning.find("plan", plan_id)
             identity, fields = self._contents(entry, kind, identifier)
             return {**identity, **_display(fields, offset=offset, limit=limit, manual=manual)}
 
-    def history(self, plan_id, kind, identifier, *, limit=5, offset=0):
+    def history(self, plan_id: str, kind: str, identifier: str, *, limit: int = 5, offset: int = 0) -> dict[str, Any]:
         _arguments(kind, identifier, limit, offset)
         with storage.vault_lock(self.root, write=False):
             entry = self.planning.find("plan", plan_id)
             identity, fields = self._contents(entry, kind, identifier)
             return {**identity, "updated": _updated(fields), **brief.page(fields["history"], limit, offset), "limit": limit, "offset": offset}
 
-    def edit(self, plan_id, kind, identifier, data, *, accepted_manual_revision=None):
+    def edit(
+        self, plan_id: str, kind: str, identifier: str, data: dict[str, Any], *,
+        accepted_manual_revision: str | None = None,
+    ) -> dict[str, Any]:
         _arguments(kind, identifier, 5, 0)
         if not isinstance(data, dict) or data.get("field") not in ("brief", "latest") or data.get("actor") not in ("manual", "ai"):
             raise ValueError("Укажите поле brief или latest и автора manual или ai.")
@@ -167,7 +186,7 @@ class GanttGroups:
             lines = record["body"].splitlines(keepends=True)
             newline = storage.header_newline(header)
             updated = datetime.now(timezone.utc).isoformat(timespec="microseconds")
-            state_out = {}
+            state_out: dict[str, Any] = {}
             change = write_entry(self.root, path, data, lines, newline, updated, accepted_manual_revision,
                                  record=record, state_out=state_out)
             if change is not None:
@@ -198,8 +217,8 @@ class GanttGroups:
             return {**result, "readOnly": False, "stored": before is not None or change is not None,
                     **_display(values, limit=5, offset=0)}
 
-    def snapshot(self, plan_entry):
-        journals = {}
+    def snapshot(self, plan_entry: CardEntry) -> dict[str, Any]:
+        journals: dict[str, dict[str, Any]] = {}
         for kind, identifier, entry in self._members(plan_entry):
             values = _fields(entry[2], root=self.root)
             if values["brief"]["manual"] or values["brief"]["text"] or values["latest"] or values["history"]:
@@ -212,11 +231,13 @@ class GanttGroups:
                 journals.setdefault(kind, {})[identifier] = fields
         return journals
 
-    def _receipt(self, plan_id, kind, identifier):
+    def _receipt(self, plan_id: str, kind: str, identifier: str) -> Path:
         key = hashlib.sha256(json.dumps([plan_id, kind, identifier], ensure_ascii=False).encode()).hexdigest()
         return storage.inside_vault(self.root, f"Settings/Reviews/GanttGroups/{key}.txt")
 
-    def _review_state(self, plan_id, kind, identifier, record):
+    def _review_state(
+        self, plan_id: str, kind: str, identifier: str, record: Mapping[str, Any],
+    ) -> tuple[str, str | None, int, list[tuple[int, str]]]:
         fields = _fields(record, root=self.root)
         entries = [("brief", fields["brief"]), *(("latest", item) for item in fields["latest"])]
         decisions = []
@@ -233,7 +254,7 @@ class GanttGroups:
         token = _PREFIX + quote(plan_id, safe="") + ":" + kind + ":" + digest
         return token, previous, len(decisions), wording
 
-    def _pending_row(self, plan_id, kind, identifier, entry):
+    def _pending_row(self, plan_id: str, kind: str, identifier: str, entry: GroupEntry) -> dict[str, Any] | None:
         path, _, record, _ = entry
         token, previous, count, wording = self._review_state(plan_id, kind, identifier, record)
         if (count or previous is not None) and token != previous:
@@ -245,7 +266,9 @@ class GanttGroups:
                 item["wordingChange"] = wording[-1][1]
             return {**item, "manualEntries": count, "firstReview": previous is None, "token": token}
 
-    def pending(self, plan_id=None):
+        return None
+
+    def pending(self, plan_id: str | None = None) -> list[dict[str, Any]]:
         with storage.vault_lock(self.root, write=False):
             rows = []
             plans = [self.planning.find("plan", plan_id)] if plan_id is not None else self.planning.entries("plan")
@@ -253,8 +276,10 @@ class GanttGroups:
                 plan = plan_entry[2]
                 if closed_metadata(plan) is not None:
                     continue
-                for kind, identifier, entry in self._members(plan_entry):
-                    row = self._pending_row(plan["id"], kind, identifier, entry)
+                pending_groups: dict[str, dict[str, Any]] = {}
+                for kind, identifier, entry in self._members(plan_entry, pending_groups=pending_groups):
+                    row = (pending_groups[identifier] if kind == "group"
+                           else self._pending_row(plan["id"], kind, identifier, entry))
                     if row:
                         rows.append(row)
             if plan_id is None:
@@ -266,10 +291,10 @@ class GanttGroups:
                             rows.append(row)
             return rows
 
-    def acknowledge(self, identifier, token):
+    def acknowledge(self, identifier: str, token: str) -> dict[str, Any]:
         try:
-            plan, kind, _ = token.removeprefix(_PREFIX).split(":")
-            plan_id = unquote(plan)
+            encoded_plan, kind, _ = token.removeprefix(_PREFIX).split(":")
+            plan_id = unquote(encoded_plan)
             _arguments(kind, identifier, 5, 0)
         except (AttributeError, ValueError) as error:
             raise ValueError("Проверьте отпечаток ручных правок строки Ганта.") from error

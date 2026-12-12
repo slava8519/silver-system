@@ -1,11 +1,12 @@
 """Apply a Codex inbox review and keep owner questions in the source receipt."""
 
-from hashlib import sha256
+from __future__ import annotations
+
 import json
 import os
 from pathlib import Path
 import re
-import stat
+from typing import Any, Iterator, Mapping, Sequence, Union
 
 from . import inbox, inbox_archive, inbox_core
 from ..core import state_store, storage
@@ -22,19 +23,31 @@ from .inbox_core import (
 from .routing import Routing
 
 
-def _identity(value):
+Action = dict[str, Any]
+Journal = dict[str, dict[str, Any]]
+RevisionChain = dict[tuple[str, ...], str]
+Destination = tuple[Union[str, int], ...]
+
+
+def _source_bytes(raw: bytes | None) -> bytes:
+    if raw is None:
+        raise storage.ConflictError("Текст оригинала недоступен. Перечитайте входящий.")
+    return raw
+
+
+def _identity(value: str) -> str:
     if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}:[0-9a-f]{20}", value):
         raise ValueError("Укажите ID вопроса из очереди владельца.")
     return value.split(":")[0]
 
 
 class Batch:
-    def __init__(self, root):
+    def __init__(self, root: Path | str) -> None:
         self.inbox = inbox.Inbox(root)
         self.root = self.inbox.root
         self.routing = Routing(self.root)
 
-    def receipts(self):
+    def receipts(self) -> Iterator[tuple[str, Journal, Journal, dict[str, Any] | None]]:
         for path in sorted(storage.inside_vault(self.root, "Sources/Processed").glob("*.md")):
             if re.fullmatch("[0-9a-f]{64}", path.stem):
                 try:
@@ -65,7 +78,7 @@ class Batch:
                 yield path.stem, jobs, questions, remainder
 
     @staticmethod
-    def _pending_from_journal(digest, jobs, questions):
+    def _pending_from_journal(digest: str, jobs: Journal, questions: Journal) -> list[dict[str, Any]]:
         if not jobs:
             return []
         first = jobs.get(INITIAL_JOB) or next(iter(jobs.values()))
@@ -98,7 +111,7 @@ class Batch:
                                "clarification_revision": item["clarification_revision"]})
         return result
 
-    def pending(self):
+    def pending(self) -> list[dict[str, Any]]:
         result, seen = [], set()
         for digest, jobs, questions, remainder in self.receipts():
             seen.add(digest)
@@ -130,11 +143,11 @@ class Batch:
             result.append(item)
         return result
 
-    def triage(self):
+    def triage(self) -> list[dict[str, Any]]:
         return [{**item, "applying": True} if item["id"] in jobs else item
                 for _, jobs, questions, _ in self.receipts() for item in questions.values()]
 
-    def _append(self, path, digest, event, label=""):
+    def _append(self, path: Path, digest: str, event: Mapping[str, Any], label: str = "") -> None:
         previous = self.inbox.receipt_bytes(path, digest)
         retiring_remainder = (
             event["op"] == "begin"
@@ -155,12 +168,12 @@ class Batch:
         existing_state = inbox_core.load_receipt_state(self.root, digest) or {}
         events = list(existing_state.get("events", [])) if isinstance(existing_state.get("events"), list) else []
         events.append(event)
-        domains = {"events": events}
+        domains: dict[str, object] = {"events": events}
         if retiring_remainder and existing_state.get("remaining") is not None:
             domains["remaining"] = None
         s_path, s_before, s_after = state_store.prepare_domains(self.root, "receipt", digest, domains)
         md_changed = previous is None or bool(label) or (retiring_remainder and inbox_core.REMAINDER_MARKER in (previous.decode("utf-8") if previous else ""))
-        tx = []
+        tx: list[tuple[Path, bytes | None, bytes] | tuple[Path, bytes | None, bytes, Path | None]] = []
         if md_changed:
             newline = storage.header_newline(previous or b"")
             if not text.endswith(("\n", "\r")):
@@ -172,7 +185,7 @@ class Batch:
             tx.append((s_path, s_before, s_after, path if md_changed else None))
         storage.publish_transaction(self.root, tx)
 
-    def resolve(self, identifier, clarification, *, revision=None):
+    def resolve(self, identifier: str, clarification: str, *, revision: str | None = None) -> dict[str, Any]:
         digest = _identity(identifier)
         if not people.is_single_line(clarification):
             raise ValueError("Введите уточнение для этого фрагмента в одной строке.")
@@ -198,11 +211,12 @@ class Batch:
                     "clarification_revision": inbox_core.bytes_digest(people.format_marker(BATCH_MARKER, event).encode())}
 
     @staticmethod
-    def _review_conflicts(actions, digest):
+    def _review_conflicts(actions: Sequence[Action], digest: str) -> list[Action]:
         """Catch incompatible choices before either value is published to a card."""
-        destinations, choices = [], {}
+        destinations: list[Destination | None] = []
+        choices: dict[Destination, set[object]] = {}
         for action in actions:
-            destination = None
+            destination: Destination | None = None
             kind = action["kind"]
             if kind in DECISION_FIELDS:
                 if ("rule_revision" not in action
@@ -246,25 +260,7 @@ class Batch:
                 disputed.add(conflict)
         return reviewed
 
-    @staticmethod
-    def _attachment_actions(actions, question):
-        empty = {"line": 0, "quote": ""}
-        if not actions:
-            return [{**empty, "kind": "triage", "reason": "Как разобрать это вложение? Нужны текст или уточнение."}]
-        if len(actions) == 1 and isinstance(actions[0], dict):
-            action = actions[0]
-            if action == {**empty, "kind": "context"} and question:
-                return actions
-            if action.get("quote") == "" and type(action.get("line")) is int and action["line"] == 0:
-                if action.get("kind") == "triage" and people.is_single_line(action.get("reason")):
-                    return actions
-                if action.get("kind") == "transcript":
-                    text = action.get("text")
-                    if isinstance(text, str) and text.strip() and "\0" not in text:
-                        return actions
-        raise ValueError("Для вложения нужна одна расшифровка или вопрос со строкой 0 и пустой цитатой.")
-
-    def _transcribe(self, source, text):
+    def _transcribe(self, source: Mapping[str, str], text: str) -> dict[str, str]:
         folder = storage.inside_vault(self.root, "Inbox/Transcripts")
         if folder.exists() and not folder.is_dir():
             raise storage.ConflictError("Путь Inbox/Transcripts занят файлом. Уточните расположение расшифровки.")
@@ -281,7 +277,10 @@ class Batch:
         return {"path": path.relative_to(self.root).as_posix()}
 
     @staticmethod
-    def _actions(actions, raw, question, digest, remaining=None, *, markdown=True, window=None, default_context=False):
+    def _actions(
+        actions: list[Action], raw: bytes, question: Mapping[str, Any] | None, digest: str, remaining: set[int] | None = None,
+        *, markdown: bool = True, window: tuple[int, int] | None = None, default_context: bool = False,
+    ) -> list[Action]:
         try:
             lines = inbox_core.decode_lines(raw)
         except ValueError as error:
@@ -294,7 +293,6 @@ class Batch:
             return [{"kind": "triage", "line": 0, "quote": "", "reason": str(error)}]
         if remaining and max(remaining) > len(lines):
             raise storage.ConflictError("Квитанция указывает на отсутствующую строку оригинала.")
-        win_start, win_end = window if window is not None else (None, None)
         covered = set()
         normalized = []
         for raw_action in actions:
@@ -305,13 +303,14 @@ class Batch:
                 action["kind"] = "direction_event"
             if not isinstance(action, dict) or action.get("kind") not in (*DECISION_FIELDS, "triage", "context"):
                 raise ValueError("Укажите вид действия: person, project, project_event, direction, direction_event, direction_desk, triage или context.")
-            number, quote = action.get("line"), action.get("quote")
+            number, quote = action.get("line"), action.get("quote", "")
             if (type(number) is not int or not 1 <= number <= len(lines) or not people.is_single_line(quote)
                     or quote not in lines[number - 1]):
                 raise ValueError("Проверьте номер строки и дословную цитату в каждом действии.")
             if question and (number != question["line"] or quote not in question["quote"]):
                 raise ValueError("Уточнение относится только к исходному отложенному фрагменту.")
             if window is not None:
+                win_start, win_end = window
                 if not win_start <= number <= win_end:
                     raise ValueError(f"Строка {number} выходит за пределы окна [{win_start}, {win_end}].")
                 if remaining is not None and action["kind"] != "context" and number not in remaining and number in inbox.review_lines(lines, markdown=markdown):
@@ -329,7 +328,7 @@ class Batch:
             return reviewed
         candidates = inbox.review_lines(lines, markdown=markdown) if remaining is None else remaining
         if window is not None:
-            candidates = {n for n in candidates if win_start <= n <= win_end}
+            candidates = {n for n in candidates if window[0] <= n <= window[1]}
         if default_context:
             skipped = [{"kind": "context", "line": num, "quote": lines[num - 1].strip() or lines[num - 1]}
                        for num in sorted(candidates - covered)]
@@ -339,20 +338,25 @@ class Batch:
                        for num in sorted(candidates - covered)]
         return [*reviewed, *skipped]
 
-    def _person(self, action, source, incoming, raw, owner_reviewed):
+    def _person(
+        self, action: Action, source: Mapping[str, str], incoming: Path, raw: bytes, owner_reviewed: bool,
+    ) -> dict[str, str]:
         self.routing.validate_person(action)
         fact = {"kind": action.get("fact_kind"), "visibility": action.get("visibility"),
                 "direction": action.get("direction"), "line": action["line"], "text": action["quote"]}
         choice = action.get("person")
         if isinstance(choice, dict) and choice.get("new") is True:
-            candidates = people.People(self.root).candidates(choice.get("name"), limit=10)
+            candidates = people.People(self.root).candidates(choice.get("name", ""), limit=10)
             key = people.selected_id(choice, source["id"])
             if any(candidate["id"] != key for candidate in candidates) and not (owner_reviewed and choice.get("key")):
                 raise storage.ConflictError("Найдена карточка с похожим именем. Уточните личность.")
         result = self.inbox.process_person(incoming, raw, source["id"], choice, [fact])
         return {"person": result["personId"], "path": result["person"]["path"]}
 
-    def _step(self, action, source, incoming, raw, chained, question):
+    def _step(
+        self, action: Action, source: dict[str, str], incoming: Path, raw: bytes | None,
+        chained: RevisionChain, question: Mapping[str, Any] | None,
+    ) -> dict[str, Any]:
         kind = action["kind"]
         if kind == "transcript":
             return self._transcribe(source, action["text"])
@@ -361,7 +365,7 @@ class Batch:
             project = action.get("project")
             if not isinstance(initial, str) or not isinstance(project, str):
                 raise ValueError("Нужны ID проекта и прочитанная версия карточки.")
-            key = (project, initial)
+            key: tuple[str, ...] = (project, initial)
             effective = {**action, "expected_revision": chained.get(key, initial)}
             if kind == "project":
                 saved = self.routing.apply_project_locked(effective, source,
@@ -391,11 +395,11 @@ class Batch:
             return {"direction": direction, "path": saved["path"], **detail, "revision": saved["revision"],
                     "chain_revision": saved["chain_revision"], "initial_revision": initial}
         if kind == "person":
-            return self._person(action, source, incoming, raw, bool(question))
+            return self._person(action, source, incoming, _source_bytes(raw), bool(question))
         return {"reason": action["reason"]} if kind == "triage" else {}
 
     @staticmethod
-    def _result(job, source, receipt):
+    def _result(job: Mapping[str, Any], source: Mapping[str, str], receipt: str) -> dict[str, Any]:
         steps = list(job["steps"].values())
         result = {"path": job["path"], "revision": source["id"], "source": source, "processedPath": receipt,
                 "applied": [s for s in steps if s["kind"] in DECISION_FIELDS],
@@ -414,11 +418,11 @@ class Batch:
                 result["transcript"] = {"path": step["path"]}
         return result
 
-    def apply(self, plan):
+    def apply(self, plan: Mapping[str, Any]) -> dict[str, Any]:
         result = self._apply(plan)
         return {**result, **inbox_archive.finish_review(self.inbox, result["path"], result["revision"])}
 
-    def _apply(self, plan):
+    def _apply(self, plan: Mapping[str, Any]) -> dict[str, Any]:
         allowed_keys = {"path", "revision", "actions", "triage_id", "clarification_revision", "window", "default_context"}
         if (not isinstance(plan, dict) or plan.keys() - allowed_keys
                 or not isinstance(plan.get("actions"), list) or not isinstance(plan.get("path"), str)):
@@ -448,9 +452,9 @@ class Batch:
             remainder = inbox.manual_remainder(previous, root=self.root, digest=digest)
             if previous and not jobs and not remainder:
                 raise storage.ConflictError("Этот источник уже разобран вручную.")
-            raw = None
+            raw: bytes | None = None
             if jobs or remainder:
-                first = (jobs.get(INITIAL_JOB) or next(iter(jobs.values()))) if jobs else remainder
+                first = (jobs.get(INITIAL_JOB) or next(iter(jobs.values()))) if jobs else (remainder or {})
                 incoming = self.root / first["path"]  # An archived review uses this only as its source label.
                 original = self.inbox.original_path(digest)
             else:
@@ -466,7 +470,7 @@ class Batch:
                     if inbox_core.file_digest(original)[0] != digest:
                         raise storage.ConflictError("Архивное вложение изменилось.")
                 else:
-                    self._attachment_actions(plan["actions"], None)
+                    inbox_core.attachment_actions(plan["actions"], False)
                     original = self.inbox.archive_attachment(incoming, digest)
             elif not jobs and not remainder:
                 raw = incoming.read_bytes()
@@ -482,7 +486,7 @@ class Batch:
             if job and job["done"]:
                 return self._result(job, source, result_path)
             is_markdown = incoming.suffix.lower() == ".md"
-            available_remaining = None
+            available_remaining: set[int] = set()
             if window is not None:
                 if INITIAL_JOB in jobs:
                     raise storage.ConflictError("Этот источник уже разбирается полным пакетом.")
@@ -492,7 +496,7 @@ class Batch:
                 elif remainder:
                     available_remaining = set(remainder["lines"])
                 else:
-                    available_remaining = inbox.review_lines(inbox_core.decode_lines(raw), markdown=is_markdown)
+                    available_remaining = inbox.review_lines(inbox_core.decode_lines(_source_bytes(raw)), markdown=is_markdown)
             if job is None:
                 question = questions.get(name)
                 if name != INITIAL_JOB and window is None and (not question or question["status"] != "ready"):
@@ -500,14 +504,14 @@ class Batch:
                 if question and ("clarification_revision" in plan or question["corrected"]):
                     if plan.get("clarification_revision") != question["clarification_revision"]:
                         raise storage.ConflictError("Уточнение изменилось. Перечитайте ответ владельца перед разбором.")
-                actions = (self._attachment_actions(plan["actions"], question) if attachment
+                actions = (inbox_core.attachment_actions(plan["actions"], bool(question)) if attachment
                            else self._actions(
-                               plan["actions"], raw, question, digest,
+                               plan["actions"], _source_bytes(raw), question, digest,
                                available_remaining if window is not None else (set(remainder["lines"]) if remainder else None),
                                markdown=is_markdown, window=window, default_context=default_context,
                            ))
                 if not original.exists():
-                    with storage.staged_write(original, raw) as staged:
+                    with storage.staged_write(original, _source_bytes(raw)) as staged:
                         os.link(staged, original)
                 event = {"op": "begin", "job": name, "path": incoming.relative_to(self.root).as_posix(),
                          "source_path": source["path"], "actions": actions}
@@ -516,7 +520,7 @@ class Batch:
                 label = f"## Пакетный разбор (строки {window[0]}–{window[1]})" if window is not None else "## Пакетный разбор"
                 self._append(receipt, digest, event, label)
                 job = {**event, "steps": {}}
-            chained = {}
+            chained: RevisionChain = {}
             for index, action in enumerate(job["actions"]):
                 result = job["steps"].get(index)
                 if result is None:

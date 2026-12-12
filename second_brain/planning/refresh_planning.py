@@ -1,16 +1,23 @@
 """Refresh a task's Gantt text from evidence already assigned to that task."""
 
+from __future__ import annotations
+
 from datetime import date, datetime
+from pathlib import Path
+from typing import Any, Mapping
 
 from ..core import evidence, storage
+from ..okr.api import KeyResults, check_readiness_fact, read_readings
 from .cycles import CYCLE_SEAL
 from .gantt import Gantt
 from .gantt_core import changes_for, row_fields, source_keys
-from ..okr.api import KeyResults, check_readiness_fact, read_readings
+from .planning import Planning
 from .schedule import schedule_history
 
 
-def _dated_facts(record, relative, *, root=None):
+def _dated_facts(
+    record: Mapping[str, Any], relative: str, *, root: Path | None = None,
+) -> tuple[list[tuple[str, str, list[dict[str, Any]]]], set[tuple[str, tuple[Any, Any, Any]]]]:
     # Multiple decisions about one day are revisions. Use its last recorded
     # reading; an estimate does not establish measured progress.
     readings = read_readings(record, root=root)
@@ -42,9 +49,11 @@ def _dated_facts(record, relative, *, root=None):
     return facts, historical - current
 
 
-def _known_events(record, live, *, root=None):
+def _known_events(
+    record: Mapping[str, Any], live: list[dict[str, Any]], *, root: Path | None = None,
+) -> set[tuple[str | None, tuple[Any, Any, Any]]]:
     """An edited or deleted event is still evidence of the owner's decision."""
-    known = set()
+    known: set[tuple[str | None, tuple[Any, Any, Any]]] = set()
     for row in live:
         known.update((row.get("date"), key) for key in source_keys(row["sources"]))
     for row in changes_for(record, record["body"].splitlines(), root=root):
@@ -55,7 +64,7 @@ def _known_events(record, live, *, root=None):
     return known
 
 
-def _summary_candidate(brief, events):
+def _summary_candidate(brief: dict[str, Any], events: list[dict[str, Any]]) -> dict[str, Any] | None:
     """A later edit timestamp alone proves neither a newer fact nor a stale summary."""
     if brief["manual"] or not events:
         return None
@@ -82,22 +91,26 @@ def _summary_candidate(brief, events):
     return None
 
 
-def _refresh_task(gantt, record, relative, report, source_cache):
-    def resolved(refs):
+def _refresh_task(
+    gantt: Gantt, record: Mapping[str, Any], relative: str, report: dict[str, Any],
+    source_cache: dict[tuple[str, str, int, str, str], dict[str, Any] | None],
+) -> None:
+    def resolved(refs: list[dict[str, Any]]) -> list[dict[str, Any]]:
         sources = []
         for ref in refs:
             key = (ref["id"], ref["path"], ref["line"], ref["ref"], ref["quote"])
             if key not in source_cache:
                 try:
-                    source_cache[key] = evidence.resolve_source(gantt.root, ref, allow_originals=True)
+                    source_cache[key] = dict(evidence.resolve_source(gantt.root, ref, allow_originals=True))
                 except (ValueError, OSError):
                     source_cache[key] = None
-            if source_cache[key] is None:
+            checked = source_cache[key]
+            if checked is None:
                 issue = {"path": relative, "reason": f'Перепроверьте цитату в {ref["path"]}, строка {ref["line"]}.'}
                 if issue not in report["issues"]:
                     report["issues"].append(issue)
                 return []
-            sources.append(source_cache[key])
+            sources.append(checked)
         return sources
 
     fields = row_fields(record, all_entries=True, root=gantt.root)
@@ -158,7 +171,10 @@ def _refresh_task(gantt, record, relative, report, source_cache):
                 report.setdefault("example", {"id": record["id"], "path": relative})
 
 
-def _check_plans(planning, tasks, report):
+def _check_plans(
+    planning: Planning, tasks: Mapping[str, tuple[Path, Mapping[str, Any], bytes]] | None,
+    report: dict[str, Any],
+) -> None:
     # Validate every plan against one generation, before refreshing any task text.
     # Even if task discovery failed, closed plans can still validate their own snapshot.
     try:
@@ -197,12 +213,12 @@ def _check_plans(planning, tasks, report):
             report["issues"].append({"path": relative, "reason": "Проверьте служебные поля плана."})
 
 
-def refresh_planning(root):
+def refresh_planning(root: Path) -> dict[str, Any]:
     """Read live plans and frozen cycles, updating only the underlying work cards."""
     gantt = Gantt(root)
-    report = {"examined": 0, "changed": 0, "eventsAdded": 0, "summariesUpdated": 0,
+    report: dict[str, Any] = {"examined": 0, "changed": 0, "eventsAdded": 0, "summariesUpdated": 0,
               "manualSummaries": 0, "plans": 0, "closedPlans": 0, "issues": []}
-    source_cache = {}
+    source_cache: dict[tuple[str, str, int, str, str], dict[str, Any] | None] = {}
     with storage.write_lock(gantt.root):
         try:
             tasks = {row["id"]: (path, row, header)

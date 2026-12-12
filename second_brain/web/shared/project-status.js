@@ -1,6 +1,7 @@
 import {uiText} from "./i18n.js";
 
-const END = "(?=$|[\\s.,;:!?()\\[\\]—–\\-/])";
+// Python uses a word boundary after a letter. JS \b only recognizes ASCII word characters.
+const END = "(?![\\p{L}\\p{N}_])";
 const PREFIX = "^[^\\p{L}\\p{N}]*";
 
 const CANCELLED_RE = new RegExp(
@@ -44,8 +45,8 @@ export function planStatusGroup(plan) {
 }
 
 export function projectStatusSortRank(status) {
-  const group = projectStatusGroup(status);
-  return Object.hasOwn(SORT_RANK, group) ? SORT_RANK[group] : 0;
+  const group = Object.hasOwn(SORT_RANK, status) ? status : projectStatusGroup(status);
+  return SORT_RANK[group];
 }
 
 export function matchesStatusFilter(group, filterValue) {

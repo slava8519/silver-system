@@ -14,7 +14,9 @@ from urllib.parse import unquote, urlsplit
 from ..core import archive_reader, evidence, state_store, storage
 from ..planning import api as planning
 from ..planning.api import GROUP_FIELDS, GROUP_FOLDER, schedule_history
-from ..projects import project_feedback, project_membership, project_updates, refresh_projects
+from ..projects import api as projects
+from ..project_records import api as project_records
+from ..core import project_layout
 from ..inbox import api as routing
 from ..okr import api as okr_api
 from ..people import api as people_api
@@ -232,7 +234,7 @@ def _plan_or_kr_body_links(
 ) -> Iterator[tuple[str, str, int]]:
     kind = record["type"]
     if kind == "plan":
-        project_feedback.events_for(root, record, relative)
+        project_records.events_for(root, record, relative)
         closed = planning.closed_metadata(record)
         if closed:
             planning.frozen_rows(record, closed)
@@ -245,7 +247,7 @@ def _plan_or_kr_body_links(
     for identifier in task_ids:
         yield identifier, "task", base + int(task_lines.get(identifier, 0))
     if kind == "plan":
-        projects, _ = project_membership.read_members(lines, root=root, plan=record, card_path=path)
+        projects, _ = project_records.read_members(lines, root=root, plan=record, card_path=path)
     else:
         projects, _, _ = okr_api.context_project_rows(root, record, card_path=path)
     for identifier, (index, _) in projects.items():
@@ -368,14 +370,14 @@ def _direction_or_project_body_links(
     root: Path, record: Mapping[str, Any], path: Path, report: Any, declared_archives: set[str],
 ) -> None:
     kind = record["type"]
-    project_updates.parse_layout(record, strict=True, root=root)
+    project_layout.parse_layout(record, strict=True, root=root)
     present_entries, raw_entries = state_store.get_domain(root, kind, record["id"], "entries")
     if present_entries:
-        project_updates.validate_entries(raw_entries)
+        project_layout.validate_entries(raw_entries)
     if kind == "project":
         present_refresh, raw_refresh = state_store.get_domain(root, "project", record["id"], "refreshState")
         if present_refresh:
-            refresh_projects.validate_state(raw_refresh)
+            projects.validate_state(raw_refresh)
         if record.get("resolution") is not None:
             try:
                 storage.validate_resolution(record["resolution"])
@@ -391,12 +393,12 @@ def _direction_or_project_body_links(
         routing.validate_applied_inbox_events(raw_applied)
     present_brief, raw_brief = state_store.get_domain(root, kind, record["id"], "briefHistory")
     if present_brief:
-        project_updates.validate_brief_history(raw_brief)
+        project_records.validate_brief_history(raw_brief)
     for relative_archive in archive_reader.pointers(record, root=root):
         declared_archives.add(relative_archive)
         try:
             archived = archive_reader.read_path(root, relative_archive, owner=(path, record))
-            project_updates.parse_layout(archived, strict=True)
+            project_layout.parse_layout(archived, strict=True)
         except (ValueError, OSError) as error:
             report.add("project.archive", path, 0, f"Не удалось проверить архив {relative_archive}: {error}")
     if kind == "project":
@@ -421,8 +423,6 @@ def _body_links(
         yield from _plan_or_kr_body_links(root, record, path, report, relative, lines, base)
     elif kind == "task":
         yield from _task_body_links(root, record, path, report, relative, base)
-    elif kind == "report_issue":
-        reports.issue_content(record, root=root)
     elif kind == "person":
         yield from _person_body_links(root, record, path, report, base, org_ctx)
     elif kind == "team":
@@ -499,7 +499,7 @@ def _owner(root: Path, report: Any, links: list[tuple[Path, int, str, str]]) -> 
             report.add("record.structure", path, 1, "Проверьте разметку связей профиля владельца.")
 
 
-def check_records(root: Path, report: Any) -> int:
+def check_records(root: Path, report: Any, *, coverage: dict[str, int] | None = None) -> int:
     """Inspect every declared card; retain only identities and link coordinates between files."""
     identities: defaultdict[str, list[tuple[Path, int, str]]] = defaultdict(list)
     external_ids: defaultdict[tuple[str, str], list[tuple[Path, int]]] = defaultdict(list)
@@ -510,6 +510,7 @@ def check_records(root: Path, report: Any) -> int:
     declared_archives: set[str] = set()
     org_ctx: dict[str, Any] = {"person_status": {}, "team_parents": {}, "team_leads": []}
     checked = 0
+    audit = reports.ReportAudit(root)
     for path in _paths(root, report):
         try:
             data = path.read_bytes()
@@ -517,23 +518,28 @@ def check_records(root: Path, report: Any) -> int:
             report.unreadable("record.unreadable", path, 1, "Не удалось прочитать файл карточки.")
             continue
         archive_links.extend(_archive_references(root, path, data))
+        kind = None
         try:
             kind = _kind(data)
             if kind is None:
                 continue
             if kind == "key_result":
-                record, _ = cast("tuple[Record, bytes]", okr_api.parse_key_result(path, data))
+                record, _ = okr_api.parse_key_result(path, data)
             else:
                 record, _ = storage.parse_record(path, data, kinds=(kind,), optional_scalars=_FIELDS[kind])
             if not people_api.is_single_line(record["id"]) or not record["title"].strip():
                 raise ValueError("Проверьте ID и название.")
         except (ValueError, TypeError, AttributeError):
             checked += 1
+            if kind == "report_issue":
+                audit.counts["skippedReports"] += 1
             line, message = _header_problem(data)
             report.add("record.header", path, line, message)
             continue
         checked += 1
         if not _in_scope(root, path, kind):
+            if kind == "report_issue":
+                audit.counts["skippedReports"] += 1
             report.add(
                 "record.location", path, record["field_lines"]["type"],
                 "Такую карточку приложение ищет в " + " / ".join(_SCOPES[kind]) + ".",
@@ -544,8 +550,8 @@ def check_records(root: Path, report: Any) -> int:
         if kind == "report_template":
             # Versions of the same template intentionally share an ID.
             try:
-                expected = reports.template_path(root, identifier, rec_map.get("version"))
-                if path != expected:
+                expected_path = reports.template_path(root, identifier, rec_map.get("version"))
+                if path != expected_path:
                     raise ValueError("Путь версии шаблона.")
                 template_versions[(identifier, rec_map["version"])] = record["revision"]
             except ValueError:
@@ -571,8 +577,13 @@ def check_records(root: Path, report: Any) -> int:
             elif kind == "objective":
                 report.add("record.header", path, record["field_lines"].get(field, 1), f"В карточке цели требуется поле {field}.")
         try:
+            if kind == "report_issue":
+                for code, number, reason in audit.inspect(record):
+                    report.add(code, path, number, reason)
             for target, expected, line in _body_links(root, record, path, report, declared_archives, org_ctx=org_ctx):
                 links.append((path, line, target, expected))
+        except OSError:
+            report.unreadable("record.unreadable", path, 0, "Не удалось прочитать состояние карточки.")
         except (ValueError, KeyError, TypeError, IndexError, AttributeError, RecursionError) as error:
             # The parser can embed private text in its error; publish only a known coordinate.
             coordinate = re.search(r"строк(?:а|е) (\d+)\.", str(error))
@@ -618,4 +629,6 @@ def check_records(root: Path, report: Any) -> int:
         matches = identities.get(target, ())
         if not matches or not any(found == kind for _, _, found in matches):
             report.add("record.reference", path, line, f"По указанному ID не найдена карточка типа {kind}.")
+    if coverage is not None:
+        coverage.update(audit.counts)
     return checked

@@ -10,10 +10,10 @@ import time
 from typing import Any, Mapping, Sequence
 
 from . import batch, inbox, inbox_core, routing
-from ..core import state_store, storage
+from ..core import project_layout, state_store, storage
 from ..planning import api as planning
 from ..planning.api import closed_metadata
-from ..projects import direction_overview, project_layout
+from ..project_records.api import is_closed_project_status
 from ..okr import api as okr_api
 from ..people import api as people_api
 
@@ -234,7 +234,7 @@ def collect_directions_and_projects(
         if rec["type"] == "direction":
             raw_directions.append((rec_path, rec))
         elif rec["type"] == "project":
-            if not direction_overview.is_closed_project_status(rec.get("status")):
+            if not is_closed_project_status(rec.get("status")):
                 raw_projects.append((rec_path, rec))
     if direction and not raw_directions:
         raise ValueError("Указанное направление не найдено.")
@@ -328,7 +328,8 @@ def collect_active_krs(
     }
     kr_items: list[dict[str, Any]] = []
     for _, _, kr_rec, _ in kr_svc.entries():
-        goal = objectives.get(kr_rec.get("objective_id"))
+        objective_id = kr_rec.get("objective_id")
+        goal = objectives.get(objective_id) if objective_id else None
         if not goal:
             continue
         ctx_ids = [str(c["id"]) for c in okr_api.context_projects(root, kr_rec, project_cache)]

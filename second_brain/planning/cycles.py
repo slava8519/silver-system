@@ -1,5 +1,11 @@
 """Close a plan by publishing one dated, readable Markdown snapshot in the plan."""
 
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+from ..work.api import CardEntry, FileChange
+
 from datetime import datetime, timezone
 import re
 
@@ -22,14 +28,14 @@ from .cycle_snapshots import (
 from .gantt_groups import GanttGroups
 from ..okr.api import KeyResults
 from .planning import Planning
-from ..projects.project_membership import included_projects
+from ..project_records.api import included_projects
 
 
 class Cycles:
-    def __init__(self, root):
+    def __init__(self, root: str | Path) -> None:
         self.planning = Planning(root)
 
-    def _preview(self, entry):
+    def _preview(self, entry: CardEntry) -> dict[str, Any]:
         path, _, plan, _ = entry
         closed = closed_metadata(plan)
         if closed is not None:
@@ -43,7 +49,7 @@ class Cycles:
             view["groupJournals"] = journals
         return {**view, "okr": structure, "revision": snapshot_digest(["close-plan-okr", view, structure])}
 
-    def preview(self, plan_id):
+    def preview(self, plan_id: str) -> dict[str, Any]:
         with storage.vault_lock(self.planning.root, write=False):
             view = self._preview(self.planning.find("plan", plan_id))
             if "includedProjects" in view:
@@ -55,7 +61,7 @@ class Cycles:
                 view["okrCounts"] = {"objectives": len(goals), "results": sum(len(g["results"]) for g in goals)}
             return view
 
-    def _confirmed(self, entry, revision):
+    def _confirmed(self, entry: CardEntry, revision: str) -> dict[str, Any]:
         try:
             preview = self._preview(entry)
         except (ValueError, FileNotFoundError) as error:
@@ -64,7 +70,7 @@ class Cycles:
             raise storage.ConflictError("Итог плана изменился. Повторите предпросмотр закрытия.")
         return preview
 
-    def close(self, plan_id, revision):
+    def close(self, plan_id: str, revision: str) -> dict[str, Any]:
         if not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{64}", revision):
             raise ValueError("Укажите версию предварительного итога.")
         with storage.write_lock(self.planning.root):
@@ -112,14 +118,14 @@ class Cycles:
             # Native Markdown editors do not take the CLI lock. Recheck the other
             # files once the snapshot is ready; publish_transaction guards the plan itself.
             self._confirmed(entry, revision)
-            tx = [(path, original, saved)]
+            tx: list[FileChange] = [(path, original, saved)]
             if s_after != s_before:
                 tx.append((s_path, s_before, s_after, path))
             storage.publish_transaction(self.planning.root, tx)
             return {**result, "revision": revision, "replayed": False}
 
 
-def resolve_active_plan_id(root, identifier=None):
+def resolve_active_plan_id(root: Path, identifier: str | None = None) -> str:
     """Return identifier if provided; otherwise auto-select the single active plan or raise an actionable error."""
     if isinstance(identifier, str) and identifier.strip():
         return identifier.strip()

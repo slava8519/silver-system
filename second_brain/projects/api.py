@@ -30,7 +30,10 @@ from .project_updates import verify_source as verify_source
 from .project_updates import write_update as write_update
 from .refresh_projects import refresh_projects as refresh_projects
 
+from .refresh_projects import validate_state as validate_state
+
 __all__ = [
+    "validate_state",
     "COMPACT_ENTRY_MARKER",
     "ENTRY_MARKER",
     "ProjectActivity",

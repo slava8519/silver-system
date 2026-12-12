@@ -1,5 +1,11 @@
 """A period's work breakdown. Task ownership, dates and dependencies stay on the task."""
 
+from __future__ import annotations
+
+from pathlib import Path
+from argparse import ArgumentParser, Namespace, _SubParsersAction
+from typing import Any
+
 from ...core import api as brief
 from ...okr.api import KeyResults
 from ...planning.api import (
@@ -16,7 +22,7 @@ from ...planning.api import (
 )
 
 
-def add_commands(commands):
+def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     tree = commands.add_parser("plan-tree", help="показать дерево целей, результатов и работ плана")
     tree.add_argument("id")
     tree.add_argument("--result", help="показать ветвь одного КР")
@@ -41,7 +47,7 @@ def add_commands(commands):
         parser.set_defaults(plan_tree=True)
 
 
-def run(root, args):
+def run(root: Path, args: Namespace) -> dict[str, Any]:
     if args.command == "plan-scope":
         return set_scope(root, args.id, args.kind, args.row, args.exclude, args.revision)
     if args.command == "plan-parent":

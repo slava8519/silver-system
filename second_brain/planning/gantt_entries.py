@@ -10,38 +10,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence, cast
 
 from ..core import entry_matcher, state_store, storage
 from ..core.evidence import linked_source
-from .plan_core import validate_due
-
-_FOOTER_LINK = r"\[(?:\\.|[^\]\\])*\]\([^)]+\)"
-_FOOTER_RE = re.compile(
-    rf"^(?:\d{{4}}-\d{{2}}-\d{{2}}|(?:\d{{4}}-\d{{2}}-\d{{2}}\s*·\s*)?{_FOOTER_LINK}(?:\s*·\s*{_FOOTER_LINK})*)$"
-)
-
-
-def is_footer_line(line: str) -> bool:
-    stripped = line.strip()
-    if not stripped or not _FOOTER_RE.fullmatch(stripped):
-        return False
-    if len(stripped) == 10 and stripped[4] == "-" and stripped[7] == "-":
-        try:
-            return validate_due(stripped) is not None
-        except ValueError:
-            return False
-    return True
-
-
-def footer_date(footer: str | None) -> str | None:
-    if not footer:
-        return None
-    stripped = footer.strip()
-    if len(stripped) >= 10 and stripped[4] == "-" and stripped[7] == "-":
-        candidate = stripped[:10]
-        if len(stripped) == 10 or stripped[10:].lstrip().startswith("·"):
-            try:
-                return cast("str | None", validate_due(candidate))
-            except ValueError:
-                return None
-    return None
+from ..core.entry_dates import footer_date as footer_date, is_footer_line as is_footer_line, validate_due
 
 
 def gantt_entries_state(root: Path | str | None, record: Mapping[str, Any] | None) -> dict[str, Any]:

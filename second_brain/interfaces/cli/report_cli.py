@@ -1,5 +1,10 @@
 """CLI for authored reports, recurring series and their versioned templates."""
 
+from __future__ import annotations
+
+from argparse import ArgumentParser, Namespace, _SubParsersAction
+from typing import Any
+
 import json
 from pathlib import Path
 import sys
@@ -7,8 +12,8 @@ import sys
 from ...core import api as brief
 
 
-def add_commands(commands):
-    def command(name, help_text):
+def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
+    def command(name: str, help_text: str) -> ArgumentParser:
         parser = commands.add_parser(name, help=help_text)
         parser.set_defaults(reports=True)
         return parser
@@ -75,18 +80,18 @@ def add_commands(commands):
         sources.add_argument("--sources-file", metavar="ПУТЬ", help="массив JSON с path, line, quote и необязательным claim")
 
 
-def _text_file(path):
+def _text_file(path: str) -> str:
     return sys.stdin.read() if path == "-" else Path(path).expanduser().read_text(encoding="utf-8")
 
 
-def issue_receipt(result):
+def issue_receipt(result: dict[str, Any]) -> dict[str, Any]:
     summary = {k: v for k, v in result.items() if k not in ("body", "guidance", "history", "sources", "publishedBody")}
     if "sources" in result:
         summary["sourceCount"] = len(result["sources"])
     return summary
 
 
-def run(root, args):
+def run(root: Path, args: Namespace) -> dict[str, Any]:
     from ...reports import api as reports
 
     if args.command == "report-list":

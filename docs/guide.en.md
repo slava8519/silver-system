@@ -61,6 +61,8 @@ python3 -m second_brain --vault local/WorkshopVault work
 
 On the home page, **Recent inbox items** shows arrival dates, item counts by kind and an example filename. Expand a day to see the titles, or select **Calls** to find recent transcripts. Meeting dates come from the transcript. The dashboard and CLI record the date an item arrives. On macOS, files copied in by hand can use Finder’s date added. Items without a reliable date appear separately.
 
+If the attention summary is incomplete, ≥ marks a lower bound. Follow the link in the warning to check the vault.
+
 Expand **Area status** to see a summary, the latest event and its source. An area’s own summary takes precedence. If it has none, the overview shows up to two excerpts from linked records. Select the area to open the card or its source to jump to the cited Markdown line. **Chat prompts** copies a request and the current vault path for Codex or Claude Code. Try asking about progress based on meetings, report series due for another issue, or the compatibility of a software update. [Open the dashboard overview](http://127.0.0.1:8766/#overview)
 
 **Vault folders** starts at the top level. Select a folder with an arrow to see its subfolders. The counts include cards and all files in the subtree, including originals and attachments. Hidden items and symbolic links are skipped.
@@ -68,6 +70,8 @@ Expand **Area status** to see a summary, the latest event and its source. An are
 In the relationship map, select **Городская типография** and one of its two projects. **Open card** opens the record. Меридиан has a status, due date and next step. Палитра starts with just a status. In **Cards** you can create your own area and project, rename a card, or move a project to another area while retaining its ID. [Open the relationship map](http://127.0.0.1:8766/#map)
 
 In **Cards**, the active type and area filters supply defaults when you create a record. In card, relationship-map and project searches, Russian е and ё match equally. Open an area, project or note to read headings, lists and tables. Follow a link in its text to another card or section. **Source** shows numbered file lines. **Edit** opens a workspace-sized editor with the title, area and other fields under **Card properties**. Switch between **Markdown** and **Preview**. Save with **Save**, `Ctrl+S` or `⌘S`. **Cancel** sits next to Save. After an edit, Cancel or `Esc` lets you resume or discard it. When creating a card, navigating to another section, going Back or cancelling also lets you return to your draft. In a narrow window, the current section’s name in the header opens the navigation menu.
+
+The list shows up to 100 cards per page. Search covers all pages. Returning from a card restores your filters and page number.
 
 If a note links to a missing document, the message identifies its name or path. Go **← Back** to correct the link in the referring note. When several files share a name, use a vault-relative path such as `[[Notes/Sampling/Дегустация]]`.
 
@@ -175,6 +179,8 @@ Each statement in **Events of the week** links to a dated entry or confirmed com
 ## Project activity
 
 **Projects and Gantt** lists projects and plans. Choose **Project Gantt** to see all tasks and milestones whose cards link to that project, including work outside any plan. A **Plan Gantt** shows one period’s work: items selected directly and items linked through OKRs (`Objective → key result → linked work items`). One work item may belong to several plans and counts once in each. Expand **Related plans** on a project to see three kinds of links: explicit project inclusion (`Project → Plan`), a selected task or milestone (`Project work → Plan`), or context for a KR (`Project → Key result`, where contributing work items are chosen separately).
+
+In **Off-plan projects**, **Include project in plan or KR** saves plan membership and the link to the selected KR together. If the plan or KR has changed, refresh and check your selection. To include only the project in the plan, choose **Without linking to a specific KR**.
 
 In **Plan projects** you can include a project before it has tasks, then select existing work for the Gantt chart. Removing explicit project membership keeps selected tasks and KR links. Plan membership lives in the plan card, due dates and forecasts live in each task card across all active plans, and a closed plan preserves its snapshot at closure. After editing in the browser, ask Codex to **review manual plan edits**. **About this section** in the catalog header links directly to this guide section. [Planning skill](../.agents/skills/brain-plan/references/gantt.md#проект-и-его-планы)
 

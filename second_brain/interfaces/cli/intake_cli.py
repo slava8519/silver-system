@@ -1,5 +1,10 @@
 """Command-line actions for the Inbox, direction rules and people."""
 
+from __future__ import annotations
+
+from argparse import ArgumentParser, Namespace, _SubParsersAction
+from typing import Any
+
 import json
 from pathlib import Path
 import sys
@@ -7,7 +12,7 @@ import sys
 from ...core import api as brief
 
 
-def add_commands(commands):
+def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     capture_text = commands.add_parser("inbox-text", help="сохранить текст из stdin во входящие")
     capture_text.add_argument("--title", help="название заметки")
     capture_file = commands.add_parser("inbox-file", help="скопировать локальный файл во входящие")
@@ -84,12 +89,12 @@ def add_commands(commands):
         parser.set_defaults(intake=True)
 
 
-def _page_options(parser):
+def _page_options(parser: ArgumentParser) -> None:
     parser.add_argument("--limit", type=brief.result_limit, default=10)
     parser.add_argument("--offset", type=brief.offset, default=0)
 
 
-def excerpt_page(page, column):
+def excerpt_page(page: dict[str, Any], column: int) -> dict[str, Any]:
     if column < 1:
         raise ValueError("Нумерация символов начинается с 1.")
     offset = column - 1
@@ -103,7 +108,7 @@ def excerpt_page(page, column):
     return page
 
 
-def run(root, args):
+def run(root: Path, args: Namespace) -> dict[str, Any]:
     from ...inbox.api import (
         Batch,
         Capture,
@@ -192,8 +197,8 @@ def run(root, args):
     if not person_id:
         raise ValueError("Укажите ID человека (позиционно или через --id).")
     card = People(root).detail(person_id, personal=args.personal)
-    facts = (f for f in card["facts"] if not args.direction or f["direction"] == args.direction)
-    page = brief.page(facts, args.limit, args.offset)
+    selected_facts = (f for f in card["facts"] if not args.direction or f["direction"] == args.direction)
+    page = brief.page(selected_facts, args.limit, args.offset)
     displayed = []
     for fact in page["items"]:
         item = dict(fact)

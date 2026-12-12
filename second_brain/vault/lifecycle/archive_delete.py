@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from contextlib import suppress
-import os
 from pathlib import Path
 from typing import Any
 
 from ...core import state_store, storage
+from ...core.types import Record
+from .navigation import preview_links
 from .common import (
     archive_target,
     locate_managed_card,
@@ -20,31 +20,26 @@ from .common import (
 from .references import find_references
 
 
-def _move_file(old_path: Path, old_bytes: bytes, new_path: Path, new_bytes: bytes) -> None:
-    if old_path == new_path:
-        storage.replace_bytes(old_path, old_bytes, new_bytes)
-        return
-    if os.path.lexists(new_path):
-        if (
-            not new_path.is_symlink()
-            and not old_path.is_symlink()
-            and new_path.exists()
-            and os.path.samefile(old_path, new_path)
-        ):
-            storage.replace_bytes(old_path, old_bytes, new_bytes)
-            os.replace(old_path, new_path)
-            return
-        raise storage.ConflictError(f"Целевой файл уже существует: {new_path.name}")
-    if old_path.is_symlink() or not old_path.is_file() or old_path.read_bytes() != old_bytes:
-        raise storage.ConflictError(f"Файл изменился. Перечитайте запись: {old_path}")
-    new_path.parent.mkdir(parents=True, exist_ok=True)
-    with storage.staged_write(new_path, new_bytes) as staged:
-        storage.link_exclusive(staged, new_path)
-    if old_path.is_symlink() or not old_path.is_file() or old_path.read_bytes() != old_bytes:
-        with suppress(OSError):
-            new_path.unlink()
-        raise storage.ConflictError(f"Файл изменился во время переноса: {old_path}")
-    old_path.unlink()
+def _remove_card(root: Path, path: Path, data: bytes, record: Record, *,
+                 destination: tuple[Path, bytes] | None = None) -> Path | None:
+    """Stage both archive copies before unlinking the originals under one journal."""
+    kind, identifier = record["type"], record["id"]
+    changes: list[tuple[Any, ...]] = []
+    if destination:
+        changes.append((destination[0], None, destination[1]))
+    archived = None
+    state = state_store.read_bytes(root, kind, identifier)
+    revision = state_store.effective_revision(root, kind, identifier, record["md_revision"], state_bytes=state)
+    if revision != record["revision"]:
+        raise storage.ConflictError("Состояние карточки изменилось. Перечитайте запись.")
+    if state is not None and destination:
+        archived = state_store.archive_destination(root, kind, identifier)
+        changes.append((archived, None, state))
+    changes.append((path, data, None))
+    if state is not None:
+        changes.append((state_store.state_path(root, kind, identifier), state, None, path))
+    storage.publish_transaction(root, changes)
+    return archived
 
 
 def archive_record(
@@ -85,6 +80,7 @@ def archive_record(
             "references": references,
         }
         if dry_run:
+            result["affectedLinks"] = preview_links(root, old_rel, target_rel)
             result["blocked"] = bool(references and not force)
             return result
         updated_bytes, _ = rewrite_links_in_text(
@@ -97,11 +93,9 @@ def archive_record(
             new_target_path=target_path,
             rewrite_all_relative=True,
         )
-        _move_file(old_path, old_bytes, target_path, updated_bytes)
-        if record["type"] in state_store.BUCKETS:
-            archived_state = state_store.archive_state(root, record["type"], record_id)
-            if archived_state is not None:
-                result["archivedState"] = archived_state.relative_to(root).as_posix()
+        archived_state = _remove_card(root, old_path, old_bytes, record, destination=(target_path, updated_bytes))
+        if archived_state is not None:
+            result["archivedState"] = archived_state.relative_to(root).as_posix()
         return result
 
 
@@ -142,9 +136,5 @@ def delete_record(
         if dry_run:
             result["blocked"] = bool(references and not force)
             return result
-        if old_path.is_symlink() or not old_path.is_file() or old_path.read_bytes() != old_bytes:
-            raise storage.ConflictError(f"Файл изменился перед удалением: {old_path}")
-        old_path.unlink()
-        if record["type"] in state_store.BUCKETS:
-            state_store.delete_state(root, record["type"], record_id)
+        _remove_card(root, old_path, old_bytes, record)
         return result

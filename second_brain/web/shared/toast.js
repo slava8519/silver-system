@@ -4,7 +4,7 @@ let stack = null;
 
 function ensureStack(doc = globalThis.document) {
   if (!doc?.body || !doc?.createElement) return null;
-  if (stack && stack.isConnected) return stack;
+  if (stack?.isConnected && stack.ownerDocument === doc) return stack;
   stack = doc.createElement("div");
   stack.className = "toast-stack";
   stack.setAttribute("aria-live", "polite");

@@ -39,14 +39,14 @@
   "raw_hex_counts": {
     "base.css": 0,
     "docs/about.css": 0,
-    "gantt/gantt-panels.css": 6,
-    "gantt/gantt.css": 44,
-    "gantt/okr.css": 3,
+    "gantt/gantt-panels.css": 0,
+    "gantt/gantt.css": 0,
+    "gantt/okr.css": 0,
     "intake/intake-people.css": 0,
     "map/relation-map.css": 0,
-    "overview/overview.css": 11,
-    "reports/reports.css": 4,
-    "shared/editor.css": 1
+    "overview/overview.css": 0,
+    "reports/reports.css": 0,
+    "shared/editor.css": 0
   },
   "ui_polish_max_lines": 0,
   "ui_polish_max_rules": 0,

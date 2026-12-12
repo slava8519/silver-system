@@ -1,5 +1,10 @@
 """Read and write the source-backed summary and event log of a project."""
 
+from __future__ import annotations
+
+from argparse import ArgumentParser, Namespace, _SubParsersAction
+from typing import Any
+
 import json
 from pathlib import Path
 
@@ -7,7 +12,7 @@ from ...core import api as brief
 from ...projects import api as project_updates
 
 
-def add_commands(commands):
+def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     show = commands.add_parser("project-updates", help="показать сводку проекта или направления и страницу событий")
     show.add_argument("id", nargs="?")
     show.add_argument("--id", dest="id_flag", metavar="ID", help="ID проекта или направления")
@@ -33,7 +38,7 @@ def add_commands(commands):
     edit.add_argument("--accept-manual", metavar="РЕВИЗИЯ", help="сохранить формулировку, принятую владельцем для этой версии")
 
 
-def run(root, args):
+def run(root: Path, args: Namespace) -> dict[str, Any]:
     if args.command == "project-history-archive":
         from ...vault.api import rotate
         review = json.loads(args.reviewed_links.read_text(encoding="utf-8")) if args.reviewed_links else None

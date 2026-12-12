@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Mapping, cast
+import sqlite3
+from typing import Any, Mapping
 
+from ..catalog import api as catalog
 from ..core import brief, storage
-from ..search import search_index
 from ..core.text_utils import normalize
 from . import people, teams
 
@@ -15,23 +16,15 @@ from . import people, teams
 def _load_from_sqlite(root: Path) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]] | None:
     """Read (people_map, teams_map) from warm unified SQLite org_entities table, or None."""
     try:
-        with search_index.optional(root, allow_sync=True) as db:
+        with catalog.optional(root) as db:
             if db is None:
                 return None
-            # Check table exists (guards older SQLite schemas before v19).
-            exists = db.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='org_entities'"
-            ).fetchone()
-            if not exists:
+            rows = catalog.organization_rows(db)
+            if rows is None:
                 return None
             people_map: dict[str, dict[str, Any]] = {}
             teams_map: dict[str, dict[str, Any]] = {}
-            for row in db.execute(
-                """SELECT entity_type, id, path, title, aliases, role, focus, contacts,
-                          status, placement, group_kind, summary, external_id,
-                          parent_id, manager_id, lead_ids, member_ids
-                   FROM org_entities"""
-            ):
+            for row in rows:
                 etype = row["entity_type"]
                 aliases = json.loads(row["aliases"]) if row["aliases"] else []
                 if etype == "person":
@@ -50,6 +43,8 @@ def _load_from_sqlite(root: Path) -> tuple[dict[str, dict[str, Any]], dict[str, 
                         item["externalId"] = row["external_id"]
                     people_map[row["id"]] = item
                 elif etype == "team":
+                    if row["id"] in teams_map:
+                        return None
                     item = {
                         "id": row["id"], "name": row["title"], "path": row["path"],
                         "status": row["status"] or "active", "aliases": aliases,
@@ -65,7 +60,7 @@ def _load_from_sqlite(root: Path) -> tuple[dict[str, dict[str, Any]], dict[str, 
                         item["externalId"] = row["external_id"]
                     teams_map[row["id"]] = item
             return people_map, teams_map
-    except Exception:
+    except (OSError, sqlite3.Error, ValueError, TypeError, IndexError, KeyError):
         return None
 
 
@@ -82,7 +77,7 @@ def load_snapshot(
             return cached
     service = teams.Teams(resolved)
     with storage.vault_lock(resolved, write=False):
-        return cast("tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]", service.snapshot_from_disk())
+        return service.snapshot_from_disk()
 
 
 def owner_context(root: Path, *, limit: int = 10, offset: int = 0) -> dict[str, Any]:
@@ -90,7 +85,7 @@ def owner_context(root: Path, *, limit: int = 10, offset: int = 0) -> dict[str, 
     resolved = Path(root).expanduser().resolve()
     service = teams.Teams(resolved)
     snapshot = load_snapshot(resolved, use_cache=True)
-    return cast("dict[str, Any]", service.context(limit=limit, offset=offset, snapshot=snapshot))
+    return service.context(limit=limit, offset=offset, snapshot=snapshot)
 
 
 def owner_anchor(root: Path) -> dict[str, Any] | None:
@@ -127,7 +122,7 @@ def owner_anchor(root: Path) -> dict[str, Any] | None:
             "owner": owner_row, "team": team_row, "orgPath": org_path,
             "manager": manager, "subTeams": sub_teams, "members": [],
         }
-        return cast("dict[str, Any] | None", teams.build_owner_anchor(ctx_stub, people_map=people_map, teams_map=teams_map))
+        return teams.build_owner_anchor(ctx_stub, people_map=people_map, teams_map=teams_map)
     except (OSError, ValueError):
         return None
 
@@ -137,7 +132,7 @@ def build_server_instructions(root: Path, base_instructions: str, *, max_anchor_
     anchor = owner_anchor(root)
     if not anchor:
         return base_instructions
-    block = cast("str", teams.format_owner_anchor_block(anchor, max_chars=max_anchor_chars))
+    block = teams.format_owner_anchor_block(anchor, max_chars=max_anchor_chars)
     if not block:
         return base_instructions
     return f"{base_instructions}\n\n{block}"
@@ -381,13 +376,13 @@ def _org_chain_person(
     member_units, led_unit_ids = _person_units_and_led_ids(entity_id, teams_map, people_map)
     primary_unit_id = member_units[0]["id"] if member_units else None
     org_path = teams.build_org_path(primary_unit_id, teams_map, people_map) if primary_unit_id else []
-    manager = cast("dict[str, Any] | None", teams.resolve_manager(entity_id, people_map, teams_map, primary_team_id=primary_unit_id))
+    manager = teams.resolve_manager(entity_id, people_map, teams_map, primary_team_id=primary_unit_id)
     explicit_mgr: dict[str, Any] | None = None
     if person.get("managerId"):
         explicit_mgr = (
             _person_brief(people_map[person["managerId"]])
             if person["managerId"] in people_map
-            else cast("dict[str, Any]", teams.missing_entity(person["managerId"]))
+            else teams.missing_entity(person["managerId"])
         )
     escalation, direct_reports = _person_escalation_and_reports(
         entity_id, manager, led_unit_ids, teams_map, children_map, active_people, people_map
@@ -442,7 +437,7 @@ def _org_chain_team(
                 **({"groupKind": pu["groupKind"]} if pu.get("groupKind") else {}),
             }
         else:
-            parent_info = cast("dict[str, Any]", teams.missing_entity(parent_id))
+            parent_info = teams.missing_entity(parent_id)
     child_units = _unit_child_summaries(entity_id, visible_teams, children_map, active_people, people_map)
     escalation: list[dict[str, Any]] = []
     seen_leads: set[str] = set()

@@ -1,19 +1,26 @@
 """Track which version of an owner's Gantt decisions has been read by their agent."""
 
+from __future__ import annotations
+
 import hashlib
 import json
+from pathlib import Path
+from typing import Any, Callable, Iterable, Iterator, Mapping
 
 from ..core import storage
+from ..core.types import TaskRecord
+from ..okr.api import manual_wording, read_readings
+from ..project_records.api import ProjectFeedback
 from .dependencies import dependency_history, predecessor_ids
 from .gantt_core import row_fields
-from ..okr.api import manual_wording, read_readings
 from .plan_dates import read_history as due_history
 from .planning import Planning
-from ..projects.project_feedback import ProjectFeedback
 from .schedule import schedule_history
 
 
-def _snapshot(record, path, *, fields=None, root=None):
+def _snapshot(
+    record: Mapping[str, Any], path: str, *, fields: Mapping[str, Any] | None = None, root: Path | None = None,
+) -> tuple[str, int, bool, int, list[tuple[int, str]], int]:
     if fields is None:
         fields = row_fields(record, all_entries=True, root=root)
     manual = [("brief", fields["brief"])] if fields["brief"]["manual"] else []
@@ -52,7 +59,10 @@ def _snapshot(record, path, *, fields=None, root=None):
     return token, len(manual) + len(manual_readings) + len(wording), bool(history or last_edit), len(predecessors), wording, len(deadlines)
 
 
-def pending_task(record, relative, *, fields=None, root=None):
+def pending_task(
+    record: Mapping[str, Any], relative: str, *, fields: Mapping[str, Any] | None = None,
+    root: Path | None = None,
+) -> dict[str, Any] | None:
     token, manual_count, has_history, predecessor_count, wording, due_total = _snapshot(
         record, relative, fields=fields, root=root
     )
@@ -69,29 +79,49 @@ def pending_task(record, relative, *, fields=None, root=None):
                 "firstReview": previous is None, "token": token}
 
 
+    return None
+
+
 class GanttFeedback:
-    def __init__(self, root):
+    def __init__(self, root: str | Path) -> None:
         self.planning = Planning(root)
 
-    def pending(self, plan_id=None):
-        yield from ProjectFeedback(self.planning.root).pending(plan_id)
+    def pending(
+        self, plan_id: str | None = None, *, task_rows: Iterable[tuple[Path, TaskRecord]] | None = None,
+        on_error: Callable[[], None] | None = None,
+    ) -> Iterator[dict[str, Any]]:
+        """The overview supplies unambiguous tasks and tracks partial reads. All other readers fail closed."""
         from .gantt_groups import GanttGroups
-        yield from GanttGroups(self.planning.root).pending(plan_id)
+        for service in (ProjectFeedback(self.planning.root), GanttGroups(self.planning.root)):
+            try:
+                yield from service.pending(plan_id)
+            except (OSError, ValueError):
+                if on_error is None:
+                    raise
+                on_error()
         members = None
         if plan_id is not None:
             plan = self.planning.view(plan_id)
             if plan["status"] == "closed":
                 return
             members = {row["id"] for row in plan["items"]}
-        for path, _, record, _ in self.planning.entries("task"):
+        if task_rows is None:
+            task_rows = ((path, record) for path, _, record, _ in self.planning.entries("task"))
+        for path, record in task_rows:
             if members is not None and record["id"] not in members:
                 continue
             relative = path.relative_to(self.planning.root).as_posix()
-            pending = pending_task(record, relative, root=self.planning.root)
+            try:
+                pending = pending_task(record, relative, root=self.planning.root)
+            except (OSError, ValueError):
+                if on_error is None:
+                    raise
+                on_error()
+                continue
             if pending:
                 yield pending
 
-    def acknowledge(self, task_id, token):
+    def acknowledge(self, task_id: str, token: str) -> dict[str, Any]:
         if isinstance(token, str) and token.startswith("plan-projects:"):
             return ProjectFeedback(self.planning.root).acknowledge(task_id, token)
         if isinstance(token, str) and token.startswith("gantt-group:"):

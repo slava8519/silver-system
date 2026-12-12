@@ -418,11 +418,11 @@ def work_suggestions(
     end: str | None = None,
     direction: str | None = None,
     plan_id: str | None = None,
-    limit: int = 20,
+    limit: int | None = 20,
 ) -> dict[str, Any]:
     """Detect candidates to promote into off-plan projects and unpackaged work matching existing active KRs."""
     start_val, end_val = validate_range(start, end, required=False)
-    if type(limit) is not int or not 1 <= limit <= 100:
+    if limit is not None and (type(limit) is not int or not 1 <= limit <= 100):
         raise ValueError("Укажите limit от 1 до 100.")
     resolved_root = Path(root).expanduser().resolve()
 

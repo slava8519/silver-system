@@ -365,33 +365,48 @@ function renderTaskRow(ctx, body, row, entry) {
     const schedule = Object.entries(timelineDates).filter(([field]) => row[field]).map(([field, label]) => label + " " + dateText(row[field])).join(" · ");
     task.setAttribute("aria-label", (row.kind === "milestone" ? uiText("Веха. ") : "") + (row.title || row.id) + ". " + progress.title + ". " + (schedule || uiText("Без дат")));
     lane.title = [progress.title, schedule || uiText("Без дат")].join(" · ");
-    const signs = {earlier: uiText("← Раньше"), later: uiText("Позже →"), outside: uiText("За пределами окна"), undated: uiText("Без дат"), invalid: uiText("Проверить даты")};
-    const marks = scheduleMarks(row, period);
-    const range = marks.find(mark => mark.kind === "range");
-    if (range && !range.before) marks.push({kind: "start", at: range.at + 0.5 / period.size});
-    for (const mark of marks) {
-      const symbol = mark.kind === "range"
-        ? renderProgressBand(ui, period, "gantt-range", mark.at, mark.end, row.start, intervalEnd(row), measured)
-        : node("span", "gantt-mark gantt-" + mark.kind, signs[mark.kind]);
-      symbol.dataset.layer = signs[mark.kind] ? "notes" : mark.kind;
-      if (mark.at !== undefined) symbol.style.left = mark.at * 100 + "%";
-      if (timelineDates[mark.kind]) symbol.title = timelineDates[mark.kind] + " · " + dateText(row[mark.kind]);
-      if (mark.kind === "range") { symbol.classList.toggle("cut-start", mark.before); symbol.classList.toggle("cut-end", mark.after); }
-      lane.append(symbol);
-      if (!closed && !presenting && (mark.kind === "due" || mark.kind === "forecast")) {
-        const grip = node("span", "gantt-grip grip-" + mark.kind);
-        grip.dataset.layer = mark.kind;
-        grip.title = symbol.title + uiText(" · перетащить");
-        grip.style.left = symbol.style.left;
-        grip.addEventListener("pointerdown", event => attachDateDrag(ctx, event, grip, lane, row, mark.kind));
-        lane.append(grip);
-      }
-    }
+    appendScheduleMarks(ui, lane, row, period, measured, {
+      standaloneStartLayer: "start",
+      onDrag: closed || presenting ? null : (event, grip, kind) => attachDateDrag(ctx, event, grip, lane, row, kind),
+    });
     const cell = tr.insertCell();
     cell.className = "gantt-cell-track";
     cell.append(lane);
   }
   tr.addEventListener("click", event => { if (!event.target.closest("button,.gantt-grip")) onChoose(row.id, null, false, occurrence); });
+}
+
+export function appendScheduleMarks(ui, lane, row, period, value, {standaloneStartLayer = "range", onDrag} = {}) {
+  const {node} = ui;
+  const signs = {
+    earlier: uiText("← Раньше"), later: uiText("Позже →"), outside: uiText("За пределами окна"),
+    undated: uiText("Без дат"), invalid: uiText("Проверить даты"),
+  };
+  const marks = scheduleMarks(row, period);
+  const range = marks.find(mark => mark.kind === "range");
+  if (range && !range.before) marks.push({kind: "start", at: range.at + 0.5 / period.size});
+  const soleStart = marks.length === 1 && marks[0].kind === "start";
+  for (const mark of marks) {
+    const symbol = mark.kind === "range"
+      ? renderProgressBand(ui, period, "gantt-range", mark.at, mark.end, row.start, intervalEnd(row), value)
+      : node("span", "gantt-mark gantt-" + mark.kind, signs[mark.kind]);
+    symbol.dataset.layer = soleStart ? standaloneStartLayer : signs[mark.kind] ? "notes" : mark.kind;
+    if (mark.at !== undefined) symbol.style.left = mark.at * 100 + "%";
+    if (timelineDates[mark.kind]) symbol.title = timelineDates[mark.kind] + " · " + dateText(row[mark.kind]);
+    if (mark.kind === "range") {
+      symbol.classList.toggle("cut-start", mark.before);
+      symbol.classList.toggle("cut-end", mark.after);
+    }
+    lane.append(symbol);
+    if (onDrag && (mark.kind === "due" || mark.kind === "forecast")) {
+      const grip = node("span", "gantt-grip grip-" + mark.kind);
+      grip.dataset.layer = mark.kind;
+      grip.title = symbol.title + uiText(" · перетащить");
+      grip.style.left = symbol.style.left;
+      grip.addEventListener("pointerdown", event => onDrag(event, grip, mark.kind));
+      lane.append(grip);
+    }
+  }
 }
 
 export function renderGanttBoard(ctx) {

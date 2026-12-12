@@ -65,9 +65,15 @@ export function buildAttentionModel(data) {
       ? dateText(item.due) + " → " + dateText(item.forecast)
       : item.due ? dateText(item.due) : ""
   }));
-  const calm = data.inboxNew === 0 && data.inboxQuestions === 0 && data.ganttFeedback === 0
+  const incomplete = new Set(data.incompleteFields || []);
+  const partial = data.complete === false || incomplete.size > 0;
+  const fields = {inbox: "inboxNew", questions: "inboxQuestions", feedback: "ganttFeedback", direction_archive: "directionsNeedArchive"};
+  for (const signal of signals) {
+    if (incomplete.has(fields[signal.kind])) signal.valueText = "≥ " + signal.count;
+  }
+  const calm = !partial && data.inboxNew === 0 && data.inboxQuestions === 0 && data.ganttFeedback === 0
     && !(data.directionsNeedArchive > 0) && upcoming.length === 0;
-  return {signals, upcoming, calm};
+  return {signals, upcoming, calm, partial};
 }
 
 export function renderOverviewAttention({node, link}, api) {
@@ -87,6 +93,12 @@ export function renderOverviewAttention({node, link}, api) {
       if (panel.isConnected === false) return;
       const model = buildAttentionModel(data || {});
       body.replaceChildren();
+      if (model.partial) {
+        const warning = node("p", "muted", uiText("Сводка неполная. Часть записей не удалось проверить."));
+        warning.setAttribute("role", "status");
+        warning.append(" ", link(uiText("Проверить хранилище"), "#check", "text-link"));
+        body.append(warning);
+      }
       if (model.signals.length) {
         const grid = node("div", "attention-signals");
         for (const sig of model.signals) {
@@ -131,7 +143,7 @@ export function renderOverviewAttention({node, link}, api) {
       if (data?.primaryPlanId) {
         actions.append(link(uiText("Открыть активный Гант →"), "#plan/" + encodeURIComponent(data.primaryPlanId), "text-link"));
       }
-      if (!data?.lastCheck) {
+      if (!data?.lastCheck && !model.partial) {
         actions.append(link(uiText("Запустить проверку"), "#check", "text-link"));
       }
       if (actions.childElementCount) body.append(actions);

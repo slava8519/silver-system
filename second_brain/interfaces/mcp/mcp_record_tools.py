@@ -6,21 +6,10 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator
 
 from ...core import api as core
-from .mcp_schemas import int_param, optional_bool, optional_str, require_str
+from .mcp_arguments import int_arg
+from .mcp_schemas import optional_bool, optional_str, require_str
 from ...search import api as search_index
 from ...vault import api as vault_api
-
-
-def _int_arg(
-    args: dict[str, Any],
-    key: str,
-    default: int,
-    *,
-    minimum: int | None = None,
-    maximum: int | None = None,
-) -> int:
-    value = int_param(args, key, default, minimum=minimum, maximum=maximum)
-    return default if value is None else value
 
 
 def tool_record_get(root: Path, args: dict[str, Any]) -> dict[str, Any]:
@@ -46,8 +35,8 @@ def tool_record_get(root: Path, args: dict[str, Any]) -> dict[str, Any]:
         match = core.normalize(match_raw.strip())
         if not match:
             raise ValueError("Укажите фрагмент названия или алиаса.")
-    limit = _int_arg(args, "limit", 10, minimum=1, maximum=100)
-    offset = _int_arg(args, "offset", 0, minimum=0)
+    limit = int_arg(args, "limit", 10, minimum=1, maximum=100)
+    offset = int_arg(args, "offset", 0, minimum=0)
 
     def candidates(records: Iterable[tuple[Path, Any]]) -> Iterator[dict[str, Any]]:
         for rec_path, rec in records:

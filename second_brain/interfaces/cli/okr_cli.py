@@ -1,9 +1,17 @@
 """CLI for optional objectives and measured key results."""
 
+from __future__ import annotations
+
+from types import SimpleNamespace
+from pathlib import Path
+from argparse import ArgumentParser, Namespace, _SubParsersAction
+from typing import Any
+from ...okr.api import KeyResults
+
 from ...core import api as core
 
 
-def add_commands(commands):
+def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     create = commands.add_parser("okr-create", help="создать ключевой результат цели и связать с задачами")
     create.add_argument("title")
     parent = create.add_mutually_exclusive_group(required=True)
@@ -113,7 +121,7 @@ def add_commands(commands):
         parser.set_defaults(okr=True)
 
 
-def result_summary(record):
+def result_summary(record: dict[str, Any]) -> dict[str, Any]:
     result = {key: record[key] for key in ("id", "title", "objective", "objectiveId", "planId", "direction", "path", "unit", "target", "targetLine")}
     if record.get("exclusion"):
         result["exclusion"] = record["exclusion"]
@@ -121,7 +129,7 @@ def result_summary(record):
     return result
 
 
-def short_measurement(value):
+def short_measurement(value: dict[str, Any] | None) -> dict[str, Any] | None:
     if value is None:
         return None
     source = value["source"]
@@ -129,7 +137,7 @@ def short_measurement(value):
             "source": {k: source[k] for k in ("path", "line", "unavailable") if k in source}}
 
 
-def board_page(board, args):
+def board_page(board: dict[str, Any], args: Namespace | SimpleNamespace) -> dict[str, Any]:
     goals, tasks = board["objectives"], board["items"]
     children = [r for g in goals for r in g["results"]]
     total = {"objectives": len(goals), "results": len(children), "tasks": len(tasks),
@@ -178,17 +186,17 @@ def board_page(board, args):
             "hierarchyRecorded": board["hierarchyRecorded"], "counts": total, **page}
 
 
-def criterion_summary(item):
+def criterion_summary(item: dict[str, Any]) -> dict[str, Any]:
     summary = {k: v for k, v in item.items() if k not in ("history", "baselineHistory", "targetHistory", "resolutionHistory")}
     core.clip_fields(summary, ("title", "unit"))
     return summary
 
 
-def assessment_summary(record):
+def assessment_summary(record: dict[str, Any]) -> dict[str, Any]:
     return {"criteriaMet": record.get("criteriaMet"), "criteriaTotal": len(record.get("criteria", []))}
 
 
-def _criterion_write(service, args):
+def _criterion_write(service: KeyResults, args: Namespace) -> dict[str, Any]:
     if args.command == "okr-criterion-add":
         baseline = None
         if any(v is not None for v in (args.baseline, args.baseline_source, args.baseline_date,
@@ -220,7 +228,7 @@ def _criterion_write(service, args):
             "criterion": criterion_summary(item), **assessment_summary(card)}
 
 
-def run(root, args):
+def run(root: Path, args: Namespace) -> dict[str, Any]:
     from ...okr.api import KeyResults
 
     service = KeyResults(root)
@@ -250,7 +258,7 @@ def run(root, args):
         plan_id = resolve_active_plan_id(root, args.id or getattr(args, "plan_flag", None))
         return board_page(service.board(plan_id), args)
     if args.command == "okr-objective-create":
-        goal = service.create_objective(args.title, direction=args.direction, plan_id=args.plan, request_id=args.request_id)
+        goal = dict(service.create_objective(args.title, direction=args.direction, plan_id=args.plan, request_id=args.request_id))
         core.clip_fields(goal, ("title",))
         return goal
     if args.command == "okr-list":
@@ -300,11 +308,11 @@ def run(root, args):
         field = "history" if args.history else "tasks"
         page = core.page(reversed(record["history"]) if args.history else record["tasks"], args.limit, args.offset)
         if not args.history:
-            rows = [{key: task[key] for key in ("id", "title", "path", "missing") if key in task}
+            task_rows = [{key: task[key] for key in ("id", "title", "path", "missing") if key in task}
                     for task in page["items"]]
-            for row in rows:
+            for row in task_rows:
                 core.clip_fields(row, ("title",))
-            page["items"] = rows
+            page["items"] = task_rows
         return {**result_summary(record), **assessment_summary(record), "revision": record["revision"], "measurement": record["measurement"],
                 field: page["items"], field + "Total": page["total"], "projectsTotal": len(record["contextProjects"]),
                 "truncated": page["truncated"]}

@@ -1,4 +1,4 @@
-import {english, uiLocale, uiText} from "../shared/i18n.js";
+import {catalogSearchText, english, uiLocale, uiText} from "../shared/i18n.js";
 import {renderPager} from "../shared/pager.js";
 import {
   formatProjectStatus, matchesStatusFilter, planStatusGroup,
@@ -14,12 +14,12 @@ const scopes = {all: uiText("Все"), projects: uiText("Проекты"), plans
 const order = new Intl.Collator(uiLocale, {numeric: true, sensitivity: "base"});
 const planURL = id => "#plan/" + encodeURIComponent(id);
 const projectURL = id => "#project-gantt/" + encodeURIComponent(id);
-export const catalogSearchText = value => (value || "").normalize("NFKC").toLocaleLowerCase("ru").replace(/ё/g, "е");
 const byTitle = (a, b) => order.compare(a.title, b.title) || order.compare(a.id, b.id);
-const projectOrder = (a, b) => projectStatusSortRank(a.status) - projectStatusSortRank(b.status) || byTitle(a, b);
+const projectGroup = row => row.statusGroup || projectStatusGroup(row.status);
+const rank = row => projectStatusSortRank(projectGroup(row));
+const projectOrder = (a, b) => rank(a) - rank(b) || byTitle(a, b);
 const planOrder = (a, b) => Number(a.status === "closed") - Number(b.status === "closed") || byTitle(a, b);
 const hasOKR = plan => plan.objectiveCount > 0 || plan.resultCount > 0;
-const projectGroup = row => row.statusGroup || projectStatusGroup(row.status);
 const STATUS_PILL_CLASSES = {
   active: "activity-status-pill is-status-active",
   planned: "activity-status-pill is-status-planned",

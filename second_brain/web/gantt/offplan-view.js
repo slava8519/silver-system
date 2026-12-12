@@ -1,19 +1,11 @@
 import {uiText} from "../shared/i18n.js";
 import {editorDialogOpen} from "../shared/editor-dialog.js";
 import {todayDay} from "./gantt-axis.js";
-import {announceStatus, createShareControls, readTitleColWidth} from "./gantt-present.js";
+import {announceStatus, createShareControls, isTypingTarget, readTitleColWidth} from "./gantt-present.js";
 import {createLayerController, createPlanChooser, readInspectorDock} from "./gantt-toolbar.js";
 import {buildOffplanToolbar, offplanFitWindow, offplanZoomPeriod, renderOffplanTimeline} from "./offplan-timeline.js";
 import {renderOffplanSuggestions} from "./offplan-suggestions.js";
 import {drawOffplanInspector, findOffplanSelection, readOffplanDetail, renderOffplanHoverPreview} from "./offplan-inspector.js";
-
-function isTypingTarget(target) {
-  if (!target) return false;
-  const tag = String(target.tagName || "").toUpperCase();
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
-  if (target.isContentEditable) return true;
-  return typeof target.closest === "function" && Boolean(target.closest("input, textarea, select, [contenteditable]"));
-}
 
 function offplanHash(state, selected) {
   const q = new URLSearchParams();
@@ -64,7 +56,7 @@ function createOffplanIntro(ctx) {
 
   const projCands = ctx.suggestions?.projectCandidates?.length || 0;
   const okrCands = ctx.suggestions?.okrCandidates?.length || 0;
-  const totalText = isSug
+  const totalText = isSug && !ctx.suggestions ? uiText("Предложения недоступны") : isSug
     ? counted(projCands, [uiText("кандидат в проект"), uiText("кандидата в проекты"), uiText("кандидатов в проекты")])
       + " · " + counted(okrCands, [uiText("кандидат в КР"), uiText("кандидата в КР"), uiText("кандидатов в КР")])
     : counted(data.summary?.offplanProjectCount || 0, [uiText("внеплановый проект"), uiText("внеплановых проекта"), uiText("внеплановых проектов")])
@@ -148,7 +140,17 @@ function redrawOffplan(ctx) {
     ctx.sizing?.disconnect();
     const toolbar = buildOffplanToolbar(commonToolbar);
     const board = ui.node("div", "offplan-suggestions-board");
-    renderOffplanSuggestions(ui, board, suggestions, resetPeriod => ctx.load(resetPeriod), {showEmpty: true});
+    if (suggestions) {
+      renderOffplanSuggestions(ui, board, suggestions, resetPeriod => ctx.load(resetPeriod), {showEmpty: true});
+    } else {
+      const retry = ui.button(uiText("Повторить загрузку"), "button button-secondary", async () => {
+        retry.disabled = true;
+        try { await ctx.load(); }
+        catch (error) { ctx.feedback.replaceChildren(ui.notice(error.message)); }
+        finally { retry.disabled = false; }
+      });
+      board.append(ui.notice(uiText("Не удалось загрузить предложения. Остальные данные Ганта доступны.")), retry);
+    }
     stage.replaceChildren(toolbar, board);
     detailPlace.hidden = true;
     view.classList.remove("has-detail");
@@ -207,6 +209,7 @@ async function chooseSelection(ctx, key, proposal = null, keepFocus = false) {
   const {view, stage, detailPlace, data} = ctx;
   if (!view.isConnected || editorDialogOpen()) return;
   if (!key) {
+    ++ctx.selectSeq;
     const previous = ctx.selected;
     ctx.selected = null;
     ctx.detail = null;
@@ -237,7 +240,7 @@ async function chooseSelection(ctx, key, proposal = null, keepFocus = false) {
     if (proposal?.field === "readiness") ctx.inspector?.readinessForm?.(proposal.trigger);
     else if (keepFocus) detailPlace.querySelector("h2")?.focus({preventScroll: true});
   } catch (error) {
-    if (view.isConnected) ctx.feedback.replaceChildren(ctx.ui.notice(error.message));
+    if (view.isConnected && seq === ctx.selectSeq) ctx.feedback.replaceChildren(ctx.ui.notice(error.message));
   }
 }
 
@@ -312,7 +315,7 @@ export async function offplanGanttView(ui, view, layers = new Set(["range", "now
     ui, view, stage, detailPlace, feedback, liveStatus, shareManual, state, layers, okrLink, dispose,
     today: todayDay(), period: null, data: null, suggestions: null, introEl: null,
     selected: params.get("selected") || null, detail: null, inspector: null, hovered: null,
-    contextOpen: false, overviewOpen: false, selectSeq: 0,
+    contextOpen: false, overviewOpen: false, selectSeq: 0, loadSeq: 0,
     titleColWidth: readTitleColWidth(),
     inspectorDock: readInspectorDock(),
     fitTickLabels: () => {},
@@ -327,28 +330,41 @@ export async function offplanGanttView(ui, view, layers = new Set(["range", "now
       onReload: (resetPeriod, message) => ctx.load(resetPeriod, message),
     }),
     async load(resetPeriod = false, message = "") {
+      const seq = ++ctx.loadSeq;
+      const current = () => view.isConnected && seq === ctx.loadSeq;
+      ++ctx.selectSeq;
       const q = new URLSearchParams();
       if (state.selectedDirection) q.set("direction", state.selectedDirection);
       if (state.includeStandalone) q.set("includeStandalone", "1");
       if (state.includeCompleted) q.set("includeCompleted", "1");
       const sq = new URLSearchParams({limit: "15"});
       if (state.selectedDirection) sq.set("direction", state.selectedDirection);
-      const [ganttData, sugData] = await Promise.all([
-        api("plan/offplan-gantt" + (q.size ? "?" + q : "")),
-        api("plan/suggestions?" + sq).catch(() => ({projectCandidates: [], okrCandidates: []})),
-      ]);
-      if (!view.isConnected) return;
-      ctx.data = ganttData;
-      ctx.suggestions = sugData;
-      if (!ctx.period || resetPeriod) ctx.period = offplanFitWindow(ganttData, ctx.today);
-      if (ctx.selected) {
-        const match = findOffplanSelection(ganttData, ctx.selected);
-        if (match) ctx.detail = await readOffplanDetail(api, match).catch(() => null);
-        else { ctx.selected = null; ctx.detail = null; }
+      try {
+        const [ganttData, sugData] = await Promise.all([
+          api("plan/offplan-gantt" + (q.size ? "?" + q : "")),
+          api("plan/suggestions?" + sq).catch(() => null),
+        ]);
+        if (!current()) return;
+        const selected = ctx.selected;
+        const match = selected && findOffplanSelection(ganttData, selected);
+        const detail = match ? await readOffplanDetail(api, match).catch(() => null) : null;
+        if (!current()) return;
+        ++ctx.selectSeq;
+        ctx.data = ganttData;
+        ctx.suggestions = sugData;
+        if (!ctx.period || resetPeriod) ctx.period = offplanFitWindow(ganttData, ctx.today);
+        if (ctx.selected === selected) ctx.detail = detail;
+        if (ctx.selected && !findOffplanSelection(ganttData, ctx.selected)) {
+          ctx.selected = null;
+          ctx.detail = null;
+          syncOffplanUrl(ctx);
+        }
+        ctx.feedback.replaceChildren();
+        redrawOffplan(ctx);
+        if (message) announceStatus(ctx.feedback, message);
+      } catch (error) {
+        if (current()) throw error;
       }
-      if (!view.isConnected) return;
-      redrawOffplan(ctx);
-      if (message) announceStatus(ctx.feedback, message);
     },
   };
   life.signal.addEventListener("abort", () => ctx.sizing?.disconnect(), {once: true});

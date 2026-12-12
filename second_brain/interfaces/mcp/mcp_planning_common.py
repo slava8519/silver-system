@@ -6,33 +6,9 @@ from pathlib import Path
 from typing import Any
 
 from ...planning import api as cycles
-from .mcp_schemas import int_param, optional_bool, optional_str, pick_id
+from .mcp_schemas import optional_bool, optional_str, pick_id
+from .mcp_arguments import int_arg as int_arg, required_int_arg as required_int_arg
 from ...projects import api as cascade_close
-
-
-def int_arg(
-    args: dict[str, Any],
-    key: str,
-    default: int,
-    *,
-    minimum: int | None = None,
-    maximum: int | None = None,
-) -> int:
-    value = int_param(args, key, default, minimum=minimum, maximum=maximum)
-    return default if value is None else value
-
-
-def required_int_arg(
-    args: dict[str, Any],
-    key: str,
-    *,
-    minimum: int | None = None,
-    maximum: int | None = None,
-) -> int:
-    value = int_param(args, key, required=True, minimum=minimum, maximum=maximum)
-    if value is None:
-        raise ValueError(f"Missing required integer parameter '{key}'.")
-    return value
 
 
 def resolve_plan_id(root: Path, args: dict[str, Any], *keys: str) -> str:

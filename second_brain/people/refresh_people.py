@@ -1,16 +1,21 @@
 """Record observed edits of existing shared person facts during a vault refresh."""
 
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
 from ..core import entry_matcher, state_store, storage
-from ..inbox.inbox import Inbox
+from ..core.originals import original_line
 from . import people
 
 
-def refresh_people(root):
+def refresh_people(root: Path) -> dict[str, Any]:
     """The caller holds the vault write lock. Personal facts stay outside this pass."""
     directory = people.People(root)
-    inbox = None
-    result = {"examined": 0, "changed": 0, "historyAdded": 0, "issues": []}
-    seen, pending = {}, {}
+    result: dict[str, Any] = {"examined": 0, "changed": 0, "historyAdded": 0, "issues": []}
+    seen: dict[str, str] = {}
+    pending: dict[str, tuple[Path, storage.Record, list[dict[str, Any]]]] = {}
     for path in directory.paths():
         relative = path.relative_to(directory.root).as_posix()
         try:
@@ -28,9 +33,7 @@ def refresh_people(root):
                 if fact["visibility"] != "shared" or not fact["editedInFile"]:
                     continue
                 try:
-                    if inbox is None:
-                        inbox = Inbox(directory.root)
-                    proof = inbox.evidence(fact["sourceId"], fact["line"])
+                    proof = original_line(directory.root, fact["sourceId"], fact["line"])
                     if proof["path"] != fact["sourcePath"] or fact["quote"] not in proof["text"]:
                         raise ValueError("Цитата изменилась.")
                 except (ValueError, OSError):

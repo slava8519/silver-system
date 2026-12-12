@@ -77,7 +77,7 @@ def _inventory() -> dict[str, str]:
 
 
 def _rewrite_markdown(data: bytes, source: str, locations: dict[str, str]) -> bytes:
-    def rewrite(match):
+    def rewrite(match: re.Match[str]) -> str:
         target = match.group("url")
         if not target:
             return match[0]

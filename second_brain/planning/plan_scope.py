@@ -1,5 +1,10 @@
 """Owner decisions about which rows count in one period's readiness."""
 
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Mapping
+
 from datetime import datetime, timezone
 
 from ..core import state_store, storage
@@ -21,11 +26,11 @@ from .plan_scope_rules import (
 from .plan_tree_core import group_title, outline
 
 
-def _row_title(service, path, plan, kind, identifier):
+def _row_title(service: KeyResults, path: Path, plan: Mapping[str, Any], kind: str, identifier: str) -> str:
     if kind == "task":
         if identifier in service.planning.member_ids(plan):
             try:
-                return service.planning.task(identifier)["title"]
+                return str(service.planning.task(identifier)["title"])
             except FileNotFoundError:
                 return identifier  # The membership remains visible for a missing card.
     elif kind == "group":
@@ -46,7 +51,7 @@ def _row_title(service, path, plan, kind, identifier):
     raise ValueError("Выберите строку этого плана.")
 
 
-def set_scope(root, plan_id, kind, row_id, reason, revision):
+def set_scope(root: Path, plan_id: str, kind: str, row_id: str, reason: str | None, revision: str) -> dict[str, Any]:
     valid_revision(revision)
     if kind not in SCOPE_KINDS:
         raise ValueError("Выберите работу, КР, цель или группу плана.")

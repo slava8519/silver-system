@@ -451,12 +451,12 @@ def unpackaged_activity(
     end: str | None = None,
     direction: str | None = None,
     plan_id: str | None = None,
-    limit: int = 20,
+    limit: int | None = 20,
     offset: int = 0,
 ) -> dict[str, Any]:
     """List direction events, unlinked project events, unlinked tasks, and open desk items outside OKR KRs."""
     start_val, end_val = validate_range(start, end, required=False)
-    if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
+    if limit is not None and (type(limit) is not int or not 1 <= limit <= 100) or type(offset) is not int or offset < 0:
         raise ValueError("Укажите размер страницы от 1 до 100 и неотрицательное смещение.")
     resolved_root = Path(root).expanduser().resolve()
     scope = (direction,) if direction else None
@@ -495,7 +495,7 @@ def unpackaged_activity(
 
         items = [*dir_items, *proj_items, *task_items]
         items.sort(key=lambda r: (str(r["date"] or ""), str(r["kind"]), str(r["recordTitle"] or "").casefold()), reverse=True)
-        page = brief.page(items, limit, offset)
+        page = brief.page(items, limit, offset) if limit is not None else {"items": items, "total": len(items)}
         return {
             "start": start_val,
             "end": end_val,
@@ -511,6 +511,6 @@ def unpackaged_activity(
                 "packagedProjectCount": len(packaged["projectIds"]),
                 "packagedTaskCount": len(packaged["taskIds"]),
             },
-            "openDesk": open_desk[:10],
+            "openDesk": open_desk[:10] if limit is not None else open_desk,
             **page,
         }

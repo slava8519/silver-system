@@ -1,5 +1,10 @@
 """Explicit finish-to-start links and forecast scenarios over shared task cards."""
 
+from __future__ import annotations
+
+from typing import Any, Collection, Mapping
+from ..work.api import CardEntry, FileChange
+
 from collections import defaultdict, deque
 from datetime import date, datetime, timezone
 from graphlib import CycleError, TopologicalSorter
@@ -21,7 +26,7 @@ _CHANGE = " <!-- brain-dependency-change: "
 _HEADINGS = ("## Предшественники", "## Зависимости")
 
 
-def _infer_root_and_path(record, root=None):
+def _infer_root_and_path(record: Mapping[str, Any], root: Path | None = None) -> tuple[Path | None, Path | None]:
     cpath = Path(record["_path"]) if isinstance(record, dict) and record.get("_path") else None
     if root is not None:
         return Path(root), cpath
@@ -32,7 +37,9 @@ def _infer_root_and_path(record, root=None):
     return None, cpath
 
 
-def predecessor_section(record, *, root=None):
+def predecessor_section(
+    record: Mapping[str, Any], *, root: Path | None = None,
+) -> tuple[list[str], dict[str, int], int | None]:
     lines = record["body"].splitlines(keepends=True)
     body = record["body"]
     if _BEGIN in body or _END in body or "<!-- predecessor-id:" in body:
@@ -78,7 +85,7 @@ def predecessor_section(record, *, root=None):
     return lines, {}, None
 
 
-def _strip_legacy_predecessor_markers(lines):
+def _strip_legacy_predecessor_markers(lines: list[str]) -> None:
     out = []
     for line in lines:
         stripped = line.rstrip("\r\n")
@@ -90,16 +97,16 @@ def _strip_legacy_predecessor_markers(lines):
     lines[:] = out
 
 
-def predecessor_ids(record, *, root=None):
+def predecessor_ids(record: Mapping[str, Any], *, root: Path | None = None) -> list[str]:
     return list(predecessor_section(record, root=root)[1])
 
 
-def predecessor_line(record, predecessor, *, root=None):
+def predecessor_line(record: Mapping[str, Any], predecessor: str, *, root: Path | None = None) -> int | None:
     index = predecessor_section(record, root=root)[1].get(predecessor)
     return record["body_start"] + index if index is not None and index >= 0 else None
 
 
-def _validate_change(change):
+def _validate_change(change: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(change, dict):
         raise ValueError
     if (change["action"] not in ("add", "remove") or change["actor"] not in ("ai", "manual")
@@ -110,7 +117,7 @@ def _validate_change(change):
     return change
 
 
-def _legacy_dependency_history(record, path):
+def _legacy_dependency_history(record: Mapping[str, Any], path: str) -> list[dict[str, Any]]:
     entries = []
     for number, line in enumerate(record["body"].splitlines(), record["body_start"]):
         if _CHANGE not in line:
@@ -125,9 +132,9 @@ def _legacy_dependency_history(record, path):
     return entries
 
 
-def dependency_history(record, path, *, root=None):
+def dependency_history(record: Mapping[str, Any], path: str, *, root: Path | None = None) -> list[dict[str, Any]]:
     present, raw = state_store.get_domain(root, "task", record.get("id"), "dependencyHistory")
-    if present:
+    if present and root is not None:
         state_rel = state_store.relative_path(root, "task", record["id"])
         if not isinstance(raw, list):
             raise storage.ConflictError(f"Проверьте историю связей в {state_rel}.")
@@ -142,11 +149,11 @@ def dependency_history(record, path, *, root=None):
     return _legacy_dependency_history(record, path)
 
 
-def _change_to_state(entry):
+def _change_to_state(entry: Mapping[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in entry.items() if k not in ("path", "line")}
 
 
-def _reachable(origins, adjacency):
+def _reachable(origins: Collection[str], adjacency: Mapping[str, list[str]]) -> set[str]:
     result = set()
     queue = deque(origins)
     while queue:
@@ -158,7 +165,7 @@ def _reachable(origins, adjacency):
 
 
 class _Graph:
-    def __init__(self, planning):
+    def __init__(self, planning: Planning) -> None:
         self.root = planning.root
         self.cards = {}
         self.parents = {}
@@ -171,20 +178,20 @@ class _Graph:
             for parent in self.parents[key]:
                 self.children[parent].append(key)
 
-    def card(self, key):
+    def card(self, key: str) -> CardEntry:
         try:
             return self.cards[key]
         except KeyError as error:
             raise FileNotFoundError(f"Карточка не найдена: {key}") from error
 
-    def describe(self, key):
+    def describe(self, key: str) -> dict[str, Any]:
         if key not in self.cards:
             return {"id": key, "title": key, "kind": None, "path": None, "missing": True}
         path, _, record, _ = self.cards[key]
         return {"id": key, "title": record["title"], "path": path.relative_to(self.root).as_posix(),
                 "kind": "milestone" if record.get("task_kind") == "milestone" else "task"}
 
-    def order(self, subset):
+    def order(self, subset: Collection[str]) -> list[str]:
         graph = {key: [p for p in self.parents.get(key, ()) if p in subset] for key in sorted(subset)}
         try:
             return list(TopologicalSorter(graph).static_order())
@@ -192,9 +199,9 @@ class _Graph:
             path = " → ".join(self.describe(key)["title"] for key in error.args[1])
             raise ValueError(f"Цикл зависимостей: {path}.") from error
 
-    def links(self, key):
+    def links(self, key: str) -> dict[str, Any]:
         self.card(key)
-        def linked(other, successor, predecessor):
+        def linked(other: str, successor: str, predecessor: str) -> dict[str, Any]:
             record = self.cards[successor][2]
             return {**self.describe(other), "linkPath": self.describe(successor)["path"],
                     "linkLine": predecessor_line(record, predecessor, root=self.root)}
@@ -203,7 +210,7 @@ class _Graph:
                 "successors": [linked(c, c, key) for c in self.children[key]]}
 
 
-def _plan_memberships(planning, members):
+def _plan_memberships(planning: Planning, members: set[str]) -> dict[str, list[dict[str, Any]]]:
     plans = defaultdict(list)
     for summary, ids in planning.active_memberships():
         for key in members.intersection(ids):
@@ -211,19 +218,21 @@ def _plan_memberships(planning, members):
     return plans
 
 
-def _finish(record, header):
+def _finish(record: Mapping[str, Any], header: bytes) -> str | None:
     return plan_core.current_field(record, header, "completed") or plan_core.current_field(record, header, "forecast")
 
 
-def _slack(due, finish):
+def _slack(due: str | None, finish: str | None) -> int | None:
     if due and finish:
         return (date.fromisoformat(due) - date.fromisoformat(finish)).days
     return None
 
 
-def _independent_forecast(record, path, before, *, root=None):
+def _independent_forecast(
+    record: Mapping[str, Any], path: str, before: str | None, *, root: Path | None = None,
+) -> str | None:
     """A prior calculation is not an independent lower bound on the next one."""
-    if not before or ('"scenarioRevision"' not in record["body"] and not state_store.has_state(root, "task", record.get("id"))):
+    if not before or ('"scenarioRevision"' not in record["body"] and (root is None or not state_store.has_state(root, "task", record["id"]))):
         return before
     for change in reversed(schedule.schedule_history(record, path, root=root)):
         if change["field"] != "forecast":
@@ -235,10 +244,12 @@ def _independent_forecast(record, path, before, *, root=None):
     return before
 
 
-def _project_successor(record, kind, floor, finishes):
+def _project_successor(
+    record: Mapping[str, Any], kind: str, floor: str | None, finishes: list[str | None],
+) -> tuple[str | None, str]:
     if any(value is None for value in finishes):
         return None, "Нужен прогноз или факт завершения каждого предшественника."
-    earliest = max(finishes)
+    earliest = max(value for value in finishes if value is not None)
     if kind == "milestone":
         return max(earliest, floor or earliest), "Веха возможна после завершения всех предшественников."
     start, due = validate_due(record.get("start")), validate_due(record.get("due"))
@@ -257,20 +268,20 @@ def _project_successor(record, kind, floor, finishes):
 
 
 class Dependencies:
-    def __init__(self, root):
+    def __init__(self, root: str | Path) -> None:
         self.planning = Planning(root)
         self.root = self.planning.root
 
-    def links(self, task_id):
+    def links(self, task_id: str) -> dict[str, Any]:
         if not isinstance(task_id, str) or not task_id.strip():
             raise ValueError("Укажите ID работы.")
         return _Graph(self.planning).links(task_id)
 
-    def history(self, task_id):
+    def history(self, task_id: str) -> list[dict[str, Any]]:
         path, _, record, _ = self.planning.find("task", task_id)
         return dependency_history(record, path.relative_to(self.root).as_posix(), root=self.root)
 
-    def link(self, successor_id, predecessor_id, *, remove=False, actor="ai"):
+    def link(self, successor_id: str, predecessor_id: str, *, remove: bool = False, actor: str = "ai") -> dict[str, Any]:
         if not all(isinstance(key, str) and key.strip() for key in (successor_id, predecessor_id)):
             raise ValueError("Укажите ID работы и предшественника.")
         if type(remove) is not bool or actor not in ("ai", "manual"):
@@ -333,7 +344,7 @@ class Dependencies:
             plan_transaction.publish(self.root, [(path, previous, updated), (s_path, s_before, s_after, path)])
             return _Graph(self.planning).links(successor_id)
 
-    def _scenario(self, graph, task_id, forecast, actor):
+    def _scenario(self, graph: _Graph, task_id: str, forecast: str, actor: str) -> dict[str, Any]:
         _, _, origin, origin_header = graph.card(task_id)
         if plan_core.current_field(origin, origin_header, "completed"):
             raise ValueError("У работы уже записан факт завершения. Для сценария выберите открытую работу.")
@@ -356,6 +367,7 @@ class Dependencies:
             due = validate_due(record.get("due"))
             parents = graph.parents[key]
             finishes = [ends.get(p) for p in parents]
+            result: str | None
             if key == task_id:
                 if any(end and end > forecast for end in finishes):
                     raise ValueError("Предложенный прогноз раньше завершения предшественника.")
@@ -383,16 +395,16 @@ class Dependencies:
                 "changed": sum(row["status"] == "changed" for row in rows)}
 
     @staticmethod
-    def _validate(task_id, forecast, actor):
+    def _validate(task_id: str, forecast: str, actor: str) -> None:
         if not isinstance(task_id, str) or not task_id.strip() or not validate_due(forecast) or actor not in ("manual", "ai"):
             raise ValueError("Для сценария укажите задачу, дату прогноза и автора.")
 
-    def preview(self, task_id, forecast, *, actor="ai"):
+    def preview(self, task_id: str, forecast: str, *, actor: str = "ai") -> dict[str, Any]:
         self._validate(task_id, forecast, actor)
         with storage.vault_lock(self.root, write=False):
             return self._scenario(_Graph(self.planning), task_id, forecast, actor)
 
-    def _replayed(self, graph, task_id, forecast, revision, actor):
+    def _replayed(self, graph: _Graph, task_id: str, forecast: str, revision: str, actor: str) -> dict[str, Any] | None:
         rows = []
         expected_counts = set()
         # A receipt may be on a successor only, when the root already had the
@@ -410,7 +422,7 @@ class Dependencies:
                     raise storage.ConflictError("Эта версия принадлежит другому сценарию.")
                 if "scenarioChanged" in entry:
                     expected_counts.add(entry["scenarioChanged"])
-                current, due, completed = (record.get(k) for k in ("forecast", "due", "completed"))
+                current, due, completed = record.get("forecast"), record.get("due"), record.get("completed")
                 rows.append({**info, "due": due, "completed": completed, "before": current, "after": current,
                              "appliedForecast": entry["after"], "status": "completed" if completed else "unchanged",
                              "slackDays": _slack(due, completed or current),
@@ -424,7 +436,7 @@ class Dependencies:
             return {"id": task_id, "forecast": forecast, "revision": revision, "changed": 0, "replayed": True, "rows": rows}
         return None
 
-    def apply(self, task_id, forecast, revision, *, actor="ai"):
+    def apply(self, task_id: str, forecast: str, revision: str, *, actor: str = "ai") -> dict[str, Any]:
         self._validate(task_id, forecast, actor)
         if not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{64}", revision):
             raise ValueError("Укажите версию из предварительного расчёта.")
@@ -439,7 +451,7 @@ class Dependencies:
                 raise storage.ConflictError("Условия изменились. Повторите расчёт сценария.") from error
             if proposal["revision"] != revision:
                 raise storage.ConflictError("Работы, связи или планы изменились. Повторите расчёт сценария.")
-            changes = []
+            changes: list[FileChange] = []
             stamp = datetime.now(timezone.utc).isoformat()
             for row in proposal["rows"]:
                 if row["status"] != "changed":

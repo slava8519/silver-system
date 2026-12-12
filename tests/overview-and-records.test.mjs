@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {installDOM, makeUI} from "./helpers/dom-fake.mjs";
-import {newLink, newRecordURL, overviewPage, recordsPage} from "../second_brain/web/app/overview-page.js";
+import {overviewPage} from "../second_brain/web/app/overview-page.js";
+import {newLink, newRecordURL, recordsPage} from "../second_brain/web/app/records-page.js";
 import {recordPage} from "../second_brain/web/app/record-page.js";
 import {editPage} from "../second_brain/web/app/record-editor.js";
 import {editorDialogOpen, leaveEditor} from "../second_brain/web/shared/editor-dialog.js";
@@ -272,4 +273,34 @@ test("editPage handles create mode requestId reuse/rotation and edit mode field-
     if (editorDialogOpen()) leaveEditor(() => {});
     cleanup();
   }
+});
+
+test("catalog pagination restores an exact filtered page, clamps stale URLs, and resets on input", () => {
+  const {doc, getHash, cleanup} = installDOM({initialHref:"http://127.0.0.1:8765/#records?type=note&q=test&page=2"});
+  try {
+    const records = Array.from({length:221},(_,i) => ({id:"n"+i, type:"note", title:"Test " + i, path:"Notes/" + i + ".md"}));
+    const data = {records, name:"Vault"};
+    const main = doc.createElement("main");
+    doc.body.append(main);
+    const render = params => {
+      main.replaceChildren();
+      recordsPage(main, {data, directions:[], byId:new Map()}, new URLSearchParams(params));
+    };
+    render("type=note&q=test&page=2");
+    const shown = () => main.querySelectorAll(".record-row").length;
+    assert.equal(shown(), 100);
+    assert.equal(main.querySelector(".record-row").href, "#record/n100");
+    main.querySelectorAll(".pager button").at(-1).click();
+    assert.equal(shown(), 21);
+    assert.match(getHash(), /type=note&q=test&page=3/);
+    render("type=note&q=test&page=999");
+    assert.equal(shown(), 21);
+    assert.match(getHash(), /page=3/);
+    const input = main.querySelector("input");
+    input.value = "Test 22";
+    input.dispatch("input");
+    assert.equal(shown(), 2);
+    assert.doesNotMatch(getHash(), /page=/);
+    assert.equal(main.querySelector(".pager"), null);
+  } finally {cleanup();}
 });

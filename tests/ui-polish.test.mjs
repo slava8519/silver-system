@@ -243,3 +243,17 @@ test("showToast renders non-blocking toasts, caps stack at 3, and dismisses clea
   t4.dismiss();
   assert.equal(stack.children.length, 2);
 });
+
+test("partial attention never shows the calm message and offers current diagnostics", async () => {
+  const data = {complete:false, incompleteFields:["ganttFeedback", "upcoming"], inboxNew:0,
+    inboxQuestions:0, ganttFeedback:0, upcoming:[], lastCheck:{snapshot:"old", issuesTotal:0}};
+  const model = buildAttentionModel(data);
+  assert.equal(model.calm, false);
+  const known = buildAttentionModel({...data, ganttFeedback: 2});
+  assert.equal(known.signals.find(signal => signal.kind === "feedback").valueText, "≥ 2");
+  const panel = renderOverviewAttention(makeUI({}), async () => data);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(panel.querySelector('a[href="#check"]'));
+  assert.ok(panel.querySelector('[role="status"]'));
+  assert.equal(panel.querySelector(".attention-calm"), null);
+});

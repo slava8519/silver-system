@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,7 +10,7 @@ from second_brain.__main__ import command_line, run
 from second_brain.okr.api import KeyResults
 from second_brain.planning import cycle_snapshots
 from second_brain.planning.api import Cycles
-from second_brain.projects.api import ProjectActivity
+from second_brain.projects.api import ProjectActivity, project_status_group
 
 
 class ProjectActivityTests(unittest.TestCase):
@@ -27,6 +28,12 @@ class ProjectActivityTests(unittest.TestCase):
 
     def card(self, kind, title, **fields):
         return storage.read_record(storage.create(self.root, kind, title, **fields))["id"]
+
+    def test_project_status_matches_browser_boundary_cases(self):
+        fixture = Path(__file__).parent / "helpers" / "project-status.json"
+        for status, group in json.loads(fixture.read_text(encoding="utf-8")):
+            with self.subTest(status=status):
+                self.assertEqual(project_status_group(status), group)
 
     def test_annual_project_charts_tasks_outside_okr_and_attribution_to_three_periods(self):
         root, project_id, annual, quarter = generate(self.folder / "Workshop")

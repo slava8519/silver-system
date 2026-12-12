@@ -2,7 +2,7 @@ import {uiText} from "../shared/i18n.js";
 import {editorDialogOpen} from "../shared/editor-dialog.js";
 import {calendarYear, fitWindow, todayDay} from "./gantt-axis.js";
 import {
-  announceStatus, createShareControls, ganttHash, hasPresentationParam,
+  announceStatus, createShareControls, ganttHash, hasPresentationParam, isTypingTarget,
   readTitleColWidth, renderPresentSummary, syncPresentationButton, urlFor,
 } from "./gantt-present.js";
 import {
@@ -13,14 +13,6 @@ import {buildGanttLegend, drawLinks, markSelection} from "./gantt-links.js";
 import {
   drawInspector, endpoint, hasSelection, journalFor, readDetail, renderCycleLinks, renderProjectContextFacts,
 } from "./gantt-inspector-host.js";
-
-function isTypingTarget(target) {
-  if (!target) return false;
-  const tag = String(target.tagName || "").toUpperCase();
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
-  if (target.isContentEditable) return true;
-  return typeof target.closest === "function" && Boolean(target.closest("input, textarea, select, [contenteditable]"));
-}
 
 function reportError(ctx, error) {
   if (ctx.view.isConnected) {

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from . import okr_web
 from ...core import api as core
@@ -66,7 +66,13 @@ _PLAN_OKR_WRITE_PATHS = frozenset({
 })
 
 
-def okr_page(root: Path, identifier: str | None, *, catalog: bool) -> dict[str, Any]:
+def _text_field(data: Mapping[str, Any], key: str) -> str:
+    """Let domain validators handle a missing or malformed required text field."""
+    value = data.get(key)
+    return value if isinstance(value, str) else ""
+
+
+def okr_page(root: Path, identifier: str, *, catalog: bool) -> dict[str, Any]:
     service = KeyResults(root)
     with core.vault_lock(root, write=False):
         rows = service.list() if catalog else [service.show(identifier)]
@@ -108,18 +114,17 @@ def write_plan_okr(root: Path, path: str, data: Mapping[str, Any]) -> dict[str, 
             raise ValueError("Для связи укажите результат, работу и версию карточки результата.")
         service = KeyResults(root)
         change = service.unlink if path.endswith("/unlink") else service.link
-        return cast("dict[str, Any]", change(data["id"], data["taskId"], data["revision"]))
+        return change(data["id"], data["taskId"], data["revision"])
     if path == "/api/plan/okr/context":
         if data.keys() != {"id", "projectId", "present", "revision"} or type(data["present"]) is not bool:
             raise ValueError("Выберите проект, действие и версию ключевого результата.")
-        return cast(
-            "dict[str, Any]",
-            KeyResults(root).context_project(data["id"], data["projectId"], present=data["present"], revision=data["revision"]),
+        return KeyResults(root).context_project(
+            data["id"], data["projectId"], present=data["present"], revision=data["revision"],
         )
     if path == "/api/plan/okr/assign":
         if data.keys() != {"id", "objectiveId", "revision"}:
             raise ValueError("Выберите цель и укажите версию карточки результата.")
-        return cast("dict[str, Any]", KeyResults(root).assign_objective(data["id"], data["objectiveId"], data["revision"]))
+        return KeyResults(root).assign_objective(data["id"], data["objectiveId"], data["revision"])
     required = {"title", "requestId"}
     optional: set[str] = set()
     if path == "/api/plan/objective/create":
@@ -130,24 +135,18 @@ def write_plan_okr(root: Path, path: str, data: Mapping[str, Any]) -> dict[str, 
     if not required <= data.keys() or data.keys() - required - optional or not data["requestId"]:
         raise ValueError("Проверьте поля формы и ключ запроса на создание.")
     if path == "/api/plan/create":
-        return cast("dict[str, Any]", Planning(root).create_plan(data["title"], request_id=data["requestId"]))
+        return Planning(root).create_plan(data["title"], request_id=data["requestId"])
     if path == "/api/plan/objective/create":
-        return cast(
-            "dict[str, Any]",
-            KeyResults(root).create_objective(
-                data["title"], plan_id=data["planId"], direction=data["direction"], request_id=data["requestId"]
-            ),
-        )
-    return cast(
-        "dict[str, Any]",
-        KeyResults(root).create(
-            data["title"],
-            objective_id=data["objectiveId"],
-            unit=data.get("unit"),
-            target=data.get("target"),
-            task_ids=data.get("taskIds", []),
-            request_id=data["requestId"],
-        ),
+        return dict(KeyResults(root).create_objective(
+            data["title"], plan_id=data["planId"], direction=data["direction"], request_id=data["requestId"]
+        ))
+    return KeyResults(root).create(
+        data["title"],
+        objective_id=data["objectiveId"],
+        unit=data.get("unit"),
+        target=data.get("target"),
+        task_ids=data.get("taskIds", []),
+        request_id=data["requestId"],
     )
 
 
@@ -159,7 +158,7 @@ def plan_overview_read(
     vault_binding: str,
     work_control: str | None,
 ) -> dict[str, Any] | None:
-    identifier = data.get("id")
+    identifier = _text_field(data, "id")
     if path == "/api/planning-vault":
         result: dict[str, Any] = {"root": str(root), "name": root.name, "binding": vault_binding}
         if work_control:
@@ -168,7 +167,7 @@ def plan_overview_read(
     if path == "/api/plans":
         return {"items": Planning(root).plans(), "name": root.name, "root": str(root)}
     if path == "/api/plan/activity":
-        return cast("dict[str, Any]", ProjectActivity(root).catalog())
+        return ProjectActivity(root).catalog()
     if path in ("/api/plan/feedback", "/api/plan/project-history"):
         limit, offset = int(data.get("limit", core.DEFAULT_LIMIT)), int(data.get("offset", 0))
         if not 1 <= limit <= 100 or offset < 0:
@@ -177,7 +176,7 @@ def plan_overview_read(
             return core.page(GanttFeedback(root).pending(data.get("planId")), limit, offset)
         if data.get("pending", "0") not in ("0", "1"):
             raise ValueError("Для несверенной истории укажите pending=1.")
-        return cast("dict[str, Any]", ProjectFeedback(root).history(identifier, pending=data.get("pending") == "1", limit=limit, offset=offset))
+        return ProjectFeedback(root).history(identifier, pending=data.get("pending") == "1", limit=limit, offset=offset)
     if path == "/api/plan/project-gantt":
         return {"name": root.name, "root": str(root), **ProjectGantt(root).view(identifier)}
     if path == "/api/plan/offplan-gantt":
@@ -211,7 +210,7 @@ def plan_overview_read(
         limit, offset = int(data.get("limit", 10)), int(data.get("offset", 0))
         if not 1 <= limit <= 100 or offset < 0:
             raise ValueError("Проверьте размер страницы и смещение.")
-        return cast("dict[str, Any]", Progress(root).readiness(identifier, limit=limit, offset=offset))
+        return Progress(root).readiness(identifier, limit=limit, offset=offset)
     if path == "/api/plan/okr-options":
         planning = Planning(root)
         with core.vault_lock(root, write=False):
@@ -239,7 +238,7 @@ def plan_overview_read(
 
 
 def plan_detail_read(root: Path, path: str, data: Mapping[str, Any]) -> dict[str, Any] | None:
-    identifier = data.get("id")
+    identifier = _text_field(data, "id")
     if path == "/api/plan":
         result: dict[str, Any] = dict(Gantt(root).view(identifier))
         if result["status"] == "closed":
@@ -249,17 +248,17 @@ def plan_detail_read(root: Path, path: str, data: Mapping[str, Any]) -> dict[str
                 result["weeklyReviewError"] = "Не удалось прочитать выпуски из Reports."
         return result
     if path == "/api/plan/task":
-        return cast("dict[str, Any]", Gantt(root).detail(identifier))
+        return Gantt(root).detail(identifier)
     if path == "/api/plan/row-source":
-        source = Gantt(root).row_source(data.get("kind"), identifier, data.get("member"))
+        source = Gantt(root).row_source(_text_field(data, "kind"), identifier, _text_field(data, "member"))
         return {"path": source["path"], "start": source["start"]}
     if path in ("/api/plan/row", "/api/plan/row/events", "/api/plan/row/work-events"):
         limit, offset = int(data.get("limit", 12)), int(data.get("offset", 0))
         if not 1 <= limit <= 100 or offset < 0:
             raise ValueError("Укажите от 1 до 100 событий и неотрицательное смещение.")
         if path.endswith("/work-events"):
-            return cast("dict[str, Any]", work_events(root, data.get("planId"), data.get("kind"), identifier, limit=limit, offset=offset))
-        return cast("dict[str, Any]", GanttGroups(root).detail(data.get("planId"), data.get("kind"), identifier, limit=limit, offset=offset))
+            return work_events(root, _text_field(data, "planId"), _text_field(data, "kind"), identifier, limit=limit, offset=offset)
+        return GanttGroups(root).detail(_text_field(data, "planId"), _text_field(data, "kind"), identifier, limit=limit, offset=offset)
     if path == "/api/plan/task-location":
         planning = Planning(root)
         with core.vault_lock(root, write=False):
@@ -276,7 +275,7 @@ def plan_detail_read(root: Path, path: str, data: Mapping[str, Any]) -> dict[str
         )
         return core.page(rows, limit, offset)
     if path == "/api/plan/dependencies":
-        return cast("dict[str, Any]", Dependencies(root).links(identifier))
+        return Dependencies(root).links(identifier)
     if path == "/api/plan/events":
         offset = int(data.get("offset", 0))
         if offset < 0:
@@ -288,25 +287,25 @@ def plan_detail_read(root: Path, path: str, data: Mapping[str, Any]) -> dict[str
 
 
 def plan_structure_write(root: Path, path: str, data: Mapping[str, Any], *, gantt_view: bool) -> dict[str, Any] | None:
-    identifier = data.get("id")
+    identifier = _text_field(data, "id")
     if path == "/api/plan/project-membership":
-        if data.keys() != {"id", "projectId", "present", "revision"} or type(data["present"]) is not bool:
+        required = {"id", "projectId", "present", "revision"}
+        if data.keys() not in (required, required | {"krId", "krRevision"}) or type(data["present"]) is not bool:
             raise ValueError("Укажите план, проект, действие и прочитанную версию плана.")
-        return cast(
-            "dict[str, Any]",
-            ProjectMembership(root).set(identifier, data["projectId"], present=data["present"], revision=data["revision"], actor="manual"),
+        if "krId" in data and not (isinstance(data["krId"], str) and isinstance(data["krRevision"], str)):
+            raise ValueError("Для включения проекта в план и КР укажите ID и версию КР.")
+        return ProjectMembership(root).set(
+            data["id"], data["projectId"], present=data["present"], revision=data["revision"], actor="manual",
+            kr_id=data.get("krId"), kr_revision=data.get("krRevision"),
         )
     if path == "/api/plan/project-task":
         if data.keys() != {"id", "projectId", "taskId", "revision"}:
             raise ValueError("Укажите план, проект, выбранную работу и прочитанную версию плана.")
-        return cast(
-            "dict[str, Any]",
-            ProjectMembership(root).add_task(identifier, data["projectId"], data["taskId"], revision=data["revision"], actor="manual"),
-        )
+        return ProjectMembership(root).add_task(identifier, data["projectId"], data["taskId"], revision=data["revision"], actor="manual")
     if path == "/api/plan/reviewed":
         if data.keys() != {"id", "token"}:
             raise ValueError("Укажите ID и отпечаток прочитанных ручных правок.")
-        return cast("dict[str, Any]", GanttFeedback(root).acknowledge(identifier, data["token"]))
+        return GanttFeedback(root).acknowledge(identifier, data["token"])
     if path == "/api/plan/project-work":
         if (
             not {"title", "kind", "projectId", "requestId"} <= data.keys()
@@ -314,11 +313,8 @@ def plan_structure_write(root: Path, path: str, data: Mapping[str, Any], *, gant
             or not isinstance(data["projectId"], str) or not data["projectId"] or not data["requestId"]
         ):
             raise ValueError("Укажите проект, тип работы, название и ключ запроса.")
-        return cast(
-            "dict[str, Any]",
-            Planning(root).create_task(
-                data["title"], kind=data["kind"], project=data["projectId"], due=data.get("due"), request_id=data["requestId"]
-            ),
+        return Planning(root).create_task(
+            data["title"], kind=data["kind"], project=data["projectId"], due=data.get("due"), request_id=data["requestId"]
         )
     if path in _OKR_WRITE_ACTIONS:
         return okr_web.write(root, path.rsplit("/", 1)[1], data, gantt_view=gantt_view)
@@ -367,78 +363,76 @@ def plan_structure_write(root: Path, path: str, data: Mapping[str, Any], *, gant
     if path == "/api/plan/scope":
         if data.keys() != {"id", "kind", "rowId", "reason", "revision"}:
             raise ValueError("Укажите план, вид и ID строки, причину или null и прочитанную версию плана.")
-        return cast("dict[str, Any]", set_scope(root, identifier, data["kind"], data["rowId"], data["reason"], data["revision"]))
+        return set_scope(root, identifier, data["kind"], data["rowId"], data["reason"], data["revision"])
     if path == "/api/plan/parent":
         if data.keys() != {"id", "taskId", "parentId", "revision"}:
             raise ValueError("Укажите план, работу, родителя и версию плана.")
-        return cast("dict[str, Any]", set_parent(Planning(root), identifier, data["taskId"], data["parentId"], data["revision"]))
+        return set_parent(Planning(root), identifier, data["taskId"], data["parentId"], data["revision"])
     if path in _PLAN_OKR_WRITE_PATHS:
         return write_plan_okr(root, path, data)
     return None
 
 
 def plan_task_write(root: Path, path: str, data: Mapping[str, Any]) -> dict[str, Any] | None:
-    identifier = data.get("id")
+    identifier = _text_field(data, "id")
     if path == "/api/plan/row/edit":
         required = {"id", "planId", "kind", "revision", "field", "text"}
         if not required <= data.keys() or data.keys() - required - {"date", "sources", "entryId"}:
             raise ValueError("Укажите строку, версию и текст ручной правки.")
         edit = {key: value for key, value in data.items() if key not in ("kind", "planId")}
-        return cast("dict[str, Any]", GanttGroups(root).edit(data["planId"], data["kind"], identifier, {**edit, "actor": "manual"}))
+        return GanttGroups(root).edit(data["planId"], data["kind"], identifier, {**edit, "actor": "manual"})
     if path in {"/api/plan/close/preview", "/api/plan/close/apply"}:
         preview = path.endswith("/preview")
         if set(data) != ({"id"} if preview else {"id", "revision"}):
             raise ValueError("Для предпросмотра передайте ID плана. Для закрытия добавьте ревизию предпросмотра.")
         cycles = Cycles(root)
-        return cast("dict[str, Any]", cycles.preview(identifier) if preview else cycles.close(identifier, data["revision"]))
+        return cycles.preview(identifier) if preview else cycles.close(identifier, data["revision"])
     if path == "/api/plan/dependency":
         if data.keys() - {"id", "predecessor", "action"} or data.get("action") not in ("add", "remove"):
             raise ValueError("Для зависимости укажите работу, предшественника и действие add или remove.")
-        return cast("dict[str, Any]", Dependencies(root).link(identifier, data.get("predecessor"), remove=data["action"] == "remove", actor="manual"))
+        return Dependencies(root).link(identifier, _text_field(data, "predecessor"), remove=data["action"] == "remove", actor="manual")
     if path == "/api/plan/milestone":
         if data.keys() - {"title", "planId", "project", "direction", "due", "requestId"} or not data.get("requestId"):
             raise ValueError("Передайте план, название вехи и ключ запроса.")
-        return cast(
-            "dict[str, Any]",
-            Planning(root).create_task_in_plan(
-                data.get("planId"),
-                data.get("title"),
-                kind="milestone",
-                project=data.get("project"),
-                direction=data.get("direction"),
-                due=data.get("due"),
-                request_id=data["requestId"],
-            ),
+        return Planning(root).create_task_in_plan(
+            _text_field(data, "planId"),
+            _text_field(data, "title"),
+            kind="milestone",
+            project=data.get("project"),
+            direction=data.get("direction"),
+            due=data.get("due"),
+            request_id=data["requestId"],
         )
     if path in {"/api/plan/scenario/preview", "/api/plan/scenario/apply"}:
         if data.keys() - {"id", "forecast", "revision"} or not isinstance(data.get("forecast"), str):
             raise ValueError("Для сценария передайте работу и предполагаемую дату завершения.")
         service = Dependencies(root)
         if path.endswith("/preview"):
-            return cast("dict[str, Any]", service.preview(identifier, data["forecast"], actor="manual"))
-        return cast("dict[str, Any]", service.apply(identifier, data["forecast"], data.get("revision"), actor="manual"))
+            return service.preview(identifier, data["forecast"], actor="manual")
+        return service.apply(identifier, data["forecast"], _text_field(data, "revision"), actor="manual")
     if path == "/api/plan/task/edit":
         if "actor" in data:
             raise ValueError("Правку в интерфейсе сохраняет владелец.")
-        return cast("dict[str, Any]", Gantt(root).edit({**data, "actor": "manual"}))
+        return Gantt(root).edit({**data, "actor": "manual"})
     if path in {"/api/plan/schedule/preview", "/api/plan/schedule/apply"}:
         if "value" not in data:
             raise ValueError("Передайте дату или null для снятия даты.")
         if data.keys() - {"id", "field", "value", "reason", "sources", "revision"}:
             raise ValueError("Недопустимое поле при изменении даты задачи.")
         schedule = Schedule(root)
-        field, value = data.get("field"), data["value"]
-        evidence = {"actor": "manual", "reason": data.get("reason"), "sources": data.get("sources")}
+        field, value = _text_field(data, "field"), data["value"]
+        reason, sources = data.get("reason"), data.get("sources")
         if path.endswith("/preview"):
-            return cast("dict[str, Any]", schedule.preview(identifier, field, value, **evidence))
-        return cast("dict[str, Any]", schedule.apply(identifier, field, value, data.get("revision"), **evidence))
+            return schedule.preview(identifier, field, value, actor="manual", reason=reason, sources=sources)
+        return schedule.apply(identifier, field, value, _text_field(data, "revision"),
+                              actor="manual", reason=reason, sources=sources)
     if path in {"/api/plan/due/preview", "/api/plan/due/apply"}:
         if "due" not in data:
             raise ValueError("Укажите новый срок или передайте null, чтобы снять его.")
         deadlines = Deadlines(root)
         if path.endswith("/preview"):
-            return cast("dict[str, Any]", deadlines.preview(identifier, data["due"]))
-        return cast("dict[str, Any]", deadlines.apply(identifier, data["due"], data.get("revision")))
+            return deadlines.preview(identifier, data["due"])
+        return deadlines.apply(identifier, data["due"], _text_field(data, "revision"))
     return None
 
 
@@ -486,7 +480,7 @@ def planning_request(
                     raise core.ConflictError("Карточка проекта больше недоступна. Обновите Гант.") from error
                 if project["type"] != "project":
                     raise core.ConflictError("Карточка проекта изменилась. Обновите Гант.")
-                if planning.task(data.get("id"))["project"] != project_id:
+                if planning.task(_text_field(data, "id"))["project"] != project_id:
                     raise core.ConflictError("Работа больше не входит в этот проект. Обновите Гант.")
             else:
                 plan = planning.view(data["planId"])

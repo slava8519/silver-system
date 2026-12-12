@@ -1,14 +1,19 @@
 """Read-only OKR edge-weight parsers, task readiness evaluation, and board rollups."""
 
+from __future__ import annotations
+
 from decimal import Decimal, Inexact, localcontext
 from fractions import Fraction
 import hashlib
 import json
+from pathlib import Path
 import re
+from typing import Any, Collection, Iterable, Iterator, Mapping, Sequence
 
 from ..core import evidence, plan_transaction, state_store, storage
-from ..planning import plan_core, plan_scope_rules
+from ..work import api as plan_core
 from ..core.markdown_sections import fenced_lines, has_marker
+from .contracts import WeightRows, ProgressPacket
 from .okr_core import (
     GROUPED_INTEGER,
     UNGROUP_TRANS,
@@ -35,14 +40,16 @@ COUNT_PAIR_RE = re.compile(rf"(?<![\w.,:+−/\-])({INTEGER_PATTERN})(?:\s*/\s*|\
                          r"(?![\w/:%+−-]|[.,][0-9])", re.IGNORECASE)
 
 
-def bounded_number(value, maximum):
+def bounded_number(value: object, maximum: int) -> str:
     number = parse_number(value)
     if not 0 <= Decimal(number) <= maximum:
         raise ValueError(f"Укажите значение от 0 до {maximum}.")
     return number
 
 
-def check_readiness_fact(value, date, quote, *, count=None, full_line=None):
+def check_readiness_fact(
+    value: str, date: str, quote: str, *, count: object = None, full_line: str | None = None,
+) -> None:
     if count is None:
         return check_quote(value, "%", date, quote, full_line=full_line)
     if not isinstance(count, (list, tuple)) or len(count) != 2 or any(type(n) is not int for n in count):
@@ -75,7 +82,7 @@ def check_readiness_fact(value, date, quote, *, count=None, full_line=None):
     raise ValueError("В цитате нужна целая пара «выполнено из всего» или «выполнено/всего».")
 
 
-def iter_marked(record, marker):
+def iter_marked(record: Mapping[str, Any], marker: str) -> Iterator[tuple[int, str, dict[str, Any]]]:
     if marker not in record["body"]:
         return
     lines = record["body"].splitlines()
@@ -94,8 +101,8 @@ def iter_marked(record, marker):
             yield index, visible, data
 
 
-def legacy_weights(record):
-    rows = {}
+def legacy_weights(record: Mapping[str, Any]) -> WeightRows:
+    rows: WeightRows = {}
     for index, visible, edge in iter_marked(record, WEIGHT_MARKER):
         label, separator, weight = visible.rpartition(" · вес ")
         key = (edge.get("kind"), edge.get("id"))
@@ -103,16 +110,16 @@ def legacy_weights(record):
             if (not label.startswith("- ") or not separator or key[0] not in ("objective", "task")
                     or not isinstance(key[1], str) or not key[1] or key in rows):
                 raise ValueError
-            rows[key] = (index, bounded_number(weight, 1))
+            rows[(edge["kind"], edge["id"])] = (index, bounded_number(weight, 1))
         except ValueError as error:
             raise storage.ConflictError(f'Проверьте вес в строке {index + record["body_start"]}.') from error
     return rows
 
 
-def validate_state_weights(raw, location):
+def validate_state_weights(raw: object, location: str) -> WeightRows:
     if not isinstance(raw, dict):
         raise storage.ConflictError(f"Проверьте веса связей в файле состояния {location}.")
-    rows = {}
+    rows: WeightRows = {}
     for kind in ("objective", "task"):
         bucket = raw.get(kind, {})
         if not isinstance(bucket, dict):
@@ -127,15 +134,15 @@ def validate_state_weights(raw, location):
     return rows
 
 
-def weights_to_state(rows):
-    payload = {"objective": {}, "task": {}}
+def weights_to_state(rows: WeightRows) -> dict[str, dict[str, str]]:
+    payload: dict[str, dict[str, str]] = {"objective": {}, "task": {}}
     for (kind, identifier), (_, value) in sorted(rows.items()):
         if kind in payload:
             payload[kind][identifier] = value
     return payload
 
 
-def read_weights(record, *, root=None):
+def read_weights(record: Mapping[str, Any], *, root: Path | None = None) -> WeightRows:
     if root is not None:
         present, raw = state_store.get_domain(root, "key_result", record["id"], "weights")
         if present:
@@ -143,14 +150,15 @@ def read_weights(record, *, root=None):
     return legacy_weights(record)
 
 
-def weight_fields(record, *, root=None):
+def weight_fields(record: Mapping[str, Any], *, root: Path | None = None) -> dict[str, Any]:
     rows = read_weights(record, root=root)
-    weight = rows.get(("objective", record.get("objective_id")))
+    parent = record.get("objective_id")
+    weight = rows.get(("objective", parent)) if parent else None
     return {"weight": weight[1] if weight else None,
             "taskWeights": {key: item[1] for (kind, key), item in rows.items() if kind == "task"}}
 
 
-def validate_reading(data, *, line, error_message, visible=None):
+def validate_reading(data: object, *, line: int, error_message: str, visible: str | None = None) -> dict[str, Any]:
     try:
         if not isinstance(data, dict):
             raise ValueError
@@ -180,7 +188,7 @@ def validate_reading(data, *, line, error_message, visible=None):
         raise storage.ConflictError(error_message) from error
 
 
-def legacy_readings(record):
+def legacy_readings(record: Mapping[str, Any]) -> list[dict[str, Any]]:
     rows = []
     for index, visible, data in iter_marked(record, READING_MARKER):
         line = record["body_start"] + index
@@ -189,7 +197,7 @@ def legacy_readings(record):
     return sorted(rows, key=lambda row: row["date"])
 
 
-def read_readings(record, *, root=None):
+def read_readings(record: Mapping[str, Any], *, root: Path | None = None) -> list[dict[str, Any]]:
     if root is not None:
         present, raw = state_store.get_domain(root, "task", record["id"], "readiness")
         if present:
@@ -202,18 +210,21 @@ def read_readings(record, *, root=None):
     return legacy_readings(record)
 
 
-def reading_to_state(row):
+def reading_to_state(row: Mapping[str, Any]) -> dict[str, Any]:
     item = {k: v for k, v in row.items() if k != "line"}
     if item.get("source") is not None:
         item["source"] = {k: v for k, v in item["source"].items() if k != "href"}
     return item
 
 
-def resolve_reading(root, row, *, sources=None):
+def resolve_reading(
+    root: Path, row: Mapping[str, Any] | None, *, sources: dict[Path, Any] | None = None,
+) -> dict[str, Any] | None:
     if not row:
         return None
     if row["source"] is None:
         return dict(row)
+    source: Mapping[str, Any]
     try:
         source = evidence.resolve_source(root, row["source"], records=sources, allow_originals=True)
     except (ValueError, OSError):
@@ -221,12 +232,14 @@ def resolve_reading(root, row, *, sources=None):
     return {**row, "source": source}
 
 
-def current_readiness(root, record, *, sources=None):
+def current_readiness(
+    root: Path, record: Mapping[str, Any], *, sources: dict[Path, Any] | None = None,
+) -> dict[str, Any] | None:
     """Read the latest dated entry from this exact task revision, including a recorded zero."""
     return resolve_reading(root, latest_observation(read_readings(record, root=root)), sources=sources)
 
 
-def validate_resolution_state(raw, location):
+def validate_resolution_state(raw: object, location: str) -> dict[str, Any]:
     """Validate structured resolution state for a task or project."""
     error_msg = f"Проверьте статус закрытия resolution в файле состояния {location}."
     try:
@@ -272,7 +285,9 @@ def validate_resolution_state(raw, location):
         raise storage.ConflictError(error_msg) from error
 
 
-def current_resolution(root, record, *, kind="task", sources=None):
+def current_resolution(
+    root: Path, record: Mapping[str, Any], *, kind: str = "task", sources: dict[Path, Any] | None = None,
+) -> dict[str, Any] | None:
     """Read and resolve current resolution metadata for a task or project card."""
     yaml_res = record.get("resolution")
     if yaml_res is not None:
@@ -301,18 +316,21 @@ def current_resolution(root, record, *, kind="task", sources=None):
     return None
 
 
-def progress_result(formula, count, value, weight_sum, missing_weights, missing_values, estimates):
+def progress_result(
+    formula: str, count: int, value: str | None, weight_sum: str | None, missing_weights: list[str],
+    missing_values: list[str], estimates: bool,
+) -> ProgressPacket:
     return {"formula": formula, "count": count, "value": value,
             "weightSum": weight_sum, "missingWeights": missing_weights, "missingValues": missing_values,
             "hasEstimates": estimates, "status": "complete" if value is not None else "incomplete"}
 
 
-def plain_decimal(value):
+def plain_decimal(value: Decimal) -> str:
     result = format(value, "f")
     return result.rstrip("0").rstrip(".") if "." in result else result
 
 
-def decimal_quotient(numerator, denominator):
+def decimal_quotient(numerator: Decimal, denominator: Decimal | int) -> str:
     with localcontext() as ctx:
         ctx.clear_flags()
         value = numerator / denominator
@@ -321,7 +339,7 @@ def decimal_quotient(numerator, denominator):
         return plain_decimal(value)
 
 
-def weight_share(weight, total):
+def weight_share(weight: str | int, total: Decimal | int) -> str:
     with localcontext() as ctx:
         ctx.prec = 600
         ctx.clear_flags()
@@ -332,16 +350,19 @@ def weight_share(weight, total):
         return plain_decimal(value)
 
 
-def add_edge_shares(progress, weights, formula):
+def add_edge_shares(progress: ProgressPacket | None, weights: Mapping[str, str | None], formula: str) -> None:
     if not progress or not progress["formula"].startswith(formula):
         return
     included = progress["contributions"]
     if len(included) == len(weights):
-        progress["effectiveWeights"] = weights
+        progress["effectiveWeights"] = dict(weights)
         return
-    total = Decimal(progress["weightSum"])
+    total_weight = progress["weightSum"]
+    if total_weight is None:
+        raise ValueError("Нет суммы весов для расчёта вклада.")
+    total = Decimal(total_weight)
     normalizable = 0 < total <= 1 and not progress["missingWeights"]
-    shares = {}
+    shares: dict[str, str | None] = {}
     for key, weight in weights.items():
         if key not in included or weight == "0":
             shares[key] = "0"
@@ -352,7 +373,7 @@ def add_edge_shares(progress, weights, formula):
     progress["effectiveWeights"] = shares
 
 
-def add_board_shares(structure):
+def add_board_shares(structure: Mapping[str, Any] | None) -> None:
     """Project local edge weights from the same live or frozen rows as their contributions."""
     if not structure:
         return
@@ -370,13 +391,16 @@ def add_board_shares(structure):
         progress["effectiveWeights"] = {g["id"]: "0" if g.get("exclusion") else share for g in goals}
 
 
-def weighted_progress(children, weights, formula, excluded=()):
+def weighted_progress(
+    children: Sequence[tuple[str, str | None, bool]], weights: Mapping[str, str | None], formula: str,
+    excluded: Collection[str] = (),
+) -> ProgressPacket:
     if excluded:
         children = [child for child in children if child[0] not in excluded]
         formula += " / сумму весов включённых строк"
     total = Decimal(0)
     weighted = Decimal(0)
-    contributions = {}
+    contributions: dict[str, str | None] = {}
     missing_weights, missing_values = [], []
     estimates = False
     with localcontext() as ctx:
@@ -414,30 +438,28 @@ def weighted_progress(children, weights, formula, excluded=()):
         return {**result, "contributions": contributions}
 
 
-def mean_progress(goals):
+def mean_progress(goals: Sequence[Mapping[str, Any]]) -> ProgressPacket:
     missing = [g["id"] for g in goals if g["progress"]["value"] is None]
     value = None
     if goals and not missing:
         with localcontext() as ctx:
             ctx.prec = 600
-            total = sum(Decimal(g["progress"]["value"]) for g in goals)
+            total = sum((Decimal(g["progress"]["value"]) for g in goals), Decimal(0))
             value = decimal_quotient(total, len(goals))
     return progress_result(PLAN_FORMULA, len(goals), value, None, [], missing,
                    any(g["progress"]["hasEstimates"] for g in goals))
 
 
-def task_readings(root, items):
+def task_readings(root: Path, items: Sequence[dict[str, Any]]) -> dict[str, dict[str, Any] | None]:
     pending = plan_transaction.previous_versions(root) if items else {}
-    sources = {}
+    sources: dict[Path, Any] = {}
     tasks = {}
     for task in items:
         reading = None
         resolution = None
         if not task.get("missing"):
             path = storage.inside_vault(root, task["path"])
-            payload = path.read_bytes()
-            if path in pending and hashlib.sha256(payload).hexdigest() == pending[path][1]:
-                payload = pending[path][0]
+            payload = storage.read_version(path, pending)
             md_revision = hashlib.sha256(payload).hexdigest()
             current_revision = state_store.effective_revision(root, "task", task["id"], md_revision)
             expected_revision = task.get("revision")
@@ -458,8 +480,11 @@ def task_readings(root, items):
     return tasks
 
 
-def task_progress(identifiers, weights, readings, excluded=(), resolutions=None):
-    children = []
+def task_progress(
+    identifiers: Iterable[str], weights: Mapping[str, str | None], readings: Mapping[str, Mapping[str, Any] | None],
+    excluded: Collection[str] = (), resolutions: Mapping[str, Mapping[str, Any]] | None = None,
+) -> ProgressPacket:
+    children: list[tuple[str, str | None, bool]] = []
     resolutions = resolutions or {}
     for identifier in identifiers:
         res = resolutions.get(identifier)
@@ -472,17 +497,17 @@ def task_progress(identifiers, weights, readings, excluded=(), resolutions=None)
     return weighted_progress(children, weights, TASK_FORMULA, excluded)
 
 
-def goal_progress(results, excluded=()):
+def goal_progress(results: Sequence[Mapping[str, Any]], excluded: Collection[str] = ()) -> ProgressPacket:
     children = [(kr["id"], kr["progress"]["value"], kr["progress"]["hasEstimates"]) for kr in results]
     return weighted_progress(children, {kr["id"]: kr["weight"] for kr in results}, GOAL_FORMULA, excluded)
 
 
-def retained_progress(progress):
+def retained_progress(progress: ProgressPacket) -> ProgressPacket:
     return {**progress, "retained": True, "contributions": {},
             "formula": progress["formula"] + " по исходным весам исключённых строк"}
 
 
-def enrich_frozen_contributions(items, structure):
+def enrich_frozen_contributions(items: Sequence[Mapping[str, Any]], structure: Mapping[str, Any] | None) -> None:
     """Earlier snapshots stored weights and readings; derive details from those original values."""
     if not structure:
         return
@@ -498,7 +523,7 @@ def enrich_frozen_contributions(items, structure):
             progress["contributions"] = goal_progress(goal["results"])["contributions"]
 
 
-def enrich_board(root, view, structure):
+def enrich_board(root: Path, view: dict[str, Any], structure: dict[str, Any]) -> None:
     """Add one readiness per physical task and compute the two levels of edges once."""
     missing = [task for task in view["items"] if "readiness" not in task]
     if missing:
@@ -516,7 +541,7 @@ def enrich_board(root, view, structure):
         if task["id"] in cancelled_tasks:
             task["excludedFromCalculation"] = True
     if view.get("exclusions"):
-        plan_scope_rules.mark_rows(view, structure)
+        plan_core.mark_rows(view, structure)
     excluded_tasks = {task["id"] for task in view["items"] if task.get("exclusion")} | cancelled_tasks
     for goal in structure["objectives"]:
         results = goal["results"]
@@ -543,4 +568,4 @@ def enrich_board(root, view, structure):
     if len(included) < len(structure["objectives"]):
         structure["progress"]["formula"] = INCLUDED_GOAL_MEAN
     if view.get("exclusions"):
-        plan_scope_rules.propagate_exclusions(view, structure)
+        plan_core.propagate_exclusions(view, structure)

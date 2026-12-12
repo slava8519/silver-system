@@ -92,7 +92,7 @@ def tool_vault_search() -> dict[str, Any]:
                 },
                 "path_prefix": {
                     "type": "string",
-                    "description": "Restrict search to files under a relative folder prefix (mutually exclusive with path).",
+                    "description": "Search strictly under a literal folder prefix. _ and % are ordinary characters. Mutually exclusive with path.",
                 },
                 "hits_per_file": {
                     "type": "integer",
@@ -127,7 +127,7 @@ def tool_vault_search() -> dict[str, Any]:
                     "type": "integer",
                     "minimum": 1000,
                     "maximum": 40000,
-                    "description": "Optional UTF-8 response byte budget (default ~8500 when compact=true; sets truncated/nextOffset if reached).",
+                    "description": "UTF-8 byte limit for structuredContent (default 8500 when compact=true). Resume with offset=nextOffset. An undersized budget returns an error.",
                 },
                 "with_owner_context": {"type": "boolean", "default": False},
             },
@@ -137,6 +137,10 @@ def tool_vault_search() -> dict[str, Any]:
 
 
 def tool_read_lines() -> dict[str, Any]:
+    char_offset = {
+        "type": "integer", "minimum": 0, "default": 0,
+        "description": "Resume the first rendered line at nextCharOffset (Unicode characters, including line number if enabled).",
+    }
     return {
         "name": "read_lines",
         "description": (
@@ -144,7 +148,9 @@ def tool_read_lines() -> dict[str, Any]:
             "or up to 15 excerpts (max 600 lines total across all items) in one batch call via "
             "items=[{path, start, end}]. Lines are prefixed with '<line>: ' by default (numbered=true). "
             "Responses stay within a UTF-8 byte budget (max_chars, default ~9000) to avoid output spilling "
-            "and return truncated=true with nextStart when trimmed."
+            "and return truncated=true with nextStart when trimmed. Resume each trimmed excerpt with "
+            "start=nextStart, char_offset=nextCharOffset (default 0), same end and numbered. "
+            "If nextOffset is present, also repeat the original batch with offset=nextOffset for remaining items."
         ),
         "inputSchema": {
             "type": "object",
@@ -152,6 +158,11 @@ def tool_read_lines() -> dict[str, Any]:
                 "path": {"type": "string"},
                 "start": {"type": "integer", "minimum": 1},
                 "end": {"type": "integer", "minimum": 1},
+                "char_offset": char_offset,
+                "offset": {
+                    "type": "integer", "minimum": 0, "maximum": 14,
+                    "description": "Batch only. Zero-based index of the first item to read. Pass nextOffset if present.",
+                },
                 "numbered": {
                     "type": "boolean",
                     "default": True,
@@ -161,7 +172,7 @@ def tool_read_lines() -> dict[str, Any]:
                     "type": "integer",
                     "minimum": 1000,
                     "maximum": 40000,
-                    "description": "Optional UTF-8 response byte budget (default 9000; trimmed excerpts return truncated=true and nextStart).",
+                    "description": "UTF-8 byte cap for structuredContent (default 9000). An undersized budget returns an error.",
                 },
                 "items": {
                     "type": "array",
@@ -174,6 +185,7 @@ def tool_read_lines() -> dict[str, Any]:
                             "path": {"type": "string"},
                             "start": {"type": "integer", "minimum": 1},
                             "end": {"type": "integer", "minimum": 1},
+                            "char_offset": char_offset,
                         },
                         "required": ["path", "start", "end"],
                     },
@@ -208,6 +220,8 @@ def tool_vault_check() -> dict[str, Any]:
                     "default": "check",
                 },
                 "snapshot": {"type": "string"},
+                "links": {"type": "boolean", "default": False,
+                          "description": "Check local Markdown and wiki links only. Omit snapshot."},
                 "with_skills": {"type": "boolean", "default": False},
                 "force": {"type": "boolean", "default": False},
                 "language": {"type": "string", "enum": ["ru", "en"]},
@@ -253,6 +267,8 @@ def tool_vault_inspect() -> dict[str, Any]:
                 },
                 "id": {"type": "string"},
                 "snapshot": {"type": "string"},
+                "links": {"type": "boolean", "default": False,
+                          "description": "Check local Markdown and wiki links only. Omit snapshot."},
                 "citations": {
                     "type": "array",
                     "minItems": 1,

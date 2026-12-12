@@ -349,8 +349,8 @@ class WeightedProgress(unittest.TestCase):
             self.assertEqual(source["quote"], quote)
             self.assertEqual(source["href"], f'/original/{original["id"]}?start={line}')
             self.assertNotIn("Соседнее замечание", str(reopened))
-        from second_brain.inbox import inbox_core
-        with patch.object(inbox_core, "original_text", wraps=inbox_core.original_text) as read:
+        from second_brain.core import originals
+        with patch.object(originals, "original_text", wraps=originals.original_text) as read:
             board = self.results.board(self.plan)
             self.assertEqual(read.call_count, 1)
         self.assertEqual(board["progress"]["value"], "55")

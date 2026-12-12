@@ -51,7 +51,7 @@ body:has(.editor-dialog[open]) { overflow: hidden; }
 .markdown-mode[aria-pressed="true"] { background: var(--card); color: var(--ink); box-shadow: var(--shadow-sm); }
 .markdown-format-button { display: inline-grid; place-items: center; width: 35px; padding: 0; font: bold 18px/1 Georgia,serif; }
 .markdown-format-button[data-format="italic"] { font-style: italic; }
-.markdown-format-button[data-format="highlight"] { text-decoration: underline 4px #debc56; text-underline-offset: 1px; }
+.markdown-format-button[data-format="highlight"] { text-decoration: underline 4px var(--highlight-line); text-underline-offset: 1px; }
 .markdown-link-icon { position: relative; width: 19px; height: 9px; transform: rotate(-42deg); }
 .markdown-link-icon::before,.markdown-link-icon::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 9px; border: 1.5px solid currentColor; border-radius: 4px; }
 .markdown-link-icon::after { left: auto; right: 0; }

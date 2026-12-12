@@ -71,7 +71,7 @@ def _post_stream_or_promote(root: Path, path: str, data: Mapping[str, Any]) -> t
                 root, data["id"], field="desk", text=data["text"],
                 revision=data["revision"], date=data.get("date"), actor="manual",
             )
-            return 200, cast("dict[str, Any]", result)
+            return 200, result
         if action == "close":
             allowed = {"action", "id", "revision", "entryId", "text", "resolution", "date", "recordEvent"}
             if not {"action", "id", "revision"} <= data.keys() or data.keys() - allowed:
@@ -82,7 +82,7 @@ def _post_stream_or_promote(root: Path, path: str, data: Mapping[str, Any]) -> t
                 resolution=data.get("resolution"), date=data.get("date"),
                 record_event=data.get("recordEvent", True),
             )
-            return 200, cast("dict[str, Any]", result)
+            return 200, result
         raise ValueError("Для /api/stream/desk укажите action: add или close.")
     if path == "/api/lifecycle/promote-to-project":
         allowed = {
@@ -134,7 +134,7 @@ def post_record_or_report_route(
     if path == "/api/inbox/text":
         if data.keys() - {"text", "title"}:
             raise ValueError("Для заметки передайте текст и при желании название.")
-        return 201, cast("dict[str, Any]", Capture(root).save_text(data.get("text"), data.get("title")))
+        return 201, Capture(root).save_text(data.get("text", ""), data.get("title"))
     if path == "/api/citation":
         _, source = reader.open_citation(data)
         return 200, cast("dict[str, Any]", source)
@@ -146,7 +146,7 @@ def post_record_or_report_route(
         if data.keys() != {"id", "text", "revision"}:
             raise ValueError("Укажите карточку, текст сводки и прочитанную версию.")
         result = write_update(root, data["id"], field="brief", text=data["text"], revision=data["revision"], actor="manual")
-        return 200, cast("dict[str, Any]", result)
+        return 200, result
     return _post_stream_or_promote(root, path, data)
 
 
@@ -159,7 +159,7 @@ def post_inbox_or_person_route(
     language: str,
 ) -> tuple[int, dict[str, Any]] | None:
     if path == "/api/inbox/process":
-        return 200, cast("dict[str, Any]", Inbox(root).process(data))
+        return 200, Inbox(root).process(data)
     if path == "/api/inbox/ocr":
         if data.keys() - {"path", "force", "maxPages"}:
             raise ValueError("Для распознавания укажите путь к изображению или PDF во входящих.")
@@ -167,14 +167,13 @@ def post_inbox_or_person_route(
         if type(force) is not bool:
             raise ValueError("Параметр force должен быть логическим.")
         max_pages = data.get("maxPages", extract_text.DEFAULT_MAX_PAGES)
-        return 200, cast(
-            "dict[str, Any]",
-            extract_text.extract_inbox_text(root, cast("str", data.get("path")), force=force, max_pages=max_pages, language=language),
+        return 200, extract_text.extract_inbox_text(
+            root, cast("str", data.get("path")), force=force, max_pages=max_pages, language=language,
         )
     if path == "/api/inbox/resolve":
-        return 200, cast("dict[str, Any]", Batch(root).resolve(data.get("id"), data.get("clarification"), revision=data.get("revision")))
+        return 200, Batch(root).resolve(data.get("id", ""), data.get("clarification", ""), revision=data.get("revision"))
     if path == "/api/inbox/rule":
-        return 200, cast("dict[str, Any]", Routing(root).save_rule(data))
+        return 200, Routing(root).save_rule(data)
     if path == "/api/person/correct":
         return 200, people.correct(data)
     return None
@@ -238,27 +237,21 @@ def get_workspace_route(
     if path == "/api/check":
         limit = int(params.get("limit", brief.DEFAULT_LIMIT))
         offset = int(params.get("offset", 0))
-        return 200, cast("dict[str, Any]", check_vault(root, limit=limit, offset=offset, snapshot=params.get("snapshot")))
+        return 200, check_vault(root, limit=limit, offset=offset, snapshot=params.get("snapshot"))
     if path == "/api/direction-states":
-        return 200, cast(
-            "dict[str, Any]",
-            direction_overview(
-                root,
-                limit=int(params.get("limit", 5)),
-                offset=int(params.get("offset", 0)),
-                direction=params.get("direction"),
-            ),
+        return 200, direction_overview(
+            root,
+            limit=int(params.get("limit", 5)),
+            offset=int(params.get("offset", 0)),
+            direction=params.get("direction"),
         )
     if path == "/api/inbox/arrivals":
-        return 200, cast(
-            "dict[str, Any]",
-            inbox_activity(
-                root,
-                kind=params.get("kind"),
-                day=params.get("day"),
-                limit=int(params.get("limit", 3)),
-                offset=int(params.get("offset", 0)),
-            ),
+        return 200, inbox_activity(
+            root,
+            kind=params.get("kind"),
+            day=params.get("day"),
+            limit=int(params.get("limit", 3)),
+            offset=int(params.get("offset", 0)),
         )
     if path in ("/api/map", "/api/map/source"):
         service = RelationMap(root)
@@ -276,23 +269,20 @@ def get_workspace_route(
             )
             if action == "focus":
                 result = {**result, "root": str(root)}
-        return 200, cast("dict[str, Any]", result)
+        return 200, result
     if path.startswith("/api/reports/"):
         return 200, report_web.read(root, path.removeprefix("/api/reports/"), params, language=language)
     if path == "/api/project-history/archive":
         return 200, cast("dict[str, Any]", rotate(root, params.get("id"), as_of=params.get("asOf")))
     if path == "/api/project-updates":
-        return 200, cast(
-            "dict[str, Any]",
-            read_updates(
-                root,
-                params.get("id"),
-                start=params.get("start"),
-                end=params.get("end"),
-                include_archived=params.get("includeArchived") != "0",
-                limit=int(params.get("limit", 5)),
-                offset=int(params.get("offset", 0)),
-            ),
+        return 200, read_updates(
+            root,
+            params.get("id", ""),
+            start=params.get("start"),
+            end=params.get("end"),
+            include_archived=params.get("includeArchived") != "0",
+            limit=int(params.get("limit", 5)),
+            offset=int(params.get("offset", 0)),
         )
     if path == "/api/record":
         return _get_record_route(vault, params)

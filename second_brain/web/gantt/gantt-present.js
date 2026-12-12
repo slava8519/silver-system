@@ -230,3 +230,11 @@ export function attachColResizer(ctx, workHead, table) {
   });
   workHead.append(resizer);
 }
+
+export function isTypingTarget(target) {
+  if (!target) return false;
+  const tag = String(target.tagName || "").toUpperCase();
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  if (target.isContentEditable) return true;
+  return typeof target.closest === "function" && Boolean(target.closest("input, textarea, select, [contenteditable]"));
+}

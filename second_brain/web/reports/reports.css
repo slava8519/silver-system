@@ -67,10 +67,7 @@
 .report-prose .markdown-heading-1 { font-size: 1.9em; }
 .report-prose .markdown-heading-4 { font-size: 1.15em; }
 .report-prose .markdown-heading-5, .report-prose .markdown-heading-6 { font-size: 1em; }
-.report-prose mark { color: #332d18; background: #f8e7a4; border-radius: .15em; }
-@media screen {
-  :root[data-resolved-theme="dark"] .report-prose mark { color: #1b1708; background: #d6b858; }
-}
+.report-prose mark { color: var(--highlight-ink); background: var(--highlight-bg); border-radius: .15em; }
 .report-prose p { margin: 11px 0; }
 .report-prose :is(ul,ol) { padding-left: 1.35em; margin: 6px 0 14px; }
 .report-prose li + li { margin-top: 5px; }
