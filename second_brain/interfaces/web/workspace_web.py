@@ -8,6 +8,7 @@ from typing import Any, cast
 
 from . import report_web
 from ...core import api as brief
+from ...gateway import api as gateway
 from ...inbox import api as extract_text
 from ...inbox.api import Batch, Capture, Inbox, Routing, inbox_activity
 from ...people.api import People
@@ -195,6 +196,10 @@ def post_workspace_route(
     *,
     language: str,
 ) -> tuple[int, dict[str, Any]] | None:
+    if path == "/api/gateway":
+        if data.keys() != {"source", "paused", "revision"}:
+            raise ValueError("Проверьте источник, состояние и версию подключений.")
+        return 200, gateway.pause(gateway.default_home(), vault.root, data["source"], data["paused"], data["revision"])
     res = post_record_or_report_route(vault, reader, path, data, language=language)
     if res is not None:
         return res
@@ -233,6 +238,8 @@ def get_workspace_route(
     language: str,
 ) -> tuple[int, dict[str, Any]] | None:
     root = vault.root
+    if path == "/api/gateway":
+        return 200, gateway.status(gateway.default_home(), root)
     if path == "/api/workspace/context":
         return 200, cast("dict[str, Any]", vault.context(directions=params.get("directions") == "1"))
     if path == "/api/workspace":

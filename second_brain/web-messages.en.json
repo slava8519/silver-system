@@ -1,4 +1,6 @@
 {
+  "Настройки подключений изменились или недоступны. Обновите список.": "Connection settings have changed or are unavailable. Refresh the list.",
+  "Проверьте источник, состояние и версию подключений.": "Check the source, pause state, and connection revision.",
   "Раздел «{0}» повторяется. Проверьте Markdown.": "The “{0}” section appears more than once. Check the Markdown.",
   "Для связи разбора укажите ровно одну строку «- environment: ID» в разделе связей.": "Include exactly one “- environment: ID” line in the Links section to link this analysis.",
   "Проверьте строки «- project: ID» в разделе связей.": "Check the “- project: ID” lines in Links and verification.",

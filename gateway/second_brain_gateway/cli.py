@@ -1,0 +1,184 @@
+"""Management is available only out-of-band. The MCP connection itself has no admin tools."""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import re
+import sys
+from pathlib import Path
+from typing import Any
+
+from pydantic import ValidationError
+
+from second_brain.gateway import api
+
+from . import wire
+from .bundle import Bundle, Json, installed, pin, read, write_new
+from .policy import Profile, compact, digest
+from .runtime import Runtime
+
+
+def parser() -> argparse.ArgumentParser:
+    root = argparse.ArgumentParser(prog="second-brain-gateway")
+    commands = root.add_subparsers(dest="action", required=True)
+    for name, help_text in {
+        "inspect": "Read a trusted server catalog without calling tools. Save field names and types privately.",
+        "lint": "Validate a draft policy offline.",
+        "pin": "Fetch selected tool contracts and seal a new private lock file.",
+        "check": "Check expected permit/deny decisions against a sealed lock offline.",
+        "activate": "Register the reviewed lock for a vault. Specify the previous digest when replacing it.",
+        "client": "Create a private brain-environment changes file for one client connection.",
+        "serve": "Offer the selected tools over stdio.",
+        "status": "Read the safe local dashboard projection.",
+        "pause": "Stop admission for a route.",
+        "resume": "Reopen admission for a route.",
+    }.items():
+        sub = commands.add_parser(name, help=help_text)
+        if name == "inspect":
+            sub.add_argument("--server", type=Path, required=True)
+        if name in {"lint", "pin"}:
+            sub.add_argument("--config", type=Path, required=True)
+        if name in {"inspect", "pin", "client"}:
+            sub.add_argument("--out", type=Path, required=True)
+        if name in {"check", "activate"}:
+            sub.add_argument("--lock", type=Path, required=True)
+        if name == "activate":
+            sub.add_argument("--previous", default="", help="Previously active lock SHA-256")
+        if name == "check":
+            sub.add_argument("--cases", type=Path, required=True)
+        if name in {"client", "serve", "check"}:
+            sub.add_argument("--environment", required=True)
+        if name == "client":
+            sub.add_argument("--replace", action="store_true")
+        if name in {"client", "serve", "activate"}:
+            sub.add_argument("--revision", required=True, help="Reviewed lock SHA-256")
+        if name in {"status", "activate", "pause", "resume"}:
+            sub.add_argument("--vault", type=Path, required=True)
+        if name in {"pause", "resume"}:
+            sub.add_argument("--source", required=True)
+            sub.add_argument("--state", required=True, help="Latest dashboard revision from status")
+        if name in {"status", "activate", "pause", "resume", "client", "serve"}:
+            sub.add_argument("--home", type=Path, default=api.default_home())
+    return root
+
+
+def cases(bundle: Bundle, environment: str, data: Json) -> Json:
+    bundle.exposed(environment)
+    if set(data) != {"cases"} or not isinstance(data["cases"], list) or not data["cases"]:
+        raise ValueError("invalid_cases")
+    decisions = []
+    for case in data["cases"]:
+        if (set(case) != {"tool", "arguments", "expect"} or case["expect"] not in ("allow", "deny")
+                or not isinstance(case["arguments"], dict) or not isinstance(case["tool"], str)):
+            raise ValueError("invalid_cases")
+        verdict, reason = "allow", ""
+        try:
+            bundle.check(environment, case["tool"], case["arguments"])
+        except ValueError as exc:
+            verdict = "deny"
+            reason = str(exc) if str(exc) in {"scope", "window", "rows", "arguments", "schema", "query"} else "policy"
+        decisions.append({"decision": verdict, "reason": reason, "matched": case["expect"] == verdict})
+    return {"ok": all(row["matched"] for row in decisions), "revision": bundle.revision, "decisions": decisions}
+
+
+def changes(home: Path, bundle: Bundle, environment: str, replace: bool) -> Json:
+    tools = bundle.exposed(environment)
+    # Pass references required by this scope only. Never copy a token into client configuration.
+    variables = set()
+    for entry in tools:
+        server = bundle.profile.sources[entry["name"].split("__")[0]].server
+        variables.update(server.get("env", {}).values())
+        if "bearerEnv" in server:
+            variables.add(server["bearerEnv"])
+    change: Json = {"op": "replace" if replace else "add", "name": "second-brain-gateway",
+                    "command": str(Path(sys.executable).absolute()),
+                    "args": ["-I", "-m", "second_brain_gateway", "serve", "--home", str(home.absolute()),
+                             "--revision", bundle.revision, "--environment", environment]}
+    if variables:
+        change["env_vars"] = sorted(variables)
+    return {"changes": [change]}
+
+
+async def inspect(server: Json) -> Json:
+    wire.validate_server(server)
+    async with asyncio.timeout(30):
+        entries = await wire.discover(server)
+    fields = []
+    for entry in entries:
+        schema = entry["inputSchema"]
+        names = {name: item.get("type") for name, item in schema.get("properties", {}).items()
+                 if type(item) is dict and re.fullmatch(r"[a-zA-Z0-9_.-]{1,96}", name)}
+        fields.append({"name": entry["name"], "sha256": digest(entry), "fields": names,
+                       "required": schema.get("required", [])})
+    return {"serverRevision": digest(server), "tools": fields}
+
+
+async def execute(args: argparse.Namespace) -> Json | None:
+    action = args.action
+    if action == "inspect":
+        report = await inspect(read(args.server))
+        write_new(args.out, report)
+        return {"tools": len(report["tools"]), "serverRevision": report["serverRevision"]}
+    if action == "lint":
+        data = read(args.config)
+        profile = Profile.model_validate(data)
+        for source in profile.sources.values():
+            wire.validate_server(source.server)
+        return {"ok": True, "config": digest(data), "sources": len(profile.sources)}
+    if action == "pin":
+        bundle = await pin(read(args.config))
+        write_new(args.out, bundle.data)
+        return {"revision": bundle.revision, "tools": len(bundle.catalog)}
+    if action == "check":
+        return cases(Bundle(read(args.lock)), args.environment, read(args.cases))
+    if not args.home.is_absolute():
+        raise ValueError("unsafe_home")
+    if action == "activate":
+        bundle = Bundle(read(args.lock))
+        if args.revision != bundle.revision:
+            raise ValueError("stale_lock")
+        bundle.install(args.home, args.vault, args.previous)
+        return {"active": bundle.revision, "restartClients": True}
+    if action == "status":
+        report = api.status(args.home, args.vault)
+        if report["configured"]:
+            report["active"] = api.active_revision(args.home)
+        return report
+    if action in ("pause", "resume"):
+        report = api.pause(args.home, args.vault, args.source, action == "pause", args.state)
+        return {"revision": report["revision"], "paused": action == "pause"}
+    bundle = installed(args.home, args.revision)
+    if action == "client":
+        write_new(args.out, changes(args.home, bundle, args.environment, args.replace))
+        return {"server": "second-brain-gateway", "tools": len(bundle.exposed(args.environment))}
+    instance = Runtime(args.home, bundle, args.environment)
+    await wire.serve(instance.tools, instance.invoke)
+    return None
+
+
+def _error(exc: Exception) -> dict[str, Any]:
+    if isinstance(exc, ValidationError):
+        return {"error": "policy", "issues": [
+            {"field": ".".join(map(str, item["loc"])), "code": item["type"]}
+            for item in exc.errors(include_input=False, include_context=False)[:12]
+        ]}
+    if isinstance(exc, FileExistsError):
+        return {"error": "output_exists"}
+    public = {"stale_profile", "stale_lock", "server", "scope", "policy", "upstream", "schema", "unknown_tool",
+              "missing_required", "unknown_field", "bundle", "different_vault", "unsafe_home", "invalid_cases",
+              "invalid_file", "invalid_object", "too_large", "duplicate_key"}
+    return {"error": str(exc) if type(exc) is ValueError and str(exc) in public else "gateway_failed"}
+
+
+def main() -> None:
+    args = parser().parse_args()
+    try:
+        result = asyncio.run(execute(args))
+        if result is not None:
+            print(compact(result))
+            if result.get("ok") is False:
+                raise SystemExit(1)
+    except Exception as exc:
+        print(json.dumps(_error(exc)), file=sys.stderr)
+        raise SystemExit(2) from None

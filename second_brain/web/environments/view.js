@@ -76,7 +76,8 @@ function sourceView(record) {
   external.append(node("summary", "text-link", uiText("Внешние подключения")),
     node("p", "muted", uiText("Текущий доступ неизвестен. ИИ-клиент проверяет настройки, схему инструментов и чтение данных отдельно.")));
   const controls = node("div", "work-tools");
-  controls.append(askButton(record, "check"), askButton(record, "change"));
+  controls.append(askButton(record, "check"), askButton(record, "change"),
+    link(uiText("Подключения"), "#gateway?" + new URLSearchParams({environment:record.id}), "text-link"));
   external.append(controls);
   view.append(external);
   return view;

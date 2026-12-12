@@ -25,6 +25,7 @@ SKILLS = {
         references/clients.md references/profile.md
         scripts/environment.py scripts/client_config.py scripts/catalog.py
     """,
+    "brain-gateway": "references/rules.md",
     "brain-intake": "references/queue.md",
     "brain-overview": "",
     "brain-person": "references/teams.md references/org-structure.md",

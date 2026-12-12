@@ -9,7 +9,7 @@ import {intakeViews} from "../intake/intake.js";
 import {planningView} from "../gantt/gantt.js";
 import {reportsView} from "../reports/reports.js";
 import {mountRelationMap} from "../map/relation-map.js";
-import {showVaultCheck} from "../overview/vault-check.js";
+import {systemPage} from "./system-pages.js";
 
 async function renderRoute(ctx) {
   const {main, chrome, intake, planning, reports, go, render, refreshAfterEdit, nextVersion, getPageVersion} = ctx;
@@ -35,11 +35,10 @@ async function renderRoute(ctx) {
   main.setAttribute("aria-busy", "true");
   const pageCtx = {api, go, render, refreshAfterEdit, getPageVersion};
   try {
-    if (page === "check") {
+    if (page === "check" || page === "gateway") {
       const view = node("div");
       main.replaceChildren(view);
-      await showVaultCheck(view, params, {node, link, button, section, api, pageHead, counted,
-        openSource: null, rerun: () => go("#check"),
+      await systemPage(view, page, params, {api, go,
         pin: url => { if (version === getPageVersion() && location.hash === "#" + raw) history.replaceState(history.state, "", url); }});
     } else if (page === "reports") {
       const view = node("div", "reports-view");
@@ -89,7 +88,7 @@ async function renderRoute(ctx) {
   } catch (error) {
     if (version === getPageVersion()) {
       main.replaceChildren(notice(error.message), button(uiText("Повторить"), "button button-secondary", render));
-      if (page !== "check") main.append(link(uiText("Проверить хранилище"), "#check", "button button-secondary"));
+      if (page !== "check" && page !== "gateway") main.append(link(uiText("Проверить хранилище"), "#check", "button button-secondary"));
     }
   } finally {
     if (version === getPageVersion()) main.removeAttribute("aria-busy");

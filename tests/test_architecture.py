@@ -28,6 +28,7 @@ INTERFACE_ENTRYPOINTS = (
     "interfaces.web.webserver",
 )
 DOMAIN_PACKAGES = frozenset({
+    "gateway",
     "catalog",
     "work",
     "project_records",

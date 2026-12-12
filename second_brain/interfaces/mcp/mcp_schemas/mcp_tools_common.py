@@ -116,6 +116,7 @@ WEB_VIEWS = (
     "people",
     "person",
     "map",
+    "gateway",
     "check",
 )
 

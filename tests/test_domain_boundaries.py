@@ -16,6 +16,7 @@ else:
 # Review new directions individually. A smaller edge count alone can hide a reversed dependency.
 DEPENDENCIES = {
     "core": set(),
+    "gateway": {"core"},
     "catalog": {"core"},
     "work": {"catalog", "core"},
     "people": {"catalog", "core"},

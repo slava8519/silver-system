@@ -6,8 +6,10 @@ import { reportsMessages } from "./messages/reports.en.js";
 import { overviewMapMessages } from "./messages/overview-map.en.js";
 import { environmentMessages } from "./messages/environment.en.js";
 import { environmentEditorMessages } from "./messages/environment-editor.en.js";
+import { gatewayMessages } from "./messages/gateway.en.js";
 
 export const enMessages = {
+  ...gatewayMessages,
   ...commonMessages,
   ...ganttMessages,
   ...intakePeopleMessages,

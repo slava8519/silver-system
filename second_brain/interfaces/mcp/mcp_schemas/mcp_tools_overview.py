@@ -292,7 +292,8 @@ def tool_open_web() -> dict[str, Any]:
         "description": (
             "Start, reuse, or restart (restart=true) the local Second Brain Web UI HTTP server "
             "in the background and return a URL for the requested view (including Gantt presentation "
-            "mode via present=true). Pass open_browser=true to open it in the system browser."
+            "mode via present=true). For Gateway connections, use view=gateway and optionally "
+            "an environment note id to filter by source keys. Pass open_browser=true to open it in the system browser."
         ),
         "inputSchema": {
             "type": "object",

@@ -142,6 +142,8 @@ class SecondBrainMCPServer:
             return f"#inbox?path={quote(record_id, safe='')}" if record_id else "#inbox"
         if view == "map":
             return f"#map?id={quote(record_id, safe='')}" if record_id else "#map"
+        if view == "gateway":
+            return f"#gateway?environment={quote(record_id, safe='')}" if record_id else "#gateway"
         return f"#{view}"
 
     def tool_vault_overview(self, args: dict[str, Any]) -> dict[str, Any]:
