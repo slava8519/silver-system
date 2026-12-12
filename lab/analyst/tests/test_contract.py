@@ -52,7 +52,6 @@ class ContractTests(unittest.TestCase):
             ({"tools": [], "nextCursor": "again"}, "catalog_incomplete"),
             ({"tools": [self.tool, self.tool]}, "ambiguous_tool"),
             ({"tools": []}, "tool_missing"),
-            ({"tools": [dict(self.tool, annotations={"readOnlyHint": False})]}, "read_only_conflict"),
             ({"error": {"message": "unavailable"}}, "catalog_incomplete"),
         ):
             with self.subTest(reason=reason):
@@ -61,6 +60,19 @@ class ContractTests(unittest.TestCase):
                 self.assertEqual(result["operations"]["events"]["reason"], reason)
         self.profile["operations"]["events"]["params"]["start"] = "bad_parameter"
         self.assertEqual(check(self.profile, self.catalog)["operations"]["events"]["reason"], "parameter_mismatch")
+
+    def test_read_only_hints_reject_contradictions_and_malformed_values(self) -> None:
+        for hints in ({}, {"readOnlyHint": True}, {"destructiveHint": False}):
+            with self.subTest(hints=hints):
+                self.tool["annotations"] = hints
+                self.assertTrue(check(self.profile, self.catalog)["complete"])
+        for hints in ({"readOnlyHint": False}, {"destructiveHint": True},
+                      {"readOnlyHint": True, "destructiveHint": True}, {"readOnlyHint": 1}, None):
+            with self.subTest(hints=hints):
+                self.tool["annotations"] = hints
+                report = check(self.profile, self.catalog)
+                self.assertFalse(report["complete"])
+                self.assertEqual(report["operations"]["events"]["reason"], "read_only_conflict")
 
     def test_page_replacement_preserves_utc_boundaries_and_duplicates(self) -> None:
         native = replay(read("shop-lab.json"), read("entries.json"))

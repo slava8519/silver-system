@@ -71,12 +71,36 @@ class FieldTests(unittest.TestCase):
     def test_no_rate_overlap_or_invented_zeroes(self) -> None:
         t = field.instant(WINDOW["start"]).timestamp()
         values = [[t + i, value] for i, value in [(14, "80"), (15, "2"), (20, "4"), (25, "NaN"), (28, "90")]]
-        panels = dict(queue=[dict(metric={}, values=values)], orders=[], delivered=[], productCalls=[], p95=[])
-        report = field.summarize(panels, WINDOW)
+        panels = dict(queue=[dict(metric={}, values=values)],
+                      orders=[dict(metric={"status": "202"}, values=[[t+15, "4"], [t+20, "4"]])],
+                      delivered=[dict(metric={}, values=[[t+15, "0"], [t+20, "0"]])],
+                      productCalls=[], p95=[])
+        report = field.summarize(panels, WINDOW, assembly_ready=0)
         self.assertEqual(report["queue"], 3)
+        self.assertEqual(report["alignedPoints"], 2)
         self.assertIsNone(report["deliveryP95Ms"])
-        self.assertIsNone(report["deliveredPerSec"])
+        self.assertEqual(report["deliveredPerSec"], 0)
         self.assertIsNone(report["rejectedPerSec"])
+
+    def test_coverage_requires_shared_timestamps_for_each_observed_phase(self) -> None:
+        t = field.instant(WINDOW["start"]).timestamp()
+        values = [[t + i, "1"] for i in (15, 20, 25)]
+        panels = {name: [dict(metric={}, values=values)] for name in ("queue", "delivered", "productCalls", "p95")}
+        panels["orders"] = [dict(metric={"status": "202"}, values=values)]
+        self.assertEqual(field.summarize(panels, WINDOW)["alignedPoints"], 3)
+        with self.assertRaises(ValueError):
+            field.summarize(panels, WINDOW, status=422)
+        with self.assertRaises(ValueError):
+            field.summarize(panels, dict(WINDOW, end="2026-01-01T10:01:30Z"))
+        for bad in ([], values[:1], [[t+16, "4"], [t+21, "4"]], [values[0], values[0]]):
+            with self.subTest(values=bad), self.assertRaises(ValueError):
+                field.summarize(dict(panels, delivered=[dict(metric={}, values=bad)]), WINDOW)
+        incomplete = dict(panels, queue=[dict(metric={}, values=values[:2])],
+                          delivered=[dict(metric={}, values=[values[0], values[2]])])
+        with self.assertRaises(ValueError):
+            field.summarize(incomplete, WINDOW)
+        panels["orders"].append(dict(metric={"status": "422"}, values=values))
+        self.assertEqual(field.summarize(panels, WINDOW, status=422)["alignedPoints"], 3)
 
     def test_independent_observations_and_recovery_required(self) -> None:
         cases = {
@@ -100,8 +124,9 @@ class FieldTests(unittest.TestCase):
         order = dict(attrs, service="master-api", operation="POST /orders", item_count=8, shop_id=2,
                      span_id="a", parent_span_id="", trace_id="private", environment="shop-lab",
                      timestamp=WINDOW["start"], reason="shop_missing")
-        shops = dict(order, span_id="b", parent_span_id="a", service="shops", operation="POST /shops")
-        trace = dict(traceId="private", spans=[dict(id=k, attributes=attrs) for k in ("a", "b")])
+        shops = dict(order, span_id="b", parent_span_id="a", service="shops", operation="POST /shops", status=200)
+        trace = dict(traceId="private", spans=[dict(id="a", attributes=attrs),
+                                              dict(id="b", attributes=dict(attrs, status=200))])
         result = field.sample(order, [order, shops], trace, WINDOW, RUN)
         self.assertEqual(result, {"status": 422, "spans": 2, "reason": "shop_missing"})
         with self.assertRaises(ValueError):
@@ -149,6 +174,16 @@ class ContextTests(unittest.IsolatedAsyncioTestCase):
             self.assertGreater(evidence["line"], 0)
             self.assertEqual(probe.stats["metrics-lab"]["units"], tool_limits("metadata")["cost"])
             self.assertEqual(templates, field.metric_templates(lab.project))
+
+            context = reply["structuredContent"]
+            selected, = [item for item in context["items"] if item["status"] == "current"]
+            extra = [dict(selected, instance="Grafana Archive"), dict(selected, resource="datasource:shop-prom")]
+            mixed = dict(context, items=[*extra, *context["items"]])
+            mock = Mock()
+            mock.call = AsyncMock(side_effect=[mixed, {"result": panels}])
+            chosen, _ = await field.confirm_dashboard(mock, note_id, lab.project)
+            self.assertEqual(chosen["line"], selected["line"])
+            self.assertEqual(mock.call.await_args_list[-1], call(field.DASHBOARD, uid="delivery-flow"))
 
     async def test_do_not_query_with_unverified_or_ambiguous_context(self) -> None:
         row = dict(source="metrics-lab", instance="Grafana Shop", resource="dashboard:delivery-flow",

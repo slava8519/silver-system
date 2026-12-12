@@ -53,7 +53,9 @@ def inspect_operation(spec: dict[str, Any], catalog: dict[str, Any]) -> dict[str
         return {"status": "частично", "reason": "invalid_input_schema"}
     if "outputSchema" in tool and not isinstance(tool["outputSchema"], dict):
         return {"status": "частично", "reason": "invalid_output_schema"}
-    if tool.get("annotations", {}).get("readOnlyHint") is False:
+    hints = tool.get("annotations", {})
+    if (not isinstance(hints, dict) or hints.get("readOnlyHint", True) is not True
+            or hints.get("destructiveHint", False) is not False):
         return {"status": "частично", "reason": "read_only_conflict"}
     fields = set(spec["params"].values())
     if not fields <= set(schema.get("properties", {})) or not set(schema.get("required", [])) <= fields:
