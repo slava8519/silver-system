@@ -14,17 +14,20 @@ from pathlib import Path
 from typing import Any
 
 from . import catalog
+from .group_policy import guard_group_changes
 
 _SCHEMA = (
     """CREATE TABLE IF NOT EXISTS profile (
         singleton INTEGER PRIMARY KEY CHECK (singleton=1), vault TEXT, manifest TEXT, revision TEXT)""",
+    """CREATE TABLE IF NOT EXISTS vault_binding (
+        singleton INTEGER PRIMARY KEY CHECK (singleton=1), path BLOB NOT NULL)""",
     "CREATE TABLE IF NOT EXISTS paused (source TEXT PRIMARY KEY)",
     "CREATE TABLE IF NOT EXISTS breaker (resource TEXT PRIMARY KEY, until REAL NOT NULL)",
     """CREATE TABLE IF NOT EXISTS leases (
         token TEXT PRIMARY KEY, source TEXT, tool TEXT, resource TEXT, fingerprint TEXT,
         cost INTEGER, started REAL, deadline REAL, held REAL, ended REAL, outcome TEXT)""",
     "CREATE INDEX IF NOT EXISTS lease_group ON leases(resource, started)",
-    "CREATE INDEX IF NOT EXISTS lease_fingerprint ON leases(source, tool, fingerprint)",
+    "CREATE INDEX IF NOT EXISTS lease_target ON leases(source, fingerprint)",
     "CREATE INDEX IF NOT EXISTS lease_expiry ON leases(ended)",
     "CREATE INDEX IF NOT EXISTS lease_deadline ON leases(deadline) WHERE ended IS NULL",
     """CREATE TABLE IF NOT EXISTS traffic (
@@ -85,12 +88,33 @@ def transaction(home: Path, *, create: bool = False) -> Iterator[sqlite3.Connect
         db.execute("COMMIT")
 
 
+def binding_current(db: sqlite3.Connection, vault: str) -> bool:
+    """Older profiles have only a digest. Never guess which directory they refer to."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='vault_binding'").fetchone():
+        return False
+    row = db.execute("SELECT path FROM vault_binding WHERE singleton=1").fetchone()
+    if row is None:
+        return False
+    try:
+        path = Path(os.fsdecode(row["path"]))
+        return path.is_absolute() and vault_key(path) == vault
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return False
+
+
+def bound_manifest(db: sqlite3.Connection) -> dict[str, Any]:
+    """Validate the live directory inside the same transaction as admission."""
+    vault, _, manifest = profile(db)
+    if not binding_current(db, vault):
+        raise ValueError("stale_profile")
+    return manifest
+
+
 def active_revision(home: Path) -> str:
     """Look up the trusted configuration revision, independently of dashboard pause state."""
     try:
         with transaction(home) as db:
-            _, _, manifest = profile(db)
-            return str(manifest["revision"])
+            return str(bound_manifest(db)["revision"])
     except FileNotFoundError:
         return ""
 
@@ -103,14 +127,18 @@ def publish(
     location = home.resolve()
     if location == root.resolve() or root.resolve() in location.parents:
         raise ValueError("gateway_home_inside_vault")
-    vault = vault_key(root)
+    # Keep the activation path private. Re-resolve it on every check so a
+    # retargeted symlink is detected even if the old directory still exists.
+    path = root.absolute()
+    vault = vault_key(path)
     catalog.validate(manifest)
     payload = json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     if expected and not (home / "gateway.sqlite3").exists():
         raise ValueError("stale_profile")
     with transaction(home, create=True) as db:
         prior = db.execute("SELECT vault, manifest FROM profile").fetchone()
-        current = json.loads(prior["manifest"])["revision"] if prior else ""
+        previous = json.loads(prior["manifest"]) if prior else None
+        current = previous["revision"] if previous else ""
         if expected is not None and current != expected:
             raise ValueError("stale_profile")
         if prior is not None:
@@ -118,10 +146,14 @@ def publish(
                 raise ValueError("different_vault")
             if current == manifest["revision"] and prior["manifest"] != payload:
                 raise ValueError("revision_reused")
+        guard_group_changes(db, previous, manifest)
         # Stage a private snapshot only after the vault and revision have been checked,
         # while no other publisher can switch them under us.
         if prepare is not None:
             prepare()
+        if vault_key(path) != vault:
+            raise ValueError("stale_profile")
+        db.execute("INSERT OR REPLACE INTO vault_binding VALUES (1, ?)", (os.fsencode(path),))
         if prior is not None and prior["manifest"] == payload:
             return
         db.execute("INSERT OR REPLACE INTO profile VALUES (1, ?, ?, ?)", (vault, payload, secrets.token_hex(32)))

@@ -103,10 +103,19 @@ class Runtime:
         if self.remaining is not None and self.remaining < rule.cost:
             api.reject(self.home, revision, source, tool, "session_budget")
             return refusal("session_budget")
-        # Aliases may call the same upstream tool with different projection and masking rules.
-        fingerprint = digest([name, args])
+        # Never share cached projections between aliases with different masking rules.
+        cache_key = digest([name, args])
+        target = rule.target or tool
+        fingerprint = digest([source, target, args])
+        # Recognise still-active leases from the previous release, including aliases
+        # only available in other environments. Never publish their names or arguments.
+        legacy = tuple(
+            cache_key if alias == tool else digest([source + "__" + alias, args])
+            for alias, operation in self.bundle.profile.sources[source].tools.items()
+            if (operation.target or alias) == target
+        )
         try:
-            lease = api.reserve(self.home, revision, source, tool, fingerprint)
+            lease = api.reserve(self.home, revision, source, tool, fingerprint, legacy_fingerprints=legacy)
         except ValueError as exc:
             code = str(exc)
             return refusal(code if code in {"paused", "concurrency", "cooldown", "budget", "rate", "duplicate",
@@ -118,7 +127,7 @@ class Runtime:
         outcome, reason = "error", "upstream"
         try:
             # Even a session-local hit is checked against pause, revocation and shared quotas.
-            cached = self.cache.get(fingerprint)
+            cached = self.cache.get(cache_key)
             if cached and cached[0] > monotonic():
                 result = {**cached[1], "_meta": {"second-brain/cacheAgeSeconds":
                           round(rule.cacheSeconds - (cached[0] - monotonic()), 3)}}
@@ -129,7 +138,7 @@ class Runtime:
                     reply = await wire.call(server, self.bundle.catalog[name], args)
                 result = clean(reply, rule)
                 if rule.cacheSeconds:
-                    self.cache[fingerprint] = (monotonic() + rule.cacheSeconds, result)
+                    self.cache[cache_key] = (monotonic() + rule.cacheSeconds, result)
                     if len(self.cache) > 16:
                         self.cache.popitem(last=False)
                 outcome, reason = "ok", ""

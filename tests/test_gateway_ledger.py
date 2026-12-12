@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
@@ -82,6 +83,55 @@ class GatewayLedgerTests(TestCase):
             self.state()
         with self.assertRaises(PermissionError):
             self.reserve()
+
+    def test_legacy_binding_requires_activation_for_the_original_vault(self) -> None:
+        api.publish(self.home, self.root, manifest(), expected="")
+        control = api.pause(self.home, self.root, "logs", True, self.state()["revision"])
+        db = sqlite3.connect(self.home / "gateway.sqlite3")
+        try:
+            db.execute("DROP TABLE vault_binding")
+        finally:
+            db.close()
+        self.assertEqual(self.state(), {"configured": False})
+        report = api.status(self.home, self.root, include_active=True)
+        self.assertTrue(report["bindingRequired"])
+        self.assertEqual(report["active"], REV)
+        self.assertNotIn(str(self.root), json.dumps(report, ensure_ascii=False))
+        with self.assertRaisesRegex(ValueError, "stale_profile"):
+            api.active_revision(self.home)
+        with self.assertRaisesRegex(ValueError, "stale_profile"):
+            self.reserve()
+        with self.assertRaises(ConflictError):
+            api.pause(self.home, self.root, "logs", False, control["revision"])
+        other = self.root.with_name("another")
+        other.mkdir()
+        self.assertEqual(api.status(self.home, other, include_active=True), {"configured": False})
+        with self.assertRaisesRegex(ValueError, "different_vault"):
+            api.publish(self.home, other, manifest(), expected=REV)
+        api.publish(self.home, self.root, manifest(), expected=report["active"])
+        self.assertEqual(api.active_revision(self.home), REV)
+        self.assertEqual(self.state()["revision"], control["revision"])
+        self.assertNotIn("bindingRequired", api.status(self.home, self.root, include_active=True))
+        with self.assertRaisesRegex(ValueError, "paused"):
+            self.reserve()
+
+    def test_activation_path_must_still_resolve_to_the_same_directory(self) -> None:
+        link = self.root.with_name("active")
+        link.symlink_to(self.root, target_is_directory=True)
+        api.publish(self.home, link, manifest())
+        (self.root / "example.md").write_text("Edited", encoding="utf-8")
+        api.finish(self.home, self.reserve(), "ok")
+        link.unlink()
+        with self.assertRaisesRegex(ValueError, "^stale_profile$"):
+            self.reserve()
+        other = self.root.with_name("another")
+        other.mkdir()
+        link.symlink_to(other, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "^stale_profile$"):
+            api.active_revision(self.home)
+        with self.assertRaisesRegex(ValueError, "^stale_profile$"):
+            self.reserve()
+        self.assertEqual(api.status(self.home, link, include_active=True), {"configured": False})
 
     def test_manifest_validation_rejects_nonpublic_fields_duplicates_and_invalid_sizes(self) -> None:
         cases = []
