@@ -8,12 +8,21 @@ Thank you for your interest in contributing to Second Brain!
 - **Markdown is the source of truth:** Human-readable notes, cards, plans, and reports stay ordinary Markdown files editable in Obsidian or any text editor. Machine-managed audit/state metadata belongs in `Settings/State/*.json`; rebuildable search indexes live in `.second-brain/`.
 - **Exact attribution:** Never invent dates, progress percentages, authorship, or citations. Every AI-generated summary, event, or readiness estimate must cite an exact verified file path and line number.
 - **Universal design across directions:** Verify new vault workflows across three coexisting synthetic directions (IT projects, personal life, and perfumery — see `examples/`). Do not hardcode a single persona or company workflow into the core engine.
-- **Clean architecture:** Maintain zero circular imports (`0 SCC`) and layer-0 boundaries enforced by `tests/test_architecture.py`.
-- **Bilingual Web UI:** Every user-facing `uiText("...")` string in `second_brain/web/*.js` must have a matching English entry in `second_brain/web/workspace-messages-en.js` (verified automatically by `tests/workspace-language.test.mjs`).
+- **Clean architecture** — Follow [the project rules](AGENTS.md#architecture-and-code-quality-rules). The [Python](tests/test_architecture.py) and [frontend](tests/frontend-architecture.test.mjs) suites check import graphs, layer boundaries, module sizes and function lengths.
+- **Bilingual Web UI** — Add English translations of fixed `uiText("...")` strings to [the message dictionaries](second_brain/web/shared/messages/). [Language tests](tests/workspace-language.test.mjs) check coverage and duplicate keys. Preserve the language of user content.
+
+## Code quality checks
+
+| Area | Requirements for new code |
+|---|---|
+| Both | No circular imports. Keep functions at 150 lines or fewer. Existing size exceptions may only shrink. |
+| Python | Up to 650 lines per module. Annotate public functions. Use domain facades and public helpers. Keep interfaces out of domain packages. |
+| Web | Up to 500 lines per logical JS module and 450 per CSS file. Use `shared/api.js` for HTTP and DOM methods for rendering. Avoid writes to browser globals and `innerHTML`. |
+| Saved data | Test edits against current revisions, retries, conflicts and source links. Keep manual decisions and custom Markdown intact. |
 
 ## Development setup
 
-Clone the repository and install in editable mode (Python 3.9+ and Node.js 20+ recommended):
+Clone the repository and install in editable mode. Use Python 3.9 or later and Node.js 22 or later with built-in WebSocket support for browser tests.
 
 ```sh
 git clone https://github.com/slava8519/silver-system.git
@@ -23,17 +32,23 @@ uv tool install --editable .   # or: pip install -e .
 
 ## Running tests
 
-Run both test suites before opening a pull request:
+Run both test suites before opening a pull request. The PATH prefix also works on Apple Silicon Macs with Homebrew.
 
 ```sh
 # Python backend, MCP, CLI, packaging, architecture, and Chromium E2E tests
-python3 -m unittest discover -s tests -v
+PATH="/opt/homebrew/bin:$PATH" python3 -m unittest discover -s tests -v
 
 # Node.js Web UI, Gantt, Markdown editor, and bilingual copy tests
-node --test tests/*.mjs
+PATH="/opt/homebrew/bin:$PATH" node --test tests/*.mjs
+
+# Static checks with the development version of mypy specified in CI
+python3 -m mypy second_brain
+
+# Offline checks for the analyst lab
+python3 -m unittest discover -s lab/analyst/tests -v
 ```
 
-> Chromium browser E2E tests automatically skip when Chromium is not installed locally.
+Install Chrome or Chromium and check the skip count. [CI](.github/workflows/ci.yml) requires zero skipped tests on macOS and allows only the macOS-specific Vision/PDFKit integration to skip on Linux.
 
 ## Pull request checklist
 

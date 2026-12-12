@@ -77,8 +77,8 @@ class CardReader:
         return result
 
     def get_record(self, record_id: str, *, current: bool = False, line: int | None = None,
-                   revision: str | None = None) -> dict[str, object]:
+                   revision: str | None = None, catalog: storage.HeaderCatalog | None = None) -> dict[str, object]:
         if not isinstance(record_id, str) or not record_id:
             raise ValueError("Укажите ID записи.")
-        return self.read_card(storage.find_record(self.root, record_id), record_id, current=current,
+        return self.read_card(storage.find_record(self.root, record_id, catalog=catalog), record_id, current=current,
                             line=line, revision=revision)

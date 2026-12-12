@@ -18,6 +18,7 @@ from ...core.markdown_sections import fenced_lines
 from ...people import api as people_api
 from ...reports import api as reports
 from ...core.types import Record
+from ...core.api import note_references
 from .common import (
     ALL_CARD_FOLDERS,
     INLINE_OR_LINK,
@@ -158,6 +159,8 @@ def _scan_body_references(
     target_path: Path | None,
     reasons: list[str],
 ) -> None:
+    if record is not None and record_id in body_text and record_id in note_references(record):
+        reasons.append("environment link")
     lines = body_text.splitlines()
     fenced, _ = fenced_lines(lines, comments=False)
     in_history = False

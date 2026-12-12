@@ -184,6 +184,8 @@ test("relation-map-source and relation-map-views unit helpers handle captions, o
   try {
     const ui = makeUI(doc, {api: async () => ({})});
     assert.equal(cardType({type: "task", kind: "milestone"}), "Веха");
+    assert.equal(cardType({type: "note", noteRole: "environment"}), "Окружение");
+    assert.equal(cardType({type: "note", noteRole: "analysis"}), "Разбор");
     assert.equal(relationCaption("Проекты"), "Проекты");
     assert.equal(relationCaption("Custom"), "Custom");
     assert.equal(mapURL({group: "broken"}), "#map?group=broken");

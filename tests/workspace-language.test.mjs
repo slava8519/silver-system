@@ -577,6 +577,8 @@ test("shared/messages/*.en.js partitions enMessages disjointly with 0 intra-file
   const files = (await readdir(messagesDir)).filter(f => f.endsWith(".en.js")).sort();
   assert.deepEqual(files, [
     "common.en.js",
+    "environment-editor.en.js",
+    "environment.en.js",
     "gantt.en.js",
     "intake-people.en.js",
     "overview-map.en.js",

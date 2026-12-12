@@ -1,5 +1,6 @@
 import {uiLocale, uiText} from "../shared/i18n.js";
 import {obsidianOpenUrl} from "../shared/obsidian.js";
+import {originalURL} from "../shared/note-links.js";
 import {resultURL} from "./gantt-okr-values.js";
 import {recordedSpan} from "./gantt-rows.js";
 import {progressText, dateLabels, dateText, dayOf} from "./gantt-axis.js";
@@ -22,12 +23,12 @@ export function cardLinks(ui, root) {
 }
 
 export function evidenceLink(ui, root, source, label) {
-  if (source.unavailable) return null;
+  if (source.unavailable || source.available === false) return null;
   let href;
-  if (source.path.startsWith("Sources/Originals/")) {
-    const match = /^Sources\/Originals\/([a-f0-9]{64})\.(?:md|txt)$/.exec(source.path);
-    if (!match || source.id !== match[1] || !Number.isSafeInteger(source.line) || source.line < 1) return null;
-    href = `/original/${source.id}?start=${source.line}`;
+  if (source.path.startsWith("Sources/")) {
+    if (!source.id || !source.line) return null;
+    href = originalURL(source.path, source.line, source.id);
+    if (!href) return null;
     label = uiText("Открыть оригинал");
   } else {
     if (!source.href) return null;

@@ -59,6 +59,8 @@ To try this offline, run the [generator](../examples/analyst_vault.py) from a so
 python3 examples/analyst_vault.py local/AnalystPractice
 ```
 
+Append `--with-analyses` to explore three saved analyses with source links in the dashboard. By default the generator leaves the questions open for practice.
+
 Open the generated folder in your AI client, enable its bundled skills and point `second-brain` to it. It contains three synthetic environments. Ask for the source lines behind each answer.
 
 | What to ask | How to check the answer |
@@ -71,6 +73,17 @@ Open the generated folder in your AI client, enable its bundled skills and point
 For an [incident investigation](../.agents/skills/brain-analyze/references/incident.md), separately configure a read-only profile and access to the relevant sources in your AI client. Source names in the note grant no permissions. Keep endpoints and credentials outside the vault. If a source is unavailable, the analyst should state what remains unverified.
 
 The investigation ends with a reply in chat. You can separately request that the assistant [save permitted excerpts](../.agents/skills/brain-record/SKILL.md#сохранить-результат-анализа) in a write-enabled session. A dated project event requires an exact quote with the event date from a local source.
+
+### Environments in the dashboard
+
+Open **Cards → Environments** or search for “Environments” in the command palette. For a one-off check, choose **Cards → Compare notes**. Select two or more notes and prepare a question. Review the vault path before sending it to your trusted AI client.
+
+1. Create an environment from the catalog, a project or an area. Describe its purpose, scope and objects. Select documents, link projects and add logical keys for external sources. Keep test and production in separate cards. Use the area and path to distinguish similar names.
+2. Read **Sources** and **Rules**. To show **External connections**, add a source key using the editor or include a line such as `- mcp: metrics-lab — request duration` under Sources. Prepare a check or a plan to add, replace, detach or disable a connection. Actual access is verified in the client. Keep credentials, commands and configuration outside the note.
+3. Choose **Prepare a question**. The initial setting limits the prompt to vault records. Select “Records and authorized MCP servers” for external research. Include a time window and time zone when relevant. Review the prompt with its IDs, copy it and paste it into the intended client. The dashboard does not send the prompt.
+4. In **Analyses**, choose “Save an analysis” or explicitly ask your assistant to save the permitted findings. Include evidence and limitations. Select a note, enter a line number and verify the excerpt before inserting the link. In Markdown, append `#L9` to the file path to open line 9. Appending `@<revision>` to the line number lets the reader check the card version. Use just the line number for an original. Recheck citations when the file changes. Saving an analysis leaves project events untouched.
+
+Card actions include editing, full text, source, relationship map and Obsidian. Use Markdown mode for custom notes. The reserved aliases `environment/v1` and `analysis/v1` are kept separate from user aliases. See the [record skill](../.agents/skills/brain-record/SKILL.md#карточка-цифрового-окружения) for the explicit ID links.
 
 ## Open a working vault
 

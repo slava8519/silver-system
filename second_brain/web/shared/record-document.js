@@ -1,7 +1,18 @@
 import {uiText} from "./i18n.js";
 import {obsidianOpenUrl} from "./obsidian.js";
 import {reportDocument} from "./report-document.js";
-import {localNote, planSourceLink} from "./note-links.js";
+import {localNote, originalURL, planSourceLink} from "./note-links.js";
+
+// A numbered link locates a passage. Only a pinned revision can detect that
+// another version of the same card has replaced the cited one.
+function lineTarget(label, subpath) {
+  const caption = /^(?:Источник, строка|Source, line) ([1-9]\d*)$/.exec(label)?.[1];
+  const anchor = /^#L([1-9]\d*)(?:@([0-9a-f]{64}))?$/i.exec(subpath || "");
+  if (subpath && !anchor) return null;
+  const number = Number(anchor?.[1] || caption);
+  if (!Number.isSafeInteger(number) || (caption && Number(caption) !== number)) return null;
+  return {number, revision:anchor?.[2]?.toLowerCase(), caption};
+}
 
 export function recordDocument(record, markdown, ui, {omitTitle, nativeLink, reportLinks = false, legacySnapshotLinks} = {}) {
   function fileLink(label, href, wiki = false) {
@@ -18,15 +29,17 @@ export function recordDocument(record, markdown, ui, {omitTitle, nativeLink, rep
       return a;
     }
     if (!record.path) return label;
-    // In a saved project these generated links cite the exact line of a text original.
-    const line = /^Источник, строка (\d+)$/.exec(label)?.[1];
-    const toRoot = "../".repeat(record.path.split("/").length - 1);
-    if (line && !wiki && Number.isSafeInteger(Number(line)) && Number(line) > 0 && href.startsWith(toRoot)) {
-      const archive = /^Sources\/Originals\/([a-f0-9]{64})\.(?:md|txt)$/.exec(href.slice(toRoot.length));
-      if (archive) return ui.link(uiText("Оригинал · строка ") + line, "/original/" + archive[1] + "?start=" + line, "text-link");
-    }
     const target = localNote(record.path, href, {wiki});
     if (!target) return label;
+    const line = lineTarget(label, target.subpath);
+    if (!target.subpath || line) {
+      const original = originalURL(target.path, line?.number);
+      if (original) {
+        if (line?.revision) return label;
+        const name = line?.caption ? uiText("Оригинал · строка ") + line.number : label;
+        return ui.link(name, original, "text-link");
+      }
+    }
     if (reportLinks && ["#Итог цикла", "#Cycle summary"].includes(target.subpath) && target.path.startsWith("Plans/")) {
       const n = / · строка ([1-9]\d*)$/.exec(label)?.[1];
       const row = n && legacySnapshotLinks?.[target.path]?.[n];
@@ -39,8 +52,12 @@ export function recordDocument(record, markdown, ui, {omitTitle, nativeLink, rep
     let url;
     if (!target.attachment && (cardFolder || shortName)) {
       const query = new URLSearchParams();
-      if (target.subpath) query.set("section", target.subpath.slice(1));
+      if (line) {
+        query.set("line", String(line.number));
+        if (line.revision) query.set("revision", line.revision);
+      } else if (target.subpath) query.set("section", target.subpath.slice(1));
       if (!shortName && target.path === record.path && record.id && record.type !== "markdown") {
+        if (line?.revision) query.set("via", "citation");
         url = "#record/" + encodeURIComponent(record.id) + (query.size ? "?" + query : "");
       } else {
         query.set("path", shortName ? target.path.split("/").pop() : target.path);

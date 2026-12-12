@@ -179,6 +179,7 @@ class Handler(BaseHTTPRequestHandler):
             params,
             request_path=self.path,
             language=self.language,
+            original_path_decoded=True,
         )
         if intake_res is not None:
             status, payload, content_type, download = intake_res

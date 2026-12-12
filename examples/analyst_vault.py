@@ -125,7 +125,39 @@ def _scent(root: Path, direction: str, trial: Path) -> str:
 """)
 
 
-def generate(destination: Path | str) -> dict[str, Any]:
+def _saved_examples(root: Path, environments: dict[str, str]) -> None:
+    """Keep the unsolved exercise unchanged unless the caller asks for worked examples."""
+    def cite(title: str, offset: int = 0) -> str:
+        path = root / "Notes" / (title + ".md")
+        source = core.read_record(path)
+        line = source["body_start"] + offset
+        return f"[{title} · {line}]({quote(path.name)}#L{line}@{source['revision']})"
+
+    def save(key: str, title: str, question: str, conclusion: str, evidence: str,
+             limitations: str, next_check: str) -> None:
+        parent = core.find_record(root, environments[key])
+        relation = f"- environment: {environments[key]} {_link(parent)}"
+        parts = [("Вопрос", question), ("Вывод", conclusion), ("Основания", evidence),
+                 ("Ограничения", limitations), ("Следующая проверка", next_check), ("Связи", relation)]
+        body = "\n\n".join(f"## {label}\n{text}" for label, text in parts) + "\n"
+        core.create(root, "note", title, body, aliases=["analysis/v1"], direction=core.read_record(parent)["direction"])
+
+    save("shop-lab", "Как измерять задержку заказа", "Достаточно ли записей, чтобы подтвердить замедление?",
+         "В проекте зафиксировано правило измерения. Само замедление пока не подтверждено.",
+         cite("Правило измерений магазина"), "В хранилище нет измерений за период.",
+         "Сверить одинаковые группы запросов в двух окнах на учебном стенде.")
+    save("trip-lab", "Перенос отправления рейса R7", "Как изменилось время по брони TR42?",
+         "Отправление перенесли на час позже, с 07:00 на 08:00 UTC.",
+         f"- {cite('Бронь TR42 — письмо 1')} — 10:00 UTC+03:00.\n- {cite('Бронь TR42 — письмо 2')} — 08:00 UTC.",
+         "Бронь TR24 относится к другому рейсу. Статус у перевозчика не проверен.",
+         "Перед выездом уточнить актуальное время.")
+    save("scent-lab", "Кедр через сутки", "У обеих партий F03 осталась древесная нота через сутки?",
+         "Для SD1 есть наблюдение через 24 часа, для SD2 только через два часа.",
+         f"- {cite('Журнал проб F03')} — SD1.\n- {cite('Журнал проб F03', 1)} — SD2.",
+         "Данных для сравнения через сутки недостаточно.", "Отметить результат SD2 через 24 часа.")
+
+
+def generate(destination: Path | str, *, with_analyses: bool = False) -> dict[str, Any]:
     """Publish a new vault with three environments, returning their IDs for a separate client."""
     target = Path(destination).expanduser().absolute()
     if target.exists() or target.is_symlink():
@@ -139,6 +171,8 @@ def generate(destination: Path | str) -> dict[str, Any]:
             "trip-lab": _trip(root, directions["personal"]),
             "scent-lab": _scent(root, directions["perfumery"], records["Кедр"]),
         }
+        if with_analyses:
+            _saved_examples(root, environments)
         vault.install_skills(root, language="ru")
         root.rename(target)
     return {"vault": str(target.resolve()), "directions": directions, "environments": environments}
@@ -147,9 +181,10 @@ def generate(destination: Path | str) -> dict[str, Any]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path, help="New vault directory")
+    parser.add_argument("--with-analyses", action="store_true", help="Include three saved local analyses with evidence")
     args = parser.parse_args()
     try:
-        result = generate(args.destination)
+        result = generate(args.destination, with_analyses=args.with_analyses)
     except FileExistsError as exc:
         parser.error(str(exc))
     print(json.dumps(result, ensure_ascii=False, indent=2))

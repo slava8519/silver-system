@@ -197,6 +197,9 @@ class PackagingTests(unittest.TestCase):
                 self.assertIn("second_brain/web/tokens.css", names)
                 self.assertIn("second_brain/web/base.css", names)
                 self.assertIn("second_brain/web/intake/intake-people.css", names)
+                self.assertIn("second_brain/web/environments/environments.css", names)
+                self.assertIn("second_brain/web/environments/editor.js", names)
+                self.assertIn("second_brain/web/environments/view.js", names)
                 self.assertIn("second_brain/web/shared/messages/common.en.js", names)
                 self.assertNotIn("second_brain/web/workspace.css", names)
                 self.assertNotIn("second_brain/web/app.css", names)
@@ -281,6 +284,8 @@ with webserver.server(Path({str(vault)!r}), port=0, mode="work") as httpd:
             ("/", 200, "workspace.js"),
             ("/tokens.css", 200, "--paper"),
             ("/base.css", 200, "body"),
+            ("/environments/environments.css", 200, ".environment-catalog"),
+            ("/environments/question.js", 200, "promptText"),
             ("/en", 200, "Second Brain"),
             ("/en/", 200, "Second Brain"),
             ("/en/workspace.html", 200, "Second Brain"),

@@ -7,7 +7,7 @@ import unicodedata
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Iterable, Optional
 
-from . import query_parser, search_index
+from . import card_names, query_parser, search_index
 from .line_reader import MAX_READ_LINES as _MAX_READ_LINES, read_lines as read_lines
 from .search_index import rebuild
 from .search_sections import visible_body_lines as visible_body_lines
@@ -267,11 +267,16 @@ def _unified_results(
     path_prefix: str | None = None,
     hits_per_file: int = 1,
     include_snapshots: bool = False,
+    separate_cards: bool = False,
 ) -> sqlite3.Cursor:
     db.row_factory = sqlite3.Row
     placeholders = ",".join("?" for _ in doc_types)
     extra_clauses: list[str] = []
     extra_params: list[Any] = []
+    if separate_cards:
+        # A match on the document title or alias alone must not pick an unrelated source line.
+        extra_clauses.append("""(d.type NOT IN ('note','direction','project') OR
+                             (l.kind IS NOT 'title' AND bm25(fragments, 0.0, 0.0, 0.0, 1.0) < 0.0))""")
     if not include_snapshots:
         extra_clauses.append("(d.type != 'original' OR d.is_snapshot = 0)")
     if path_filter is not None:
@@ -441,6 +446,7 @@ def unified_search_page(
     hits_per_file: int = 1,
     include_snapshots: bool = False,
     warnings: Any = None,
+    separate_cards: bool = False,
 ) -> dict[str, Any]:
     """Search across all indexed vault scopes and return a paginated result with totalMatching."""
     history_clause, direction_ids, doc_types, demote_originals, norm_path, norm_prefix = _validate_unified_args(
@@ -448,9 +454,10 @@ def unified_search_page(
         path, path_prefix, hits_per_file, include_snapshots,
     )
     if not doc_types:
-        return {"items": [], "total": 0, "totalMatching": 0, "offset": offset, "truncated": False}
+        return {"items": [], "total": 0, "totalMatching": 0, "offset": offset, "truncated": False,
+                **({"cards": []} if separate_cards else {})}
     parsed = query_parser.parse_query(query)
-    if not parsed.strict_expr:
+    if not parsed.strict_expr and not separate_cards:
         return {"items": [], "total": 0, "totalMatching": 0, "offset": offset, "truncated": False}
 
     root = Path(root).expanduser().resolve()
@@ -491,14 +498,23 @@ def unified_search_page(
                 path_prefix=norm_prefix,
                 hits_per_file=hits_per_file,
                 include_snapshots=include_snapshots,
+                separate_cards=separate_cards,
             )
 
         page = _Page(offset, limit, hits_per_file, include_snapshots)
         fallback = parsed.multi_term and match_mode == "any"
-        page.add(fetch(parsed.strict_expr, strict=parsed.multi_term), merging=fallback)
-        if fallback and not (parsed.has_or and page.total):
-            page.add(fetch(parsed.fallback_expr, strict=False), merging=True)
-        return page.result(db)
+        if parsed.strict_expr:
+            page.add(fetch(parsed.strict_expr, strict=parsed.multi_term), merging=fallback)
+            if fallback and not (parsed.has_or and page.total):
+                page.add(fetch(parsed.fallback_expr, strict=False), merging=True)
+        result = page.result(db)
+        if separate_cards:
+            result["cards"] = card_names.matching_cards(
+                db, query, doc_types, limit, parsed=parsed,
+                directions=direction_ids, path=norm_path, prefix=norm_prefix,
+            )
+            card_names.add_hit_revisions(root, db, result["items"])
+        return result
 
     try:
         with search_index.unified_current(root) as (db, _):

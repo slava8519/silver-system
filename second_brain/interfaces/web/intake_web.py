@@ -74,6 +74,7 @@ def intake_or_people_route(
     *,
     request_path: str,
     language: str,
+    original_path_decoded: bool = False,
 ) -> tuple[int, Any, str, str | None] | None:
     if path == "/api/inbox":
         return (
@@ -144,7 +145,9 @@ def intake_or_people_route(
         start = max(1, int(params.get("start", 1)))
         rel_param = params.get("path")
         if not source_id and rel_param:
-            rel_clean = unquote(rel_param)
+            # HTTP query parameters have already passed through parse_qs. A
+            # literal "%20" in a filename must not resolve to a different file.
+            rel_clean = rel_param if original_path_decoded else unquote(rel_param)
             if not evidence.is_original_path(rel_clean):
                 raise ValueError("Укажите сохранённый текст в Sources/Originals/ или Sources/Extracted/.")
             all_lines = evidence.original_lines(root, PurePosixPath(rel_clean))

@@ -109,6 +109,8 @@
 
 @media (max-width: 900px) {
   .overview-layout { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .overview-layout .overview-sidebar { display: contents; }
+  .overview-sidebar .overview-attention { grid-row: 1; }
   .overview-commands .work-heading { max-width: none; }
 }
 @media (max-width: 680px) {
@@ -203,5 +205,6 @@
 .overview-commands-fold { padding: 14px 18px; }
 .overview-commands-fold > summary { font: 600 15px/1.4 var(--sans); color: var(--work-ink); cursor: pointer; }
 .overview-commands-fold[open] > summary { margin-bottom: 10px; }
+.overview-commands-fold > .work-tools { margin-bottom: 12px; font-size: 14px; }
 .overview-commands-fold .overview-commands { padding: 0; border: 0; background: transparent; }
 .overview-commands-fold .overview-commands > .work-heading { display: none; }

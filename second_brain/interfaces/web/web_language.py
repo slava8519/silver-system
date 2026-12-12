@@ -73,9 +73,11 @@ def english_response(path: str, data: Mapping[str, Any]) -> dict[str, Any]:
         result["evidenceWarning"] = english_message(data["evidenceWarning"])
     if path == "/api/check" and isinstance(data.get("issues"), dict):
         result["issues"] = {**data["issues"], "items": [_warning(w) for w in data["issues"]["items"]]}
-    if path == "/api/record" and "warnings" in (data.get("projectUpdates") or {}):
-        updates = data["projectUpdates"]
-        result["projectUpdates"] = {**updates, "warnings": [_warning(w) for w in updates["warnings"]]}
+    if path == "/api/record":
+        for key in ("projectUpdates", "environment", "analysis"):
+            if "warnings" in (data.get(key) or {}):
+                updates = data[key]
+                result[key] = {**updates, "warnings": [_warning(w) for w in updates["warnings"]]}
     if path == "/api/plan" and isinstance(data.get("weeklyReviewError"), str):
         result["weeklyReviewError"] = english_message(data["weeklyReviewError"])
     if path == "/api/plan/scenario/preview" and "rows" in data:

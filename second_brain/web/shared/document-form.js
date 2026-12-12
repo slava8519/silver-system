@@ -4,7 +4,8 @@ import {guardEditor, openEditorDialog} from "./editor-dialog.js";
 
 // A card and a report have different write operations, but share a draft, revision
 // check, conflict review and save lifecycle. Values are those of the displayed controls.
-export function documentForm(ui, {form, fields, original, read, valuesOf, save, onSaved, dialog, cancel, saveLabel = uiText("Сохранить")}) {
+export function documentForm(ui, {form, fields, original, read, valuesOf, save, onSaved, dialog, cancel, reconcile,
+  saveLabel = uiText("Сохранить")}) {
   const {node, button, notice} = ui;
   const entries = Object.entries(fields);
   const values = () => Object.fromEntries(entries.map(([key, field]) => [key, field.value]));
@@ -40,9 +41,14 @@ export function documentForm(ui, {form, fields, original, read, valuesOf, save, 
     if (differences.childElementCount === 1) differences.append(node("p", "muted", uiText("Изменились другие данные файла.")));
     reviewing = true;
     feedback.append(differences, button(uiText("Сверил с файлом — продолжить правку"), "button button-secondary", () => {
+      const warnings = [];
       for (const [key, field] of entries) {
-        if (field.value === mergeBase[key] && field.value !== current[key]) {
-          field.value = current[key];
+        if (field.value === current[key] || mergeBase[key] === current[key]) continue;
+        const change = field.value === mergeBase[key] ? {value: current[key]} :
+          reconcile?.({key, draft: field.value, base: mergeBase[key], current: current[key]});
+        if (change?.warning) warnings.push(notice(change.warning));
+        if (change?.value !== undefined && change.value !== field.value) {
+          field.value = change.value;
           field.dispatchEvent(new Event("input", {bubbles:true}));
         }
       }
@@ -51,6 +57,7 @@ export function documentForm(ui, {form, fields, original, read, valuesOf, save, 
       reviewing = false;
       submit.disabled = false;
       feedback.replaceChildren(node("p", "muted", uiText("Проверьте текст и сохраните правку.")));
+      if (warnings.length) feedback.append(...warnings, differences);
     }));
   }
 

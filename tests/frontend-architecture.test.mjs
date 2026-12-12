@@ -1498,6 +1498,7 @@ export async function findUiPolishViolations(webDir, baseline) {
 export const CANONICAL_CSS_FILES = [
   "base.css",
   "docs/about.css",
+  "environments/environments.css",
   "gantt/gantt-panels.css",
   "gantt/gantt.css",
   "gantt/okr.css",
@@ -2042,7 +2043,7 @@ test("frontend CSS custom properties, !important, raw hex, dead CSS classes, and
   assert.deepEqual(darkThemeLeaks, [], `Dark theme selectors must be scoped inside @media screen: ${JSON.stringify(darkThemeLeaks)}`);
 
   const cssLayout = await findCssConsolidationViolations(WEB_DIR);
-  assert.equal(cssLayout.actualCount, 11, `Expected strictly 11 CSS files, found ${cssLayout.actualCount}`);
+  assert.equal(cssLayout.actualCount, 12, `Expected strictly 12 CSS files, found ${cssLayout.actualCount}`);
   assert.deepEqual(cssLayout.extraCssFiles, [], `Unexpected CSS files: ${JSON.stringify(cssLayout.extraCssFiles)}`);
   assert.deepEqual(cssLayout.missingCssFiles, [], `Missing canonical CSS files: ${JSON.stringify(cssLayout.missingCssFiles)}`);
   assert.deepEqual(cssLayout.nonCanonicalBreakpoints, [], `Non-canonical @media width breakpoints: ${JSON.stringify(cssLayout.nonCanonicalBreakpoints)}`);
@@ -2283,7 +2284,7 @@ test("ratchet rejects synthetic CSS custom property defects, !important, raw hex
 
       const cssLayout = await findCssConsolidationViolations(webDir);
       assert.deepEqual(cssLayout.extraCssFiles, ["style.css", "ui-polish.css"]);
-      assert.equal(cssLayout.missingCssFiles.length, 11);
+      assert.deepEqual(cssLayout.missingCssFiles, CANONICAL_CSS_FILES);
     },
   );
 });

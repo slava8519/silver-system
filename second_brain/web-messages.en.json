@@ -1,4 +1,11 @@
 {
+  "Раздел «{0}» повторяется. Проверьте Markdown.": "The “{0}” section appears more than once. Check the Markdown.",
+  "Для связи разбора укажите ровно одну строку «- environment: ID» в разделе связей.": "Include exactly one “- environment: ID” line in the Links section to link this analysis.",
+  "Проверьте строки «- project: ID» в разделе связей.": "Check the “- project: ID” lines in Links and verification.",
+  "Заполните назначение, границы и источники окружения.": "Add the purpose, scope and sources of this environment.",
+  "Оставьте один маркер заметки — environment/v1 или analysis/v1.": "Keep one note marker, either environment/v1 or analysis/v1.",
+  "Не найдено однозначное окружение с ID {0}.": "Could not identify a unique environment with ID {0}.",
+  "Не найден однозначный проект с ID {0}.": "Could not identify a unique project with ID {0}.",
   "ID в правиле не совпадает с направлением.": "The ID in the rule does not match the area ID.",
   "ID источника не соответствует сохранённому оригиналу.": "The source ID does not match the archived original.",
   "ID квартального архива изменился.": "The quarterly archive ID has changed.",

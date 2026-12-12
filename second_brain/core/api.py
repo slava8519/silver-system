@@ -13,6 +13,10 @@ from .brief import owner_context as owner_context
 from .brief import page as page
 from .brief import record as record
 from .brief import result_limit as result_limit
+from .environment_notes import NOTE_MARKERS as NOTE_MARKERS
+from .environment_notes import note_references as note_references
+from .environment_notes import note_role as note_role
+from .environment_notes import parse_note as parse_note
 from .fs_ops import ConflictError as ConflictError
 from .fs_ops import UnmanagedMarkdown as UnmanagedMarkdown
 from .fs_ops import UnsupportedSchema as UnsupportedSchema
@@ -78,6 +82,10 @@ __all__ = [
     "HistoryMode",
     "KINDS",
     "MAX_LIMIT",
+    "NOTE_MARKERS",
+    "note_references",
+    "note_role",
+    "parse_note",
     "PERSON_STATUSES",
     "PlanRow",
     "PrivacyMode",

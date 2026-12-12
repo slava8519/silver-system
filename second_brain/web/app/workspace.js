@@ -79,8 +79,10 @@ async function renderRoute(ctx) {
       const byId = new Map(data.records.map(r => [r.id, r]));
       const directions = data.records.filter(r => r.type === "direction");
       main.replaceChildren();
-      if (page === "records") recordsPage(main, {data, byId, directions}, params);
-      else await overviewPage(main, {data, directions, api, render});
+      if (page === "records") {
+        const openRecord = (host, id) => recordPage(host, pageCtx, id, new URLSearchParams(), version);
+        await recordsPage(main, {data, byId, directions, openRecord}, params);
+      } else await overviewPage(main, {data, directions, api, render});
     }
     if (version !== getPageVersion()) return;
     document.title = (main.querySelector("h1")?.textContent || uiText("Хранилище")) + uiText(" · Второй мозг");

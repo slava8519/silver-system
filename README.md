@@ -18,6 +18,8 @@ Second Brain is a local-first Markdown knowledge base, planning workspace, and M
 
 ## Key capabilities
 
+- **Environments in the dashboard.** In Cards, group sources and objects, link projects, prepare a question for your AI client and review saved analyses with evidence. Compare notes directly for one-off questions. [Web workflow](docs/guide.en.md#environments-in-the-dashboard)
+
 - **Digital environments.** Ask [brain-environment](.agents/skills/brain-environment/SKILL.md) to link a vault note to approved MCP sources, preview a client configuration change, verify a tool catalog, or undo a change. Supports Codex, Claude Code and Antigravity. [Client setup and limits](.agents/skills/brain-environment/references/clients.md) · [Getting started](docs/guide.en.md#digital-environments-and-the-analyst)
 
 - **Cross-source analysis.** Use [brain-analyze](.agents/skills/brain-analyze/SKILL.md) to compare documents or observations and check explanations against sources. An optional environment note connects a direction to approved MCP data sources in your AI client. Try [three local examples](docs/guide.en.md#digital-environments-and-the-analyst) or run the separate [Git, metrics and logs lab](lab/analyst/README.md).

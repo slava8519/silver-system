@@ -1,5 +1,7 @@
-import {uiText} from "../shared/i18n.js";
+import {catalogSearchText, uiText} from "../shared/i18n.js";
 import {editorDialogOpen} from "../shared/editor-dialog.js";
+import {originalURL} from "../shared/note-links.js";
+import {environmentsURL, isAnalysis, isEnvironment, userAliases} from "../shared/environment.js";
 
 const TYPE_LABELS = () => ({
   direction: uiText("Направление"),
@@ -19,8 +21,13 @@ const TYPE_LABELS = () => ({
 
 export function searchResultRoute(item) {
   const labels = TYPE_LABELS();
-  const kindLabel = labels[item.type] || item.type || "Markdown";
+  const kindLabel = isEnvironment(item) ? uiText("Окружение") : isAnalysis(item) ? uiText("Разбор")
+    : labels[item.type] || item.type || "Markdown";
   const line = Number.isSafeInteger(item.start) && item.start > 0 ? item.start : null;
+  if (item.type === "original" || item.path?.startsWith("Sources/")) {
+    const href = originalURL(item.path, line);
+    return {href: href || "#overview", external: Boolean(href), kindLabel: uiText("Оригинал")};
+  }
   if (item.type === "person" && item.id) {
     return {href: "#person/" + encodeURIComponent(item.id), external: false, kindLabel};
   }
@@ -42,17 +49,16 @@ export function searchResultRoute(item) {
     return {href: "/source/" + encodeURIComponent(item.id) + "?" + query, external: true, kindLabel};
   }
   if ((item.type === "direction" || item.type === "project" || item.type === "note") && item.id) {
-    const query = line ? "?" + new URLSearchParams({line: String(line)}) : "";
-    return {href: "#record/" + encodeURIComponent(item.id) + query, external: false, kindLabel};
+    const query = new URLSearchParams();
+    if (line) query.set("line", String(line));
+    if (line && item.revision) {
+      query.set("revision", item.revision);
+      query.set("via", "search");
+    }
+    return {href: "#record/" + encodeURIComponent(item.id) + (query.size ? "?" + query : ""), external: false, kindLabel};
   }
   if (item.type === "inbox" && item.path) {
     return {href: "#inbox?" + new URLSearchParams({path: item.path}), external: false, kindLabel};
-  }
-  if (item.type === "original" && item.path) {
-    const match = /^Sources\/Originals\/([a-f0-9]{64})\.(?:md|txt)$/i.exec(item.path);
-    if (match) {
-      return {href: "/original/" + match[1] + (line ? "?start=" + line : ""), external: true, kindLabel};
-    }
   }
   if (item.path) {
     const query = new URLSearchParams({path: item.path});
@@ -71,6 +77,7 @@ export function quickCommands({go, onToggleTheme} = {}) {
     {id: "nav-suggestions", title: uiText("Предложения: проекты и КР"), keywords: "suggestions candidates предложения кандидаты проекты кр okr", group: uiText("Разделы"), run: () => go("#offplan-gantt?tab=suggestions")},
     {id: "nav-reports", title: uiText("Отчёты"), keywords: "reports templates series отчёты шаблоны", group: uiText("Разделы"), run: () => go("#reports")},
     {id: "nav-records", title: uiText("Карточки"), keywords: "records cards notes направления заметки карточки", group: uiText("Разделы"), run: () => go("#records")},
+    {id: "nav-environments", title: uiText("Окружения"), keywords: "environment environments цифровые окружения аналитик", group: uiText("Разделы"), run: () => go(environmentsURL())},
     {id: "nav-people", title: uiText("Люди"), keywords: "people teams люди команда", group: uiText("Разделы"), run: () => go("#people")},
     {id: "nav-map", title: uiText("Карта связей"), keywords: "map graph relations карта связи", group: uiText("Разделы"), run: () => go("#map")},
     {id: "act-check", title: uiText("Проверить хранилище"), keywords: "check audit integrity диагностика проверка", group: uiText("Действия"), run: () => go("#check")},
@@ -129,7 +136,11 @@ function createPaletteElements(container, node, button, onOpen, onClose) {
   head.append(node("span", "palette-search-icon", "⌕"), input, closeBtn);
 
   const list = node("div", "palette-results");
+  list.id = "palette-results";
   list.setAttribute("role", "listbox");
+  input.setAttribute("role", "combobox");
+  input.setAttribute("aria-controls", list.id);
+  input.setAttribute("aria-autocomplete", "list");
   const status = node("p", "palette-status");
   status.setAttribute("role", "status");
   const foot = node("div", "palette-foot");
@@ -140,10 +151,11 @@ function createPaletteElements(container, node, button, onOpen, onClose) {
   return {doc, trigger, dialog, input, list, status};
 }
 
-function renderPaletteEntries(node, list, status, items, message, onHover, onExecute) {
+function renderPaletteEntries(node, list, status, items, message, onHover, onExecute, requireChoice) {
   list.replaceChildren();
   status.textContent = message;
   if (!items.length) return -1;
+  const selected = requireChoice ? -1 : 0;
   let lastGroup = "";
   items.forEach((entry, index) => {
     if (entry.group && entry.group !== lastGroup) {
@@ -151,10 +163,12 @@ function renderPaletteEntries(node, list, status, items, message, onHover, onExe
       list.append(node("div", "palette-group-title", entry.group));
     }
     const option = node("button", "palette-option");
+    option.id = "palette-result-" + index;
     option.type = "button";
+    option.tabIndex = -1;
     option.setAttribute("role", "option");
-    option.setAttribute("aria-selected", String(index === 0));
-    if (index === 0) option.classList.add("is-active");
+    option.setAttribute("aria-selected", String(index === selected));
+    if (index === selected) option.classList.add("is-active");
     const main = node("div", "palette-option-main");
     const titleRow = node("div", "palette-option-top");
     titleRow.append(node("span", "palette-option-title", entry.title));
@@ -163,23 +177,46 @@ function renderPaletteEntries(node, list, status, items, message, onHover, onExe
     if (entry.meta) main.append(node("div", "palette-option-meta", entry.meta));
     if (entry.snippet) main.append(node("div", "palette-option-snippet", entry.snippet));
     option.append(main);
-    option.addEventListener("mouseenter", () => onHover(index));
+    if (!requireChoice) option.addEventListener("mouseenter", () => onHover(index));
+    option.addEventListener("focus", () => onHover(index));
     option.addEventListener("click", () => onExecute(entry));
     list.append(option);
   });
-  return 0;
+  return selected;
+}
+
+function cardMatches(cards, query, go) {
+  const term = catalogSearchText(query);
+  const exact = cards.filter(card => [card.title, ...userAliases(card)].some(value => catalogSearchText(value) === term));
+  const repeatedTitle = new Set(cards.map(card => catalogSearchText(card.title))).size < cards.length;
+  const requireChoice = repeatedTitle || exact.length > 1 || cards.filter(isEnvironment).length > 1;
+  const entries = cards.map(card => {
+    const {href, kindLabel} = searchResultRoute(card);
+    const area = card.directionTitle || (card.direction ? uiText("Направление не найдено") : uiText("Без направления"));
+    const sameName = cards.some(other => other !== card && catalogSearchText(other.title) === catalogSearchText(card.title)
+      && catalogSearchText(other.directionTitle) === catalogSearchText(card.directionTitle));
+    return {
+      title: card.title,
+      badge: kindLabel,
+      meta: [card.type !== "direction" && area, sameName && (card.path || card.id)].filter(Boolean).join(" · "),
+      group: uiText("Названия и другие имена"),
+      run: () => go(href)
+    };
+  });
+  return {entries, requireChoice};
 }
 
 function mapSearchHits(items, go) {
   return (items || []).map(item => {
     const route = searchResultRoute(item);
-    const locationText = [item.path, item.start ? uiText("строка ") + item.start : ""].filter(Boolean).join(" · ");
+    const showLine = item.start && (route.href.startsWith("#record") || route.href.startsWith("/original/"));
+    const locationText = [item.path, !showLine && item.start ? uiText("строка ") + item.start : ""].filter(Boolean).join(" · ");
     return {
-      title: item.title || item.path || uiText("Без названия"),
+      title: (showLine ? uiText("К строке ") + item.start + " · " : "") + (item.title || item.path || uiText("Без названия")),
       badge: route.kindLabel,
       meta: item.planTitle ? item.planTitle + " · " + locationText : locationText,
       snippet: item.text || "",
-      group: uiText("Записи хранилища"),
+      group: uiText("Совпадения в тексте"),
       run: () => {
         if (route.external) globalThis.window?.open?.(route.href, "_blank", "noopener");
         else go(route.href);
@@ -193,15 +230,19 @@ function bindPaletteEvents(doc, dialog, input, state, actions) {
     if (state.timer !== null) clearTimeout(state.timer);
     const value = input.value;
     if (!value.trim()) { actions.runQuery(""); return; }
+    // A previous result must not remain actionable while a new query is debounced.
+    state.searchSeq++;
+    actions.clear();
     state.timer = setTimeout(() => { state.timer = null; actions.runQuery(value); }, 130);
   });
   dialog.addEventListener("keydown", event => {
+    if (event.isComposing || (event.key === "Enter" && event.target?.classList?.contains("palette-esc"))) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
       actions.setActive(state.activeIndex + 1);
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
-      actions.setActive(state.activeIndex - 1);
+      actions.setActive(state.activeIndex < 0 ? -1 : state.activeIndex - 1);
     } else if (event.key === "Enter") {
       if (state.activeIndex >= 0 && state.entries[state.activeIndex]) {
         event.preventDefault();
@@ -238,6 +279,7 @@ export function mountCommandPalette(container, ui) {
   function setActive(index) {
     if (!state.entries.length) { state.activeIndex = -1; return; }
     state.activeIndex = ((index % state.entries.length) + state.entries.length) % state.entries.length;
+    input.setAttribute("aria-activedescendant", "palette-result-" + state.activeIndex);
     const buttons = list.querySelectorAll?.(".palette-option") || [];
     buttons.forEach((btn, i) => {
       const active = i === state.activeIndex;
@@ -253,9 +295,11 @@ export function mountCommandPalette(container, ui) {
     entry.run();
   }
 
-  function display(items, message = "") {
+  function display(items, message = "", requireChoice = false) {
     state.entries = items;
-    state.activeIndex = renderPaletteEntries(node, list, status, items, message, setActive, execute);
+    state.activeIndex = renderPaletteEntries(node, list, status, items, message, setActive, execute, requireChoice);
+    if (state.activeIndex < 0) input.removeAttribute("aria-activedescendant");
+    else input.setAttribute("aria-activedescendant", "palette-result-" + state.activeIndex);
   }
 
   async function runQuery(raw) {
@@ -274,10 +318,16 @@ export function mountCommandPalette(container, ui) {
     }
     status.textContent = uiText("Ищем по хранилищу…");
     try {
-      const response = await api("search?" + new URLSearchParams({q, limit: "12"}));
+      const response = await api("search?" + new URLSearchParams({q, limit: "12", cards: "1"}));
       if (seq !== state.searchSeq || !dialog.open) return;
-      const combined = [...mapSearchHits(response.items, go), ...matchedCmds.slice(0, 4)];
-      display(combined, combined.length ? "" : uiText("Ничего не найдено по запросу «") + q + uiText("»."));
+      const cards = cardMatches(response.cards || [], q, go);
+      const exactCommand = matchedCmds.find(cmd => catalogSearchText(cmd.title) === catalogSearchText(q));
+      const suggestions = matchedCmds.filter(cmd => cmd !== exactCommand).slice(0, 4);
+      const combined = [...cards.entries, ...mapSearchHits(response.items, go), ...suggestions];
+      if (exactCommand) combined.unshift(exactCommand);
+      const message = cards.requireChoice ? uiText("Выберите карточку по названию и направлению.")
+        : combined.length ? "" : uiText("Ничего не найдено по запросу «") + q + uiText("».");
+      display(combined, message, cards.requireChoice);
     } catch (error) {
       if (seq !== state.searchSeq) return;
       display(matchedCmds, error?.message || uiText("Не удалось выполнить поиск."));
@@ -288,6 +338,7 @@ export function mountCommandPalette(container, ui) {
     if (dialog.open || editorDialogOpen() || doc?.querySelector?.("dialog[open]")) return;
     state.returnFocus = doc?.activeElement || trigger;
     input.value = "";
+    input.setAttribute("aria-expanded", "true");
     if (typeof dialog.showModal === "function") dialog.showModal();
     else dialog.open = true;
     runQuery("");
@@ -295,6 +346,7 @@ export function mountCommandPalette(container, ui) {
   }
 
   function close(restoreFocus = true) {
+    input.setAttribute("aria-expanded", "false");
     if (state.timer !== null) { clearTimeout(state.timer); state.timer = null; }
     state.searchSeq += 1;
     if (dialog.open) {
@@ -305,6 +357,7 @@ export function mountCommandPalette(container, ui) {
     state.returnFocus = null;
   }
 
-  bindPaletteEvents(doc, dialog, input, state, {setActive, execute, runQuery, open, close});
+  const clear = () => display([], uiText("Ищем по хранилищу…"));
+  bindPaletteEvents(doc, dialog, input, state, {setActive, execute, runQuery, open, close, clear});
   return {trigger, dialog, open, close, runQuery};
 }

@@ -13,7 +13,7 @@ from ...inbox.api import Batch, Capture, Inbox, Routing, inbox_activity
 from ...people.api import People
 from ...planning.api import Planning
 from ...projects.api import close_desk, direction_overview, read_updates, write_update
-from ...search.api import RelationMap, WorkspaceQuery, unified_search
+from ...search.api import RelationMap, WorkspaceQuery, unified_search_page
 from ...vault.api import Workspace, check_vault, overview_attention, promote_to_project, rotate
 
 
@@ -26,9 +26,16 @@ def unified_search_payload(root: Path, params: Mapping[str, str]) -> dict[str, A
     limit = max(1, min(limit, 30))
     scope_raw = (params.get("scope") or "").strip()
     scopes = [part.strip() for part in scope_raw.split(",") if part.strip()] if scope_raw else None
+    separate = params.get("cards") == "1"
+    result: dict[str, Any] = {"query": query, "items": [], "vaultName": root.name, "root": str(root)}
+    if separate:
+        result["cards"] = []
     if not query:
-        return {"query": "", "items": [], "vaultName": root.name, "root": str(root)}
-    items = unified_search(root, query, limit=limit, scopes=scopes)
+        return result
+    page = unified_search_page(root, query, limit=limit, scopes=scopes, separate_cards=separate)
+    items = page["items"]
+    if separate:
+        result["cards"] = page["cards"]
     task_ids = {item["id"] for item in items if item.get("type") == "task" and item.get("id")}
     task_plans: dict[str, dict[str, Any]] = {}
     task_projects: dict[str, str] = {}
@@ -58,7 +65,7 @@ def unified_search_payload(root: Path, params: Mapping[str, str]) -> dict[str, A
             elif tid in task_projects:
                 entry["projectId"] = task_projects[tid]
         enriched.append(entry)
-    return {"query": query, "items": enriched, "vaultName": root.name, "root": str(root)}
+    return {**result, "items": enriched}
 
 
 def _post_stream_or_promote(root: Path, path: str, data: Mapping[str, Any]) -> tuple[int, dict[str, Any]] | None:
@@ -199,7 +206,7 @@ def _get_record_route(vault: Workspace, params: Mapping[str, str]) -> tuple[int,
     if "path" in params:
         target = params["path"]
         try:
-            record = vault.linked_record(target, short=params.get("short") == "1", current=current)
+            record = vault.record_view(path=target, short=params.get("short") == "1", current=current)
         except FileNotFoundError:
             if vault.root.is_dir():
                 message = f"Документ «{target}» не найден. Проверьте имя или путь в исходной записи."
@@ -207,7 +214,7 @@ def _get_record_route(vault: Workspace, params: Mapping[str, str]) -> tuple[int,
                 message = "Хранилище недоступно. Проверьте, на месте ли его папка."
             return 404, {"error": message}
     elif params.get("id"):
-        record = vault.get_record(
+        record = vault.record_view(
             params["id"],
             current=current,
             revision=params.get("revision"),

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping, Sequence, TypedDict
 
 from ..core import brief, storage
+from ..core.api import NOTE_MARKERS, note_role, parse_note
 from ..core.text_utils import normalize
 from ..core.types import Record
 from ..planning import api as planning
@@ -24,8 +25,9 @@ GROUPS = {
 SPECIAL = {"unassigned": "Без направления", "broken": "Направление не найдено"}
 LABELS = {
     "direction": {"project": "Проекты направления", "note": "Заметки направления", "task": "Работы направления"},
-    "project": {"direction": "Направление проекта", "task": "Работы проекта", "plan": "Включён в планы"},
-    "note": {"direction": "Направление заметки"},
+    "project": {"direction": "Направление проекта", "task": "Работы проекта", "plan": "Включён в планы",
+                "note": "Окружения"},
+    "note": {"direction": "Направление заметки", "project": "Связанные проекты"},
     "task": {"direction": "В направлении", "project": "В проекте", "plan": "Входит в планы"},
     "plan": {"project": "Проекты плана", "task": "Работы плана"},
 }
@@ -55,6 +57,7 @@ class Edge:
     relation: str
     source: Source
     snapshot: Snapshot | None = None
+    unresolved: bool = False
 
 
 def _plan_links(
@@ -132,7 +135,9 @@ class _Catalog:
             for key, paths in self.conflicts.items():
                 relative = [p.relative_to(self.root).as_posix() for p in paths]
                 self.issues[key] = {"path": relative[0], "message": storage.duplicate_message(relative)}
-            for path, record in unique:
+            rows = tuple(unique)
+            self.note_roles = {r["id"]: role for _, r in rows if (role := note_role(r))}
+            for path, record in rows:
                 self._add(path, record)
         self.broken = [key for key, target in self.direction_links.items()
                        if self.cards.get(target, {}).get("type") != "direction"]
@@ -143,9 +148,20 @@ class _Catalog:
         source: Source = {"id": key, "path": relative, "line": record["field_lines"]["title"], "revision": record["revision"]}
         card: Card = {"id": key, "type": kind, "title": record["title"], "path": relative, "source": source}
         self.cards[key] = card
-        self.aliases[key] = record["aliases"]
-        if record["aliases"]:
-            card["aliases"] = [alias[:brief.EXCERPT_LENGTH] for alias in record["aliases"][:2]]
+        role = self.note_roles.get(key)
+        if role:
+            card["noteRole"] = role
+            for target, row in parse_note(role, record["body"]).references.items():
+                ref: Source = {**source, "line": record["body_start"] + row}
+                if role == "environment":
+                    self._edge(card, target, "project", ref, "Проект", "Окружение")
+                else:
+                    self._edge(card, target, "note", ref, "Окружение", "Разбор",
+                               unresolved=self.note_roles.get(target) != "environment")
+        aliases = [a for a in record["aliases"] if not role or a not in NOTE_MARKERS]
+        self.aliases[key] = aliases
+        if aliases:
+            card["aliases"] = [alias[:brief.EXCERPT_LENGTH] for alias in aliases[:2]]
         if kind == "task":
             card["kind"] = "milestone" if record.get("task_kind") == "milestone" else "task"
         if kind == "plan":
@@ -202,11 +218,12 @@ class _Catalog:
 
     def _edge(
         self, card: Card, target: str, kind: str, source: Source,
-        forward: str, reverse: str, snapshot: Snapshot | None = None,
+        forward: str, reverse: str, snapshot: Snapshot | None = None, *, unresolved: bool = False,
     ) -> None:
         # Include the expected source type. A stale ID pointing at another kind is still a broken link.
-        self.edges[card["id"], card["type"]][kind].append(Edge(target, kind, forward, source, snapshot))
-        self.edges[target, kind][card["type"]].append(Edge(card["id"], card["type"], reverse, source))
+        self.edges[card["id"], card["type"]][kind].append(Edge(target, kind, forward, source, snapshot, unresolved))
+        if not unresolved:
+            self.edges[target, kind][card["type"]].append(Edge(card["id"], card["type"], reverse, source))
 
     def grouped_edges(self, card: Card) -> Mapping[str, Sequence[Edge]]:
         return self.edges.get((card["id"], card["type"]), {})
@@ -216,6 +233,8 @@ class _Catalog:
             yield from edges
 
     def label(self, card: Card, kind: str, edges: Sequence[Edge]) -> str:
+        if kind == "note" and card.get("noteRole"):
+            return "Разборы" if card["noteRole"] == "environment" else "Окружение"
         if card.get("status") == "closed":
             return {"task": "Работы на момент закрытия", "project": "Проекты на момент закрытия"}.get(kind, GROUPS[kind][1])
         if kind == "plan" and edges:
@@ -252,7 +271,7 @@ class _Catalog:
 
     def related(self, edge: Edge) -> Card:
         target = self.cards.get(edge.target)
-        if not target or target["type"] != edge.kind:
+        if edge.unresolved or not target or target["type"] != edge.kind:
             target = {"id": edge.target, "type": edge.kind, "path": None, "title": edge.target, "missing": True}
         item = {**target, "relation": edge.relation, "source": edge.source}
         if edge.snapshot is not None:

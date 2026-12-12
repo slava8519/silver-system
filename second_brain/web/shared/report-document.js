@@ -164,7 +164,7 @@ function markdownTable(header, rows, inline) {
 }
 
 // Keep comment and fence handling identical in the reader and in plain-text copies.
-function markdownLines(markdown) {
+export function markdownLines(markdown) {
   const lines = [];
   let fence = "", comment = false;
   for (let line of markdown.replace(/\r\n?/g, "\n").split("\n")) {

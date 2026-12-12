@@ -1,4 +1,5 @@
 import {boardURL} from "../gantt/gantt-okr-values.js";
+import {environmentsURL} from "../shared/environment.js";
 
 // A bookmark has no in-app predecessor. Return to the nearest enclosing view.
 export function parentView(hash) {
@@ -9,7 +10,13 @@ export function parentView(hash) {
     case "record":
       return id && query ? "#record/" + id : "#records";
     case "edit": return "#record/" + id;
-    case "new": return "#records";
+    case "new": return id === "environment" ? environmentsURL(params.get("direction")) : "#records";
+    case "records":
+      if (params.get("view") === "environments" && params.has("id")) {
+        params.delete("id");
+        return "#records?" + params;
+      }
+      return params.has("view") ? "#records" : "#overview";
     case "person": return "#people";
     case "people":
       if (params.has("team")) return "#people?view=teams";

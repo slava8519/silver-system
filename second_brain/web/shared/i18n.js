@@ -4,6 +4,8 @@ import { ganttMessages } from "./messages/gantt.en.js";
 import { intakePeopleMessages } from "./messages/intake-people.en.js";
 import { reportsMessages } from "./messages/reports.en.js";
 import { overviewMapMessages } from "./messages/overview-map.en.js";
+import { environmentMessages } from "./messages/environment.en.js";
+import { environmentEditorMessages } from "./messages/environment-editor.en.js";
 
 export const enMessages = {
   ...commonMessages,
@@ -11,6 +13,8 @@ export const enMessages = {
   ...intakePeopleMessages,
   ...reportsMessages,
   ...overviewMapMessages,
+  ...environmentMessages,
+  ...environmentEditorMessages,
 };
 
 export const english = globalThis.document?.documentElement?.lang?.split("-")[0] === "en";

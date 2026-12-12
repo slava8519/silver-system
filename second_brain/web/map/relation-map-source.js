@@ -11,13 +11,23 @@ export const countForms = {
 export const relationNumber = new Intl.NumberFormat(uiLocale);
 export const pathWith = (path, params) => params.size ? path + "?" + params : path;
 export const mapURL = fields => pathWith("#map", new URLSearchParams(fields));
-export const cardType = card => card.kind === "milestone" ? uiText("Веха") : typeNames[card.type] || card.type;
+export function cardType(card) {
+  if (card.noteRole === "environment") return uiText("Окружение");
+  if (card.noteRole === "analysis") return uiText("Разбор");
+  return card.kind === "milestone" ? uiText("Веха") : typeNames[card.type] || card.type;
+}
 
 // Only these captions are emitted as relation/group types by the map API.
 const relationCaptions = new Set([
   "Направления",
   "Проекты",
   "Заметки",
+  "Проект",
+  "Окружение",
+  "Разбор",
+  "Окружения",
+  "Разборы",
+  "Связанные проекты",
   "Задачи и вехи",
   "Планы",
   "Без направления",

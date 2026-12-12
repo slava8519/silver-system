@@ -9,6 +9,7 @@ import unicodedata
 
 from ..core import state_store, storage
 from ..projects.card_api import CardReader, FIELDS as FIELDS
+from .environments import add_environment_context
 
 
 class FolderSummary(TypedDict):
@@ -45,6 +46,19 @@ _LINKED_KINDS = {"People": ("person",), "Plans": ("plan",), "Reports": ("report_
 
 
 class Workspace(CardReader):
+    def record_view(
+        self, record_id: str = "", *, path: str | None = None, short: bool = False, current: bool = False,
+        line: int | None = None, revision: str | None = None,
+    ) -> dict[str, object]:
+        """Expand environment links for the selected card without enlarging the global catalogue."""
+        catalog = storage.HeaderCatalog()
+        if path is not None:
+            card = self.linked_record(path, short=short, current=current)
+        else:
+            card = self.get_record(record_id, current=current, line=line, revision=revision, catalog=catalog)
+        add_environment_context(self.root, card, catalog)
+        return card
+
     def context(self, *, directions: bool = False) -> dict[str, object]:
         context: dict[str, object] = {"name": self.root.name}
         if directions:

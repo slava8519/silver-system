@@ -1,77 +1,15 @@
 import {uiText} from "../shared/i18n.js";
 import {button, counted, labelled, link, node, notice, pageHead, recordURL, section} from "../shared/dom.js";
 import {obsidianOpenUrl} from "../shared/obsidian.js";
-import {renderSourceLines} from "../shared/source-lines.js";
+import {recordFacts, showRecordText} from "./record-reading.js";
 import {editorDialogOpen} from "../shared/editor-dialog.js";
-import {recordDocument, recordSection} from "../shared/record-document.js";
+import {displayRole, showEnvironment, streamEnvironments, visibleAliases} from "../environments/view.js";
 import {projectArchiveControl, projectEvents, projectUpdatesPanel} from "../overview/project-updates.js";
 import {editPage} from "./record-editor.js";
 
 export {editPage};
 
 const typeNames = {direction: uiText("Направление"), project: uiText("Проект"), note: uiText("Заметка")};
-const fields = {status: uiText("Статус"), projectStart: uiText("Согласованное начало"), due: uiText("Срок"), nextStep: uiText("Следующий шаг")};
-
-function fieldValue(record, key) {
-  const value = record[key];
-  if (!value) return node("span", "unknown-value", key === "projectStart" ? uiText("Не указано") : key === "nextStep" ? uiText("Не задан") : uiText("Не указан"));
-  if (!record.fieldSources?.[key]) return node("span", "", value);
-  const a = link(value, recordURL(record.id, {field: key}), "field-source");
-  a.title = record.fieldSources[key].path + uiText(" · строка ") + record.fieldSources[key].line;
-  return a;
-}
-
-function recordFacts(record) {
-  const facts = node("dl", "record-facts");
-  for (const [key, caption] of Object.entries(fields)) {
-    const wrap = node("div");
-    const dd = node("dd");
-    dd.append(fieldValue(record, key));
-    wrap.append(node("dt", "", caption), dd);
-    facts.append(wrap);
-  }
-  return facts;
-}
-
-function showRecordText(main, record, params, panel, meta) {
-  const selectedField = params.get("field");
-  const requestedLine = record.resolvedLine || Number(params.get("line"));
-  const outdated = !record.resolvedLine && params.has("revision") && params.get("revision") !== record.revision;
-  const selectedLine = record.fieldSources?.[selectedField]?.line ||
-    (!outdated && Number.isSafeInteger(requestedLine) && requestedLine > 0 && requestedLine <= record.raw.split(/\r?\n/).length
-      ? requestedLine : null);
-  if (outdated) panel.append(notice(uiText("Карточка изменилась после открытия обзора. Сверьте новую версию.")),
-    link(uiText("Вернуться к обзору"), "#overview", "text-link"));
-  if (selectedField && !selectedLine) panel.append(node("p", "muted", uiText("Поле сейчас не задано.")));
-  const sourceBox = node("details", "record-source");
-  sourceBox.open = Boolean(selectedLine) || params.get("source") === "1";
-  const sourceSummary = node("summary", "text-link", uiText("Исходник") + (selectedLine ? uiText(" · строка ") + selectedLine : ""));
-  sourceSummary.title = record.path;
-  sourceBox.append(sourceSummary, node("p", "record-path", record.path));
-  const sourceLines = renderSourceLines({raw: record.raw, path: record.path, selectedLine});
-  const lines = sourceLines.element;
-  function showSource() {
-    if (sourceBox.open) sourceLines.populate();
-  }
-  showSource();
-  sourceBox.addEventListener("toggle", showSource);
-  sourceBox.append(lines);
-  meta.append(sourceBox);
-  if (record.body?.trim()) {
-    const body = recordDocument(record, record.body, {link}, {omitTitle: record.title});
-    body.hidden = sourceBox.open;
-    sourceBox.addEventListener("toggle", () => { body.hidden = sourceBox.open; });
-    panel.append(body);
-  }
-  if (!record.body && !record.aliases?.length && record.type !== "project") panel.append(node("p", "muted", uiText("Текст карточки пока пуст.")));
-  if (selectedLine) {
-    sourceLines.scrollToHighlight();
-  } else if (params.get("section")) {
-    const heading = recordSection(main, params.get("section"));
-    if (heading) heading.scrollIntoView({block: "start"});
-    else meta.append(node("p", "muted", uiText("Раздел «") + params.get("section") + uiText("» не найден.")));
-  }
-}
 
 async function loadRecordRelations(main, ctx, record, id, version, areaLine) {
   const {api, getPageVersion} = ctx;
@@ -99,7 +37,7 @@ async function loadRecordRelations(main, ctx, record, id, version, areaLine) {
   const links = node("div", "record-list");
   for (const group of context.groups) {
     for (const child of group.items) {
-      if (!child.missing && (child.type === "project" || child.type === "note")) {
+      if (!child.missing && !record.environments?.some(row => row.id === child.id) && (child.type === "project" || child.type === "note")) {
         links.append(link(child.title, recordURL(child.id), "list-row record-row text-link"));
       }
     }
@@ -148,7 +86,7 @@ export async function recordPage(main, ctx, recordId, params, version, openEdito
   if (record.type === "markdown" && record.project_id) actions.push(link(uiText("К проекту"), recordURL(record.project_id), "text-link"));
   else if (record.type === "markdown" && record.direction) actions.push(link(uiText("К направлению"), recordURL(record.direction), "text-link"));
   if (record.type === "project") actions.unshift(link(uiText("Гант проекта"), "#project-gantt/" + encodeURIComponent(id), "button button-primary"));
-  const header = pageHead((typeNames[record.type] || "Markdown") + " · " + record.vaultName, record.title, ...actions);
+  const header = pageHead((displayRole(record) || typeNames[record.type] || "Markdown") + " · " + record.vaultName, record.title, ...actions);
   header.classList.add("record-head");
   main.replaceChildren(header);
   const panel = node("section", "work-panel record-panel");
@@ -159,7 +97,8 @@ export async function recordPage(main, ctx, recordId, params, version, openEdito
     areaLine.textContent = record.direction ? uiText("Направление · ") : uiText("Без направления");
     meta.append(areaLine);
   }
-  if (record.aliases?.length) meta.append(node("p", "muted", uiText("Другие названия · ") + record.aliases.join(", ")));
+  const aliases = visibleAliases(record);
+  if (aliases.length) meta.append(node("p", "muted", uiText("Другие названия · ") + aliases.join(", ")));
   const isStream = record.type === "project" || record.type === "direction";
   if (isStream) {
     meta.append(full
@@ -175,20 +114,13 @@ export async function recordPage(main, ctx, recordId, params, version, openEdito
         projectEvents(ui, record, true));
       panel.append(history, projectArchiveControl(ui, record, render));
     }
-    if (record.type === "project") {
-      panel.append(recordFacts(record));
-    } else if (record.nextStep) {
-      const facts = node("dl", "record-facts");
-      const wrap = node("div");
-      const dd = node("dd");
-      dd.append(fieldValue(record, "nextStep"));
-      wrap.append(node("dt", "", fields.nextStep), dd);
-      facts.append(wrap);
-      panel.append(facts);
-    }
+    if (record.type === "project" || record.nextStep) panel.append(recordFacts(record));
   }
   main.append(panel);
-  if (!isStream || full) showRecordText(main, record, params, panel, meta);
+  if (isStream && !full) streamEnvironments(record, panel, meta);
+  if (!isStream || full) {
+    if (!showEnvironment(record, ctx, params, header, panel, meta, full)) showRecordText(main, record, params, panel, meta);
+  }
   if (openEditor && edit.isConnected) await openCardEditor();
   await loadRecordRelations(main, ctx, record, id, version, areaLine);
 }

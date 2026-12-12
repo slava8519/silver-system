@@ -34,6 +34,13 @@ function bindNavigationListeners(main, render) {
     main.focus();
   });
   const scrollPositions = new WeakMap();
+  main.addEventListener("click", event => {
+    const row = event.target.closest("a[data-record-id]");
+    if (!row || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const catalogReturn = {hash: location.hash, id: row.dataset.recordId, y: window.scrollY,
+      listTop: row.closest(".record-list")?.scrollTop || 0};
+    history.replaceState({...history.state, catalogReturn}, "");
+  });
   window.navigation?.addEventListener("navigate", event => {
     const current = window.navigation.currentEntry;
     if (current && event.hashChange) scrollPositions.set(current, window.scrollY);
@@ -48,11 +55,20 @@ function bindNavigationListeners(main, render) {
   window.addEventListener("hashchange", event => {
     const navigate = async () => {
       const entry = window.navigation?.currentEntry;
+      const restore = history.state?.catalogReturn;
       main.focus({preventScroll: true});
       window.scrollTo(0, 0);
       await render();
       if (entry && entry === window.navigation.currentEntry && scrollPositions.has(entry)) {
         window.scrollTo(0, scrollPositions.get(entry));
+      }
+      if (restore && restore.hash === location.hash) {
+        const row = [...main.querySelectorAll("a[data-record-id]")].find(link => link.dataset.recordId === restore.id);
+        if (row) {
+          window.scrollTo(0, restore.y);
+          row.closest(".record-list").scrollTop = restore.listTop;
+          row.focus({preventScroll: true});
+        }
       }
     };
     if (!editorDialogOpen()) { navigate(); return; }
@@ -61,6 +77,24 @@ function bindNavigationListeners(main, render) {
     history.pushState(null, "", event.oldURL);
     leaveEditor(() => history.back());
   });
+}
+
+function adaptMobileNavigation(utilities, navigation) {
+  const narrow = window.matchMedia?.("(max-width: 680px)");
+  if (!narrow) return;
+  const tools = [...utilities.querySelectorAll(".about-link, .theme-switch, .language-switch")];
+  const mobile = node("div", "workspace-mobile-tools");
+  function adapt() {
+    if (narrow.matches) {
+      mobile.append(...tools);
+      navigation.append(mobile);
+    } else if (mobile.isConnected) {
+      utilities.append(...tools);
+      mobile.remove();
+    }
+  }
+  narrow.addEventListener?.("change", adapt);
+  adapt();
 }
 
 export function mountWorkspaceChrome(main, {api, go, render}) {
@@ -87,6 +121,7 @@ export function mountWorkspaceChrome(main, {api, go, render}) {
   const utilities = document.querySelector(".masthead-utilities");
   const themeControl = utilities ? mountThemeSwitch(utilities, {node, button}) : null;
   if (utilities) {
+    adaptMobileNavigation(utilities, navigation);
     mountCommandPalette(utilities, {
       node, button, api, go,
       onToggleTheme: () => {

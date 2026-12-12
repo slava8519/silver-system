@@ -56,6 +56,25 @@ class OverviewPageTests(unittest.TestCase):
         with TemporaryDirectory() as profile:
             self.browser_html("reports/new", profile, "report-source-draft.mjs")
 
+    def test_environment_and_analysis_round_trip_in_chromium(self) -> None:
+        for area in ("Управление ИТ-проектами", "Личное", "Парфюмерия"):
+            direction = storage.read_record(storage.create(self.root, "direction", area))["id"]
+            storage.create(self.root, "note", "Основание " + area, "Проверяемая запись.", direction=direction)
+        project = storage.read_record(storage.create(self.root, "project", "Проверка"))["id"]
+        with TemporaryDirectory() as profile:
+            ids = json.loads(self.browser_html("new/environment?project=" + project, profile, "environment-cards.mjs"))
+        self.assertEqual(len(set(ids)), 3)
+        rows = self.get("/api/record", id=project, view="current")["environments"]
+        self.assertEqual({row["id"] for row in rows}, set(ids))
+        for record_id in ids:
+            card = self.get("/api/record", id=record_id)
+            self.assertEqual(card["type"], "note")
+            self.assertIn("environment/v1", card["aliases"])
+            self.assertEqual(len(card["environment"]["analyses"]), 1)
+            self.assertIn("[Основание ", card["environment"]["sections"]["sources"])
+            self.assertIn("Дополнение", card["body"])
+        self.assertEqual(self.get("/api/check")["issues"]["total"], 0)
+
     def test_empty_states_leave_existing_overview_and_navigation_available(self):
         states = self.get("/api/direction-states")
         self.assertEqual((states["items"], states["total"], states["truncated"]), ([], 0, False))
@@ -127,6 +146,35 @@ class OverviewPageTests(unittest.TestCase):
         activity = self.get("/api/plan/activity")
         included = [p["id"] for p in activity["projects"] if any(link["explicitlyIncluded"] for link in p["plans"])]
         self.assertEqual(included, projects[:1])
+
+    def test_original_viewer_distinguishes_literal_percent_escapes_in_filenames(self) -> None:
+        parent = self.root / "Sources" / "Extracted"
+        parent.mkdir(parents=True, exist_ok=True)
+        (parent / "Shop%20A.txt").write_text("Header\nLiteral percent\n", encoding="utf-8")
+        (parent / "Shop A.txt").write_text("Header\nSpace only\n", encoding="utf-8")
+        doc = self.get("/original/", path="Sources/Extracted/Shop%20A.txt", start=2)
+        self.assertIn("Literal percent", doc)
+        self.assertNotIn("Space only", doc)
+        self.get("/original/", path="Sources/Extracted/../Private.txt", expected=400)
+
+    def test_environment_search_selection_mobile_and_nested_original_in_chromium(self) -> None:
+        source = self.root / "Sources" / "Originals" / "Import" / "Shop + 2.md"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text("Предисловие\nПробаМакетАнализ\n", encoding="utf-8")
+        for area, name in (("Личное", "Поездка"), ("Парфюмерия", "Наблюдения за пробами")):
+            direction = storage.read_record(storage.create(self.root, "direction", area))
+            storage.create(self.root, "note", name, "## Назначение\nСопоставить результаты.\n",
+                           aliases=["Сверка", "environment/v1"], direction=direction["id"])
+        proof = storage.read_record(storage.create(self.root, "note", "Правило", "Учебный магазин.\n"))
+        target = f"Правило.md#L{proof['body_start']}@"
+        body = ("## Границы\nУчебный магазин.\n\n## Источники\n"
+                f"[Актуальное правило]({target}{proof['revision']})\n\n[Старая ссылка]({target}{'0' * 64})\n")
+        storage.create(self.root, "note", "Учебный магазин", body, aliases=["environment/v1"])
+        for n in range(24):
+            storage.create(self.root, "note", "Проверка " + str(n) + " " + "LongTitle" * 7,
+                           aliases=["environment/v1"])
+        with TemporaryDirectory() as profile:
+            self.browser_html("records", profile, "environment-navigation.mjs")
 
     def test_back_from_source_and_gantt_restores_filtered_list(self):
         body = "\n".join(f"Проверка {i}" for i in range(150))
