@@ -1,19 +1,19 @@
 ---
 type: doc
 schema_version: 1
-updated: 2026-12-07
-status: proposed
+updated: 2026-12-12
+status: completed
 ---
 
 # План упрощения и оздоровления кодовой базы `second-brain`
 
-Этот документ фиксирует **архитектурное предложение (design proposal)** по снижению сложности и очистке технического долга в `second-brain`. Выполняется **до** внедрения новой функциональности из [плана развития надёжности (журнал операций, черновой слой, сверка синка)](scion-reliability-plan.md), чтобы новые подсистемы ложились уже на чистое, защищённое ядро.
+Волны 0–4 завершены. Исходные замеры и последовательность работ ниже относятся к версии `34bd13b`. Ссылки на удалённые и перемещённые модули ведут к этой версии. Актуальные границы пакетов описаны в [следующем плане](backend-simplification-plan-v2.md) и проверяются [тестами архитектуры](../tests/test_architecture.py). [План развития надёжности](scion-reliability-plan.md) остаётся отдельным предложением.
 
 Связанные документы: [план развития надёжности](scion-reliability-plan.md) · [концепция продукта](concept.md) · [дорожная карта](../ROADMAP.md) · [архитектурные тесты](../tests/test_architecture.py).
 
 ---
 
-## 1. Текущий диагноз кодовой базы (baseline)
+## 1. Исходное состояние кодовой базы
 
 По результатам статического AST-анализа пакета `second_brain/` на `07.12.2026`:
 
@@ -23,9 +23,9 @@ status: proposed
 | Cross-module обращения к чужим `_`-приватным символам | **1 286** (`280` прямых импортов + `1 006` обращений `mod._x`) | Формально `0 SCC`, но модули жёстко склеены по внутренним деталям реализации. |
 | Типизация функций (`1 460` всего) | **16,4%** с аннотациями; **2** `dataclass`, **0** `TypedDict` | «Суп из словарей»: в каждой сессии ИИ заново угадывает ключи `dict`. |
 | Крупнейшие функции | `_tool_definitions` (`1 019`), `org_sync` (`889`), `work_suggestions` (`620`), `migrate_state` (`425`), `close_with_cascade` (`322`) | Высокий риск побочных эффектов и перерасход контекста при чтении. |
-| Крупнейшие модули | [lifecycle.py](../second_brain/lifecycle.py) (`1 964`), [mcp_server.py](../second_brain/mcp_server.py) (`1 561`), [teams.py](../second_brain/teams.py) (`1 492`) | Смешение нескольких обязанностей в одном файле. |
-| Fan-out интерфейсов | [webserver.py](../second_brain/webserver.py) (`51`), [mcp_server.py](../second_brain/mcp_server.py) (`41`), [__main__.py](../second_brain/__main__.py) (`30`) | Три интерфейса напрямую зависят от десятков внутренних модулей вместо узких фасадов. |
-| Миграционный код в рабочем ядре | **2 566** строк ([state_migrate.py](../second_brain/state_migrate.py) `1 328` + [state_migrate_clean.py](../second_brain/state_migrate_clean.py) `1 238`) | Одноразовая миграция формата `v0.3.0` держит десятки приватных зависимостей в основном пакете. |
+| Крупнейшие модули | [lifecycle.py](https://github.com/slava8519/silver-system/blob/34bd13ba958ed87b8a549feb6cd17b15eef7f9ed/second_brain/lifecycle.py) (`1 964`), [mcp_server.py](../second_brain/mcp_server.py) (`1 561`), [teams.py](https://github.com/slava8519/silver-system/blob/34bd13ba958ed87b8a549feb6cd17b15eef7f9ed/second_brain/teams.py) (`1 492`) | Смешение нескольких обязанностей в одном файле. |
+| Fan-out интерфейсов | [webserver.py](https://github.com/slava8519/silver-system/blob/34bd13ba958ed87b8a549feb6cd17b15eef7f9ed/second_brain/webserver.py) (`51`), [mcp_server.py](../second_brain/mcp_server.py) (`41`), [__main__.py](../second_brain/__main__.py) (`30`) | Три интерфейса напрямую зависят от десятков внутренних модулей вместо узких фасадов. |
+| Миграционный код в рабочем ядре | **2 566** строк ([state_migrate.py](https://github.com/slava8519/silver-system/blob/34bd13ba958ed87b8a549feb6cd17b15eef7f9ed/second_brain/state_migrate.py) `1 328` + [state_migrate_clean.py](https://github.com/slava8519/silver-system/blob/34bd13ba958ed87b8a549feb6cd17b15eef7f9ed/second_brain/state_migrate_clean.py) `1 238`) | Одноразовая миграция формата `v0.3.0` держит десятки приватных зависимостей в основном пакете. |
 
 **Главный вывод:** просто нарезать крупные файлы на ещё больше мелких в той же плоской папке — контрпродуктивно. Нужны **жёсткие границы (шлагбаумы в тестах), легализация публичного API ядра, явные типы контрактов и группировка в доменные подпакеты**.
 
@@ -35,8 +35,8 @@ status: proposed
 
 ### Что показал аудит зависимостей
 
-- [state_migrate_clean.py](../second_brain/state_migrate_clean.py) (`1 238` строк) импортируется **только** из [state_migrate.py](../second_brain/state_migrate.py).
-- [state_migrate.py](../second_brain/state_migrate.py) (`1 328` строк) подключён только в [__main__.py](../second_brain/__main__.py), [mcp_server.py](../second_brain/mcp_server.py), навыке [.agents/skills/brain-vault/SKILL.md](../.agents/skills/brain-vault/SKILL.md) и трёх тестовых файлах (`tests/test_direction_workspace.py`, `tests/test_state_store.py`, `tests/test_wave5_full_migration.py`).
+- [state_migrate_clean.py](https://github.com/slava8519/silver-system/blob/34bd13ba958ed87b8a549feb6cd17b15eef7f9ed/second_brain/state_migrate_clean.py) (`1 238` строк) импортируется **только** из [state_migrate.py](https://github.com/slava8519/silver-system/blob/34bd13ba958ed87b8a549feb6cd17b15eef7f9ed/second_brain/state_migrate.py).
+- [state_migrate.py](https://github.com/slava8519/silver-system/blob/34bd13ba958ed87b8a549feb6cd17b15eef7f9ed/second_brain/state_migrate.py) (`1 328` строк) подключён только в [__main__.py](../second_brain/__main__.py), [mcp_server.py](../second_brain/mcp_server.py), навыке [.agents/skills/brain-vault/SKILL.md](../.agents/skills/brain-vault/SKILL.md) и трёх тестовых файлах (`tests/test_direction_workspace.py`, `tests/test_state_store.py`, `tests/test_wave5_full_migration.py`).
 - При этом именно эта пара модулей генерирует существенную долю грязных зависимостей (импортирует `28` и `19` внутренних модулей, включая массовые обращения к `teams._HISTORY`, `storage._parse_record` и т. д.).
 
 ### Решение владельца (`07.12.2026`)
@@ -65,7 +65,7 @@ status: proposed
 
 ### 4.1. Сжигание >60% приватных обращений за один проход
 
-Анализ показал, что **`439` из `1 286` приватных обращений** приходятся на один [storage.py](../second_brain/storage.py) — причём `367` из них вызывают всего **пять базовых примитивов**, которые по факту уже являются общим API пакета:
+Анализ показал, что **`439` из `1 286` приватных обращений** приходятся на один [storage.py](https://github.com/slava8519/silver-system/blob/34bd13ba958ed87b8a549feb6cd17b15eef7f9ed/second_brain/storage.py) — причём `367` из них вызывают всего **пять базовых примитивов**, которые по факту уже являются общим API пакета:
 - `_inside` (`118` вызовов) → `inside_vault`
 - `_parse_record` (`89` вызовов) → `parse_record`
 - `_write_lock` (`70` вызовов) → `write_lock`
@@ -90,15 +90,15 @@ status: proposed
 
 Каждая декомпозиция выполняется отдельным маленьким шагом под защитой всех существующих тестов (`703` Python + `111` Node.js) без изменения внешнего поведения:
 
-1. **[lifecycle.py](../second_brain/lifecycle.py) (`1 964` строки)** → разбить по четырём чётким сценариям:
+1. **[lifecycle.py](https://github.com/slava8519/silver-system/blob/34bd13ba958ed87b8a549feb6cd17b15eef7f9ed/second_brain/lifecycle.py) (`1 964` строки)** → разбить по четырём чётким сценариям:
    - создание карточек (`create`);
    - переименование, перенос и перепривязка ссылок (`rename_move`);
    - архивация и удаление (`archive_delete`);
    - повышение сущностей (`promote`).
-2. **[mcp_schemas.py](../second_brain/mcp_schemas.py) (`_tool_definitions`: `1 019` строк)** → разбить описания инструментов по доменам (поиск/обзор, записи, входящие, люди, планирование/OKR, отчёты) либо вынести статические JSON-схемы в компактные модули данных.
-3. **[org_sync.py](../second_brain/org_sync.py) (`org_sync()`: `889` строк)** → разделить на чистые этапы: парсинг и нормализация источника → расчёт диффа сущностей → проверка инвариантов/конфликтов → транзакционная публикация.
-4. **[direction_analytics.py](../second_brain/direction_analytics.py) (`work_suggestions()`: `620` строк)** → вынести в отдельные чистые функции: построение IDF и исключений области плана, извлечение стемов/субъектов, скоринг кандидатов, форматирование ответа.
-5. **[inbox_chunks.py](../second_brain/inbox_chunks.py) (`prepare_chunk` `303`, `apply_chunk` `259`) и [cascade_close.py](../second_brain/cascade_close.py) (`322`)** → отделить расчёт плана изменений (чистая функция) от проверки ревизий и записи.
+2. **[mcp_schemas.py](https://github.com/slava8519/silver-system/blob/34bd13ba958ed87b8a549feb6cd17b15eef7f9ed/second_brain/mcp_schemas.py) (`_tool_definitions`: `1 019` строк)** → разбить описания инструментов по доменам (поиск/обзор, записи, входящие, люди, планирование/OKR, отчёты) либо вынести статические JSON-схемы в компактные модули данных.
+3. **[org_sync.py](https://github.com/slava8519/silver-system/blob/34bd13ba958ed87b8a549feb6cd17b15eef7f9ed/second_brain/org_sync.py) (`org_sync()`: `889` строк)** → разделить на чистые этапы: парсинг и нормализация источника → расчёт диффа сущностей → проверка инвариантов/конфликтов → транзакционная публикация.
+4. **[direction_analytics.py](https://github.com/slava8519/silver-system/blob/34bd13ba958ed87b8a549feb6cd17b15eef7f9ed/second_brain/direction_analytics.py) (`work_suggestions()`: `620` строк)** → вынести в отдельные чистые функции: построение IDF и исключений области плана, извлечение стемов/субъектов, скоринг кандидатов, форматирование ответа.
+5. **[inbox_chunks.py](https://github.com/slava8519/silver-system/blob/34bd13ba958ed87b8a549feb6cd17b15eef7f9ed/second_brain/inbox_chunks.py) (`prepare_chunk` `303`, `apply_chunk` `259`) и [cascade_close.py](https://github.com/slava8519/silver-system/blob/34bd13ba958ed87b8a549feb6cd17b15eef7f9ed/second_brain/cascade_close.py) (`322`)** → отделить расчёт плана изменений (чистая функция) от проверки ревизий и записи.
 
 ---
 
@@ -128,7 +128,7 @@ second_brain/
 ### Ключевые правила переезда
 
 - **Один домен — один коммит:** переносим по одному подпакету за раз (сначала `interfaces/cli`, затем `reports`, `okr`, `people`, `inbox`, `search`, `projects`, `planning`, `vault`, `core`), прогоняя весь набор тестов после каждого переноса.
-- **Тонкие фасады (`api.py` / `__init__.py` домена):** [webserver.py](../second_brain/webserver.py), [mcp_server.py](../second_brain/mcp_server.py) и [__main__.py](../second_brain/__main__.py) переводятся с прямых импортов 30–51 модуля на вызов публичных фасадов `8–10` доменов. Внутри `interfaces/*` остаётся только разбор аргументов, проверка прав/параметров и сериализация ответа.
+- **Тонкие фасады (`api.py` / `__init__.py` домена):** [webserver.py](https://github.com/slava8519/silver-system/blob/34bd13ba958ed87b8a549feb6cd17b15eef7f9ed/second_brain/webserver.py), [mcp_server.py](../second_brain/mcp_server.py) и [__main__.py](../second_brain/__main__.py) переводятся с прямых импортов 30–51 модуля на вызов публичных фасадов `8–10` доменов. Внутри `interfaces/*` остаётся только разбор аргументов, проверка прав/параметров и сериализация ответа.
 - **Никакой ломки внешних точек входа:** `second-brain`, `second-brain-mcp` и `python3 -m second_brain` в [pyproject.toml](../pyproject.toml) сохраняют прежний контракт полностью.
 
 ---
@@ -173,4 +173,4 @@ second_brain/
 ## 9. Зафиксированные решения и предусловие старта
 
 1. **Судьба `state_migrate.py` + `state_migrate_clean.py` — подтверждено владельцем (`07.12.2026`):** **Вариант А (полное удаление)** из рабочего пакета, CLI, MCP, навыка `brain-vault` и устаревших миграционных тестов (исторический код остаётся в Git на коммите `v0.3.0`).
-2. **Порядок запуска:** план запускается целиком (начиная с **Волны 0** и далее по матрице из раздела 7) в отдельной чистой сессии через `/teamwork` **после** коммита и пуша текущих доработок по оргструктуре из соседней сессии. На старте Волны 0 координатор обязан убедиться, что `git status` чист.
+2. **Выполнение.** Выделение доменов и перенос интерфейсов завершены в `3d6581e`. Действующие требования для новых изменений собраны в [CONTRIBUTING.md](../CONTRIBUTING.md#code-quality-checks).

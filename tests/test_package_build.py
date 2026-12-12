@@ -20,6 +20,18 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class PackageBuildTests(unittest.TestCase):
+    def test_distributed_skills_zip_matches_current_sources(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "rebuilt.zip"
+            build_package.build_package(ROOT, output)
+            hint = "Rebuild dist/second-brain.zip with python3 tools/build_package.py"
+            with ZipFile(ROOT / "dist/second-brain.zip") as shipped, ZipFile(output) as rebuilt:
+                self.assertCountEqual(shipped.namelist(), rebuilt.namelist(), hint)
+                for name in rebuilt.namelist():
+                    with self.subTest(entry=name):
+                        self.assertEqual(hashlib.sha256(shipped.read(name)).digest(),
+                                         hashlib.sha256(rebuilt.read(name)).digest(), hint)
+
     def test_fresh_package_matches_its_source_snapshot_with_and_without_base(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

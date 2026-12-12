@@ -1,15 +1,15 @@
 ---
 type: doc
 schema_version: 1
-updated: 2026-12-07
-status: proposed
+updated: 2026-12-12
+status: active
 ---
 
-# Entities and proposed folders
+# Entities and vault folders
 
 [Русский](entities-and-folders.md) · English
 
-This proposal from 21 November 2026 describes the structure of a new user vault. In the product design workspace, `docs/` and `private/` hold design materials.
+Run `init` to create the basic structure. Additional folders and state files appear as you use the corresponding features. Keep the whole vault, including hidden settings and attachments, when moving or backing it up.
 
 | Entity | Location in a new vault | What it records |
 |---|---|---|
@@ -17,6 +17,8 @@ This proposal from 21 November 2026 describes the structure of a new user vault.
 | Processed Inbox item | `Archive/Inbox/` | The file under its familiar name after processing (optionally disabled via `archive_copy: false` in `Settings/Inbox.md` when keeping only the single original is preferred). Citations point to the verified original in `Sources/Originals/`. |
 | Area | `Directions/` | An ongoing area of activity and primary workspace: summary (**Коротко**), live desk items (**На столе**, mixing managed entries and manual Obsidian bullets), recent events (**Последнее**) with monthly rolling archives in `Archive/DirectionHistory/`, optional `next_step`, and relationships. |
 | Knowledge, idea, or decision | `Notes/` | A piece of information worth keeping on its own, whether or not it relates to a task or project. |
+| [Digital environment](guide.en.md#environments-in-the-dashboard) | `Notes/` | A note marked `environment/v1` with scope, objects, source keys and optional links to projects by ID. Test and production use separate cards. Store credentials outside the vault. |
+| Saved analysis | `Notes/` | A note marked `analysis/v1` linked to one environment by ID. It contains the question, conclusion, evidence, limitations and next check. |
 | Person (close circle) | `People/` | One person (owner, direct team, close circle): roles, contacts, focus, `status`, optional manager (`## Руководитель`), verified facts, and observations. |
 | People directory | `People/Directory/` | Compact cards for wider company colleagues (`placement: directory`) without empty PerfRew or personal sections. Changing teams updates group links without moving the file. |
 | Group / org unit | `People/Groups/` | A team, department, division, family, or other group with its own ID, optional `group_kind`, `status`, summary, parent unit, leads, and member links. |
@@ -29,15 +31,15 @@ This proposal from 21 November 2026 describes the structure of a new user vault.
 | Snapshot or review | `Reports/` | A sourced account of a period, with the date through which it is current. |
 | Report template | `Settings/Templates/Reports/` | The intended reader, editorial rules, and Markdown structure. Each version is a separate file in the template folder. A report issue links to the version it uses. |
 | Report series | `Settings/Formats/ReportSeries/` | The series name, template ID, frequency, and start of the first period. Saved issues determine which period comes next. |
-| Source and processing record | `Sources/` | The original and the facts extracted from it, with their provenance. |
+| Source and processing record | `Sources/` | Originals in `Originals/` and Inbox processing results in `Processed/`, with provenance. |
 | Extracted attachment text | `Sources/Extracted/` | Searchable Markdown sidecars (`*.extracted.md`) extracted from binary attachments in `Sources/Attachments/` and `Sources/Originals/` (`.pdf`, `.xlsx`, `.docx`, `.pptx`, `.key`, images) via `extract-text`. |
 | Arrival date | `Sources/Arrivals/` | The first recorded date the material arrived, its Inbox path, and its SHA-256 digest. The arrival date for older material may be unknown. |
 | Archive | `Archive/` | Material set aside for safekeeping. A closed plan’s snapshot stays in its original file in `Plans/`. |
 | Formats and rules | `Settings/` | Personal settings, templates, and enabled features. |
-| Structured state | `Settings/State/` | Canonical JSON files for machine-managed state (100% pure CommonMark with zero engine HTML/YAML comments in Markdown): link graphs and closed-plan snapshots (`plans`), OKR metadata (`objectives`, `key_results`), tasks and Gantt entries (`tasks`, `gantt_groups`), stream entries, audited resolutions, and history pointers (`projects`, `directions`), people facts (`people`), teams and owner profile (`teams`, `owner`), report sources (`reports`), and Inbox receipt journals (`receipts`). |
+| Structured state | `Settings/State/` | Canonical JSON files for machine-managed state: link graphs and closed-plan snapshots (`plans`), OKR metadata (`objectives`, `key_results`), tasks and Gantt entries (`tasks`, `gantt_groups`), stream entries, audited resolutions, and history pointers (`projects`, `directions`), people facts (`people`), teams and owner profile (`teams`, `owner`), report sources (`reports`), and Inbox receipt journals (`receipts`). |
 | Archived state | `Archive/State/` | JSON metadata for archived tasks (`Archive/State/tasks/`) and immutable history parts (`Archive/State/history/`: `ranges`, `originalLines`, and frozen `entries` for `Archive/ProjectHistory/` and `Archive/DirectionHistory/`). |
 
-The vault root contains `Home.md` and `Start-Here.md`. The names are readable, and the code uses stable keys and paths from settings. You can put the vault in any folder you choose.
+The vault root contains `Home.md` and `Start-Here.md`. Installing skills adds `.agents/skills/`, a manifest and client instructions. The search index in `.second-brain/` can be rebuilt. Keep `Settings/State/` and `Archive/State/` with their associated cards.
 
 ## People have their own cards
 
@@ -54,7 +56,7 @@ The location depends on what you want to record.
 - `People/` holds accumulated facts and interactions.
 - `Directions/` links the person to an area and records their role there.
 - `Projects/` records participation in specific work and the detailed status of the outcome.
-- `Plans/` records participation and, when provided, the availability calendar.
+- `Plans/` groups existing work by ID. Confirm availability separately before estimating capacity.
 - `Reports/` holds a review for a chosen period, including a performance review (PerfRew).
 - `Settings/Formats/` holds rules for one-on-ones, team observations, contacts, or reviews.
 
@@ -75,8 +77,8 @@ To move to the next cycle, follow these steps.
 
 ## Views and history
 
-In the first scenario for stage 3, plans link to existing tasks. A task’s card supplies its agreed due date from `due`. Changing it through Codex saves the new date and adds one history entry to the same card. The owner chooses the names of plans and can group tasks from several areas in one plan. [Try one task in two plans across three example areas](guide.en.md#one-task-in-two-plans)
+Plans link to existing tasks. A task’s card supplies its agreed due date from `due`. Changing it through Codex saves the new date and adds an event to the task history. The owner chooses the names of plans and can group tasks from several areas in one plan. [Try one task in two plans across three example areas](guide.en.md#one-task-in-two-plans)
 
-The browser and Obsidian Gantt charts read the selected plan’s work items and their shared task cards. A task can record a planned start (`start`), agreed due date (`due`), forecast (`forecast`), confirmed completion date (`completed`), and the sections **Summary** and **Latest**. Its Markdown holds edits, links to evidence, and a marker identifying the revision Codex has reviewed. Different plans can group the same tasks in different ways. An OKR key result links to those work items by ID, and a report captures a snapshot for a period. [Gantt screens and how edits reach Codex](gantt.en.md) · [Objectives and key results](guide.en.md#objectives-and-key-results)
+The browser Gantt chart reads the selected plan’s work items and their shared task cards. A task can record a planned start (`start`), agreed due date (`due`), forecast (`forecast`), confirmed completion date (`completed`), and the sections **Summary** and **Latest**. Open the text and evidence links in Obsidian. The task’s machine-managed data lives in `Settings/State/`. Different plans can group the same tasks in different ways. An OKR key result links to those work items by ID, and a report captures a snapshot for a period. [Gantt screens and how edits reach Codex](gantt.en.md) · [Objectives and key results](guide.en.md#objectives-and-key-results)
 
 A card’s update date tells you when it changed. Establishing which events it covers requires evidence. Preserve the provenance of each fact in the metadata and links.

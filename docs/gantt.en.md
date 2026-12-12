@@ -6,6 +6,8 @@ Open **Projects and Gantt → Plans → Plan Gantt** in the browser dashboard (`
 
 In **Projects and Gantt**, the **Plans** filter shows plans and periods. **Open Gantt** applies this filter. Search the catalog by plan name, choose an area or create a plan. In the chart, select **About the plan** beside its name to switch plans, inspect participating projects and links, refresh the data or close the cycle. The equivalent project action is **About the project**.
 
+**Off-plan projects** (`#offplan-gantt`) shows a shared chart without requiring a plan. Include standalone tasks if needed. Open **Suggestions** (`#offplan-gantt?tab=suggestions`) to review potential projects or links to a key result. [Project activity](guide.en.md#project-activity)
+
 ## Reading a plan through MCP
 
 Use `plan_read(action="summary", plan_id=ID)` or the CLI command `plan-summary ID` to count tasks across all pages. Omit the ID for a single active plan. To find the largest active plan use `plan_read(action="list", status="active", include_counts=true, limit=1)` or `plan-list --status active --include-counts --limit 1`. The list counts distinct task references including missing ones. The summary checks the current cards or the frozen snapshot of a closed plan. For older snapshots without recorded OKR links (`hierarchyRecorded=false`), the overall summary remains available. Filters by objective or key result are rejected.
@@ -36,7 +38,7 @@ Use `plan_read(action="task_history", task_id=ID, field="due")` or `task-history
 
 ## Selecting a row
 
-Before selecting a row, expand **Plan overview** under the chart to see the next agreed date and work with no dates. Select a work item’s title or bar for details. The lower panel stays in place while you scroll the table. It shows the selected item’s dates, summary and history side by side. In a narrow Obsidian tab or on a phone, use the buttons under the title to switch sections.
+Before selecting a row, expand **Plan overview** under the chart to see the next agreed date and work with no dates. Select a work item’s title or bar for details. The lower panel stays in place while you scroll the table. It shows the selected item’s dates, summary and history side by side. In a narrow browser window or on a phone, use the buttons under the title to switch sections.
 
 Focus a row title and press **Enter** or **Space** to move to its detail heading. **Esc** in the panel returns focus to the row. Use **↑** and **↓** on row titles to inspect adjacent rows.
 
@@ -112,7 +114,7 @@ A personal task can have only a forecast. Every date is independent. The date-ev
 
 In the example dashboard open **Запуск Маяка** and the row **Проверить восстановление базы**. Expand a source under History. Edit and save the summary. Select the same task in **План недели** and compare the text. Then propose moving its due date and check which active plans the preview lists. [Practice plans](http://127.0.0.1:8768/#activity?view=plans)
 
-Open `local/GanttLab` and its Gantt in Obsidian. You can repeat the sequence for the travel kit and the cedar trials. For a fresh practice vault run these from the program folder.
+Open the chart for `local/GanttLab` in your browser. You can also open the same folder in Obsidian to check the records. You can repeat the sequence for the travel kit and the cedar trials. For a fresh practice vault run these from the program folder.
 
 ```sh
 python3 examples/gantt_vault.py local/GanttPractice
@@ -133,7 +135,7 @@ Close the preview to try another date. Confirm it to save the calculated forecas
 
 Open the closure preview in an active plan. Check membership, milestones, planned starts, agreed dates, forecasts and confirmed completion dates. **Close cycle and save outcome** writes the snapshot to the plan’s own Markdown. If the underlying records change while you are reviewing it, refresh the preview before confirming.
 
-In the browser, a snapshot row or dependency link opens the Markdown with the source highlighted. In Obsidian it moves the cursor to that line. A closed plan row opens in Markdown source mode to preserve the snapshot table. If the plan is already in Live Preview, the source opens in another tab.
+In the browser, a snapshot row or dependency link opens the Markdown with the source highlighted. Use the card’s `obsidian://` link to open the file in Obsidian Desktop. Verify the line number and revision in the browser.
 
 Select a row in a closed plan. **Dates at closure** shows the captured forecast and a link to the snapshot line. Expand **Current card and active plans** for today’s state of the same task. Try closing **План недели**, including **Проверить восстановление базы** in a new plan and moving its forecast to 1 December. The weekly plan retains the previous forecast. The agreed date remains 25 November in both plans. [Choose a practice plan](http://127.0.0.1:8768/#activity?view=plans)
 

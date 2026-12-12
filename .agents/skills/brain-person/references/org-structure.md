@@ -2,11 +2,11 @@
 
 Если подключён MCP-сервер `second-brain`, используй `people_read` для чтения и `people_manage` для изменений; иначе используй CLI (`second-brain --vault "$VAULT" ...` или `python3 -m second_brain --vault "$VAULT" ...`).
 
-- **Жёсткий барьер приватности `People/`:** никогда не читай файлы `People/*.md`, `People/Directory/*.md`, `People/Groups/*.md` или `Settings/Owner.md` напрямую через `read_file`, `cat`, `grep`, `rg`. Все операции идут только через `people_read` / `people_manage` / `vault_search(scopes=["person", "team"])` / `read_lines`.
+- **Жёсткий барьер приватности `People/`:** никогда не читай файлы `People/*.md`, `People/Directory/*.md`, `People/Groups/*.md` или `Settings/Owner.md` напрямую через `read_file`, `cat`, `grep`, `rg`. Карточки и контекст владельца получай через `people_read`, изменения вноси через `people_manage`. Для поиска кандидатов можно использовать `vault_search(query="...", scopes=["person", "team"])`. Персональные наблюдения оставляй закрытыми (`personal=false`), если владелец не запросил их явно.
 
 ## Контекст с нулевого хода и навигация по компании
 
-1. **«Я» и «моя команда» (Turn-0 якорь):** при подключении MCP-сервера компактный `shared`-блок владельца (`Active Vault Owner Context`: владелец, орг-путь, руководитель и до 15 активных участников команды) уже передан в `instructions`, а также доступен в `vault_overview(mode="attention").ownerAnchor` и ресурсе `vault://owner`. Для полного списка, пагинации или ссылок на строки вызывай `people_read(action="owner_context")`.
+1. **«Я» и «моя команда» (Turn-0 якорь):** при заданном контексте владельца в `instructions` и `vault_overview(mode="attention").ownerAnchor` может присутствовать краткая сводка (`Active Vault Owner Context` с общими данными и максимум 15 активными участниками). Доступен и ресурс `vault://owner`. Для решений о владельце или составе команды сверь явные связи и строки через `people_read(action="owner_context")` с пагинацией.
 2. **Коллеги, отделы, зоны ответственности и эскалация по компании:**
    - **Дерево подразделений:** `people_read(action="org_tree", depth=3, include_members=false)` (CLI: `org-tree --depth 3`). Передай `root_id=UNIT_ID` для отдельной ветки, `include_inactive=true` для архивных узлов.
    - **Цепочка подчинения и эскалации:** `people_read(action="org_chain", id=PERSON_OR_TEAM_ID, include_peers=false)` (CLI: `org-chain ID`). Возвращает орг-путь вверх до корня, эффективного руководителя (явный `## Руководитель` приоритетнее `lead` группы/родителя), прямых подчинённых и подгруппы вниз.

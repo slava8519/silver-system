@@ -32,6 +32,8 @@ uv tool install --editable .   # or: pip install -e .
 
 ## Running tests
 
+When changing a bundled skill, its references or scripts, the ZIP instructions or the installer, run `python3 tools/build_package.py` and include the updated [skills archive](dist/second-brain.zip) in the same change. The [packaging tests](tests/test_package_build.py) compare its contents with a fresh build. Keep the archive and the Python package aligned when adding a skill.
+
 Run both test suites before opening a pull request. The PATH prefix also works on Apple Silicon Macs with Homebrew.
 
 ```sh

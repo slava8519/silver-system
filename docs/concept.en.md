@@ -1,7 +1,7 @@
 ---
 type: doc
 schema_version: 1
-updated: 2026-12-03
+updated: 2026-12-12
 status: proposed
 ---
 
@@ -11,7 +11,7 @@ status: proposed
 
 Proposed on 21 November 2026, this concept records the owner’s requirements for an open product, its folder structure, setup with an AI assistant, areas, project and report formats, OKRs and a general-purpose Gantt chart. The owner agreed on the purpose of the local browser interface on 22 November and chose Codex for questions about working records and the dashboard’s Inbox for collecting material on 23 November. [Implemented stages and acceptance criteria (Russian)](../ROADMAP.md#порядок-поставок) · [Automated checks](../tests/)
 
-An earlier product draft from a neighbouring branch was reviewed. The owner said it misrepresented their intent, so this document proposes an independent design. The earlier claims about demand from managers, the need for two user profiles and the choice of a standalone application remained unapproved.
+This document distinguishes the original design from what ships today. For working commands and current features see the [user guide](guide.en.md).
 
 ## 1. The core decision
 
@@ -32,6 +32,7 @@ On 22 November 2026 the owner chose three equally important examples to validate
 | People and relationships | One card per person, roles in different contexts, observations, agreements and sources | Which interactions to record and which review formats to enable |
 | Organization of work | Projects, tasks, plans, objectives and OKRs, including their required fields and rules | How to plan a particular activity |
 | Views | Lists, a relationship map, status overviews, Gantt charts, reports and period snapshots | How to read and discuss the information collected |
+| [Digital environments](guide.en.md#digital-environments-and-the-analyst) | Scope, objects and sources for a recurring question. One environment can serve several projects, and a project can use several environments. | The owner chooses the documents, approved MCP sources and which analyses to save. |
 | AI assistance | Finding an appropriate operation and context, proposing changes, checking and saving the result | Permitted actions, style, usage limits and choice of client or model |
 | Shared core | Files and links, search, schemas, writes, history, checks, rule retrieval and recovery after interruption | The owner normally updates the core with the product while retaining their notes. |
 
@@ -40,6 +41,8 @@ flowchart TD
     Directions["Areas and the owner's rules"] --> Assistant["AI selects an operation and context"]
     Formats["Project, plan and report formats"] --> Assistant
     Assistant --> Commands["Verifiable commands"]
+    Assistant --> External["Authorised MCP sources in the selected client"]
+    Records --> Environments["Environment notes and saved analyses"]
     Browser["Local admin dashboard"] <--> Commands
     Commands <--> Records["Notes, sources, projects and work items"]
     Obsidian["Obsidian"] <--> Records
@@ -54,17 +57,17 @@ The owner chooses how to organize each area. A household task can belong directl
 
 ## 3. The structure of a new vault
 
-A new empty vault starts with the folders listed here, a home page and a setup page. The owner chose English directory names on 21 November 2026. Notes, headings and area names can use the owner’s preferred language. The intended home page shows the sections in use. The empty vault starts without example projects or reports.
+The `init` command creates folders and two starter pages. Directory names are in English. Notes, headings and area names may use any language. Generate fictional examples in a separate folder.
 
 | Folder or file | Contents | Example |
 |---|---|---|
-| `Home.md` | Areas, current work, recent notes, unprocessed items and next steps | “Home: the material is chosen. Next, take measurements.” |
-| `Start-Here.md` | First-run instructions, a short prompt for the assistant and environment and connection requirements | “Help me set up this vault for my activities.” |
+| `Home.md` | Links to the first step, areas, notes and projects | Open a section in Obsidian |
+| `Start-Here.md` | Practice creating an area, saving an observation and finding it in a new chat | “Find my observation and cite the line.” |
 | `Inbox/` | New material awaiting processing | A voice transcript, an idea or a note after a meeting |
 | `Directions/` | One readable card per area | `Home.md`, `Work.md`, `Perfumery.md` |
 | `Notes/` | Standalone knowledge, ideas, instructions, decisions and personal notes | A recipe, reading notes or equipment setup instructions |
 | `People/` | Canonical person cards, relationships, confirmed observations and agreements | A colleague, client, contractor or acquaintance |
-| `Projects/` | Work with a finite outcome, its current state and its tasks | `Kitchen-Renovation/Project.md` |
+| `Projects/` | A finite outcome, its status and links to work | `Kitchen renovation.md` |
 | `Tasks/` | Individual work items with stable IDs, optional due dates and date-change history | `Test database restoration.md` |
 | `Plans/` | Groups and ordering of work, links to objectives, annual and quarterly plans and OKRs | `Annual plan.md`, `Renovation plan.md`, `Team OKRs.md` |
 | `Reports/` | Saved reviews and reports for a period | A weekly review, project wrap-up or objective report |
@@ -76,7 +79,7 @@ Text pasted in the Inbox tab is saved as Markdown in `Inbox/`. Uploaded document
 
 The owner may create topic folders under `Notes/`. Links to areas are recorded separately, so a note’s meaning survives a move. In `People/`, one card represents a person across their roles and areas. Team observations, one-on-ones and performance reviews (PerfRew) have their own optional formats. An ordinary contact can be useful with just a name and a link.
 
-The design uses stable folder keys (`inbox`, `directions`, `notes`, `people`, `projects`, `plans`, `reports`, `sources`, `archive`, `settings`). Configuration supplies the English directory names and the interface can display localized labels. The code need not recognize a folder by an owner-chosen label such as “Home” or a numeric prefix. Numbering is optional. A controlled rename must update paths and ordinary Markdown links as well as retain the ID.
+The names of top-level folders are fixed. The interface displays localized labels. Use a card rename preview to see which links depend on its path. Keep the card ID stable when changing its title.
 
 Fictional examples show how seasonal cycles and people cards work together. [Season and person-card acceptance checks (Russian)](../ROADMAP.md#как-проверить-сезон-и-людей)
 
@@ -100,7 +103,7 @@ The proposed setup starts with the owner’s description. The assistant shows wh
 
 An area needs a stable ID, a name, a description of its scope and links. It can also have a few optional settings. A due date, a directly responsible individual (DRI) and a completion percentage are optional. An area’s priority describes its importance and does not measure progress toward completion.
 
-In this design, a project or note can relate to several areas while keeping one primary location. For example, a project to build a fragrance mixing corner relates to both Home and Perfumery. Both overviews would open the same card.
+A project or note has one optional primary area. Add Markdown links to reference it from other areas. An environment can explicitly link projects across area boundaries.
 
 Settings link to selected formats and record explicit preferences. The areas share schemas, scripts and core instructions. When areas overlap, the selected document or format has explicit priority. A conflict between important requirements is brought to the owner.
 
@@ -124,7 +127,7 @@ A frequency defines the intended publication cycle. Automatic preparation also r
 
 ### One place to maintain a work item
 
-The initial design allowed small tasks to live in a structured project list with stable IDs, so each checkbox would not require a separate Markdown file. A standalone task list in `Notes/` could use the same ID rules for work outside a project. The owner would have no need to create a catch-all project.
+Each tracked task or milestone has a card in `Tasks/` and a stable ID. A task may belong directly to an area or to a project. A checkbox in a note stays a Markdown checkbox until the owner creates a tracked task.
 
 A plan refers to existing work items by ID. The ID survives changes to the row number, title and position in a tree. The main work record owns the status, assignee, agreed due date and current forecast. The plan holds membership and presentation. A what-if scenario is labelled explicitly and affects the main forecast only when applied.
 
@@ -143,7 +146,7 @@ A Gantt chart shows work items, dates and dependencies. It can serve a home reno
 
 The same work item can appear in several views. Moving its due date on the chart and changing it in chat use the same save operation, version check and history. The plan table reads the same data. Opening another view shows the same status.
 
-The criteria below describe the proposed full Gantt feature. Stages 3.2–3.4 delivered both interfaces, a plan overview, row editing, a way to review edits in Codex, three independent dates, milestones and a calculation of how dependencies affect a forecast. [Delivered features and next steps](gantt.en.md)
+The criteria below describe the proposed full Gantt feature. Stages 3.2–3.4 delivered the browser chart, a plan overview, row editing, a way to review edits in Codex, three independent dates, milestones and a calculation of how dependencies affect a forecast. [Delivered features and next steps](gantt.en.md)
 
 1. Choose any planning horizon, display projects, tasks and milestones, filter by area and expand a group.
 2. Distinguish the agreed due date, current forecast and actual completion date. List items with missing dates separately and leave their timeline bars empty.
@@ -161,7 +164,7 @@ The proposal calls for reusing the proven command handling, history, forecasts, 
 ### First use
 
 1. The owner receives a starter kit and opens a new folder. It already contains the vault structure, a Home page and a Start Here page. Demo data opens separately.
-2. The start page explains how to connect a tested AI client. Connecting a model and granting it access to the folder are explicit setup steps.
+2. Choose a client and grant access to the selected vault. [MCP configuration](macos-setup.md#mcp-configuration)
 3. The owner describes their activities, for example, “Work, home and perfumery. For work I need projects and a weekly review.” The assistant suggests areas, explains what belongs in each and proposes the features each one needs.
 4. Once the owner accepts a specific proposal, the system creates area cards, links to the chosen formats and navigation. The assistant asks about decisions it needs to proceed correctly and uses documented defaults for optional settings.
 5. The first useful result comes from a real record. The owner might find an answer with a source, save a decision or view a simple plan. The demo Gantt remains a clearly labeled example.
@@ -171,13 +174,13 @@ Setup covers the owner’s areas, language, time zone, preferred ways of working
 
 ### Explore with example vaults
 
-The standalone guided demo was retired on 4 December 2026 in favor of the clean working dashboard and example vault generators in [examples/](../examples/) (`working_vault.py`, `planning_vault.py`, `okr_vault.py`, `report_vault.py`). Generate an example vault, open it in the working dashboard, follow line-level citations to Markdown, and add your own area using the same operations.
+The standalone guided demo was retired on 4 December 2026 in favor of the clean working dashboard and example vault generators in [examples/](../examples/) (`working_vault.py`, `planning_vault.py`, `okr_vault.py`, `report_vault.py`, `analyst_vault.py`). Generate an example vault, open it in the working dashboard, follow line-level citations to Markdown, and add your own area using the same operations.
 
 ### Manage a working vault
 
 Open an existing vault’s dashboard in a browser with the `second-brain --vault ... work` command or the `open_web` MCP tool. Edit the underlying Markdown notes directly in Obsidian at any time and follow `obsidian://` links from the dashboard back to the source file. [Working vault setup](guide.en.md#open-a-working-vault) · [macOS & MCP setup](macos-setup.md)
 
-In WorkshopVault, select **Городская типография** (City Print Shop), open its two projects and put the meeting minutes in Inbox. Ask Codex what was decided about the projects. The `ask` command returns excerpts with source lines and works with the dashboard closed. A new read picks up edits made in Obsidian. Before changing a card, the dashboard and CLI check the file version they originally read. [Working vault instructions](guide.en.md#open-a-working-vault) · [Workshop data](../examples/working_vault.py)
+In WorkshopVault, select **Городская типография** (City Print Shop), open its two projects and put the meeting minutes in Inbox. Ask Codex what was decided about the projects. The `search` command returns excerpts with source lines and works with the dashboard closed. A new read picks up edits made in Obsidian. Before changing a card, the dashboard and CLI check the file version they originally read. [Working vault instructions](guide.en.md#open-a-working-vault) · [Workshop data](../examples/working_vault.py)
 
 | Owner action | What the workspace provides |
 |---|---|
@@ -204,7 +207,7 @@ An owner can write a recipe or a list directly as a note. A separate Evidence do
 
 ## 8. How the assistant works with the system
 
-A seventh general-purpose skill handles tasks and plans. It creates cards, adds a task to selected plans and previews a due date change before applying it. The client chooses the skill by the requested action and invokes the CLI. The owner can edit the same files in Obsidian. [Task and plan skill](../.agents/skills/brain-plan/SKILL.md) · [How the assistant chooses a skill](guide.en.md#how-the-assistant-chooses-a-skill)
+The `brain-plan` skill handles tasks and plans. It creates cards, adds a task to selected plans and previews a due date change before applying it. The client chooses the skill by the requested action and uses MCP or the CLI. The owner can edit the same files in Obsidian. [Task and plan skill](../.agents/skills/brain-plan/SKILL.md) · [How the assistant chooses a skill](guide.en.md#how-the-assistant-chooses-a-skill)
 
 For a weekly review, the skill reads the closed plan, events for its work items within the selected dates and the exact lines that support them. The owner configures the format in `Settings/Formats/Weekly.md`. The completed issue lives in `Reports/`. If a work item appears in two issues, its ID lets the owner compare the dates. [Weekly review](guide.en.md#weekly-review) · [Weekly review skill](../.agents/skills/brain-weekly-review/SKILL.md)
 
@@ -220,21 +223,21 @@ The vault can be read without AI. Code checks tool updates, the index and compat
 
 The primary data consists of Markdown files with a small set of metadata fields and ordinary attachments. The SQLite FTS5 index can be rebuilt from the files. The owner can read notes in an ordinary text editor and give them natural-language titles. IDs and schema versions serve the software.
 
-The proposed public source repository would separate these responsibilities.
+The repository separates the following responsibilities.
 
-| Proposed source directory | Purpose |
+| Source directory | Purpose |
 |---|---|
-| `core/` | Parsing, links, search index, context retrieval, writes, configuration and common checks. |
-| `modules/` | Projects and plans, Gantt, reporting, OKRs and additional domain features. |
-| `templates/` | Starter vault, localization, basic formats and pages. |
+| `second_brain/core/`, `second_brain/search/` | Storage, state, indexing and search |
+| `second_brain/projects/`, `second_brain/planning/`, `second_brain/okr/`, `second_brain/reports/` | Projects, tasks, plans, OKRs and reports |
+| `second_brain/vault/`, `second_brain/inbox/`, `second_brain/people/` | Vault operations, installing skills, intake and the shared directory |
 | `.agents/skills/` | Portable instructions for user operations. The client discovers and loads the selected skill. |
-| `interfaces/` | The CLI for commands from Codex, Obsidian integration, and the local browser dashboard in workspace and demo modes. |
+| `second_brain/interfaces/`, `second_brain/web/` | CLI, MCP server and local browser dashboard |
 | `examples/` | Synthetic areas and related projects, kept separately from the clean starter template. |
 | `tests/`, `docs/` | Contracts, scenarios, installation, setup, updates and contribution information. |
 
-This proposed layout applies to product source code. The owner’s vault keeps the sections described in section 3. A distribution may include a small integration adapter. Editable vault data stays separate from product source files.
+The Python package supplies the CLI, MCP server, dashboard and skills. The vault contains its own records and any skills installed for the owner.
 
-The proposal calls for building a public distribution from explicitly selected files with a fresh version history. The owner’s working vault remains private. Check rights to the code and third-party components before selecting a license. Examples, test data, settings and archives must exclude real work records, corporate connections and personal observations.
+The project uses the [MIT license](../LICENSE). Keep the owner’s vault private. Use fictional examples and test data. Exclude credentials, corporate settings and personal observations from distributions.
 
 The first release should identify the operating systems and AI clients actually tested. The targets are macOS and Windows. Each needs a successful installation on that platform. Developers may use Git for version history. Owners need an accessible way to undo a change or restore a backup without learning Git.
 
@@ -251,7 +254,7 @@ The owner would like to add area templates and illustrations to the dashboard la
 ### Required end-to-end checks
 
 - Create three areas in one clean vault. From a new chat, find the decisions for each of two IT projects, the answer in a personal reference note and an observation about a perfume sample. Open each answer’s source lines.
-- Add a fourth area on any topic in the demo, save original material and answer a new question using the same operations.
+- Add a fourth area on any topic in the example vault, save original material and answer a new question using the same operations.
 - Change a decision for one project in Obsidian. With the dashboard closed, ask in a new Codex chat about decisions for both projects. Open each citation and compare it with the current file.
 - Save text, a document and a screenshot in Inbox. Check their contents in Obsidian and verify they appear in the Codex review queue.
 - Use the vault for personal and work activities at the same time. Enabling a format in one area must leave the other areas’ choices independent.
@@ -267,18 +270,19 @@ The owner would like to add area templates and illustrations to the dashboard la
 
 | Status in this proposal | Components |
 |---|---|
-| Implemented in the Second Brain prototype | Folder initialization, areas, projects and notes with stable IDs, version-checked writes, answers with citations in Codex, card editing, relationship map, status overview, a separate demo with its own question interface, Inbox capture and review, and people cards with original quotations and wording history. |
+| Implemented in the Second Brain prototype | Folder initialization, areas, projects and notes with stable IDs, version-checked writes, answers with citations in Codex, card editing, relationship map, status overview, Inbox capture and review, and people cards with original quotations and wording history. |
 | Experience from the owner’s working project | Rule and glossary retrieval, diagnostics, reading budgets, recovery of interrupted correction processing and Gantt operations. |
 | Early vault pilot | Standalone reading with the `personal` profile outside the owner’s working vault. |
 | Implemented in stage 3.1 | Tasks, plans linked by ID, previews of due date changes and history stored in the task card. |
 | Implemented in stages 3.2–3.5 | Editable Gantt, independent dates, milestones and dependencies, cycle closure and access to the cycle summary. |
 | Implemented in stages 4.1–4.2 | A weekly review of a closed plan with sources, and optional key results with measurement history and links by task ID. |
 | Implemented for people | A single person card can belong to several groups. The owner can choose their own card and team independently. Codex can use membership and its sources for questions and decisions. |
-| Planned for Second Brain | Custom formats, area templates and illustrations, installation and updates. |
+| Available today | Digital environments, cross-source analysis, versioned report templates, installation and skill updates. |
+| Planned | Area templates, illustrations and further customization of project formats. |
 | Outside the initial scope | Multi-user editing, a hosted module marketplace, a proprietary cloud sync service, a standalone operating system or application replacing Obsidian, and a mandatory vector database. |
 
 The early pilot’s `vault_profile.py` module supported two profiles. The owner’s working vault used one. The other, `personal`, included the `find` route and demo folders. The Second Brain prototype already supports creating areas with commands. Additional area features are intended to use settings that can be validated.
 
 ## 12. Questions for further agreement
 
-The three examples can test whether people understand the folder names, can distinguish the source of each project’s decision and can add their own area. The proposal leaves the contents of the first Gantt release for the design of stage 3. Branding and a catalog of integrations can be discussed once the core model has been tested.
+The three examples can test whether people understand the folder names, can distinguish the source of each project’s decision and can add their own area. Branding and a catalog of integrations can be discussed once the core model has been tested.

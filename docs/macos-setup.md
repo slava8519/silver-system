@@ -1,7 +1,7 @@
 ---
 type: doc
 schema_version: 1
-updated: 2026-12-04
+updated: 2026-12-12
 status: active
 ---
 
@@ -11,14 +11,14 @@ Install `second-brain` once on your Mac and point it at any vault folder with `-
 
 ## Prerequisites
 
-- macOS with **Python 3.9 or later** and SQLite FTS5 enabled (macOS Xcode Command Line Tools `/usr/bin/python3`, Homebrew Python, or `uv`-managed Python all include FTS5).
+- Python 3.9 or later with SQLite FTS5. For the optional Codex MCP configuration helper use Python 3.11 or later. Local image and PDF extraction requires `swiftc` from Xcode Command Line Tools.
 - Choose one installation method below.
 
 ## Install `second-brain` once
 
 ### Option 1: `uv tool install` (recommended)
 
-`uv` installs `second-brain` in an isolated environment and puts the `second-brain` command on your `PATH`.
+`uv` installs the commands in an isolated environment. Check `command -v second-brain` and `command -v second-brain-mcp` in a new terminal after installation.
 
 ```sh
 brew install uv
@@ -53,7 +53,7 @@ python3 -m venv ~/.venvs/second-brain
 ~/.venvs/second-brain/bin/pip install -e .
 ```
 
-Add `~/.venvs/second-brain/bin` to your `PATH` (or symlink `~/.venvs/second-brain/bin/second-brain` into `~/.local/bin`). Upgrading `pip` and `setuptools` before `pip install -e .` is required if you create the venv with Apple's built-in Python 3.9 (which ships `setuptools 58`).
+Add `~/.venvs/second-brain/bin` to your `PATH` to use both commands, or specify each executable’s absolute path. The build needs `setuptools>=61`.
 
 ## Everyday usage (without `.runtime/`)
 
@@ -63,8 +63,8 @@ Once installed, run `second-brain` from any directory and pass your vault folder
 # Initialize a new vault with bundled agent skills (.agents/skills/, AGENTS.md, CLAUDE.md)
 second-brain --vault ~/Documents/MyVault init --lang en --with-skills
 
-# Or update skills later in an existing vault without a separate ZIP
-second-brain --vault ~/Documents/MyVault install-skills --lang en
+# Or update skills after backing up an existing vault
+second-brain --vault ~/Documents/MyVault install-skills
 
 # Print a brief summary of cards and folders
 second-brain --vault ~/Documents/MyVault overview --brief
@@ -79,7 +79,7 @@ second-brain --vault ~/Documents/MyVault work --port 0
 second-brain --vault ~/Documents/MyVault check
 ```
 
-Your vault only stores your Markdown notes, attachments, `Settings/`, `.agents/skills/`, and the rebuildable `.second-brain/search.sqlite3` unified FTS5 search index — no `.runtime/` program copy is needed. For full workflow details, see the [User guide](guide.en.md), [Quick capture & local OCR](quick-capture.en.md), and [README](../README.md).
+The Python package includes 14 skills. Use `init --with-skills` for a new vault or `install-skills` for an existing vault. Review any conflicts with local edits before retrying. For an older vault with `.runtime/` see the [ZIP installer](../README.md#install-from-zip). Preserve the whole vault, including `Settings/State/` and attachments, when backing up. You can rebuild the search index in `.second-brain/search.sqlite3`. [User guide](guide.en.md) · [Quick capture and local OCR](quick-capture.en.md)
 
 ## MCP configuration
 
@@ -91,7 +91,7 @@ Verify the entrypoint directly in your terminal (press `Ctrl+D` to exit):
 second-brain --vault ~/Documents/MyVault mcp --lang en
 ```
 
-Or use the dedicated `second-brain-mcp` console script (`second-brain-mcp --vault ~/Documents/MyVault --lang en`). Use the full path from `which second-brain` (for example `~/.local/bin/second-brain`) if a GUI client does not inherit your shell `PATH`.
+You can also run `second-brain-mcp --vault ~/Documents/MyVault --lang en`. If a GUI client does not inherit your shell `PATH`, replace `second-brain` in the examples with the absolute path from `command -v second-brain`. Replace `/Users/YOUR_USER/Documents/MyVault` with the absolute path to the chosen vault. Use one client entry per vault and give each entry a distinct name.
 
 ### Codex (`~/.codex/config.toml`)
 
@@ -142,9 +142,9 @@ Or add to `~/.claude.json`:
 
 ## How MCP and skills work together
 
-After connecting Second Brain, ask [brain-environment](../.agents/skills/brain-environment/SKILL.md) to manage other MCP sources. Specify the client and project. The assistant can preview a change, apply it, compare tool schemas and check an authorized read. [Client scope, backup and rollback](../.agents/skills/brain-environment/references/clients.md)
+Ask [brain-environment](../.agents/skills/brain-environment/SKILL.md) to create or edit an environment and plan any client changes. Check whether the project or user settings apply. The assistant can compare tool schemas and verify an authorized read. [Client scope, backup and rollback](../.agents/skills/brain-environment/references/clients.md) · [Environments in the dashboard](guide.en.md#environments-in-the-dashboard)
 
-- **Global MCP server (`second-brain mcp`)** is configured once in your AI client and provides the typed, schema-validated tools bound to your vault path (`--vault ...`). Your vault stays clean without a `.runtime/` program copy.
+- The MCP server (`second-brain mcp`) exposes tools for the vault specified by `--vault`. External sources need their own client connections and access checks.
 - **Vault-local `AGENTS.md` and `.agents/skills/`** live in the vault folder and hold the behavioral rules: exact line-level source citations, personal vs. shared fact boundaries, revision conflict checks, owner confirmation before destructive changes, and multi-step workflows (Inbox triage, Gantt scheduling, OKRs, editorial report review).
 
-When you open your vault in Codex, Claude Code, or Antigravity, the assistant reads the relevant `SKILL.md` for *how to reason and verify*, and calls the `second-brain` MCP tools directly to read and update records (falling back to the `second-brain` CLI only when MCP is unavailable).
+Enable the skills folder in your client or point it to the relevant `SKILL.md`. Ask `brain-analyze` to compare sources. A request to save the findings uses `brain-record` in a write-enabled session. In a read-only investigation, stay within the approved profile.

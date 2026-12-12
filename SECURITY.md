@@ -2,13 +2,17 @@
 
 ## Local-first security model
 
-Second Brain is designed to keep all user notes, attachments, plans, and state strictly on the local filesystem:
+The CLI, web dashboard, SQLite FTS5 index and macOS Vision/PDFKit extraction run locally. The dashboard listens on `127.0.0.1`. The core requires no hosted service. Your AI client, file synchronization software and optional external MCP servers can transfer data according to their own settings.
 
-- **No cloud telemetry or external API calls:** The CLI, local web dashboard, SQLite FTS5 index, and macOS Vision/PDFKit OCR run entirely locally.
-- **Filesystem containment:** All vault reads, writes, attachments, and citations are strictly confined within the selected vault root; path traversal (`..`) and symlinks escaping the vault are rejected.
-- **Privacy isolation for people facts:** Facts marked `visibility: "personal"` are excluded by default (`personal=False`) from search results, reports, review packets, and MCP read tools unless explicitly requested by the owner.
-- **Localhost binding:** The local web dashboard binds exclusively to `127.0.0.1` (loopback).
-- **Atomic writes & optimistic concurrency:** Vault mutations use write locks, staged file replacement, and composite revision checks to prevent silent overwrites or partial corruption.
+- **Vault files** — Vault operations validate paths against the selected root. Imports can read files you explicitly select outside it. Use private folders for the vault and backups. Anyone with direct filesystem access can read the underlying Markdown.
+- **Personal context** — Use `people_read` or the corresponding CLI commands. Personal observations are excluded by default. Request them only when the owner explicitly asks for personal context.
+- **Concurrent edits** — Managed writes use locks and revision checks. Review conflicts before saving. Keep a complete backup before updating a vault.
+
+## Environments and external tools
+
+An environment note describes sources and scope. Credentials and connection settings belong in the trusted client or its secret store. The web dashboard prepares a prompt for the owner to review. Copying it can expose a local vault path, record IDs and the text entered in the form to the clipboard and the receiving client.
+
+Use the [environment skill](.agents/skills/brain-environment/SKILL.md) with an approved client configuration. Check the selected project, tool permissions and external data scope before granting access. Client settings, a private tool profile and vault notes are updated separately. A [client configuration rollback](.agents/skills/brain-environment/references/clients.md) covers the selected client file only. Keep the [synthetic lab](lab/analyst/README.md) isolated from working credentials and data.
 
 ## Supported versions
 

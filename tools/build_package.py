@@ -41,11 +41,15 @@ SKILLS = {
 }
 QUICK_START = """# Установка навыков и стартового хранилища «Второго мозга»
 
-For English setup instructions, see `docs/macos-setup.md` and `README.md` in the `second-brain` package.
-Use `python3 install.py "../MyVault" --lang en` for English starter pages and dashboard language.
+This archive installs the vault skills and starter pages. Extract the whole ZIP, open a terminal
+in the folder containing `install.py` and run `python3 install.py "../MyVault" --lang en`.
+Install the Python package separately for the CLI, MCP server and local dashboard.
+The repository README covers package installation and updates. If you already have the current
+package, you can also update skills in an existing vault with `second-brain --vault "../MyVault" install-skills`.
+Use the ZIP installer for migration from a vault containing a legacy `.runtime/` directory.
 
 Программа «Второй мозг» (`second-brain` и `second-brain-mcp`) устанавливается один раз как обычный
-Python-пакет (например, `uv tool install .`, `pipx install .` или `pip install .`) и больше не копируется
+Python-пакет (например, `uv tool install .` из корня репозитория программы) и больше не копируется
 в папку `.runtime/` внутри хранилища. Этот архив устанавливает или обновляет навыки агентов
 (`.agents/skills/brain-*`) и стартовую структуру хранилища.
 

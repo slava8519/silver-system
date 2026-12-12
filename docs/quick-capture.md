@@ -1,7 +1,7 @@
 ---
 type: doc
 schema_version: 1
-updated: 2026-12-05
+updated: 2026-12-12
 status: active
 ---
 
@@ -9,13 +9,13 @@ status: active
 
 Русский · [English](quick-capture.en.md)
 
-Вся ценность второго мозга держится на том, насколько легко положить мысль, скриншот переписки или PDF во `Inbox/` в момент появления — и потом найти любую строку через `⌘K` или ИИ.
+Сохраните мысль, скриншот или PDF в папку `Inbox/`. Извлеките текст вложения для поиска и цитирования. Перед использованием результата OCR сверьте его с оригиналом.
 
 ## Локальное распознавание скриншотов и PDF (macOS Vision и PDFKit)
 
-На macOS «Второй мозг» умеет извлекать текст из изображений (`.png`, `.jpg`, `.webp`, `.heic`, `.tiff`) через системный фреймворк Apple Vision (`ru-RU` + `en-US`) и из `.pdf` через `PDFKit` (с автоматическим Vision OCR на отсканированных страницах). Внешние Python-пакеты не требуются; файлы не покидают компьютер.
+В macOS изображения распознаёт Apple Vision, PDF обрабатывает PDFKit с распознаванием сканов через Vision. Для компилятора `swiftc` установите Xcode Command Line Tools. Обработка выполняется локально. Для PDF по умолчанию обрабатываются 50 страниц. Параметр `extract-text --max-pages` принимает значения от 1 до 200.
 
-Результат сохраняется рядом в `Inbox/<имя>.ocr.md` как обычный Markdown со ссылкой на исходный файл и его `source_sha256`. После сохранения текст сразу попадает в единый индекс `search.sqlite3`, ищется через `⌘K` / `vault_search` и цитируется по номерам строк.
+Для вложений в `Inbox/` рядом с файлом появится `<имя>.ocr.md` со ссылкой и `source_sha256`. Для файлов в `Sources/Originals/` и `Sources/Attachments/` ищите `*.extracted.md` в `Sources/Extracted/`. Команда `extract-text` также поддерживает XLSX, DOCX, PPTX и Keynote (`.key`). Для этих форматов достаточно Python, их можно обрабатывать и вне macOS.
 
 ### В веб-оболочке
 
@@ -42,37 +42,38 @@ second-brain --vault ~/Documents/MyVault extract-text "Inbox/contract.pdf"
 
 ```sh
 export SECOND_BRAIN_VAULT="$HOME/Documents/MyVault"
-sb() { second-brain --vault "$SECOND_BRAIN_VAULT" quick-capture --text "$*"; }
-sb-clip() { pbpaste | second-brain --vault "$SECOND_BRAIN_VAULT" quick-capture --stdin --title "Буфер $(date +%H-%M)"; }
+brain_capture_note() { second-brain --vault "$SECOND_BRAIN_VAULT" quick-capture --text "$*"; }
+brain_capture_clipboard() { pbpaste | second-brain --vault "$SECOND_BRAIN_VAULT" quick-capture --stdin --title "Буфер $(date +%H-%M)"; }
 ```
 
-Теперь `sb "Заказать фильтр для воды на кухню"` или `sb-clip` сохраняют запись в `Inbox/` за доли секунды.
+Вызовите `brain_capture_note "Заказать фильтр для воды"` или `brain_capture_clipboard`, чтобы сохранить текст в `Inbox/`.
 
 ### Горячая клавиша Apple Shortcuts (macOS)
 
 1. Откройте приложение **Быстрые команды (Shortcuts)** на Mac и создайте новую команду «Во Второй мозг».
 2. Добавьте действие **Запросить ввод (Ask for Input)** с типом **Текст**.
-3. Добавьте действие **Запустить скрипт оболочки (Run Shell Script)** (`/bin/zsh`, вход через `stdin`):
-   ```sh
-   ~/.local/bin/second-brain --vault "$HOME/Documents/MyVault" quick-capture --stdin
-   ```
-4. В настройках команды назначьте глобальное сочетание клавиш (например, `⌃⌥Space`).
-
-Чтобы аналогично захватывать скриншот области экрана с мгновенным OCR, создайте вторую быструю команду со скриптом:
+3. Добавьте действие **Запустить скрипт оболочки** (`/bin/zsh`, вход через `stdin`). В обоих примерах укажите путь к программе из вывода `command -v second-brain`.
+4. В настройках команды назначьте сочетание клавиш (например, `⌃⌥Space`).
 
 ```sh
-tmp="$(mktemp /tmp/sb-shot-XXXXXX.png)"
-screencapture -i "$tmp" && [ -s "$tmp" ] && ~/.local/bin/second-brain --vault "$HOME/Documents/MyVault" quick-capture --file "$tmp" --ocr
-rm -f "$tmp"
+~/.local/bin/second-brain --vault "$HOME/Documents/MyVault" quick-capture --stdin
+```
+
+Для захвата области экрана и локального OCR создайте вторую команду с таким скриптом.
+
+```sh
+folder="$(mktemp -d)" || exit 1
+tmp="$folder/screenshot.png"
+trap 'rm -f "$tmp" && rmdir "$folder"' EXIT
+screencapture -i "$tmp" || exit 1
+[ -s "$tmp" ] && ~/.local/bin/second-brain --vault "$HOME/Documents/MyVault" quick-capture --file "$tmp" --ocr
 ```
 
 ## Быстрый сброс с iPhone и iPad
 
-Если папка вашего хранилища синхронизируется между Mac и iPhone через **iCloud Drive** или **Syncthing** (например, в `iCloud Drive/MyVault/Inbox/`):
+Если папка `Inbox/` уже синхронизируется через iCloud Drive, настройте отправку по шагам ниже. При такой синхронизации копии файлов хранятся и вне Mac.
 
 1. Создайте на iPhone быструю команду **«Во Второй мозг»** и включите в её свойствах **Показывать в меню «Поделиться» (Show in Share Sheet)** для текста, изображений и PDF.
-2. Добавьте действие **Сохранить файл (Save File)**:
-   - отключите «Спрашивать, куда сохранить»;
-   - укажите папку `Inbox` вашего хранилища в iCloud Drive;
-   - для текста сохраняйте в файл с именем `iphone-<Текущая дата>.md`.
-3. Когда вы откроете Mac, новые заметки сразу попадут в `Inbox/` и виджет **Требует внимания**, а фото и PDF можно распознать одним кликом (**Распознать текст (OCR)**) или попросить ИИ: «Распознай и разбери всё новое во входящих».
+2. Добавьте **Сохранить файл**. Отключите «Спрашивать, куда сохранить» и выберите папку `Inbox/` в iCloud Drive.
+3. Для текста укажите уникальное имя файла, например `iphone-<дата-и-время>.md`.
+4. После синхронизации на Mac обновите **Входящие** и проверьте новые файлы. Для фото и PDF выберите **Распознать текст (OCR)**.

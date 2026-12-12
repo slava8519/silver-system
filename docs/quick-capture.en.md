@@ -1,7 +1,7 @@
 ---
 type: doc
 schema_version: 1
-updated: 2026-12-05
+updated: 2026-12-12
 status: active
 ---
 
@@ -9,13 +9,13 @@ status: active
 
 [Русский](quick-capture.md) · English
 
-A second brain only compounds when capturing a thought, chat screenshot, or PDF into `Inbox/` takes seconds — and every line becomes searchable via `⌘K` or your AI assistant right away.
+Save a thought, screenshot or PDF to `Inbox/`. Extract text from attachments to search and cite it. Review the original before relying on an OCR result.
 
 ## Local screenshot and PDF extraction (macOS Vision & PDFKit)
 
-On macOS, Second Brain extracts text from images (`.png`, `.jpg`, `.webp`, `.heic`, `.tiff`) using Apple’s native Vision framework (`ru-RU` + `en-US`) and from `.pdf` files using `PDFKit` (automatically falling back to Vision OCR on scanned pages). No external Python packages are required, and files never leave your computer.
+On macOS, images use Apple Vision and PDFs use PDFKit with Vision OCR for scanned pages. Install Xcode Command Line Tools for `swiftc`. Extraction runs locally. The PDF default is 50 pages. Set `extract-text --max-pages` from 1 to 200.
 
-The extracted text is saved alongside the attachment as `Inbox/<name>.ocr.md` — ordinary Markdown linking back to the original file and its `source_sha256`. It is immediately indexed in `search.sqlite3`, searchable via `⌘K` / `vault_search`, and citable by line number.
+For Inbox attachments, the result is a nearby `<name>.ocr.md` file containing a link and `source_sha256`. For files in `Sources/Originals/` or `Sources/Attachments/`, look for `*.extracted.md` in `Sources/Extracted/`. Use `extract-text` for XLSX, DOCX, PPTX and Keynote (`.key`) too. These formats use Python and do not require macOS.
 
 ### In the web dashboard
 
@@ -42,37 +42,38 @@ Add two tiny shell helpers to `~/.zshrc`:
 
 ```sh
 export SECOND_BRAIN_VAULT="$HOME/Documents/MyVault"
-sb() { second-brain --vault "$SECOND_BRAIN_VAULT" quick-capture --text "$*"; }
-sb-clip() { pbpaste | second-brain --vault "$SECOND_BRAIN_VAULT" quick-capture --stdin --title "Clip $(date +%H-%M)"; }
+brain_capture_note() { second-brain --vault "$SECOND_BRAIN_VAULT" quick-capture --text "$*"; }
+brain_capture_clipboard() { pbpaste | second-brain --vault "$SECOND_BRAIN_VAULT" quick-capture --stdin --title "Clip $(date +%H-%M)"; }
 ```
 
-Now `sb "Order water filter for kitchen"` or `sb-clip` captures straight into `Inbox/` in under a second.
+Run `brain_capture_note "Order a water filter"` or `brain_capture_clipboard` to save text to `Inbox/`.
 
 ### Apple Shortcuts hotkey (macOS)
 
 1. Open **Shortcuts** on macOS and create a new shortcut named “Save to Second Brain”.
 2. Add **Ask for Input** with type **Text**.
-3. Add **Run Shell Script** (`/bin/zsh`, pass input to `stdin`):
-   ```sh
-   ~/.local/bin/second-brain --vault "$HOME/Documents/MyVault" quick-capture --stdin
-   ```
-4. Assign a global keyboard shortcut in Shortcut Details (for example, `⌃⌥Space`).
-
-For one-hotkey area screenshot capture with instant OCR, create a second shortcut running:
+3. Add **Run Shell Script** (`/bin/zsh`, pass input to `stdin`). In both examples replace the executable path with the one from `command -v second-brain`.
+4. Assign a keyboard shortcut in Shortcut Details (for example, `⌃⌥Space`).
 
 ```sh
-tmp="$(mktemp /tmp/sb-shot-XXXXXX.png)"
-screencapture -i "$tmp" && [ -s "$tmp" ] && ~/.local/bin/second-brain --vault "$HOME/Documents/MyVault" quick-capture --file "$tmp" --ocr
-rm -f "$tmp"
+~/.local/bin/second-brain --vault "$HOME/Documents/MyVault" quick-capture --stdin
+```
+
+For a screenshot with local OCR, create a second shortcut with this script.
+
+```sh
+folder="$(mktemp -d)" || exit 1
+tmp="$folder/screenshot.png"
+trap 'rm -f "$tmp" && rmdir "$folder"' EXIT
+screencapture -i "$tmp" || exit 1
+[ -s "$tmp" ] && ~/.local/bin/second-brain --vault "$HOME/Documents/MyVault" quick-capture --file "$tmp" --ocr
 ```
 
 ## Quick capture from iPhone and iPad
 
-When your vault syncs between Mac and iPhone via **iCloud Drive** or **Syncthing** (for example, `iCloud Drive/MyVault/Inbox/`):
+For an Inbox folder already synced between devices through iCloud Drive, use these steps. The synchronization service handles copies outside the Mac.
 
 1. Create an iPhone shortcut named **“Save to Second Brain”** and enable **Show in Share Sheet** for Text, Images, and PDFs.
-2. Add **Save File**:
-   - turn off “Ask Where to Save”;
-   - choose your vault’s `Inbox` folder in iCloud Drive;
-   - for text input, name the file `iphone-<Current Date>.md`.
-3. As soon as your Mac syncs, new items appear in `Inbox/` and the **Needs attention** widget. Extract text from synced photos/PDFs in one click (**Extract text (OCR)**) or ask your AI assistant to extract and triage everything new in Inbox.
+2. Add **Save File**. Turn off “Ask Where to Save” and select the vault’s `Inbox/` folder in iCloud Drive.
+3. For text input use a unique filename such as `iphone-<date-and-time>.md`.
+4. After the Mac syncs, refresh **Inbox** and check the new files. Select **Extract text (OCR)** for images or PDFs.

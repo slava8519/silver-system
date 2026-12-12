@@ -49,7 +49,12 @@ class TranslatedHelpTests(unittest.TestCase):
             self.assertEqual(response[0], 200)
             self.assertEqual(effective_lang, lang)
             page = HelpStructure()
-            page.feed(response[1].decode("utf-8"))
+            html = response[1].decode("utf-8")
+            page.feed(html)
+            heading = "How to compare several sources" if lang == "en" else "Как сопоставить несколько источников"
+            self.assertIn(f'<h3 id="environments">{heading}</h3>', html)
+            base = "/en/" if lang == "en" else "/"
+            self.assertIn(f'href="{base}#records?type=note&amp;view=environments"', html)
             self.assertEqual(page.lang, lang)
             self.assertEqual(len(page.ids), len(set(page.ids)))
             self.assertTrue(set(page.fragments).issubset(page.ids))

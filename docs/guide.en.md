@@ -2,14 +2,14 @@
 type: doc
 schema_version: 1
 updated: 2026-12-12
-status: prototype
+status: active
 ---
 
 # User guide
 
 [Русский](guide.md) · English
 
-This guide covers cards, incoming material, plans and reports. Run the commands from the program folder. Links to the local dashboard use the port of the corresponding example vault. Start its server before following a link. The separate workshop, Gantt, reporting and intake examples use Russian sample records, so titles, search phrases and filenames below use the text you will find in the vault. [Installation and first steps](../README.md)
+This guide covers cards, environments, Inbox, planning and reports. Run the installed `second-brain` command from any folder. The `python3 examples/` and `python3 -m second_brain` examples assume a source checkout. Links to code and skills in the web handbook open GitHub. Start the server for the example vault before following local links. Example records are in Russian, so titles, search phrases and filenames below use the text in the vault. [Installation and first steps](../README.md)
 
 ## How the assistant chooses a skill
 
@@ -34,7 +34,7 @@ Describe what you want to do and name the vault. The dashboard calls the Python 
 | “Write a weekly review from the closed plan and cite the evidence for each finding.” | [Weekly reviews](../.agents/skills/brain-weekly-review/SKILL.md) |
 | “Prepare a meeting agenda,” “Compile the next digest,” or “Change the template for future issues.” | [One-off reports, series and templates](../.agents/skills/brain-report/SKILL.md) |
 | “Update the task summary from this meeting,” or “Review my manual Gantt edits.” | [Task summaries and feedback from the Gantt chart](../.agents/skills/brain-plan/references/gantt.md) |
-| “Open the dashboard,” “Prepare an empty vault,” or “Start the demo.” | [Vault setup and maintenance](../.agents/skills/brain-vault/SKILL.md) |
+| “Open the dashboard,” “Prepare an empty vault,” or “Create a practice vault.” | [Vault setup and maintenance](../.agents/skills/brain-vault/SKILL.md) |
 | “Process this meeting and save the confirmed roles.” | [Process an incoming item](../.agents/skills/brain-intake/SKILL.md) |
 | “Save the conclusions of this conversation to Inbox,” or “Make a note from this chat export.” | [Capture an AI conversation](../.agents/skills/brain-chat-intake/SKILL.md) |
 | “Put this text or file in Inbox.” | [Collect material](../.agents/skills/brain-intake/SKILL.md) |
@@ -43,7 +43,7 @@ Describe what you want to do and name the vault. The dashboard calls the Python 
 | “Who on my team is responsible for testing Маяк?” or “Add someone to the team.” | [Owner card, teams and membership](../.agents/skills/brain-person/references/teams.md) |
 | “Import our company org structure,” “Show the department tree,” or “Who is this colleague’s manager?” | [Company org structure and `org_sync`](../.agents/skills/brain-person/references/org-structure.md) |
 
-Skills are Markdown files with names and descriptions. Connect `.agents/skills/` in a client that supports Agent Skills. For another assistant with file and terminal access, provide the path to the relevant `SKILL.md`. If the chat is open in a separate Obsidian vault, also provide the program directory for the CLI and the vault’s absolute path after `--vault`. All areas use the same skills. [Agent Skills specification](https://agentskills.io/specification)
+Run `second-brain --vault "/path/to/MyVault" init --lang en --with-skills` to create a vault with 14 skills. To update an existing vault, back it up and run `second-brain --vault "/path/to/MyVault" install-skills`. Connect `.agents/skills/` in a client that supports Agent Skills or provide the path to the relevant `SKILL.md`. Configure MCP for the same vault or use its path after `--vault` in the CLI. [MCP setup](macos-setup.md) · [Agent Skills specification](https://agentskills.io/specification)
 
 ## Digital environments and the analyst
 
@@ -99,7 +99,7 @@ python3 -m second_brain --vault local/WorkshopVault work
 
 **← Back** restores your previous screen, including the selected Gantt row, card filters or the current page in a people or team search. When you visit area rules or clarification questions from Inbox and return, the capture form keeps the title and text you typed. From a direct link, Back opens the parent section. A card’s Markdown source scrolls independently and highlights the cited line.
 
-**ⓘ About** in the dashboard and demo opens the technical guide. Its map traces an incoming item to the records used by Codex, the Gantt chart, weekly reviews and OKRs. Select a node to open the corresponding explanation. The guide ends with a walkthrough using an example team. [Open the information flow map](http://127.0.0.1:8766/about.html?lang=en#system-map)
+**ⓘ About** in the dashboard opens the technical guide. Its map traces an incoming item to the records used by Codex, the Gantt chart, weekly reviews and OKRs. Select a node to open the corresponding explanation. The guide ends with a walkthrough using an example team. [Open the information flow map](http://127.0.0.1:8766/about.html?lang=en#system-map)
 
 On the home page, **Recent inbox items** shows arrival dates, item counts by kind and an example filename. Expand a day to see the titles, or select **Calls** to find recent transcripts. Meeting dates come from the transcript. The dashboard and CLI record the date an item arrives. On macOS, files copied in by hand can use Finder’s date added. Items without a reliable date appear separately.
 
@@ -154,7 +154,7 @@ Ask Codex, **“In local/PlanningPractice, move the due date of the Маяк pro
 
 For the first run, prepare a sample with `python3 examples/gantt_vault.py local/GanttLab`. Then run `python3 -m second_brain --vault local/GanttLab work --port 8768`.
 
-In the dashboard open **Projects and Gantt**, choose **Plans**, find a plan by name and open its Gantt chart. In Obsidian Desktop, run **Open Gantt**. Both interfaces open the same task card. Select a row to compare the agreed due date, current forecast and confirmed completion, inspect sources or edit a summary. **Edit dates** lets you change a forecast independently of the due date. Ask Codex to **review the manual Gantt edits in local/GanttLab**.
+In the dashboard open **Projects and Gantt**, choose **Plans**, find a plan by name and open its Gantt chart. The chart runs in the browser. Follow the link on a task card to open its file in Obsidian Desktop. Select a row to compare the agreed due date, current forecast and confirmed completion, inspect sources or edit a summary. **Edit dates** lets you change a forecast independently of the due date. Ask Codex to **review the manual Gantt edits in local/GanttLab**.
 
 Select **Проверить восстановление базы** and choose **What if…**. Enter a proposed finish date. The calculation shows the test, its dependent milestone **Готовность к переключению**, and the time remaining before each agreed date. Ask Codex, **“In GanttLab, what changes if we finish the database recovery test on 2 December 2026?”** The forecasts reach the task cards after confirmation. [Milestones and dependencies](gantt.en.md#milestones-and-dependencies)
 
@@ -408,27 +408,27 @@ You can edit Markdown by hand. For a CLI edit, first read `show ID`, then run `u
 - [Automated tests](../tests/). Reproducible CLI, vault and interface scenarios.
 - [Instructions for agents working on this project](../AGENTS.md).
 - [Product concept and design](concept.en.md).
-- [Entities and folder design](entities-and-folders.en.md).
+- [Entities and vault folders](entities-and-folders.en.md).
 - [macOS & MCP setup](macos-setup.md).
 - [Example data](../examples/). Vault generators with fictional records.
 
 ## Source and release status
 
-The repository contains the prototype source, skills, tests and example vault generators. [slava8519/silver-system on GitHub](https://github.com/slava8519/silver-system)
+The [slava8519/silver-system repository](https://github.com/slava8519/silver-system) contains the source, skills, tests and example vault generators under the [MIT license](../LICENSE).
 
-One ZIP handles installation and updates. Vault skills are installed in the root `.agents/skills/`. The open-alpha roadmap includes installation on clean macOS and Windows systems and restoration from backup. A license has yet to be selected. [Install from the package](../README.md#install-from-zip) · [Acceptance criteria (Russian)](../ROADMAP.md#порядок-поставок)
+The Python package supplies the CLI, MCP server, dashboard and skills. The separate ZIP installer can install skills or handle an upgrade from an older `.runtime/` vault. The open-alpha roadmap includes clean installations on macOS and Windows and restoring a backup. [Install from ZIP](../README.md#install-from-zip) · [Acceptance criteria (Russian)](../ROADMAP.md#порядок-поставок)
 
 ## User vault folders
 
 `Inbox`, `Directions`, `Notes`, `People`, `Projects`, `Tasks`, `Plans`, `Reports`, `Sources`, `Archive`, `Settings`.
 
-`init` creates the directory structure and start pages. The prototype supports searching areas, projects and notes, processing Inbox, people cards, tasks, Gantt charts and reviews of closed cycles.
+`init` creates the directory structure and start pages. Environments and saved analyses live in `Notes/`. Keep `Settings/State/` when backing up projects, tasks, plans and reports. [Entity map](entities-and-folders.en.md)
 
 ## Project tests
 
-Run both suites from the repository root.
+Run these checks at the repository root with Python 3.9+, Node.js 22+ and Chrome or Chromium. [Code quality and test requirements](../CONTRIBUTING.md)
 
 ```sh
-python3 -m unittest discover -s tests -v
-node --test "tests/*.test.mjs" "tests/*.cjs"
+PATH="/opt/homebrew/bin:$PATH" python3 -m unittest discover -s tests -v
+PATH="/opt/homebrew/bin:$PATH" node --test tests/*.mjs
 ```

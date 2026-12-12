@@ -12,17 +12,14 @@ Second Brain is a local-first Markdown knowledge base, planning workspace, and M
 >
 > The citation takes you to that sentence in `Notes/Household supplies.md`.
 
-[Install the package](#install-the-package) · [Key capabilities](#key-capabilities) · [Install skills into a vault](#install-from-zip) · [Save your first note](#save-a-note-and-find-it-again) · [Update a vault](#update-an-existing-vault) · [License](#license)
+[Install the package](#install-the-package) · [Key capabilities](#key-capabilities) · [Install skills into a vault](#install-skills-into-a-vault) · [Save your first note](#save-a-note-and-find-it-again) · [Update a vault](#update-an-existing-vault) · [License](#license)
 
 **Before you start.** You need Python 3.9 or later with SQLite FTS5. The web dashboard and user guide are available in English and Russian. Choose **English** or **Русский** in the header to switch. Your notes and source quotations stay in their original language. [macOS & MCP setup](docs/macos-setup.md) · [English user guide](docs/guide.en.md) · [Русский справочник](docs/guide.md)
 
 ## Key capabilities
 
-- **Environments in the dashboard.** In Cards, group sources and objects, link projects, prepare a question for your AI client and review saved analyses with evidence. Compare notes directly for one-off questions. [Web workflow](docs/guide.en.md#environments-in-the-dashboard)
-
-- **Digital environments.** Ask [brain-environment](.agents/skills/brain-environment/SKILL.md) to link a vault note to approved MCP sources, preview a client configuration change, verify a tool catalog, or undo a change. Supports Codex, Claude Code and Antigravity. [Client setup and limits](.agents/skills/brain-environment/references/clients.md) · [Getting started](docs/guide.en.md#digital-environments-and-the-analyst)
-
-- **Cross-source analysis.** Use [brain-analyze](.agents/skills/brain-analyze/SKILL.md) to compare documents or observations and check explanations against sources. An optional environment note connects a direction to approved MCP data sources in your AI client. Try [three local examples](docs/guide.en.md#digital-environments-and-the-analyst) or run the separate [Git, metrics and logs lab](lab/analyst/README.md).
+- **Digital environments.** Use [Cards → Environments](docs/guide.en.md#environments-in-the-dashboard) or ask [brain-environment](.agents/skills/brain-environment/SKILL.md) to create and edit an environment. Link projects, group documents and describe how to match observations across sources. External sources are optional. [Client configuration and rollback](.agents/skills/brain-environment/references/clients.md) cover Codex, Claude Code and Antigravity.
+- **Cross-source analysis.** Compare notes directly, or prepare a question in an environment and review the prompt before pasting it into your AI client. [brain-analyze](.agents/skills/brain-analyze/SKILL.md) checks evidence in the selected scope. Save a separate analysis with source lines in the dashboard or through [brain-record](.agents/skills/brain-record/SKILL.md). Try [three local examples](docs/guide.en.md#digital-environments-and-the-analyst) or run the separate [Git, metrics and logs lab](lab/analyst/README.md).
 - **Local-first, zero dependencies:** Pure Python stdlib + SQLite FTS5 (`search.sqlite3`) and plain Markdown files with machine state isolated in `Settings/State/*.json`.
 - **Directions as live workspaces:** Compact `<!-- brain-entry -->` cards with a hybrid `## На столе` desk (AI-tracked items alongside manual Obsidian bullets), monthly rolling archives (`Archive/DirectionHistory/`), and one-step promotion to projects (`promote_to_project`).
 - **Dual Gantt & OKR planning:** Formal plan/OKR Gantt (`#plan/<id>`) paired with an automatic virtual **Off-plan Projects Gantt** (`#offplan-gantt`) for spontaneous projects outside main OKR reporting, plus proactive suggestions to promote work to projects or attach extra initiatives to existing Key Results (`work_suggestions`).
@@ -42,7 +39,9 @@ cd silver-system
 uv tool install .   # or: pipx install .  /  pip install -e .
 ```
 
-Initialize a new vault (including bundled agent skills `.agents/skills/`, `AGENTS.md`, and `CLAUDE.md`) and point your MCP client at it:
+## Install skills into a vault
+
+For a **new vault**, initialize the folder with all 14 bundled skills under `.agents/skills/`, plus `AGENTS.md` and `CLAUDE.md`. Use `--lang ru` for Russian starter pages.
 
 ```sh
 second-brain --vault ~/Documents/MyVault init --lang en --with-skills
@@ -50,7 +49,11 @@ second-brain --vault ~/Documents/MyVault overview --brief
 second-brain --vault ~/Documents/MyVault work --port 0
 ```
 
-See [macOS & MCP setup](docs/macos-setup.md) for Codex, Claude Code, and Antigravity MCP configuration, and [Quick capture & local OCR](docs/quick-capture.en.md) for macOS Vision/PDFKit extraction and Apple Shortcuts capture.
+The last command starts the local dashboard. Open the printed address and press **Ctrl+C** in the terminal when done.
+
+For an **existing vault**, follow the [backup and update steps](#update-an-existing-vault). You can install skills directly from the Python package or [use the ZIP](#install-from-zip).
+
+Point your AI client at the vault using [macOS & MCP setup](docs/macos-setup.md). External MCP access is configured separately in your client. Editing Codex TOML with the environment skill requires Python 3.11 or later. See [Quick capture & local OCR](docs/quick-capture.en.md) for macOS Vision/PDFKit extraction and Apple Shortcuts capture.
 
 ## Save a note and find it again
 
@@ -83,7 +86,7 @@ The `search` result includes the matching line and its `path`, `start`, and `end
 
 ## Install from ZIP
 
-To install or update the vault’s agent skills (`.agents/skills/brain-*`) and starter pages from a self-contained archive, build or download `second-brain.zip`, extract it into its own folder, and run `install.py` with your vault path. Use `--lang ru` for Russian. On Windows, substitute `py -3` for `python3`.
+The [skills ZIP](dist/second-brain.zip) contains the installer, skills and starter pages. Install the [Python package](#install-the-package) separately for the CLI, MCP server and dashboard. Extract the archive into its own folder, open a terminal there and run the following commands. Use `--lang ru` for Russian. On Windows, substitute `py -3` for `python3`.
 
 ```sh
 python3 install.py "../MyVault" --lang en
@@ -114,11 +117,12 @@ The vault stores only your Markdown records, attachments, `Settings/`, agent ski
 
 ## Update an existing vault
 
-1. Upgrade the installed `second-brain` Python package (`uv tool upgrade second-brain`, `git pull` + `uv tool install --force .`, or `git pull` for an editable install).
-2. Make a full copy of the vault **outside its folder**, including attachments and hidden directories. Keep this backup and test the skills update on a second copy first.
-3. Extract the new skills ZIP separately and run `python3 install.py "../MyVault"` (add `--backup-dir "/path/outside/vault"` if upgrading an older unmanifested vault).
+1. Stop active writers. Make a full copy of the vault **outside its folder**, including attachments and hidden directories. Keep this backup and test the update on a second copy first.
+2. From the program checkout, run `git pull --ff-only`. For the installation shown above, run `uv tool install --force .` again. An editable installation picks up source changes from the checkout.
+3. Run `second-brain --vault "/path/to/MyVault" install-skills`. The command checks managed files against `.agents/second-brain-manifest.json`. If it reports local edits, review the listed files before replacing them.
+4. Run `second-brain --vault "/path/to/MyVault" check`. Review the result, restart the dashboard and reload the MCP server in your client. Repeat on the working vault once the copy passes.
 
-The installer checks managed skills against `.agents/second-brain-manifest.json` and reports local conflicts by path. When upgrading an older vault that still has `.runtime/` or the retired Obsidian plugin, unmodified legacy files are cleanly removed while preserving your notes, settings, and any local edits.
+For a legacy vault containing `.runtime/` or the retired Obsidian plugin, use the [ZIP installer](#install-from-zip) in step 3. It removes unchanged legacy files. If prompted, pass `--backup-dir "/path/outside/vault"` to save files being replaced.
 
 To check compatibility first, open the vault in your AI assistant and ask about your installed version.
 
