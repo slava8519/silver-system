@@ -18,9 +18,11 @@ else:
 
 class LifecycleTests(LifecycleFixture):
     def test_os_link_fallback_on_cloud_errnos_preserves_exclusivity(self):
-        for code in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EXDEV, errno.EMLINK):
-            with self.subTest(errno=code):
-                sub = Path(self.temp.name) / f"fs_{code}"
+        # ENOTSUP and EOPNOTSUPP share a value on Linux. Each case needs a fresh vault.
+        for name in ("EPERM", "ENOTSUP", "EOPNOTSUPP", "EXDEV", "EMLINK"):
+            code = getattr(errno, name)
+            with self.subTest(name=name, errno=code):
+                sub = Path(self.temp.name) / f"fs_{name}"
                 err = OSError(code, "hard links unsupported")
                 with patch.object(storage.os, "link", side_effect=err):
                     storage.initialize(sub)
