@@ -169,22 +169,46 @@ class Probe:
         return [json.loads(row["line"]) for row in data["data"]]
 
 
-def summarize(panels: Json, window: Json) -> Json:
-    # Exclude rate samples whose 15 s lookback overlaps a different phase.
+def summarize(panels: Json, window: Json, *, assembly_ready: int = 1, status: int = 202) -> Json:
+    """Compare only simultaneous samples, after the first complete 15 s lookback."""
     start, end = instant(window["start"]).timestamp() + 15, instant(window["end"]).timestamp()
 
-    def measure(name: str, status: str | None = None, scale: int = 1) -> float | None:
-        rows = [r for r in panels[name] if r["metric"].get("status") == status]
+    def series(name: str, code: str | None = None) -> dict[float, float]:
+        rows = [r for r in panels[name] if r["metric"].get("status") == code]
         if len(rows) > 1:
             raise ValueError("Ambiguous series")
-        points = [float(v) for row in rows for t, v in row["values"]
-                  if start <= t < end and math.isfinite(float(v))]
-        return round(median(points) * scale, 3) if points else None
+        points: dict[float, float] = {}
+        for row in rows:
+            for t, value in row["values"]:
+                if start <= t < end and math.isfinite(float(value)):
+                    if t in points:
+                        raise ValueError("Duplicate sample timestamp")
+                    points[t] = float(value)
+        return points
 
-    return dict(start=window["start"], end=window["end"], queue=measure("queue"),
-                acceptedPerSec=measure("orders", "202"), rejectedPerSec=measure("orders", "422"),
-                deliveredPerSec=measure("delivered"), callsPerAssembly=measure("productCalls"),
-                deliveryP95Ms=measure("p95", scale=1000))
+    signals = {
+        "queue": series("queue"), "acceptedPerSec": series("orders", "202"),
+        "rejectedPerSec": series("orders", "422"), "deliveredPerSec": series("delivered"),
+        "callsPerAssembly": series("productCalls"), "deliveryP95Ms": series("p95"),
+    }
+    required = ["queue", "acceptedPerSec", "deliveredPerSec"]
+    if assembly_ready:
+        required.extend(["callsPerAssembly", "deliveryP95Ms"])
+    if status == 422:
+        required.append("rejectedPerSec")
+    shared = set.intersection(*(set(signals[k]) for k in required))
+    # A 28 s phase normally leaves 2–3 points. Longer phases need at least half
+    # their full steps; a single coincident sample cannot establish the phase.
+    full_steps = math.floor((end - start) / tool_limits("metrics")["stepSeconds"])
+    if len(shared) < max(2, math.ceil(full_steps / 2)):
+        raise ValueError("Insufficient simultaneous metric samples")
+
+    result: Json = dict(start=window["start"], end=window["end"], alignedPoints=len(shared))
+    for key, values in signals.items():
+        subset = [values[t] for t in shared if t in values]
+        scale = 1000 if key == "deliveryP95Ms" else 1
+        result[key] = round(median(subset) * scale, 3) if subset else None
+    return result
 
 
 def sample(order: Json, logs: list[Json], trace: Json, window: Json, run: str) -> Json:
@@ -198,25 +222,59 @@ def sample(order: Json, logs: list[Json], trace: Json, window: Json, run: str) -
         raise ValueError("Mismatched order")
     for span in trace["spans"]:
         event = rows[span["id"]]
+        parent = span.get("parentSpanId", span.get("parentId", event["parent_span_id"]))
         if (event["order_id"] != order["order_id"] or event["trace_id"] != trace["traceId"]
                 or event["environment"] != "shop-lab" or event["run_id"] != run
+                or (parent or "") != event["parent_span_id"]
                 or any(event[k] != span["attributes"][k] for k in ("commit_sha", "status", "order_id", "run_id"))):
             raise ValueError("Unrelated trace")
     root = order["span_id"]
     shops, = [r for r in logs if r["service"] == "shops" and r["parent_span_id"] == root]
+    if shops["operation"] != "POST /shops" or shops["status"] != 200:
+        raise ValueError("Missing shop lookup")
     result = dict(status=order["status"], spans=len(rows))
     if order["status"] == 422 and len(rows) == 2 and shops.get("reason") == order.get("reason") == "shop_missing":
         return dict(result, reason="shop_missing")
-    publish, = [r for r in logs if r["operation"] == "orders publish" and r["parent_span_id"] == root]
-    assembly, = [r for r in logs if r["service"] == "assembly" and r["parent_span_id"] == publish["span_id"]]
-    children = [r for r in logs if r["parent_span_id"] == assembly["span_id"]]
-    products = [r for r in children if r["service"] == "products"]
-    if (order["status"] != 202 or len(products) != assembly["product_calls"]
-            or sum(r["item_count"] for r in products) != 8 or len(rows) != len(products) + 7
-            or not any(r["operation"] == "POST /deliver" for r in children)):
+    if order["status"] != 202:
+        raise ValueError("Unexpected order admission")
+    return dict(result, **completed_delivery(rows, root, window))
+
+
+def completed_delivery(rows: dict[str, Json], root: str, window: Json) -> Json:
+    """Follow a single confirmed handoff, even when a failed attempt preceded it."""
+    def children(parent: str, service: str, operation: str) -> list[Json]:
+        return [r for r in rows.values() if r["parent_span_id"] == parent
+                and r["service"] == service and r["operation"] == operation]
+
+    def unique(matches: list[Json]) -> Json:
+        if len(matches) != 1:
+            raise ValueError("Missing or ambiguous delivery evidence")
+        return matches[0]
+
+    check = unique(children(root, "products", "POST /products"))
+    publish = unique(children(root, "master-api", "orders publish"))
+    attempts = children(publish["span_id"], "assembly", "orders consume")
+    assembly = unique([r for r in attempts if r["status"] == 200])
+    products = children(assembly["span_id"], "products", "POST /products")
+    courier = unique(children(assembly["span_id"], "courier", "POST /deliver"))
+    receipt = unique(children(courier["span_id"], "courier", "INSERT deliveries"))
+    if (check["status"] != 200 or check["item_count"] != 8 or publish["status"] != 200
+            or courier["status"] != 200 or receipt["status"] != 200
+            or courier.get("replay") is not False or courier.get("assembly_sha") != assembly["commit_sha"]
+            or any(r["status"] != 200 for r in products) or len(products) != assembly["product_calls"]
+            or sum(r["item_count"] for r in products) != 8):
         raise ValueError("Incomplete handoff")
-    return dict(result, productCalls=len(products), assemblySha=assembly["commit_sha"],
-                delayed=instant(assembly["timestamp"]) > instant(window["end"]), queueMs=assembly["queue_ms"])
+
+    # A missing receipt is not a delayed order. Do not mix evidence across attempts.
+    completed = {row["span_id"] for row in (assembly, courier, receipt)}
+    for row in rows.values():
+        if row["parent_span_id"] and row["parent_span_id"] not in rows:
+            raise ValueError("Missing parent")
+        if row["operation"] in ("orders consume", "POST /deliver", "INSERT deliveries"):
+            if row["status"] != 503 and row["span_id"] not in completed:
+                raise ValueError("Ambiguous handoff")
+    return dict(productCalls=len(products), assemblySha=assembly["commit_sha"],
+                delayed=instant(courier["timestamp"]) >= instant(window["end"]), queueMs=assembly["queue_ms"])
 
 
 async def observe(probe: Probe, question: Json, window: Json) -> Json:
@@ -235,7 +293,7 @@ async def observe(probe: Probe, question: Json, window: Json) -> Json:
     # Allow for an asynchronous handoff after this window. Remain inside the episode.
     end = min(instant(question["end"]), instant(window["end"]) + timedelta(seconds=90))
     bounds = {"start": window["start"], "end": end.isoformat().replace("+00:00", "Z")}
-    rows = await probe.logs(templates["trace"].replace("<<trace>>", trace_id), bounds, 16)
+    rows = await probe.logs(templates["trace"].replace("<<trace>>", trace_id), bounds, tool_limits("logs")["rows"])
     trace = await probe.call("traces-lab__get_tempo_trace", datasourceUid="shop-tempo", trace_id=trace_id, **bounds)
     return dict(sample(order, rows, trace, window, run), assemblyReady=replicas["ready"])
 
@@ -279,13 +337,12 @@ async def confirm_dashboard(probe: Probe, note_id: str, run: str) -> tuple[Json,
             or context.get("truncated") or context.get("nextOffset") is not None
             or any(item["source"] != "metrics-lab" for item in context["items"])):
         raise ValueError("Missing or incomplete source context")
-    current = [item for item in context["items"] if item["status"] == "current"]
-    if len(current) != 1 or current[0]["instance"] != "Grafana Shop":
+    current = [item for item in context["items"] if item["status"] == "current"
+               and item["instance"] == "Grafana Shop" and item["resource"] == "dashboard:" + DASHBOARD_UID]
+    if len(current) != 1:
         raise ValueError("Missing, ambiguous or unapproved delivery dashboard")
     selected = current[0]
-    kind, _, uid = selected["resource"].partition(":")
-    if kind != "dashboard" or uid != DASHBOARD_UID:
-        raise ValueError("Unapproved dashboard UID")
+    uid = selected["resource"].partition(":")[2]
     checked = date.fromisoformat(selected["checked"]).isoformat()
     panels = (await probe.call(DASHBOARD, uid=uid))["result"]
     templates = metric_templates(run)
@@ -310,7 +367,11 @@ async def verify(probe: Probe, question: Json, note_id: str) -> Json:
                      logql=log_templates(question["run_id"])["order"], limit=tool_limits("logs")["rows"] + 1)
     panels = {key: (await probe.call(METRICS, expr=expr, **args))["data"]
               for key, expr in templates.items()}
-    windows = [{**summarize(panels, w), **await observe(probe, question, w)} for w in question["windows"]]
+    windows = []
+    for w in question["windows"]:
+        event = await observe(probe, question, w)
+        signals = summarize(panels, w, assembly_ready=event["assemblyReady"], status=event["status"])
+        windows.append({**signals, **event})
     cause = diagnose(windows)
     files = {}
     for sha in dict.fromkeys(w["assemblySha"] for w in windows if "assemblySha" in w):

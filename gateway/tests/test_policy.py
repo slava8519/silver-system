@@ -9,8 +9,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, patch
 
-from second_brain_gateway.bundle import Bundle, installed, read, write_new
-from second_brain_gateway.cli import cases
+from second_brain_gateway.bundle import Bundle, installed, pin, read, write_new
+from second_brain_gateway.cli import cases, inspect
 from second_brain_gateway.policy import Rule
 from second_brain_gateway.runtime import Runtime, clean
 
@@ -103,6 +103,47 @@ class PolicyTests(unittest.TestCase):
         self.assertTrue(cases(bundle, "delivery", check)["ok"])
         check["cases"][0]["expect"] = "deny"
         self.assertFalse(cases(bundle, "delivery", check)["ok"])
+
+
+class CatalogTests(unittest.IsolatedAsyncioTestCase):
+    async def test_inspection_pin_and_old_locks_agree_on_explicit_read_conflicts(self) -> None:
+        for hints in ({"readOnlyHint": False}, {"destructiveHint": True},
+                      {"readOnlyHint": True, "destructiveHint": True},
+                      {"readOnlyHint": False, "destructiveHint": True}):
+            data = config()
+            entry = data["catalog"][NAME]
+            entry["annotations"] = dict(hints, title="Private server metadata")
+            server = data["config"]["sources"]["logs"]["server"]
+            with (self.subTest(hints=hints),
+                  patch("second_brain_gateway.wire.discover", return_value=[entry]),
+                  patch("second_brain_gateway.wire.call") as call):
+                report = await inspect(server)
+                self.assertNotIn("Private server metadata", json.dumps(report))
+                item = report["tools"][0]
+                self.assertEqual(item["reason"], "read_only_conflict")
+                for key, value in hints.items():
+                    self.assertIs(item[key], value)
+                with self.assertRaisesRegex(ValueError, "^read_only_conflict$"):
+                    await pin(data["config"])
+                with self.assertRaisesRegex(ValueError, "^read_only_conflict$"):
+                    Bundle(data)
+                call.assert_not_awaited()
+
+    async def test_absent_hints_are_distinct_from_positive_hints_and_unselected_tools(self) -> None:
+        data = config()
+        entry = data["catalog"][NAME]
+        other = dict(entry, name="write", annotations={"readOnlyHint": False})
+        server = data["config"]["sources"]["logs"]["server"]
+        for declared in (False, True):
+            if declared:
+                entry["annotations"] = {"readOnlyHint": True, "destructiveHint": False}
+            with patch("second_brain_gateway.wire.discover", return_value=[entry, other]):
+                current, conflicting = (await inspect(server))["tools"]
+                self.assertNotIn("reason", current)
+                self.assertEqual("readOnlyHint" in current, declared)
+                self.assertEqual("destructiveHint" in current, declared)
+                self.assertEqual(conflicting["reason"], "read_only_conflict")
+                self.assertEqual((await pin(data["config"])).catalog, {NAME: entry})
 
 
 class GatewayTests(unittest.IsolatedAsyncioTestCase):

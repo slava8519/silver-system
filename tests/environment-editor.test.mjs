@@ -317,6 +317,67 @@ test("analysis line picker waits for confirmation, binds the revision and reject
   assert.deepEqual(calls, Array(5).fill("record?id=n"));
 });
 
+test("analysis citation preview follows read_lines after mixed line separators", async t => {
+  const {doc} = install(t);
+  for (const sep of ["\u2028", "\u2029", "\u0085", "\r\n"]) {
+    const source = {...catalog[4], raw:"Intro" + sep + "Details\r\nNorth\r\nWest", revision:"b".repeat(64)};
+    const text = doc.createElement("textarea");
+    const picker = sourcePicker({key:"evidence", text, path:"Notes/Result.md", catalog, change:()=>{}, api:async () => source});
+    doc.body.append(picker);
+    picker.querySelector("[name=document]").value = "n";
+    picker.querySelector("[name=evidenceLine]").value = "3";
+    await picker.querySelector(".env-editor-pick > button").trigger("click");
+    assert.equal(picker.querySelector(".env-editor-line pre").textContent, "North");
+    picker.querySelector(".env-editor-line button").click();
+    assert.ok(text.value.endsWith("#L3@" + source.revision + ")"));
+    picker.remove();
+  }
+});
+
+test("external source fields cannot comment out hints and project links", async t => {
+  const sources = ["- mcp: metrics", "- context: metrics | North | A | candidate | - | Orders",
+    "- context: metrics | South | B | candidate | - | Deliveries"].join("\n");
+  const body = oldBody.replace("- лог  ", sources), saved = [];
+  const {form, input} = await start(t, {record:() => ({...env, body, revision:"r1"}),
+    save(values) { saved.push(values); return {revision:"r2"}; }});
+  form.querySelector(".env-editor-sources > button").click();
+  input("sourceKey", "logs");
+  input("sourceName", "App");
+  input("sourceData", "Accepted | rejected");
+  const clean = input("body").value;
+  for (const [name, original] of [["sourceName", "App"], ["sourceData", "Accepted | rejected"]]) {
+    for (const mark of ["%%", "<!--", "\u2028"]) {
+      const bad = "SQL LIKE 'ERROR" + mark + "'";
+      const field = input(name, bad);
+      assert.equal(field.getAttribute("aria-invalid"), "true");
+      assert.equal(input("body").value, clean);
+      await form.trigger("submit");
+      assert.equal(saved.length, 0);
+      assert.equal(field.value, bad);
+      assert.match(form.querySelector(".editor-feedback").textAll(), /комментариев/);
+      input(name, original);
+    }
+  }
+  await form.trigger("submit");
+  assert.equal(saved[0].body, body.replace("- mcp: metrics", "- mcp: metrics\n- mcp: logs — App · Accepted | rejected"));
+});
+
+test("custom markup while adding a source requires Markdown review and preserves the draft", async t => {
+  const saved = [];
+  const {form, input} = await start(t, {kind:"environment", save(values) { saved.push(values); return {id:"e1"}; }});
+  input("title", "Test");
+  form.querySelector(".env-editor-sources > button").click();
+  input("sourceKey", "logs");
+  input("sources", "Manual <!-- visible in Markdown -->");
+  const draft = input("body").value;
+  await form.trigger("submit");
+  assert.equal(saved.length, 0);
+  assert.match(form.querySelector(".editor-feedback").textAll(), /Markdown/);
+  form.querySelectorAll(".env-editor-modes button")[1].click();
+  await form.trigger("submit");
+  assert.equal(saved[0].body, draft);
+});
+
 test("new MCP keys are available immediately and templates only change examples", async t => {
   let payload;
   const {form, input} = await start(t, {kind:"environment", save(values) { payload = values; return {id:"e1"}; }});
@@ -433,6 +494,55 @@ test("unsafe field input cannot hide another row or be committed via a direct su
   assert.equal(sent[0].body, file.body.replace("Orders", "Reviewed"));
 });
 
+test("rebuilding the source list never loses an invalid draft or its focus", async t => {
+  const sources = ["- mcp: metrics", "- context: metrics | North | A | candidate | - | Orders",
+    "- context: metrics | West | B | candidate | - | Other"].join("\n");
+  const body = oldBody.replace("- лог  ", sources), saved = [];
+  const {form, input} = await start(t, {record:() => ({...env, body, revision:"r1"}),
+    save(values) { saved.push(values); return {revision:"r2"}; }});
+  const draft = input("contextPurpose", "Loki | filter on trace");
+  input("document", "n");
+  const other = form.querySelectorAll(".env-context-form")[1].querySelector("button");
+  for (const button of [other, form.querySelector(".env-context-head button"),
+    form.querySelector(".env-editor-item button"), input("document").closest(".env-editor-pick").querySelector("button")]) {
+    button.focus();
+    button.click();
+    assert.equal(form.ownerDocument.activeElement, draft);
+    assert.equal(input("contextPurpose").value, "Loki | filter on trace");
+    assert.equal(draft.getAttribute("aria-invalid"), "true");
+    assert.equal(input("sources").readOnly, true);
+    assert.equal(input("body").value, body);
+  }
+  await form.trigger("submit");
+  assert.equal(saved.length, 0);
+  input("contextPurpose", "Loki trace");
+  assert.equal(input("sources").readOnly, false);
+  other.click();
+  await form.trigger("submit");
+  assert.equal(saved[0].body, body.replace("Orders", "Loki trace").replace("\n" + sources.split("\n")[2], ""));
+});
+
+test("a draft entered directly in Markdown stays editable there even with an invalid hint", async t => {
+  const {input} = await start(t, {kind:"environment"});
+  const draft = "- mcp: metrics\n- context: metrics | North | A | candidate | - | Orders|";
+  input("sources", draft);
+  assert.equal(input("contextPurpose").getAttribute("aria-invalid"), "true");
+  assert.equal(input("sources").readOnly, false);
+  input("sources", draft.slice(0, -1));
+  assert.equal(input("contextPurpose").value, "Orders");
+  assert.equal(input("contextPurpose").getAttribute("aria-invalid"), "false");
+});
+
+test("an invalid hint can still be discarded explicitly", async t => {
+  const {form, input} = await start(t, {kind:"environment"});
+  input("sources", "- mcp: metrics\n- context: metrics | North | A | candidate | - | Orders");
+  input("contextInstance", "North %%");
+  form.querySelector(".env-context-form button").click();
+  assert.equal(input("sources").value, "- mcp: metrics");
+  assert.equal(input("sources").readOnly, false);
+  assert.equal(form.querySelector(".env-context-form"), null);
+});
+
 test("source, instance or resource changes require a fresh review while description edits retain it", async t => {
   const sources = ["- mcp: staging", "- mcp: prod",
     "- context: staging | North | dashboard:test | current | 2024-02-20 | Counts"].join("\n");
@@ -458,7 +568,7 @@ test("raw source hints cannot smuggle Unicode line breaks past the single-line c
   const sent = [];
   const {form, input} = await start(t, {kind:"environment", save(values) { sent.push(values); return {id:"e1"}; }});
   input("title", "Test");
-  for (const separator of ["\u2028", "\u2029", "\u0085"]) {
+  for (const separator of ["\u2028", "\u2029", "\u0085", "\v", "\f", "\x1c", "\x1d", "\x1e"]) {
     input("sources", "- mcp: metrics\n- context: metrics | North | UID | candidate | - | Orders" + separator);
     assert.equal(form.querySelector(".env-context-form"), null);
     await form.trigger("submit");

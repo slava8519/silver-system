@@ -171,7 +171,13 @@ export async function noteEditor(api, record, kind, params) {
         // which bypass the browser's native constraint validation.
         const field = mounted?.querySelector(".env-context-form [aria-invalid=true]");
         if (field) throw Error(field.closest(".env-context-form").querySelector(".field-error").textContent);
-        const sources = noteSections(payload.body, false)?.get("sources");
+        const external = mounted?.querySelector(".env-editor-external [aria-invalid=true]");
+        if (external) throw Error(external.closest("label").querySelector(".field-error").textContent);
+        const sections = noteSections(payload.body, false);
+        if (!sections && mounted?.querySelector(".env-editor-external")) {
+          throw Error(uiText("Проверьте разделы карточки. Для собственной разметки откройте Markdown и проверьте текст перед сохранением."));
+        }
+        const sources = sections?.get("sources");
         if (sources && sources !== noteSections(record?.body || "", false)?.get("sources")) {
           const invalid = contextRows(sources).find(row => row.problem);
           if (invalid) throw Error(invalid.problem[1]);

@@ -1,10 +1,11 @@
 import {uiText} from "../shared/i18n.js";
 import {node, button, labelled, option, notice} from "../shared/dom.js";
 import {localNote} from "../shared/note-links.js";
+import {sourceTextLines} from "../shared/source-lines.js";
 import {isEnvironment, isAnalysis, directSourceLines, SOURCE_KEY_PATTERN} from "../shared/environment.js";
 import {noteLink, relationLine} from "./editor-markdown.js";
 import {contextEditor} from "./editor-contexts.js";
-import {insertSources} from "./source-context.js";
+import {insertSources, unsafeSourceValue} from "./source-context.js";
 
 function appendLine(text, line) {
   return text + (text && !text.endsWith("\n") ? "\n" : "") + line;
@@ -14,7 +15,22 @@ function sourceControl(caption, name, placeholder) {
   const input = node("input");
   input.name = name;
   input.placeholder = placeholder;
-  return {input, label:labelled(caption, input)};
+  const label = labelled(caption, input);
+  const issue = notice("");
+  issue.hidden = true;
+  label.append(issue);
+  // Keep the editable draft in the control. Only a single, visible line may
+  // reach Markdown, even when another control or source is changed.
+  let value = "";
+  input.addEventListener("input", () => {
+    const invalid = unsafeSourceValue(input.value);
+    if (!invalid) value = input.value.trim();
+    issue.textContent = invalid ? uiText("Уберите переносы строк и разметку комментариев.") : "";
+    issue.hidden = !invalid;
+    input.setCustomValidity?.(issue.textContent);
+    input.setAttribute("aria-invalid", String(invalid));
+  });
+  return {input, label, read:() => value};
 }
 
 function externalSource(remove, update) {
@@ -29,8 +45,8 @@ function externalSource(remove, update) {
   row.append(title.label, key.label, data.label, button(uiText("Убрать из этой карточки"), "text-link", remove));
   for (const {input} of [title, key, data]) input.addEventListener("input", update);
   const line = () => {
-    const description = [title.input, data.input].map(input => input.value.trim()).filter(Boolean).join(" · ");
-    return "- mcp: " + key.input.value.trim() + (description ? " — " + description : "");
+    const description = [title.read(), data.read()].filter(Boolean).join(" · ");
+    return "- mcp: " + key.read() + (description ? " — " + description : "");
   };
   return {row, line, focus:() => title.input.focus()};
 }
@@ -111,7 +127,7 @@ function evidencePicker(api, select, add, tools, insert) {
     try {
       const note = await api("record?" + new URLSearchParams({id:record.id}));
       if (!current()) return;
-      const source = note.raw?.split(/\r?\n/)[line - 1];
+      const source = sourceTextLines(note.raw ?? "")[line - 1];
       if (note.id !== record.id || note.type !== "note" || isEnvironment(note) || isAnalysis(note) ||
           !note.path || !source?.trim() || !/^[0-9a-f]{64}$/.test(note.revision)) {
         throw Error(uiText("Исходная строка недоступна."));
@@ -163,6 +179,7 @@ export function sourcePicker({key, text, catalog, path, change, api}) {
       seen.add(projects ? match.id : match.path);
       const row = node("div", "env-editor-item");
       const remove = button(uiText("Убрать из этой карточки"), "text-link", () => {
+        if (contexts && !contexts.canRebuild()) return;
         const lines = text.value.split("\n");
         lines.splice(i, 1);
         text.value = lines.join("\n");
@@ -179,6 +196,7 @@ export function sourcePicker({key, text, catalog, path, change, api}) {
     write(true);
   }
   function insert(record, line) {
+    if (contexts && !contexts.canRebuild()) return;
     const row = projects ? relationLine("project", path, record) : "- " + noteLink(path, record, line);
     if (!text.value.split("\n").includes(row)) {
       text.value = projects ? row + (text.value ? "\n" + text.value : "") :

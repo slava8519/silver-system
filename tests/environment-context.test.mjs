@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
 import test from "node:test";
 
 import {installDOM} from "./helpers/dom-fake.mjs";
@@ -11,6 +12,15 @@ import {recordPage} from "../second_brain/web/app/record-page.js";
 const hint = {source:"metrics", instance:"North", resource:"sales", status:"candidate", checked:"-", purpose:"Orders", line:8};
 const declaration = "- mcp: metrics — Shop";
 const line = contextLine(hint);
+
+test("the editor accepts the same MCP declarations as the shared note parser", () => {
+  const cases = JSON.parse(readFileSync(new URL("./environment-source-keys.json", import.meta.url), "utf8"));
+  for (const [source, expected] of cases) {
+    assert.deepEqual(sourceKeys(source), expected ? [expected] : [], JSON.stringify(source));
+  }
+  const rows = contextRows(["- mcp: metrics\u00a0— Shop", line, contextLine({...hint, instance:"West"})].join("\n"));
+  assert.deepEqual(rows.map(row => row.problem), [null, null]);
+});
 
 test("only visible top-level declarations and exact identities participate", () => {
   const examples = ["~~~", "- mcp: code", line, "~~~", "%%", "- mcp: hidden", "%%",
@@ -83,6 +93,28 @@ test("saved hints render once as inert text with line citations, outside the que
     assert.doesNotMatch(text, /North|South|sales|metrics|private|Orders|example\.test/);
   }
   assert.doesNotMatch(promptText(context, {...options, external:false}), /перечитай контекст источников/);
+});
+
+test("hint citation links select the same resource as read_lines after Unicode separators", async t => {
+  const {doc, cleanup} = installDOM();
+  t.after(cleanup);
+  const main = doc.createElement("main");
+  const hints = [{...hint, line:5}, {...hint, instance:"West", line:6}];
+  const sources = [declaration, ...hints.map(contextLine)].join("\r\n");
+  for (const sep of ["\u2028", "\u2029", "\u0085", "\r\n"]) {
+    const body = "Intro" + sep + "Details\r\n## Sources\r\n" + sources;
+    const record = {id:"env", title:"Area", type:"note", aliases:["environment/v1"], revision:"a".repeat(64),
+      path:"Notes/Area.md", body, raw:body,
+      environment:{sourceKeys:["metrics"], sourceContexts:hints, sections:{sources}, analyses:[]}};
+    const ctx = {getPageVersion:() => 1, api:() => record};
+    await recordPage(main, ctx, record.id, new URLSearchParams(), 1);
+    const links = [...main.querySelectorAll(".env-contexts a")].map(a => new URLSearchParams(a.href.split("?")[1]));
+    assert.equal(links.length, 2);
+    for (const [i, params] of links.entries()) {
+      await recordPage(main, ctx, record.id, params, 1);
+      assert.equal(main.querySelector(".source-line.highlight .line-text")?.textContent, contextLine(hints[i]));
+    }
+  }
 });
 
 test("comment boundaries on hint lines stay in Markdown and keep other sources hidden", async t => {

@@ -26,7 +26,7 @@ function contextForm(initial, update, remove) {
   const summary = node("summary");
   const grid = node("div", "env-context-fields");
   const fields = {};
-  let submitted = false, identity = contextIdentity(initial);
+  let submitted = false, identity = contextIdentity(initial), pendingInput = null;
   function field(key, label, type = "text") {
     const input = node(type === "select" ? "select" : "input");
     input.name = "context" + key[0].toUpperCase() + key.slice(1);
@@ -34,7 +34,11 @@ function contextForm(initial, update, remove) {
     input.required = key !== "checked";
     input.autocomplete = "off";
     input.addEventListener("input", () => {
-      const next = contextIdentity(read());
+      const values = read();
+      // Only a draft typed here is missing from Markdown. Invalid text that
+      // came from the textarea must remain editable in that textarea.
+      pendingInput = fields[unsafeContextField(values)] || null;
+      const next = contextIdentity(values);
       if (next !== identity && (status.value !== "candidate" || checked.value)) {
         status.value = "candidate";
         checked.value = "";
@@ -119,7 +123,8 @@ function contextForm(initial, update, remove) {
     const values = Object.fromEntries(Object.entries(fields).map(([key, input]) => [key, contextValue(input.value)]));
     return {...values, checked:values.checked || "-", editable:true};
   }
-  return {row, read, refresh, focus() { row.open = true; (source.value ? instance : source).focus(); }};
+  return {row, read, refresh, unsafeInput:() => pendingInput,
+    focus() { row.open = true; (source.value ? instance : source).focus(); }};
 }
 
 export function contextEditor(text, write, redraw) {
@@ -128,7 +133,21 @@ export function contextEditor(text, write, redraw) {
   const warning = node("p", "field-error");
   warning.setAttribute("role", "status");
   let keys = new Set(), forms = [];
+  // An unsafe value lives only in the control. Rebuilding from Markdown would
+  // quietly restore its previous value. The owner can still remove that row.
+  function canRebuild(removing) {
+    for (const form of forms) {
+      if (form === removing) continue;
+      const field = form.unsafeInput();
+      if (!field) continue;
+      form.row.open = true;
+      field.focus();
+      return false;
+    }
+    return true;
+  }
   const add = button(uiText("Добавить подсказку"), "text-link", () => {
+    if (!canRebuild()) return;
     const source = keys.size === 1 ? [...keys][0] : "";
     const line = contextLine({source, instance:"", resource:"", purpose:"", checked:"-", status:"candidate"});
     text.value = insertSources(text.value, [line]);
@@ -149,6 +168,7 @@ export function contextEditor(text, write, redraw) {
       }
       write();
     }, () => {
+      if (!canRebuild(form)) return;
       const lines = text.value.split("\n");
       lines.splice(item.index, 1);
       text.value = lines.join("\n");
@@ -174,6 +194,7 @@ export function contextEditor(text, write, redraw) {
     }
     element.hidden = !keys.size && !forms.length && warning.hidden;
     add.disabled = !keys.size;
+    text.readOnly = forms.some(form => form.unsafeInput());
   }
-  return {element, sync};
+  return {element, sync, canRebuild};
 }

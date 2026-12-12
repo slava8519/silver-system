@@ -1,0 +1,19 @@
+[
+  ["- mcp: metrics", "metrics"],
+  ["* MCP:\tWest.prod_12-a\t— Dashboard", "West.prod_12-a"],
+  ["- mcp: metrics\u00a0— Dashboard", "metrics"],
+  ["- mcp: metrics\u202f— Dashboard", "metrics"],
+  ["- mcp: metrics\u2003Dashboards", "metrics"],
+  ["* metrics-lab — Dashboard", "metrics-lab"],
+  ["* metrics-lab\u00a0—\u202fDashboard", "metrics-lab"],
+  ["- mcp: metrics? Dashboard", null],
+  ["- mcp:metrics", null],
+  ["- mcp: metri\u212as", null],
+  ["- mcp: metrics\ufeff— Dashboard", null],
+  ["- mcp: metrics\u2028— Dashboard", null],
+  ["- mcp: metrics — Dashboard\u2029Details", null],
+  ["- mcp: metrics — Dashboard\u0085Details", null],
+  ["- mcp: metrics — Dashboard\u000bDetails", null],
+  ["  - mcp: hidden", null],
+  ["%% - mcp: hidden %%", null]
+]

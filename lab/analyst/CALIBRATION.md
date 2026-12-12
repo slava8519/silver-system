@@ -61,21 +61,31 @@ Kubernetes с Master API, Shops, Products, Assembly и Courier, Redis Streams и
 
 ## Повторение
 
-Из корня проекта в оболочке с доступом к учебному Docker, после [подготовки Kubernetes](DELIVERY.md) и установки обоих пакетов в venv Python ≥ 3.11. Ниже `PY` — интерпретатор этой venv. Выберите новый уникальный ID. Последняя команда удаляет только файлы, тома и кластер данного опыта.
+Из корня этой версии репозитория подготовьте [учебный Docker, kind и kubectl](DELIVERY.md). Установите оба пакета в свежую venv с Python 3.11+ и `uv`. Проверка параллельных чатов запускается с `-I` и требует установленных пакетов.
 
 ```sh
-PY="$(command -v python3)"
-"$PY" -I lab/analyst/gateway_pressure.py
-RUN="cal-$(date +%s)"
-"$PY" lab/analyst/delivery.py up --run "$RUN"
-for problem in catalog mismatch backlog; do
-  "$PY" lab/analyst/delivery.py run --run "$RUN" --case "$problem" --quick || break
-  "$PY" lab/analyst/gateway_cost.py --run "$RUN" || break
-  "$PY" lab/analyst/gateway_field.py --run "$RUN" || break
-done
-"$PY" lab/analyst/delivery.py down --run "$RUN" --purge
+mkdir -p local
+WORK="$(mktemp -d "$PWD/local/gateway-lab.XXXXXXXX")"
+uv venv --python 3.13 "$WORK/env"
+PY="$WORK/env/bin/python"
+uv pip install --python "$PY" . ./gateway
 ```
 
-Запускайте проверки сразу после каждой нагрузки до следующего `run`. Для длинных фаз по 90 с уберите `--quick`. Для отдельной остановки после прерывания выполните последнюю команду с тем же ID. Нужен свежий учебный экземпляр с новой карточкой. Повторный запуск поверх старого хранилища сохраняет ручные данные и не добавляет подсказки автоматически.
+[Оператор серии](gateway_suite.py) проверит параллельные чаты, создаст свежий экземпляр `cal-…` и поочерёдно проверит все три случая. В короткой серии каждая фаза занимает 28 с.
 
-[Измеритель](gateway_cost.py) доступен только оператору синтетического стенда, обращается к фиксированным loopback-портам и не принимает произвольные запросы. [Диагностика](gateway_field.py) использует один Gateway, отдельную временную папку и не читает ключ ответов. Для архива с файлами `calls.json` выполните `"$PY" -I lab/analyst/gateway_compare.py "$ARCHIVE"`. Исходные частные журналы в репозиторий не входят. Для автономной проверки доступны тесты `"$PY" -I -m unittest discover -s gateway/tests -v`.
+```sh
+"$PY" lab/analyst/gateway_suite.py --quick --output "$WORK/quick"
+```
+
+Для одного случая с фазами по 90 с выполните отдельную команду. Без `--case` длинная серия охватит все три сценария.
+
+```sh
+"$PY" lab/analyst/gateway_suite.py --long --case backlog --output "$WORK/long"
+```
+
+- [Измеритель](gateway_cost.py) обращается к фиксированным loopback-портам. [Диагностика](gateway_field.py) получает только ID стенда и работает через один Gateway без ключа ответов. Оператор сверяет причину и границы трёх фаз после каждого разбора.
+- Диагностика ищет единственную актуальную запись для Grafana Shop и `dashboard:delivery-flow`. После первых 15 с нужны минимум две общие метки времени обязательных рядов и покрытие хотя бы половины полных шагов. Выдачу подтверждают связанная успешная сборка, вызов курьера и запись в БД. При повторе учитывается время успешной выдачи.
+- Итоговый JSON выводится в stdout. Необязательный `--output` сохраняет агрегаты в `report.json` в **новом** каталоге за пределами `local/analyst-lab`. Для полной успешной серии проверьте `exit=0`, `verified=3` и `cleaned=true`. Для одного случая ожидается `verified=1`. При ошибке код завершения ненулевой, поле `step` указывает этап. На повторный запуск укажите другой каталог.
+- При успехе, ошибке и Ctrl+C оператор пытается удалить только свой кластер, тома и папку стенда. Если удаление прервалось, скопируйте ID этого запуска из stderr или отчёта в `RUN` и выполните `"$PY" lab/analyst/delivery.py down --run "$RUN" --purge`.
+
+Для архива с файлами `calls.json` выполните `"$PY" -I lab/analyst/gateway_compare.py "$ARCHIVE"`. Исходные частные журналы в репозиторий не входят. Для автономной проверки доступны тесты `"$PY" -I -m unittest discover -s gateway/tests -v` и `"$PY" -m unittest discover -s lab/analyst/tests -p test_gateway_suite.py -v`.

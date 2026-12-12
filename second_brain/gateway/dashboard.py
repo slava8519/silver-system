@@ -12,7 +12,7 @@ from typing import Any
 
 from ..core.api import ConflictError
 from . import ledger
-from .store import profile, transaction, vault_key
+from .store import binding_current, profile, transaction, vault_key
 
 _CONFLICT = "Настройки подключений изменились или недоступны. Обновите список."
 _INVALID = "Проверьте источник, состояние и версию подключений."
@@ -53,13 +53,20 @@ def _snapshot(db: sqlite3.Connection, manifest: dict[str, Any], revision: str) -
     return {**manifest, "configured": True, "revision": revision, "events": events}
 
 
-def status(home: Path, root: Path) -> dict[str, Any]:
-    """Return no hints about another vault, including whether it has a configured gateway."""
+def status(home: Path, root: Path, *, include_active: bool = False) -> dict[str, Any]:
+    """Keep the CLI's lock digest and the dashboard state in one vault-scoped snapshot."""
     try:
         with transaction(home) as db:
             vault, revision, manifest = profile(db)
             if vault == vault_key(root):
-                return _snapshot(db, manifest, revision)
+                bound = binding_current(db, vault)
+                if bound or include_active:
+                    report = _snapshot(db, manifest, revision)
+                    if include_active:
+                        report["active"] = manifest["revision"]
+                        if not bound:
+                            report["bindingRequired"] = True
+                    return report
     except FileNotFoundError:
         pass
     return {"configured": False}
@@ -72,7 +79,7 @@ def pause(home: Path, root: Path, source: str, paused: bool, revision: str) -> d
     try:
         with transaction(home) as db:
             vault, current, manifest = profile(db)
-            if vault != vault_key(root) or current != revision:
+            if vault != vault_key(root) or current != revision or not binding_current(db, vault):
                 raise ConflictError(_CONFLICT)
             if not any(item["id"] == source for item in manifest["sources"]):
                 raise ValueError(_INVALID)

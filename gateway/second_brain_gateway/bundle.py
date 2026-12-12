@@ -67,6 +67,13 @@ def validator(expected: Json) -> Draft202012Validator:
     return Draft202012Validator(schema, registry=Registry())
 
 
+def read_only_conflict(entry: Json) -> bool:
+    """Explicit contradictions veto a read route. Missing hints never grant one."""
+    hints = entry.get("annotations", {})
+    return (not isinstance(hints, dict) or hints.get("readOnlyHint", True) is not True
+            or hints.get("destructiveHint", False) is not False)
+
+
 class Bundle:
     def __init__(self, data: Json) -> None:
         if set(data) != {"config", "catalog"}:
@@ -84,6 +91,8 @@ class Bundle:
                 expected = self.catalog[name]
                 if expected["name"] != (rule.target or tool):
                     raise ValueError("schema")
+                if read_only_conflict(expected):
+                    raise ValueError("read_only_conflict")
                 schema = expected["inputSchema"]
                 fields = rule.input_schema()
                 if not set(schema.get("required", [])) <= set(fields["required"]):

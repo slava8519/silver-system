@@ -9,72 +9,26 @@ from pathlib import Path
 from typing import Any
 
 from . import catalog
-from .store import profile, transaction
+from .accounting import EVENTS as EVENTS
+from .accounting import (
+    UNCERTAIN_HOLD,
+    WINDOW,
+    close_lease,
+    record_event,
+    record_traffic,
+)
+from .accounting import maintain as maintain
+from .store import bound_manifest, transaction
 
-WINDOW = 60
-HISTORY = 86400
-EVENTS = 30
-UNCERTAIN_HOLD = 30
-_FAILURES = 3
 _POLICY_REASONS = {"policy", "schema", "arguments", "window", "rows", "scope", "query", "session_budget"}
 _UPSTREAM_REASONS = {"upstream", "timeout", "response_size", "redaction", "schema", "cancelled"}
 _ERROR = "invalid_lease"
 
 
-def _traffic(db: sqlite3.Connection, at: float, source: str, kind: str) -> None:
-    db.execute(
-        """INSERT INTO traffic VALUES (?,?,?,?,?)
-           ON CONFLICT(at,source) DO UPDATE SET allowed=allowed+excluded.allowed,
-           denied=denied+excluded.denied, errors=errors+excluded.errors""",
-        (int(at), source, kind == "allowed", kind == "denied", kind == "error"),
-    )
-
-
-def _event(
-    db: sqlite3.Connection, at: float, source: str, tool: str, outcome: str, reason: str, duration: int = 0
-) -> None:
-    db.execute("INSERT INTO events VALUES (NULL,?,?,?,?,?,?)", (at, source, tool, outcome, reason, duration))
-    db.execute("DELETE FROM events WHERE seq <= (SELECT MAX(seq) FROM events) - ?", (EVENTS,))
-    if outcome != "ok":
-        _traffic(db, at, source, outcome)
-
-
-def _close(db: sqlite3.Connection, row: sqlite3.Row, now: float, outcome: str, reason: str) -> None:
-    hold = max(now, row["deadline"]) + UNCERTAIN_HOLD if reason in ("timeout", "cancelled") else now
-    db.execute(
-        "UPDATE leases SET ended=?, outcome=?, held=? WHERE token=?",
-        (now, outcome, hold, row["token"]),
-    )
-    duration = max(0, round((now - row["started"]) * 1000))
-    _event(db, now, row["source"], row["tool"], outcome, reason, duration)
-    if outcome == "error":
-        failures = db.execute(
-            "SELECT count(*) FROM leases WHERE resource=? AND outcome='error' AND ended>? AND ended<=?",
-            (row["resource"], now - WINDOW, now),
-        ).fetchone()[0]
-        if failures >= _FAILURES:
-            db.execute(
-                """INSERT INTO breaker VALUES (?,?)
-                   ON CONFLICT(resource) DO UPDATE SET until=MAX(until, excluded.until)""",
-                (row["resource"], now + WINDOW),
-            )
-
-
-def maintain(db: sqlite3.Connection, now: float) -> None:
-    """A missing client retains capacity during a grace period, then stops holding a slot."""
-    missing = db.execute("SELECT * FROM leases WHERE ended IS NULL AND deadline<=? ORDER BY deadline", (now,)).fetchall()
-    for row in missing:
-        _close(db, row, row["deadline"], "error", "timeout")
-    db.execute("DELETE FROM leases WHERE ended<=? AND held<=?", (now - WINDOW, now))
-    db.execute("DELETE FROM traffic WHERE at<=?", (now - HISTORY,))
-    db.execute("DELETE FROM events WHERE at<=?", (now - HISTORY,))
-    db.execute("DELETE FROM breaker WHERE until<=?", (now,))
-
-
 def _lookup(
     db: sqlite3.Connection, revision: str, source: str, tool: str
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    _, _, manifest = profile(db)
+    manifest = bound_manifest(db)
     if manifest["revision"] != revision:
         raise ValueError("stale_profile")
     for item in manifest["sources"]:
@@ -98,17 +52,19 @@ def usage(db: sqlite3.Connection, group: str, now: float) -> dict[str, int]:
 
 
 def _decision(
-    db: sqlite3.Connection, now: float, group: dict[str, Any], source: str, tool: str, digest: str, cost: int
+    db: sqlite3.Connection, now: float, group: dict[str, Any], source: str, fingerprints: tuple[str, ...], cost: int
 ) -> str:
     if db.execute("SELECT 1 FROM paused WHERE source=?", (source,)).fetchone():
         return "paused"
     if db.execute("SELECT 1 FROM breaker WHERE resource=?", (group["id"],)).fetchone():
         return "cooldown"
+    # All aliases of a source targeting the same operation share the retry limit.
+    placeholders = ",".join("?" for _ in fingerprints)
     retries = db.execute(
-        """SELECT count(*) FILTER(WHERE held>?) AS active,
+        f"""SELECT count(*) FILTER(WHERE held>?) AS active,
            count(*) FILTER(WHERE outcome='error' AND ended>?) AS failures
-           FROM leases WHERE source=? AND tool=? AND fingerprint=?""",
-        (now, now - WINDOW, source, tool, digest),
+           FROM leases WHERE source=? AND fingerprint IN ({placeholders})""",
+        (now, now - WINDOW, source, *fingerprints),
     ).fetchone()
     if retries["active"]:
         return "duplicate"
@@ -124,17 +80,27 @@ def _decision(
     return ""
 
 
-def reserve(home: Path, revision: str, source: str, tool: str, fingerprint: str) -> str:
-    """Return a lease before forwarding, or persist the reason and refuse this request."""
-    if type(fingerprint) is not str or not catalog.DIGEST.fullmatch(fingerprint):
+def reserve(
+    home: Path, revision: str, source: str, tool: str, fingerprint: str,
+    *, legacy_fingerprints: tuple[str, ...] = (),
+) -> str:
+    """Reserve by source, upstream operation and arguments. Only the public alias is logged.
+
+    Legacy aliases can add matches for leases created before the upgrade, never
+    replace the current digest. One source has at most 64 aliases (68 SQL binds).
+    """
+    if type(legacy_fingerprints) is not tuple or len(legacy_fingerprints) > 64:
+        raise ValueError("invalid_fingerprint")
+    fingerprints = (fingerprint, *legacy_fingerprints)
+    if any(type(value) is not str or not catalog.DIGEST.fullmatch(value) for value in fingerprints):
         raise ValueError("invalid_fingerprint")
     with transaction(home) as db:
         group, operation = _lookup(db, revision, source, tool)
         now = time.time()
         maintain(db, now)
-        reason = _decision(db, now, group, source, tool, fingerprint, operation["cost"])
+        reason = _decision(db, now, group, source, fingerprints, operation["cost"])
         if reason:
-            _event(db, now, source, tool, "denied", reason)
+            record_event(db, now, source, tool, "denied", reason)
         else:
             token = secrets.token_hex(24)
             deadline = now + operation["timeout"]
@@ -142,7 +108,7 @@ def reserve(home: Path, revision: str, source: str, tool: str, fingerprint: str)
                 "INSERT INTO leases VALUES (?,?,?,?,?,?,?,?,?,NULL,NULL)",
                 (token, source, tool, group["id"], fingerprint, operation["cost"], now, deadline, deadline + UNCERTAIN_HOLD),
             )
-            _traffic(db, now, source, "allowed")
+            record_traffic(db, now, source, "allowed")
             return token
     # Leave the transaction first. Raising inside the context would roll back the audit entry.
     raise ValueError(reason)
@@ -160,7 +126,7 @@ def reject(home: Path, revision: str, source: str, tool: str, reason: str) -> No
         now = time.time()
         maintain(db, now)
         safe_reason = reason if type(reason) is str and reason in _POLICY_REASONS else "policy"
-        _event(db, now, source, tool, "denied", safe_reason)
+        record_event(db, now, source, tool, "denied", safe_reason)
 
 
 def finish(home: Path, lease: str, outcome: str, reason: str = "") -> None:
@@ -178,4 +144,4 @@ def finish(home: Path, lease: str, outcome: str, reason: str = "") -> None:
         maintain(db, now)
         row = db.execute("SELECT * FROM leases WHERE token=? AND ended IS NULL", (lease,)).fetchone()
         if row is not None:
-            _close(db, row, now, outcome, reason)
+            close_lease(db, row, now, outcome, reason)

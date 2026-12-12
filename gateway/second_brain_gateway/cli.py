@@ -14,7 +14,7 @@ from pydantic import ValidationError
 from second_brain.gateway import api
 
 from . import wire
-from .bundle import Bundle, Json, installed, pin, read, write_new
+from .bundle import Bundle, Json, installed, pin, read, read_only_conflict, write_new
 from .defaults import VERSION, defaults
 from .draft import draft
 from .policy import Profile, compact, digest
@@ -115,8 +115,16 @@ async def inspect(server: Json) -> Json:
         schema = entry["inputSchema"]
         names = {name: item.get("type") for name, item in schema.get("properties", {}).items()
                  if type(item) is dict and re.fullmatch(r"[a-zA-Z0-9_.-]{1,96}", name)}
-        fields.append({"name": entry["name"], "sha256": digest(entry), "fields": names,
-                       "required": schema.get("required", [])})
+        item: Json = {"name": entry["name"], "sha256": digest(entry), "fields": names,
+                      "required": schema.get("required", [])}
+        hints = entry.get("annotations")
+        if isinstance(hints, dict):
+            for key in ("readOnlyHint", "destructiveHint"):
+                if type(hints.get(key)) is bool:
+                    item[key] = hints[key]
+        if read_only_conflict(entry):
+            item["reason"] = "read_only_conflict"
+        fields.append(item)
     return {"serverRevision": digest(server), "tools": fields}
 
 
@@ -131,7 +139,8 @@ async def execute(args: argparse.Namespace) -> Json | None:
     if action == "inspect":
         report = await inspect(read(args.server))
         write_new(args.out, report)
-        return {"tools": len(report["tools"]), "serverRevision": report["serverRevision"]}
+        return {"tools": len(report["tools"]), "serverRevision": report["serverRevision"],
+                "readOnlyConflicts": sum("reason" in item for item in report["tools"])}
     if action == "lint":
         data = read(args.config)
         profile = Profile.model_validate(data)
@@ -153,10 +162,7 @@ async def execute(args: argparse.Namespace) -> Json | None:
         bundle.install(args.home, args.vault, args.previous)
         return {"active": bundle.revision, "restartClients": True}
     if action == "status":
-        report = api.status(args.home, args.vault)
-        if report["configured"]:
-            report["active"] = api.active_revision(args.home)
-        return report
+        return api.status(args.home, args.vault, include_active=True)
     if action in ("pause", "resume"):
         report = api.pause(args.home, args.vault, args.source, action == "pause", args.state)
         return {"revision": report["revision"], "paused": action == "pause"}
@@ -179,7 +185,7 @@ def _error(exc: Exception) -> dict[str, Any]:
         return {"error": "output_exists"}
     public = {"stale_profile", "stale_lock", "server", "scope", "policy", "upstream", "schema", "unknown_tool",
               "missing_required", "unknown_field", "bundle", "different_vault", "unsafe_home", "invalid_cases",
-              "invalid_file", "invalid_object", "too_large", "duplicate_key"}
+              "invalid_file", "invalid_object", "too_large", "duplicate_key", "group_busy", "read_only_conflict"}
     return {"error": str(exc) if type(exc) is ValueError and str(exc) in public else "gateway_failed"}
 
 
