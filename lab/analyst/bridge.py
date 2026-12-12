@@ -206,14 +206,44 @@ def check_trace_response(result: dict[str, Any], args: dict[str, Any], window: d
             raise ValueError("Trace crosses the episode boundary")
 
 
+def exam_lookback(expr: str) -> int:
+    """Keep range selectors inside this exercise, including the first rate sample."""
+    if not isinstance(expr, str) or re.search(r"@|\boffset\b", expr, re.IGNORECASE):
+        raise ValueError("No PromQL time modifiers in an exam")
+    selectors = re.findall(r"\[([1-9]|1[0-5])s\]", expr)
+    if expr.count("[") != len(selectors) or expr.count("]") != len(selectors):
+        raise ValueError("Use simple PromQL ranges of 1 to 15 seconds only")
+    return max(map(int, selectors), default=0)
+
+
+def exam_question(lab: Lab, episode: str) -> dict[str, Any]:
+    """Resolve only a published question in this delivery lab, never its private key."""
+    if not lab.delivery or not re.fullmatch(r"[a-f0-9]{16}", episode):
+        raise ValueError("Invalid delivery episode")
+    path = lab.path / "exam" / episode / "question.json"
+    if path.resolve() != path or not path.is_file():
+        raise ValueError("Missing or linked episode")
+    task = read(path)
+    if (task.get("profile") != "delivery" or task.get("run_id") != lab.project
+            or not 0 < (instant(task["end"]) - instant(task["start"])).total_seconds() <= 1800):
+        raise ValueError("Wrong delivery environment or interval")
+    return task
+
+
 class Reader:
-    def __init__(self, lab: Lab, source: str, client: Stdio) -> None:
+    def __init__(self, lab: Lab, source: str, client: Stdio, episode: str | None = None) -> None:
         self.client, self.source = client, source
         self.tools = DELIVERY_TOOLS if lab.delivery else TOOLS
         self.limits = DELIVERY_LIMITS if lab.delivery else LIMITS
         self.calls, self.used, self.started = 0, 0, None
-        self.question = lab.path / "question.json"
-        self.window = read(self.question) if self.question.is_file() else None
+        self.lab, self.episode = lab, episode
+        self.window = self.current_question()
+
+    def current_question(self) -> dict[str, Any] | None:
+        if self.episode is not None:
+            return exam_question(self.lab, self.episode)
+        path = self.lab.path / "question.json"
+        return read(path) if path.is_file() else None
 
     def handle(self, msg: dict[str, Any]) -> dict[str, Any] | None:
         method = msg["method"]
@@ -223,7 +253,7 @@ class Reader:
             return dict(jsonrpc="2.0", id=msg["id"], error=dict(code=-32601, message="Lab tools only"))
         if method == "tools/call":
             params = msg["params"]
-            current = read(self.question) if self.question.is_file() else None
+            current = self.current_question()
             if self.window != current:
                 raise ValueError("Lab episode changed. Reconnect in a new session.")
             if not current and self.source != "second-brain":
@@ -233,6 +263,9 @@ class Reader:
                 # The pinned MCP parses whole RFC3339 seconds. Round inward so
                 # clipping to a challenge never broadens the requested scope.
                 args = params["arguments"]
+                if self.episode:
+                    first = instant(current["start"]) + timedelta(seconds=exam_lookback(args.get("expr")))
+                    args["startTime"] = max(first, instant(args["startTime"])).isoformat()
                 for key in TIME_KEYS[self.source]:
                     when = instant(args[key]).astimezone(timezone.utc)
                     if key == "startTime" and when.microsecond:
@@ -275,8 +308,11 @@ class Reader:
 
 def main() -> None:
     lab, source = Lab(sys.argv[1]), sys.argv[2]
+    episode = sys.argv[3] if len(sys.argv) > 3 else None
+    if episode is not None:
+        exam_question(lab, episode)
     with Stdio(*upstream(lab, source)) as upstream_client:
-        server = Reader(lab, source, upstream_client)
+        server = Reader(lab, source, upstream_client, episode)
         for line in sys.stdin:
             msg = json.loads(line)
             try:

@@ -39,12 +39,14 @@ TRAFFIC = """
 from delivery import Orders
 from http.client import HTTPConnection
 import json,sys,time
-key,seconds,blocked=sys.argv[1:]
+key,seconds,blocked=sys.argv[1:4]
+rps=int(sys.argv[4]) if len(sys.argv)>4 else 4
+if not 1<=rps<=12: raise ValueError("Unexpected local rate")
 out=[]
 q=Orders()
 if q.depth(): raise RuntimeError("Expected drained queue before measurement")
 begin=time.monotonic()
-for i in range(int(seconds)*4):
+for i in range(int(seconds)*rps):
     # Independent variation of cart size and shop.
     request=dict(order_id=f"{key}-{i:04}",shop_id=1+i%2,items=[1] if i%4<2 else list(range(1,9)))
     conn=HTTPConnection("master-api",8080,timeout=4)
@@ -56,7 +58,7 @@ for i in range(int(seconds)*4):
         raise ValueError("Invalid acceptance receipt")
     out.append(dict(id=request["order_id"],trace=body["trace_id"],status=response.status,
                     size=len(request["items"]),shop=request["shop_id"],reason=body.get("reason")))
-    time.sleep(max(0,begin+(i+1)/4-time.monotonic()))
+    time.sleep(max(0,begin+(i+1)/rps-time.monotonic()))
 end=time.monotonic()+45
 while blocked=="0" and q.depth() and time.monotonic()<end:
     time.sleep(0.1)
