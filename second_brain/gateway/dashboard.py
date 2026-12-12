@@ -1,0 +1,87 @@
+"""Local gateway management. Reading the dashboard never launches MCP servers."""
+
+from __future__ import annotations
+
+import math
+import secrets
+import sqlite3
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from ..core.api import ConflictError
+from . import ledger
+from .store import profile, transaction, vault_key
+
+_CONFLICT = "Настройки подключений изменились или недоступны. Обновите список."
+_INVALID = "Проверьте источник, состояние и версию подключений."
+
+
+def _snapshot(db: sqlite3.Connection, manifest: dict[str, Any], revision: str) -> dict[str, Any]:
+    now = time.time()
+    ledger.maintain(db, now)
+    paused = {row["source"] for row in db.execute("SELECT source FROM paused")}
+    cooldown = {row["resource"]: math.ceil(row["until"] - now) for row in db.execute("SELECT * FROM breaker")}
+    counts = {
+        row["source"]: dict(row)
+        for row in db.execute(
+            """SELECT source, SUM(allowed) AS allowed, SUM(denied) AS denied, SUM(errors) AS errors
+               FROM traffic GROUP BY source"""
+        )
+    }
+    active = dict(db.execute("SELECT source, count(*) FROM leases WHERE held>? GROUP BY source", (now,)))
+    for source in manifest["sources"]:
+        name = source["id"]
+        totals = counts.get(name, {})
+        source.update(
+            paused=name in paused,
+            cooldown=cooldown.get(source["group"], 0),
+            allowed=totals.get("allowed", 0), denied=totals.get("denied", 0), errors=totals.get("errors", 0),
+            active=active.get(name, 0),
+        )
+    for group in manifest["groups"]:
+        group.update(ledger.usage(db, group["id"], now))
+    events = [
+        {
+            "time": datetime.fromtimestamp(row["at"], timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+            "source": row["source"], "tool": row["tool"], "outcome": row["outcome"],
+            "reason": row["reason"], "durationMs": row["duration"],
+        }
+        for row in db.execute("SELECT * FROM events ORDER BY at DESC, seq DESC LIMIT ?", (ledger.EVENTS,))
+    ]
+    return {**manifest, "configured": True, "revision": revision, "events": events}
+
+
+def status(home: Path, root: Path) -> dict[str, Any]:
+    """Return no hints about another vault, including whether it has a configured gateway."""
+    try:
+        with transaction(home) as db:
+            vault, revision, manifest = profile(db)
+            if vault == vault_key(root):
+                return _snapshot(db, manifest, revision)
+    except FileNotFoundError:
+        pass
+    return {"configured": False}
+
+
+def pause(home: Path, root: Path, source: str, paused: bool, revision: str) -> dict[str, Any]:
+    """Compare-and-set the admission gate. Existing work keeps its lease and budget."""
+    if type(source) is not str or type(paused) is not bool or type(revision) is not str:
+        raise ValueError(_INVALID)
+    try:
+        with transaction(home) as db:
+            vault, current, manifest = profile(db)
+            if vault != vault_key(root) or current != revision:
+                raise ConflictError(_CONFLICT)
+            if not any(item["id"] == source for item in manifest["sources"]):
+                raise ValueError(_INVALID)
+            if paused:
+                db.execute("INSERT OR IGNORE INTO paused VALUES (?)", (source,))
+            else:
+                db.execute("DELETE FROM paused WHERE source=?", (source,))
+            updated = secrets.token_hex(32)
+            db.execute("UPDATE profile SET revision=?", (updated,))
+            return _snapshot(db, manifest, updated)
+    except FileNotFoundError as exc:
+        raise ConflictError(_CONFLICT) from exc

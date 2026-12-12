@@ -64,3 +64,17 @@ jobs:
           set -o pipefail
           node --test --test-reporter=tap tests/*.mjs | tee "$RUNNER_TEMP/node.log"
           grep -q '^# skipped 0$' "$RUNNER_TEMP/node.log"
+
+  gateway:
+    name: Optional MCP gateway
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install both packages and check the isolated client workflow
+        run: |
+          python3 -m pip install . ./gateway "mypy>=1.13,<1.19" types-jsonschema
+          python3 -m mypy --python-version 3.11 --follow-imports=silent gateway/second_brain_gateway
+          python3 -I -m unittest discover -s gateway/tests -v

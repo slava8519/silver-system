@@ -18,6 +18,7 @@ Second Brain is a local-first Markdown knowledge base, planning workspace, and M
 
 ## Key capabilities
 
+- **One connection for external MCP tools.** The optional [Second Brain Gateway](gateway/README.md) exposes approved operations through a single client entry. Review shared quotas, pause a source or prepare policy changes in **Connections** with [brain-gateway](.agents/skills/brain-gateway/SKILL.md).
 - **Digital environments.** Use [Cards → Environments](docs/guide.en.md#environments-in-the-dashboard) or ask [brain-environment](.agents/skills/brain-environment/SKILL.md) to create and edit an environment. Link projects, group documents and describe how to match observations across sources. External sources are optional. [Client configuration and rollback](.agents/skills/brain-environment/references/clients.md) cover Codex, Claude Code and Antigravity.
 - **Cross-source analysis.** Compare notes directly, or prepare a question in an environment and review the prompt before pasting it into your AI client. [brain-analyze](.agents/skills/brain-analyze/SKILL.md) checks evidence in the selected scope. Save a separate analysis with source lines in the dashboard or through [brain-record](.agents/skills/brain-record/SKILL.md). Try [three local examples](docs/guide.en.md#digital-environments-and-the-analyst) or run the separate [Git, metrics and logs lab](lab/analyst/README.md).
 - **Local-first, zero dependencies:** Pure Python stdlib + SQLite FTS5 (`search.sqlite3`) and plain Markdown files with machine state isolated in `Settings/State/*.json`.
@@ -41,7 +42,7 @@ uv tool install .   # or: pipx install .  /  pip install -e .
 
 ## Install skills into a vault
 
-For a **new vault**, initialize the folder with all 14 bundled skills under `.agents/skills/`, plus `AGENTS.md` and `CLAUDE.md`. Use `--lang ru` for Russian starter pages.
+For a **new vault**, initialize the folder with all 15 bundled skills under `.agents/skills/`, plus `AGENTS.md` and `CLAUDE.md`. Use `--lang ru` for Russian starter pages.
 
 ```sh
 second-brain --vault ~/Documents/MyVault init --lang en --with-skills

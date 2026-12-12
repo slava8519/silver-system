@@ -175,7 +175,8 @@ async function environmentCatalog(main, {data, byId, directions, openRecord}, pa
   const list = node("div", "record-list");
   const controls = node("div");
   sidebar.append(all, title, labelled(uiText("Поиск"), keyword),
-    labelled(uiText("Направление"), area), reset, list, controls, create);
+    labelled(uiText("Направление"), area), reset, list, controls, create,
+    link(uiText("Подключения"), "#gateway", "text-link"));
   layout.append(sidebar, region);
   showCatalogWarnings(main, data);
   main.append(layout);

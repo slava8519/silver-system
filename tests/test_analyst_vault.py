@@ -180,7 +180,8 @@ class AnalystVaultTests(unittest.TestCase):
         self.assertEqual(set(previous["files"]), set(build_package.inventory()))
         installed = {}
         for key in build_package.inventory():
-            if not key.startswith((".agents/skills/brain-analyze/", ".agents/skills/brain-environment/")):
+            if not key.startswith((".agents/skills/brain-analyze/", ".agents/skills/brain-environment/",
+                                   ".agents/skills/brain-gateway/")):
                 continue
             path = self.root / key
             installed[path] = path.read_bytes()
@@ -197,7 +198,7 @@ class AnalystVaultTests(unittest.TestCase):
         for path, content in installed.items():
             self.assertEqual(path.read_bytes(), content)
         self.assertEqual(self.call("vault_check", action="install_skills")["filesChanged"], 0)
-        for relative in ("brain-analyze/SKILL.md", "brain-environment/scripts/environment.py"):
+        for relative in ("brain-gateway/references/rules.md", "brain-analyze/SKILL.md", "brain-environment/scripts/environment.py"):
             skill = self.root / ".agents/skills" / relative
             local = skill.read_bytes() + b"\n# Local policy.\n"
             skill.write_bytes(local)

@@ -79,6 +79,7 @@ export function quickCommands({go, onToggleTheme} = {}) {
     {id: "nav-records", title: uiText("Карточки"), keywords: "records cards notes направления заметки карточки", group: uiText("Разделы"), run: () => go("#records")},
     {id: "nav-environments", title: uiText("Окружения"), keywords: "environment environments цифровые окружения аналитик", group: uiText("Разделы"), run: () => go(environmentsURL())},
     {id: "nav-people", title: uiText("Люди"), keywords: "people teams люди команда", group: uiText("Разделы"), run: () => go("#people")},
+    {id: "nav-gateway", title: uiText("Подключения"), keywords: "gateway proxy mcp connections внешние источники лимиты шлюз", group: uiText("Разделы"), run: () => go("#gateway")},
     {id: "nav-map", title: uiText("Карта связей"), keywords: "map graph relations карта связи", group: uiText("Разделы"), run: () => go("#map")},
     {id: "act-check", title: uiText("Проверить хранилище"), keywords: "check audit integrity диагностика проверка", group: uiText("Действия"), run: () => go("#check")},
     {id: "act-new-note", title: uiText("Создать заметку"), keywords: "new note создать заметку", group: uiText("Действия"), run: () => go("#new/note")},

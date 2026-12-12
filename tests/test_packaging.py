@@ -254,7 +254,7 @@ class PackagingTests(unittest.TestCase):
             )
             init_payload = json.loads(init.stdout)
             self.assertEqual(init_payload["vault"], str(vault))
-            self.assertEqual(init_payload["skills"]["skillsCount"], 14)
+            self.assertEqual(init_payload["skills"]["skillsCount"], 15)
             self.assertTrue((vault / "Home.md").is_file())
             self.assertTrue((vault / ".agents/skills/brain-start/SKILL.md").is_file())
             self.assertTrue((vault / ".agents/second-brain-manifest.json").is_file())

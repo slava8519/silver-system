@@ -20,6 +20,7 @@ Describe what you want to do and name the vault. The dashboard calls the Python 
 | “This is my first visit. Help me save a note and find it by asking a question.” | [Getting started](../.agents/skills/brain-start/SKILL.md) |
 | “What did we decide for Маяк and Орбита? Where was it recorded?” | [Questions and sources](../.agents/skills/brain-ask/SKILL.md) |
 | “Compare two booking confirmations” or “Investigate a spike using the panel and logs.” | [Compare several sources](#digital-environments-and-the-analyst) |
+| “Suggest safe query limits” or “Explain a gateway refusal.” | [Gateway policies](../.agents/skills/brain-gateway/SKILL.md) |
 | “Connect my materials catalog” or “Check why the logs are unavailable.” | [Manage environments and MCP](../.agents/skills/brain-environment/SKILL.md) |
 | “Create an area,” or “Move a project and correct its due date.” | [Working with cards](../.agents/skills/brain-record/SKILL.md) |
 | “Where does Маяк stand and what has changed?” | [Project summary and events](#project-summary-and-events) |
@@ -43,7 +44,15 @@ Describe what you want to do and name the vault. The dashboard calls the Python 
 | “Who on my team is responsible for testing Маяк?” or “Add someone to the team.” | [Owner card, teams and membership](../.agents/skills/brain-person/references/teams.md) |
 | “Import our company org structure,” “Show the department tree,” or “Who is this colleague’s manager?” | [Company org structure and `org_sync`](../.agents/skills/brain-person/references/org-structure.md) |
 
-Run `second-brain --vault "/path/to/MyVault" init --lang en --with-skills` to create a vault with 14 skills. To update an existing vault, back it up and run `second-brain --vault "/path/to/MyVault" install-skills`. Connect `.agents/skills/` in a client that supports Agent Skills or provide the path to the relevant `SKILL.md`. Configure MCP for the same vault or use its path after `--vault` in the CLI. [MCP setup](macos-setup.md) · [Agent Skills specification](https://agentskills.io/specification)
+Run `second-brain --vault "/path/to/MyVault" init --lang en --with-skills` to create a vault with 15 skills. To update an existing vault, back it up and run `second-brain --vault "/path/to/MyVault" install-skills`. Connect `.agents/skills/` in a client that supports Agent Skills or provide the path to the relevant `SKILL.md`. Configure MCP for the same vault or use its path after `--vault` in the CLI. [MCP setup](macos-setup.md) · [Agent Skills specification](https://agentskills.io/specification)
+
+## Connections and limits
+
+Open **Connections** in the dashboard. With the optional Gateway, the AI client needs one `second-brain-gateway` connection. The gateway exposes selected tools and shares a budget across connections to the same system. You can skip this page when working without the gateway.
+
+Choose **Add source**, enter its logical key, pick the data type and optionally suggest limits. Copy the prepared prompt into a trusted chat with [brain-gateway](../.agents/skills/brain-gateway/SKILL.md). Ask it to check one narrow and one excessive request before applying a change. Keep credentials and launch commands out of the card.
+
+Open connections from an environment or ask for `open_web(view="gateway", id=ID)`. Review tool costs, shared usage over the last minute and the 24-hour history. Refresh reads local state. Pausing an individual source blocks new calls across sessions. Pending requests may finish. An enabled route needs a separate live check to confirm access.
 
 ## Digital environments and the analyst
 

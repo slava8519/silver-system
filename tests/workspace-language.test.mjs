@@ -580,6 +580,7 @@ test("shared/messages/*.en.js partitions enMessages disjointly with 0 intra-file
     "environment-editor.en.js",
     "environment.en.js",
     "gantt.en.js",
+    "gateway.en.js",
     "intake-people.en.js",
     "overview-map.en.js",
     "reports.en.js",

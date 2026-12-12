@@ -318,6 +318,17 @@ summary.folder-row:is(:hover,:focus-visible) { background: var(--surface-hover);
 .folder-name { font-size: 13px; overflow-wrap: anywhere; }
 .folder-counts { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 
+/* Keep all section links visible when utilities and the back button share the header. */
+@media (min-width: 1201px) {
+  .masthead-inner { container-type: inline-size; }
+  @container (max-width: 92rem) {
+    .masthead nav { gap: 8px; }
+    .palette-trigger-text { display: none; }
+  }
+  @container (max-width: 86rem) {
+    .masthead .brand-name, .palette-kbd { display: none; }
+  }
+}
 @media (max-width: 1200px) {
   .workspace-sections { display: block; position: relative; }
   .section-picker {

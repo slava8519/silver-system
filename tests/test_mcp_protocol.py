@@ -93,6 +93,20 @@ class MCPProtocolTests(MCPServerFixture):
             proc.stdout.close()
             proc.stderr.close()
 
+    def test_open_gateway_dashboard_and_environment_filter(self) -> None:
+        srv = mcp_server.SecondBrainMCPServer(self.root, lang="ru", web_port=0)
+        self.addCleanup(srv.close)
+        listing = srv.handle_message('{"jsonrpc":"2.0","id":1,"method":"tools/list"}')
+        tools = {item["name"]: item for item in listing["result"]["tools"]}
+        self.assertIn("gateway", tools["open_web"]["inputSchema"]["properties"]["view"]["enum"])
+        first = srv.call_tool("open_web", {"view": "gateway"})
+        self.assertFalse(first["isError"], first)
+        origin = first["structuredContent"]["origin"]
+        self.assertEqual(first["structuredContent"]["url"], origin + "/#gateway")
+        scoped = srv.call_tool("open_web", {"view": "gateway", "lang": "en", "id": "n/1&source=logs"})
+        self.assertFalse(scoped["isError"], scoped)
+        self.assertEqual(scoped["structuredContent"]["url"], origin + "/?lang=en#gateway?environment=n%2F1%26source%3Dlogs")
+
     def test_open_web_restart_and_port_fallback(self):
         import socket
 
@@ -456,7 +470,7 @@ class MCPProtocolTests(MCPServerFixture):
         try:
             init_res = sk_srv.call_tool("vault_check", {"action": "init", "language": "en", "with_skills": True})
             self.assertFalse(init_res["isError"], init_res)
-            self.assertEqual(init_res["structuredContent"]["skills"]["skillsCount"], 14)
+            self.assertEqual(init_res["structuredContent"]["skills"]["skillsCount"], 15)
             self.assertTrue((with_skills_vault / ".agents/skills/brain-start/SKILL.md").is_file())
             self.assertTrue((with_skills_vault / ".agents/skills/brain-environment/SKILL.md").is_file())
             self.assertTrue((with_skills_vault / ".agents/second-brain-manifest.json").is_file())

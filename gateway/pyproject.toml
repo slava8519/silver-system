@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "second-brain-gateway"
+version = "0.1.0"
+description = "Local MCP tool gateway for Second Brain"
+requires-python = ">=3.11"
+dependencies = ["second-brain>=0.2.0", "mcp>=1.30,<2", "pydantic>=2.11,<3", "httpx>=0.28,<1", "jsonschema>=4.22,<5", "referencing>=0.35,<1"]
+
+[project.scripts]
+second-brain-gateway = "second_brain_gateway.cli:main"
+
+[tool.setuptools]
+packages = ["second_brain_gateway"]

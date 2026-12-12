@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -7,9 +8,11 @@ import unittest
 from http.client import HTTPConnection
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from urllib.parse import urlencode
 
 from second_brain.core import storage
+from second_brain.gateway import api as gateway
 from second_brain.vault import api as history_archive
 from second_brain.planning.api import Gantt, Planning
 from second_brain.projects import api as project_updates
@@ -55,6 +58,27 @@ class OverviewPageTests(unittest.TestCase):
     def test_new_report_restores_unattached_source_in_chromium(self):
         with TemporaryDirectory() as profile:
             self.browser_html("reports/new", profile, "report-source-draft.mjs")
+
+    def test_gateway_source_controls_in_chromium(self) -> None:
+        env = storage.read_record(storage.create(
+            self.root, "note", "Сборка", "## Источники\n- mcp: logs\n- mcp: not-in-profile", aliases=["environment/v1"],
+        ))
+        home = self.root.parent / "private-gateway"
+        revision = "a" * 64
+        limits = {"cost": 2, "maxWindow": 600, "maxRows": 30, "timeout": 12}
+        gateway.publish(home, self.root, {
+            "profile": "training", "revision": revision,
+            "groups": [{"id": "test", "concurrency": 2, "perMinute": 20, "unitsPerMinute": 40}],
+            "sources": [{"id": name, "group": "test", "tools": [{"name": "read", **limits}]} for name in ("logs", "code")],
+        })
+        gateway.reject(home, revision, "logs", "read", "window")
+        with patch.dict(os.environ, SECOND_BRAIN_GATEWAY_HOME=str(home)), TemporaryDirectory() as profile:
+            before = self.get("/api/gateway")
+            self.browser_html("gateway?environment=" + env["id"], profile, "gateway.mjs")
+            after = self.get("/api/gateway")
+        self.assertNotEqual(before["revision"], after["revision"])
+        self.assertFalse(any(source["paused"] for source in after["sources"]))
+        self.assertEqual(before["events"], after["events"])
 
     def test_environment_and_analysis_round_trip_in_chromium(self) -> None:
         for area in ("Управление ИТ-проектами", "Личное", "Парфюмерия"):

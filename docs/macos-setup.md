@@ -79,7 +79,9 @@ second-brain --vault ~/Documents/MyVault work --port 0
 second-brain --vault ~/Documents/MyVault check
 ```
 
-The Python package includes 14 skills. Use `init --with-skills` for a new vault or `install-skills` for an existing vault. Review any conflicts with local edits before retrying. For an older vault with `.runtime/` see the [ZIP installer](../README.md#install-from-zip). Preserve the whole vault, including `Settings/State/` and attachments, when backing up. You can rebuild the search index in `.second-brain/search.sqlite3`. [User guide](guide.en.md) · [Quick capture and local OCR](quick-capture.en.md)
+For a managed research session, [brain-gateway](../.agents/skills/brain-gateway/SKILL.md) sets up one proxy entry. Remove direct routes to protected tools from that session after checking their scope. The optional Gateway is installed separately.
+
+The Python package includes 15 skills. Use `init --with-skills` for a new vault or `install-skills` for an existing vault. Review any conflicts with local edits before retrying. For an older vault with `.runtime/` see the [ZIP installer](../README.md#install-from-zip). Preserve the whole vault, including `Settings/State/` and attachments, when backing up. You can rebuild the search index in `.second-brain/search.sqlite3`. [User guide](guide.en.md) · [Quick capture and local OCR](quick-capture.en.md)
 
 ## MCP configuration
 

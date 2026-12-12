@@ -97,6 +97,8 @@ second_brain = ["web-messages.en.json", "web/**"]
     ".agents/skills/brain-environment/scripts/client_config.py",
     ".agents/skills/brain-environment/scripts/catalog.py",
 ]
+"share/second-brain/skills/brain-gateway" = [".agents/skills/brain-gateway/SKILL.md"]
+"share/second-brain/skills/brain-gateway/references" = [".agents/skills/brain-gateway/references/rules.md"]
 "share/second-brain/skills/brain-intake" = [".agents/skills/brain-intake/SKILL.md"]
 "share/second-brain/skills/brain-intake/references" = [".agents/skills/brain-intake/references/*.md"]
 "share/second-brain/skills/brain-overview" = [".agents/skills/brain-overview/SKILL.md"]
