@@ -10,7 +10,7 @@ from typing import Any
 from unicodedata import normalize
 from urllib.parse import unquote, urlsplit
 
-from ...core import storage
+from ...core import state_store, storage
 from ...core.markdown_sections import prose_lines
 from ...planning import api as planning
 from .common import LINKS_WITH_WIKI, iter_md_files, parse_any_card, split_frontmatter
@@ -24,10 +24,12 @@ _FIELD = re.compile(r'^\s*(?:path|link|file|target):\s*(.+?)\s*$', re.IGNORECASE
 _EXAMPLE = re.compile(r"\{[^{}]+\}|<%.*?%>|<[^<>]+>|\$\{.+?\}")
 _HEADING = re.compile(r"^ {0,3}#{1,6}\s+(.+?)\s*$")
 _BLOCK = re.compile(r"(?:^|\s)(\^[\w-]+)\s*$")
+_LINE_ANCHOR = re.compile(r"L([1-9][0-9]{0,15})(?:@([0-9a-f]{64}))?", re.IGNORECASE)
 _MESSAGES = {
     "link.missing": "Файл или папка по локальной ссылке не найдены.",
     "link.ambiguous": "Подходит несколько файлов. Уточните путь к карточке.",
-    "link.anchor": "В файле нет указанного заголовка или блока.",
+    "link.anchor": "В файле нет указанной строки, заголовка или блока.",
+    "link.revision": "Версия карточки не совпадает со ссылкой. Сверьте текст перед использованием.",
     "link.moved": "Карточка найдена по сохранённому ID по другому адресу.",
     "link.identity": "Адрес ведёт к другой карточке. Сверьте ID исходной задачи.",
     "link.unreadable": "Не удалось полностью проверить переходы.",
@@ -84,6 +86,8 @@ class Navigation:
     names: dict[str, list[str]] = field(default_factory=lambda: defaultdict(list))
     ids: dict[str, list[str]] = field(default_factory=lambda: defaultdict(list))
     anchors: dict[str, set[str]] = field(default_factory=dict)
+    line_counts: dict[str, int] = field(default_factory=dict)
+    card_versions: dict[str, tuple[str, str, str]] = field(default_factory=dict)
     issues: list[Row] = field(default_factory=list)
     counts: dict[str, int] = field(default_factory=lambda: dict(
         files=0, markdown=0, wiki=0, yaml=0, examples=0, skipped=0, unreadable=0))
@@ -121,11 +125,14 @@ class Navigation:
         header, _ = split_frontmatter(raw)
         header_size = len(header.splitlines())
         lines = raw.decode("utf-8-sig").splitlines()
+        self.line_counts[source] = len(lines)
         card = parse_any_card(path, raw)
         by_line: dict[int, str] = {}
         by_path: dict[str, str] = {}
         if card is not None:
             self.ids[card["id"]].append(source)
+            if card["type"] in storage.KINDS:
+                self.card_versions[source] = (card["type"], card["id"], card["revision"])
             if card["type"] == "plan":
                 try:
                     metadata = planning.closed_metadata(card, root=self.root)
@@ -236,8 +243,28 @@ class Navigation:
                 return
             self.issue("link.missing", link.source, link.line)
         elif link.anchor and matches[0] in self.anchors:
-            if _key(link.anchor) not in self.anchors[matches[0]]:
+            self.check_anchor(link, matches[0])
+
+    def check_anchor(self, link: Link, target: str) -> None:
+        # Match the dashboard's numbered citations. Only read state for a pinned
+        # managed card. Never open a target outside the existing navigation scan.
+        match = _LINE_ANCHOR.fullmatch(link.anchor)
+        if not match:
+            if _key(link.anchor) not in self.anchors[target]:
                 self.issue("link.anchor", link.source, link.line)
+            return
+        if int(match[1]) > self.line_counts[target]:
+            self.issue("link.anchor", link.source, link.line)
+            return
+        version = self.card_versions.get(target)
+        if match[2] and version:
+            try:
+                current = state_store.effective_revision(self.root, *version)
+            except (OSError, ValueError):
+                self.issue("link.unreadable", link.source, link.line)
+                return
+            if match[2].lower() != current:
+                self.issue("link.revision", link.source, link.line)
 
 
 def check_navigation(root: Path) -> tuple[Row, list[Row]]:

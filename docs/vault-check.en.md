@@ -53,6 +53,10 @@ The pass checks relative Markdown links, wiki links, headings, blocks and links 
 
 Review missing destinations (`link.missing`), ambiguous names (`link.ambiguous`) and missing anchors (`link.anchor`). When a closed plan row has exactly one matching card ID, `link.moved` provides the current path in `redirect`. A mismatched ID without a confirmed successor yields `link.identity`. Rename and archive previews list `affectedLinks`. Use the suggested paths to navigate while keeping signed content intact. Run the full integrity check separately for citations, snapshot seals and originals. [Navigation tests](../tests/test_navigation_check.py)
 
+For `#L9`, the navigation pass checks that line 9 exists in the document within its scope. For `#L9@revision` in managed notes, projects and areas it also compares the revision. A missing line produces `link.anchor`. A revision mismatch produces `link.revision`. The pass skips hidden files and original contents and makes no automatic corrections.
+
+For [saved analyses](guide.en.md#environments-in-the-dashboard), open the environment and review any warnings about missing or ambiguous links. Follow the evidence link and compare the cited line with the current document. A successful vault check does not verify permissions for external MCP servers.
+
 ## Reproduce the check
 
 Create a practice vault at a new path. It contains IT projects, personal notes and perfumery examples, with people, teams, sources and linked cards.

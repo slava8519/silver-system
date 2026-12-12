@@ -55,6 +55,8 @@ class EnvironmentViewTests(TestCase):
                                                           "body": body, **fields})
 
     def test_examples_are_backward_compatible_and_catalogue_never_expands_bodies(self) -> None:
+        navigation = self.mcp.call_tool("vault_inspect", {"action": "check", "links": True})["structuredContent"]
+        self.assertEqual((navigation["scope"], navigation["status"]), ("links", "ok"))
         with patch.object(storage, "read_record", side_effect=AssertionError("catalogue read a body")):
             listing = self.api("workspace")["records"]
         self.assertFalse(any("body" in item or "environment" in item for item in listing))

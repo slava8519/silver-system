@@ -40,6 +40,24 @@ class NavigationCheck(unittest.TestCase):
             ("link.anchor", 6), ("link.missing", 7)])
         self.assertGreaterEqual(check["checked"]["examples"], 2)
 
+    def test_numbered_citations_check_bounds_and_pinned_version_without_excerpts(self) -> None:
+        path = storage.create(self.root, "note", "Source", "Evidence stays private.\n")
+        card = storage.read_record(path)
+        line = card["body_start"]
+        target = self.root / "Notes" / "Analysis.md"
+        target.write_text(f"[pinned](Source.md#L{line}@{card['revision']})\n"
+                          f"[[Source#L{line}]]\n[valid](Source.md#L1)\n", encoding="utf-8")
+        self.assertEqual(vault.check_vault(self.root, links=True)["status"], "ok")
+        path.write_text(path.read_text(encoding="utf-8").replace("private", "changed"), encoding="utf-8")
+        with target.open("a", encoding="utf-8") as stream:
+            stream.write(f"[missing](Source.md#L{line + 1})\n[invalid](Source.md#L0)\n"
+                         f"[malformed](Source.md#L{line}@bad)\n")
+        check = vault.check_vault(self.root, links=True)
+        self.assertEqual([(i["code"], i["line"]) for i in check["issues"]["items"]], [
+            ("link.revision", 1), ("link.anchor", 4), ("link.anchor", 5), ("link.anchor", 6)])
+        self.assertNotIn("Evidence stays", json.dumps(check))
+        self.assertNotIn(card["revision"], json.dumps(check))
+
     def test_preserves_snapshot_and_reports_archive_successor_by_id_even_with_reused_path(self):
         service = Planning(self.root)
         task = service.create_task("Release", direction=storage.read_record(self.paths[0])["id"])
