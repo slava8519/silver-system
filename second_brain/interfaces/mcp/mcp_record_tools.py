@@ -6,13 +6,27 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator
 
 from ...core import api as core
-from .mcp_arguments import int_arg
-from .mcp_schemas import optional_bool, optional_str, require_str
 from ...search import api as search_index
 from ...vault import api as vault_api
+from .mcp_arguments import int_arg, required_int_arg
+from .mcp_plan_budgets import budget_paged_list
+from .mcp_schemas import optional_bool, optional_str, require_str
 
 
 def tool_record_get(root: Path, args: dict[str, Any]) -> dict[str, Any]:
+    # A misspelled source_key must never silently return a full note instead.
+    if "source_key" in args:
+        if args.keys() - {"id", "source_key", "limit", "offset"}:
+            raise ValueError("Use source_key only with id and optional limit and offset.")
+        limit = (required_int_arg(args, "limit", minimum=1, maximum=core.MAX_LIMIT)
+                 if "limit" in args else core.DEFAULT_LIMIT)
+        offset = required_int_arg(args, "offset", minimum=0) if "offset" in args else 0
+        selection = vault_api.source_contexts(
+            root, require_str(args, "id"), require_str(args, "source_key"), limit=limit, offset=offset,
+        )
+        return budget_paged_list(selection, offset=offset)
+    if args.keys() - {"id", "brief", "type", "direction", "match", "limit", "offset"}:
+        raise ValueError("Unknown record_get argument. Use source_key to read environment source contexts.")
     record_id = optional_str(args, "id")
     if record_id is not None:
         if optional_bool(args, "brief", False):

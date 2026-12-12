@@ -37,6 +37,17 @@ async function set(name, value) {
   })()`);
 }
 
+async function checkMobile(selector) {
+  await command("Emulation.setDeviceMetricsOverride", {width:375, height:812, mobile:true, deviceScaleFactor:1});
+  try {
+    assert.ok(await evaluate(`(() => {
+      const box = document.querySelector(${q(selector)});
+      return box.clientWidth > 0 && box.scrollWidth <= box.clientWidth + 1 &&
+        box.getBoundingClientRect().right <= innerWidth + 1;
+    })()`), selector);
+  } finally { await command("Emulation.clearDeviceMetricsOverride"); }
+}
+
 const ids = [];
 try {
   await command("Page.navigate", {url});
@@ -58,13 +69,45 @@ try {
       await click(".env-editor-sources > button.text-link");
       await set("sourceKey", "logs-lab");
       await set("sourceName", "Логи");
+      await click(".env-context-head button");
+      await set("contextTemplate", "Логи");
+      assert.equal(await evaluate("document.querySelector('[name=contextResource]').placeholder"), "stream:assembly");
+      assert.ok(!await evaluate("document.querySelector('[name=body]').value.includes('stream:assembly')"));
+      await set("contextInstance", "Loki Lab");
+      await set("contextResource", "stream:orders");
+      await set("contextPurpose", "Ключ корреляции order_id");
+      await set("contextStatus", "Актуально");
+      assert.equal(await evaluate("document.querySelector('.environment-editor').checkValidity()"), false);
+      await set("contextChecked", "2026-03-10");
+      assert.equal(await evaluate("document.querySelector('.environment-editor').checkValidity()"), true);
+      const clean = await evaluate("document.querySelector('[name=body]').value");
+      for (const delimiter of ["<!--", "%%"]) {
+        await set("contextPurpose", "Ключ корреляции order_id " + delimiter);
+        assert.equal(await evaluate("document.querySelector('.environment-editor').checkValidity()"), false);
+        assert.equal(await evaluate("document.querySelector('[name=body]').value"), clean);
+      }
+      await set("contextPurpose", "Ключ корреляции order_id");
+      await set("contextInstance", "Loki Lab West");
+      assert.equal(await evaluate("document.querySelector('[name=contextStatus]').value"), "candidate");
+      assert.equal(await evaluate("document.querySelector('[name=contextChecked]').value"), "");
+      await set("contextStatus", "Актуально");
+      await set("contextChecked", "2026-03-11");
+      await checkMobile(".env-context-fields");
     }
     await click(".environment-editor button[type=submit]");
     await ready(".env-sheet .env-tabs");
     const id = await evaluate("location.hash.slice(8)");
     if (!ids.length) {
+      await ready(".env-context-row");
+      const card = await evaluate("document.querySelector('.env-tab-content').innerText");
+      assert.match(card, /stream:orders/);
+      assert.doesNotMatch(card, /context:/);
+      await checkMobile(".env-context-row");
       await click("[data-prompt=check]");
       await until("document.querySelector('.env-preview')?.value.includes('brain-environment')");
+      const check = await evaluate("document.querySelector('.env-preview').value");
+      assert.match(check, /контекст источников/);
+      assert.doesNotMatch(check, /Loki Lab|stream:orders|order_id/);
       await click(".env-prompt .button-secondary");
       await click("[data-prompt=change]");
       await ready(".env-prompt datalist option[value=logs-lab]");
@@ -91,8 +134,13 @@ try {
     await click("[data-edit-document]");
     await ready(".environment-editor [name=matching]");
     await set("matching", "Дополнение");
+    if (ids.length === 1) {
+      await click(".env-context-form summary");
+      await set("contextPurpose", "Сверить по order_id");
+    }
     await click(".environment-editor button[type=submit]");
     await until("!document.querySelector('.editor-dialog[open]') && document.querySelector('[data-tab=rules]')");
+    if (ids.length === 1) await until("document.querySelector('.env-context-row')?.innerText.includes('Сверить по order_id')");
     await click("[data-tab=rules]");
     await until("document.querySelector('.env-tab-content')?.innerText.includes('Дополнение')");
     await click("[data-tab=saved]");

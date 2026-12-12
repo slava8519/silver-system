@@ -1,19 +1,78 @@
+import {markdownLines} from "./report-document.js";
+
 // A reserved alias is meaningful only on a note with one unambiguous role.
 export const ENVIRONMENT_MARKER = "environment/v1";
 export const ANALYSIS_MARKER = "analysis/v1";
-export const SOURCE_KEY_PATTERN = "[A-Za-z0-9][A-Za-z0-9._\\-]*";
+export const SOURCE_KEY_PATTERN = "[A-Za-z0-9][A-Za-z0-9._\\-]{0,95}";
 
-// These are display hints, never a list of authorised tools. Also recognise
-// the original lab's unprefixed keys without treating arbitrary prose as MCP.
+// Match core.markdown_sections.prose_lines. The renderer handles HTML comments,
+// but an Obsidian comment can contain HTML delimiters (and vice versa). Strip
+// both in one pass, respecting literal code and escapes. Preserve fenced examples
+// for the reader, or leave empty lines in their place when matching source rows.
+export function referenceText(body, {keepFences = false} = {}) {
+  if (!body.includes("%%") && !body.includes("<!--")) return body;
+  const token = /(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|\\[\\<%`]|(<!--|%%)/g;
+  let fence = "", closer = "";
+  return body.split(/\r\n?|\n/).map(line => {
+    if (!closer) {
+      const delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+      if (fence) {
+        if (delimiter?.[1].startsWith(fence) && !delimiter[2].trim()) fence = "";
+        return keepFences ? line : "";
+      }
+      if (delimiter && (delimiter[1][0] !== "`" || !delimiter[2].includes("`"))) {
+        fence = delimiter[1];
+        return keepFences ? line : "";
+      }
+    }
+    let visible = "";
+    while (line) {
+      if (closer) {
+        const end = line.indexOf(closer);
+        if (end < 0) break;
+        line = line.slice(end + closer.length);
+        closer = "";
+      } else {
+        if (!line.includes("%%") && !line.includes("<!--")) { visible += line; break; }
+        token.lastIndex = 0;
+        let opening;
+        while ((opening = token.exec(line)) && !opening[2]) { /* literal code or escape */ }
+        if (!opening) { visible += line; break; }
+        visible += line.slice(0, opening.index);
+        line = line.slice(token.lastIndex);
+        closer = opening[2] === "%%" ? "%%" : "-->";
+      }
+    }
+    // Remaining openers are literal. Prevent a second pass in markdownLines.
+    return visible.replaceAll("<!--", "&lt;!--");
+  }).join("\n");
+}
+
+// Only visible declarations directly inside the sources section can be selected.
+// Backend keys, including an explicit empty list, take precedence on saved cards.
+export function directSourceLines(text) {
+  const direct = [];
+  for (const {kind, text:line} of markdownLines(referenceText(text || ""))) {
+    if (kind === "heading") break;
+    direct.push(kind === "text" ? line : "");
+  }
+  return direct;
+}
+
 export function sourceKeys(text) {
   const keys = new Set();
-  const pattern = new RegExp("^\\s*[-*]\\s+(?:mcp:\\s*(" + SOURCE_KEY_PATTERN +
-    ")(?=\\s|$)|(" + SOURCE_KEY_PATTERN + "-lab)\\s+—\\s+)", "i");
-  for (const line of (text || "").split("\n")) {
+  const pattern = new RegExp("^[-*][ \\t]+(?:mcp:[ \\t]+(" + SOURCE_KEY_PATTERN +
+    ")(?=\\s|$)|(" + SOURCE_KEY_PATTERN + "-lab)[ \\t]+—[ \\t]+)", "i");
+  for (const line of directSourceLines(text)) {
     const match = pattern.exec(line);
-    if (match) keys.add(match[1] || match[2]);
+    const key = match?.[1] || match?.[2];
+    if (key && key.length <= 96) keys.add(key);
   }
   return [...keys];
+}
+
+export function environmentKeys(info) {
+  return info?.sourceKeys ?? sourceKeys(info?.sections?.sources);
 }
 
 function hasRole(record, marker, other) {

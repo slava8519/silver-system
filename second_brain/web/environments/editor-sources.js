@@ -1,8 +1,10 @@
 import {uiText} from "../shared/i18n.js";
 import {node, button, labelled, option, notice} from "../shared/dom.js";
 import {localNote} from "../shared/note-links.js";
-import {isEnvironment, isAnalysis, SOURCE_KEY_PATTERN} from "../shared/environment.js";
+import {isEnvironment, isAnalysis, directSourceLines, SOURCE_KEY_PATTERN} from "../shared/environment.js";
 import {noteLink, relationLine} from "./editor-markdown.js";
+import {contextEditor} from "./editor-contexts.js";
+import {insertSources} from "./source-context.js";
 
 function appendLine(text, line) {
   return text + (text && !text.endsWith("\n") ? "\n" : "") + line;
@@ -20,6 +22,7 @@ function externalSource(remove, update) {
   const title = sourceControl(uiText("Понятное имя"), "sourceName", uiText("Журнал заказов"));
   const key = sourceControl(uiText("Ключ в профиле"), "sourceKey", "logs-lab");
   key.input.required = true;
+  key.input.maxLength = 96;
   key.input.pattern = SOURCE_KEY_PATTERN;
   key.input.title = uiText("Начните с латинской буквы или цифры. Далее можно добавить точки, дефисы и подчёркивания.");
   const data = sourceControl(uiText("Какие данные нужны"), "sourceData", uiText("Время запроса и код ответа"));
@@ -142,21 +145,25 @@ export function sourcePicker({key, text, catalog, path, change, api}) {
   const choice = labelled(projects ? uiText("Связанные проекты") : uiText("Записи хранилища"), select);
   const tools = node("div", "env-editor-pick");
   const pending = new Set();
-  function write() {
-    let source = text.value;
-    for (const item of pending) source = appendLine(source, item.line());
+  const contexts = key === "sources" ? contextEditor(text, write, redraw) : null;
+  function write(rebuild) {
+    const source = pending.size ? insertSources(text.value, [...pending].map(item => item.line()), true) : text.value;
+    contexts?.sync(source, rebuild === true);
     change(source);
   }
   function redraw() {
     const lines = text.value.split("\n");
+    const direct = contexts ? directSourceLines(text.value) : lines;
     selected.replaceChildren();
     const seen = new Set();
-    lines.forEach((line, i) => {
+    direct.forEach((line, i) => {
+      if (lines[i] !== line) return;
       const match = selectedLine(line, projects, path);
       if (!match) return;
       seen.add(projects ? match.id : match.path);
       const row = node("div", "env-editor-item");
       const remove = button(uiText("Убрать из этой карточки"), "text-link", () => {
+        const lines = text.value.split("\n");
         lines.splice(i, 1);
         text.value = lines.join("\n");
         redraw();
@@ -169,12 +176,13 @@ export function sourcePicker({key, text, catalog, path, change, api}) {
     for (const {record, entry} of options) {
       entry.disabled = key !== "evidence" && seen.has(projects ? record.id : record.path);
     }
-    write();
+    write(true);
   }
   function insert(record, line) {
     const row = projects ? relationLine("project", path, record) : "- " + noteLink(path, record, line);
     if (!text.value.split("\n").includes(row)) {
-      text.value = projects ? row + (text.value ? "\n" + text.value : "") : appendLine(text.value, row);
+      text.value = projects ? row + (text.value ? "\n" + text.value : "") :
+        contexts ? insertSources(text.value, [row]) : appendLine(text.value, row);
     }
     select.value = "";
     redraw();
@@ -205,7 +213,8 @@ export function sourcePicker({key, text, catalog, path, change, api}) {
       write();
       item.focus();
     });
-    outer.append(more, external, node("p", "muted", uiText("Доступ проверяйте в ИИ-клиенте. Пароли, токены и настройки подключения оставьте вне заметки.")));
+    outer.append(more, external, node("p", "muted", uiText("Доступ проверяйте в ИИ-клиенте. Пароли, токены и настройки подключения оставьте вне заметки.")),
+      contexts.element);
   }
   text.addEventListener("input", redraw);
   redraw();

@@ -90,6 +90,7 @@ second_brain = ["web-messages.en.json", "web/**"]
 "share/second-brain/skills/brain-environment" = [".agents/skills/brain-environment/SKILL.md"]
 "share/second-brain/skills/brain-environment/references" = [
     ".agents/skills/brain-environment/references/clients.md",
+    ".agents/skills/brain-environment/references/context.md",
     ".agents/skills/brain-environment/references/profile.md",
 ]
 "share/second-brain/skills/brain-environment/scripts" = [

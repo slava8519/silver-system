@@ -44,7 +44,7 @@ class EnvironmentViewTests(TestCase):
             client.request("GET" if data is None else "POST", "/api/" + endpoint + "?" + urlencode(query),
                            body=None if data is None else json.dumps(data), headers={"Content-Type": "application/json"})
             response = client.getresponse()
-            result = json.load(response)
+            result: dict[str, Any] = json.load(response)
             self.assertEqual(response.status, status, result)
             return result
         finally:
@@ -96,6 +96,33 @@ class EnvironmentViewTests(TestCase):
         links = self.api("record", id=legacy["id"])["environment"]
         self.assertEqual(links["projectIds"], [project["id"]])
         self.assertEqual(links["projects"][0]["title"], project["title"])
+
+    def test_environment_sources_share_file_lines_with_mcp_and_translate_only_diagnostics(self) -> None:
+        rows = [
+            "- mcp: metrics", "- logs-lab — события",
+            "- context: metrics | Shop | Main | current | 2024-12-01 | Заказы",
+            "- context: logs-lab | Shop | Log | candidate | - | Уточнить",
+            "- context: metrics | Shop | Missing | current | - | Check date",
+            "- context: other | Shop | Orphan | candidate | - | Check source",
+            "- context: metrics | Shop | Old | current | 2024-12-01 | Дубль",
+            "- context: metrics | Shop | Old | retired | - | Дубль",
+        ]
+        created = self.create("Shared sources", "## Purpose\nShop\n## Scope\nSample\n## Sources\n" + "\n".join(rows))
+        path = self.root / created["path"]
+        path.write_bytes(path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+        detail = self.api("record", path=created["path"], lang="en")
+        view = detail["environment"]
+        self.assertEqual(view["sourceKeys"], ["metrics", "logs-lab"])
+        self.assertEqual(len(view["warnings"]), 3)
+        self.assertNotRegex(" ".join(view["warnings"]), "[А-Яа-я]")
+        self.assertEqual([row["purpose"] for row in view["sourceContexts"]], ["Заказы", "Уточнить"])
+        for row in view["sourceContexts"]:
+            lookup = {"id": created["id"], "source_key": row["source"]}
+            result = self.mcp.call_tool("record_get", lookup)["structuredContent"]
+            self.assertEqual(result["items"], [row])
+            self.assertEqual(result["revision"], detail["revision"])
+            self.assertIn(row["purpose"], detail["raw"].splitlines()[row["line"] - 1])
+        self.assertNotIn("sourceContexts", json.dumps(self.api("workspace")))
 
     def test_explicit_bidirectional_many_to_many_links_without_name_or_area_guessing(self) -> None:
         area = self.areas["it"]
@@ -250,7 +277,8 @@ By reference
         self.assertEqual(len(opened), len(set(opened)))
 
         def related(identifier: str, group: str) -> list[dict[str, Any]]:
-            return self.api("map", action="group", id=identifier, group=group)["items"]
+            items: list[dict[str, Any]] = self.api("map", action="group", id=identifier, group=group)["items"]
+            return items
 
         with patch.object(storage, "read_record", wraps=storage.read_record) as reads:
             linked_env, = related(project["id"], "notes")

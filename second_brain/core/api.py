@@ -14,6 +14,7 @@ from .brief import page as page
 from .brief import record as record
 from .brief import result_limit as result_limit
 from .environment_notes import NOTE_MARKERS as NOTE_MARKERS
+from .environment_notes import SOURCE_KEY_PATTERN as SOURCE_KEY_PATTERN
 from .environment_notes import note_references as note_references
 from .environment_notes import note_role as note_role
 from .environment_notes import parse_note as parse_note
@@ -83,6 +84,7 @@ __all__ = [
     "KINDS",
     "MAX_LIMIT",
     "NOTE_MARKERS",
+    "SOURCE_KEY_PATTERN",
     "note_references",
     "note_role",
     "parse_note",

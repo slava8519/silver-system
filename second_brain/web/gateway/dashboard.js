@@ -1,6 +1,6 @@
 import {uiText, uiLocale} from "../shared/i18n.js";
 import {node, button, labelled, link, option, notice, pageHead, recordURL, svgIcon} from "../shared/dom.js";
-import {environmentsURL, sourceKeys} from "../shared/environment.js";
+import {environmentsURL, environmentKeys} from "../shared/environment.js";
 import {showToast} from "../shared/toast.js";
 import {preparePlan, confirmToggle, validSourceKey} from "./actions.js";
 import {access, activity, badge, groupLimits, journal, permissions} from "./status.js";
@@ -108,7 +108,7 @@ function sourceDetail(state, source, environmentId, save, updated) {
 
 function draw(view, state, context) {
   const {vault, params, record, refresh, apply} = context;
-  const keys = record ? sourceKeys(record.environment.sections.sources) : null;
+  const keys = record ? environmentKeys(record.environment) : null;
   const {matches, selected, missing} = connectionsFor(state.sources || [], keys, params.get("source"));
   const suggestedKey = missing.find(validSourceKey);
   const setup = setupButton({environmentId:record?.id, suggestedKey, profile:state.profile});

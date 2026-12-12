@@ -3,6 +3,7 @@ import {node, button, labelled, recordURL} from "../shared/dom.js";
 import {isEnvironment, isAnalysis, userAliases, environmentsURL, ENVIRONMENT_MARKER, ANALYSIS_MARKER} from "../shared/environment.js";
 import {noteTemplate, noteSections, mergeNoteSections, relationLine, analysisReference} from "./editor-markdown.js";
 import {sourcePicker} from "./editor-sources.js";
+import {contextRows} from "./source-context.js";
 
 const environmentFields = [
   ["purpose", uiText("Назначение"), uiText("На какой вопрос вы хотите ответить?")],
@@ -40,7 +41,8 @@ function fillFields(container, sections, settings, update) {
       if (key === "evidence") group.append(label, picker);
       else {
         const details = node("details", "env-editor-text");
-        details.open = field.value.split("\n").filter(line => line.trim()).length > picker.querySelectorAll(".env-editor-item").length;
+        const shown = picker.querySelectorAll(".env-editor-item, .env-context-form").length;
+        details.open = field.value.split("\n").filter(line => line.trim()).length > shown && !picker.querySelector(".env-context-form");
         details.append(node("summary", "text-link", key === "sources" ?
           uiText("Изменить ссылки или добавить описание") : uiText("Другие связи и результаты проверки")), label);
         group.append(picker, details);
@@ -64,7 +66,7 @@ function mountNoteEditor(form, editor, {body, aliases}, settings) {
   let writing = false;
   const structured = button(uiText("Поля"), "markdown-mode", () => { if (fields.hidden) show(false); });
   const raw = button(uiText("Markdown и предпросмотр"), "markdown-mode", () => {
-    if (!fields.querySelector("input:invalid")) show(true);
+    if (!fields.querySelector("input:invalid, select:invalid")) show(true);
     else form.reportValidity();
   });
   const hint = node("p", "muted", uiText("У заметки своя структура. Отредактируйте её в Markdown, сохраняя исходные разделы."));
@@ -143,6 +145,7 @@ export async function noteEditor(api, record, kind, params) {
   const direction = params.get("direction") || parent?.direction || "";
   const heading = analysis ? (record ? uiText("Редактировать разбор") : uiText("Новый разбор")) :
     (record ? uiText("Редактировать окружение") : uiText("Новое окружение"));
+  let mounted;
   return {
     path, heading, direction, body: noteTemplate(analysis, english, relation),
     cancel: parent ? recordURL(parent.id) : environmentsURL(direction),
@@ -153,6 +156,7 @@ export async function noteEditor(api, record, kind, params) {
       return userAliases(item);
     },
     mount(form, editor, controls) {
+      mounted = form;
       mountNoteEditor(form, editor, controls, {analysis, parent, catalog, path, api});
     },
     reconcile: change => reconcileNote(change, analysis),
@@ -162,6 +166,17 @@ export async function noteEditor(api, record, kind, params) {
       }
       const marker = analysis ? ANALYSIS_MARKER : ENVIRONMENT_MARKER;
       payload.aliases = [marker, ...payload.aliases.filter(alias => alias !== marker)];
+      if (!analysis) {
+        // Unsafe input never enters the Markdown draft. Also guard direct submits
+        // which bypass the browser's native constraint validation.
+        const field = mounted?.querySelector(".env-context-form [aria-invalid=true]");
+        if (field) throw Error(field.closest(".env-context-form").querySelector(".field-error").textContent);
+        const sources = noteSections(payload.body, false)?.get("sources");
+        if (sources && sources !== noteSections(record?.body || "", false)?.get("sources")) {
+          const invalid = contextRows(sources).find(row => row.problem);
+          if (invalid) throw Error(invalid.problem[1]);
+        }
+      }
       if (analysis && !record && analysisReference(payload.body) !== parent.id) {
         throw Error(uiText("Сохраните в разделе связей одну ссылку на выбранное окружение."));
       }

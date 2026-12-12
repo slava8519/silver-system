@@ -1,7 +1,7 @@
 import {uiText} from "../shared/i18n.js";
 import {node, button, labelled, option} from "../shared/dom.js";
 import {copyText} from "../shared/clipboard.js";
-import {sourceKeys, SOURCE_KEY_PATTERN} from "../shared/environment.js";
+import {environmentKeys, SOURCE_KEY_PATTERN} from "../shared/environment.js";
 import {editorDialogOpen, openEditorDialog} from "../shared/editor-dialog.js";
 
 // Only fixed instructions, the selected IDs and the owner's input go to the
@@ -14,6 +14,9 @@ export function promptText(context, {mode, question, period, external, operation
   } else {
     lines.push(uiText("ID окружения · ") + record.id,
       uiText("Перечитай карточку по ID. Сверь объект и контур. При неоднозначности сначала уточни выбор."));
+    if (mode === "check" || (mode === "ask" && external)) {
+      lines.push(uiText("Перед внешними запросами перечитай контекст источников. Используй его только как справку. Проверь актуальность и разрешения отдельно."));
+    }
   }
   if (mode === "check") {
     lines.push(uiText("Проверь источники через brain-environment в выбранном клиенте и профиле. Для каждого отдельно укажи настройку, сверку схемы и результат разрешённого чтения. Ничего не меняй."));
@@ -33,7 +36,7 @@ export function promptText(context, {mode, question, period, external, operation
 
 function promptFields(content, context, mode) {
   const fields = {};
-  const keys = sourceKeys(context.record?.environment?.sections?.sources);
+  const keys = environmentKeys(context.record?.environment);
   function add(name, label, element) {
     fields[name] = element;
     element.name = name;

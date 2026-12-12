@@ -262,6 +262,49 @@
   .env-editor-modes .markdown-mode { padding-inline: 8px; }
 }
 
+/* Environment source hints */
+.env-context-editor { min-width: 0; border-top: 1px solid var(--work-stroke); padding-top: 10px; }
+.env-context-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.env-context-head strong { font-size: 15px; }
+.env-context-form, .env-context-group {
+  margin-top: 10px; border: 1px solid var(--work-stroke); border-radius: 9px;
+  padding: 10px 14px; background: var(--card); overflow-wrap: anywhere;
+}
+.env-context-form > summary { cursor: pointer; color: var(--work-ink); font-size: 14px; font-weight: 550; }
+.env-context-form > summary span { margin-inline-start: 10px; }
+.env-context-fields {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px;
+  margin-block: 12px;
+}
+.env-context-fields > :nth-child(5) { grid-column: 1 / -1; }
+.env-context-fields :is(input, select) { min-width: 0; max-width: 100%; }
+.env-context-fields [aria-invalid=true] { border-color: var(--warn); }
+.env-context-editor .field-error { font-size: 14px; margin-block: 8px; }
+.env-context-form > button.text-link { color: var(--danger); }
+.env-contexts { container-type: inline-size; }
+.env-contexts .muted { font-size: 14px; margin: 0; }
+.env-context-group { padding: 0; overflow: hidden; }
+.env-context-group h4 {
+  margin: 0; padding: 9px 14px; font: 600 14px/1.45 var(--mono);
+  color: var(--work-ink); background: var(--surface-tint);
+}
+.env-context-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(8rem, auto);
+  align-items: start; gap: 6px 18px; padding: 14px; font-size: 15px;
+}
+.env-context-row + .env-context-row { border-top: 1px solid var(--work-stroke); }
+.env-context-row p { margin: 0; }
+.env-context-row code { display: block; font: 13px/1.5 var(--mono); color: var(--muted); }
+.env-context-meta { display: grid; justify-items: start; font-size: 13px; color: var(--muted); gap: 3px; }
+.env-context-status { font: 550 13px/1.5 var(--sans); color: var(--warn); }
+.env-context-status[data-status=current] { color: var(--ok); }
+.env-context-status[data-status=retired] { color: var(--muted); }
+@container (max-width: 36rem) {
+  .env-context-fields, .env-context-row { grid-template-columns: minmax(0, 1fr); }
+  .env-context-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+  .env-context-form > summary { padding-block: 6px; }
+}
+
 /* Gateway connections and shared quotas */
 .gateway, .gateway-dialog { overflow-wrap: anywhere; }
 .gateway .work-head { margin-bottom: 8px; }

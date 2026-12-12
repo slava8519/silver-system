@@ -316,3 +316,152 @@ test("analysis line picker waits for confirmation, binds the revision and reject
   assert.equal(preview.querySelector("button"), null);
   assert.deepEqual(calls, Array(5).fill("record?id=n"));
 });
+
+test("new MCP keys are available immediately and templates only change examples", async t => {
+  let payload;
+  const {form, input} = await start(t, {kind:"environment", save(values) { payload = values; return {id:"e1"}; }});
+  input("title", "Shop");
+  form.querySelector(".env-editor-sources > button").click();
+  input("sourceKey", "metrics-lab");
+  const add = form.querySelector(".env-context-head button");
+  assert.ok(!add.disabled);
+  add.click();
+  const draft = input("body").value;
+  assert.equal(input("contextSource").value, "metrics-lab");
+  assert.equal(input("contextStatus").value, "candidate");
+  assert.equal(input("contextChecked").value, "");
+  const template = input("contextTemplate");
+  for (const [index, example] of ["dashboard:delivery-flow", "metric:delivery_queue_depth",
+    "stream:assembly", "service:assembly", "repo:shop/orders", "note:ID"].entries()) {
+    template.value = String(index + 1);
+    template.dispatch("change");
+    assert.equal(input("contextResource").placeholder, example);
+    assert.equal(input("contextResource").value, "");
+    assert.equal(input("body").value, draft);
+  }
+  input("contextInstance", "Grafana West");
+  input("contextResource", "dashboard:orders");
+  input("contextPurpose", "Latency");
+  input("contextStatus", "current");
+  assert.equal(input("contextChecked").required, true);
+  await form.trigger("submit");
+  assert.equal(payload, undefined);
+  assert.match(form.querySelector(".editor-feedback").textAll(), /дату проверки/);
+  input("contextChecked", "2026-03-01");
+  add.click();
+  const second = form.querySelectorAll(".env-context-form")[1];
+  for (const [name, value] of [["Instance", "Grafana East"], ["Resource", "dashboard:orders"], ["Purpose", "Stock"]]) {
+    const field = second.querySelector("[name=context" + name + "]");
+    field.value = value;
+    field.dispatch("input");
+  }
+  const sources = "- mcp: metrics-lab\n" +
+    "- context: metrics-lab | Grafana West | dashboard:orders | current | 2026-03-01 | Latency\n" +
+    "- context: metrics-lab | Grafana East | dashboard:orders | candidate | - | Stock";
+  assert.equal(noteSections(input("body").value, false).get("sources"), sources);
+  const modes = form.querySelectorAll(".env-editor-modes button");
+  modes[1].click();
+  modes[0].click();
+  assert.equal(form.querySelectorAll(".env-context-form").length, 2);
+  await form.trigger("submit");
+  assert.equal(noteSections(payload.body, false).get("sources"), sources);
+});
+
+test("editing, detaching and reassigning hints preserve manual source blocks and nested examples", async t => {
+  const hint = "- context: metrics-lab | A | UID | candidate | - | Original";
+  const body = oldBody.replace("- лог  ", [
+    "- лог  ", "- mcp: metrics-lab", hint, "* archive-lab — Archive", "Plain text",
+    "### Example", "- mcp: example", hint
+  ].join("\n"));
+  const file = {...env, body, revision:"r1"};
+  const sent = [];
+  const {form, input} = await start(t, {record:() => file, save(values) { sent.push(values); return {revision:"r2"}; }});
+  assert.equal(form.querySelectorAll(".env-context-form").length, 1);
+  assert.equal(input("contextSource").querySelectorAll("option").length, 3);
+  assert.equal(input("body").value, body);
+  input("contextPurpose", "New");
+  input("contextStatus", "retired");
+  form.querySelector(".env-editor-item button").click();
+  assert.equal(input("contextSource").value, "metrics-lab");
+  assert.match(form.querySelector(".env-context-form .field-error").textAll(), /объявленный ключ/);
+  await form.trigger("submit");
+  assert.deepEqual(sent, []);
+  input("contextSource", "archive-lab");
+  assert.equal(input("contextStatus").value, "candidate");
+  input("contextStatus", "retired");
+  const expected = body.replace("- mcp: metrics-lab\n" + hint, "- context: archive-lab | A | UID | retired | - | New");
+  assert.equal(input("body").value, expected);
+  form.querySelector(".env-context-head button").click();
+  assert.ok(input("body").value.includes("candidate | - | \n### Example"));
+  form.querySelectorAll(".env-context-form")[1].querySelector("button").click();
+  assert.equal(input("body").value, expected);
+  await form.trigger("submit");
+  assert.equal(sent[0].body, expected);
+});
+
+test("manual comments inside a source row cannot be removed by a structured edit", async t => {
+  const {form, input} = await start(t, {kind:"environment"});
+  for (const [open, close] of [["<!--", "-->"], ["%%", "%%"]]) {
+    const sources = ["- mcp: metrics", "- context: metrics | North | sales | candidate | - | Orders " + open,
+      "- mcp: elsewhere", "- context: elsewhere | West | transactions | candidate | - | HIDDEN",
+      close, "- context: metrics | East | queue | candidate | - | Editable"].join("\n");
+    input("sources", sources);
+    assert.equal(form.querySelectorAll(".env-context-form").length, 1);
+    assert.equal(input("contextPurpose").value, "Editable");
+    input("contextPurpose", "Revised");
+    assert.equal(input("sources").value, sources.replace("Editable", "Revised"));
+    form.querySelector(".env-context-form button").click();
+    assert.equal(input("sources").value, sources.split("\n").slice(0, -1).join("\n"));
+  }
+});
+
+test("unsafe field input cannot hide another row or be committed via a direct submit", async t => {
+  const sources = ["- mcp: metrics", "- context: metrics | North | sales | candidate | - | Orders",
+    "- mcp: elsewhere", "- context: elsewhere | West | transactions | candidate | - | Other"].join("\n");
+  const file = {...env, body:oldBody.replace("- лог  ", sources), revision:"r1"};
+  const sent = [];
+  const {input, form} = await start(t, {record:() => file, save(values) { sent.push(values); return {revision:"r2"}; }});
+  for (const bad of ["<!--", "%%", "\u2028", "\u2029", "\u0085", "|"]) {
+    input("contextPurpose", "Orders " + bad);
+    assert.equal(input("body").value, file.body);
+    assert.equal(input("contextPurpose").getAttribute("aria-invalid"), "true");
+    await form.trigger("submit");
+    assert.equal(sent.length, 0);
+  }
+  input("contextPurpose", "Reviewed");
+  await form.trigger("submit");
+  assert.equal(sent[0].body, file.body.replace("Orders", "Reviewed"));
+});
+
+test("source, instance or resource changes require a fresh review while description edits retain it", async t => {
+  const sources = ["- mcp: staging", "- mcp: prod",
+    "- context: staging | North | dashboard:test | current | 2024-02-20 | Counts"].join("\n");
+  const {form, input} = await start(t, {kind:"environment"});
+  input("sources", sources);
+  input("contextPurpose", "Orders");
+  assert.equal(input("contextStatus").value, "current");
+  assert.equal(input("contextChecked").value, "2024-02-20");
+  for (const [name, value] of [["Source", "prod"], ["Instance", "South"], ["Resource", "dashboard:sales"]]) {
+    input("context" + name, value);
+    assert.equal(input("contextStatus").value, "candidate");
+    assert.equal(input("contextChecked").value, "");
+    assert.equal(form.querySelector(".env-context-form .muted").hidden, false);
+    assert.match(input("body").value, /candidate \| - \| Orders/);
+    input("contextStatus", "current");
+    assert.equal(input("contextChecked").required, true);
+    input("contextChecked", "2025-01-21");
+    assert.match(input("body").value, /current \| 2025-01-21 \| Orders/);
+  }
+});
+
+test("raw source hints cannot smuggle Unicode line breaks past the single-line check", async t => {
+  const sent = [];
+  const {form, input} = await start(t, {kind:"environment", save(values) { sent.push(values); return {id:"e1"}; }});
+  input("title", "Test");
+  for (const separator of ["\u2028", "\u2029", "\u0085"]) {
+    input("sources", "- mcp: metrics\n- context: metrics | North | UID | candidate | - | Orders" + separator);
+    assert.equal(form.querySelector(".env-context-form"), null);
+    await form.trigger("submit");
+    assert.equal(sent.length, 0);
+  }
+});

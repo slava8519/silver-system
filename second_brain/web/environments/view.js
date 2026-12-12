@@ -1,8 +1,9 @@
 import {uiText} from "../shared/i18n.js";
 import {node, button, link, notice, recordURL} from "../shared/dom.js";
-import {environmentsURL, newEnvironmentURL, sourceKeys, userAliases} from "../shared/environment.js";
+import {environmentsURL, newEnvironmentURL, environmentKeys, referenceText, userAliases} from "../shared/environment.js";
 import {recordDocument} from "../shared/record-document.js";
 import {openPrompt} from "./question.js";
+import {contextStates, sourceProse} from "./source-context.js";
 
 export function displayRole(record) {
   if (record.environment) return uiText("Окружение");
@@ -64,13 +65,49 @@ export function streamEnvironments(record, panel, meta) {
   panel.append(block);
 }
 
+function sourceHints(record, rows) {
+  const block = node("section", "env-block env-contexts");
+  block.append(node("h3", "", uiText("Подсказки MCP")),
+    node("p", "muted", uiText("Актуальность указана в карточке. Доступ к данным проверяется отдельно.")));
+  const groups = new Map();
+  for (const hint of rows) {
+    if (!groups.has(hint.source)) {
+      const group = node("section", "env-context-group");
+      group.append(node("h4", "", hint.source));
+      groups.set(hint.source, group);
+      block.append(group);
+    }
+    const row = node("article", "env-context-row");
+    const identity = node("div");
+    identity.append(node("strong", "", hint.instance), node("code", "", hint.resource));
+    const meta = node("div", "env-context-meta");
+    const status = node("span", "env-context-status", contextStates.get(hint.status));
+    status.dataset.status = hint.status;
+    meta.append(status);
+    if (hint.checked && hint.checked !== "-") {
+      const checked = node("time", "", hint.checked);
+      checked.dateTime = hint.checked;
+      checked.title = uiText("Дата проверки");
+      meta.append(checked);
+    }
+    const target = {line:hint.line};
+    if (record.revision) Object.assign(target, {revision:record.revision, via:"citation"});
+    meta.append(link(uiText("Строка ") + hint.line, recordURL(record.id, target), "text-link"));
+    row.append(identity, node("p", "", hint.purpose), meta);
+    groups.get(hint.source).append(row);
+  }
+  return block;
+}
+
 function sourceView(record) {
   const {sources, objects} = record.environment.sections;
+  const hints = record.environment.sourceContexts || [];
   const view = node("div", "env-tab-content");
   if (!sources.trim()) view.append(node("p", "muted", uiText("Источники пока не указаны. Добавьте документы или ключи в редакторе.")));
-  else section(view, record, uiText("Источники из карточки"), sources);
+  else section(view, record, uiText("Источники из карточки"), referenceText(sourceProse(sources, hints), {keepFences:true}));
+  if (hints.length) view.append(sourceHints(record, hints));
   section(view, record, uiText("Объекты"), objects);
-  if (!sourceKeys(sources).length) return view;
+  if (!environmentKeys(record.environment).length) return view;
   const external = node("details", "env-access");
   external.open = true;
   external.append(node("summary", "text-link", uiText("Внешние подключения")),

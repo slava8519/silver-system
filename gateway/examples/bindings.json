@@ -1,0 +1,52 @@
+{
+  "preset": "bounded-read-v1",
+  "profile": "example",
+  "groups": {"telemetry": "observability", "notes": "local"},
+  "sources": {
+    "brain": {
+      "group": "notes",
+      "server": {"url": "https://notes.example.test/mcp"},
+      "tools": {
+        "source_context": {
+          "kind": "metadata", "target": "record_get",
+          "description": "Read the dashboard selection for this environment.",
+          "values": {"id": ["env-demo"], "source_key": ["metrics"]}
+        }
+      }
+    },
+    "metrics": {
+      "group": "telemetry",
+      "server": {"url": "https://metrics.example.test/mcp", "bearerEnv": "METRICS_READER"},
+      "tools": {
+        "dashboard": {
+          "kind": "metadata", "target": "get_dashboard_panel_queries",
+          "description": "Verify the approved dashboard.",
+          "values": {"uid": ["delivery-flow"]}
+        },
+        "queue": {
+          "kind": "metrics", "target": "query_prometheus",
+          "description": "Read queue depth for the training environment.",
+          "values": {"datasourceUid": ["shop-prom"], "queryType": ["range"]},
+          "query": {"field": "expr", "templates": ["max(delivery_queue_depth{environment=\"shop-lab\",service=\"master-api\"})"]},
+          "window": {"start": "startTime", "end": "endTime"},
+          "stepField": "stepSeconds", "stepSeconds": 15
+        }
+      }
+    },
+    "logs": {
+      "group": "telemetry",
+      "server": {"url": "https://logs.example.test/mcp", "bearerEnv": "LOGS_READER"},
+      "tools": {
+        "events": {
+          "kind": "logs", "target": "query_loki_logs",
+          "description": "Find assembly events for a single trace.",
+          "values": {"datasourceUid": ["shop-loki"]},
+          "window": {"start": "startRfc3339", "end": "endRfc3339"},
+          "rowsField": "limit",
+          "query": {"field": "logql", "templates": ["{environment=\"shop-lab\",service=\"assembly\"} |= \"<<trace>>\""]}
+        }
+      }
+    }
+  },
+  "environments": {"env-demo": ["brain__source_context", "metrics__dashboard", "metrics__queue", "logs__events"]}
+}
