@@ -71,12 +71,15 @@ class MarkdownEditorBrowserTests(unittest.TestCase):
                             self.skipTest("Нужен Node.js со встроенным WebSocket.")
                         self.assertEqual(run.returncode, 0, run.stderr)
                     finally:
-                        if browser.poll() is None:
-                            browser.terminate()
+                        # The CDP helper requests Browser.close. Let Chrome finish writing the profile.
                         try:
                             browser.wait(timeout=5)
                         except subprocess.TimeoutExpired:
-                            browser.kill()
+                            browser.terminate()
+                            try:
+                                browser.wait(timeout=5)
+                            except subprocess.TimeoutExpired:
+                                browser.kill()
             finally:
                 httpd.shutdown()
                 thread.join()
