@@ -10,11 +10,22 @@ from ....core import api as storage
 def tool_record_get() -> dict[str, Any]:
     return {
         "name": "record_get",
-        "description": "Read one direction/project/note card by ID, or list matching cards.",
+        "description": (
+            "Read a card by ID or list matching cards. For a compact source lookup, use the exact "
+            "environment/v1 note ID with source_key and optional limit and offset only. Follow nextOffset."
+        ),
         "inputSchema": {
             "type": "object",
+            "additionalProperties": False,
             "properties": {
                 "id": {"type": "string"},
+                "source_key": {
+                    "type": "string", "pattern": "^" + storage.SOURCE_KEY_PATTERN + "$", "maxLength": 96,
+                    "description": (
+                        "Exact declared MCP key. Returns context rows with status, verification date and file line. "
+                        "These notes do not grant access. Default 5 rows, up to 8800 UTF-8 bytes per page."
+                    ),
+                },
                 "brief": {"type": "boolean", "default": False},
                 "type": {"type": "string", "enum": list(storage.KINDS)},
                 "direction": {"type": "string"},

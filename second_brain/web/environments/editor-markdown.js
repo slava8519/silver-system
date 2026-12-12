@@ -1,3 +1,4 @@
+import {referenceText} from "../shared/environment.js";
 import {markdownLines} from "../shared/report-document.js";
 
 // Fixed note headings are independent of the language in which an existing card is opened.
@@ -14,48 +15,6 @@ const analysis = {
 export function noteTemplate(isAnalysis, english, relation = "") {
   const headings = Object.values(isAnalysis ? analysis : environment);
   return headings.map(pair => "## " + pair[Number(english)]).join("\n\n") + "\n" + (relation ? relation + "\n" : "");
-}
-
-// Match core.markdown_sections.prose_lines. The renderer handles HTML comments,
-// but an Obsidian comment can contain HTML delimiters (and vice versa). Strip
-// both in one pass for validation only, respecting literal code and escapes.
-function referenceText(body) {
-  if (!body.includes("%%") && !body.includes("<!--")) return body;
-  const token = /(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|\\[\\<%`]|(<!--|%%)/g;
-  let fence = "", closer = "";
-  return body.split(/\r\n?|\n/).map(line => {
-    if (!closer) {
-      const delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-      if (fence) {
-        if (delimiter?.[1].startsWith(fence) && !delimiter[2].trim()) fence = "";
-        return "";
-      }
-      if (delimiter && (delimiter[1][0] !== "`" || !delimiter[2].includes("`"))) {
-        fence = delimiter[1];
-        return "";
-      }
-    }
-    let visible = "";
-    while (line) {
-      if (closer) {
-        const end = line.indexOf(closer);
-        if (end < 0) break;
-        line = line.slice(end + closer.length);
-        closer = "";
-      } else {
-        if (!line.includes("%%") && !line.includes("<!--")) { visible += line; break; }
-        token.lastIndex = 0;
-        let opening;
-        while ((opening = token.exec(line)) && !opening[2]) { /* literal code or escape */ }
-        if (!opening) { visible += line; break; }
-        visible += line.slice(0, opening.index);
-        line = line.slice(token.lastIndex);
-        closer = opening[2] === "%%" ? "%%" : "-->";
-      }
-    }
-    // Remaining openers are literal. Prevent a second pass in markdownLines.
-    return visible.replaceAll("<!--", "&lt;!--");
-  }).join("\n");
 }
 
 // A manual draft can contain additional headings, comments or code examples.

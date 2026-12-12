@@ -24,6 +24,7 @@ _SKILLS_INVENTORY = {
     "brain-chat-intake": (),
     "brain-environment": (
         "references/clients.md",
+        "references/context.md",
         "references/profile.md",
         "scripts/environment.py",
         "scripts/client_config.py",

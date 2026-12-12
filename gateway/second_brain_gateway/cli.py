@@ -15,6 +15,8 @@ from second_brain.gateway import api
 
 from . import wire
 from .bundle import Bundle, Json, installed, pin, read, write_new
+from .defaults import VERSION, defaults
+from .draft import draft
 from .policy import Profile, compact, digest
 from .runtime import Runtime
 
@@ -23,6 +25,8 @@ def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(prog="second-brain-gateway")
     commands = root.add_subparsers(dest="action", required=True)
     for name, help_text in {
+        "defaults": "Show starting bounds. No sources or grants.",
+        "draft": "Expand selected bindings to a new policy offline. Does not connect or activate.",
         "inspect": "Read a trusted server catalog without calling tools. Save field names and types privately.",
         "lint": "Validate a draft policy offline.",
         "pin": "Fetch selected tool contracts and seal a new private lock file.",
@@ -35,11 +39,13 @@ def parser() -> argparse.ArgumentParser:
         "resume": "Reopen admission for a route.",
     }.items():
         sub = commands.add_parser(name, help=help_text)
+        if name == "draft":
+            sub.add_argument("--spec", type=Path, required=True)
         if name == "inspect":
             sub.add_argument("--server", type=Path, required=True)
         if name in {"lint", "pin"}:
             sub.add_argument("--config", type=Path, required=True)
-        if name in {"inspect", "pin", "client"}:
+        if name in {"draft", "inspect", "pin", "client"}:
             sub.add_argument("--out", type=Path, required=True)
         if name in {"check", "activate"}:
             sub.add_argument("--lock", type=Path, required=True)
@@ -116,6 +122,12 @@ async def inspect(server: Json) -> Json:
 
 async def execute(args: argparse.Namespace) -> Json | None:
     action = args.action
+    if action == "defaults":
+        return defaults()
+    if action == "draft":
+        config = draft(read(args.spec))
+        write_new(args.out, config)
+        return {"ok": True, "preset": VERSION, "config": digest(config), "sources": len(config["sources"])}
     if action == "inspect":
         report = await inspect(read(args.server))
         write_new(args.out, report)

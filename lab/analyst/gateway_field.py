@@ -1,0 +1,375 @@
+"""Diagnose one live delivery episode via the bounded Gateway. Print aggregates only."""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import math
+import os
+import re
+import sys
+import tempfile
+from collections import Counter
+from datetime import date, timedelta
+from pathlib import Path
+from statistics import median
+from time import perf_counter
+from typing import TYPE_CHECKING, Any
+
+from mcp import ClientSession, StdioServerParameters, types
+from mcp.client.stdio import stdio_client
+from second_brain_gateway import bundle
+from second_brain_gateway.defaults import VERSION, tool_limits
+from second_brain_gateway.draft import draft
+
+from second_brain.core import api as core
+from second_brain.gateway import api
+
+if TYPE_CHECKING or __package__:
+    from .bridge import instant
+    from .gateway_check import VARIABLES, profile
+    from .runtime import ROOT, Lab, read
+else:
+    from bridge import instant
+    from gateway_check import VARIABLES, profile
+    from runtime import ROOT, Lab, read
+
+Json = dict[str, Any]
+CONTEXT = "second-brain__source_context"
+DASHBOARD = "metrics-lab__get_dashboard_panel_queries"
+DASHBOARD_UID = "delivery-flow"
+PANEL_TARGETS = {
+    "queue": ("Queue depth", "A"),
+    "orders": ("Orders by status", "A"),
+    "delivered": ("Throughput", "C"),
+    "productCalls": ("Products calls per assembly", "A"),
+    "p95": ("Delivery · p95", "A"),
+}
+METRICS = "metrics-lab__query_prometheus"
+LOGS = "logs-lab__query_loki_logs"
+
+
+def scope(run: str) -> str:
+    if not re.fullmatch("[a-z0-9-]{1,63}", run):
+        raise ValueError("Invalid run")
+    return f'environment="shop-lab",run_id="{run}",service'
+
+
+def log_templates(run: str) -> dict[str, str]:
+    prefix = "{" + scope(run)
+    return {
+        "order": prefix + '="master-api"} |= `"item_count":8` | json '
+                          '| operation="POST /orders" | shop_id="2" | item_count="8"',
+        "cluster": prefix + '="kube-state"}',
+        "trace": prefix + '=~"master-api|assembly|shops|products|courier"} |= "<<trace>>"',
+    }
+
+
+def metric_templates(run: str) -> dict[str, str]:
+    # Five fixed dashboard expressions, narrowed to the active lab run.
+    metrics = {
+        "queue": 'max(delivery_queue_depth{S="master-api"})',
+        "orders": 'sum by (status) (rate(delivery_operations_total{S="master-api",operation="POST /orders"}[15s]))',
+        "delivered": 'sum(rate(delivery_unique_total{S="courier"}[15s]))',
+        "productCalls": 'sum(rate(delivery_product_calls_total{S="assembly",operation="orders consume"}[15s]))'
+                        ' / sum(rate(delivery_operations_total{S="assembly",operation="orders consume",status=~"..."}[15s]))',
+        "p95": 'histogram_quantile(0.95, sum by (le) (rate(delivery_completion_seconds_bucket'
+               '{S="courier",operation="POST /deliver"}[15s])))',
+    }
+    return {name: expr.replace("{S=", "{" + scope(run) + "=") for name, expr in metrics.items()}
+
+
+def environment_id(lab: Lab) -> str:
+    """Resolve the identity once in the trusted synthetic vault, before pinning."""
+    path = core.inside_vault(lab.vault_path(), "Notes/Учебная доставка заказов.md")
+    note = core.read_record(path)
+    if core.note_role(note) != "environment" or "delivery-lab" not in note["aliases"]:
+        raise ValueError("Unexpected environment note")
+    return note["id"]
+
+
+def field_profile(lab: Lab) -> Json:
+    """Rebuild the lab routes and grant only these exact bindings through the shared preset."""
+    routes = profile(lab)["sources"]
+    routes["second-brain"]["tools"] = {"source_context": {
+        "kind": "metadata", "target": "record_get", "description": "Read only the delivery metrics context.",
+        "values": {"id": [environment_id(lab)], "source_key": ["metrics-lab"]},
+    }}
+    routes["metrics-lab"]["tools"] = {
+        "get_dashboard_panel_queries": {
+            "kind": "metadata", "description": "Check the approved delivery dashboard.",
+            "values": {"uid": [DASHBOARD_UID]},
+        },
+        "query_prometheus": {
+            "kind": "metrics", "description": "Read bounded delivery panel series for this run.",
+            "values": {"datasourceUid": ["shop-prom"], "queryType": ["range"]},
+            "stepField": "stepSeconds", "stepSeconds": tool_limits("metrics")["stepSeconds"],
+            "query": {"field": "expr", "templates": list(metric_templates(lab.project).values())},
+            "window": {"start": "startTime", "end": "endTime"},
+        },
+    }
+    routes["logs-lab"]["tools"] = {"query_loki_logs": {
+        "kind": "logs", "description": "Read a large order, deployment snapshots or events for one trace.",
+        "values": {"datasourceUid": ["shop-loki"]}, "rowsField": "limit",
+        "query": {"field": "logql", "templates": list(log_templates(lab.project).values())},
+        "window": {"start": "startRfc3339", "end": "endRfc3339"},
+    }}
+    routes["traces-lab"]["tools"] = {"get_tempo_trace": {
+        "kind": "trace", "description": "Verify a full trace ID inside the episode.",
+        "values": {"datasourceUid": ["shop-tempo"]}, "traceField": "trace_id",
+        "window": {"start": "start", "end": "end"},
+    }}
+    routes["code-lab"]["tools"] = {"get_file_contents": {
+        "kind": "code", "description": "Read numbered lines of assembly.py at the serving SHA.",
+        "values": {"owner": ["shop"], "repo": ["orders"], "path": ["assembly.py"], "with_lines": [True]},
+        "shaField": "sha", "lines": {"start": "start_line", "end": "end_line"},
+    }}
+    tools = [source + "__" + name for source, route in routes.items() for name in route["tools"]]
+    return draft(dict(preset=VERSION, profile="delivery-lab", sources=routes,
+                      groups={"grafana": "observability", "second-brain": "local", "code-lab": "code"},
+                      environments={"delivery-lab": tools}))
+
+
+class Probe:
+    def __init__(self, proxy: ClientSession, costs: dict[str, int]) -> None:
+        self.proxy = proxy
+        self.costs = costs
+        self.stats: dict[str, Json] = {}
+
+    async def call(self, name: str, *, deny: str = "", **kwargs: Any) -> Json:
+        before = perf_counter()
+        reply = await self.proxy.call_tool(name, kwargs)
+        if len(reply.content) != 1 or not isinstance(reply.content[0], types.TextContent):
+            raise ValueError("Unexpected content")
+        text = reply.content[0].text
+        if deny:
+            if not reply.isError or not text.startswith("gateway/" + deny + "."):
+                raise ValueError("Expected bounded refusal")
+            return {}
+        if reply.isError:
+            raise ValueError("Gateway rejected " + name)
+        source = name.split("__")[0]
+        stats = self.stats.setdefault(source, dict(calls=0, units=0, ms=0, textBytes=0, maxTextBytes=0))
+        size = len(text.encode())
+        stats["calls"] += 1
+        stats["units"] += self.costs[name]
+        stats["ms"] += round(1000 * (perf_counter() - before))
+        stats["textBytes"] += size
+        stats["maxTextBytes"] = max(stats["maxTextBytes"], size)
+        document = json.loads(text)
+        if name == DASHBOARD and isinstance(document, list):
+            return {"result": document}
+        if not isinstance(document, dict):
+            raise ValueError("Expected a JSON object")
+        return document
+
+    async def logs(self, query: str, window: Json, limit: int) -> list[Json]:
+        data = await self.call(LOGS, datasourceUid="shop-loki", logql=query, limit=limit,
+                               startRfc3339=window["start"], endRfc3339=window["end"])
+        return [json.loads(row["line"]) for row in data["data"]]
+
+
+def summarize(panels: Json, window: Json) -> Json:
+    # Exclude rate samples whose 15 s lookback overlaps a different phase.
+    start, end = instant(window["start"]).timestamp() + 15, instant(window["end"]).timestamp()
+
+    def measure(name: str, status: str | None = None, scale: int = 1) -> float | None:
+        rows = [r for r in panels[name] if r["metric"].get("status") == status]
+        if len(rows) > 1:
+            raise ValueError("Ambiguous series")
+        points = [float(v) for row in rows for t, v in row["values"]
+                  if start <= t < end and math.isfinite(float(v))]
+        return round(median(points) * scale, 3) if points else None
+
+    return dict(start=window["start"], end=window["end"], queue=measure("queue"),
+                acceptedPerSec=measure("orders", "202"), rejectedPerSec=measure("orders", "422"),
+                deliveredPerSec=measure("delivered"), callsPerAssembly=measure("productCalls"),
+                deliveryP95Ms=measure("p95", scale=1000))
+
+
+def sample(order: Json, logs: list[Json], trace: Json, window: Json, run: str) -> Json:
+    rows = {r["span_id"]: r for r in logs}
+    if (trace["traceId"] != order["trace_id"] or rows.get(order["span_id"]) != order
+            or order["service"] != "master-api" or order["operation"] != "POST /orders"
+            or len(logs) != len(rows) or len(rows) != len(trace["spans"])
+            or rows.keys() != {span["id"] for span in trace["spans"]}
+            or order["shop_id"] != 2 or order["item_count"] != 8 or order["parent_span_id"]
+            or not instant(window["start"]) <= instant(order["timestamp"]) < instant(window["end"])):
+        raise ValueError("Mismatched order")
+    for span in trace["spans"]:
+        event = rows[span["id"]]
+        if (event["order_id"] != order["order_id"] or event["trace_id"] != trace["traceId"]
+                or event["environment"] != "shop-lab" or event["run_id"] != run
+                or any(event[k] != span["attributes"][k] for k in ("commit_sha", "status", "order_id", "run_id"))):
+            raise ValueError("Unrelated trace")
+    root = order["span_id"]
+    shops, = [r for r in logs if r["service"] == "shops" and r["parent_span_id"] == root]
+    result = dict(status=order["status"], spans=len(rows))
+    if order["status"] == 422 and len(rows) == 2 and shops.get("reason") == order.get("reason") == "shop_missing":
+        return dict(result, reason="shop_missing")
+    publish, = [r for r in logs if r["operation"] == "orders publish" and r["parent_span_id"] == root]
+    assembly, = [r for r in logs if r["service"] == "assembly" and r["parent_span_id"] == publish["span_id"]]
+    children = [r for r in logs if r["parent_span_id"] == assembly["span_id"]]
+    products = [r for r in children if r["service"] == "products"]
+    if (order["status"] != 202 or len(products) != assembly["product_calls"]
+            or sum(r["item_count"] for r in products) != 8 or len(rows) != len(products) + 7
+            or not any(r["operation"] == "POST /deliver" for r in children)):
+        raise ValueError("Incomplete handoff")
+    return dict(result, productCalls=len(products), assemblySha=assembly["commit_sha"],
+                delayed=instant(assembly["timestamp"]) > instant(window["end"]), queueMs=assembly["queue_ms"])
+
+
+async def observe(probe: Probe, question: Json, window: Json) -> Json:
+    run = question["run_id"]
+    templates = log_templates(run)
+    snapshot, = await probe.logs(templates["cluster"], window, 2)
+    if (snapshot["namespace"] != "delivery" or snapshot["run_id"] != run or snapshot["service"] != "kube-state"
+            or not instant(window["start"]) <= instant(snapshot["timestamp"]) < instant(window["end"])):
+        raise ValueError("Missing deployment evidence")
+    replicas, = [r for r in snapshot["deployments"] if r["deployment"] == "assembly"]
+    if (replicas["generation"] != replicas["observed"]
+            or not replicas["desired"] == replicas["available"] == replicas["ready"]):
+        raise ValueError("Unstable deployment")
+    order, = await probe.logs(templates["order"], window, 1)
+    trace_id = order["trace_id"]
+    # Allow for an asynchronous handoff after this window. Remain inside the episode.
+    end = min(instant(question["end"]), instant(window["end"]) + timedelta(seconds=90))
+    bounds = {"start": window["start"], "end": end.isoformat().replace("+00:00", "Z")}
+    rows = await probe.logs(templates["trace"].replace("<<trace>>", trace_id), bounds, 16)
+    trace = await probe.call("traces-lab__get_tempo_trace", datasourceUid="shop-tempo", trace_id=trace_id, **bounds)
+    return dict(sample(order, rows, trace, window, run), assemblyReady=replicas["ready"])
+
+
+def diagnose(windows: list[Json]) -> str:
+    """Recognize only the lab's fixed 4 orders/s, half-large-cart workload."""
+    before, mid, after = windows
+
+    def around(value: float | None, target: float) -> bool:
+        return value is not None and abs(value - target) < 0.75
+
+    def flowing(w: Json) -> bool:
+        return (w["assemblyReady"] == 1 and w["queue"] <= 3 and around(w["acceptedPerSec"], 4)
+                and around(w["deliveredPerSec"], 4) and w["status"] == 202 and not w["delayed"])
+
+    if any(w["queue"] is None or (w["assemblyReady"] and w["deliveryP95Ms"] is None) for w in windows):
+        raise ValueError("Missing panel data")
+    if (not all(flowing(w) and around(w["callsPerAssembly"], 1) and w["productCalls"] == 1 for w in (before, after))
+            or before["assemblySha"] != after["assemblySha"]):
+        raise ValueError("Baseline and recovery not established")
+    if (mid["status"] == 422 and mid["reason"] == "shop_missing" and mid["assemblyReady"] == 1
+            and mid["queue"] <= 3 and around(mid["acceptedPerSec"], 2)
+            and around(mid["rejectedPerSec"], 2) and around(mid["deliveredPerSec"], 2)):
+        return "mismatch"
+    if (mid["assemblyReady"] == 0 and mid["queue"] >= 10 and mid["status"] == 202 and mid["delayed"]
+            and around(mid["acceptedPerSec"], 4) and around(mid["deliveredPerSec"], 0)
+            and mid["assemblySha"] == before["assemblySha"] and mid["productCalls"] == 1):
+        return "backlog"
+    if (flowing(mid) and mid["assemblySha"] != before["assemblySha"] and mid["productCalls"] == 8
+            and around(mid["callsPerAssembly"], 4.5)
+            and mid["deliveryP95Ms"] > 1.5 * max(before["deliveryP95Ms"], after["deliveryP95Ms"])):
+        return "catalog"
+    raise ValueError("No matching diagnosis")
+
+
+async def confirm_dashboard(probe: Probe, note_id: str, run: str) -> tuple[Json, dict[str, str]]:
+    """Use context for discovery only. No dashboard-supplied expression is sent to Prometheus."""
+    context = await probe.call(CONTEXT, id=note_id, source_key="metrics-lab")
+    if (context.get("id") != note_id or context.get("sourceKey") != "metrics-lab"
+            or context.get("warnings") or context.get("warningTotal")
+            or context.get("truncated") or context.get("nextOffset") is not None
+            or any(item["source"] != "metrics-lab" for item in context["items"])):
+        raise ValueError("Missing or incomplete source context")
+    current = [item for item in context["items"] if item["status"] == "current"]
+    if len(current) != 1 or current[0]["instance"] != "Grafana Shop":
+        raise ValueError("Missing, ambiguous or unapproved delivery dashboard")
+    selected = current[0]
+    kind, _, uid = selected["resource"].partition(":")
+    if kind != "dashboard" or uid != DASHBOARD_UID:
+        raise ValueError("Unapproved dashboard UID")
+    checked = date.fromisoformat(selected["checked"]).isoformat()
+    panels = (await probe.call(DASHBOARD, uid=uid))["result"]
+    templates = metric_templates(run)
+    for name, expr in templates.items():
+        targets = [row for row in panels if (row["title"], row.get("refId")) == PANEL_TARGETS[name]]
+        if (len(targets) != 1 or targets[0]["datasource"]["uid"] != "shop-prom"
+                or targets[0]["query"] != expr.replace(f',run_id="{run}"', "")):
+            raise ValueError("Missing or changed dashboard target")
+    summary = dict(uid=uid, checked=checked, line=selected["line"], verifiedPanels=len(templates),
+                   statuses=Counter(item["status"] for item in context["items"]))
+    return summary, templates
+
+
+async def verify(probe: Probe, question: Json, note_id: str) -> Json:
+    context, templates = await confirm_dashboard(probe, note_id, question["run_id"])
+    first = question["windows"][0]
+    args = dict(datasourceUid="shop-prom", queryType="range", stepSeconds=tool_limits("metrics")["stepSeconds"],
+                startTime=(instant(question["start"]) + timedelta(seconds=15)).isoformat().replace("+00:00", "Z"),
+                endTime=question["end"])
+    await probe.call(METRICS, deny="query", expr='{__name__=~".+"}', **args)
+    await probe.call(LOGS, deny="rows", datasourceUid="shop-loki", startRfc3339=first["start"], endRfc3339=first["end"],
+                     logql=log_templates(question["run_id"])["order"], limit=tool_limits("logs")["rows"] + 1)
+    panels = {key: (await probe.call(METRICS, expr=expr, **args))["data"]
+              for key, expr in templates.items()}
+    windows = [{**summarize(panels, w), **await observe(probe, question, w)} for w in question["windows"]]
+    cause = diagnose(windows)
+    files = {}
+    for sha in dict.fromkeys(w["assemblySha"] for w in windows if "assemblySha" in w):
+        git = await probe.call("code-lab__get_file_contents", owner="shop", repo="orders", sha=sha,
+                               path="assembly.py", with_lines=True, start_line=1, end_line=8)
+        lines = json.loads(git["content"])
+        if [r["line"] for r in lines] != list(range(1, 9)):
+            raise ValueError("Incomplete numbered Git evidence")
+        files[sha] = {r["line"]: r["content"].strip() for r in lines}
+    baseline = files[windows[0]["assemblySha"]]
+    if "return fetch(items)" not in baseline.values():
+        raise ValueError("Unexpected baseline")
+    location = {}
+    if cause == "catalog":
+        sha = windows[1]["assemblySha"]
+        changed, = [line for line, text in files[sha].items() if baseline[line] != text]
+        if baseline[changed] != "return fetch(items)" or files[sha][changed] != "return [fetch([sku])[0] for sku in items]":
+            raise ValueError("Code does not explain the observed fan-out")
+        location = dict(sha=sha, path="assembly.py", line=changed)
+    return dict(cause=cause, context=context, windows=windows, code=location, series=sum(map(len, panels.values())),
+                points=sum(len(row["values"]) for data in panels.values() for row in data))
+
+
+async def calibrate(name: str) -> Json:
+    lab = Lab(name)
+    question = read(lab.path / "question.json")
+    if not lab.delivery or question["profile"] != "delivery" or question["run_id"] != lab.project:
+        raise ValueError("Expected an active delivery episode")
+    root = lab.vault_path()
+    with tempfile.TemporaryDirectory() as folder:
+        home = Path(folder).resolve()
+        snapshot = await bundle.pin(field_profile(lab))
+        snapshot.install(home, root, "")
+        server = StdioServerParameters(
+            command=sys.executable, cwd=str(ROOT),
+            args=["-m", "second_brain_gateway", "serve", "--home", str(home),
+                  "--revision", snapshot.revision, "--environment", "delivery-lab"],
+            env={"PYTHONPATH": str(ROOT / "gateway"), **{k: os.environ[k] for k in VARIABLES if k in os.environ}},
+        )
+        async with asyncio.timeout(240), stdio_client(server) as streams:
+            async with ClientSession(*streams) as proxy:
+                await proxy.initialize()
+                visible = {t.name: t.inputSchema for t in (await proxy.list_tools()).tools}
+                if set(visible) != set(snapshot.catalog):
+                    raise ValueError("Unexpected Gateway catalog")
+                note_id, = visible[CONTEXT]["properties"]["id"]["enum"]
+                probe = Probe(proxy, {name: snapshot.profile.rule(name).cost for name in visible})
+                result = await verify(probe, question, note_id)
+        state = api.status(home, root)
+        if any(s["allowed"] != probe.stats[s["id"]]["calls"] or s["errors"] for s in state["sources"]):
+            raise ValueError("Unexpected Gateway usage")
+        denied = Counter(e["reason"] for e in state["events"] if e["outcome"] == "denied")
+        if denied != {"query": 1, "rows": 1}:
+            raise ValueError("Unexpected denial history")
+        totals = {k: sum(s[k] for s in probe.stats.values()) for k in ("calls", "units", "ms", "textBytes")}
+        return dict(result, preset=VERSION, denied=denied, usage=probe.stats, totals=totals)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--run", default="calibration")
+    print(json.dumps(asyncio.run(calibrate(parser.parse_args().run)), sort_keys=True, allow_nan=False))

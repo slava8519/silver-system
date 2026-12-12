@@ -83,6 +83,14 @@ For an [incident investigation](../.agents/skills/brain-analyze/references/incid
 
 The investigation ends with a reply in chat. You can separately request that the assistant [save permitted excerpts](../.agents/skills/brain-record/SKILL.md#сохранить-результат-анализа) in a write-enabled session. A dated project event requires an exact quote with the event date from a local source.
 
+### Source context
+
+Open **Cards → Environments**, edit the card and choose or add the MCP source key under **Sources**. Choose **Add hint**. Use **Example format** to see placeholders for Grafana, Prometheus, logs, traces, Git, Second Brain or a custom source. Enter the instance, resource and when to use it. Add a row for each resource. Two Grafana installations with the same `dashboard:delivery-flow` UID need different instance or organization names.
+
+Start with **Needs review**. A **Current** hint requires a verification date. Use **Retired** for superseded resources. Changing a key, instance or resource in the form clears the old verification. The card groups hints by source and links back to their Markdown lines. A chat prompt asks the assistant to check the selected context without copying its contents. Editing a hint does not grant access or change [Gateway limits](../gateway/README.md#стартовая-политика).
+
+For custom notes, use Markdown or ask [brain-environment](../.agents/skills/brain-environment/references/context.md) to draft or update resources. For example, “Add a draft for Grafana Shop, dashboard delivery-flow, in the test environment under metrics. Keep external systems offline.”
+
 ### Environments in the dashboard
 
 Open **Cards → Environments** or search for “Environments” in the command palette. For a one-off check, choose **Cards → Compare notes**. Select two or more notes and prepare a question. Review the vault path before sending it to your trusted AI client.

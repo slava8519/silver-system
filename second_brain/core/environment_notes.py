@@ -7,6 +7,7 @@ import re
 from typing import Any, Mapping
 
 from .markdown_sections import headings, prose_lines
+from .storage import iso_date
 
 
 _TITLES = {
@@ -31,6 +32,13 @@ NOTE_MARKERS = ("environment/v1", "analysis/v1")
 _LINK = re.compile(r"- (project|environment):[ \t]+([^\s\[\]]+)(?:[ \t]+\[[^\]]+\]\([^\s()]+\))?[ \t]*")
 # The original shop example predates the editable form.
 _SHOP_LINK = re.compile(r"Проект «[^»]+» \[[^\]]+\]\([^\s]+\), ID ([^\s\[\]]+)\.[ \t]*")
+# str.splitlines() counts these for read_lines, but Markdown does not start a new row there.
+_SOFT_BREAK = re.compile(r"[\v\f\x1c-\x1e\x85\u2028\u2029]")
+SOURCE_KEY_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}"
+_SOURCE = re.compile(
+    rf"[-*][ \t]+(?:mcp:[ \t]+({SOURCE_KEY_PATTERN})(?=\s|$)|({SOURCE_KEY_PATTERN}-lab)[ \t]+—[ \t]+)",
+    re.IGNORECASE | re.ASCII,
+)
 
 
 def note_role(record: Mapping[str, Any]) -> str | None:
@@ -42,13 +50,75 @@ def note_role(record: Mapping[str, Any]) -> str | None:
 
 
 @dataclass
+class NoteSources:
+    keys: list[str]
+    contexts: list[dict[str, Any]]
+    warnings: list[str]
+
+
+def _valid_context(parts: list[str]) -> bool:
+    if len(parts) != 6 or any(not part or "|" in part or "\0" in part for part in parts):
+        return False
+    source, instance, resource, status, checked, purpose = parts
+    return (
+        re.fullmatch(SOURCE_KEY_PATTERN, source) is not None
+        and len(instance) <= 100 and len(resource) <= 160 and len(purpose) <= 320
+        and status in ("current", "candidate", "retired")
+        and (iso_date(checked) is not None or (checked == "-" and status != "current"))
+    )
+
+
+def _sources(rows: list[tuple[int, str]]) -> NoteSources:
+    """Resolve visible declarations before their uses, preserving document order."""
+    declared: dict[str, None] = {}
+    for _, text in rows:
+        if _SOFT_BREAK.search(text):
+            continue
+        if match := _SOURCE.match(text):
+            key = match[1] or match[2]
+            if len(key) <= 96:
+                declared[key] = None
+
+    warnings = []
+    contexts: dict[tuple[str, str, str], dict[str, Any] | None] = {}
+    for line, text in rows:
+        if not text.startswith("- context:"):
+            continue
+        parts = [part.strip() for part in text[len("- context:"):].split(" | ")]
+        if len(parts) < 3:
+            warnings.append(f"Строка {line}. Проверьте формат и поля context.")
+            continue
+        source, instance, resource = parts[:3]
+        identity = (source, instance, resource)
+        # A conflicting edit with an invalid status or date must not leave the
+        # older row looking current. Never pick a winner by date or position.
+        if identity in contexts:
+            contexts[identity] = None
+            warnings.append(f"Строка {line}. Повторяется сочетание источника, экземпляра и ресурса. "
+                            "Все его варианты пропущены.")
+            continue
+        contexts[identity] = None
+        if not text.startswith("- context: ") or _SOFT_BREAK.search(text) or not _valid_context(parts):
+            warnings.append(f"Строка {line}. Проверьте формат и поля context.")
+            continue
+        if source not in declared:
+            warnings.append(f"Строка {line}. Для context не объявлен источник MCP.")
+            continue
+        status, checked, purpose = parts[3:]
+        contexts[identity] = dict(source=source, instance=instance, resource=resource, status=status,
+                                  checked=checked, purpose=purpose, line=line)
+    return NoteSources(list(declared), [row for row in contexts.values() if row is not None], warnings)
+
+
+@dataclass
 class NoteDetails:
     sections: dict[str, str]
     references: dict[str, int]
     warnings: list[str]
+    sources: NoteSources
 
 
-def parse_note(kind: str, body: str) -> NoteDetails:
+def parse_note(kind: str, body: str, *, body_start: int = 1) -> NoteDetails:
     """Only direct, visible rows of the designated section declare relationships."""
     titles = _TITLES[kind]
     keys = {title.casefold(): key for key, names in titles.items() for title in names}
@@ -57,10 +127,18 @@ def parse_note(kind: str, body: str) -> NoteDetails:
     links = "verification" if kind == "environment" else "links"
     target = "project" if kind == "environment" else "environment"
     lines = body.splitlines(keepends=True)
+    offsets = list(range(len(lines)))
+    if _SOFT_BREAK.search(body):
+        lines = re.split(r"(?<=\n)|(?<=\r)(?!\n)", body)
+        offset = 0
+        offsets = []
+        for line in lines:
+            offsets.append(offset)
+            offset += 1 + len(_SOFT_BREAK.findall(line))
     outline = headings(lines)
     bounds = [i for i, (level, _, _) in outline.items() if level <= 2] + [len(lines)]
     seen: set[str] = set()
-    link_rows = range(0)
+    direct = {links: range(0), "sources": range(0)}
     for pos, end in zip(bounds, bounds[1:]):
         level, title, start = outline[pos]
         key = keys.get(title.casefold())
@@ -68,28 +146,31 @@ def parse_note(kind: str, body: str) -> NoteDetails:
             continue
         if key in seen:
             warnings.append(f"Раздел «{title}» повторяется. Проверьте Markdown.")
-            if key == links:
-                link_rows = range(0)
+            if key in direct:
+                direct[key] = range(0)
             continue
         seen.add(key)
         sections[key] = "".join(lines[start:end]).strip("\r\n")
-        if key == links:
-            link_rows = range(start, next((i for i in outline if i >= start), end))
+        if key in direct:
+            direct[key] = range(start, next((i for i in outline if i >= start), end))
 
     references: dict[str, int] = {}
+    source_rows = []
     invalid = False
-    for i, text in prose_lines(body.splitlines()):
-        if i not in link_rows:
+    for i, text in prose_lines([line.rstrip("\r\n") for line in lines]):
+        if i in direct["sources"]:
+            source_rows.append((body_start + offsets[i], text))
+        if i not in direct[links]:
             continue
         match = _LINK.fullmatch(text)
         if match and match[1] == target:
             if kind == "analysis" and references:
                 invalid = True
-            references.setdefault(match[2], i)
+            references.setdefault(match[2], offsets[i])
         elif text.startswith("- " + target + ":"):
             invalid = True
         elif kind == "environment" and (old := _SHOP_LINK.fullmatch(text)):
-            references.setdefault(old[1], i)
+            references.setdefault(old[1], offsets[i])
     if kind == "analysis" and (invalid or len(references) != 1):
         warnings.append("Для связи разбора укажите ровно одну строку «- environment: ID» в разделе связей.")
         references.clear()
@@ -98,7 +179,9 @@ def parse_note(kind: str, body: str) -> NoteDetails:
             warnings.append("Проверьте строки «- project: ID» в разделе связей.")
         if any(not sections[key].strip() for key in ("purpose", "scope", "sources")):
             warnings.append("Заполните назначение, границы и источники окружения.")
-    return NoteDetails(sections, references, warnings)
+    sources = _sources(source_rows)
+    warnings.extend(sources.warnings)
+    return NoteDetails(sections, references, warnings, sources)
 
 
 def note_references(record: Mapping[str, Any]) -> dict[str, int]:
