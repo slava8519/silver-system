@@ -1,5 +1,5 @@
 import {uiText} from "../shared/i18n.js";
-import {directSourceLines, sourceKeys} from "../shared/environment.js";
+import {directSourceLines, hasSourceBreak, sourceKeys} from "../shared/environment.js";
 
 export const contextStates = new Map([
   ["candidate", uiText("Нужно проверить")],
@@ -12,14 +12,20 @@ export function contextLine({source, instance, resource, status, checked, purpos
 }
 
 // Never let an unfinished field change Markdown visibility or the next row's index.
-const unsafeValue = /[|\x00-\x1f\x85\u2028\u2029]|%%|<!--/;
+export function unsafeSourceValue(value) {
+  return /[\x00-\x1f\x85\u2028\u2029]|%%|<!--/.test(value);
+}
+
+function unsafeValue(value) {
+  return unsafeSourceValue(value) || value.includes("|");
+}
 
 export function contextValue(value) {
-  return unsafeValue.test(value) ? value : value.trim();
+  return unsafeValue(value) ? value : value.trim();
 }
 
 export function unsafeContextField(row) {
-  return ["instance", "resource", "purpose"].find(key => unsafeValue.test(row[key]));
+  return ["instance", "resource", "purpose"].find(key => unsafeValue(row[key]));
 }
 
 export function contextIdentity({source, instance, resource}) {
@@ -66,7 +72,7 @@ export function contextRows(text, available = sourceKeys(text)) {
     if (raw[index] !== line || !line.startsWith("- context:")) return;
     const fields = line.slice("- context:".length).split(" | ").map(value => value.trim());
     const [source, instance, resource, status, checked, purpose] = fields;
-    const editable = line.startsWith("- context: ") && !/[\x85\u2028\u2029]/.test(line) &&
+    const editable = line.startsWith("- context: ") && !hasSourceBreak(line) &&
       fields.length === 6 && (checked === "-" || validDate(checked));
     rows.push({index, editable, source, instance, resource, status, checked, purpose});
   });

@@ -59,12 +59,22 @@ export function directSourceLines(text) {
   return direct;
 }
 
+// Match core.environment_notes without widening the ASCII key alphabet.
+// The gap before a copied label may be a tab or any Unicode space separator.
+const keySpace = "[\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]";
+const declaration = new RegExp("^[-*][ \\t]+(?:mcp:[ \\t]+(" + SOURCE_KEY_PATTERN +
+  ")(?=" + keySpace + "|$)|(" + SOURCE_KEY_PATTERN + "-lab)" + keySpace + "+—" + keySpace + "+)", "i");
+
+// read_lines counts these as breaks inside a single Markdown row.
+export function hasSourceBreak(line) {
+  return /[\v\f\x1c-\x1e\x85\u2028\u2029]/.test(line);
+}
+
 export function sourceKeys(text) {
   const keys = new Set();
-  const pattern = new RegExp("^[-*][ \\t]+(?:mcp:[ \\t]+(" + SOURCE_KEY_PATTERN +
-    ")(?=\\s|$)|(" + SOURCE_KEY_PATTERN + "-lab)[ \\t]+—[ \\t]+)", "i");
   for (const line of directSourceLines(text)) {
-    const match = pattern.exec(line);
+    if (hasSourceBreak(line)) continue;
+    const match = declaration.exec(line);
     const key = match?.[1] || match?.[2];
     if (key && key.length <= 96) keys.add(key);
   }

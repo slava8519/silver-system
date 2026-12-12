@@ -1,6 +1,6 @@
 import {uiText} from "../shared/i18n.js";
 import {node, link, notice, recordURL} from "../shared/dom.js";
-import {renderSourceLines} from "../shared/source-lines.js";
+import {renderSourceLines, sourceTextLines} from "../shared/source-lines.js";
 import {recordDocument, recordSection} from "../shared/record-document.js";
 
 const fields = {status: uiText("Статус"), projectStart: uiText("Согласованное начало"), due: uiText("Срок"), nextStep: uiText("Следующий шаг")};
@@ -32,7 +32,7 @@ export function showRecordText(main, record, params, panel, meta) {
   const requestedLine = record.resolvedLine || Number(params.get("line"));
   const outdated = !record.resolvedLine && params.has("revision") && params.get("revision") !== record.revision;
   const selectedLine = record.fieldSources?.[selectedField]?.line ||
-    (!outdated && Number.isSafeInteger(requestedLine) && requestedLine > 0 && requestedLine <= record.raw.split(/\r?\n/).length
+    (!outdated && Number.isSafeInteger(requestedLine) && requestedLine > 0 && requestedLine <= sourceTextLines(record.raw).length
       ? requestedLine : null);
   if (outdated && (params.has("path") || params.has("via"))) {
     const current = record.id ? recordURL(record.id) : "#record?" + new URLSearchParams({path: record.path});

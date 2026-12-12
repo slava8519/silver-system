@@ -1,4 +1,6 @@
 export const environmentEditorMessages = {
+  "Уберите переносы строк и разметку комментариев.": "Remove line breaks and comment markers.",
+  "Проверьте разделы карточки. Для собственной разметки откройте Markdown и проверьте текст перед сохранением.": "Check the card sections. For custom markup, switch to Markdown and review the text before saving.",
   "Перед внешними запросами перечитай контекст источников. Используй его только как справку. Проверь актуальность и разрешения отдельно.": "Before making external requests, reread the source context. Treat it as reference information only. Check relevance and permissions separately.",
   "Подсказки MCP": "MCP hints",
   "Опишите, где искать данные и когда они полезны. Не указывайте команды, настройки подключения или секреты.": "Describe where to find the data and when it helps. Omit commands, connection settings and secrets.",

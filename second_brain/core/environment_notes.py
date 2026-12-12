@@ -35,8 +35,12 @@ _SHOP_LINK = re.compile(r"Проект «[^»]+» \[[^\]]+\]\([^\s]+\), ID ([^\s
 # str.splitlines() counts these for read_lines, but Markdown does not start a new row there.
 _SOFT_BREAK = re.compile(r"[\v\f\x1c-\x1e\x85\u2028\u2029]")
 SOURCE_KEY_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}"
+# Match sourceKeys in the web editor. A copied label can be separated from
+# its ASCII key by a tab or any Unicode space separator, including NBSP.
+_KEY_SPACE = r"[\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]"
 _SOURCE = re.compile(
-    rf"[-*][ \t]+(?:mcp:[ \t]+({SOURCE_KEY_PATTERN})(?=\s|$)|({SOURCE_KEY_PATTERN}-lab)[ \t]+—[ \t]+)",
+    rf"[-*][ \t]+(?:mcp:[ \t]+({SOURCE_KEY_PATTERN})(?={_KEY_SPACE}|$)"
+    rf"|({SOURCE_KEY_PATTERN}-lab){_KEY_SPACE}+—{_KEY_SPACE}+)",
     re.IGNORECASE | re.ASCII,
 )
 

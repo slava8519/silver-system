@@ -37,7 +37,7 @@ import {
 import {isConflictError, renderConflictAction} from "../second_brain/web/shared/conflict.js";
 import {renderAiPromptCard} from "../second_brain/web/shared/ai-prompt-card.js";
 import {renderPager, renderShowMore} from "../second_brain/web/shared/pager.js";
-import {renderSourceLines} from "../second_brain/web/shared/source-lines.js";
+import {renderSourceLines, sourceTextLines} from "../second_brain/web/shared/source-lines.js";
 
 test("shared/dom builds elements, forms, sections, notices, headers, URLs, pluralized counts, and SVG icons", () => {
   const prevDoc = globalThis.document;
@@ -354,6 +354,13 @@ test("shared/conflict detects 409 and renders reload action only on conflict", (
   }
 });
 
+test("source line numbering follows read_lines and keeps internal blank lines", () => {
+  assert.deepEqual(sourceTextLines(""), []);
+  for (const sep of ["\n", "\r", "\r\n", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"]) {
+    assert.deepEqual(sourceTextLines(["Intro", "", "North", "West", ""].join(sep)), ["Intro", "", "North", "West"]);
+  }
+});
+
 test("shared/pager, shared/ai-prompt-card, and shared/source-lines render expected DOM structures", () => {
   const prevDoc = globalThis.document;
   const doc = createDocument();
@@ -423,9 +430,9 @@ test("shared/pager, shared/ai-prompt-card, and shared/source-lines render expect
     assert.equal(src.element.className, "source-lines");
     assert.equal(src.element.childElementCount, 0);
     src.populate();
-    assert.equal(src.element.childElementCount, 3);
+    assert.equal(src.element.childElementCount, 2); // read_lines omits the trailing separator
     src.populate(); // idempotent
-    assert.equal(src.element.childElementCount, 3);
+    assert.equal(src.element.childElementCount, 2);
     const hl = src.element.children[1];
     assert.equal(hl.className, "source-line highlight");
     assert.equal(hl.getAttribute("aria-current"), "true");

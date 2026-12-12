@@ -82,9 +82,19 @@ try {
       assert.equal(await evaluate("document.querySelector('.environment-editor').checkValidity()"), true);
       const clean = await evaluate("document.querySelector('[name=body]').value");
       for (const delimiter of ["<!--", "%%"]) {
+        for (const [field, original] of [["sourceName", "Логи"], ["sourceData", ""]]) {
+          await set(field, "Фильтр " + delimiter);
+          assert.equal(await evaluate("document.querySelector('.environment-editor').checkValidity()"), false);
+          assert.equal(await evaluate("document.querySelector('[name=body]').value"), clean);
+          await set(field, original);
+        }
         await set("contextPurpose", "Ключ корреляции order_id " + delimiter);
         assert.equal(await evaluate("document.querySelector('.environment-editor').checkValidity()"), false);
         assert.equal(await evaluate("document.querySelector('[name=body]').value"), clean);
+        await click(".env-context-head button");
+        assert.equal(await evaluate("document.activeElement.name"), "contextPurpose");
+        assert.equal(await evaluate("document.activeElement.value"), "Ключ корреляции order_id " + delimiter);
+        assert.equal(await evaluate("document.querySelectorAll('.env-context-form').length"), 1);
       }
       await set("contextPurpose", "Ключ корреляции order_id");
       await set("contextInstance", "Loki Lab West");

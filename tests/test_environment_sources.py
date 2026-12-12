@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from examples.analyst_vault import generate
 from second_brain.core import storage
+from second_brain.core.api import parse_note
 from second_brain.mcp_server import SecondBrainMCPServer, tool_definitions
 from second_brain.vault.api import Workspace
 
@@ -85,6 +86,21 @@ class EnvironmentSourceTests(TestCase):
                 self.assertEqual(self.call(id=identifier)["body"], body)
                 self.assertNotIn("body", self.call(id=identifier, brief=True))
                 self.assertIn(identifier, {row["id"] for row in self.call(type="note", match=environment)["items"]})
+
+    def test_source_key_boundaries_match_the_editor(self) -> None:
+        cases = Path(__file__).with_name("environment-source-keys.json")
+        for line, expected in json.loads(cases.read_text(encoding="utf-8")):
+            with self.subTest(line=ascii(line)):
+                details = parse_note("environment", "## Sources\n" + line)
+                self.assertEqual(details.sources.keys, [expected] if expected else [])
+        identifier = self.note(
+            "- mcp: metrics\u00a0— Shop\n"
+            "- context: metrics | North | sales | candidate | - | Orders\n"
+            "- context: metrics | West | sales | candidate | - | Orders\n"
+        )
+        result = self.call(id=identifier, source_key="metrics")
+        self.assertEqual(result["warnings"], [])
+        self.assertEqual([row["instance"] for row in result["items"]], ["North", "West"])
 
     def test_only_direct_visible_declarations_and_rows_are_used(self) -> None:
         valid = "- context: test | demo | one | candidate | - | why"
