@@ -83,6 +83,8 @@ second_brain = ["web-messages.en.json", "web/**"]
     "docs/quick-capture.md", "docs/quick-capture.en.md",
     "docs/vault-check.md", "docs/vault-check.en.md",
 ]
+"share/second-brain/skills/brain-analyze" = [".agents/skills/brain-analyze/SKILL.md"]
+"share/second-brain/skills/brain-analyze/references" = [".agents/skills/brain-analyze/references/incident.md"]
 "share/second-brain/skills/brain-ask" = [".agents/skills/brain-ask/SKILL.md"]
 "share/second-brain/skills/brain-chat-intake" = [".agents/skills/brain-chat-intake/SKILL.md"]
 "share/second-brain/skills/brain-intake" = [".agents/skills/brain-intake/SKILL.md"]

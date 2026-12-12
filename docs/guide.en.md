@@ -1,7 +1,7 @@
 ---
 type: doc
 schema_version: 1
-updated: 2026-12-07
+updated: 2026-12-12
 status: prototype
 ---
 
@@ -19,6 +19,7 @@ Describe what you want to do and name the vault. The dashboard calls the Python 
 |---|---|
 | “This is my first visit. Help me save a note and find it by asking a question.” | [Getting started](../.agents/skills/brain-start/SKILL.md) |
 | “What did we decide for Маяк and Орбита? Where was it recorded?” | [Questions and sources](../.agents/skills/brain-ask/SKILL.md) |
+| “Compare two booking confirmations” or “Investigate a spike using the panel and logs.” | [Compare several sources](#digital-environments-and-the-analyst) |
 | “Create an area,” or “Move a project and correct its due date.” | [Working with cards](../.agents/skills/brain-record/SKILL.md) |
 | “Where does Маяк stand and what has changed?” | [Project summary and events](#project-summary-and-events) |
 | “Refresh all summaries and histories.” | [Refresh the vault in one pass](../.agents/skills/brain-vault/SKILL.md#обнови-все-сводки-и-истории) |
@@ -42,6 +43,29 @@ Describe what you want to do and name the vault. The dashboard calls the Python 
 | “Import our company org structure,” “Show the department tree,” or “Who is this colleague’s manager?” | [Company org structure and `org_sync`](../.agents/skills/brain-person/references/org-structure.md) |
 
 Skills are Markdown files with names and descriptions. Connect `.agents/skills/` in a client that supports Agent Skills. For another assistant with file and terminal access, provide the path to the relevant `SKILL.md`. If the chat is open in a separate Obsidian vault, also provide the program directory for the CLI and the vault’s absolute path after `--vault`. All areas use the same skills. [Agent Skills specification](https://agentskills.io/specification)
+
+## Digital environments and the analyst
+
+Ask the [analyst](../.agents/skills/brain-analyze/SKILL.md) to compare documents or observations across systems. For a one-off check, specify the documents directly. For recurring questions, [create an environment card](../.agents/skills/brain-record/SKILL.md#карточка-цифрового-окружения). This is an ordinary note with the alias `environment/v1`. Describe its scope, sources and how to identify the same object in different systems. You can link the note to an area. Each environment has its own ID.
+
+To try this offline, run the [generator](../examples/analyst_vault.py) from a source checkout with a **new** destination.
+
+```sh
+python3 examples/analyst_vault.py local/AnalystPractice
+```
+
+Open the generated folder in your AI client, enable its bundled skills and point `second-brain` to it. It contains three synthetic environments. Ask for the source lines behind each answer.
+
+| What to ask | How to check the answer |
+|---|---|
+| “In trip-lab, compare the TR42 confirmations. Did departure change?” | For flight R7 the first departure was 07:00 UTC and the second was 08:00 UTC, one hour later. Booking TR24 is unrelated. |
+| “In scent-lab, did the woody note recur at 24 hours for F03?” | Batch SD1 has a 24-hour observation. SD2 only has a two-hour observation. There is too little evidence to confirm recurrence. |
+| “In shop-lab, find the measurement rule and explain the slowdown.” | The rule is recorded in project Маяк (Beacon). Without measurements the analyst cannot establish a slowdown or its cause. |
+| “Check the environment called Compare.” | Two cards share this alias. The analyst should clarify which environment to use before any external request. |
+
+For an [incident investigation](../.agents/skills/brain-analyze/references/incident.md), separately configure a read-only profile and access to the relevant sources in your AI client. Source names in the note grant no permissions. Keep endpoints and credentials outside the vault. If a source is unavailable, the analyst should state what remains unverified.
+
+The investigation ends with a reply in chat. You can separately request that the assistant [save permitted excerpts](../.agents/skills/brain-record/SKILL.md#сохранить-результат-анализа) in a write-enabled session. A dated project event requires an exact quote with the event date from a local source.
 
 ## Open a working vault
 
@@ -196,7 +220,7 @@ After renaming the only heading in a note while keeping its level and section te
 
 When projects have similar names, quote each exact title or alias separately. For example, `Последние события по проектам «Поставка А» и «Поставка Б»` retrieves the latest events from both cards. If they share an alias, give the full title of the intended project.
 
-Use ordinary search for current state. Add `--history` to `search` (or `history=true` in `vault_search`) to retrieve earlier wording. For example, `search "первая поставка" --history` searches marked history sections and quarterly project archives. Dates in an ordinary note do not by themselves put it in historical search.
+Use ordinary search for current state. Add `--history` to `search` (or `history="only"` in `vault_search`) to retrieve earlier wording. For example, `search "первая поставка" --history` searches marked history sections and quarterly project archives. Dates in an ordinary note do not by themselves put it in historical search. Use `--include-history` or `history="include"` to search both current and historical content.
 
 ### Quarterly project archive
 

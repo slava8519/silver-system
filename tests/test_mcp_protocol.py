@@ -456,7 +456,7 @@ class MCPProtocolTests(MCPServerFixture):
         try:
             init_res = sk_srv.call_tool("vault_check", {"action": "init", "language": "en", "with_skills": True})
             self.assertFalse(init_res["isError"], init_res)
-            self.assertEqual(init_res["structuredContent"]["skills"]["skillsCount"], 12)
+            self.assertEqual(init_res["structuredContent"]["skills"]["skillsCount"], 13)
             self.assertTrue((with_skills_vault / ".agents/skills/brain-start/SKILL.md").is_file())
             self.assertTrue((with_skills_vault / ".agents/second-brain-manifest.json").is_file())
             self.assertTrue((with_skills_vault / "AGENTS.md").is_file())

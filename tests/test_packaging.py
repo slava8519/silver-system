@@ -179,7 +179,10 @@ class PackagingTests(unittest.TestCase):
                 self.assertTrue(any(n.endswith(".data/data/share/second-brain/docs/guide.en.md") for n in names))
                 self.assertTrue(any(n.endswith(".data/data/share/second-brain/docs/macos-setup.md") for n in names))
                 self.assertTrue(any(n.endswith(".data/data/share/second-brain/skills/brain-start/SKILL.md") for n in names))
-                for forbidden in ("private/", "tests/", "examples/", "plugins/", "tools/"):
+                for resource in ("SKILL.md", "references/incident.md"):
+                    self.assertTrue(any(n.endswith(".data/data/share/second-brain/skills/brain-analyze/" + resource)
+                                        for n in names))
+                for forbidden in ("private/", "tests/", "examples/", "plugins/", "tools/", "lab/"):
                     self.assertFalse(any(n.startswith(forbidden) for n in names), forbidden)
 
                 guides = [n for n in names if "/share/second-brain/docs/" in n]
@@ -219,7 +222,7 @@ class PackagingTests(unittest.TestCase):
             )
             init_payload = json.loads(init.stdout)
             self.assertEqual(init_payload["vault"], str(vault))
-            self.assertEqual(init_payload["skills"]["skillsCount"], 12)
+            self.assertEqual(init_payload["skills"]["skillsCount"], 13)
             self.assertTrue((vault / "Home.md").is_file())
             self.assertTrue((vault / ".agents/skills/brain-start/SKILL.md").is_file())
             self.assertTrue((vault / ".agents/second-brain-manifest.json").is_file())

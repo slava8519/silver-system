@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # The release inventory also works in a downloaded source ZIP, without Git.
 # Add new public skill files here; drafts in the same directories stay out of releases.
 SKILLS = {
+    "brain-analyze": "references/incident.md",
     "brain-ask": "",
     "brain-chat-intake": "",
     "brain-intake": "references/queue.md",

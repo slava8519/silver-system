@@ -89,6 +89,8 @@ class PackageBuildTests(unittest.TestCase):
                         self.assertFalse(path.startswith(".runtime/"))
                         self.assertFalse(path.startswith(".obsidian/"))
                 self.assertIn(".agents/skills/brain-start/SKILL.md", files)
+                self.assertIn(".agents/skills/brain-analyze/SKILL.md", files)
+                self.assertIn(".agents/skills/brain-analyze/references/incident.md", files)
                 self.assertIn(".agents/skills/brain-chat-intake/SKILL.md", files)
                 self.assertIn(".agents/skills/brain-update/scripts/compare.py", files)
 

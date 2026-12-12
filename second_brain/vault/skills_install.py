@@ -19,6 +19,7 @@ MANIFEST_PATH = ".agents/second-brain-manifest.json"
 SKILLS_PREFIX = ".agents/skills/"
 
 _SKILLS_INVENTORY = {
+    "brain-analyze": ("references/incident.md",),
     "brain-ask": (),
     "brain-chat-intake": (),
     "brain-intake": ("references/queue.md",),
