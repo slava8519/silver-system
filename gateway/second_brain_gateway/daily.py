@@ -12,7 +12,8 @@ from time import monotonic
 from second_brain.gateway import api
 
 from .bundle import Bundle, Json
-from .effects import check_paths, requires_approval
+from .diagnostics import InputError, input_advice
+from .effects import requires_approval
 from .installation import Installation
 from .local import LocalSession
 from .policy import compact, digest
@@ -23,18 +24,36 @@ _FAILURES = {
 }
 
 
-def failure(code: str, *, operation: str = "", intent: str = "") -> Json:
-    message = "gateway/" + code + ". "
-    if code == "confirmation_required":
-        message += ("Review this exact change in Connections before applying. "
-                    "Request " + operation + "\n" + intent)
+def failure(
+    code: str, *, operation: str = "", intent: str = "", problem: InputError | None = None,
+) -> Json:
+    reason, action = code, "check_connections"
+    if problem is not None:
+        reason = problem.reason
+        action, advice = input_advice(problem)
+        advice += " Request not sent. Do not retry automatically."
+    elif code == "confirmation_required":
+        action = "review_change"
+        advice = ("Review this exact change in Connections before applying. "
+                  "Request " + operation + "\n" + intent)
     elif code == "unknown":
-        message += "Operation " + operation + ". Reconcile by ID and revision. Do not retry."
+        action = "reconcile"
+        advice = "Operation " + operation + ". Reconcile by ID and revision. Do not retry."
     elif code in {"revision_required", "preview_required"}:
-        message += "Preview the change and provide the current target revision."
+        action = "preview"
+        advice = "Preview the change and provide the current target revision."
+    elif code == "arguments":
+        action = "check_schema"
+        advice = "Check the declared parameters and request size. Request not sent. Do not retry automatically."
     else:
-        message += "Not applied by this request. Stop and check Connections. Do not retry automatically."
-    return {"isError": True, "content": [{"type": "text", "text": message}]}
+        advice = "Not applied by this request. Stop and check Connections. Do not retry automatically."
+    detail = {"code": code, "reason": reason, "action": action}
+    if problem and problem.field:
+        detail["field"] = problem.field
+    labels = " ".join(f"{key}={value}" for key, value in detail.items() if key != "code")
+    message = f"gateway/{code}. {labels}. {advice}"
+    return {"isError": True, "content": [{"type": "text", "text": message}],
+            "_meta": {"second-brain/gateway": detail}}
 
 
 class Daily:
@@ -98,10 +117,10 @@ class Daily:
             self.close()
             raise
 
-    def reject(self, name: str, effect: str, reason: str) -> Json:
+    def reject(self, name: str, effect: str, reason: str, problem: InputError | None = None) -> Json:
         with suppress(Exception):
             api.local_reject(self.home, self.session, name, effect, reason)
-        return failure(reason)
+        return failure(reason, problem=problem)
 
     def record_preview(self, name: str, args: Json, reply: Json) -> None:
         if args.get("action") != "close_with_cascade" or args.get("dry_run") is not True:
@@ -124,7 +143,9 @@ class Daily:
             reason = "upstream"
             outcome = "unknown" if effect == "write" else "error"
             if outcome == "unknown":
-                reply["content"].extend(failure("unknown", operation=operation)["content"])
+                warning = failure("unknown", operation=operation)
+                reply["content"].extend(warning["content"])
+                reply["_meta"].update(warning["_meta"])
         try:
             self.finish(operation, outcome, reason)
         except Exception:
@@ -140,9 +161,7 @@ class Daily:
     async def invoke(self, name: str, args: Json) -> Json:
         effect = "read"
         try:
-            effect = self.bundle.check(self.mode, name, args)
-            if name == "read_lines":
-                check_paths(self.root, args)
+            effect = self.bundle.check(self.mode, name, args, root=self.root)
             approval = effect == "write" and requires_approval(name, args)
             fingerprint = digest([name, args])
             cascade = approval and args.get("action") == "close_with_cascade"
@@ -152,6 +171,8 @@ class Daily:
                 raise ValueError("preview_required")
             intent = [name, dict(args, cascadeRevision=revision) if preview else args]
             confirmation = digest(intent) if approval else ""
+        except InputError as problem:
+            return self.reject(name, effect, problem.code, problem)
         except Exception as exc:
             code = str(exc) if isinstance(exc, ValueError) and str(exc) in _FAILURES else "arguments"
             return self.reject(name, effect, code)

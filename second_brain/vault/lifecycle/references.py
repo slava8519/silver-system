@@ -21,12 +21,14 @@ from ...core.types import Record
 from ...core.api import note_references
 from .common import (
     ALL_CARD_FOLDERS,
-    INLINE_OR_LINK,
+    LINKS_WITH_WIKI,
     extract_heading,
     iter_md_files,
     locate_card_in_vault,
+    match_wiki_target,
     parse_any_card,
     points_to,
+    protected_body_lines,
     raw_header_scalars,
     resolve_relative_link,
     split_frontmatter,
@@ -163,6 +165,8 @@ def _scan_body_references(
         reasons.append("environment link")
     lines = body_text.splitlines()
     fenced, _ = fenced_lines(lines, comments=False)
+    protected = protected_body_lines(lines, fenced=fenced) if target_rel and "[[" in body_text else set()
+    wiki_found = False
     in_history = False
     for index, line in enumerate(lines):
         if index in fenced:
@@ -201,8 +205,14 @@ def _scan_body_references(
             reasons.append("source citation")
 
         if target_path is not None and target_rel is not None:
-            for link_match in INLINE_OR_LINK.finditer(line):
+            for link_match in LINKS_WITH_WIKI.finditer(line):
                 if link_match.group("ticks") is not None:
+                    continue
+                if link_match["wiki"]:
+                    if (not wiki_found and index not in protected
+                            and match_wiki_target(root, src_path.parent, link_match["wiki"], target_rel)):
+                        wiki_found = True
+                        reasons.append("wiki link")
                     continue
                 bracketed = link_match.group("bracketed")
                 plain = link_match.group("plain")

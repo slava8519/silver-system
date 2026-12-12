@@ -151,6 +151,8 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     summary.add_argument("--project", metavar="ID", help="проект задачи")
     summary.add_argument("--objective", metavar="ID", help="цель плана")
     summary.add_argument("--result", "--kr", metavar="ID", help="ключевой результат")
+    summary.add_argument("--include-exclusions", action="store_true", help="показать исключённые работы с основаниями")
+    _paging(summary)
     summary.set_defaults(planning=True)
     show_plan.add_argument("--task", metavar="ID", help="показать только строку выбранной работы")
     close.add_argument("plan_id")
@@ -290,7 +292,8 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
         if args.plan_id and args.plan_flag and args.plan_id != args.plan_flag:
             raise ValueError("Укажите один ID плана.")
         return plan_summary(root, args.plan_id or args.plan_flag, direction=args.direction,
-                            project_id=args.project, objective_id=args.objective, result_id=args.result)
+                            project_id=args.project, objective_id=args.objective, result_id=args.result,
+                            include_exclusions=args.include_exclusions, limit=args.limit, offset=args.offset)
     if command in {"plan-show", "plan-close"}:
         if command == "plan-close":
             from ...planning.api import Cycles

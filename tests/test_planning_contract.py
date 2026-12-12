@@ -13,6 +13,7 @@ import unittest
 from examples.planning_vault import generate
 from second_brain.mcp_server import SecondBrainMCPServer, tool_definitions
 from second_brain.okr.api import KeyResults
+from second_brain.planning.api import set_scope
 
 
 class PlanningContractTests(unittest.TestCase):
@@ -64,6 +65,23 @@ class PlanningContractTests(unittest.TestCase):
                 if task.get("project"):
                     selected = self.call("task_list", project_id=task["project"])
                     self.assertEqual([t["id"] for t in selected["items"]], [task["id"]])
+
+    def test_summary_exclusions_page_has_the_same_ids_and_counts_as_cli(self) -> None:
+        plan_id = self.call("list", limit=1)["items"][0]["id"]
+        tasks = self.call("view", plan_id=plan_id)["items"]
+        for task in tasks:
+            revision = self.call("summary", plan_id=plan_id)["revision"]
+            set_scope(self.root, plan_id, "task", task["id"], "Перенос", revision)
+        expected = {task["id"] for task in tasks}
+        found = set()
+        for offset in range(len(expected)):
+            page = self.call("summary", plan_id=plan_id, include_exclusions=True, limit=1, offset=offset)
+            self.assertEqual(page, self.cli("plan-summary", plan_id, "--include-exclusions",
+                                            "--limit", "1", "--offset", str(offset)))
+            self.assertEqual(page["excluded"], len(expected))
+            row, = page["excludedWork"]["items"]
+            found.add(row["id"])
+        self.assertEqual(found, expected)
 
     def test_preserve_normal_creation_and_schedule_across_clients(self) -> None:
         plan = self.call("list", include_counts=True, limit=1)["items"][0]

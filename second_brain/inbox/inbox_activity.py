@@ -14,7 +14,8 @@ from typing import Any, Iterable, Iterator, TypedDict
 from urllib.parse import urlencode
 
 from . import inbox_core
-from ..core import brief, storage
+from ..core import brief, state_store, storage
+from .arrival_scope import ArrivalScope
 from .inbox_core import EXTENSIONS, ARCHIVE_SUFFIX, file_digest
 
 
@@ -39,7 +40,10 @@ class _Description(TypedDict):
 
 
 class _Material(_Description, total=False):
+    sourceId: str
+    scopeLine: int
     meetingDate: str
+    meetingDateLine: int
     day: str | None
     dateSource: str
     dateBasis: str | None
@@ -122,9 +126,13 @@ def _same_arrival(receipt: Path, name: Path, stamp: datetime) -> bool:
             read_metadata(receipt).get("inbox_path") == name.as_posix())
 
 
-def _headers(root: Path, relative: str, kind: str) -> Iterator[tuple[str, Path, dict[str, str]]]:
+def _headers(
+    root: Path, relative: str, kind: str, known: set[str] | None = None,
+) -> Iterator[tuple[str, Path, dict[str, str]]]:
     folder = storage.inside_vault(root, relative)
     for path in sorted(folder.glob("*.md")):
+        if known is not None and _DIGEST.fullmatch(path.stem):
+            known.add(path.stem)
         if path.is_symlink() or not _DIGEST.fullmatch(path.stem) or not path.is_file():
             continue
         try:
@@ -137,6 +145,9 @@ def _headers(root: Path, relative: str, kind: str) -> Iterator[tuple[str, Path, 
             yield path.stem, name, values
         except (KeyError, ValueError, TypeError, FileNotFoundError):
             continue
+        except OSError:
+            if known is None:
+                raise
 
 
 @lru_cache(maxsize=2048)
@@ -166,17 +177,29 @@ def _kind(name: Path, heading: str) -> str:
     return "other" if name.suffix.lower() in EXTENSIONS else "attachment"
 
 
-def _describe(name: Path, source: Path | None) -> _Material:
-    lines = []
-    if source and source.suffix.lower() in EXTENSIONS:
-        with source.open("rb") as stream:
-            lines = stream.read(4096).decode("utf-8-sig", errors="replace").splitlines()
+def _content(source: Path | None, digest: str, *, verify: bool) -> bytes:
+    """Verify before classifying. A changed heading could itself change the kind."""
+    if source is None:
+        return b""
+    if source.suffix.lower() not in EXTENSIONS:
+        if verify and file_digest(source)[0] != digest:
+            raise ValueError("Архивное вложение изменилось.")
+        return b""
+    with source.open("rb") as stream:
+        raw = stream.read() if verify else stream.read(4096)
+    if verify and inbox_core.bytes_digest(raw) != digest:
+        raise ValueError("Архивный оригинал изменился.")
+    return raw
+
+
+def _describe(name: Path, raw: bytes, *, scoped: bool) -> _Material:
+    lines = raw[:4096].decode("utf-8-sig", errors="replace").splitlines()
     lines = [line.strip(" #*\t") for line in lines]
     heading = next((line for line in lines if line), "")[:300]
     kind = _kind(name, heading)
     details: _Material = {"title": name.name, "kind": kind}
     if kind == "meeting":
-        for line in lines[:8]:
+        for number, line in enumerate(lines[:8], 1):
             prefix = _MEETING_DATE_PREFIX.match(line)
             if not prefix:
                 continue
@@ -184,35 +207,48 @@ def _describe(name: Path, source: Path | None) -> _Material:
             if match:
                 try:
                     details["meetingDate"] = date(int(match[3]), _MONTHS.index(match[2]) + 1, int(match[1])).isoformat()
+                    if scoped:
+                        details["meetingDateLine"] = number
                     break
                 except ValueError:
                     continue
     return details
 
 
-def _materials(root: Path) -> Iterator[_Material]:
+def _materials(root: Path, kind: str | None, scope: ArrivalScope | None) -> Iterator[_Material]:
     root = inbox_core.ensure_inbox_folders(root)
+    reviews: set[str] = set()
+    if scope:
+        reviews.update(p.stem for _, p in state_store.iter_state_files(root, "receipt") if _DIGEST.fullmatch(p.stem))
     names = {}
     arrivals = {}
-    for digest, name, fields in _headers(root, "Sources/Arrivals", "inbox_arrival"):
+    seen = scope.unresolved if scope else None
+    for digest, name, fields in _headers(root, "Sources/Arrivals", "inbox_arrival", seen):
         try:
-            received = datetime.fromisoformat(fields["received_at"])
+            stamp_text = fields["received_at"]
+            if scope and stamp_text.endswith("Z"):  # Python 3.9 expects an explicit UTC offset.
+                stamp_text = stamp_text[:-1] + "+00:00"
+            received = datetime.fromisoformat(stamp_text)
             if received.utcoffset() is None:
                 continue
         except (KeyError, ValueError, TypeError):
             continue
         arrivals[digest] = (received, fields.get("date_basis", "capture"))
         names[digest] = name
-    reviewed = set()
-    for digest, name, _ in _headers(root, "Sources/Processed", "processed_source"):
+    reviewed = {}
+    for digest, name, _ in _headers(root, "Sources/Processed", "processed_source", reviews if scope else None):
         names.setdefault(digest, name)
-        reviewed.add(digest)
+        reviewed[digest] = name
     originals: dict[str, Path | None] = {}
     for path in storage.inside_vault(root, "Sources/Originals").iterdir():
+        if scope and _DIGEST.fullmatch(path.stem) and ARCHIVE_SUFFIX.fullmatch(path.suffix):
+            reviews.add(path.stem)
         if path.stem in reviewed and ARCHIVE_SUFFIX.fullmatch(path.suffix):
             # A duplicate or unsafe original cannot provide a unique document link.
             unique = path.stem not in originals and not path.is_symlink() and path.is_file()
             originals[path.stem] = path if unique else None
+    if scope:
+        scope.unresolved.update(reviews)
     active: dict[str, Path] = {}
     for path in inbox_core.list_inbox_files(root):
         try:
@@ -226,13 +262,35 @@ def _materials(root: Path) -> Iterator[_Material]:
     external_dates = _folder_dates(p for d, p in active.items() if d not in arrivals and p.relative_to(root) == names[d])
     for digest, name in names.items():
         if name.parts[:2] == ("Inbox", "Transcripts") and _DIGEST.fullmatch(name.stem):
+            if scope:
+                scope.unresolved.discard(digest)
             continue  # The batch-generated transcript accompanies the original attachment.
         current = active.get(digest)
-        source = originals.get(digest) or current
-        try:
-            item = _describe(name, source)
-        except FileNotFoundError:  # An external editor has moved the file during this view.
+        original = originals.get(digest)
+        source = original or current
+        if scope and (source is None or (digest in reviews and not original)):
+            # An active copy cannot replace a missing or ambiguous reviewed source.
+            scope.unresolved.add(digest)
             continue
+        try:
+            raw = _content(source, digest, verify=scope is not None and original is not None)
+        except (OSError, ValueError) as error:
+            if scope:
+                scope.unresolved.add(digest)
+            elif not isinstance(error, FileNotFoundError):
+                raise
+            continue
+        if scope:
+            scope.unresolved.discard(digest)
+        item = _describe(name, raw, scoped=scope is not None)
+        if kind and item["kind"] != kind:
+            continue
+        if scope:
+            line = scope.match_line(digest, original, reviewed.get(digest), raw)
+            if line is None:
+                continue
+            item["sourceId"] = digest
+            item["scopeLine"] = line
         stamp, basis = arrivals.get(digest, (None, None))
         if stamp:
             item["dateSource"] = f"Sources/Arrivals/{digest}.md"
@@ -243,7 +301,7 @@ def _materials(root: Path) -> Iterator[_Material]:
             item["dateSource"] = current.relative_to(root).as_posix()
         item["day"] = stamp.date().isoformat() if stamp else None
         if stamp:
-            item["receivedAt"] = stamp.isoformat(timespec="seconds")
+            item["receivedAt"] = stamp.isoformat(timespec="auto" if scope else "seconds")
             item["dateBasis"] = basis
         if source:
             item["path"] = source.relative_to(root).as_posix()
@@ -256,8 +314,33 @@ def _materials(root: Path) -> Iterator[_Material]:
         yield item
 
 
+def _summary(rows: list[_Material], scope: ArrivalScope) -> dict[str, Any]:
+    """The day and page filters never change these maxima or coverage counts."""
+    newest = next((r.get("meetingDate") for r in rows if r.get("meetingDate")), None)
+    meetings = [r for r in rows if newest and r.get("meetingDate") == newest]
+    timed = [(datetime.fromisoformat(r["receivedAt"]), r) for r in rows if "receivedAt" in r]
+    latest = max((stamp for stamp, _ in timed), default=None)
+    arrivals = [r for stamp, r in timed if stamp == latest]
+    result: dict[str, Any] = {
+        "scope": scope.summary(len(rows)),
+        "undatedCount": len(rows) - len(timed),
+        "latestMeeting": meetings[0] if meetings else None,
+    }
+    for field, values in (("latestMeetings", meetings), ("latestArrivals", arrivals)):
+        result[field] = values[:3]
+        result[field + "Total"] = len(values)
+        result[field + "Truncated"] = len(values) > 3
+        if len(values) > 3:
+            result["latestTiesHint"] = (
+                "Page all days with the same scope and kind, then page each day (day='undated' for null). "
+                "Compare meetingDate by date and receivedAt by instant including the UTC offset."
+            )
+    return result
+
+
 def inbox_activity(
     root: Path | str, *, kind: str | None = None, day: str | None = None, limit: int = 3, offset: int = 0,
+    direction: str | None = None, project_id: str | None = None,
 ) -> dict[str, Any]:
     if kind and kind not in KINDS:
         raise ValueError("Неизвестный вид входящего.")
@@ -271,12 +354,14 @@ def inbox_activity(
         raise ValueError("Укажите от 1 до 100 результатов и неотрицательное смещение.")
     root = Path(root).resolve()
     with storage.vault_lock(root, write=False):
-        rows = [r for r in _materials(root) if not kind or r["kind"] == kind]
+        scope = ArrivalScope(root, direction, project_id) if direction is not None or project_id is not None else None
+        rows = list(_materials(root, kind, scope))
     # The first examples include the newest dated meeting, even in a bulk upload.
-    rows.sort(key=lambda r: r["title"].casefold())
+    rows.sort(key=lambda r: (r["title"].casefold(), r.get("sourceId", "")))
     rows.sort(key=lambda r: r.get("meetingDate", ""), reverse=True)
+    summary = _summary(rows, scope) if scope else {}
     if day:
-        return brief.page((r for r in rows if (r["day"] or _UNDATED) == day), limit, offset)
+        return {**brief.page((r for r in rows if (r["day"] or _UNDATED) == day), limit, offset), **summary}
     days: defaultdict[str, list[_Material]] = defaultdict(list)
     for item in rows:
         days[item["day"] or ""].append(item)
@@ -284,5 +369,8 @@ def inbox_activity(
                           "kinds": dict(Counter(r["kind"] for r in days[key]).most_common()),
                           "example": days[key][0]["title"]}
                          for key in sorted(days, reverse=True)), limit, offset)
-    result["latestMeeting"] = next((row for row in rows if row.get("meetingDate")), None)
+    if scope:
+        result.update(summary)
+    else:
+        result["latestMeeting"] = next((row for row in rows if row.get("meetingDate")), None)
     return result

@@ -65,7 +65,9 @@ def tool_report_read() -> dict[str, Any]:
     return {
         "name": "report_read",
         "description": (
-            "Read-only inspection of report issues, verified report sources, templates, recurring series, "
+            "Read-only inspection of report issues. Use list with match for titles, show with issue id, "
+            "source with issue id and zero-based index for evidence. Distinguish releaseDate from the "
+            "reporting period and a source note's date. Also reads templates, recurring series, "
             "weekly review previews, and direction/project period event digests (action='period_events')."
         ),
         "inputSchema": {
@@ -92,6 +94,8 @@ def tool_report_read() -> dict[str, Any]:
                 "due_on": {"type": "string"},
                 "brief": {"type": "boolean", "default": False},
                 "timezone": {"type": "string", "default": "UTC"},
+                "save": {"type": "boolean", "const": False, "description": "weekly_review is preview-only."},
+                "gantt_url": {"type": "string", "description": "Optional Gantt link for weekly_review."},
                 "previous": {"type": "string"},
                 "warnings_only": {"type": "boolean", "default": False},
                 "compact": {"type": "boolean", "default": True, "description": "Return compact period_events without duplicate items/groups or raw source quotes (default true; pass false for full payload)."},

@@ -287,7 +287,9 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         path = url.path
         self.api_path = path
-        params = {key: values[0] for key, values in parse_qs(url.query).items()}
+        arrivals = path == "/api/inbox/arrivals"
+        query = parse_qs(url.query, keep_blank_values=arrivals)
+        params = {key: values[0] for key, values in query.items()}
         document = path in ("/", "/about.html", "/guide") or path.startswith(("/source/", "/evidence/", "/original/", "/report-source/"))
         self.language = web_language.request_language(self.headers, params, self.server.vault_binding, self.server.language)
         self._check_gateway()
@@ -298,7 +300,9 @@ class Handler(BaseHTTPRequestHandler):
         if post:
             self._dispatch_post(path, params, binding)
         else:
-            self._dispatch_get(path, params, parse_qs(url.query))
+            if arrivals and any(len(values) != 1 for values in query.values()):
+                raise ValueError("Supply each arrivals parameter once.")
+            self._dispatch_get(path, params, query)
 
     def _handle(self, post: bool) -> None:
         try:

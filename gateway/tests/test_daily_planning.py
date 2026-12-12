@@ -115,6 +115,8 @@ class DailyPlanningTests(DailyHarness):
         self.assertEqual(links["predecessors"][0]["id"], first)
         scenario = dict(id=first, forecast="2026-04-10")
         preview = await self.call("plan_read", action="task_scenario", **scenario)
+        readonly = await self.call("plan_read", action="task_scenario", apply=False, **scenario)
+        self.assertEqual(preview, readonly)
         same = await self.call("task_manage", action="scenario", **scenario)
         self.assertEqual(preview["revision"], same["revision"])
         applied = await self.call("task_manage", action="scenario", **scenario, revision=preview["revision"])

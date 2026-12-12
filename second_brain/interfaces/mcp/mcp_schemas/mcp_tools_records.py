@@ -11,7 +11,8 @@ def tool_record_get() -> dict[str, Any]:
     return {
         "name": "record_get",
         "description": (
-            "Read a card by ID or list matching cards. For a compact source lookup, use the exact "
+            "Read a direction, note or project by ID or list matching cards. For report issues use "
+            "report_read (list, show, source), for tasks use plan_read. For a compact source lookup, use the exact "
             "environment/v1 note ID with source_key and optional limit and offset only. Follow nextOffset."
         ),
         "inputSchema": {

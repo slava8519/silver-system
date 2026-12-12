@@ -6,7 +6,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Mapping
 
-from ..core import plan_transaction, storage
+from ..core import brief, plan_transaction, storage
 from ..okr.api import KeyResults
 from .cycles import resolve_active_plan_id
 from .planning import Planning
@@ -92,20 +92,35 @@ def _plan_line(root: Path, plan: Mapping[str, Any]) -> int:
     return record["field_lines"][field]
 
 
-def _task_counts(items: list[dict[str, Any]]) -> dict[str, Any]:
+def _task_counts(items: list[dict[str, Any]], *, include_exclusions: bool = False,
+                 limit: int = 10, offset: int = 0) -> dict[str, Any]:
     """Count each selected task once, independent of how many OKR branches reference it."""
     seen: set[str] = set()
     statuses: Counter[str] = Counter()
-    completed = ready = excluded = missing = invalid = without_status = 0
+    completed = ready = excluded = excluded_completed = missing = invalid = without_status = 0
+    by_kind: dict[str, dict[str, int]] = {}
+    selected: list[dict[str, Any]] = []
     for row in items:
         if row["id"] in seen:
             continue
         seen.add(row["id"])
-        if row.get("exclusion") or row.get("excludedFromCalculation"):
+        is_excluded = bool(row.get("exclusion") or row.get("excludedFromCalculation"))
+        if is_excluded:
+            if include_exclusions and offset <= excluded < offset + limit:
+                detail = {k: row[k] for k in ("id", "title", "kind", "path", "exclusion", "completed",
+                                               "snapshotLine", "missing", "excludedFromCalculation") if k in row}
+                if "title" in detail:
+                    brief.clip_fields(detail, ("title",))
+                selected.append(detail)
             excluded += 1
         if row.get("missing"):
             missing += 1
             continue
+        kind = row.get("kind")
+        # A legacy snapshot may lack a kind. Do not silently classify it as a task.
+        group = kind if kind in ("task", "milestone") else "unknown"
+        counts = by_kind.setdefault(group, {"total": 0, "completed": 0})
+        counts["total"] += 1
         status = row.get("status")
         if isinstance(status, str) and status.strip():
             statuses[status] += 1
@@ -113,6 +128,9 @@ def _task_counts(items: list[dict[str, Any]]) -> dict[str, Any]:
             without_status += 1
         if storage.iso_date(row.get("completed")) is not None:
             completed += 1
+            counts["completed"] += 1
+            if is_excluded:
+                excluded_completed += 1
         else:
             if row.get("completed"):
                 invalid += 1
@@ -122,10 +140,16 @@ def _task_counts(items: list[dict[str, Any]]) -> dict[str, Any]:
     # Free-form statuses can be arbitrarily long or distinct on every task.
     visible = {key: count for key, count in statuses.most_common(12) if len(key) <= 128}
     duplicates = len(items) - len(seen)
+    page: dict[str, Any] = {}
+    if include_exclusions:
+        end = offset + len(selected)
+        page = {"excludedWork": {"items": selected, "offset": offset, "total": excluded,
+                                 "truncated": end < excluded, **({"nextOffset": end} if end < excluded else {})}}
     return {
         "totalMatching": len(items), "uniqueTasks": len(seen),
         "completed": completed, "withoutCompleted": len(seen) - missing - completed,
         "readyWithoutCompleted": ready, "excluded": excluded,
+        "excludedCompleted": excluded_completed, "byKind": by_kind, **page,
         "missing": missing, "duplicates": duplicates, "complete": not (missing or duplicates or invalid),
         **({"invalidCompleted": invalid} if invalid else {}),
         "taskStatuses": visible, "withoutStatus": without_status,
@@ -137,8 +161,11 @@ def plan_summary(
     root: Path | str, plan_id: str | None = None, *,
     direction: str | None = None, objective_id: str | None = None,
     result_id: str | None = None, project_id: str | None = None,
+    include_exclusions: bool = False, limit: int = 10, offset: int = 0,
 ) -> dict[str, Any]:
-    """Aggregate the same live or frozen board as Gantt.view, before pagination."""
+    """Aggregate the live or frozen board. Page only the optional list of distinct exclusions."""
+    if not 1 <= limit <= 100 or offset < 0:
+        raise ValueError("Укажите от 1 до 100 строк и неотрицательное смещение.")
     results = KeyResults(root)
     with storage.vault_lock(results.root, write=False):
         board = results.board(resolve_active_plan_id(results.root, plan_id))
@@ -147,7 +174,7 @@ def plan_summary(
     selectors = {"direction": direction, "objective_id": objective_id, "result_id": result_id, "project_id": project_id}
     _, items = filter_plan_scope(board["objectives"], board["items"],
                                  hierarchy_recorded=board["hierarchyRecorded"], **selectors)
-    counts = _task_counts(items)
+    counts = _task_counts(items, include_exclusions=include_exclusions, limit=limit, offset=offset)
     # Missing cards have no project or direction. Their OKR membership is still
     # known, so only flag those which could belong to the requested selection.
     if direction is not None or project_id is not None:

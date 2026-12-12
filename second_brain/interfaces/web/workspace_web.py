@@ -268,8 +268,12 @@ def get_workspace_route(
             direction=params.get("direction"),
         )
     if path == "/api/inbox/arrivals":
+        if params.keys() - {"direction", "project_id", "kind", "day", "limit", "offset", "lang"}:
+            raise ValueError("Unsupported arrivals parameter. Use 'direction' and 'project_id' for scope.")
         return 200, inbox_activity(
             root,
+            direction=params.get("direction"),
+            project_id=params.get("project_id"),
             kind=params.get("kind"),
             day=params.get("day"),
             limit=int(params.get("limit", 3)),

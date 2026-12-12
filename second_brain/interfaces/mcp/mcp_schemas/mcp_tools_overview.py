@@ -13,7 +13,11 @@ def tool_vault_overview() -> dict[str, Any]:
         "name": "vault_overview",
         "description": (
             "Inspect vault card counts, direction states, inbox arrivals, folder inventory, "
-            "relation map, or actionable attention summary with MCP server status (mode='attention')."
+            "relation map, or actionable attention summary with MCP server status (mode='attention'). "
+            "For uploads and last meetings use mode='arrivals'. Scope by direction and/or project_id. "
+            "Check scope.complete and unknownCount. meetingDate is the event date. receivedAt and "
+            "dateBasis describe receipt, without uploader identity or proof of a complete day. "
+            "Confirm content at originalPath or path, never at dateSource."
         ),
         "inputSchema": {
             "type": "object",
@@ -23,13 +27,14 @@ def tool_vault_overview() -> dict[str, Any]:
                     "enum": ["brief", "states", "arrivals", "folders", "map", "attention"],
                     "default": "brief",
                 },
-                "direction": {"type": "string", "description": "Filter brief or states by direction ID."},
+                "direction": {"type": "string", "description": "Filter brief, states or arrivals by direction ID."},
+                "project_id": {"type": "string", "minLength": 1, "description": "Arrivals only. Intersects direction by ID."},
                 "kind": {
                     "type": "string",
                     "enum": ["meeting", "report", "thread", "recipe", "image", "attachment", "other"],
                     "description": "Filter arrivals by material kind.",
                 },
-                "day": {"type": "string", "description": "Filter arrivals by YYYY-MM-DD or 'undated'."},
+                "day": {"type": "string", "description": "Receipt day YYYY-MM-DD or 'undated'. Scoped maxima span all receipt days."},
                 "map_action": {
                     "type": "string",
                     "enum": ["home", "search", "focus", "group", "source"],
@@ -147,7 +152,12 @@ def tool_read_lines() -> dict[str, Any]:
             "Safely read 1..200 lines (1-based) from one vault Markdown/text file (path, start, end) "
             "or up to 15 excerpts (max 600 lines total across all items) in one batch call via "
             "items=[{path, start, end}]. Lines are prefixed with '<line>: ' by default (numbered=true). "
-            "Use Markdown or text sources only, never Settings/State JSON. "
+            "Use paths returned by search, cards, reports or arrivals (originalPath/path). "
+            "Read .md in Directions/, Projects/, Notes/, Tasks/, Plans/, Reports/, Archive/Tasks/ "
+            "and project/direction history archives. Inbox/, Sources/Originals/ and Sources/Extracted/ "
+            "also allow .txt. Use people_read for people and owner context. "
+            "No root pages, Sources/Arrivals/ metadata or Settings/State JSON. "
+            "One invalid path rejects the entire batch. "
             "Responses stay within a UTF-8 byte budget (max_chars 1000..40000, default ~9000) to avoid output spilling "
             "and return truncated=true with nextStart when trimmed. Resume each trimmed excerpt with "
             "start=nextStart, char_offset=nextCharOffset (default 0), same end and numbered. "

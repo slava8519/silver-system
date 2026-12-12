@@ -9,11 +9,12 @@ from second_brain.interfaces.mcp.mcp_arguments import validate_dry_run
 from second_brain.interfaces.mcp.mcp_schemas import tool_definitions
 from second_brain.search import api as search
 
+from .diagnostics import InputError
 from .policy import digest
 
 Json = dict[str, Any]
 # Hash of the complete direct tools/list, including field types, defaults and descriptions.
-CONTRACT = "66fc02463b9eeae230875f7d7ac9d037fac8e1e4bc16fd107fe207fe11b117ff"
+CONTRACT = "e247d9dc02a6960ef08d7dfa3f628221d27b56a50bcb69325e350ed560b23a27"
 _BASIC = {"vault_overview": "read", "vault_search": "read", "read_lines": "read",
           "record_get": "read", "open_web": "web"}
 _PEOPLE = "list show teams team_show org_tree org_chain evidence review_packet"
@@ -89,7 +90,10 @@ def _mutates(name: str, action: str, args: Json) -> bool:
 
 def classify(name: str, args: Json) -> str:
     """Classify validated input without adding defaults or changing a revision."""
-    validate_dry_run(name, args)
+    try:
+        validate_dry_run(name, args)
+    except ValueError:
+        raise InputError("unsupported_preview", "dry_run") from None
     if name in _BASIC and "action" not in args:
         return _BASIC[name]
     action = args.get("action", "check" if name in ("vault_inspect", "vault_check") else None)
@@ -118,12 +122,45 @@ def requires_approval(name: str, args: Json) -> bool:
 
 def check_paths(root: Path | None, args: Json) -> None:
     """Reject the entire batch before forwarding any invalid or symbolic path."""
+    batch = "items" in args
     items = args.get("items", [args])
     if not isinstance(items, list) or not 1 <= len(items) <= 15:
-        raise ValueError("arguments")
+        raise InputError("invalid_range", "items")
+    if batch and args.keys() & {"path", "start", "end", "char_offset"}:
+        raise InputError("mixed_input", "items")
+    if "offset" in args and not batch:
+        raise InputError("mixed_input", "offset")
+    if args.get("offset", 0) >= len(items):
+        raise InputError("invalid_range", "offset")
+
+    prefix = "items[]." if batch else ""
+    total = 0
+    paths = []
     for entry in items:
         if not isinstance(entry, dict):
-            raise ValueError("arguments")
-        relative, _ = search.validate_read_path(entry.get("path"))
-        if root is not None:
-            core.inside_vault(root.resolve(strict=True), relative)
+            raise InputError("invalid_type", "items")
+        for field in ("path", "start", "end"):
+            if field not in entry:
+                raise InputError("missing_field", prefix + field)
+        path, start, end = entry["path"], entry["start"], entry["end"]
+        try:
+            relative, category = search.validate_read_path(path)
+        except ValueError:
+            service = isinstance(path, str) and path.startswith(("Sources/Arrivals/", "Settings/State/"))
+            raise InputError("service_path" if service else "path_category", prefix + "path") from None
+        if category in ("people", "owner") and start != end:
+            raise InputError("shared_line", prefix + "path")
+        if not 1 <= end - start + 1 <= 200:
+            raise InputError("invalid_range", prefix + "end")
+        total += end - start + 1
+        paths.append(relative)
+    if total > 600:
+        raise InputError("invalid_range", "items")
+    # Never probe the filesystem for a batch containing a forbidden category.
+    if root is not None:
+        resolved = root.resolve(strict=True)
+        for relative in paths:
+            try:
+                core.inside_vault(resolved, relative)
+            except (OSError, ValueError):
+                raise InputError("unsafe_path", prefix + "path") from None

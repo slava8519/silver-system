@@ -259,6 +259,13 @@ class InboxChunksStage4Tests(unittest.TestCase):
             ],
         })
         self.assertTrue(res3["fileComplete"])
+        self.assertEqual(res1["source"], res2["source"])
+        self.assertEqual(res2["source"], res3["source"])
+        source = res3["source"]
+        self.assertEqual(source["path"], f"Sources/Originals/{source['id']}.md")
+        reopened = self._mcp("inbox_read", {"action": "original", "source_id": source["id"], "limit": 1})
+        self.assertIn(transcript_lines[0], json.dumps(reopened["lines"], ensure_ascii=False))
+        self.assertNotEqual(source["path"], res3["processedPath"])
         self.assertEqual(res3["remainingLines"], 0)
         self.assertIsNone(res3["nextStart"])
         # Original Inbox copy is now automatically archived to Archive/Inbox/!

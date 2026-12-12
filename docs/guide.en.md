@@ -124,6 +124,8 @@ python3 -m second_brain --vault local/WorkshopVault work
 
 On the home page, **Recent inbox items** shows arrival dates, item counts by kind and an example filename. Expand a day to see the titles, or select **Calls** to find recent transcripts. Meeting dates come from the transcript. The dashboard and CLI record the date an item arrives. On macOS, files copied in by hand can use Finder’s date added. Items without a reliable date appear separately.
 
+Use `overview --arrivals --direction ID --project ID` or `vault_overview(mode="arrivals", direction=ID, project_id=ID)` to inspect arrivals for one area, one project or their intersection. Either ID can be used alone. The result uses verified review links. Check `scope.complete` and `scope.unknownCount`. A partially linked item can count as both a match and an unresolved item. The latest meetings and receipts include ties across the selected scope and kind before day filtering or pagination. Receipt time does not establish who uploaded an item or whether a day is complete.
+
 If the attention summary is incomplete, ≥ marks a lower bound. Follow the link in the warning to check the vault.
 
 Expand **Area status** to see a summary, the latest event and its source. An area’s own summary takes precedence. If it has none, the overview shows up to two excerpts from linked records. Select the area to open the card or its source to jump to the cited Markdown line. **Chat prompts** copies a request and the current vault path for Codex or Claude Code. Try asking about progress based on meetings, report series due for another issue, or the compatibility of a software update. [Open the dashboard overview](http://127.0.0.1:8766/#overview)
@@ -158,6 +160,8 @@ Start from an area or search for a card by title or alias (when titles match, co
 Select **Проверить восстановление базы** to see which plans include this task (direct selection, project inclusion or a closed cycle snapshot). Project or area membership lives in the card itself, while roles and team membership can be checked in **People**. Each link has an **Evidence** entry with its Markdown path and line (the link may also be recorded in the card at the other end). Select a neighboring card to explore its links. Browser Back restores your previous search and page. **Show relationships** opens the map from a card or Gantt view, and **About this section** in the map header links here. [Example data](../examples/planning_vault.py) · [Relationship-map commands for Codex](../.agents/skills/brain-overview/SKILL.md)
 
 ## One task in two plans
+
+Use `plan-summary ID --include-exclusions` or `plan_read(action="summary", plan_id=ID, include_exclusions=true)` to reconcile distinct work items. `byKind` shows totals and confirmed completions by kind, including milestones. `excludedCompleted` is already included in completions. `excludedWork.items` lists reasons where recorded. Continue with `offset=excludedWork.nextOffset`. Counts cover all pages. Check `complete` and the revision.
 
 An area can hold notes and everyday tasks. Create a project when the work has a finite outcome, and attach its tasks to it. Choose the names and scope of your plans. A project task can belong both to a launch plan and to this week’s plan. You can add OKRs or reporting formats when needed. Both the Gantt chart and plan table show dates from the existing tasks.
 
