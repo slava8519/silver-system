@@ -40,6 +40,13 @@ def status(lab: Lab) -> dict[str, Any]:
 
 def dispatch(args: argparse.Namespace) -> dict[str, Any]:
     command = args.command
+    if command == "suite":
+        from suite import run_suite
+        doctor()
+        return run_suite(args.output, args.group, args.quick, args.jobs)
+    if command == "score" and args.truth:
+        from scenarios import grade
+        return grade(read(args.truth), read(args.answer))
     if command == "down" and not run_dir(args.run).exists():
         return {"id": args.run, "stopped": True, "absent": True}
     if command == "up":
@@ -57,10 +64,11 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
         from scenarios import score
         return score(lab, read(args.answer))
     if command == "run":
-        from acceptance import publish
-        from scenarios import run_case
-        case = secrets.choice(("regression", "dependency", "healthy", "unknown")) if args.case == "blind" else args.case
+        from scenarios import EXTENDED, run_case
+        pools = {"blind": ("regression", "dependency", "healthy", "unknown"), "challenge": EXTENDED}
+        case = secrets.choice(pools[args.case]) if args.case in pools else args.case
         result = run_case(lab, case, args.quick)
+        from acceptance import publish
         publish(lab, result)
         return result
     if command == "up":
@@ -82,19 +90,26 @@ def main() -> int:
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["doctor", "up", "status", "seed", "verify", "profile", "run",
-                                           "evidence", "score", "down"])
+                                           "evidence", "score", "suite", "down"])
     parser.add_argument("--run", default="demo", help="Short local lab ID. Default: demo")
     parser.add_argument("--purge", action="store_true", help="down only: discard this lab, volumes, images and data")
     parser.add_argument("--quick", action="store_true", help="Short integration smoke test instead of the full scenario")
-    parser.add_argument("--case", default="blind", choices=["blind", "regression", "dependency", "healthy", "unknown"])
+    from scenarios import CASES
+    parser.add_argument("--case", default="blind", choices=["blind", "challenge", *CASES])
     parser.add_argument("--answer", type=Path)
+    parser.add_argument("--truth", type=Path, help="score: archived truth.json instead of a current lab")
+    parser.add_argument("--output", type=Path, help="suite: new directory for results")
+    parser.add_argument("--group", choices=["extended", "basic", "all"], default="extended")
+    parser.add_argument("--jobs", type=int, choices=range(1, 5), default=2)
     args = parser.parse_args()
+    if args.command == "suite" and not args.output:
+        parser.error("suite requires --output NEW_DIRECTORY")
     if args.command == "score" and args.answer is None:
         parser.error("score requires --answer FILE")
     if args.purge and args.command != "down":
         parser.error("--purge is only valid for down")
     try:
-        if args.command == "status":
+        if args.command in ("status", "suite") or (args.command == "score" and args.truth):
             result = dispatch(args)
         elif args.command == "doctor":
             result = doctor()

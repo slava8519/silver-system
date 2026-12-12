@@ -20,7 +20,7 @@ class AcceptanceTests(unittest.TestCase):
         self.packet = dict(
             question=self.question,
             metrics=[dict(panel=title, series=[
-                dict(metric={"cart_size": group}, values=[[1767225610, value]]) for group in ("1", "8")
+                dict(metric={"cart_size": group}, values=[[1767225620, value]]) for group in ("1", "8")
             ]) for title, value in zip(PANELS, (0.025, 1))],
             sampledOrders=[dict(timestamp=start, request_id="q", service="orders", environment="shop-lab",
                                 cart_size=8, pricing_calls=1, instance="svc", commit_sha=phase["sha"])],
@@ -37,6 +37,13 @@ class AcceptanceTests(unittest.TestCase):
                 acceptance.check_signals(dict(self.packet, **{key: {} if key == "code" else []}), self.truth)
         for sample in ("NaN", 0.18):
             self.packet["metrics"][0]["series"][0]["values"][0][1] = sample
+            with self.assertRaises(ValueError):
+                acceptance.check_signals(self.packet, self.truth)
+
+    def test_transition_or_disjoint_metric_windows_do_not_prove_a_stable_phase(self) -> None:
+        point = self.packet["metrics"][0]["series"][0]["values"][0]
+        for timestamp in (1767225610, 1767225625):
+            point[0] = timestamp
             with self.assertRaises(ValueError):
                 acceptance.check_signals(self.packet, self.truth)
 

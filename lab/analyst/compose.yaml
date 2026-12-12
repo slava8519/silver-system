@@ -40,8 +40,12 @@ services:
         import os, secrets
         from pathlib import Path
         os.umask(0o077)
-        for folder in ("/logs", "/loki", "/alloy"):
+        for folder in ("/logs", "/loki", "/alloy", "/targets"):
             os.chown(folder, 10001, 10001)
+        # A previous down may have preserved this volume with the peers running.
+        targets = Path("/targets/peers.json")
+        targets.write_text("[]")
+        targets.chmod(0o644)
         password = Path("/grafana-keys/password")
         password.write_bytes(Path("/input/password").read_bytes())
         key = Path("/gitea-keys/key")
@@ -55,6 +59,7 @@ services:
       - logs:/logs
       - loki:/loki
       - alloy:/alloy
+      - targets:/targets
       - grafana-keys:/grafana-keys
       - gitea-keys:/gitea-keys
 
@@ -107,6 +112,7 @@ services:
     ports: ["127.0.0.1:${PROMETHEUS_PORT:-19090}:9090"]
     volumes:
       - ./telemetry/prometheus.yaml:/etc/prometheus/prometheus.yml:ro
+      - targets:/targets:ro
       - prometheus:/prometheus
 
   loki:
@@ -136,6 +142,7 @@ services:
     image: ${PRICING_IMAGE:-shop-lab-pricing:unseeded}
     command: [pricing]
     depends_on: *initialized
+    volumes: ["logs:/logs", "targets:/targets"]
     ports: ["127.0.0.1:${PRICING_PORT:-18081}:8080"]
     environment:
       <<: *shop-environment
@@ -166,8 +173,34 @@ services:
       ORDERS_URL: http://orders:8080
       RPS: "${RPS:-5}"
 
+  # Only peers.py starts these two internal services. Their logs use the same
+  # append-only files as the primary pair, with a different instance per row.
+  orders-peer:
+    <<: *shop
+    image: ${PEER_IMAGE:-shop-lab-orders:unseeded}
+    command: [orders]
+    depends_on:
+      pricing:
+        condition: service_healthy
+    environment:
+      <<: *shop-environment
+      PRICING_URL: http://pricing:8080
+
+  load-peer:
+    <<: *shop
+    image: ${LOAD_IMAGE:-shop-lab-load:unseeded}
+    command: [load]
+    depends_on:
+      orders-peer:
+        condition: service_healthy
+    environment:
+      <<: *shop-environment
+      ORDERS_URL: http://orders-peer:8080
+      RPS: "2"
+
 volumes:
   logs:
+  targets:
   loki:
   alloy:
   grafana:

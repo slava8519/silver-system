@@ -12,6 +12,9 @@ from lab.analyst.runtime import read
 
 
 class FakeLab:
+    def clear_peers(self) -> None:
+        pass
+
     def __init__(self, path: Path) -> None:
         self.path = path
         self.data = {"refs": {version: str(i) * 40 for i, version in enumerate("ANBC")}}

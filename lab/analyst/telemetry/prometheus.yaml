@@ -12,3 +12,13 @@ scrape_configs:
   - job_name: load
     static_configs:
       - targets: ["load:8080"]
+  # No optional scrape targets until the controller publishes a real peer.
+  - job_name: peers
+    file_sd_configs:
+      - files: ["/targets/peers.json"]
+        refresh_interval: 2s
+    relabel_configs:
+      - source_labels: [__address__]
+        regex: '(orders|load)-peer:8080'
+        target_label: job
+        replacement: '$1'

@@ -135,9 +135,10 @@ class Lab:
         sha = self.data.get("refs", {}).get(version, "unbuilt")
         return f"{self.project}/shop:{sha}"
 
-    def configure(self, version: str = "A", delay: int = 20, expose: bool = True) -> None:
+    def configure(self, version: str = "A", delay: int = 20, expose: bool = True,
+                  *, peer: str = "A", rps: int = 5) -> None:
         params = dict(self.data["images"], LAB_DIR=str(self.path), RUN_ID=self.project,
-                      DELAY_MS=str(delay), EXPOSE_REVISION=str(int(expose)), RPS="5",
+                      DELAY_MS=str(delay), EXPOSE_REVISION=str(int(expose)), RPS=str(rps), PEER_IMAGE=self.image(peer),
                       ORDERS_IMAGE=self.image(version), PRICING_IMAGE=self.image("A"), LOAD_IMAGE=self.image("A"))
         params.update({s.upper() + "_PORT": str(p) for s, p in self.data["ports"].items()})
         # Process environment takes precedence over --env-file. Refuse accidental overrides.
@@ -172,29 +173,37 @@ class Lab:
         bootstrap(self.path, self.compose, self.url("grafana"), self.url("gitea"))
 
     def seed(self) -> None:
-        from project import create_project
+        if __package__:
+            from .project import CHECKOUT_BRANCH, create_project
+        else:
+            from project import CHECKOUT_BRANCH, create_project
         password = (self.path / "secrets/gitea-admin").read_text().strip()
         token = base64.b64encode(f"shop:{password}".encode()).decode()
-        auth = dict(os.environ, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="http.extraHeader",
-                    GIT_CONFIG_VALUE_0="Authorization: Basic " + token, GIT_CONFIG_GLOBAL=os.devnull,
-                    GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
+        git = dict(PATH=os.environ.get("PATH", os.defpath), GIT_CONFIG_GLOBAL=os.devnull,
+                   GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0", GIT_CONFIG_COUNT="1",
+                   GIT_CONFIG_KEY_0="core.hooksPath", GIT_CONFIG_VALUE_0=os.devnull)
+        auth = dict(git, GIT_CONFIG_COUNT="2", GIT_CONFIG_KEY_1="http.extraHeader",
+                    GIT_CONFIG_VALUE_1="Authorization: Basic " + token)
         remote = self.url("gitea") + "/shop/orders.git"
         with tempfile.TemporaryDirectory(dir=self.path) as scratch:
             # Interrupting git init or a push must not poison subsequent up/seed.
             repo = Path(scratch) / "origin"
             refs = create_project(repo)
-            if self.data.get("refs", refs) != refs:
+            # An existing four-commit shop may acquire the additional branch.
+            # Any change to a previously recorded SHA still requires a new ID.
+            existing = self.data.get("refs", refs)
+            if existing != refs and existing != {key: refs[key] for key in ("A", "N", "B", "C")}:
                 raise ValueError("Исходники учебного магазина изменились. Выберите новый --run.")
             self.data["refs"] = refs
             self.save()
-            execute(["git", "push", remote, "main"], cwd=repo, env=auth)
+            execute(["git", "push", remote, "main", CHECKOUT_BRANCH], cwd=repo, env=auth)
             clean = Path(scratch) / "clean"
-            execute(["git", "clone", "--branch", "main", remote, str(clean)], env=auth)
-            for tag in ("A", "B", "N"):
+            execute(["git", "clone", "--template=", "--branch", "main", remote, str(clean)], env=auth)
+            for tag in ("A", "B", "N", "D", "X"):
                 sha = refs[tag]
-                execute(["git", "checkout", "--detach", sha], cwd=clean)
+                execute(["git", "checkout", "--detach", sha], cwd=clean, env=git)
                 execute([sys.executable, "-B", "-m", "unittest", "-v"], cwd=clean)
-                if execute(["git", "status", "--porcelain"], cwd=clean):
+                if execute(["git", "status", "--porcelain"], cwd=clean, env=git):
                     raise ValueError("Изменения в копии сборки.")
                 # The controller uses umask 077 for private state. Only the
                 # synthetic code inside the build context must be readable by
@@ -218,6 +227,16 @@ class Lab:
         if not vault.exists():
             execute([sys.executable, "examples/analyst_vault.py", str(vault)], cwd=ROOT)
         self.deploy("A")
+        self.clear_peers()
+
+    def clear_peers(self) -> None:
+        # A previous process may have been interrupted between two rollouts.
+        if self.dc("ps", "-aq", "orders-peer", "load-peer"):
+            if __package__:
+                from .peers import stop_peers
+            else:
+                from peers import stop_peers
+            stop_peers(self)
 
     def release(self, event: dict[str, Any]) -> None:
         script = "import sys;open('/logs/release.jsonl','a').write(sys.stdin.read())"
@@ -225,12 +244,12 @@ class Lab:
                 data=(json.dumps(dict(timestamp=utc(), environment="shop-lab", service="release",
                                       run_id=self.project, **event)) + "\n").encode())
 
-    def deploy(self, tag: str, delay: int = 20, expose: bool = True) -> None:
-        self.configure(tag, delay, expose)
+    def deploy(self, tag: str, delay: int = 20, expose: bool = True, *, rps: int = 5) -> None:
+        self.configure(tag, delay, expose, rps=rps)
         self.dc("up", "-d", "--no-deps", "pricing")
         ready(self.url("pricing") + "/ready")
         sha = self.data["refs"][tag]
-        event = dict(component="orders", previous_sha=self.data.get("active"), commit_sha=sha,
+        event = dict(component="orders", target="orders:8080", previous_sha=self.data.get("active"), commit_sha=sha,
                      pricing_delay_ms=delay, image_id=execute(
                          ["docker", "image", "inspect", "--format", "{{.Id}}", self.image(tag)]))
         if expose:
@@ -252,6 +271,7 @@ class Lab:
         if expose:
             self.release(dict(event, status="ready", instance=report["instance"]))
         self.data["active"] = sha
+        self.data["instance"] = report["instance"]
         self.save()
 
     def down(self, purge: bool) -> None:
@@ -264,7 +284,7 @@ class Lab:
         self.dc("down", *(["--volumes"] if purge else []))
         if not purge:
             return
-        for tag in ("A", "B", "N"):
+        for tag in ("A", "B", "N", "D", "X"):
             if tag not in self.data.get("refs", {}):
                 continue
             image = self.image(tag)

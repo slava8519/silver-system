@@ -7,6 +7,7 @@ from pathlib import Path
 
 TEMPLATE = Path(__file__).with_name("app")
 FILES = ("orders.py", "service.py", "telemetry.py", "README.md", "Dockerfile", "test_orders.py")
+CHECKOUT_BRANCH = "checkout-api"
 
 
 def _git(directory: Path, *args: str, minute: int = 0) -> str:
@@ -40,10 +41,9 @@ def _edit(path: Path, old: str, new: str) -> None:
 
 
 def create_project(directory: Path) -> dict[str, str]:
-    """Seed an empty directory with four ordinary commits and return their SHAs.
+    """Seed an empty directory with a main line and an independent checkout branch.
 
-    The scenario names live only in the controller. No tags, branch names, diffs
-    or answers from the controller are included in the repository.
+    The scenario names and grading keys live only in the controller.
     """
     folder = Path(directory)
     if folder.is_symlink() or (folder.exists() and (not folder.is_dir() or any(folder.iterdir()))):
@@ -67,4 +67,15 @@ def create_project(directory: Path) -> dict[str, str]:
     record("B", "Update the pricing integration")
     _edit(folder / "orders.py", '"""Prices in whole cents."""', '"""Cart pricing.\n\nAmounts are in whole cents.\n"""')
     record("C", "Document the unit for checkout amounts")
+    # Keep the original history intact. This branch diverges before the
+    # pricing change on main, so orders.py still processes a whole cart.
+    _git(folder, "checkout", "-b", CHECKOUT_BRANCH, revisions["N"])
+    _edit(folder / "service.py", 'result["total"] = price_cart(items, quote)',
+          'price_cart(items, quote)\n                    result["total"] = price_cart(items, quote)')
+    record("D", "Revise checkout processing")
+    _edit(folder / "service.py", "commit_sha=t.sha, ready=True)", 'commit_sha=t.sha, ready=t.service != "orders")')
+    _edit(folder / "service.py", "self.send_body(200, json.dumps(data).encode())",
+          'self.send_body(200 if data["ready"] else 503, json.dumps(data).encode())')
+    record("X", "Adjust service status response")
+    _git(folder, "checkout", "main")
     return revisions

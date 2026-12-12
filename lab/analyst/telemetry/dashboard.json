@@ -404,7 +404,99 @@
             "type": "prometheus",
             "uid": "shop-prom"
           },
-          "legendFormat": "{{job}}",
+          "legendFormat": "{{instance}}",
+          "range": true,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Orders · p95 by target",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "shop-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, cart_size, instance) (rate(orders_request_duration_seconds_bucket{environment=\"shop-lab\",route=\"/orders\"}[15s])))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "shop-prom"
+          },
+          "legendFormat": "{{instance}} · items {{cart_size}}",
+          "range": true,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Order traffic by target",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "shop-prom"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (cart_size, instance) (rate(orders_requests_total{environment=\"shop-lab\"}[15s]))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "shop-prom"
+          },
+          "legendFormat": "{{instance}} · items {{cart_size}}",
           "range": true,
           "editorMode": "code"
         }

@@ -153,6 +153,10 @@ def validate(source: str, name: str, args: dict[str, Any], window: dict[str, Any
             raise ValueError("Use sha (not ref) for a file or commit, base/head for compare. Use full 40-digit SHAs.")
         if name == "get_file_contents" and not re.fullmatch(r"[a-zA-Z0-9_-]+(?:\.(?:py|md))?", args.get("path", "")):
             raise ValueError("Use a shop source file")
+        if name == "get_file_contents" and args.get("with_lines") and args["path"] in ("service.py", "telemetry.py"):
+            start, end = args.get("start_line", 1), args.get("end_line")
+            if type(start) is not int or type(end) is not int or not 1 <= start <= end < start + 60:
+                raise ValueError("For long numbered files request start_line and end_line, at most 60 lines per call")
         return
     if name == "get_dashboard_panel_queries":
         if args.get("uid") != "orders-latency":
@@ -219,6 +223,7 @@ class Reader:
             result["instructions"] = ("Read-only synthetic shop-lab. Events use UTC, service=orders, pricing, release. "
                                       "Dashboard orders-latency, shop-prom (range, stepSeconds>=5), shop-loki "
                                       "(limit<=50), shop/orders (sha for files, base/head for compare, 40 hex digits). "
+                                      "For long numbered files use start_line and end_line (up to 60 lines). "
                                       "Use only the requested interval.")
         elif method == "tools/list":
             result["tools"] = [t for t in result["tools"] if t["name"] in TOOLS[self.source]]

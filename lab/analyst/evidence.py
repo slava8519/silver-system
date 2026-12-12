@@ -20,21 +20,25 @@ else:
     from runtime import read, utc
 
 PANELS = ("Orders · p95", "Pricing calls per successful order", "Pricing · p95",
-          "Order traffic", "Client latency · p95", "Non-2xx responses and delivery errors")
+          "Order traffic by target", "Orders · p95 by target", "Non-2xx responses and delivery errors")
 
 
 def sample_logs(client: Stdio, start: datetime, end: datetime) -> list[dict[str, Any]]:
     fmt = lambda value: value.isoformat(timespec="milliseconds").replace("+00:00", "Z")
     # Keep whole records, including SHA, for a few reproducible request examples.
     samples = []
-    for fraction in (0.14, 0.39, 0.62, 0.92):
+    for fraction in (0.16, 0.43, 0.62, 0.91):
         bound = start + (end - start) * fraction
         payload = client.call("query_loki_logs", datasourceUid="shop-loki",
                               logql='{service="orders",environment="shop-lab"} | json | cart_size="8"',
                               startRfc3339=fmt(max(bound - timedelta(seconds=5), start)),
-                              endRfc3339=fmt(bound), limit=1)
+                              endRfc3339=fmt(bound), limit=7)
+        seen = set()
         for row in json.loads(payload)["data"]:
-            samples.append(json.loads(row["line"]))
+            record = json.loads(row["line"])
+            if record["instance"] not in seen and record["status"] == 200:
+                samples.append(record)
+                seen.add(record["instance"])
     return samples
 
 
@@ -51,6 +55,10 @@ def observations(metrics: Stdio, question: dict[str, Any], step: int) -> list[di
             query = " or ".join(
                 f'label_replace(({row["query"]}), "panel_ref", "{row["refId"]}", "__name__", ".*")'
                 for row in targets)
+        if title == "Order traffic by target":
+            # A rejected process has no order counters. Keep scrape health
+            # separately labelled so a missing target cannot look like zero.
+            query += ' or label_replace(up{job="orders"}, "panel_ref", "availability", "__name__", ".*")'
         raw = metrics.call("query_prometheus", datasourceUid="shop-prom", expr=query, queryType="range",
                            startTime=question["start"], endTime=question["end"], stepSeconds=step)
         rows = json.loads(raw)["data"]
@@ -60,6 +68,8 @@ def observations(metrics: Stdio, question: dict[str, Any], step: int) -> list[di
                 if pair[1] not in ("NaN", "+Inf", "-Inf"):
                     pair[1] = round(float(pair[1]), 6)
         legends = {row["refId"]: row.get("legendFormat", "") for row in targets}
+        if title == "Order traffic by target":
+            legends["availability"] = "Scrape target availability (up), 1 = success"
         output.append(dict(panel=title, expression=query, legends=legends, stepSeconds=step, series=rows))
     return output
 
@@ -75,9 +85,12 @@ def code_samples(client: Stdio, samples: list[dict[str, Any]]) -> dict[str, Any]
         answer["comparison"] = dict(base=versions[0], head=versions[1],
                                     commits_in_range=[c["sha"] for c in result["commits"]])
     for sha in versions[:2]:
-        body = json.loads(client.call("get_file_contents", owner="shop", repo="orders", path="orders.py",
-                                      sha=sha, with_lines=True))
-        answer["files"].append(dict(sha=sha, path="orders.py", lines=json.loads(body["content"])))
+        # Inspect the request handler as well as the price calculation. Limit
+        # the long source file to the code handling POST requests.
+        for path, bounds in (("orders.py", {}), ("service.py", {"start_line": 80, "end_line": 127})):
+            body = json.loads(client.call("get_file_contents", owner="shop", repo="orders", path=path,
+                                          sha=sha, with_lines=True, **bounds))
+            answer["files"].append(dict(sha=sha, path=path, lines=json.loads(body["content"])))
     return answer
 
 
@@ -98,6 +111,7 @@ def collect(directory: Path) -> dict[str, Any]:
         if len(ids) != 1:
             raise RuntimeError("Ambiguous environment")
         card = json.loads(brain.call("record_get", id=ids[0]["id"]))
+        card.pop("_path", None)
         if "environment/v1" not in card["aliases"] or "shop-lab" not in card["aliases"]:
             raise RuntimeError("Not a shop-lab environment")
         step = max(5, int((end - start).total_seconds() // 28))
