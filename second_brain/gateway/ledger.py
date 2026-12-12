@@ -18,6 +18,7 @@ from .accounting import (
     record_traffic,
 )
 from .accounting import maintain as maintain
+from .local import check_investigation
 from .store import bound_manifest, transaction
 
 _POLICY_REASONS = {"policy", "schema", "arguments", "window", "rows", "scope", "query", "session_budget"}
@@ -26,9 +27,8 @@ _ERROR = "invalid_lease"
 
 
 def _lookup(
-    db: sqlite3.Connection, revision: str, source: str, tool: str
+    manifest: dict[str, Any], revision: str, source: str, tool: str
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    manifest = bound_manifest(db)
     if manifest["revision"] != revision:
         raise ValueError("stale_profile")
     for item in manifest["sources"]:
@@ -82,7 +82,7 @@ def _decision(
 
 def reserve(
     home: Path, revision: str, source: str, tool: str, fingerprint: str,
-    *, legacy_fingerprints: tuple[str, ...] = (),
+    *, legacy_fingerprints: tuple[str, ...] = (), local_session: str | None = None,
 ) -> str:
     """Reserve by source, upstream operation and arguments. Only the public alias is logged.
 
@@ -95,8 +95,11 @@ def reserve(
     if any(type(value) is not str or not catalog.DIGEST.fullmatch(value) for value in fingerprints):
         raise ValueError("invalid_fingerprint")
     with transaction(home) as db:
-        group, operation = _lookup(db, revision, source, tool)
+        manifest = bound_manifest(db)
+        group, operation = _lookup(manifest, revision, source, tool)
         now = time.time()
+        if "local" in manifest:
+            check_investigation(db, manifest, local_session, now)
         maintain(db, now)
         reason = _decision(db, now, group, source, fingerprints, operation["cost"])
         if reason:
@@ -118,7 +121,7 @@ def reject(home: Path, revision: str, source: str, tool: str, reason: str) -> No
     """Record a policy refusal only for an explicitly published route."""
     with transaction(home) as db:
         try:
-            _lookup(db, revision, source, tool)
+            _lookup(bound_manifest(db), revision, source, tool)
         except ValueError as exc:
             if str(exc) in ("unknown_tool", "stale_profile"):
                 return

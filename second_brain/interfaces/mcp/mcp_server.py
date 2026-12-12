@@ -18,8 +18,10 @@ import webbrowser
 
 from . import mcp_extensions, tool_registry
 from .mcp_arguments import validate_dry_run
+from .mcp_planning_common import CascadeArguments
+from ..gateway_guard import gateway_binding
 from ..web import web_language, webserver
-from ...core.api import vault_language
+from ...core.api import ConflictError, vault_language
 from ...people.api import build_server_instructions
 from ...planning import api as planning
 from .mcp_schemas import (
@@ -43,6 +45,7 @@ class SecondBrainMCPServer:
 
     def __init__(self, vault_root: str | Path, *, lang: str | None = None, web_port: int = 0) -> None:
         self.root = Path(vault_root).expanduser().absolute().resolve()
+        self.binding = gateway_binding(self.root)
         if lang is not None and lang not in web_language.LANGUAGES:
             raise ValueError("Choose English (en) or Russian (ru).")
         if type(web_port) is not int or not 0 <= web_port <= 65535:
@@ -97,6 +100,7 @@ class SecondBrainMCPServer:
                         port=self.web_port,
                         mode="work",
                         language=lang or self.lang,
+                        binding=self.binding,
                     )
                 except OSError as exc:
                     if self.web_port != 0 and exc.errno == errno.EADDRINUSE:
@@ -105,6 +109,7 @@ class SecondBrainMCPServer:
                             port=0,
                             mode="work",
                             language=lang or self.lang,
+                            binding=self.binding,
                         )
                         port_fallback = True
                     else:
@@ -210,7 +215,18 @@ class SecondBrainMCPServer:
             )
         return payload
 
-    def call_tool(self, name: str, arguments: Any) -> dict[str, Any]:
+    def _tool_error(self, message: str, exc: Exception | None = None) -> dict[str, Any]:
+        reply: dict[str, Any] = {"content": [{"type": "text", "text": message}], "isError": True}
+        if self.binding is not None:
+            category = "refused"
+            if isinstance(exc, ConflictError):
+                category = "conflict"
+            elif isinstance(exc, (OSError, sqlite3.Error, TypeError, UnicodeError)):
+                category = "technical"
+            reply["_meta"] = {"second-brain/error": category}
+        return reply
+
+    def call_tool(self, name: str, arguments: Any, *, meta: Any = None) -> dict[str, Any]:
         handlers = tool_registry.build_tool_handlers(
             self.root,
             default_lang=self.lang,
@@ -220,28 +236,28 @@ class SecondBrainMCPServer:
         )
         handler = handlers.get(name)
         if handler is None:
-            return {
-                "content": [{"type": "text", "text": f"Unknown tool: {name}"}],
-                "isError": True,
-            }
+            return self._tool_error(f"Unknown tool: {name}")
         try:
             args = require_dict(arguments)
             validate_dry_run(name, args)
+            if self.binding and args.get("action") == "close_with_cascade":
+                args = CascadeArguments(args, meta)
             with redirect_stdout(sys.stderr):
                 result = handler(args)
             if not isinstance(result, dict):
                 result = {"result": result}
-            return {
+            revision = result.pop("cascadeRevision", None) if isinstance(args, CascadeArguments) else None
+            reply: dict[str, Any] = {
                 "content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False, separators=(",", ":"))}],
                 "structuredContent": result,
                 "isError": False,
             }
+            if revision:
+                reply["_meta"] = {"second-brain/cascade": revision}
+            return reply
         except (ValueError, FileNotFoundError, OSError, sqlite3.Error, UnicodeError, TypeError) as exc:
             message = format_error(exc, self._effective_lang())
-            return {
-                "content": [{"type": "text", "text": message}],
-                "isError": True,
-            }
+            return self._tool_error(message, exc)
 
     def handle_message(self, raw_line: str) -> dict[str, Any] | None:
         if not raw_line.strip():
@@ -265,6 +281,7 @@ class SecondBrainMCPServer:
         if not has_id:
             return None
 
+        restricted = self.binding is not None and self.binding.restricted
         if method == "initialize":
             client_version = params.get("protocolVersion") if isinstance(params, dict) else None
             protocol = (
@@ -272,16 +289,15 @@ class SecondBrainMCPServer:
                 if client_version in SUPPORTED_PROTOCOL_VERSIONS
                 else SUPPORTED_PROTOCOL_VERSIONS[0]
             )
-            result = {
+            result: dict[str, Any] = {
                 "protocolVersion": protocol,
-                "capabilities": {
-                    "tools": {"listChanged": False},
-                    "resources": {"subscribe": False, "listChanged": False},
-                    "prompts": {"listChanged": False},
-                },
+                "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
-                "instructions": build_server_instructions(self.root, SERVER_INSTRUCTIONS),
             }
+            if not restricted:
+                result["capabilities"]["resources"] = {"subscribe": False, "listChanged": False}
+                result["capabilities"]["prompts"] = {"listChanged": False}
+                result["instructions"] = build_server_instructions(self.root, SERVER_INSTRUCTIONS)
             return {"jsonrpc": "2.0", "id": req_id, "result": result}
 
         if method == "ping":
@@ -290,13 +306,16 @@ class SecondBrainMCPServer:
         if method == "tools/list":
             return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": tool_definitions()}}
 
+        if restricted and (method != "tools/call" or not isinstance(params, dict) or params.get("name") != "record_get"):
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": "Method not found"}}
+
         if method == "tools/call":
             if not isinstance(params, dict) or not isinstance(params.get("name"), str):
                 return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "Invalid params"}}
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
-                "result": self.call_tool(params["name"], params.get("arguments")),
+                "result": self.call_tool(params["name"], params.get("arguments"), meta=params.get("_meta")),
             }
 
         if method == "resources/list":
@@ -362,6 +381,8 @@ def serve_stdio(
         while True:
             line = in_stream.readline()
             if not line:
+                break
+            if server.binding is not None and not server.binding.current():
                 break
             response = server.handle_message(line)
             if response is not None:

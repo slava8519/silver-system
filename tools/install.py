@@ -332,26 +332,30 @@ class Plan:
 
     def configure(self, first_install, language):
         instructions = (
-            "# Второй мозг\n\nРабочее хранилище — папка с этим файлом. Выбирай навыки из "
-            "`.agents/skills/` и читай соответствующий `SKILL.md`. Если к хранилищу подключён "
-            "MCP-сервер `second-brain`, используй его инструменты напрямую. Иначе используй "
-            "установленный CLI `second-brain --vault .` (или `python3 -m second_brain --vault .`, "
-            "если `second-brain` не в `PATH`; не обходи поиск через `rg`/`grep`). "
-            "Пути записей отсчитывай от корня хранилища.\n\n"
-            "**Граница приватности:** никогда не читай `People/*.md` и `Settings/Owner.md` напрямую "
-            "через `read_file`, `cat`, `grep` или `rg` — всегда используй `people_read` "
-            "(`personal=false` по умолчанию) или CLI `people` / `person` / `owner-context` / `person-review`.\n")
+            "# Второй мозг\n\nРабочее хранилище — папка с этим файлом. Выбирай навыки из `.agents/skills/` "
+            "и читай соответствующий `SKILL.md`. Используй разрешённые для этого хранилища инструменты "
+            "`second-brain-gateway` с учётом префикса клиента. Прямой MCP `second-brain` доступен в отдельной "
+            "установке без Gateway. При отказе, потере связи или устаревшем профиле остановись и объясни, "
+            "как восстановить доступ. Не обходи Gateway. При неизвестном исходе записи сверь ID и ревизию "
+            "без автоматического повтора. Только в автономном режиме используй `second-brain --vault .` "
+            "или `python3 -m second_brain --vault .`. Пути записей отсчитывай от корня хранилища.\n\n"
+            "**Граница приватности** — никогда не читай `People/*.md` и `Settings/Owner.md` напрямую через "
+            "`read_file`, `cat`, `grep` или `rg`. Используй `people_read` (`personal=false` по умолчанию) "
+            "или автономный CLI `people` / `person` / `owner-context` / `person-review`.\n"
+        )
         if language == "en":
             instructions = (
-                "# Second Brain\n\nThis folder is the working vault. Choose a skill in `.agents/skills/` "
-                "and read its `SKILL.md`. When the `second-brain` MCP server is connected for this vault, "
-                "use its MCP tools directly. Otherwise fall back to the installed CLI "
-                "`second-brain --vault .` (or `python3 -m second_brain --vault .` if `second-brain` is not "
-                "in `PATH`; avoid ad-hoc `rg`/`grep`). "
+                "# Second Brain\n\nThis folder is the working vault. Choose a skill in `.agents/skills/` and read its `SKILL.md`. "
+                "Use the allowed `second-brain-gateway` tools for this vault, including any client prefix. "
+                "Use the direct `second-brain` MCP only in a separate setup without Gateway. "
+                "If Gateway refuses a call, disconnects or reports a stale profile, stop and explain how to restore access. "
+                "Never bypass it or automatically retry a write with an unknown outcome. Check the ID and revision first. "
+                "Only in standalone mode use `second-brain --vault .` or `python3 -m second_brain --vault .`. "
                 "Resolve record paths from the vault root.\n\n"
-                "**Privacy barrier:** never read `People/*.md` or `Settings/Owner.md` directly via "
-                "`read_file`, `cat`, `grep`, or `rg` — always use `people_read` (`personal=false` by default) "
-                "or CLI `people` / `person` / `owner-context` / `person-review`.\n")
+                "**Privacy barrier** — never read `People/*.md` or `Settings/Owner.md` directly via `read_file`, `cat`, "
+                "`grep` or `rg`. Use `people_read` (`personal=false` by default) or the standalone CLI "
+                "`people` / `person` / `owner-context` / `person-review`.\n"
+            )
         self.instruction(
             "AGENTS.md",
             instructions.encode("utf-8"),

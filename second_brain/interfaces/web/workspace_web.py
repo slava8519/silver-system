@@ -197,6 +197,12 @@ def post_workspace_route(
     language: str,
 ) -> tuple[int, dict[str, Any]] | None:
     if path == "/api/gateway":
+        if (data.keys() == {"operation", "revision"}
+                or (data.keys() == {"operation", "revision", "confirmation"} and type(data["confirmation"]) is str)):
+            return 200, gateway.review(
+                gateway.default_home(), vault.root, data["revision"], data["operation"],
+                confirmation=data.get("confirmation"),
+            )
         if data.keys() != {"source", "paused", "revision"}:
             raise ValueError("Проверьте источник, состояние и версию подключений.")
         return 200, gateway.pause(gateway.default_home(), vault.root, data["source"], data["paused"], data["revision"])
@@ -239,7 +245,9 @@ def get_workspace_route(
 ) -> tuple[int, dict[str, Any]] | None:
     root = vault.root
     if path == "/api/gateway":
-        return 200, gateway.status(gateway.default_home(), root)
+        if params.get("inspect") == "1":
+            return 200, gateway.project_checks(gateway.default_home(), root)
+        return 200, gateway.status(gateway.default_home(), root, include_binding=True)
     if path == "/api/workspace/context":
         return 200, cast("dict[str, Any]", vault.context(directions=params.get("directions") == "1"))
     if path == "/api/workspace":

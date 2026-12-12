@@ -4,6 +4,8 @@ import {environmentsURL, environmentKeys} from "../shared/environment.js";
 import {showToast} from "../shared/toast.js";
 import {preparePlan, confirmToggle, validSourceKey} from "./actions.js";
 import {access, activity, badge, groupLimits, journal, permissions} from "./status.js";
+import {localPanel} from "./local.js";
+import {checkButton} from "./setup.js";
 
 const primary = "button button-primary";
 const secondary = "button button-secondary";
@@ -14,15 +16,20 @@ function setupButton(context) {
   return add;
 }
 
-function firstRun(setup) {
+function firstRun(setup, context, bindingRequired) {
   const panel = node("section", "work-panel gateway-empty");
   const guide = node("div");
+  const actions = node("div", "work-tools");
+  setup.className = secondary;
+  actions.append(checkButton(context, true), setup);
   guide.append(node("h2", "work-heading", uiText("Один вход для всех MCP")),
-    node("p", "", uiText("К этому хранилищу пока не привязан профиль Gateway. Шлюз проверяет запросы до отправки и делит лимиты между чатами.")), setup);
+    node("p", "", bindingRequired
+      ? uiText("Привязка потеряна. Проверьте путь к исходному хранилищу и повторно активируйте проверенную ревизию.")
+      : uiText("Начните с локальных заметок, планов и веба. Внешние источники и карточка окружения необязательны.")), actions);
   const steps = node("ol", "gateway-steps");
   for (const [title, body] of [
-    [uiText("Выберите источник"), uiText("Подготовьте запрос для ИИ-клиента. Достаточно ключа и типа данных.")],
-    [uiText("Сверьте правила"), uiText("Попросите проверить разрешённые операции и отказ на широком запросе без обращения к серверу.")],
+    [uiText("Проверить установку"), uiText("Сверьте версии обеих программ и настройки проекта.")],
+    [uiText("Посмотреть изменения"), uiText("Убедитесь, что план отключает прямой сервер и сохраняет остальные подключения. Сохраните квитанцию для отката.")],
     [uiText("Подключите Gateway"), uiText("Согласуйте профиль в чате. Оставьте в клиенте один шлюз, затем обновите этот экран.")],
   ]) {
     const row = node("li");
@@ -128,15 +135,19 @@ function draw(view, state, context) {
   view.replaceChildren(header, meta, alert);
   if (record) view.append(scopePanel(record, missing));
   if (!state.configured) {
-    view.append(firstRun(setup));
+    view.append(firstRun(setup, context, state.bindingRequired));
     return;
+  }
+  const save = payload => context.api("gateway", payload, vault.binding);
+  if (state.local && !record) {
+    view.append(localPanel(state, context, save));
+    if (!matches.length) return;
   }
   if (!matches.length) {
     view.append(node("p", "muted", uiText("В профиле нет совпадений с этой карточкой.")));
     return;
   }
   const layout = node("div", "gateway-layout");
-  const save = payload => context.api("gateway", payload, vault.binding);
   layout.append(picker(matches, selected, record?.id), selected
     ? sourceDetail(state, selected, record?.id, save, result => {
       apply(result, "toggle-access");
@@ -177,6 +188,8 @@ export async function gatewayPage(view, params, api) {
     trigger.disabled = true;
     const toggle = view.querySelector('[data-action="toggle-access"]');
     if (toggle) toggle.disabled = true;
+    const local = view.querySelector('[data-action="toggle-local"]');
+    if (local) local.disabled = true;
     try {
       const {state, record} = await snapshot();
       context.record = record;

@@ -228,9 +228,15 @@ class Profile(Strict):
                 raise ValueError("scope")
         return self
 
+    def resolve(self, name: str) -> tuple[str, str, Rule]:
+        for source, spec in self.sources.items():
+            for tool, rule in spec.tools.items():
+                if name == source + "__" + tool:
+                    return source, tool, rule
+        raise ValueError("scope")
+
     def rule(self, name: str) -> Rule:
-        source, tool = name.split("__", 1)
-        return self.sources[source].tools[tool]
+        return self.resolve(name)[2]
 
     def manifest(self, revision: str) -> dict[str, Any]:
         sources = []

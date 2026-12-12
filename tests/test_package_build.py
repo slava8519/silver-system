@@ -13,6 +13,7 @@ from urllib.parse import unquote, urlsplit
 from zipfile import ZipFile
 
 from second_brain.core import storage
+from second_brain.vault.skills_install import install_skills
 from tools import build_package, install
 
 
@@ -20,6 +21,34 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class PackageBuildTests(unittest.TestCase):
+    def test_gateway_instructions_match_both_installers_without_rewriting_local_rules(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            package = root / "package"
+            with ZipFile(ROOT / "dist/second-brain.zip") as archive:
+                archive.extractall(package)
+            for language in ("ru", "en"):
+                with self.subTest(language=language):
+                    target = root / ("zip-" + language)
+                    subprocess.run([sys.executable, str(package / "install.py"), str(target), "--lang", language],
+                                   cwd=root, check=True, capture_output=True)
+                    vault = storage.initialize(root / ("core-" + language), language=language)
+                    self.assertEqual(install_skills(vault, language=language)["skillsCount"], 15)
+                    for name in ("AGENTS.md", "CLAUDE.md", install.BASE):
+                        self.assertEqual((vault / name).read_bytes(), (target / name).read_bytes())
+                    self.assertIn(b"second-brain-gateway", (vault / "AGENTS.md").read_bytes())
+                    for skill in (vault / ".agents/skills").glob("*/SKILL.md"):
+                        text = skill.read_text(encoding="utf-8")
+                        self.assertIn("second-brain-gateway", text, skill)
+                        self.assertIn("префикс", text, skill)
+                        self.assertNotIn("когда MCP недоступен", text, skill)
+                    for name in ("AGENTS.md", "CLAUDE.md"):
+                        with (vault / name).open("ab") as stream:
+                            stream.write(b"\nOwner rule\n")
+                    self.assertEqual(install_skills(vault, language=language)["filesChanged"], 0)
+                    for name in ("AGENTS.md", "CLAUDE.md"):
+                        self.assertTrue((vault / name).read_bytes().endswith(b"Owner rule\n"))
+
     def test_distributed_skills_zip_matches_current_sources(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary) / "rebuilt.zip"

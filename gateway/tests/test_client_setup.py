@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -52,6 +53,59 @@ class SetupTest(unittest.TestCase):
                 reply = await client.call_tool("notes__find", params)
                 self.assertFalse(reply.isError)
                 self.assertEqual(len(reply.structuredContent["items"]), 3)
+
+    async def verify_daily(self, entry: dict, note: str | None) -> str:
+        params = StdioServerParameters(command=entry["command"], args=entry["args"], cwd=self.project, env=self.env)
+        async with asyncio.timeout(30), stdio_client(params) as streams, ClientSession(*streams) as client:
+            await client.initialize()
+            catalog = await client.list_tools()
+            self.assertEqual(len(catalog.tools), 21)
+            if note is None:
+                saved = await client.call_tool("record_write", dict(
+                    action="create", title="Пример", type="note", body="Сверить этот текст.", request_id="example",
+                ))
+                self.assertFalse(saved.isError)
+                note = saved.structuredContent["id"]
+            reply = await client.call_tool("record_get", dict(id=note))
+            self.assertFalse(reply.isError)
+            self.assertEqual(reply.structuredContent["id"], note)
+            self.assertIn("Сверить этот текст.", reply.structuredContent["body"])
+            return note
+
+    def test_daily_migration_uses_each_native_file_and_reopens_new_note_after_rollback(self) -> None:
+        self.run_command("-m", "second_brain", "--vault", self.vault, "init", "--with-skills")
+        installed = self.vault / EDITOR.relative_to(ROOT)
+        self.folder.mkdir(mode=0o700)
+        snapshot, change, direct = (self.folder / name for name in ("local.lock", "change.json", "direct.json"))
+        preview = self.cli("prepare", "--vault", self.vault, "--out", snapshot, "--core-python", sys.executable)
+        revision = preview["revision"]
+        self.cli("activate", "--vault", self.vault, "--lock", snapshot, "--revision", revision)
+        self.cli("client", "--revision", revision, "--environment", "daily", "--out", change)
+        direct.write_text(json.dumps({"changes": [{
+            "name": "second-brain", "op": "add", "command": sys.executable,
+            "args": ["-I", "-m", "second_brain.mcp_server", "--vault", str(self.vault)],
+        }]}))
+        note = None
+        for client in ("codex", "claude", "antigravity"):
+            editor = (installed, "--client", client, "--project", self.project)
+            plan = self.run_command(*editor, "plan", direct)
+            self.run_command(*editor, "apply", direct, "--plan", plan["plan"])
+            path = Path(plan["config"])
+            before = path.read_bytes()
+            switch = (*editor, "switch", change, "--vault", self.vault)
+            migration = self.run_command(*switch)
+            result = self.run_command(*switch, "--plan", migration["plan"])
+            self.assertFalse(self.run_command(*switch)["changed"])
+            enabled = [s["name"] for s in self.run_command(*editor, "list")["servers"] if s["enabledInFile"]]
+            self.assertEqual(enabled, ["second-brain-gateway"])
+            for name in ("second-brain-gateway", "second-brain"):
+                if name == "second-brain":
+                    undo = (*editor, "rollback", result["receipt"])
+                    self.run_command(*undo, "--plan", self.run_command(*undo)["plan"])
+                    self.assertEqual(path.read_bytes(), before)
+                data = path.read_text(encoding="utf-8")
+                servers = tomllib.loads(data)["mcp_servers"] if client == "codex" else json.loads(data)["mcpServers"]
+                note = asyncio.run(self.verify_daily(servers[name], note))
 
     def test_from_policy_to_single_connection_and_pause(self) -> None:
         self.run_command(ROOT / "examples/analyst_vault.py", self.vault)

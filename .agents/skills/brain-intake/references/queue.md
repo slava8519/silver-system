@@ -1,6 +1,6 @@
 # Обход новых входящих
 
-Предпочитай MCP-инструменты `second-brain` (`inbox_manage`, `people_manage`, `record_get`, `vault_check`); к CLI (`second-brain --vault "$VAULT" ...` / `python3 -m second_brain --vault "$VAULT" ...`) обращайся только если MCP не подключён. Содержательный заголовок Markdown передавай со своим номером строки; название, которое служит только подписью, можно отметить действием `context`.
+Предпочитай инструменты разрешённого сервера MCP (`inbox_manage`, `people_manage`, `record_get`, `vault_check`); к CLI (`second-brain --vault "$VAULT" ...` / `python3 -m second_brain --vault "$VAULT" ...`) обращайся только в явно автономной установке. Содержательный заголовок Markdown передавай со своим номером строки; название, которое служит только подписью, можно отметить действием `context`.
 
 Для источника со статусом `remaining` владелец уже сохранил факты по выбранным строкам. Прочитай `inbox_manage(action="original", source_id=SOURCE_ID, remaining=true, limit=20)` (CLI: `original SOURCE_ID --remaining --limit 20`), подставляя `start=nextStart` для следующей страницы. Номера строк относятся к сохранённому оригиналу; передай в `inbox_manage(action="apply", ...)` решения только для оставшихся строк.
 

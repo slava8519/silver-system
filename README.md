@@ -18,7 +18,7 @@ Second Brain is a local-first Markdown knowledge base, planning workspace, and M
 
 ## Key capabilities
 
-- **One connection for external MCP tools.** The optional [Second Brain Gateway](gateway/README.md) exposes approved operations through a single client entry. Review shared quotas, pause a source or prepare policy changes in **Connections** with [brain-gateway](.agents/skills/brain-gateway/SKILL.md).
+- **One Gateway for everyday work.** [Connect the vault](docs/macos-setup.md#one-gateway-for-the-vault) for local reads, writes and the dashboard. Start a separate restricted investigation to look up an approved source context and opt into external reads. [Gateway permissions and recovery](gateway/README.md) · [Client setup and rollback](.agents/skills/brain-environment/references/clients.md)
 - **Digital environments.** Use [Cards → Environments](docs/guide.en.md#environments-in-the-dashboard) or ask [brain-environment](.agents/skills/brain-environment/SKILL.md) to create and edit an environment. Link projects, group documents and describe how to match observations across sources. External sources are optional. [Client configuration and rollback](.agents/skills/brain-environment/references/clients.md) cover Codex, Claude Code and Antigravity.
 - **Source context.** Keep [resource hints](docs/guide.en.md#source-context) per environment and MCP source. A single source can cover multiple Grafana instances, dashboards, logs or repositories. [Starting policy](gateway/README.md#стартовая-политика) · [Calibration on Kubernetes](lab/analyst/CALIBRATION.md)
 - **Cross-source analysis.** Compare notes directly, or prepare a question in an environment and review the prompt before pasting it into your AI client. [brain-analyze](.agents/skills/brain-analyze/SKILL.md) checks evidence in the selected scope. Save a separate analysis with source lines in the dashboard or through [brain-record](.agents/skills/brain-record/SKILL.md). Try [three local examples](docs/guide.en.md#digital-environments-and-the-analyst) or run the separate [Git, metrics and logs lab](lab/analyst/README.md).
@@ -55,11 +55,11 @@ The last command starts the local dashboard. Open the printed address and press 
 
 For an **existing vault**, follow the [backup and update steps](#update-an-existing-vault). You can install skills directly from the Python package or [use the ZIP](#install-from-zip).
 
-Point your AI client at the vault using [macOS & MCP setup](docs/macos-setup.md). External MCP access is configured separately in your client. Editing Codex TOML with the environment skill requires Python 3.11 or later. See [Quick capture & local OCR](docs/quick-capture.en.md) for macOS Vision/PDFKit extraction and Apple Shortcuts capture.
+For a single AI client entry install the [optional Gateway](docs/macos-setup.md#one-gateway-for-the-vault) from the same checkout with Python 3.11+. The [direct stdio server](docs/macos-setup.md#direct-mcp-installation) remains available for standalone installations. Editing Codex TOML with the environment skill requires Python 3.11 or later. See [Quick capture & local OCR](docs/quick-capture.en.md) for macOS Vision/PDFKit extraction and Apple Shortcuts capture.
 
 ## Save a note and find it again
 
-In your AI client with the `second-brain` MCP server connected (or in the vault folder with `.agents/skills/` installed), send this message.
+In your AI client with the daily Gateway or direct MCP server connected (or in the vault folder with `.agents/skills/` installed), send this message.
 
 > Save a note titled “Household supplies” in this vault. It should say “The spare thermometer is in the green drawer.” Show me the file.
 

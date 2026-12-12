@@ -385,15 +385,15 @@
   display: grid; grid-template-columns: minmax(0,1fr) 55%; align-items: center; gap: 8px 12px;
   padding: 10px 0; font-size: 13px;
 }
-.gateway-rules li + li, .gateway-events li + li { border-top: 1px solid var(--border-subtle); }
+.gateway-rules li + li, .gateway-events li + li, .gateway-review-row + .gateway-review-row { border-top: 1px solid var(--border-subtle); }
 .gateway-rules dl { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 6px; }
 .gateway-rules dt { color: var(--muted); font-size: 12px; }
 .gateway-rules dd { font-size: 14px; font-weight: 600; }
 .gateway-events li { grid-template-columns: auto minmax(0, 1fr) minmax(0, 40%) auto; }
 .gateway-events time { color: var(--muted); }
 .gateway-result { color: var(--ok); font-weight: 600; }
-.gateway-result[data-outcome="denied"] { color: var(--warn); }
-.gateway-result[data-outcome="error"] { color: var(--danger); }
+.gateway-result:is([data-outcome="denied"],[data-outcome="refused"],[data-outcome="sent"]) { color: var(--warn); }
+.gateway-result:is([data-outcome="error"],[data-outcome="unknown"]) { color: var(--danger); }
 .gateway-result span { display: block; font-weight: 400; color: var(--muted); }
 .gateway-limits summary { width: fit-content; font-size: 14px; }
 .gateway-limits .gateway-fields { margin-top: 12px; }
@@ -431,3 +431,17 @@
   .gateway-meta { margin-bottom: 12px; gap: 2px 10px; font-size: 13px; }
   .gateway-dialog .work-field :is(select,input,textarea) { font-size: 16px; }
 }
+.gateway-local, .gateway-session, .gateway-review { margin-bottom: 20px; }
+.gateway-session ul { display: flex; flex-wrap: wrap; gap: 12px 30px; }
+.gateway-session li { display: flex; align-items: baseline; gap: 6px 12px; flex-wrap: wrap; font-size: 14px; }
+.gateway-session p, .gateway-review p { font-size: 14px; margin: 6px 0 0; }
+.gateway-local .gateway-activity dl div:nth-child(3n+1) { border: 0; padding-left: 0; }
+.gateway-local details summary { cursor: pointer; width: fit-content; }
+.gateway-local .gateway-rules dl { grid-template-columns: repeat(auto-fit,minmax(min(88px,100%),1fr)); gap: 10px; }
+.gateway-review { padding: 14px 18px; border-radius: var(--radius-md); background: var(--surface-tint); }
+.gateway-review-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 0; }
+.gateway-review-row + h3 { margin-top: 12px; }
+.gateway-preview { white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.5 var(--mono); margin: 0; }
+.gateway-preview:empty { display: none; }
+.gateway-preview:not(:empty) { padding: 12px; border-radius: var(--radius-md); background: var(--surface-tint); }
+.gateway-checks { display: grid; gap: 6px; font-size: 14px; }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .line_reader import validate_read_path as validate_read_path
 from .query import (
     ProjectEntrySources as ProjectEntrySources,
     WorkspaceQuery as WorkspaceQuery,
@@ -27,6 +28,7 @@ from .search_index import (
 )
 
 __all__ = [
+    "validate_read_path",
     "HISTORY_MODES",
     "MATCH_MODES",
     "ProjectEntrySources",

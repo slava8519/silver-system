@@ -1,0 +1,194 @@
+"""One fixed launch mode. A durable send marker separates refusals from lost receipts."""
+from __future__ import annotations
+
+import asyncio
+import re
+from collections import OrderedDict
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager, suppress
+from pathlib import Path
+from time import monotonic
+
+from second_brain.gateway import api
+
+from .bundle import Bundle, Json
+from .effects import check_paths, requires_approval
+from .installation import Installation
+from .local import LocalSession
+from .policy import compact, digest
+
+_FAILURES = {
+    "queue_full", "queue_timeout", "timeout", "upstream", "response_size", "schema", "stale_profile",
+    "preview_required", "paused", "duplicate", "retry_limit", "scope", "arguments", "concurrency", "revision_required",
+}
+
+
+def failure(code: str, *, operation: str = "", intent: str = "") -> Json:
+    message = "gateway/" + code + ". "
+    if code == "confirmation_required":
+        message += ("Review this exact change in Connections before applying. "
+                    "Request " + operation + "\n" + intent)
+    elif code == "unknown":
+        message += "Operation " + operation + ". Reconcile by ID and revision. Do not retry."
+    elif code in {"revision_required", "preview_required"}:
+        message += "Preview the change and provide the current target revision."
+    else:
+        message += "Not applied by this request. Stop and check Connections. Do not retry automatically."
+    return {"isError": True, "content": [{"type": "text", "text": message}]}
+
+
+class Daily:
+    def __init__(self, home: Path, bundle: Bundle, mode: str) -> None:
+        self.home = home
+        self.bundle = bundle
+        self.mode = mode
+        self.session = ""
+        self.previews: OrderedDict[str, tuple[float, str]] = OrderedDict()
+        self.root = api.local_root(home, bundle.revision)
+        self.bundle.verify_root(self.root)
+        self.channel: LocalSession
+        if not bundle.local:
+            raise ValueError("scope")
+        self.installation = Installation(bundle.local["build"], home / (bundle.revision + ".json"))
+        self.last_heartbeat = self.last_check = monotonic()
+
+    def verify(self) -> None:
+        now = monotonic()
+        full = now - self.last_check >= 1
+        self.installation.check(full=full)
+        if full:
+            self.last_check = now
+        if now - self.last_heartbeat >= 15:
+            api.local_heartbeat(self.home, self.session)
+            self.last_heartbeat = now
+
+    @asynccontextmanager
+    async def open(self) -> AsyncIterator[Daily]:
+        local = self.bundle.local
+        if local is None:
+            raise ValueError("scope")
+        revision = self.bundle.revision
+        self.session = api.local_open(self.home, revision, self.mode)
+        try:
+            self.channel = LocalSession(
+                self.home, self.root, revision, self.bundle.exposed("daily"), lang=local["lang"],
+                web_port=local["webPort"], verify=self.verify, session=self.session,
+                restricted=self.mode == "investigation", verify_start=lambda: self.installation.check(full=True),
+            )
+            async with self.channel:
+                yield self
+        finally:
+            self.close()
+
+    def close(self) -> None:
+        with suppress(Exception):
+            api.local_close(self.home, self.session)
+
+    def check_extension(self, channel: str) -> None:
+        api.local_check(self.home, self.session, channel, "extension")
+
+    def begin_extension(self, channel: str) -> Callable[[bool], None]:
+        operation = api.local_send(self.home, self.session, channel, "extension")
+        return lambda success: self.finish(operation, "ok" if success else "error", "upstream")
+
+    def finish(self, operation: str, outcome: str, reason: str) -> None:
+        try:
+            api.local_finish(self.home, operation, outcome, reason)
+        except Exception:
+            self.close()
+            raise
+
+    def reject(self, name: str, effect: str, reason: str) -> Json:
+        with suppress(Exception):
+            api.local_reject(self.home, self.session, name, effect, reason)
+        return failure(reason)
+
+    def record_preview(self, name: str, args: Json, reply: Json) -> None:
+        if args.get("action") != "close_with_cascade" or args.get("dry_run") is not True:
+            return
+        target = reply.get("structuredContent", {}).get("target", {})
+        revision = reply.get("_meta", {}).get("second-brain/cascade")
+        if target.get("revision") and isinstance(revision, str) and re.fullmatch("[0-9a-f]{64}", revision):
+            key = digest([name, dict(args, dry_run=False, revision=target["revision"])])
+            self.previews[key] = monotonic() + 300, revision
+            self.previews.move_to_end(key)
+            if len(self.previews) > 32:
+                self.previews.popitem(last=False)
+
+    def settle(self, name: str, args: Json, effect: str, operation: str, reply: Json) -> Json:
+        refused = bool(reply.get("isError"))
+        category = reply.get("_meta", {}).get("second-brain/error")
+        outcome = "refused" if refused else "ok"
+        reason = "conflict" if category == "conflict" else "denied"
+        if refused and category == "technical":
+            reason = "upstream"
+            outcome = "unknown" if effect == "write" else "error"
+            if outcome == "unknown":
+                reply["content"].extend(failure("unknown", operation=operation)["content"])
+        try:
+            self.finish(operation, outcome, reason)
+        except Exception:
+            # The direct receipt is authoritative even when the ledger cannot commit it.
+            reply["content"].append({"type": "text", "text": "gateway/accounting_failed. Operation " + operation
+                                     + ". Keep this receipt and reconcile in Connections. Do not retry."})
+        if self.mode == "investigation" and refused:
+            return failure("scope")
+        if not refused:
+            self.record_preview(name, args, reply)
+        return reply
+
+    async def invoke(self, name: str, args: Json) -> Json:
+        effect = "read"
+        try:
+            effect = self.bundle.check(self.mode, name, args)
+            if name == "read_lines":
+                check_paths(self.root, args)
+            approval = effect == "write" and requires_approval(name, args)
+            fingerprint = digest([name, args])
+            cascade = approval and args.get("action") == "close_with_cascade"
+            preview = digest([name, dict(args, dry_run=False)]) if cascade else ""
+            expires, revision = self.previews.get(preview, (0.0, ""))
+            if preview and expires <= monotonic():
+                raise ValueError("preview_required")
+            intent = [name, dict(args, cascadeRevision=revision) if preview else args]
+            confirmation = digest(intent) if approval else ""
+        except Exception as exc:
+            code = str(exc) if isinstance(exc, ValueError) and str(exc) in _FAILURES else "arguments"
+            return self.reject(name, effect, code)
+        operation = ""
+        checking = False
+
+        def send() -> None:
+            nonlocal operation, checking
+            if preview and (self.previews.get(preview) != (expires, revision) or expires <= monotonic()):
+                raise ValueError("preview_required")
+            checking = True
+            operation = api.local_send(self.home, self.session, name, effect, fingerprint=fingerprint,
+                                       confirmation=confirmation)
+            if preview:
+                self.previews.pop(preview, None)
+
+        try:
+            checking = True
+            api.local_check(self.home, self.session, name, effect)
+            checking = False
+            reply = await self.channel.call(name, args, send, cascade_revision=revision)
+        except (Exception, asyncio.CancelledError) as exc:
+            cancelled = isinstance(exc, asyncio.CancelledError)
+            raw = str(exc) if isinstance(exc, ValueError) else ""
+            reason = raw if raw in _FAILURES else ("cancelled" if cancelled else "unavailable")
+            if operation:
+                uncertain = effect == "write"
+                with suppress(Exception):
+                    self.finish(operation, "unknown" if uncertain else "error", reason)
+                if cancelled:
+                    raise
+                return failure("unknown" if uncertain else reason, operation=operation)
+            if not checking:
+                self.reject(name, effect, reason)
+            if cancelled:
+                raise
+            if approval and re.fullmatch("confirmation_required:[0-9a-f]{24}", raw):
+                return failure("confirmation_required", operation=raw.partition(":")[2], intent=compact(intent))
+            return failure(reason)
+        return self.settle(name, args, effect, operation, reply)

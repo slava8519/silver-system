@@ -131,12 +131,15 @@ def field_profile(lab: Lab) -> Json:
 
 
 class Probe:
-    def __init__(self, proxy: ClientSession, costs: dict[str, int]) -> None:
+    def __init__(self, proxy: ClientSession, costs: dict[str, int], sources: dict[str, str] | None = None) -> None:
+        self.sources = sources or {CONTEXT: "second-brain", DASHBOARD: "metrics-lab"}
         self.proxy = proxy
         self.costs = costs
         self.stats: dict[str, Json] = {}
 
     async def call(self, name: str, *, deny: str = "", **kwargs: Any) -> Json:
+        if name == CONTEXT and "record_get" in self.costs:
+            name = "record_get"
         before = perf_counter()
         reply = await self.proxy.call_tool(name, kwargs)
         if len(reply.content) != 1 or not isinstance(reply.content[0], types.TextContent):
@@ -148,7 +151,7 @@ class Probe:
             return {}
         if reply.isError:
             raise ValueError("Gateway rejected " + name)
-        source = name.split("__")[0]
+        source = self.sources[name]
         stats = self.stats.setdefault(source, dict(calls=0, units=0, ms=0, textBytes=0, maxTextBytes=0))
         size = len(text.encode())
         stats["calls"] += 1
@@ -395,7 +398,20 @@ async def verify(probe: Probe, question: Json, note_id: str) -> Json:
                 points=sum(len(row["values"]) for data in panels.values() for row in data))
 
 
-async def calibrate(name: str) -> Json:
+async def calibration_lock(lab: Lab, local: bool) -> tuple[bundle.Bundle, str]:
+    config = field_profile(lab)
+    if not local:
+        return await bundle.pin(config), "delivery-lab"
+    # Remove the old local alias entirely before discovering the four external contracts.
+    del config["sources"]["second-brain"]
+    del config["groups"]["second-brain"]
+    config["environments"]["delivery-lab"].remove(CONTEXT)
+    external = await bundle.pin(config)
+    return bundle.prepare(lab.vault_path(), pair=[environment_id(lab), "metrics-lab"],
+                          external=external, scope="delivery-lab"), "investigation"
+
+
+async def calibrate(name: str, *, local: bool = False) -> Json:
     lab = Lab(name)
     question = read(lab.path / "question.json")
     if not lab.delivery or question["profile"] != "delivery" or question["run_id"] != lab.project:
@@ -403,26 +419,32 @@ async def calibrate(name: str) -> Json:
     root = lab.vault_path()
     with tempfile.TemporaryDirectory() as folder:
         home = Path(folder).resolve()
-        snapshot = await bundle.pin(field_profile(lab))
+        snapshot, mode = await calibration_lock(lab, local)
         snapshot.install(home, root, "")
         server = StdioServerParameters(
             command=sys.executable, cwd=str(ROOT),
-            args=["-m", "second_brain_gateway", "serve", "--home", str(home),
-                  "--revision", snapshot.revision, "--environment", "delivery-lab"],
-            env={"PYTHONPATH": str(ROOT / "gateway"), **{k: os.environ[k] for k in VARIABLES if k in os.environ}},
+            args=["-I", "-m", "second_brain_gateway", "serve", "--home", str(home),
+                  "--revision", snapshot.revision, "--environment", mode],
+            env={k: os.environ[k] for k in VARIABLES if k in os.environ},
         )
         async with asyncio.timeout(240), stdio_client(server) as streams:
             async with ClientSession(*streams) as proxy:
                 await proxy.initialize()
                 visible = {t.name: t.inputSchema for t in (await proxy.list_tools()).tools}
-                if set(visible) != set(snapshot.catalog):
+                routes = snapshot.routes[mode]
+                if set(visible) != set(routes):
                     raise ValueError("Unexpected Gateway catalog")
-                note_id, = visible[CONTEXT]["properties"]["id"]["enum"]
-                probe = Probe(proxy, {name: snapshot.profile.rule(name).cost for name in visible})
+                note_id, = visible["record_get" if local else CONTEXT]["properties"]["id"]["enum"]
+                probe = Probe(proxy, {k: r.rule.cost if r.rule else 0 for k, r in routes.items()},
+                              {k: r.source for k, r in routes.items()})
                 result = await verify(probe, question, note_id)
         state = api.status(home, root)
         if any(s["allowed"] != probe.stats[s["id"]]["calls"] or s["errors"] for s in state["sources"]):
             raise ValueError("Unexpected Gateway usage")
+        if local:
+            local_stats = state["local"]["operations"]
+            if len(local_stats) != 1 or local_stats[0]["completed"] != 1 or local_stats[0]["sent"] != 1:
+                raise ValueError("Unexpected local dispatch")
         denied = Counter(e["reason"] for e in state["events"] if e["outcome"] == "denied")
         if denied != {"query": 1, "rows": 1}:
             raise ValueError("Unexpected denial history")
@@ -433,4 +455,6 @@ async def calibrate(name: str) -> Json:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run", default="calibration")
-    print(json.dumps(asyncio.run(calibrate(parser.parse_args().run)), sort_keys=True, allow_nan=False))
+    parser.add_argument("--local-context", action="store_true")
+    options = parser.parse_args()
+    print(json.dumps(asyncio.run(calibrate(options.run, local=options.local_context)), sort_keys=True, allow_nan=False))

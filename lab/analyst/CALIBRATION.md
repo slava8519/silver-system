@@ -77,6 +77,12 @@ uv pip install --python "$PY" . ./gateway
 "$PY" lab/analyst/gateway_suite.py --quick --output "$WORK/quick"
 ```
 
+Для проверки встроенного локального маршрута запустите вторую серию с теми же внешними ограничениями. Она использует отдельный сеанс investigation с точным ID синтетической карточки и ключом metrics-lab. В отчёте строка `@local` отражает его расходы отдельно от внешних квот.
+
+```sh
+"$PY" lab/analyst/gateway_suite.py --quick --local-context --output "$WORK/local-context"
+```
+
 Для одного случая с фазами по 90 с выполните отдельную команду. Без `--case` длинная серия охватит все три сценария.
 
 ```sh

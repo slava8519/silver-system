@@ -1,6 +1,6 @@
 # Оргструктура компании, справочник и массовый синк (`org_sync`)
 
-Если подключён MCP-сервер `second-brain`, используй `people_read` для чтения и `people_manage` для изменений; иначе используй CLI (`second-brain --vault "$VAULT" ...` или `python3 -m second_brain --vault "$VAULT" ...`).
+В разрешённом профиле MCP используй `people_read` для чтения и `people_manage` для изменений; только для явно автономной установки используй CLI (`second-brain --vault "$VAULT" ...` или `python3 -m second_brain --vault "$VAULT" ...`).
 
 - **Жёсткий барьер приватности `People/`:** никогда не читай файлы `People/*.md`, `People/Directory/*.md`, `People/Groups/*.md` или `Settings/Owner.md` напрямую через `read_file`, `cat`, `grep`, `rg`. Карточки и контекст владельца получай через `people_read`, изменения вноси через `people_manage`. Для поиска кандидатов можно использовать `vault_search(query="...", scopes=["person", "team"])`. Персональные наблюдения оставляй закрытыми (`personal=false`), если владелец не запросил их явно.
 

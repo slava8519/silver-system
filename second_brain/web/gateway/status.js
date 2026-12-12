@@ -12,7 +12,7 @@ export function badge(source) {
   return node("span", "gateway-badge" + (held ? " is-held" : ""), access(source));
 }
 
-function stat(caption, value) {
+export function stat(caption, value) {
   const pair = node("div");
   pair.append(node("dt", "", caption), node("dd", "", value.toLocaleString(uiLocale)));
   return pair;
@@ -97,7 +97,17 @@ const reasons = new Map([
   ["response_size", uiText("Слишком большой ответ")],
   ["redaction", uiText("Не удалось скрыть данные")],
   ["cancelled", uiText("Запрос отменён")],
+  ["confirmation_required", uiText("Требуется подтверждение")],
+  ["queue_full", uiText("Очередь заполнена")],
+  ["queue_timeout", uiText("Истекло ожидание в очереди")],
+  ["conflict", uiText("Конфликт версий")],
+  ["unavailable", uiText("Сеанс недоступен")],
+  ["stale_profile", uiText("Профиль изменился")],
   ["cached", uiText("Ответ из кеша")]
+]);
+const outcomes = new Map([
+  ["ok", uiText("Успех")], ["denied", uiText("Отклонено")], ["sent", uiText("Отправлено")],
+  ["unknown", uiText("Исход неизвестен")], ["refused", uiText("Отказ операции")], ["reviewed", uiText("Сверено")],
 ]);
 
 export function journal(events) {
@@ -115,8 +125,7 @@ export function journal(events) {
     const time = node("time", "", stamp.toLocaleTimeString(uiLocale, {hour12:false}));
     time.dateTime = event.time;
     time.title = stamp.toLocaleString(uiLocale);
-    const outcome = event.outcome === "ok" ? uiText("Успех")
-      : event.outcome === "denied" ? uiText("Отклонено") : uiText("Ошибка");
+    const outcome = outcomes.get(event.outcome) || uiText("Ошибка");
     const result = node("span", "gateway-result", outcome);
     result.dataset.outcome = event.outcome;
     if (reasons.has(event.reason)) result.append(node("span", "", reasons.get(event.reason)));

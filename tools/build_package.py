@@ -48,6 +48,9 @@ Install the Python package separately for the CLI, MCP server and local dashboar
 The repository README covers package installation and updates. If you already have the current
 package, you can also update skills in an existing vault with `second-brain --vault "../MyVault" install-skills`.
 Use the ZIP installer for migration from a vault containing a legacy `.runtime/` directory.
+For a single MCP entry, install Gateway separately with Python 3.11+ from the same source revision.
+Ask brain-gateway to preview the daily profile for your vault. Keep the receipt and verify the
+active tools after restarting the client. A direct MCP or standalone CLI setup also remains available.
 
 Программа «Второй мозг» (`second-brain` и `second-brain-mcp`) устанавливается один раз как обычный
 Python-пакет (например, `uv tool install .` из корня репозитория программы) и больше не копируется
@@ -69,9 +72,13 @@ Python-пакет (например, `uv tool install .` из корня реп�
 `--backup-dir`, укажите новый каталог вне хранилища для копий заменяемых файлов.
 Список параметров доступен через `install.py --help` с тем же Python.
 
-После установки подключите MCP-сервер `second-brain` (`second-brain --vault "/путь/к/MyVault" mcp`)
-или запускайте локальную веб-оболочку командой `second-brain --vault "/путь/к/MyVault" work --port 0`,
-откройте папку хранилища в своём ИИ-клиенте или Obsidian и начните с `Home.md`.
+Для единого подключения установите Gateway отдельно на Python 3.11+ из той же ревизии программы.
+Попросите brain-gateway показать план подключения хранилища для повседневной работы. Сохраните
+квитанцию для отката и проверьте доступные инструменты после перезапуска клиента. С установкой
+поможет `.agents/skills/brain-gateway/references/rules.md` из подготовленного хранилища.
+Без шлюза можно подключить прямой MCP `second-brain` (`second-brain --vault "/путь/к/MyVault" mcp`).
+Для автономной веб-оболочки выполните `second-brain --vault "/путь/к/MyVault" work --port 0`.
+В Obsidian откройте папку хранилища и начните с `Home.md`.
 """
 
 

@@ -1,6 +1,6 @@
 # Критерии, готовность и дерево плана
 
-Предпочитай MCP-инструменты `second-brain` (`okr_manage`, `plan_gantt`, `task_manage`); к CLI (`second-brain --vault "$VAULT" ...` или `python3 -m second_brain --vault "$VAULT" ...`) обращайся только если MCP не подключён. Найди ID плана, цели и КР через `plan_gantt(action="list")` (`plan-list`) и `okr_manage(action="board", plan_id=ПЛАН, view="results", limit=5)` (`okr-plan`). Записи используют актуальную `revision` изменяемой карточки; при конфликте перечитай её. Для ответа об историческом квартале используй `board`, `progress` и `tree` закрытого плана (`okr_manage(action="show", ...)` читает сегодняшнюю карточку).
+Предпочитай инструменты разрешённого сервера MCP (`okr_manage`, `plan_gantt`, `task_manage`); к CLI (`second-brain --vault "$VAULT" ...` или `python3 -m second_brain --vault "$VAULT" ...`) обращайся только в явно автономной установке. Найди ID плана, цели и КР через `plan_gantt(action="list")` (`plan-list`) и `okr_manage(action="board", plan_id=ПЛАН, view="results", limit=5)` (`okr-plan`). Записи используют актуальную `revision` изменяемой карточки; при конфликте перечитай её. Для ответа об историческом квартале используй `board`, `progress` и `tree` закрытого плана (`okr_manage(action="show", ...)` читает сегодняшнюю карточку).
 
 ## Достигнут ли результат
 

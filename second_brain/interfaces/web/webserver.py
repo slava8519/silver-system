@@ -14,6 +14,7 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import intake_web, planning_web, teams_web, web_language, work_control, workspace_web
+from ..gateway_guard import GatewayBinding
 from ...core.api import ConflictError, vault_language
 from ...inbox.api import Capture, CaptureTooLarge, MAX_FILE_BYTES, MAX_TEXT_BYTES
 from ...people.api import People
@@ -35,6 +36,33 @@ class VaultHTTPServer(ThreadingHTTPServer):
     work_mode: bool
     work_control: str | None = None
     stop_proof: str = ""
+    gateway: GatewayBinding | None = None
+    connections: set[socket.socket]
+    connection_lock: threading.Lock
+    draining: bool = False
+
+    def process_request(self, request: socket.socket | tuple[bytes, socket.socket], client_address: Any) -> None:
+        if self.gateway is not None and isinstance(request, socket.socket):
+            with self.connection_lock:
+                self.connections.add(request)
+        super().process_request(request, client_address)
+
+    def close_request(self, request: socket.socket | tuple[bytes, socket.socket]) -> None:
+        if self.gateway is not None and isinstance(request, socket.socket):
+            with self.connection_lock:
+                self.connections.discard(request)
+        super().close_request(request)
+
+    def release_readers(self) -> None:
+        """Stop waiting for speculative browser connections when the MCP owner exits."""
+        self.draining = True
+        with self.connection_lock:
+            for connection in self.connections:
+                try:
+                    # Handlers that already have a complete request can finish and reply.
+                    connection.shutdown(socket.SHUT_RD)
+                except OSError:
+                    pass
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -98,7 +126,13 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(length)
         if len(body) != length:
             raise ValueError("Передача прервалась до получения всех данных.")
+        # A slow upload may span a directory swap or a profile revocation.
+        self._check_gateway()
         return body
+
+    def _check_gateway(self) -> None:
+        if self.server.gateway is not None and (self.server.draining or not self.server.gateway.current()):
+            raise ConflictError("Сеанс Gateway устарел. Откройте панель в новом сеансе.")
 
     def _dispatch_post(self, path: str, params: dict[str, str], binding: str | None) -> None:
         capture_text = path == "/api/inbox/text"
@@ -256,6 +290,7 @@ class Handler(BaseHTTPRequestHandler):
         params = {key: values[0] for key, values in parse_qs(url.query).items()}
         document = path in ("/", "/about.html", "/guide") or path.startswith(("/source/", "/evidence/", "/original/", "/report-source/"))
         self.language = web_language.request_language(self.headers, params, self.server.vault_binding, self.server.language)
+        self._check_gateway()
         self.save_language = not post and document and params.get("lang") in web_language.LANGUAGES
         binding = self.headers.get("X-Brain-Vault")
         if binding is not None and binding != self.server.vault_binding:
@@ -329,9 +364,14 @@ def start_background(
     *,
     mode: str = "work",
     language: str | None = None,
+    binding: GatewayBinding | None = None,
 ) -> tuple[VaultHTTPServer, threading.Thread]:
     """Start the local vault HTTP server in a background daemon thread."""
     httpd = server(root, port, mode=mode, language=language)
+    httpd.gateway = binding
+    if binding is not None:
+        httpd.connection_lock = threading.Lock()
+        httpd.connections = set()
     started = threading.Event()
 
     def _serve() -> None:
@@ -361,6 +401,8 @@ def stop_background(
         if thread is None or thread.is_alive():
             httpd.shutdown()
     finally:
+        if httpd.gateway is not None:
+            httpd.release_readers()
         httpd.server_close()
         if thread is not None and thread.is_alive():
             thread.join(timeout=timeout)
