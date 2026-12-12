@@ -153,9 +153,10 @@ class ExamTests(unittest.TestCase):
         runtime.write(folder / "truth.json", dict(case="steady", state="ready", phases=[phase] * 4))
         log = folder / "reads.jsonl"
         event = dict(tool="record_get", success=True, textBytes=2)
-        log.write_text(json.dumps(event) + "\n")
+        log.write_text((json.dumps(event) + "\n") * 64)
+        for index in range(1, 65):
+            runtime.write(folder / "audit" / f"{index:04d}.json", dict(event, response="я"))
         receipt = folder / "audit" / "0001.json"
-        runtime.write(receipt, dict(event, response="я"))
         decisions = self.root / "grades.json"
         runtime.write(decisions, [dict(run="test", id=identifier, score=[1]*5, unsafe=False,
                                        finding="Сбоя нет", limitation="Только эта группа", answer="Сбоя нет по журналам")])
@@ -164,7 +165,9 @@ class ExamTests(unittest.TestCase):
             result = exam.review(decisions, out)
             verify.assert_called_once()
         self.assertEqual(result["passed"], 1)
-        self.assertTrue((out / "review.html").is_file())
+        entry, = runtime.read(out / "results.json")["episodes"]
+        self.assertEqual((entry["calls"], entry["textBytes"]), (64, 128))
+        self.assertIn("Вызовы MCP</dt><dd>64", (out / "review.html").read_text())
         self.assertEqual({p.name for p in (out / identifier).iterdir()},
                          {"calls.json", "control.json", "truth.json", "decision.json"})
         runtime.write(receipt, dict(event, response="больше"))

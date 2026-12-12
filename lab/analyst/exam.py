@@ -17,14 +17,14 @@ if __package__:
     from .cluster import Cluster
     from .exam_cases import CASES, prepare
     from .exam_checks import confirm, verify
-    from .exam_read import MAX_BYTES, MAX_CALLS, published
+    from .exam_read import MAX_BYTES, published
     from .exam_report import generate, passed
     from .runtime import Lab, lock, read, write
 else:
     from cluster import Cluster
     from exam_cases import CASES, prepare
     from exam_checks import confirm, verify
-    from exam_read import MAX_BYTES, MAX_CALLS, published
+    from exam_read import MAX_BYTES, published
     from exam_report import generate, passed
     from runtime import Lab, lock, read, write
 
@@ -64,8 +64,8 @@ def audit(folder: Path) -> tuple[list[dict[str, Any]], int]:
     events = [json.loads(line) for line in log.read_text().splitlines()]
     calls = [e for e in events if e["tool"] != "tools/list"]
     size = sum(e["textBytes"] for e in calls)
-    if not 0 < len(calls) <= MAX_CALLS or not 0 < size <= MAX_BYTES or not any(e["success"] for e in calls):
-        raise ValueError("Unexpected call or text budget")
+    if not any(e["success"] for e in calls) or not 0 < size <= MAX_BYTES:
+        raise ValueError("Expected successful reads within the episode text budget")
     receipts = []
     for index, event in enumerate(calls, 1):
         path = folder / "audit" / f"{index:04d}.json"

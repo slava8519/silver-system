@@ -1,4 +1,4 @@
-"""Offline checks for fixed challenge windows, shared budgets and call receipts."""
+"""Offline checks for fixed challenge windows, the text budget and call receipts."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from lab.analyst import bridge, connections, exam_read, runtime
+from lab.analyst import bridge, connections, exam, exam_read, runtime
 
 
 class ExamReaderTests(unittest.TestCase):
@@ -122,22 +122,37 @@ class ExamReaderTests(unittest.TestCase):
         self.assertEqual(runtime.read(audit / "0002.json")["error"], "private error")
         self.assertTrue(all(p.stat().st_mode & 0o777 == 0o600 for p in audit.iterdir()))
 
-    def test_combined_budget_works_across_sources_in_parallel(self) -> None:
-        def submit(index: int) -> bool:
+    def test_parallel_reads_past_45_are_audited_across_sources(self) -> None:
+        def submit(index: int) -> str:
             source, tool = ("logs-lab", "query_loki_logs") if index % 2 else ("code-lab", "commit_read")
-            try:
-                exam_read.query(self.lab, self.episode, source, tool, {})
-                return True
-            except ValueError:
-                return False
-        with patch.object(exam_read, "invoke", return_value="ok") as invoke, patch.object(exam_read, "MAX_CALLS", 4):
+            return exam_read.query(self.lab, self.episode, source, tool, {"index": index})
+
+        with patch.object(exam_read, "invoke", return_value="ok"):
+            exam_read.query(self.lab, self.episode, "logs-lab", None, {})
             with ThreadPoolExecutor(max_workers=8) as pool:
-                self.assertEqual(sum(pool.map(submit, range(16))), 4)
-            self.assertEqual(invoke.call_count, 4)
-        self.assertEqual(len(list((self.path / "audit").glob("*.json"))), 4)
-        with patch.object(exam_read, "invoke", return_value="123"), patch.object(exam_read, "MAX_BYTES", 10):
-            self.assertFalse(submit(0))
-        self.assertFalse(runtime.read(self.path / "audit" / "0005.json")["success"])
+                self.assertEqual(list(pool.map(submit, range(64))), ["ok"] * 64)
+        receipts, size = exam.audit(self.path)
+        self.assertEqual((len(receipts), size), (64, 128))
+        self.assertEqual(sorted(r["arguments"]["index"] for r in receipts), list(range(64)))
+
+    def test_text_budget_still_applies_across_sources(self) -> None:
+        def request(source: str, tool: str) -> str:
+            return exam_read.query(self.lab, self.episode, source, tool, {})
+
+        with patch.object(exam_read, "invoke", side_effect=["я", "123", "ok"]) as invoke, \
+                patch.object(exam_read, "MAX_BYTES", 4):
+            request("code-lab", "commit_read")
+            with self.assertRaisesRegex(ValueError, "exceeds remaining"):
+                request("logs-lab", "query_loki_logs")
+            self.assertEqual(request("logs-lab", "query_loki_logs"), "ok")
+            with self.assertRaisesRegex(ValueError, "exhausted"):
+                request("code-lab", "commit_read")
+            self.assertEqual(invoke.call_count, 3)
+        receipts, size = exam.audit(self.path)
+        self.assertEqual([r["success"] for r in receipts], [True, False, True])
+        self.assertEqual(size, 4)
+        with patch.object(exam, "MAX_BYTES", 3), self.assertRaisesRegex(ValueError, "text budget"):
+            exam.audit(self.path)
 
     def test_log_and_audit_links_are_rejected(self) -> None:
         log = self.path / "reads.jsonl"

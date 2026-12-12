@@ -16,7 +16,6 @@ else:
     from bridge import DELIVERY_TOOLS, Stdio, exam_question
     from runtime import HERE, Lab, read, utc, write
 
-MAX_CALLS = 45
 MAX_BYTES = 600 * 1024
 
 
@@ -53,7 +52,7 @@ def invoke(entry: dict[str, Any], tool: str | None, arguments: dict[str, Any]) -
 
 
 def query(lab: Lab, episode: str, source: str, tool: str | None, arguments: dict[str, Any]) -> str:
-    """Hold the journal lock through delivery. Failed tool calls consume one attempt."""
+    """Serialize receipts and enforce the text budget independently of the call count."""
     published(lab, episode)
     entry = profile(lab, episode)[source]
     directory = lab.path / "exam" / episode
@@ -65,11 +64,13 @@ def query(lab: Lab, episode: str, source: str, tool: str | None, arguments: dict
     with os.fdopen(os.open(directory / "reads.jsonl", flags, 0o600), "a+", encoding="utf-8") as log:
         fcntl.flock(log, fcntl.LOCK_EX)
         log.seek(0)
-        rows = [json.loads(line) for line in log]
-        calls = [r for r in rows if r["tool"] != "tools/list"]
-        used = sum(r["textBytes"] for r in calls)
-        if tool is not None and (len(calls) >= MAX_CALLS or used >= MAX_BYTES):
-            raise ValueError("Episode budget exhausted")
+        count = used = 0
+        for event in map(json.loads, log):
+            if event["tool"] != "tools/list":
+                count += 1
+                used += event["textBytes"]
+        if tool is not None and used >= MAX_BYTES:
+            raise ValueError("Episode text budget exhausted")
         name = "tools/list" if tool is None else tool if tool in DELIVERY_TOOLS[source] else "other"
         sample = dict(timestamp=utc(), source=source, tool=name, success=False, textBytes=0)
         began = time.perf_counter()
@@ -80,7 +81,7 @@ def query(lab: Lab, episode: str, source: str, tool: str | None, arguments: dict
             reply = invoke(entry, tool, arguments)
             size = len(reply.encode("utf-8"))
             if tool is not None and used + size > MAX_BYTES:
-                raise ValueError("Response exceeds remaining episode budget")
+                raise ValueError("Response exceeds remaining episode text budget")
             sample.update(success=True, textBytes=size)
             return reply
         except (RuntimeError, ValueError, OSError, TypeError, KeyError) as exc:
@@ -89,7 +90,7 @@ def query(lab: Lab, episode: str, source: str, tool: str | None, arguments: dict
         finally:
             sample["elapsedMs"] = round((time.perf_counter() - began) * 1000, 2)
             if tool is not None:
-                write(audit / f"{len(calls) + 1:04d}.json",
+                write(audit / f"{count + 1:04d}.json",
                       dict(sample, arguments=arguments, response=reply, error=error))
             log.write(json.dumps(sample) + "\n")
             log.flush()
