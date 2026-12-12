@@ -79,3 +79,25 @@ def create_project(directory: Path) -> dict[str, str]:
     record("X", "Adjust service status response")
     _git(folder, "checkout", "main")
     return revisions
+
+
+def create_delivery(directory: Path) -> dict[str, str]:
+    """Two deployable revisions plus a newer, unshipped documentation change."""
+    directory.mkdir()
+    _git(directory, "init", "--template=", "--initial-branch=main")
+    files = ("assembly.py", "delivery.py", "service.py", "telemetry.py", "Dockerfile", "requirements.txt")
+    for name in files:
+        (directory / name).write_bytes((TEMPLATE.parent / "delivery_app" / name).read_bytes())
+    refs = {}
+
+    def record(label: str, message: str) -> None:
+        _git(directory, "add", "--", *files)
+        _git(directory, "commit", "-m", message, minute=len(refs))
+        refs[label] = _git(directory, "rev-parse", "HEAD")
+
+    record("A", "Process delivery orders through the fulfilment stream")
+    _edit(directory / "assembly.py", "return fetch(items)", "return [fetch([sku])[0] for sku in items]")
+    record("B", "Update the picking list adapter")
+    _edit(directory / "assembly.py", "Look up a picking list", "Resolve ordered SKUs for a picking list")
+    record("C", "Document SKU resolution")
+    return refs

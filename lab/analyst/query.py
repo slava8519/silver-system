@@ -8,10 +8,10 @@ import sys
 import time
 
 if __package__:
-    from .bridge import Stdio, TOOLS
+    from .bridge import Stdio, DELIVERY_TOOLS as TOOLS
     from .runtime import Lab, read
 else:
-    from bridge import Stdio, TOOLS
+    from bridge import Stdio, DELIVERY_TOOLS as TOOLS
     from runtime import Lab, read
 
 

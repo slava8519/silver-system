@@ -23,15 +23,17 @@ TOOLS = {
     "code-lab": {"commit_read", "get_file_contents"},
 }
 LIMITS = {"metrics-lab": (7, 48), "logs-lab": (8, 48), "code-lab": (5, 32)}
+DELIVERY_TOOLS = {**TOOLS, "traces-lab": {"get_tempo_trace"}}
+DELIVERY_LIMITS = {**LIMITS, "metrics-lab": (12, 96), "logs-lab": (10, 96), "traces-lab": (5, 120)}
 TIME_KEYS = {"metrics-lab": ("startTime", "endTime"), "logs-lab": ("startRfc3339", "endRfc3339")}
 
 
 def upstream(lab: Lab, source: str) -> tuple[list[str], dict[str, str]]:
-    if source not in TOOLS:
+    if source not in (DELIVERY_TOOLS if lab.delivery else TOOLS):
         raise ValueError("Unknown lab source")
     env = os.environ.copy()
     if source == "second-brain":
-        return [sys.executable, "-m", "second_brain.mcp_server", "--vault", str(lab.path / "vault")], env
+        return [sys.executable, "-m", "second_brain.mcp_server", "--vault", str(lab.vault_path())], env
     secret = (lab.path / "secrets" / source.split("-")[0]).read_text().strip()
     if source == "code-lab":
         values = dict(GITEA_ACCESS_TOKEN=secret, GITEA_HOST="http://gitea:3000")
@@ -41,7 +43,8 @@ def upstream(lab: Lab, source: str) -> tuple[list[str], dict[str, str]]:
         values = dict(GRAFANA_SERVICE_ACCOUNT_TOKEN=secret, GRAFANA_URL="http://grafana:3000",
                       GRAFANA_USAGE_STATS="disabled")
         entry, image = "/app/mcp-grafana", "GRAFANA_MCP_IMAGE"
-        flags = ["--enabled-tools", "loki" if source == "logs-lab" else "dashboard,prometheus", "--disable-write"]
+        tools = {"logs-lab": "loki", "traces-lab": "tempo", "metrics-lab": "dashboard,prometheus"}
+        flags = ["--enabled-tools", tools[source], "--disable-write"]
     command = ["docker", "run", "--rm", "-i", "--network", lab.project + "_default",
                "--label", "sb.reader=" + lab.project, "--cap-drop=ALL", "--security-opt=no-new-privileges",
                "--read-only", "--tmpfs", "/tmp:rw,noexec,size=16m", "--entrypoint", entry]
@@ -137,8 +140,16 @@ def instant(value: str) -> datetime:
 
 
 def validate(source: str, name: str, args: dict[str, Any], window: dict[str, Any] | None = None) -> None:
-    if name not in TOOLS[source]:
+    delivery = bool(window and window.get("profile") == "delivery")
+    if name not in (DELIVERY_TOOLS if delivery else TOOLS).get(source, set()):
         raise ValueError("Not an allowed lab read")
+    if source == "traces-lab":
+        if (not window or args.get("datasourceUid") != "shop-tempo"
+                or set(args) != {"datasourceUid", "trace_id", "start", "end"}
+                or not re.fullmatch(r"[a-f0-9]{32}", args["trace_id"])
+                or not instant(window["start"]) <= instant(args["start"]) < instant(args["end"]) <= instant(window["end"])):
+            raise ValueError("Use shop-tempo, full trace ID and the supplied interval")
+        return
     if source == "second-brain":
         if name == "plan_read" and args.get("action") != "project_updates":
             raise ValueError("Only project_updates is in scope")
@@ -159,8 +170,8 @@ def validate(source: str, name: str, args: dict[str, Any], window: dict[str, Any
                 raise ValueError("For long numbered files request start_line and end_line, at most 60 lines per call")
         return
     if name == "get_dashboard_panel_queries":
-        if args.get("uid") != "orders-latency":
-            raise ValueError("Only orders-latency is available")
+        if args.get("uid") != ("delivery-flow" if delivery else "orders-latency"):
+            raise ValueError("Use only this environment's dashboard")
         return
     if args.get("datasourceUid") != ("shop-prom" if source == "metrics-lab" else "shop-loki"):
         raise ValueError("Unexpected datasource")
@@ -175,9 +186,31 @@ def validate(source: str, name: str, args: dict[str, Any], window: dict[str, Any
         raise ValueError("Use queryType=range and stepSeconds >= 5")
 
 
+def check_trace_response(result: dict[str, Any], args: dict[str, Any], window: dict[str, Any]) -> None:
+    """Tempo can return an entire trace when only its lookup range was bounded."""
+    content = result["content"]
+    if len(content) != 1 or content[0]["type"] != "text":
+        raise ValueError("Unexpected trace format")
+    trace = json.loads(content[0]["text"])
+    data = result["structuredContent"]
+    spans = [s for service in trace["services"] for s in service["spans"]]
+    if (trace["traceId"] != args["trace_id"] or data["traceId"] != args["trace_id"]
+            or data["datasourceUid"] != "shop-tempo" or not spans
+            or {s["spanId"] for s in spans} != {s["id"] for s in data["spans"]}):
+        raise ValueError("Unexpected trace")
+    start, end = [instant(args[k]).timestamp() * 1000 for k in ("start", "end")]
+    for span in spans + data["spans"]:
+        at = span["startTimeMs"]
+        if (span["attributes"]["run_id"] != window["run_id"] or not start <= at < end
+                or not at <= at + span["durationMs"] <= end):
+            raise ValueError("Trace crosses the episode boundary")
+
+
 class Reader:
     def __init__(self, lab: Lab, source: str, client: Stdio) -> None:
         self.client, self.source = client, source
+        self.tools = DELIVERY_TOOLS if lab.delivery else TOOLS
+        self.limits = DELIVERY_LIMITS if lab.delivery else LIMITS
         self.calls, self.used, self.started = 0, 0, None
         self.question = lab.path / "question.json"
         self.window = read(self.question) if self.question.is_file() else None
@@ -212,7 +245,7 @@ class Reader:
             self.calls += 1
             if self.started is None:
                 self.started = time.monotonic()
-            if self.source in LIMITS and (self.calls > LIMITS[self.source][0] or time.monotonic() - self.started > 300):
+            if self.source in self.limits and (self.calls > self.limits[self.source][0] or time.monotonic() - self.started > 300):
                 raise ValueError("Reading budget exhausted")
         reply = self.client.send(msg)
         if reply is None or "result" not in reply:
@@ -225,11 +258,17 @@ class Reader:
                                       "(limit<=50), shop/orders (sha for files, base/head for compare, 40 hex digits). "
                                       "For long numbered files use start_line and end_line (up to 60 lines). "
                                       "Use only the requested interval.")
+            if self.tools is DELIVERY_TOOLS:
+                result["instructions"] = ("Read-only delivery-lab, UTC. Grafana delivery-flow, shop-prom (range, "
+                    "stepSeconds>=5), shop-loki (limit<=50), shop-tempo (trace_id, start, end), shop/orders "
+                    "(40-digit sha). Use only the requested interval.")
         elif method == "tools/list":
-            result["tools"] = [t for t in result["tools"] if t["name"] in TOOLS[self.source]]
-        elif method == "tools/call" and self.source in LIMITS:
+            result["tools"] = [t for t in result["tools"] if t["name"] in self.tools[self.source]]
+        elif method == "tools/call" and self.source in self.limits:
+            if self.source == "traces-lab" and not result.get("isError"):
+                check_trace_response(result, msg["params"]["arguments"], self.window or {})
             self.used += len(json.dumps(result, ensure_ascii=False).encode())
-            if self.used > LIMITS[self.source][1] * 1024:
+            if self.used > self.limits[self.source][1] * 1024:
                 raise ValueError("Byte budget exhausted")
         return reply
 

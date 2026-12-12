@@ -11,11 +11,11 @@ import time
 from typing import Any
 
 if __package__:
-    from .bridge import TOOLS, Stdio, upstream
+    from .bridge import DELIVERY_TOOLS, TOOLS, Stdio, upstream
     from .contract import check
     from .runtime import HERE, Lab, read, request, write
 else:
-    from bridge import TOOLS, Stdio, upstream
+    from bridge import DELIVERY_TOOLS, TOOLS, Stdio, upstream
     from contract import check
     from runtime import HERE, Lab, read, request, write
 
@@ -29,7 +29,7 @@ def export_profile(lab: Lab) -> None:
         if key in os.environ:
             variables[key] = os.environ[key]
     servers, toml = {}, []
-    for source in TOOLS:
+    for source in (DELIVERY_TOOLS if lab.delivery else TOOLS):
         entry = dict(command=sys.executable, args=[str(HERE / "bridge.py"), lab.name, source])
         if source != "second-brain":
             entry["env"] = variables

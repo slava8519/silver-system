@@ -52,6 +52,8 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
     if command == "up":
         doctor()
     lab = Lab(args.run, create=command == "up")
+    if lab.delivery:
+        raise ValueError("This ID belongs to delivery.py. Use delivery.py or another --run.")
     if command == "down":
         lab.down(args.purge)
         return {"id": lab.name, "stopped": True, "purged": args.purge}

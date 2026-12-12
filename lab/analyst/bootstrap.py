@@ -168,7 +168,7 @@ def _grafana_token(api: str, auth: str, org: int, path: Path, uid: str) -> None:
         raise RuntimeError("Expected one isolated Grafana datasource per reader")
 
 
-def _grafana(url: str, directory: Path) -> None:
+def _grafana(url: str, directory: Path, delivery: bool = False) -> None:
     api = url + "/api"
     _wait(api + "/health")
     auth = _basic("admin", directory / "grafana-admin")
@@ -181,7 +181,15 @@ def _grafana(url: str, directory: Path) -> None:
     logs = org.get("orgId") or org["id"]
     if main != 1 or main == logs:
         raise RuntimeError("Grafana organizations must be separate")
-    for name, org_id in (("metrics", main), ("logs", logs)):
+    readers = [("metrics", main), ("logs", logs)]
+    if delivery:
+        trace_org = _api(api + "/orgs/name/ShopTraces", auth, absent=(404,))
+        if not trace_org:
+            trace_org = _api(api + "/orgs", auth, method="POST", body={"name": "ShopTraces"})
+        readers.append(("traces", trace_org.get("orgId") or trace_org["id"]))
+        if len(set(org_id for _, org_id in readers)) != len(readers):
+            raise RuntimeError("Tracing needs an isolated organization")
+    for name, org_id in readers:
         source = json.loads((TELEMETRY / f"{name}.json").read_text())
         endpoint = api + "/datasources"
         current = _api(endpoint + "/uid/" + source["uid"], auth, org=org_id, absent=(404,))
@@ -190,15 +198,15 @@ def _grafana(url: str, directory: Path) -> None:
         elif any(current[k] != source[k] for k in ("url", "type", "access", "name")):
             raise RuntimeError(f"Unexpected datasource for {name}")
         _grafana_token(api, auth, org_id, directory / name, source["uid"])
-    dashboard = json.loads((TELEMETRY / "dashboard.json").read_text())
+    dashboard = json.loads((TELEMETRY / ("delivery.json" if delivery else "dashboard.json")).read_text())
     _api(api + "/dashboards/db", auth, org=main, method="POST",
          body={"dashboard": dashboard, "overwrite": True})
 
 
-def bootstrap(run: Path, compose: list[str], grafana_url: str, gitea_url: str) -> None:
+def bootstrap(run: Path, compose: list[str], grafana_url: str, gitea_url: str, *, delivery: bool = False) -> None:
     """Provision scoped readers, the shop repository and the dashboard on this run only."""
     for url in (grafana_url, gitea_url):
         if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}", url):
             raise ValueError("The lab requires a loopback URL")
     _gitea(gitea_url, run / "secrets", compose)
-    _grafana(grafana_url, run / "secrets")
+    _grafana(grafana_url, run / "secrets", delivery)

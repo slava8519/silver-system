@@ -1,0 +1,13 @@
+# Additional observability for an isolated Kubernetes exercise.
+services:
+  prometheus:
+    volumes:
+      - "${LAB_DIR:?missing run directory}/delivery-prom.json:/etc/prometheus/prometheus.yml:ro"
+  tempo:
+    image: ${TEMPO_IMAGE:?missing version lock}
+    command: ["-config.file=/etc/tempo.yaml"]
+    volumes:
+      - ./telemetry/tempo.yaml:/etc/tempo.yaml:ro
+      - traces:/var/tempo
+volumes:
+  traces:

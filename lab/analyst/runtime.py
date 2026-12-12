@@ -71,8 +71,9 @@ def ready(url: str, timeout: int = 80) -> dict[str, Any]:
             time.sleep(1)
 
 
-def versions() -> dict[str, str]:
-    return dict(line.split("=", 1) for line in (HERE / "versions.lock").read_text().splitlines()
+def versions(delivery: bool = False) -> dict[str, str]:
+    locks = ("versions.lock", "delivery.lock") if delivery else ("versions.lock",)
+    return dict(line.split("=", 1) for name in locks for line in (HERE / name).read_text().splitlines()
                 if line.strip() and not line.startswith("#"))
 
 
@@ -108,13 +109,13 @@ def lock(name: str) -> Iterator[None]:
 
 
 class Lab:
-    def __init__(self, name: str, *, create: bool = False) -> None:
+    def __init__(self, name: str, *, create: bool = False, delivery: bool = False) -> None:
         self.path = run_dir(name)
         self.state = self.path / "instance.json"
         if create and not self.path.exists():
             self.path.mkdir(mode=0o700, parents=True)
             write(self.state, dict(name=name, project=f"sba-{name}-{secrets.token_hex(4)}",
-                                   ports=free_ports(), images=versions(), created=utc()))
+                                   ports=free_ports(), images=versions(delivery), delivery=delivery, created=utc()))
         if not self.state.is_file() or self.state.is_symlink():
             raise ValueError(f"Нет стенда {name}. Запустите up.")
         self.data = read(self.state)
@@ -124,9 +125,22 @@ class Lab:
             raise ValueError("Не совпадают ID каталога и стенда.")
         self.compose = ["docker", "compose", "--project-name", self.project,
                         "--env-file", str(self.path / "runtime.env"), "-f", str(HERE / "compose.yaml")]
+        self.delivery = self.data.get("delivery", False)
+        if self.delivery:
+            self.compose.extend(["-f", str(HERE / "delivery.compose.yaml")])
 
     def save(self) -> None:
         write(self.state, self.data)
+
+    def vault_path(self) -> Path:
+        vault = self.path / "vault"
+        if vault.is_symlink() or vault.resolve() != vault or not vault.is_dir():
+            raise ValueError("Expected this lab's local vault")
+        if self.delivery:
+            marker = vault / ".delivery-lab.json"
+            if marker.is_symlink() or not marker.is_file() or read(marker) != {"project": self.project}:
+                raise ValueError("Unrecognised delivery vault")
+        return vault
 
     def url(self, service: str) -> str:
         return f"http://127.0.0.1:{self.data['ports'][service]}"
@@ -164,19 +178,16 @@ class Lab:
 
     def provision(self) -> None:
         from bootstrap import bootstrap, prepare
-        if self.data["images"] != versions():
+        if self.data["images"] != versions(self.delivery):
             raise ValueError("versions.lock изменился. Для новой версии используйте новый ID стенда.")
         self.configure()
         prepare(self.path)
         self.pull()
-        self.dc("up", "-d", *INFRA)
-        bootstrap(self.path, self.compose, self.url("grafana"), self.url("gitea"))
+        services = ("gitea", "grafana", "loki", "tempo", "prometheus") if self.delivery else INFRA
+        self.dc("up", "-d", *services)
+        bootstrap(self.path, self.compose, self.url("grafana"), self.url("gitea"), delivery=self.delivery)
 
-    def seed(self) -> None:
-        if __package__:
-            from .project import CHECKOUT_BRANCH, create_project
-        else:
-            from project import CHECKOUT_BRANCH, create_project
+    def git_environment(self) -> tuple[dict[str, str], dict[str, str]]:
         password = (self.path / "secrets/gitea-admin").read_text().strip()
         token = base64.b64encode(f"shop:{password}".encode()).decode()
         git = dict(PATH=os.environ.get("PATH", os.defpath), GIT_CONFIG_GLOBAL=os.devnull,
@@ -184,6 +195,14 @@ class Lab:
                    GIT_CONFIG_KEY_0="core.hooksPath", GIT_CONFIG_VALUE_0=os.devnull)
         auth = dict(git, GIT_CONFIG_COUNT="2", GIT_CONFIG_KEY_1="http.extraHeader",
                     GIT_CONFIG_VALUE_1="Authorization: Basic " + token)
+        return git, auth
+
+    def seed(self) -> None:
+        if __package__:
+            from .project import CHECKOUT_BRANCH, create_project
+        else:
+            from project import CHECKOUT_BRANCH, create_project
+        git, auth = self.git_environment()
         remote = self.url("gitea") + "/shop/orders.git"
         with tempfile.TemporaryDirectory(dir=self.path) as scratch:
             # Interrupting git init or a push must not poison subsequent up/seed.

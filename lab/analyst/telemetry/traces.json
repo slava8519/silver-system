@@ -1,0 +1,8 @@
+{
+  "name": "Shop traces",
+  "uid": "shop-tempo",
+  "type": "tempo",
+  "url": "http://tempo:3200",
+  "access": "proxy",
+  "isDefault": true
+}
