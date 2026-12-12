@@ -86,15 +86,24 @@ class DailyHarness(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self.client.close)
         await self.client.start(self.vault, self.home, self.snapshot)
 
+    def approve(self, tool: str, args: Json, text: str) -> str:
+        self.assertTrue(text.startswith("gateway/confirmation_required."))
+        request_id, raw = text.split("Request ", 1)[1].split("\n", 1)
+        self.assertRegex(request_id, re.compile("^[0-9a-f]{24}$"))
+        if args.get("action") == "close_with_cascade":
+            revision = json.loads(raw)[1]["cascadeRevision"]
+            self.assertRegex(revision, "^[0-9a-f]{64}$")
+            args = dict(args, cascadeRevision=revision)
+        self.assertEqual(raw, compact([tool, args]))
+        current = api.status(self.home, self.vault)
+        api.review(self.home, self.vault, current["revision"], request_id, confirmation=digest([tool, args]))
+        return request_id
+
     async def call(self, tool: str, **args: Any) -> Json:
         reply = await self.client.invoke(tool, args)
         text = reply["content"][0]["text"]
         if reply.get("isError") and text.startswith("gateway/confirmation_required."):
-            request_id, raw = text.split("Request ", 1)[1].split("\n", 1)
-            self.assertRegex(request_id, re.compile("^[0-9a-f]{24}$"))
-            self.assertEqual(raw, compact([tool, args]))
-            current = api.status(self.home, self.vault)
-            api.review(self.home, self.vault, current["revision"], request_id, confirmation=digest([tool, args]))
+            self.approve(tool, args, text)
             reply = await self.client.invoke(tool, args)
         self.assertFalse(reply.get("isError"), (tool, args.get("action"), reply["content"][0]["text"][:300]))
         self.assertEqual(json.loads(reply["content"][0]["text"]), reply["structuredContent"])

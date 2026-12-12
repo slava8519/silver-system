@@ -43,7 +43,7 @@ class Daily:
         self.bundle = bundle
         self.mode = mode
         self.session = ""
-        self.previews: OrderedDict[str, float] = OrderedDict()
+        self.previews: OrderedDict[str, tuple[float, str]] = OrderedDict()
         self.root = api.local_root(home, bundle.revision)
         self.bundle.verify_root(self.root)
         self.channel: LocalSession
@@ -107,9 +107,10 @@ class Daily:
         if args.get("action") != "close_with_cascade" or args.get("dry_run") is not True:
             return
         target = reply.get("structuredContent", {}).get("target", {})
-        if target.get("revision"):
+        revision = reply.get("_meta", {}).get("second-brain/cascade")
+        if target.get("revision") and isinstance(revision, str) and re.fullmatch("[0-9a-f]{64}", revision):
             key = digest([name, dict(args, dry_run=False, revision=target["revision"])])
-            self.previews[key] = monotonic() + 300
+            self.previews[key] = monotonic() + 300, revision
             self.previews.move_to_end(key)
             if len(self.previews) > 32:
                 self.previews.popitem(last=False)
@@ -146,8 +147,11 @@ class Daily:
             fingerprint = digest([name, args])
             cascade = approval and args.get("action") == "close_with_cascade"
             preview = digest([name, dict(args, dry_run=False)]) if cascade else ""
-            if preview and self.previews.get(preview, 0) <= monotonic():
+            expires, revision = self.previews.get(preview, (0.0, ""))
+            if preview and expires <= monotonic():
                 raise ValueError("preview_required")
+            intent = [name, dict(args, cascadeRevision=revision) if preview else args]
+            confirmation = digest(intent) if approval else ""
         except Exception as exc:
             code = str(exc) if isinstance(exc, ValueError) and str(exc) in _FAILURES else "arguments"
             return self.reject(name, effect, code)
@@ -156,9 +160,11 @@ class Daily:
 
         def send() -> None:
             nonlocal operation, checking
+            if preview and (self.previews.get(preview) != (expires, revision) or expires <= monotonic()):
+                raise ValueError("preview_required")
             checking = True
             operation = api.local_send(self.home, self.session, name, effect, fingerprint=fingerprint,
-                                       confirmation=fingerprint if approval else "")
+                                       confirmation=confirmation)
             if preview:
                 self.previews.pop(preview, None)
 
@@ -166,7 +172,7 @@ class Daily:
             checking = True
             api.local_check(self.home, self.session, name, effect)
             checking = False
-            reply = await self.channel.call(name, args, send)
+            reply = await self.channel.call(name, args, send, cascade_revision=revision)
         except (Exception, asyncio.CancelledError) as exc:
             cancelled = isinstance(exc, asyncio.CancelledError)
             raw = str(exc) if isinstance(exc, ValueError) else ""
@@ -183,6 +189,6 @@ class Daily:
             if cancelled:
                 raise
             if approval and re.fullmatch("confirmation_required:[0-9a-f]{24}", raw):
-                return failure("confirmation_required", operation=raw.partition(":")[2], intent=compact([name, args]))
+                return failure("confirmation_required", operation=raw.partition(":")[2], intent=compact(intent))
             return failure(reason)
         return self.settle(name, args, effect, operation, reply)

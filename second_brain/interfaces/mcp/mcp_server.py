@@ -18,6 +18,7 @@ import webbrowser
 
 from . import mcp_extensions, tool_registry
 from .mcp_arguments import validate_dry_run
+from .mcp_planning_common import CascadeArguments
 from ..gateway_guard import gateway_binding
 from ..web import web_language, webserver
 from ...core.api import ConflictError, vault_language
@@ -225,7 +226,7 @@ class SecondBrainMCPServer:
             reply["_meta"] = {"second-brain/error": category}
         return reply
 
-    def call_tool(self, name: str, arguments: Any) -> dict[str, Any]:
+    def call_tool(self, name: str, arguments: Any, *, meta: Any = None) -> dict[str, Any]:
         handlers = tool_registry.build_tool_handlers(
             self.root,
             default_lang=self.lang,
@@ -239,15 +240,21 @@ class SecondBrainMCPServer:
         try:
             args = require_dict(arguments)
             validate_dry_run(name, args)
+            if self.binding and args.get("action") == "close_with_cascade":
+                args = CascadeArguments(args, meta)
             with redirect_stdout(sys.stderr):
                 result = handler(args)
             if not isinstance(result, dict):
                 result = {"result": result}
-            return {
+            revision = result.pop("cascadeRevision", None) if isinstance(args, CascadeArguments) else None
+            reply: dict[str, Any] = {
                 "content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False, separators=(",", ":"))}],
                 "structuredContent": result,
                 "isError": False,
             }
+            if revision:
+                reply["_meta"] = {"second-brain/cascade": revision}
+            return reply
         except (ValueError, FileNotFoundError, OSError, sqlite3.Error, UnicodeError, TypeError) as exc:
             message = format_error(exc, self._effective_lang())
             return self._tool_error(message, exc)
@@ -308,7 +315,7 @@ class SecondBrainMCPServer:
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
-                "result": self.call_tool(params["name"], params.get("arguments")),
+                "result": self.call_tool(params["name"], params.get("arguments"), meta=params.get("_meta")),
             }
 
         if method == "resources/list":

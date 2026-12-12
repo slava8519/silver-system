@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from daily_harness import DailyHarness, Json
+from daily_harness import DailyHarness, Json, Stdio
 from second_brain_gateway.effects import ACTIONS
 
 
@@ -11,6 +11,53 @@ _DATE = "2026-04-08"
 
 
 class DailyPlanningTests(DailyHarness):
+    async def test_cascade_approval_is_bound_to_child_membership_and_revisions(self) -> None:
+        direction = await self.call("record_write", action="create", type="direction", title="Испытания")
+        project = await self.call("record_write", action="create", type="project",
+                                  title="Мятная серия", direction=direction["id"])
+        first = await self.call("task_manage", action="create", title="Первый", project=project["id"])
+        tool = "plan_gantt"
+        request = dict(action="close_with_cascade", id=project["id"], resolution="cancelled",
+                       reason="Серия снята с испытаний", date=_DATE)
+        preview = await self.client.invoke(tool, dict(request, dry_run=True))
+        token = preview["_meta"]["second-brain/cascade"]
+        direct = Stdio()
+        self.addAsyncCleanup(direct.close)
+        await direct.start(self.vault, self.home)
+        original = await direct.invoke(tool, dict(request, dry_run=True))
+        self.assertNotIn("_meta", original)
+        self.assertEqual({k: v for k, v in preview.items() if k != "_meta"}, original)
+        self.assertEqual([r["id"] for r in original["structuredContent"]["tasks"]], [first["id"]])
+        apply = dict(request, dry_run=False, revision=original["structuredContent"]["target"]["revision"])
+        denied = await self.error(tool, **apply)
+        self.assertIn(token, denied)
+        self.approve(tool, apply, denied)
+
+        # A second writer adds work without touching the parent. Check after owner approval.
+        second = (await direct.invoke("task_manage", dict(action="create", title="Второй",
+                                                          project=project["id"])))["structuredContent"]
+        stale = await self.client.invoke(tool, apply)
+        self.assertTrue(stale["isError"])
+        self.assertEqual(stale["_meta"]["second-brain/error"], "conflict")
+        self.assertIn("preview_required", await self.error(tool, **apply))
+        for task in (first, second):
+            current = await self.call("task_manage", action="show", id=task["id"])
+            self.assertEqual(current["revision"], task["revision"])
+
+        before = await self.call(tool, dry_run=True, **request)
+        self.assertEqual(before["target"]["revision"], apply["revision"])
+        self.assertEqual({r["id"] for r in before["tasks"]}, {first["id"], second["id"]})
+        previous = self.approve(tool, apply, await self.error(tool, **apply))
+        # A forecast changes the child revision but leaves the public preview identical.
+        change = dict(action="schedule", id=first["id"], field="forecast", value="2026-04-09")
+        forecast = await self.call("task_manage", **change)
+        await self.call("task_manage", **change, revision=forecast["revision"])
+        self.assertEqual(before, await self.call(tool, dry_run=True, **request))
+        renewed = self.approve(tool, apply, await self.error(tool, **apply))
+        self.assertNotEqual(previous, renewed)
+        result = await self.call(tool, **apply)
+        self.assertEqual({r["id"] for r in result["tasksUpdated"]}, {first["id"], second["id"]})
+
     async def test_complete_plan_cycle(self) -> None:
         direction = await self.call("record_write", action="create", type="direction", title="Парфюмерия")
         direction_id = direction["id"]

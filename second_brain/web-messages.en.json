@@ -418,6 +418,7 @@
   "План изменился. Перечитайте его перед изменением вложенности.": "The plan has changed. Reload it before changing the hierarchy.",
   "План изменился. Перечитайте строку перед сохранением.": "The plan has changed. Reload the row before saving.",
   "План или состав инициатив КР изменился. Обновите карточку.": "The plan or the set of initiatives for this key result has changed. Refresh the card.",
+  "План каскадного закрытия изменился. Повторите предпросмотр.": "The cascade has changed. Preview the closure again.",
   "План уже закрыт.": "This plan is already closed.",
   "План уже закрыт. Для изменения работы откройте текущую карточку.": "This plan is already closed. Open the current card to edit the work item.",
   "План уже закрыт. Добавьте веху в активный план.": "This plan is already closed. Add the milestone to an active plan.",

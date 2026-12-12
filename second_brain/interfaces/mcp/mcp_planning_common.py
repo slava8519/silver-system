@@ -11,6 +11,16 @@ from .mcp_arguments import int_arg as int_arg, required_int_arg as required_int_
 from ...projects import api as cascade_close
 
 
+class CascadeArguments(dict[str, Any]):
+    """Keep the Gateway's revision separate from caller-supplied tool arguments."""
+
+    def __init__(self, args: dict[str, Any], meta: Any) -> None:
+        super().__init__(args)
+        token = meta.get("second-brain/cascade") if isinstance(meta, dict) else None
+        # An empty token requests the revision on preview and fails closed on apply.
+        self.preview_revision = token if isinstance(token, str) else ""
+
+
 def resolve_plan_id(root: Path, args: dict[str, Any], *keys: str) -> str:
     for key in keys:
         value = args.get(key)
@@ -48,4 +58,5 @@ def call_close_with_cascade(
         force_project=optional_bool(args, "force_project", False),
         task_ids=args.get("task_ids"),
         dry_run=optional_bool(args, "dry_run", False),
+        preview_revision=args.preview_revision if isinstance(args, CascadeArguments) else None,
     )

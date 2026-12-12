@@ -314,6 +314,17 @@ def resolve_item(
         }
 
 
+def _cascade_revision(plan: Mapping[str, Any], preview: Mapping[str, Any]) -> str:
+    # The public preview omits child revisions. A manual edit need not change its visible fields.
+    revisions = [
+        (record["id"], record["revision"])
+        for entries in (plan["projects_to_close"], plan["open_tasks"])
+        for _, _, record, _ in entries
+    ]
+    data = json.dumps([preview, revisions], ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
 def close_with_cascade(
     root: Path,
     *,
@@ -332,6 +343,7 @@ def close_with_cascade(
     force_project: bool = False,
     task_ids: list[str] | None = None,
     dry_run: bool = False,
+    preview_revision: str | None = None,
 ) -> dict[str, Any]:
     """Close a project, key result, or task with synchronized Gantt ↔ Project cascade."""
     if target_kind not in ("project", "key_result", "task"):
@@ -374,10 +386,19 @@ def close_with_cascade(
             force_project=force_project,
             task_ids=task_ids,
         )
-        if dry_run:
-            return cascade_close_plan.format_dry_run_result(
+        if dry_run or preview_revision is not None:
+            preview = cascade_close_plan.format_dry_run_result(
                 status, res_date, clean_reason, checked_source, plan,
             )
+            if preview_revision is not None:
+                # Check the very plan used below, under the write lock, before preparing any changes.
+                current = _cascade_revision(plan, preview)
+                if dry_run:
+                    preview["cascadeRevision"] = current
+                elif current != preview_revision:
+                    raise storage.ConflictError("План каскадного закрытия изменился. Повторите предпросмотр.")
+            if dry_run:
+                return preview
 
         stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
         tx_ops: list[tuple[Any, ...]] = []

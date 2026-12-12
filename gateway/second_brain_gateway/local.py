@@ -287,7 +287,7 @@ class LocalSession:
             if job in self._queue:
                 self._queue.remove(job)
 
-    async def call(self, name: str, args: Json, before_send: Check) -> Json:
+    async def call(self, name: str, args: Json, before_send: Check, *, cascade_revision: str = "") -> Json:
         if name not in self._names or (self.restricted and (
             name != "record_get" or not {"id", "source_key"} <= args.keys()
             or args.keys() - {"id", "source_key", "limit", "offset"}
@@ -295,7 +295,10 @@ class LocalSession:
             raise ValueError("scope")
 
         async def send(client: ClientSession, hello: types.InitializeResult) -> Json:
-            reply = await client.call_tool(name, args)
+            if cascade_revision:
+                reply = await client.call_tool(name, args, meta={"second-brain/cascade": cascade_revision})
+            else:
+                reply = await client.call_tool(name, args)
             return reply.model_dump(mode="json", by_alias=True, exclude_none=True)
 
         return await self._submit(send, before_send)
