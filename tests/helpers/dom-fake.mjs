@@ -1336,8 +1336,8 @@ export function installDOM({
   if (trackTimers) {
     globalThis.setTimeout = (fn, ms, ...args) => {
       const id = originalSetTimeout(fn, ms, ...args);
+      // Awaited timers must keep Node alive. cleanup() cancels leftover timers.
       timers.add(id);
-      id.unref?.();
       return id;
     };
   }

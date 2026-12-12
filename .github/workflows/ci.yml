@@ -14,7 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          # setup-python provides Python 3.9 for 24.04, but not for 26.04.
+          - os: ubuntu-24.04
             python-version: "3.9"
           - os: macos-latest
             python-version: "3.12"

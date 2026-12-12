@@ -195,7 +195,8 @@ test("dom-fake propagates isConnected across tree operations and restores global
   try {
     assert.notEqual(globalThis.window, sentinelWindow);
     assert.equal(globalThis.location.hash, "#overview");
-    globalThis.setTimeout(() => {}, 5000);
+    const timer = globalThis.setTimeout(() => {}, 5000);
+    assert.equal(timer.hasRef(), true);
     assert.equal(timers.size, 1);
   } finally {
     cleanup();
