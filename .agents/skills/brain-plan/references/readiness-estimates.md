@@ -1,6 +1,6 @@
 # Как прикинуть готовность работы
 
-Предпочитай MCP-инструменты `second-brain` (`task_manage`, `okr_manage`, `plan_gantt`, `project_updates`, `inbox_manage`, `read_lines`); к CLI (`second-brain --vault "$VAULT" ...` или `python3 -m second_brain --vault "$VAULT" ...`) обращайся только если MCP не подключён. На вопрос «сколько сейчас?» покажи сохранённое значение, дату и основание через `task_manage(action="show", id=ID)` (`gantt-row ID`); на «прикинь» верни предложение; «обнови проценты» или «актуализируй Гант» включает запись обоснованных изменений в карточки работ.
+Предпочитай инструменты разрешённого сервера MCP (`task_manage`, `okr_manage`, `plan_gantt`, `project_updates`, `inbox_manage`, `read_lines`); к CLI (`second-brain --vault "$VAULT" ...` или `python3 -m second_brain --vault "$VAULT" ...`) обращайся только в явно автономной установке. На вопрос «сколько сейчас?» покажи сохранённое значение, дату и основание через `task_manage(action="show", id=ID)` (`gantt-row ID`); на «прикинь» верни предложение; «обнови проценты» или «актуализируй Гант» включает запись обоснованных изменений в карточки работ.
 
 ## Найти, что изменилось
 

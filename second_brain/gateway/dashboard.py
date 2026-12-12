@@ -11,7 +11,9 @@ from pathlib import Path
 from typing import Any
 
 from ..core.api import ConflictError
-from . import ledger
+from . import catalog, ledger
+from .local_state import LOCAL, maintain_local
+from .local_status import local_snapshot
 from .store import binding_current, profile, transaction, vault_key
 
 _CONFLICT = "Настройки подключений изменились или недоступны. Обновите список."
@@ -42,6 +44,8 @@ def _snapshot(db: sqlite3.Connection, manifest: dict[str, Any], revision: str) -
         )
     for group in manifest["groups"]:
         group.update(ledger.usage(db, group["id"], now))
+    if "local" in manifest:
+        manifest["local"].update(local_snapshot(db, manifest["revision"], now))
     events = [
         {
             "time": datetime.fromtimestamp(row["at"], timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
@@ -53,7 +57,9 @@ def _snapshot(db: sqlite3.Connection, manifest: dict[str, Any], revision: str) -
     return {**manifest, "configured": True, "revision": revision, "events": events}
 
 
-def status(home: Path, root: Path, *, include_active: bool = False) -> dict[str, Any]:
+def status(
+    home: Path, root: Path, *, include_active: bool = False, include_binding: bool = False,
+) -> dict[str, Any]:
     """Keep the CLI's lock digest and the dashboard state in one vault-scoped snapshot."""
     try:
         with transaction(home) as db:
@@ -67,6 +73,8 @@ def status(home: Path, root: Path, *, include_active: bool = False) -> dict[str,
                         if not bound:
                             report["bindingRequired"] = True
                     return report
+                if include_binding:
+                    return {"configured": False, "bindingRequired": True}
     except FileNotFoundError:
         pass
     return {"configured": False}
@@ -81,14 +89,51 @@ def pause(home: Path, root: Path, source: str, paused: bool, revision: str) -> d
             vault, current, manifest = profile(db)
             if vault != vault_key(root) or current != revision or not binding_current(db, vault):
                 raise ConflictError(_CONFLICT)
-            if not any(item["id"] == source for item in manifest["sources"]):
+            local = "local" in manifest and source == LOCAL
+            if not local and not any(item["id"] == source for item in manifest["sources"]):
                 raise ValueError(_INVALID)
             if paused:
                 db.execute("INSERT OR IGNORE INTO paused VALUES (?)", (source,))
+                if local:
+                    db.execute("DELETE FROM local_confirmations")
             else:
                 db.execute("DELETE FROM paused WHERE source=?", (source,))
             updated = secrets.token_hex(32)
             db.execute("UPDATE profile SET revision=?", (updated,))
             return _snapshot(db, manifest, updated)
+    except FileNotFoundError as exc:
+        raise ConflictError(_CONFLICT) from exc
+
+
+def review(
+    home: Path, root: Path, revision: str, operation: str, *, confirmation: str | None = None,
+) -> dict[str, Any]:
+    """Approve one exact intent or acknowledge reconciliation, without running a vault operation."""
+    if (type(operation) is not str or type(revision) is not str
+            or (confirmation is not None
+                and (type(confirmation) is not str or not catalog.DIGEST.fullmatch(confirmation)))):
+        raise ValueError(_INVALID)
+    try:
+        with transaction(home) as db:
+            vault, current, manifest = profile(db)
+            if (vault != vault_key(root) or current != revision or "local" not in manifest
+                    or not binding_current(db, vault)):
+                raise ConflictError(_CONFLICT)
+            maintain_local(db, time.time())
+            if confirmation is not None:
+                updated = db.execute(
+                    """UPDATE local_confirmations SET approved=1
+                       WHERE id=? AND digest=? AND approved=0 AND NOT EXISTS
+                       (SELECT 1 FROM paused WHERE source=?)""", (operation, confirmation, LOCAL),
+                )
+            else:
+                updated = db.execute(
+                    "UPDATE local_operations SET outcome='reviewed' WHERE id=? AND outcome='unknown'", (operation,),
+                )
+            if updated.rowcount != 1:
+                raise ConflictError(_CONFLICT)
+            state = secrets.token_hex(32)
+            db.execute("UPDATE profile SET revision=?", (state,))
+            return _snapshot(db, manifest, state)
     except FileNotFoundError as exc:
         raise ConflictError(_CONFLICT) from exc

@@ -3,7 +3,9 @@ name: brain-person
 description: Найти или создать карточку человека во втором мозге, объединить дубликаты, показать подтверждённые роли, источники и историю. Вести группы людей и состав команды, выбрать или показать свою карточку и свою команду.
 ---
 
-Если подключён MCP-сервер `second-brain`, вызывай его инструменты напрямую (для чтения — `people_read`, для изменений — `people_manage`). К CLI (`second-brain --vault "$VAULT" ...` или `python3 -m second_brain --vault "$VAULT" ...`, если `second-brain` не в `PATH`) переходи только когда MCP недоступен.
+Для выбранного хранилища используй только разрешённые инструменты `second-brain-gateway` с учётом префикса клиента. Прямой `second-brain` допустим в отдельной установке без шлюза, CLI — только в явно автономном режиме. При отказе, потере связи или устаревшем профиле остановись и укажи [как восстановить доступ](../brain-gateway/SKILL.md#пауза-или-отказ). При неизвестном исходе записи сверь результат по ID и ревизии без автоматического повтора.
+
+Для чтения используй `people_read`, для изменений — `people_manage`. Команда для автономной установки — `second-brain --vault "$VAULT" ...` или `python3 -m second_brain --vault "$VAULT" ...`, если `second-brain` не в `PATH`.
 
 - **Жёсткий барьер приватности `People/`:** **никогда** не читай файлы `People/*.md`, `People/Directory/*.md`, `People/Groups/*.md` и `Settings/Owner.md` напрямую через `read_file`, `cat`, `grep` или `rg` — даже в CLI-режиме всегда иди только через `people_read` / `second-brain people` / `person` / `person-review` / `owner-context` / `org-tree` / `org-chain`.
 - Для «кто я в этом хранилище?» или «кто в моей команде?» используй Turn-0 якорь `Active Vault Owner Context` из инструкций MCP (или `vault_overview(mode="attention").ownerAnchor`), а для полного списка и ссылок на строки — `people_read(action="owner_context", limit=20)`.

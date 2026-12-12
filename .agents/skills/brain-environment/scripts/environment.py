@@ -30,6 +30,8 @@ IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,128}")
 VARIABLE = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 TOOL = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 HEX = re.compile(r"[a-f0-9]{64}")
+GATEWAY = "second-brain-gateway"
+SERVE = ["-I", "-m", "second_brain_gateway", "serve"]
 
 
 def require(ok: Any, reason: str) -> None:
@@ -92,6 +94,8 @@ def state_dir(args: argparse.Namespace) -> Path:
     path = Path.home().resolve() / ".local/state/second-brain/environment"
     if args.project is not None:
         require(not path.is_relative_to(args.project.expanduser().resolve()), "backup_inside_project")
+    if args.action == "switch":
+        require(not path.is_relative_to(args.vault.expanduser().resolve()), "backup_inside_vault")
     require(path.resolve() == path, "unsafe_backup_directory")
     return path
 
@@ -169,10 +173,13 @@ def build_entry(client: str, op: dict[str, Any], project: bool) -> dict[str, Any
     return entry
 
 
+def enabled(entry: dict) -> bool:
+    return entry.get("enabled", True) is True and entry.get("disabled", False) is False
+
+
 def server_summary(client: str, path: Path, name: str, entry: dict) -> dict[str, Any]:
     transport = "stdio" if "command" in entry else "http" if "url" in entry or "serverUrl" in entry else "other"
-    active = entry.get("enabled", True) is True and entry.get("disabled", False) is False
-    return dict(name=name, transport=transport, enabledInFile=active,
+    return dict(name=name, transport=transport, enabledInFile=enabled(entry),
                 revision=digest(client, str(path), name, entry))
 
 
@@ -210,11 +217,102 @@ def edit(client: str, old: dict | None, item: dict[str, Any], project: bool) -> 
     return dict(old, enabled=op == "enable") if client == "codex" else dict(old, disabled=op == "disable")
 
 
+def gateway_options(entry: dict, vault: Path, *, previous: bool = False) -> dict[str, str]:
+    """Only accept the isolated stdio launch format produced by Gateway client."""
+    command, argv = entry.get("command"), entry.get("args")
+    if not (isinstance(command, str) and Path(command).is_absolute() and isinstance(argv, list)
+            and all(isinstance(s, str) for s in argv) and argv[:4] == SERVE):
+        raise Refused("expected_gateway_command")
+    if not previous:
+        require(Path(command).is_file() and os.access(command, os.X_OK), "gateway_python_unavailable")
+    options = dict(zip(argv[4::2], argv[5::2]))
+    legacy = previous and "--vault" not in options
+    expected = {"--environment", "--revision", "--home"}
+    if not legacy:
+        expected.add("--vault")
+    require(len(argv) == 4 + 2 * len(expected) and options.keys() == expected
+            and HEX.fullmatch(options["--revision"]) and IDENTIFIER.fullmatch(options["--environment"]),
+            "expected_local_gateway_profile")
+    if not legacy:
+        require(options["--environment"] in ("daily", "investigation"), "expected_local_gateway_profile")
+        route = Path(options["--vault"])
+        require(route.is_absolute() and route.resolve() == vault, "different_gateway_vault")
+    home = Path(options["--home"])
+    require(home.is_absolute() and not home.resolve().is_relative_to(vault), "expected_private_gateway_home")
+    return options
+
+
+def direct_vault(entry: dict) -> Path | None:
+    """Recognize the two installed entrypoints and their python -m equivalents."""
+    cmd, argv = entry.get("command"), entry.get("args")
+    if not isinstance(cmd, str) or not isinstance(argv, list) or not all(isinstance(s, str) for s in argv):
+        return None
+    executable = Path(cmd).stem if cmd.lower().endswith(".exe") else Path(cmd).name
+    if "-m" in argv and re.fullmatch(r"python[0-9.]*", executable):
+        module = argv[argv.index("-m") + 1:][:1]
+        executable = "second-brain" if module == ["second_brain"] else (
+            "second-brain-mcp" if module == ["second_brain.mcp_server"] else "")
+    if executable != "second-brain-mcp" and not (executable == "second-brain" and "mcp" in argv):
+        return None
+    paths = [arg[8:] for arg in argv if arg.startswith("--vault=")]
+    paths.extend(value for flag, value in zip(argv, argv[1:]) if flag == "--vault")
+    if len(paths) != 1 or not Path(paths[0]).is_absolute():
+        return None
+    return Path(paths[0]).resolve()
+
+
+def switch_items(args: argparse.Namespace, servers: dict[str, dict], items: list) -> tuple[list[dict], dict]:
+    vault = args.vault.expanduser().resolve()
+    require(vault.is_dir(), "expected_vault_directory")
+    require(len(items) == 1 and isinstance(items[0], dict) and items[0].get("name") == GATEWAY
+            and items[0].get("op") in ("add", "replace")
+            and items[0].keys() <= {"op", "name", "command", "args", "env_vars"}, "expected_gateway_change")
+    options = gateway_options(items[0], vault)
+    info = dict(profile=options["--environment"], lockRevision=options["--revision"],
+                environmentVariables=items[0].get("env_vars", []))
+    if GATEWAY in servers:
+        old = gateway_options(servers[GATEWAY], vault, previous=True)
+        if "--vault" not in old:
+            require(items[0]["op"] == "replace" and old["--home"] == options["--home"],
+                    "legacy_requires_replace_in_same_home")
+        info.update(previousProfile=old["--environment"] if "--vault" in old else "legacy",
+                    previousLockRevision=old["--revision"])
+    updates = [dict(items[0], op="replace" if GATEWAY in servers else "add")]
+    direct = args.direct or "second-brain"
+    require(IDENTIFIER.fullmatch(direct) and direct != GATEWAY, "invalid_direct_name")
+    for name, entry in servers.items():
+        if name == GATEWAY:
+            continue
+        if name == direct:
+            require(direct_vault(entry) == vault, "unverified_direct_vault")
+            # Claude's per-project toggle lives outside .mcp.json. Remove only
+            # this definition in the selected file and retain a full receipt.
+            updates.append(dict(name=name, op="remove" if args.client == "claude" else "disable"))
+        elif enabled(entry):
+            argv = entry.get("args")
+            require(direct_vault(entry) != vault and not (isinstance(argv, list) and argv[:4] == SERVE),
+                    "other_direct_or_gateway_route")
+    return updates, info
+
+
+def instruction_review(vault: Path) -> dict[str, Any]:
+    """Report clues for manual review without returning any instructions."""
+    result = {}
+    for name in ("AGENTS.md", "CLAUDE.md"):
+        data = read_bytes(vault / name)
+        result[name] = dict(present=data is not None, mentionsGateway=GATEWAY.encode() in (data or b""),
+                            importsAgents=any(line.strip() in (b"@AGENTS.md", b"@./AGENTS.md")
+                                              for line in (data or b"").splitlines()))
+    return result
+
+
 def preview(args: argparse.Namespace, path: Path, raw: bytes | None) -> tuple[bytes | None, list[dict]]:
     spec = document(args.spec)
     items = spec.get("changes")
     if set(spec) != {"changes"} or not isinstance(items, list) or not items:
         raise Refused("expected_changes")
+    if args.action == "switch":
+        items, profile = switch_items(args, client_config.servers(args.client, raw or b""), items)
     seen: set[str] = set()
     rows = []
     data = raw or b""
@@ -230,6 +328,9 @@ def preview(args: argparse.Namespace, path: Path, raw: bytes | None) -> tuple[by
         rows.append(dict(name=name, op=item["op"], changed=data != new_data,
                          before=server_summary(args.client, path, name, old) if old is not None else None,
                          after=server_summary(args.client, path, name, entry) if entry is not None else None))
+        if args.action == "switch" and name == GATEWAY:
+            require(rows[-1]["after"]["enabledInFile"], "gateway_disabled_in_file")
+            rows[-1].update(profile)
         data = new_data
     return (raw if data == (raw or b"") else data), rows
 
@@ -318,7 +419,16 @@ def changes(args: argparse.Namespace, path: Path, raw: bytes | None) -> dict[str
     else:
         result, rows = preview(args, path, raw)
     plan = digest("plan", args.client, str(path), snapshot(raw), snapshot(result), rows)
+    if args.action == "switch":
+        # A client file can stay byte-identical while a copied vault replaces
+        # the reviewed directory or a symlink points at a different vault.
+        vault = args.vault.expanduser().resolve(strict=True)
+        identity = vault.stat()
+        plan = digest("switch", plan, str(vault), identity.st_dev, identity.st_ino)
     response = dict(changes=rows, plan=plan, changed=raw != result, applied=False)
+    if args.action == "switch":
+        response.update(instructionReview=instruction_review(vault),
+                        otherScopesVerified=False, applicationVerified=False)
     if args.plan is not None:
         require(args.plan == plan, "stale_or_wrong_plan")
         if raw != result:
@@ -440,6 +550,12 @@ def main() -> int:
     scope.add_argument("--user", action="store_true")
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("list")
+    switch = commands.add_parser("switch", allow_abbrev=False,
+                                 help="Plan one Gateway entry and retirement of the direct MCP in this file")
+    switch.add_argument("spec", type=Path, help="Private file emitted by second-brain-gateway client")
+    switch.add_argument("--vault", type=Path, required=True)
+    switch.add_argument("--direct", help="Direct MCP server name, defaults to second-brain")
+    switch.add_argument("--plan", help="Apply the preview digest, otherwise only show the plan")
     for name in ("plan", "apply"):
         edit_cmd = commands.add_parser(name, allow_abbrev=False)
         edit_cmd.add_argument("spec", type=Path)

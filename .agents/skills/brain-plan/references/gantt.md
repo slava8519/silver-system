@@ -1,6 +1,6 @@
 # Сводки строк Ганта и правки владельца
 
-Предпочитай компактные read-only MCP-инструменты `second-brain` для чтения (`plan_read`, `okr_read`, `vault_search`, `read_lines`) и write-инструменты для записи (`task_manage`, `plan_gantt`, `okr_manage`, `open_web`); к CLI (`second-brain --vault "$VAULT" ...` или `python3 -m second_brain --vault "$VAULT" ...`) обращайся только если MCP не подключён.
+Предпочитай компактные read-only инструменты разрешённого сервера MCP для чтения (`plan_read`, `okr_read`, `vault_search`, `read_lines`) и write-инструменты для записи (`task_manage`, `plan_gantt`, `okr_manage`, `open_web`); к CLI (`second-brain --vault "$VAULT" ...` или `python3 -m second_brain --vault "$VAULT" ...`) обращайся только в явно автономной установке.
 
 Для сравнения прогноза с исходным расписанием прочитай `plan_read(action="task_show", id=ID)` (CLI: `gantt-row ID`). Поле `baseline` (и `baselineLine`) показывает базовую дату плана; договорённость о сроке смотри в `due`.
 

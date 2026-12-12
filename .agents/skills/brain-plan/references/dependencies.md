@@ -1,6 +1,6 @@
 # Вехи и сценарии плана
 
-Работы связаны по ID во всём хранилище; одна связь действует во всех планах, где встречаются её участники. Предпочитай MCP-инструменты `second-brain` (`task_manage`, `plan_gantt`), а к CLI (`second-brain --vault "$VAULT" ...` / `python3 -m second_brain --vault "$VAULT" ...`) переходи только при отсутствии MCP.
+Работы связаны по ID во всём хранилище; одна связь действует во всех планах, где встречаются её участники. Предпочитай инструменты разрешённого сервера MCP (`task_manage`, `plan_gantt`), а к CLI (`second-brain --vault "$VAULT" ...` / `python3 -m second_brain --vault "$VAULT" ...`) переходи только в явно автономной установке.
 
 - **Веха:** создай через `task_manage(action="create", kind="milestone", title=..., request_id=КЛЮЧ)` (`due` передавай только при известной договорённости; `project` и `direction` необязательны) и включи в выбранные планы через `task_manage(action="add_to_plan", plan_id=ПЛАН, task_id=ВЕХА)` (CLI: `task-create --kind milestone` и `plan-add`).
 - **Зависимости:** если Б зависит от завершения А, вызови `task_manage(action="dependency", id=Б, predecessor=А)` (просмотр обеих сторон — без `predecessor`, снятие — с `remove=true`; CLI: `task-dependency Б [--add А | --remove А]`). Основание связи находится в `linkPath` на строке `linkLine`, история решений, авторов и дат — при `history=true` (`limit=5`; CLI: `--history`). При цикле покажи владельцу цепочку из ошибки.

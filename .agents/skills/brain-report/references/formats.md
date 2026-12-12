@@ -1,6 +1,6 @@
 # Серия и её формат
 
-Когда подключён MCP-сервер `second-brain`, используй `report_manage` (к CLI `second-brain --vault "$VAULT"` / `python3 -m second_brain --vault "$VAULT"` обращайся только если MCP не подключён). Для разового выпуска достаточно шаблона; серия объединяет выпуски одной редакционной линии — выбирай её по `id`, даже если рядом есть отчёт с похожим названием.
+В разрешённом профиле MCP используй `report_manage` (к CLI `second-brain --vault "$VAULT"` / `python3 -m second_brain --vault "$VAULT"` обращайся только в явно автономной установке). Для разового выпуска достаточно шаблона; серия объединяет выпуски одной редакционной линии — выбирай её по `id`, даже если рядом есть отчёт с похожим названием.
 
 - Создать серию: `report_manage(action="series", title=..., template_id=..., cadence=..., start="YYYY-MM-DD", request_id=...)` (CLI: `report-series-create`).
 - Прочитать серию или список выпусков: `report_manage(action="series", id=SERIES_ID)` (`report-series-show`) и `report_manage(action="list", series_id=SERIES_ID, limit=5)` (`report-list --series`).

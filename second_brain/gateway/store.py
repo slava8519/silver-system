@@ -15,6 +15,7 @@ from typing import Any
 
 from . import catalog
 from .group_policy import guard_group_changes
+from .local_state import SCHEMA, revoke_all
 
 _SCHEMA = (
     """CREATE TABLE IF NOT EXISTS profile (
@@ -146,15 +147,27 @@ def publish(
                 raise ValueError("different_vault")
             if current == manifest["revision"] and prior["manifest"] != payload:
                 raise ValueError("revision_reused")
-        guard_group_changes(db, previous, manifest)
+        unchanged = prior is not None and prior["manifest"] == payload
+        binding = db.execute("SELECT path FROM vault_binding WHERE singleton=1").fetchone()
+        same_path = binding is not None and binding["path"] == os.fsencode(path)
+        if not unchanged:
+            guard_group_changes(db, previous, manifest)
         # Stage a private snapshot only after the vault and revision have been checked,
         # while no other publisher can switch them under us.
         if prepare is not None:
             prepare()
         if vault_key(path) != vault:
             raise ValueError("stale_profile")
-        db.execute("INSERT OR REPLACE INTO vault_binding VALUES (1, ?)", (os.fsencode(path),))
-        if prior is not None and prior["manifest"] == payload:
+        if unchanged and same_path:
+            return
+        if not same_path:
+            db.execute("INSERT OR REPLACE INTO vault_binding VALUES (1, ?)", (os.fsencode(path),))
+        if "local" in manifest:
+            for statement in SCHEMA:
+                db.execute(statement)
+        if previous and "local" in previous:
+            revoke_all(db)
+        if unchanged:
             return
         db.execute("INSERT OR REPLACE INTO profile VALUES (1, ?, ?, ?)", (vault, payload, secrets.token_hex(32)))
 

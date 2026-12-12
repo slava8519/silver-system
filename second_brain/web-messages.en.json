@@ -566,6 +566,7 @@
   "Результат не входит в выбранный план или цель.": "The key result does not belong to the selected plan or objective.",
   "Результат не найден в этом плане.": "This plan does not contain the key result.",
   "С --revision укажите выбор владельца, команды или снятие выбора.": "With --revision, select an owner or team, or clear the selection.",
+  "Сеанс Gateway устарел. Откройте панель в новом сеансе.": "The Gateway session has expired. Open the dashboard in a new session.",
   "Сверьте видимый текст и первоисточник цитаты: {0}, строка {1}.": "Check the visible text against the original source for the quotation at {0}, line {1}.",
   "Сверьте владельца файла правила в Markdown.": "Check the owner of the rule file in Markdown.",
   "Сверьте ручную формулировку и единственный раздел «Коротко» в проекте.": "Check the manual wording and make sure the project has exactly one Summary section.",

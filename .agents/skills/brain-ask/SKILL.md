@@ -3,7 +3,9 @@ name: brain-ask
 description: Найти в записях второго мозга ответ на вопрос своими словами и привести источник каждого факта.
 ---
 
-Если подключён MCP-сервер `second-brain`, вызывай его инструменты напрямую (для чтения используй read-only `vault_search`, `read_lines`, `record_get`, `people_read`, `plan_read`, `vault_inspect`). К CLI (`second-brain --vault "$VAULT" ...` или `python3 -m second_brain --vault "$VAULT" ...`, если `second-brain` не в `PATH`) переходи только когда MCP недоступен. Не обходи поиск и приватность чтением `People/*.md` / `Settings/Owner.md` через `read_file`, `cat`, `grep` или `rg` — для карточек людей всегда используй `people_read` / CLI `person`.
+Для выбранного хранилища используй только разрешённые инструменты `second-brain-gateway` с учётом префикса клиента. Прямой `second-brain` допустим в отдельной установке без шлюза, CLI — только в явно автономном режиме. При отказе, потере связи или устаревшем профиле остановись и укажи [как восстановить доступ](../brain-gateway/SKILL.md#пауза-или-отказ).
+
+Для чтения используй `vault_search`, `read_lines`, `record_get`, `people_read`, `plan_read`, `vault_inspect`. Команда для автономной установки — `second-brain --vault "$VAULT" ...` или `python3 -m second_brain --vault "$VAULT" ...`, если `second-brain` не в `PATH`. Не обходи поиск и приватность чтением `People/*.md` / `Settings/Owner.md` через `read_file`, `cat`, `grep` или `rg` — для карточек людей всегда используй `people_read` / CLI `person`.
 
 - Для сравнения редакций, проверки объяснения или расследования аномалии по нескольким источникам используй [аналитика](../brain-analyze/SKILL.md). Обычный поиск записанного факта выполняй здесь.
 - Для замера или ориентира ключевого результата OKR используй [команды ключевых результатов](../brain-plan/references/okr.md) (`okr_read`).

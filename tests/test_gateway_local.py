@@ -1,0 +1,302 @@
+"""Local gateway admission, telemetry, human approval and recovery on disposable vaults."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+from second_brain.core.api import ConflictError
+from second_brain.gateway import api, catalog
+
+REV = "a" * 64
+FINGERPRINT = "f" * 64
+APPROVAL = "c" * 64
+MANIFEST = {
+    "version": 2, "profile": "sample", "revision": REV, "groups": [], "sources": [],
+    "local": {"modes": ["daily", "investigation"], "tools": sorted(catalog.LOCAL_TOOLS)},
+}
+
+
+class LocalGatewayTests(TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        base = Path(temp.name).resolve()
+        self.home = base / "Private gateway"
+        self.root = base / "Учебный пример"
+        self.root.mkdir()
+        self.now = 1800000000.0
+        clock = SimpleNamespace(time=lambda: self.now)
+        for module in ("dashboard", "local", "ledger", "group_policy"):
+            patched = patch(f"second_brain.gateway.{module}.time", clock)
+            patched.start()
+            self.addCleanup(patched.stop)
+        api.publish(self.home, self.root, MANIFEST, expected="")
+        self.session = api.local_open(self.home, REV, "daily")
+
+    def snapshot(self) -> dict[str, Any]:
+        return api.status(self.home, self.root)
+
+    def send(self, **args: str) -> str:
+        api.local_check(self.home, self.session, "record_write", "write")
+        return api.local_send(self.home, self.session, "record_write", "write", **args)
+
+    def pending(self) -> str:
+        with self.assertRaisesRegex(ValueError, "^confirmation_required:[a-f0-9]{24}$") as result:
+            self.send(confirmation=APPROVAL)
+        return str(result.exception).split(":")[1]
+
+    def test_strict_separation_of_legacy_and_versioned_profiles(self) -> None:
+        local = MANIFEST["local"]
+        for patch_data in (
+            {"version": True}, {"version": 2.0}, {"version": 3},
+            {"local": dict(local, modes=["unknown"])}, {"local": dict(local, tools=sorted(catalog.LOCAL_TOOLS)[1:])},
+            {"local": dict(local, command="no")}, {"trusted": True}, {"sources": ["brain"]},
+        ):
+            with self.assertRaisesRegex(ValueError, "invalid_manifest"):
+                api.publish(self.home, self.root, {**MANIFEST, **patch_data}, expected=REV)
+        legacy_rev = "b" * 64
+        legacy = {
+            "profile": "daily", "revision": legacy_rev,
+            "groups": [{"id": "test", "concurrency": 1, "perMinute": 1, "unitsPerMinute": 1}],
+            "sources": [{"id": "brain", "group": "test", "tools": [
+                {"name": "record_get", "cost": 1, "timeout": 1, "maxWindow": 0, "maxRows": 1},
+            ]}],
+        }
+        api.publish(self.home, self.root, legacy, expected=REV)
+        with self.assertRaisesRegex(ValueError, "scope"):
+            api.local_open(self.home, legacy_rev, "daily")
+        with self.assertRaisesRegex(ValueError, "stale_profile"):
+            api.local_root(self.home, legacy_rev)
+        token = api.reserve(self.home, legacy_rev, "brain", "record_get", FINGERPRINT)
+        api.finish(self.home, token, "ok")
+        api.pause(self.home, self.root, "brain", True, self.snapshot()["revision"])
+        api.publish(self.home, self.root, MANIFEST, expected=legacy_rev)
+        with self.assertRaisesRegex(ValueError, "stale_profile"):
+            api.local_heartbeat(self.home, self.session)
+        self.session = api.local_open(self.home, REV, "daily")
+        api.local_finish(self.home, self.send(), "ok")
+        api.publish(self.home, self.root, legacy, expected=REV)
+        state = self.snapshot()
+        self.assertTrue(state["sources"][0]["paused"])
+        self.assertEqual(state["groups"][0]["units"], 1)
+
+    def test_matching_publish_checks_lock_without_rewriting_state_or_revoking_session(self) -> None:
+        # Byte and mtime checks also catch writes which do not change the state revision.
+        self.pending()
+        self.now += 60
+        prepare = Mock()
+        database = self.home / "gateway.sqlite3"
+        before = (database.stat().st_mtime_ns, database.read_bytes())
+        api.publish(self.home, self.root, MANIFEST, expected=REV, prepare=prepare)
+        prepare.assert_called_once_with()
+        self.assertEqual(before, (database.stat().st_mtime_ns, database.read_bytes()))
+        api.local_heartbeat(self.home, self.session)
+        self.assertTrue(self.snapshot()["local"]["pending"])
+
+    def test_external_reservation_requires_a_live_investigation_in_the_same_transaction(self) -> None:
+        mixed = {
+            **MANIFEST, "revision": "b" * 64,
+            "groups": [{"id": "test", "concurrency": 1, "perMinute": 10, "unitsPerMinute": 10}],
+            "sources": [{"id": "brain", "group": "test", "tools": [
+                {"name": "lookup", "cost": 1, "timeout": 1, "maxWindow": 0, "maxRows": 1},
+            ]}],
+        }
+        api.publish(self.home, self.root, mixed, expected=REV)
+        daily = api.local_open(self.home, mixed["revision"], "daily")
+        investigation = api.local_open(self.home, mixed["revision"], "investigation")
+        args = (self.home, mixed["revision"], "brain", "lookup", FINGERPRINT)
+        for session in (None, daily):
+            with self.assertRaisesRegex(ValueError, "scope"):
+                api.reserve(*args, local_session=session)
+        ticket = api.reserve(*args, local_session=investigation)
+        api.finish(self.home, ticket, "ok")
+        api.publish(self.home, self.root, MANIFEST, expected=mixed["revision"])
+        api.publish(self.home, self.root, mixed, expected=REV)
+        with self.assertRaisesRegex(ValueError, "stale_profile"):
+            api.reserve(*args, local_session=investigation)
+        self.assertEqual(self.snapshot()["groups"][0]["calls"], 1)
+        reopened = api.local_open(self.home, mixed["revision"], "investigation")
+        self.now += 90
+        with self.assertRaisesRegex(ValueError, "stale_profile"):
+            api.reserve(*args, local_session=reopened)
+
+    def test_scoped_profile_and_pause_rechecked_at_send(self) -> None:
+        scoped = api.local_open(self.home, REV, "investigation")
+        self.assertEqual(api.local_root(self.home, REV, session=scoped), self.root)
+        for tool, effect in (("open_web", "web"), ("record_write", "write"), ("record_get", "write"),
+                             ("initialize", "extension"), ("vault_search", "read"), ("resources/read", "extension")):
+            for gate in (api.local_check, api.local_send):
+                with self.assertRaisesRegex(ValueError, "scope"):
+                    gate(self.home, scoped, tool, effect)
+        api.local_check(self.home, scoped, "record_get", "read")
+        revision = self.snapshot()["revision"]
+        paused = api.pause(self.home, self.root, "@local", True, revision)
+        self.assertTrue(paused["local"]["paused"])
+        self.assertEqual(paused["local"]["sessions"], {"daily": 1, "investigation": 1})
+        api.local_heartbeat(self.home, scoped)
+        with self.assertRaisesRegex(ValueError, "paused"):
+            api.local_send(self.home, scoped, "record_get", "read")
+        with self.assertRaises(ConflictError):
+            api.pause(self.home, self.root, "@local", False, revision)
+        api.pause(self.home, self.root, "@local", False, paused["revision"])
+        token = api.local_send(self.home, scoped, "record_get", "read")
+        api.local_finish(self.home, token, "ok")
+        with self.assertRaisesRegex(ValueError, "invalid_operation"):
+            api.local_finish(self.home, token, "ok")
+
+    def test_retargeted_symlink_and_detached_root_block_existing_sessions(self) -> None:
+        link = self.root.with_name("symlink")
+        link.symlink_to(self.root, target_is_directory=True)
+        api.publish(self.home, link, MANIFEST, expected=REV)
+        self.assertEqual(api.local_root(self.home, REV), link)
+        link.unlink()
+        other = self.root.with_name("Replacement")
+        other.mkdir()
+        link.symlink_to(other, target_is_directory=True)
+        self.assertEqual(api.status(self.home, self.root, include_binding=True), {"configured": False, "bindingRequired": True})
+        self.assertEqual(api.status(self.home, other, include_binding=True), {"configured": False})
+        for check in (
+            lambda: api.local_root(self.home, REV), lambda: api.local_heartbeat(self.home, self.session),
+            lambda: self.send(), lambda: api.local_open(self.home, REV, "daily"),
+        ):
+            with self.assertRaisesRegex(ValueError, "stale_profile"):
+                check()
+
+    def test_model_cannot_approve_or_reuse_an_exact_intent(self) -> None:
+        token = self.pending()
+        self.assertEqual(token, self.pending())
+        state = self.snapshot()
+        self.assertNotIn(APPROVAL, json.dumps(state))
+        for change in ({"confirmation": FINGERPRINT}, {"revision": "d" * 64}, {"root": self.root.parent}):
+            args = dict(home=self.home, root=self.root, revision=state["revision"], operation=token, confirmation=APPROVAL)
+            with self.assertRaises(ConflictError):
+                api.review(**{**args, **change})
+        confirmed = api.review(self.home, self.root, state["revision"], token, confirmation=APPROVAL)
+        self.assertTrue(confirmed["local"]["pending"][0]["approved"])
+        another = api.local_open(self.home, REV, "daily")
+        with self.assertRaisesRegex(ValueError, "confirmation_required"):
+            api.local_send(self.home, another, "record_write", "write", confirmation=APPROVAL)
+        with self.assertRaisesRegex(ValueError, "confirmation_required"):
+            self.send(confirmation=FINGERPRINT)
+        api.local_finish(self.home, self.send(confirmation=APPROVAL), "refused", "conflict")
+        self.assertNotEqual(token, self.pending())
+
+    def test_approval_expires_and_is_cancelled_by_pause(self) -> None:
+        token = self.pending()
+        api.review(self.home, self.root, self.snapshot()["revision"], token, confirmation=APPROVAL)
+        for _ in range(5):
+            self.now += 60
+            api.local_heartbeat(self.home, self.session)
+        self.assertNotEqual(token, self.pending())
+        state = api.pause(self.home, self.root, "@local", True, self.snapshot()["revision"])
+        self.assertFalse(state["local"]["pending"])
+
+    def test_abandoned_write_blocks_identical_attempt_until_review_even_after_a_day(self) -> None:
+        operation = self.send(fingerprint=FINGERPRINT)
+        self.now += 90
+        with self.assertRaisesRegex(ValueError, "stale_profile"):
+            api.local_heartbeat(self.home, self.session)
+        self.assertEqual(self.snapshot()["local"]["sessions"], {})
+        self.now += 90000
+        self.session = api.local_open(self.home, REV, "daily")
+        state = self.snapshot()
+        self.assertEqual(state["local"]["unknown"][0]["id"], operation)
+        self.assertFalse(state["local"]["events"])
+        self.assertFalse(state["local"]["operations"])
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            self.send(fingerprint=FINGERPRINT)
+        reviewed = api.review(self.home, self.root, state["revision"], operation)
+        self.assertEqual(reviewed["local"]["unresolved"], 0)
+        api.local_finish(self.home, self.send(fingerprint=FINGERPRINT), "error", "timeout")
+        self.assertEqual(self.snapshot()["local"]["unresolved"], 1)
+
+    def test_finish_failure_keeps_receipt_and_crash_recovery_does_not_repeat_write(self) -> None:
+        operation = self.send()
+        with patch("second_brain.gateway.local.transaction", side_effect=sqlite3.OperationalError):
+            with self.assertRaises(sqlite3.OperationalError):
+                api.local_finish(self.home, operation, "ok")
+        api.local_close(self.home, self.session)
+        status = self.snapshot()["local"]
+        self.assertEqual(status["unresolved"], 1)
+        self.assertEqual(status["unknown"][0]["id"], operation)
+
+    def test_admission_one_send_and_timing_window_without_private_data_or_breaker_for_conflicts(self) -> None:
+        secret = "never-emit-diagnostic"
+        api.local_reject(self.home, self.session, secret, secret, secret)
+        for _ in range(3):
+            api.local_finish(self.home, self.send(fingerprint=FINGERPRINT), "refused", "conflict")
+        for index in range(1, 21):
+            token = self.send(fingerprint=FINGERPRINT)
+            self.now += index / 1000
+            api.local_finish(self.home, token, "ok", secret)
+        api.local_check(self.home, self.session, "record_write", "write")
+        api.local_reject(self.home, self.session, "record_write", "write", "queue_timeout")
+        status = self.snapshot()["local"]
+        counters = next(item for item in status["operations"] if item["tool"] == "record_write")
+        self.assertEqual((counters["allowed"], counters["sent"], counters["completed"]), (24, 23, 20))
+        self.assertEqual((counters["denied"], counters["refused"], counters["p95Ms"]), (1, 3, 19))
+        for value in (secret, self.session, FINGERPRINT, str(self.root), REV):
+            self.assertNotIn(value, json.dumps(status, ensure_ascii=False))
+        self.assertNotIn(secret.encode(), (self.home / "gateway.sqlite3").read_bytes())
+        self.now += 86400
+        self.assertFalse(self.snapshot()["local"]["operations"])
+        with closing(sqlite3.connect(self.home / "gateway.sqlite3")) as db:
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+
+    def test_concurrent_sessions_and_retry_limit(self) -> None:
+        def compete(session: str) -> str:
+            try:
+                return api.local_send(self.home, session, "record_write", "write", fingerprint=FINGERPRINT)
+            except ValueError as exc:
+                return str(exc)
+
+        sessions = [api.local_open(self.home, REV, "daily") for _ in range(8)]
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            outcomes = list(pool.map(compete, sessions))
+        self.assertEqual(outcomes.count("duplicate"), 7)
+        api.local_finish(self.home, next(item for item in outcomes if item != "duplicate"), "ok")
+        for _ in range(2):
+            token = api.local_send(self.home, self.session, "record_get", "read", fingerprint=FINGERPRINT)
+            api.local_finish(self.home, token, "error", "timeout")
+        with self.assertRaisesRegex(ValueError, "retry_limit"):
+            api.local_send(self.home, self.session, "record_get", "read", fingerprint=FINGERPRINT)
+
+    def test_project_file_hints_never_echo_credentials_or_follow_links(self) -> None:
+        codex = self.root / ".codex"
+        codex.mkdir()
+        (codex / "config.toml").write_text(
+            '[mcp_servers.second-brain-gateway]\ncommand="python"\nargs=["--revision","' + REV + '"]\n'
+            '[mcp_servers.second-brain]\nenabled=false\ncommand="second-brain-mcp"\n',
+            encoding="utf-8",
+        )
+        claude = self.root / ".mcp.json"
+        payload = json.dumps({"mcpServers": {"other": {
+            "command": "python", "args": ["-I", "-m", "second_brain.mcp_server"],
+            "env": {"PASSWORD": "do-not-export"},
+        }}})
+        claude.write_text(payload, encoding="utf-8")
+        agents = self.root / ".agents"
+        agents.mkdir()
+        (agents / "mcp_config.json").write_text(json.dumps({
+            "mcpServers": {"second-brain-gateway": {"args": ["--revision", FINGERPRINT]}},
+        }), encoding="utf-8")
+        state = api.project_checks(self.home, self.root)
+        self.assertEqual(state["project"], {
+            "Codex": "gateway" if sys.version_info >= (3, 11) else "unchecked",
+            "Claude Code": "direct", "Antigravity": "stale",
+        })
+        for value in (str(self.root), "PASSWORD", "do-not-export", FINGERPRINT, REV):
+            self.assertNotIn(value, json.dumps(state))
+        claude.rename(self.root.parent / "outside.json")
+        claude.symlink_to(self.root.parent / "outside.json")
+        self.assertEqual(api.project_checks(self.home, self.root)["project"]["Claude Code"], "unchecked")

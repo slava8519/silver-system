@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import shutil
@@ -13,6 +14,7 @@ from urllib.parse import urlencode
 
 from second_brain.core import storage
 from second_brain.gateway import api as gateway
+from second_brain.gateway import catalog
 from second_brain.vault import api as history_archive
 from second_brain.planning.api import Gantt, Planning
 from second_brain.projects import api as project_updates
@@ -79,6 +81,32 @@ class OverviewPageTests(unittest.TestCase):
         self.assertNotEqual(before["revision"], after["revision"])
         self.assertFalse(any(source["paused"] for source in after["sources"]))
         self.assertEqual(before["events"], after["events"])
+
+    def test_gateway_local_approval_and_reconciliation_in_chromium(self) -> None:
+        home = self.root.parent / "gateway-home"
+        revision = "a" * 64
+        gateway.publish(home, self.root, {
+            "version": 2, "profile": "local", "revision": revision, "groups": [], "sources": [],
+            "local": {"tools": sorted(catalog.LOCAL_TOOLS), "modes": ["daily", "investigation"]},
+        })
+        session = gateway.local_open(home, revision, "daily")
+        for tool, effect, outcome in (("record_get", "read", "ok"), ("record_write", "write", "unknown")):
+            gateway.local_check(home, session, tool, effect)
+            operation = gateway.local_send(home, session, tool, effect)
+            gateway.local_finish(home, operation, outcome)
+        args = '["task_manage",{"action":"close_with_cascade","id":"sample","revision":"123"}]'
+        digest = hashlib.sha256(args.encode()).hexdigest()
+        gateway.local_check(home, session, "task_manage", "write")
+        with self.assertRaisesRegex(ValueError, "confirmation_required"):
+            gateway.local_send(home, session, "task_manage", "write", confirmation=digest)
+        (self.root / ".mcp.json").write_text('{"mcpServers":{"second-brain":{"command":"second-brain-mcp"}}}')
+        with patch.dict(os.environ, SECOND_BRAIN_GATEWAY_HOME=str(home)), TemporaryDirectory() as profile:
+            self.browser_html("gateway", profile, "gateway-local.mjs")
+            state = self.get("/api/gateway")["local"]
+        self.assertFalse(state["unknown"])
+        self.assertFalse(state["paused"])
+        self.assertFalse(state["pending"])
+        gateway.local_close(home, session)
 
     def test_environment_and_analysis_round_trip_in_chromium(self) -> None:
         for area in ("Управление ИТ-проектами", "Личное", "Парфюмерия"):

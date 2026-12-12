@@ -1,0 +1,129 @@
+"""Reviewed local MCP contract. The public annotations are not an access policy."""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from second_brain.core import api as core
+from second_brain.interfaces.mcp.mcp_arguments import validate_dry_run
+from second_brain.interfaces.mcp.mcp_schemas import tool_definitions
+from second_brain.search import api as search
+
+from .policy import digest
+
+Json = dict[str, Any]
+# Hash of the complete direct tools/list, including field types, defaults and descriptions.
+CONTRACT = "66fc02463b9eeae230875f7d7ac9d037fac8e1e4bc16fd107fe207fe11b117ff"
+_BASIC = {"vault_overview": "read", "vault_search": "read", "read_lines": "read",
+          "record_get": "read", "open_web": "web"}
+_PEOPLE = "list show teams team_show org_tree org_chain evidence review_packet"
+_PLAN = ("list summary view project_gantt feedback tree project_history activity "
+         "unpackaged_activity offplan_gantt work_suggestions")
+_OKR = "board list show progress criterion_show unpackaged_activity work_suggestions"
+_REPORT = "list show source period_events"
+_INBOX = "list new read original triage rules"
+# Each row lists fixed reads, fixed writes and parameter-dependent operations.
+_ROWS = {
+    "record_write": ("", "create edit", ""),
+    "record_lifecycle": ("find_references", "", "archive delete rename merge_people promote_to_project"),
+    "inbox_read": (_INBOX, "prepare_chunk", ""),
+    "inbox_manage": (_INBOX, "prepare_chunk capture_text capture_file extract_text apply_chunk process "
+                     "resolve apply save_rule", "archive"),
+    "people_read": (_PEOPLE + " owner_context", "", ""),
+    "people_manage": (_PEOPLE, "create team_member team_rename team_update person_update correct",
+                      "org_sync owner_context"),
+    "project_updates": ("read", "write close_desk", "archive_history"),
+    "plan_read": (_PLAN + " task_list task_history task_show task_scenario task_readiness project_updates", "", ""),
+    "plan_gantt": (_PLAN + " close_preview", "create set_project close_apply ack_feedback set_parent set_scope",
+                   "close_with_cascade"),
+    "task_manage": ("list show", "create add_to_plan gantt_edit set_resolution",
+                    "schedule dependency scenario readiness close_with_cascade"),
+    "okr_read": (_OKR, "", ""),
+    "okr_manage": (_OKR, "create_objective create_kr link unlink measure weight assign context_project rename "
+                   "create_initiative criterion_add criterion_target criterion_measure criterion_weight "
+                   "criterion_resolve", "close_with_cascade"),
+    "report_read": (_REPORT + " templates series weekly_review", "", ""),
+    "report_manage": (_REPORT, "save edit finalize", "templates series weekly_review"),
+    "vault_inspect": ("check verify_citations find_references", "", ""),
+    "vault_check": ("verify_citations", "refresh_all rebuild init install_skills", "check"),
+}
+ACTIONS = {name: {action: kind for kind, group in zip(("read", "write", "mixed"), groups)
+                  for action in group.split()} for name, groups in _ROWS.items()}
+
+
+def reviewed_catalog() -> list[Json]:
+    tools = tool_definitions()
+    actual = {t["name"]: set(t["inputSchema"]["properties"].get("action", {}).get("enum", ())) for t in tools}
+    expected = {**{name: set() for name in _BASIC}, **{name: set(actions) for name, actions in ACTIONS.items()}}
+    if actual != expected or digest(tools) != CONTRACT:
+        raise ValueError("unreviewed_contract")
+    return tools
+
+
+def _mutates(name: str, action: str, args: Json) -> bool:
+    if name == "record_lifecycle" or action == "close_with_cascade":
+        return args.get("dry_run") is not True
+    if name == "people_manage":
+        return args.get("dry_run") is False if action == "org_sync" else bool({"owner", "team"} & args.keys())
+    if name == "inbox_manage":
+        return args.get("apply") is True
+    if name == "project_updates":
+        return args.get("apply") is not None or args.get("auto_archive") is True
+    if name == "report_manage":
+        return (args.get("save") is True if action == "weekly_review"
+                else args.get("body" if action == "templates" else "title") is not None)
+    if name == "vault_check":
+        return args.get("snapshot") == "new"
+    if name == "task_manage":
+        if action == "readiness":
+            return "value" in args
+        if action == "scenario":
+            return args.get("revision") is not None
+        if args.get("history") is True:
+            return False
+        if action == "dependency":
+            return args.get("predecessor") is not None
+        return args.get("field") is not None and "value" in args and args.get("revision") is not None
+    raise ValueError("scope")
+
+
+def classify(name: str, args: Json) -> str:
+    """Classify validated input without adding defaults or changing a revision."""
+    validate_dry_run(name, args)
+    if name in _BASIC and "action" not in args:
+        return _BASIC[name]
+    action = args.get("action", "check" if name in ("vault_inspect", "vault_check") else None)
+    if not isinstance(action, str) or action not in ACTIONS.get(name, {}):
+        raise ValueError("scope")
+    effect = ACTIONS[name][action]
+    if effect != "mixed":
+        return effect
+    return "write" if _mutates(name, action, args) else "read"
+
+
+def requires_approval(name: str, args: Json) -> bool:
+    """Only for writes. Model-provided authorship and consent flags are untrusted."""
+    action = args.get("action")
+    if action in ("close_with_cascade", "close_apply", "criterion_resolve", "set_resolution"):
+        if not args.get("revision"):
+            raise ValueError("revision_required")
+        return True
+    if name == "record_lifecycle" and (action in ("delete", "merge_people") or args.get("force")):
+        return True
+    if name == "people_manage" and action == "org_sync":
+        return True
+    return bool(args.get("actor") == "manual" or args.get("owner_confirmed")
+                or args.get("accepted_manual_revision") or args.get("reviewed_unavailable"))
+
+
+def check_paths(root: Path | None, args: Json) -> None:
+    """Reject the entire batch before forwarding any invalid or symbolic path."""
+    items = args.get("items", [args])
+    if not isinstance(items, list) or not 1 <= len(items) <= 15:
+        raise ValueError("arguments")
+    for entry in items:
+        if not isinstance(entry, dict):
+            raise ValueError("arguments")
+        relative, _ = search.validate_read_path(entry.get("path"))
+        if root is not None:
+            core.inside_vault(root.resolve(strict=True), relative)

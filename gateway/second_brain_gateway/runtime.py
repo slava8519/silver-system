@@ -12,6 +12,7 @@ from second_brain.gateway import api
 
 from . import wire
 from .bundle import Bundle, Json
+from .daily import Daily
 from .policy import Rule, compact, digest
 
 
@@ -85,15 +86,37 @@ class Runtime:
         self.bundle = bundle
         self.environment = environment
         self.tools = bundle.exposed(environment)
-        self.remaining = bundle.profile.sessionUnits
+        self.remaining = bundle.external.sessionUnits if bundle.external else None
+        self.daily: Daily | None = None
         self.cache: OrderedDict[str, tuple[float, Json]] = OrderedDict()
 
+    async def serve(self) -> None:
+        if self.bundle.local is None:
+            await wire.serve(self.tools, self.invoke)
+            return
+        async with Daily(self.home, self.bundle, self.environment).open() as session:
+            self.daily = session
+            await wire.serve(self.tools, self.invoke, daily=None if session.channel.restricted else session.channel,
+                             check_access=session.check_extension, begin_access=session.begin_extension)
+
     async def invoke(self, name: str, args: Json) -> Json:
-        if name not in self.bundle.profile.environments[self.environment]:
+        route = self.bundle.routes[self.environment].get(name)
+        if route is None:
             return refusal("scope")
-        source, tool = name.split("__", 1)
+        if route.rule is None:
+            if self.daily is None:
+                return refusal("scope")
+            return await self.daily.invoke(name, args)
+        if self.bundle.local is not None:
+            if self.daily is None:
+                return refusal("stale_profile")
+            try:
+                self.daily.channel.check()
+            except ValueError:
+                return refusal("stale_profile")
+        source, tool = route.source, route.tool
         revision = self.bundle.revision
-        rule = self.bundle.profile.rule(name)
+        rule = route.rule
         try:
             self.bundle.check(self.environment, name, args)
         except ValueError as exc:
@@ -105,7 +128,7 @@ class Runtime:
             return refusal("session_budget")
         # Never share cached projections between aliases with different masking rules.
         cache_key = digest([name, args])
-        target = rule.target or tool
+        target = route.target
         fingerprint = digest([source, target, args])
         # Recognise still-active leases from the previous release, including aliases
         # only available in other environments. Never publish their names or arguments.
@@ -115,7 +138,8 @@ class Runtime:
             if (operation.target or alias) == target
         )
         try:
-            lease = api.reserve(self.home, revision, source, tool, fingerprint, legacy_fingerprints=legacy)
+            lease = api.reserve(self.home, revision, source, tool, fingerprint, legacy_fingerprints=legacy,
+                                local_session=self.daily.session if self.daily else None)
         except ValueError as exc:
             code = str(exc)
             return refusal(code if code in {"paused", "concurrency", "cooldown", "budget", "rate", "duplicate",

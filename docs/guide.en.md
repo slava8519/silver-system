@@ -13,7 +13,7 @@ This guide covers cards, environments, Inbox, planning and reports. Run the inst
 
 ## How the assistant chooses a skill
 
-Describe what you want to do and name the vault. The dashboard calls the Python operations over local HTTP. The assistant selects a task-specific skill and calls the same operations through MCP (`second-brain`) or the CLI fallback. For a question about decisions on two projects, for example, `vault_search` (CLI: `search --brief`) returns matching lines with file paths and line numbers, and `read_lines` verifies the exact passage. Open the full card when you need more context.
+Describe what you want to do and name the vault. The dashboard calls the Python operations over local HTTP. The assistant selects a task-specific skill and uses the permitted tools on `second-brain-gateway`. Installations without Gateway can use the direct `second-brain` MCP or the standalone CLI. For a question about decisions on two projects, for example, `vault_search` returns matching lines with file paths and line numbers, and `read_lines` verifies the exact passage. Open the full card when you need more context.
 
 | Ask in your own words | Skill or guide |
 |---|---|
@@ -48,7 +48,11 @@ Run `second-brain --vault "/path/to/MyVault" init --lang en --with-skills` to cr
 
 ## Connections and limits
 
-Open **Connections** in the dashboard. With the optional Gateway, the AI client needs one `second-brain-gateway` connection. The gateway exposes selected tools and shares a budget across connections to the same system. You can skip this page when working without the gateway.
+Open **Connections** in the dashboard. Ask [brain-gateway](../.agents/skills/brain-gateway/SKILL.md) to check your installation and preview a connection for this vault. The `daily` profile supports reading, writing and opening the dashboard without external sources or an environment card.
+
+Follow the [setup and rollback steps](macos-setup.md#one-gateway-for-the-vault) on a copy first. Check paths, project and user settings, and plugin connections. Keep the receipt after applying the plan. Start a fresh session and verify a single active `second-brain-gateway` route to this vault. Ask the assistant to read a line and open the dashboard. If a write has an unknown outcome, check its operation number, record ID and revision before considering a retry. The assistant must stop on refusal and avoid bypassing Gateway through direct MCP or CLI access.
+
+Launch a separate `investigation` session for scoped reads. It cannot write or open the editable dashboard. For strict isolation, also check the client’s independent access to files, programs and other connections. External sources on the same system can share a budget.
 
 Choose **Add source**, enter its logical key, pick the data type and optionally suggest limits. Copy the prepared prompt into a trusted chat with [brain-gateway](../.agents/skills/brain-gateway/SKILL.md). Ask it to check one narrow and one excessive request before applying a change. Keep credentials and launch commands out of the card.
 

@@ -1,6 +1,6 @@
 # Итог и закрытие цикла
 
-Предпочитай MCP-инструменты `second-brain` (`plan_gantt`, `task_manage`), а к CLI (`second-brain --vault "$VAULT" ...` или `python3 -m second_brain --vault "$VAULT" ...`) обращайся только при отсутствии MCP.
+Предпочитай инструменты разрешённого сервера MCP (`plan_gantt`, `task_manage`), а к CLI (`second-brain --vault "$VAULT" ...` или `python3 -m second_brain --vault "$VAULT" ...`) обращайся только в явно автономной установке.
 
 - **Предпросмотр итога:** найди план через `plan_gantt(action="list", match="название", limit=5)` (`plan-list`). На просьбу показать итог перед закрытием вызови `plan_gantt(action="close_preview", id=ID_ПЛАНА)` (CLI: `plan-close ID_ПЛАНА --limit 5`, дочитывая через `--offset` при `truncated: true`). Вернутся состав работ, вехи, известные даты и `revision`; пустой факт завершения означает, что дата выполнения ещё не записана.
 - **Закрытие цикла:** по просьбе закрыть выбранный цикл вызови `plan_gantt(action="close_apply", id=ID_ПЛАНА, revision=REV)` с ревизией предпросмотра (CLI: `plan-close ID_ПЛАНА --apply REV`). Закрывается весь план целиком, включая строки за пределами показанной в CLI страницы. При конфликте перечитай предпросмотр и сверь изменившиеся данные с намерением владельца. В результате проверь `status: "closed"` и `closedAt`.

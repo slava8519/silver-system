@@ -79,13 +79,43 @@ second-brain --vault ~/Documents/MyVault work --port 0
 second-brain --vault ~/Documents/MyVault check
 ```
 
-For a managed research session, [brain-gateway](../.agents/skills/brain-gateway/SKILL.md) sets up one proxy entry. Remove direct routes to protected tools from that session after checking their scope. The optional Gateway is installed separately.
+For a single client entry, [brain-gateway](../.agents/skills/brain-gateway/SKILL.md) can configure the vault for daily work and prepare a separate read-only investigation session.
 
 The Python package includes 15 skills. Use `init --with-skills` for a new vault or `install-skills` for an existing vault. Review any conflicts with local edits before retrying. For an older vault with `.runtime/` see the [ZIP installer](../README.md#install-from-zip). Preserve the whole vault, including `Settings/State/` and attachments, when backing up. You can rebuild the search index in `.second-brain/search.sqlite3`. [User guide](guide.en.md) · [Quick capture and local OCR](quick-capture.en.md)
 
 ## MCP configuration
 
-Second Brain ships a zero-dependency stdio MCP server exposing 21 typed tools: read-only tools with `readOnlyHint: true` (`vault_overview`, `vault_search`, `read_lines`, `record_get`, `inbox_read`, `people_read`, `plan_read`, `okr_read`, `report_read`, `vault_inspect`, `open_web`) plus explicit write/manage tools (`record_write`, `record_lifecycle`, `inbox_manage`, `people_manage`, `project_updates`, `plan_gantt`, `task_manage`, `okr_manage`, `report_manage`, `vault_check`).
+### One Gateway for the vault
+
+Use the same trusted source revision for the core package and Gateway. Keep the standalone core installation for CLI and independent web access. Gateway has its own environment and requires Python 3.11 or later.
+
+1. **Check the installation.** From the same checkout run `uv tool install --python 3.13 --with "$PWD" ./gateway`. Set `CORE_PYTHON` to the absolute path of the trusted Python interpreter in the separate core installation. Run `second-brain-gateway doctor --core-python "$CORE_PYTHON"` and check for `peer=match`. A plain `doctor` call reports only the Gateway installation. For a rehearsal use separate installations, a copied vault, private state and an isolated client home. Redirect copied settings before starting a client.
+2. **Preview.** Set `VAULT` to the absolute path of the selected vault and `PROJECT` to the trusted client project root. Use a private project for machine-specific configuration. Review user, project and plugin connections separately. Keep the lock and generated changes outside the vault and source control. The local profile needs no tokens or environment card.
+
+```sh
+PRIVATE="$(mktemp -d)"
+EDITOR_SCRIPT="$VAULT/.agents/skills/brain-environment/scripts/environment.py"
+python3 -IB "$EDITOR_SCRIPT" --client codex --project "$PROJECT" list
+second-brain-gateway status --vault "$VAULT"
+second-brain-gateway prepare --vault "$VAULT" --out "$PRIVATE/local.lock" --lang en --web-port 0 --core-python "$CORE_PYTHON"
+```
+
+3. **Apply the reviewed profile and preview the client change.** Set `REV` to the reviewed lock revision. When replacing an existing profile, also pass `--previous "$OLD"` to `activate` with the current `active` revision. Keep a copy of the old lock. For a custom state directory use the same `SECOND_BRAIN_GATEWAY_HOME` throughout.
+
+```sh
+second-brain-gateway activate --vault "$VAULT" --lock "$PRIVATE/local.lock" --revision "$REV"
+second-brain-gateway client --environment daily --revision "$REV" --out "$PRIVATE/change.json"
+python3 -IB "$EDITOR_SCRIPT" --client codex --project "$PROJECT" switch "$PRIVATE/change.json" --vault "$VAULT"
+```
+
+   The last command prepares one change to one file. It registers Gateway and disables the direct `second-brain` definition if present. For the Codex example below append `--direct second_brain`. Check the selected file, profile, disabled routes, launch command and local rules in `AGENTS.md` and `CLAUDE.md`. Repeat the same `switch` command with `--plan "$PLAN"` from the preview to apply. Keep the returned `receipt` privately. For [other clients and scopes](../.agents/skills/brain-environment/references/clients.md), use `--client claude` or `--client antigravity` and choose either `--project "$PROJECT"` or `--user`. For Claude Code this removes the direct definition from the selected file. Keep private paths out of shared `.mcp.json` files. For a personal setting within a shared project, use Claude Code's native controls.
+
+4. **Verify in a new session.** Check the loaded skills and tools, including client-specific prefixes. Look for one active `second-brain-gateway` route to this vault. Ask it to read a line and open the dashboard. Use an authorized sample on the copy to verify writing and reading after a restart. In a separate investigation session use only the permitted source and ID. Never switch to a direct server or shell after a Gateway refusal.
+5. **Roll back.** Stop the affected sessions. Preview `python3 -IB "$EDITOR_SCRIPT" --client codex --project "$PROJECT" rollback "$RECEIPT"`, then repeat with `--plan "$UNDO_PLAN"` after review. Undo separate files in reverse order. To restore a previous lock, reactivate its saved file with `--revision "$OLD" --previous "$REV"`. On first installation, closing the session and removing the client route suffices. Verify the direct connection and the new records. Preserve the journal and any subsequent manual edits.
+
+### Direct MCP installation
+
+For standalone deployments without Gateway, Second Brain ships a zero-dependency stdio MCP server with 21 typed tools. The `open_web` tool opens an editable dashboard, so treat it as privileged. For any mixed read/write tool check its action and arguments before calling it.
 
 Verify the entrypoint directly in your terminal (press `Ctrl+D` to exit):
 
@@ -146,7 +176,7 @@ Or add to `~/.claude.json`:
 
 Ask [brain-environment](../.agents/skills/brain-environment/SKILL.md) to create or edit an environment and plan any client changes. Check whether the project or user settings apply. The assistant can compare tool schemas and verify an authorized read. [Client scope, backup and rollback](../.agents/skills/brain-environment/references/clients.md) · [Environments in the dashboard](guide.en.md#environments-in-the-dashboard)
 
-- The MCP server (`second-brain mcp`) exposes tools for the vault specified by `--vault`. External sources need their own client connections and access checks.
+- The MCP server (`second-brain mcp`) exposes tools for the vault specified by `--vault`. With Gateway, external sources require approved read policies and access checks.
 - **Vault-local `AGENTS.md` and `.agents/skills/`** live in the vault folder and hold the behavioral rules: exact line-level source citations, personal vs. shared fact boundaries, revision conflict checks, owner confirmation before destructive changes, and multi-step workflows (Inbox triage, Gantt scheduling, OKRs, editorial report review).
 
 Enable the skills folder in your client or point it to the relevant `SKILL.md`. Ask `brain-analyze` to compare sources. A request to save the findings uses `brain-record` in a write-enabled session. In a read-only investigation, stay within the approved profile.
