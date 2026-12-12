@@ -87,6 +87,16 @@ second_brain = ["web-messages.en.json", "web/**"]
 "share/second-brain/skills/brain-analyze/references" = [".agents/skills/brain-analyze/references/incident.md"]
 "share/second-brain/skills/brain-ask" = [".agents/skills/brain-ask/SKILL.md"]
 "share/second-brain/skills/brain-chat-intake" = [".agents/skills/brain-chat-intake/SKILL.md"]
+"share/second-brain/skills/brain-environment" = [".agents/skills/brain-environment/SKILL.md"]
+"share/second-brain/skills/brain-environment/references" = [
+    ".agents/skills/brain-environment/references/clients.md",
+    ".agents/skills/brain-environment/references/profile.md",
+]
+"share/second-brain/skills/brain-environment/scripts" = [
+    ".agents/skills/brain-environment/scripts/environment.py",
+    ".agents/skills/brain-environment/scripts/client_config.py",
+    ".agents/skills/brain-environment/scripts/catalog.py",
+]
 "share/second-brain/skills/brain-intake" = [".agents/skills/brain-intake/SKILL.md"]
 "share/second-brain/skills/brain-intake/references" = [".agents/skills/brain-intake/references/*.md"]
 "share/second-brain/skills/brain-overview" = [".agents/skills/brain-overview/SKILL.md"]

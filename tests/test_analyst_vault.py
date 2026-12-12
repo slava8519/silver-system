@@ -173,14 +173,15 @@ class AnalystVaultTests(unittest.TestCase):
             self.assertEqual(result["structuredContent"]["events"][0]["sources"][0]["path"], receipt["path"])
         self.assertEqual(self.call("record_get", id=pid, brief=True)["status"], "Ручная правка")
 
-    def test_update_installs_both_files_and_preserves_owned_edits(self) -> None:
+    def test_update_installs_analysis_and_environment_skills_and_preserves_owned_edits(self) -> None:
         before = self.snapshot()
         manifest = self.root / ".agents/second-brain-manifest.json"
         previous = json.loads(manifest.read_text(encoding="utf-8"))
         self.assertEqual(set(previous["files"]), set(build_package.inventory()))
         installed = {}
-        for resource in ("SKILL.md", "references/incident.md"):
-            key = ".agents/skills/brain-analyze/" + resource
+        for key in build_package.inventory():
+            if not key.startswith((".agents/skills/brain-analyze/", ".agents/skills/brain-environment/")):
+                continue
             path = self.root / key
             installed[path] = path.read_bytes()
             del previous["files"][key]
@@ -196,11 +197,13 @@ class AnalystVaultTests(unittest.TestCase):
         for path, content in installed.items():
             self.assertEqual(path.read_bytes(), content)
         self.assertEqual(self.call("vault_check", action="install_skills")["filesChanged"], 0)
-        skill = self.root / ".agents/skills/brain-analyze/SKILL.md"
-        local = skill.read_bytes() + b"\nLocal policy.\n"
-        skill.write_bytes(local)
-        self.call("vault_check", action="install_skills", error=True)
-        self.assertEqual(skill.read_bytes(), local)
+        for relative in ("brain-analyze/SKILL.md", "brain-environment/scripts/environment.py"):
+            skill = self.root / ".agents/skills" / relative
+            local = skill.read_bytes() + b"\n# Local policy.\n"
+            skill.write_bytes(local)
+            self.call("vault_check", action="install_skills", error=True)
+            self.assertEqual(skill.read_bytes(), local)
+            skill.write_bytes(installed[skill])
         self.assertEqual(self.snapshot(), before)
 
     def test_generator_cli_works_outside_checkout_and_refuses_existing_destination(self) -> None:

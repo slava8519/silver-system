@@ -15,6 +15,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from second_brain.interfaces.web import guide_web
+from tools import build_package
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -135,11 +136,36 @@ class PackagingTests(unittest.TestCase):
             ):
                 self.assertEqual(guide_web._docs_dir(), installed_docs)
 
-    def test_wheel_contents_and_isolated_venv_install_without_runtime_copy(self):
+    def _check_installed_cli(self, cli: Path, vault: Path, outside: Path) -> None:
+        env = _clean_env({"HOME": str(outside), "CLAUDE_CONFIG_DIR": str(outside / ".claude")})
+        overview = subprocess.run(
+            [str(cli), "--vault", str(vault), "overview", "--brief"],
+            cwd=outside, env=env, check=True, capture_output=True, text=True,
+        )
+        self.assertIn("counts", json.loads(overview.stdout))
+
+        # Exercise the installed helper and its sibling module without the checkout or site-packages.
+        project = outside / "Sample project"
+        project.mkdir()
+        config = project / ".mcp.json"
+        data = json.dumps({"mcpServers": {"demo": {"command": "unused", "args": []}}})
+        config.write_text(data, encoding="utf-8")
+        helper = vault / ".agents/skills/brain-environment/scripts/environment.py"
+        listing = subprocess.run(
+            [str(cli.parent / "python"), "-B", "-S", str(helper), "--client", "claude",
+             "--project", str(project), "list"],
+            cwd=outside, env=env, check=True, capture_output=True, text=True,
+        )
+        self.assertEqual([server["name"] for server in json.loads(listing.stdout)["servers"]], ["demo"])
+        self.assertEqual(config.read_text(encoding="utf-8"), data)
+
+    def test_wheel_contents_and_isolated_venv_install_without_runtime_copy(self) -> None:
         with _temp_dir() as tmp:
             src = tmp / "src"
             src.mkdir()
             _stage_source_copy(src)
+            scripts = src / ".agents/skills/brain-environment/scripts"
+            (scripts / "local.py").write_text("UNPUBLISHED", encoding="utf-8")
             dist = tmp / "dist"
             dist.mkdir()
             wheel = self._build_wheel(src, dist)
@@ -182,6 +208,9 @@ class PackagingTests(unittest.TestCase):
                 for resource in ("SKILL.md", "references/incident.md"):
                     self.assertTrue(any(n.endswith(".data/data/share/second-brain/skills/brain-analyze/" + resource)
                                         for n in names))
+                prefix = ".data/data/share/second-brain/skills/"
+                self.assertEqual({name.split(prefix, 1)[1] for name in names if prefix in name},
+                                 {path.removeprefix(".agents/skills/") for path in build_package.inventory()})
                 for forbidden in ("private/", "tests/", "examples/", "plugins/", "tools/", "lab/"):
                     self.assertFalse(any(n.startswith(forbidden) for n in names), forbidden)
 
@@ -222,7 +251,7 @@ class PackagingTests(unittest.TestCase):
             )
             init_payload = json.loads(init.stdout)
             self.assertEqual(init_payload["vault"], str(vault))
-            self.assertEqual(init_payload["skills"]["skillsCount"], 13)
+            self.assertEqual(init_payload["skills"]["skillsCount"], 14)
             self.assertTrue((vault / "Home.md").is_file())
             self.assertTrue((vault / ".agents/skills/brain-start/SKILL.md").is_file())
             self.assertTrue((vault / ".agents/second-brain-manifest.json").is_file())
@@ -230,15 +259,7 @@ class PackagingTests(unittest.TestCase):
             self.assertTrue((vault / "CLAUDE.md").is_file())
             self.assertFalse((vault / ".runtime").exists())
 
-            overview = subprocess.run(
-                [str(cli), "--vault", str(vault), "overview", "--brief"],
-                cwd=outside,
-                env=env,
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-            self.assertIn("counts", json.loads(overview.stdout))
+            self._check_installed_cli(cli, vault, outside)
 
             probe = f"""
 import http.client, json, threading

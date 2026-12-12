@@ -142,7 +142,9 @@ Or add to `~/.claude.json`:
 
 ## How MCP and skills work together
 
-- **Global MCP server (`second-brain mcp`)** is configured once in your AI client and provides the 15 typed, schema-validated tools bound to your vault path (`--vault ...`). Your vault stays clean without a `.runtime/` program copy.
+After connecting Second Brain, ask [brain-environment](../.agents/skills/brain-environment/SKILL.md) to manage other MCP sources. Specify the client and project. The assistant can preview a change, apply it, compare tool schemas and check an authorized read. [Client scope, backup and rollback](../.agents/skills/brain-environment/references/clients.md)
+
+- **Global MCP server (`second-brain mcp`)** is configured once in your AI client and provides the typed, schema-validated tools bound to your vault path (`--vault ...`). Your vault stays clean without a `.runtime/` program copy.
 - **Vault-local `AGENTS.md` and `.agents/skills/`** live in the vault folder and hold the behavioral rules: exact line-level source citations, personal vs. shared fact boundaries, revision conflict checks, owner confirmation before destructive changes, and multi-step workflows (Inbox triage, Gantt scheduling, OKRs, editorial report review).
 
 When you open your vault in Codex, Claude Code, or Antigravity, the assistant reads the relevant `SKILL.md` for *how to reason and verify*, and calls the `second-brain` MCP tools directly to read and update records (falling back to the `second-brain` CLI only when MCP is unavailable).

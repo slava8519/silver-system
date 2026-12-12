@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class PackageBuildTests(unittest.TestCase):
-    def test_fresh_package_matches_its_source_snapshot_with_and_without_base(self):
+    def test_fresh_package_matches_its_source_snapshot_with_and_without_base(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / "source"
@@ -45,7 +45,16 @@ class PackageBuildTests(unittest.TestCase):
                 report = json.loads(result.stdout)
                 self.assertEqual((report["installation"], report["differenceCount"], report["items"]), ("recognized", 0, []))
 
-    def test_build_from_unversioned_sources_is_reproducible_and_excludes_local_files(self):
+            # The ZIP's catalog inspector must work without the checkout, lab or installed package.
+            catalog = root / "catalog.json"
+            tool = {"name": "read_note", "inputSchema": {"type": "object", "properties": {}}}
+            catalog.write_text(json.dumps({"notes": {"tools": [tool]}}), encoding="utf-8")
+            inspector = vault / ".agents/skills/brain-environment/scripts/catalog.py"
+            result = subprocess.run([sys.executable, "-B", "-E", "-S", str(inspector), "inspect", str(catalog)],
+                                    cwd=root, capture_output=True, text=True, check=True)
+            self.assertIn("read_note", json.dumps(json.loads(result.stdout)))
+
+    def test_build_from_unversioned_sources_is_reproducible_and_excludes_local_files(self) -> None:
         self.assertEqual(install.STARTER_FOLDERS, storage.FOLDERS)
         self.assertEqual(install.START_PAGES, storage.START_PAGES)
         self.assertEqual(install.ENGLISH_START_PAGES, storage.ENGLISH_START_PAGES)
@@ -58,6 +67,8 @@ class PackageBuildTests(unittest.TestCase):
             for scratch in ("private/mapping.md", "local/work.md", ".git/config", "docs/notes.md",
                             "second_brain/debug.py", "second_brain/web/scratch.js",
                             ".agents/skills/brain-private/SKILL.md", ".agents/skills/brain-ask/tmp.md",
+                            ".agents/skills/brain-environment/scripts/local.py",
+                            ".agents/skills/brain-environment/references/personal.md",
                             ".obsidian/workspace.json"):
                 path = root / scratch
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -92,6 +103,11 @@ class PackageBuildTests(unittest.TestCase):
                 self.assertIn(".agents/skills/brain-analyze/SKILL.md", files)
                 self.assertIn(".agents/skills/brain-analyze/references/incident.md", files)
                 self.assertIn(".agents/skills/brain-chat-intake/SKILL.md", files)
+                environment = ".agents/skills/brain-environment/"
+                self.assertEqual({name[len(environment):] for name in files if name.startswith(environment)}, {
+                    "SKILL.md", "references/clients.md", "references/profile.md",
+                    "scripts/environment.py", "scripts/client_config.py", "scripts/catalog.py",
+                })
                 self.assertIn(".agents/skills/brain-update/scripts/compare.py", files)
 
     def test_installed_links_and_source_hashes(self):

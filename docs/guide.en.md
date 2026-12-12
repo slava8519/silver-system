@@ -20,6 +20,7 @@ Describe what you want to do and name the vault. The dashboard calls the Python 
 | “This is my first visit. Help me save a note and find it by asking a question.” | [Getting started](../.agents/skills/brain-start/SKILL.md) |
 | “What did we decide for Маяк and Орбита? Where was it recorded?” | [Questions and sources](../.agents/skills/brain-ask/SKILL.md) |
 | “Compare two booking confirmations” or “Investigate a spike using the panel and logs.” | [Compare several sources](#digital-environments-and-the-analyst) |
+| “Connect my materials catalog” or “Check why the logs are unavailable.” | [Manage environments and MCP](../.agents/skills/brain-environment/SKILL.md) |
 | “Create an area,” or “Move a project and correct its due date.” | [Working with cards](../.agents/skills/brain-record/SKILL.md) |
 | “Where does Маяк stand and what has changed?” | [Project summary and events](#project-summary-and-events) |
 | “Refresh all summaries and histories.” | [Refresh the vault in one pass](../.agents/skills/brain-vault/SKILL.md#обнови-все-сводки-и-истории) |
@@ -45,6 +46,10 @@ Describe what you want to do and name the vault. The dashboard calls the Python 
 Skills are Markdown files with names and descriptions. Connect `.agents/skills/` in a client that supports Agent Skills. For another assistant with file and terminal access, provide the path to the relevant `SKILL.md`. If the chat is open in a separate Obsidian vault, also provide the program directory for the CLI and the vault’s absolute path after `--vault`. All areas use the same skills. [Agent Skills specification](https://agentskills.io/specification)
 
 ## Digital environments and the analyst
+
+Use [brain-environment](../.agents/skills/brain-environment/SKILL.md) to manage connections from the conversation. Try “Preview adding our approved booking MCP to the Travel environment in this Codex project” or “Check whether the materials catalog is available for my sample journal. Make no changes.” Supply a trusted server definition. Keep credentials out of chat.
+
+The assistant can update one [client file](../.agents/skills/brain-environment/references/clients.md) for Codex, Claude Code or Antigravity, check the [tool mappings](../.agents/skills/brain-environment/references/profile.md) and perform an authorized read. A rollback receipt covers the client file only. You may need to sign in, trust a project or reload the client. Editing Codex TOML requires Python 3.11 or later.
 
 Ask the [analyst](../.agents/skills/brain-analyze/SKILL.md) to compare documents or observations across systems. For a one-off check, specify the documents directly. For recurring questions, [create an environment card](../.agents/skills/brain-record/SKILL.md#карточка-цифрового-окружения). This is an ordinary note with the alias `environment/v1`. Describe its scope, sources and how to identify the same object in different systems. You can link the note to an area. Each environment has its own ID.
 

@@ -21,6 +21,10 @@ SKILLS = {
     "brain-analyze": "references/incident.md",
     "brain-ask": "",
     "brain-chat-intake": "",
+    "brain-environment": """
+        references/clients.md references/profile.md
+        scripts/environment.py scripts/client_config.py scripts/catalog.py
+    """,
     "brain-intake": "references/queue.md",
     "brain-overview": "",
     "brain-person": "references/teams.md references/org-structure.md",

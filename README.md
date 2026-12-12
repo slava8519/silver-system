@@ -18,6 +18,8 @@ Second Brain is a local-first Markdown knowledge base, planning workspace, and M
 
 ## Key capabilities
 
+- **Digital environments.** Ask [brain-environment](.agents/skills/brain-environment/SKILL.md) to link a vault note to approved MCP sources, preview a client configuration change, verify a tool catalog, or undo a change. Supports Codex, Claude Code and Antigravity. [Client setup and limits](.agents/skills/brain-environment/references/clients.md) · [Getting started](docs/guide.en.md#digital-environments-and-the-analyst)
+
 - **Cross-source analysis.** Use [brain-analyze](.agents/skills/brain-analyze/SKILL.md) to compare documents or observations and check explanations against sources. An optional environment note connects a direction to approved MCP data sources in your AI client. Try [three local examples](docs/guide.en.md#digital-environments-and-the-analyst) or run the separate [Git, metrics and logs lab](lab/analyst/README.md).
 - **Local-first, zero dependencies:** Pure Python stdlib + SQLite FTS5 (`search.sqlite3`) and plain Markdown files with machine state isolated in `Settings/State/*.json`.
 - **Directions as live workspaces:** Compact `<!-- brain-entry -->` cards with a hybrid `## На столе` desk (AI-tracked items alongside manual Obsidian bullets), monthly rolling archives (`Archive/DirectionHistory/`), and one-step promotion to projects (`promote_to_project`).

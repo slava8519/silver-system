@@ -433,7 +433,7 @@ class MCPProtocolTests(MCPServerFixture):
             proc.stdout.close()
             proc.stderr.close()
 
-    def test_vault_check_init_and_verify_citations(self):
+    def test_vault_check_init_and_verify_citations(self) -> None:
         # 1. vault_check(action="init") initializes an empty folder without CLI.
         empty_vault = Path(self._tmp.name).resolve() / "EmptyVault"
         empty_vault.mkdir()
@@ -456,8 +456,9 @@ class MCPProtocolTests(MCPServerFixture):
         try:
             init_res = sk_srv.call_tool("vault_check", {"action": "init", "language": "en", "with_skills": True})
             self.assertFalse(init_res["isError"], init_res)
-            self.assertEqual(init_res["structuredContent"]["skills"]["skillsCount"], 13)
+            self.assertEqual(init_res["structuredContent"]["skills"]["skillsCount"], 14)
             self.assertTrue((with_skills_vault / ".agents/skills/brain-start/SKILL.md").is_file())
+            self.assertTrue((with_skills_vault / ".agents/skills/brain-environment/SKILL.md").is_file())
             self.assertTrue((with_skills_vault / ".agents/second-brain-manifest.json").is_file())
             self.assertTrue((with_skills_vault / "AGENTS.md").is_file())
             self.assertTrue((with_skills_vault / "CLAUDE.md").is_file())
