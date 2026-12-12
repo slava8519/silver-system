@@ -1,0 +1,178 @@
+# lab.py supplies an isolated project name, the ports and the image lock.
+# No host Docker socket, checkout or vault is mounted in a running service.
+name: ${RUN_ID:-shop-lab}
+
+x-initialized: &initialized
+  init:
+    condition: service_completed_successfully
+
+x-shop-environment: &shop-environment
+  ENVIRONMENT: shop-lab
+  LOG_DIR: /logs
+  RUN_ID: ${RUN_ID:-shop-lab}
+  EXPOSE_REVISION: "${EXPOSE_REVISION:-1}"
+
+x-shop: &shop
+  pull_policy: never
+  init: true
+  stop_grace_period: 3s
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  volumes: ["logs:/logs"]
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/ready', timeout=2).close()"]
+    interval: 3s
+    timeout: 3s
+    retries: 10
+
+services:
+  # Create writable directories for non-root images and copy the Grafana
+  # password into a private volume with the container's UID. No host chown.
+  init:
+    image: ${PYTHON_IMAGE:?missing version lock}
+    network_mode: none
+    read_only: true
+    command:
+      - python
+      - -c
+      - |
+        import os, secrets
+        from pathlib import Path
+        os.umask(0o077)
+        for folder in ("/logs", "/loki", "/alloy"):
+            os.chown(folder, 10001, 10001)
+        password = Path("/grafana-keys/password")
+        password.write_bytes(Path("/input/password").read_bytes())
+        key = Path("/gitea-keys/key")
+        if not key.exists():
+            key.write_text(secrets.token_hex(32))
+        for path, uid in ((password, 472), (key, 1000)):
+            path.chmod(0o400)
+            os.chown(path, uid, uid)
+    volumes:
+      - "${LAB_DIR:?missing run directory}/secrets/grafana-admin:/input/password:ro"
+      - logs:/logs
+      - loki:/loki
+      - alloy:/alloy
+      - grafana-keys:/grafana-keys
+      - gitea-keys:/gitea-keys
+
+  gitea:
+    image: ${GITEA_IMAGE:?missing version lock}
+    depends_on: *initialized
+    environment:
+      GITEA__server__ROOT_URL: "http://127.0.0.1:${GITEA_PORT:-13001}/"
+      GITEA__server__DISABLE_SSH: "true"
+      GITEA__server__START_SSH_SERVER: "false"
+      GITEA__security__INSTALL_LOCK: "true"
+      GITEA__security__SECRET_KEY_URI: file:/run/keys/key
+      GITEA__database__DB_TYPE: sqlite3
+      GITEA__service__DISABLE_REGISTRATION: "true"
+      GITEA__service__REQUIRE_SIGNIN_VIEW: "true"
+      GITEA__repository__DEFAULT_BRANCH: main
+      GITEA__actions__ENABLED: "false"
+      GITEA__picture__DISABLE_GRAVATAR: "true"
+      GITEA__cron__ENABLED: "false"
+      GITEA__update__CHECK_LATEST_VERSION: "false"
+    ports: ["127.0.0.1:${GITEA_PORT:-13001}:3000"]
+    volumes:
+      - gitea:/var/lib/gitea
+      - gitea-config:/etc/gitea
+      - gitea-keys:/run/keys:ro
+
+  grafana:
+    image: ${GRAFANA_IMAGE:?missing version lock}
+    depends_on: *initialized
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/keys/password
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_SERVER_ROOT_URL: "http://127.0.0.1:${GRAFANA_PORT:-13000}/"
+    ports: ["127.0.0.1:${GRAFANA_PORT:-13000}:3000"]
+    volumes:
+      - grafana:/var/lib/grafana
+      - grafana-keys:/run/keys:ro
+
+  prometheus:
+    image: ${PROMETHEUS_IMAGE:?missing version lock}
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=48h
+    ports: ["127.0.0.1:${PROMETHEUS_PORT:-19090}:9090"]
+    volumes:
+      - ./telemetry/prometheus.yaml:/etc/prometheus/prometheus.yml:ro
+      - prometheus:/prometheus
+
+  loki:
+    image: ${LOKI_IMAGE:?missing version lock}
+    depends_on: *initialized
+    command: ["-config.file=/etc/loki/lab.yaml"]
+    ports: ["127.0.0.1:${LOKI_PORT:-13100}:3100"]
+    volumes:
+      - ./telemetry/loki.yaml:/etc/loki/lab.yaml:ro
+      - loki:/loki
+
+  alloy:
+    image: ${ALLOY_IMAGE:?missing version lock}
+    user: "10001:10001"
+    command: ["run", "--disable-reporting", "--storage.path=/data", "/etc/alloy/config.alloy"]
+    depends_on:
+      <<: *initialized
+      loki:
+        condition: service_started
+    volumes:
+      - ./telemetry/config.alloy:/etc/alloy/config.alloy:ro
+      - logs:/logs:ro
+      - alloy:/data
+
+  pricing:
+    <<: *shop
+    image: ${PRICING_IMAGE:-shop-lab-pricing:unseeded}
+    command: [pricing]
+    depends_on: *initialized
+    ports: ["127.0.0.1:${PRICING_PORT:-18081}:8080"]
+    environment:
+      <<: *shop-environment
+      DELAY_MS: "${DELAY_MS:-20}"
+
+  orders:
+    <<: *shop
+    image: ${ORDERS_IMAGE:-shop-lab-orders:unseeded}
+    command: [orders]
+    depends_on:
+      pricing:
+        condition: service_healthy
+    ports: ["127.0.0.1:${ORDERS_PORT:-18080}:8080"]
+    environment:
+      <<: *shop-environment
+      PRICING_URL: http://pricing:8080
+
+  load:
+    <<: *shop
+    image: ${LOAD_IMAGE:-shop-lab-load:unseeded}
+    command: [load]
+    depends_on:
+      orders:
+        condition: service_healthy
+    ports: ["127.0.0.1:${LOAD_PORT:-18082}:8080"]
+    environment:
+      <<: *shop-environment
+      ORDERS_URL: http://orders:8080
+      RPS: "${RPS:-5}"
+
+volumes:
+  logs:
+  loki:
+  alloy:
+  grafana:
+  prometheus:
+  gitea:
+  gitea-config:
+  gitea-keys:
+  grafana-keys:

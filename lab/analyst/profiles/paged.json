@@ -1,0 +1,79 @@
+{
+  "source": "logs-lab",
+  "tool": "events_find",
+  "start": "2026-01-01T00:00:00Z",
+  "end": "2026-01-01T00:00:01Z",
+  "pages": [
+    {
+      "result": {
+        "events": [
+          {
+            "id": "e1",
+            "time_ms": 1767225600000,
+            "scope": "shop-lab",
+            "app": {
+              "name": "orders"
+            },
+            "correlation": {
+              "id": "req-7"
+            },
+            "build": {
+              "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          },
+          {
+            "id": "e2",
+            "time_ms": 1767225600500,
+            "scope": "shop-lab",
+            "app": {
+              "name": "orders"
+            },
+            "correlation": {
+              "id": "req-7"
+            },
+            "build": {
+              "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        ]
+      },
+      "next_cursor": "two"
+    },
+    {
+      "cursor": "two",
+      "result": {
+        "events": [
+          {
+            "id": "e2",
+            "time_ms": 1767225600500,
+            "scope": "shop-lab",
+            "app": {
+              "name": "orders"
+            },
+            "correlation": {
+              "id": "req-7"
+            },
+            "build": {
+              "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          },
+          {
+            "id": "e3",
+            "time_ms": 1767225601000,
+            "scope": "shop-lab",
+            "app": {
+              "name": "orders"
+            },
+            "correlation": {
+              "id": "req-7"
+            },
+            "build": {
+              "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        ]
+      },
+      "next_cursor": null
+    }
+  ]
+}

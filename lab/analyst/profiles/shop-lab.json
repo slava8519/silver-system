@@ -1,0 +1,94 @@
+{
+  "environment": "shop-lab",
+  "operations": {
+    "dashboard": {
+      "source": "metrics-lab",
+      "tool": "get_dashboard_panel_queries",
+      "params": {
+        "dashboard": "uid",
+        "panel": "panelId",
+        "variables": "variables",
+        "start": "start",
+        "end": "end"
+      },
+      "sha256": "2a7be607b1edae9cec7573ab079bb798f3589fb4c87dc36c1c390999c0f607d7"
+    },
+    "measurements": {
+      "source": "metrics-lab",
+      "tool": "query_prometheus",
+      "params": {
+        "source": "datasourceUid",
+        "query": "expr",
+        "kind": "queryType",
+        "start": "startTime",
+        "end": "endTime",
+        "step": "stepSeconds"
+      },
+      "sha256": "977eef3b722373e8014c2b00d9f0c533119768bed35beeb02dc98cfbe603f5d6"
+    },
+    "events": {
+      "source": "logs-lab",
+      "tool": "query_loki_logs",
+      "params": {
+        "source": "datasourceUid",
+        "query": "logql",
+        "start": "startRfc3339",
+        "end": "endRfc3339",
+        "limit": "limit",
+        "order": "direction",
+        "format": "format"
+      },
+      "sha256": "c7eebfa2f6b821947691955fe3aaebd33f641821fae48d54cafe57f29aafb03d"
+    },
+    "estimate": {
+      "source": "logs-lab",
+      "tool": "query_loki_stats",
+      "params": {
+        "source": "datasourceUid",
+        "query": "logql",
+        "start": "startRfc3339",
+        "end": "endRfc3339"
+      },
+      "sha256": "092ea2b0d5da07ce479c29b2e342640261010c0b2942c75e953e2bee493db5fb"
+    },
+    "compare": {
+      "source": "code-lab",
+      "tool": "commit_read",
+      "params": {
+        "owner": "owner",
+        "repository": "repo",
+        "operation": "method",
+        "before": "base",
+        "after": "head"
+      },
+      "sha256": "6f01eac7954309fedc00bfe0d2d8637b01ec1c403e65193e08eb0b0d72deb144"
+    },
+    "file": {
+      "source": "code-lab",
+      "tool": "get_file_contents",
+      "params": {
+        "owner": "owner",
+        "repository": "repo",
+        "path": "path",
+        "revision": "sha",
+        "numbered": "with_lines",
+        "start": "start_line",
+        "end": "end_line"
+      },
+      "sha256": "38c5dd6a618e05b917be0295eb574e5f6e9cf23e8ff6f7d85125ab36f789766f"
+    }
+  },
+  "recording": {
+    "rows": "data",
+    "unit": "rfc3339",
+    "fields": {
+      "id": "event_id",
+      "timestamp": "timestamp",
+      "environment": "environment",
+      "service": "service",
+      "request_id": "request_id",
+      "commit_sha": "commit_sha"
+    },
+    "json": "line"
+  }
+}

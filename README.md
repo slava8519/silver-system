@@ -18,6 +18,7 @@ Second Brain is a local-first Markdown knowledge base, planning workspace, and M
 
 ## Key capabilities
 
+- **Cross-source analysis.** Use [brain-analyze](.agents/skills/brain-analyze/SKILL.md) to compare documents or observations and check explanations against sources. An optional environment note connects a direction to approved MCP data sources in your AI client. Try [three local examples](docs/guide.en.md#digital-environments-and-the-analyst) or run the separate [Git, metrics and logs lab](lab/analyst/README.md).
 - **Local-first, zero dependencies:** Pure Python stdlib + SQLite FTS5 (`search.sqlite3`) and plain Markdown files with machine state isolated in `Settings/State/*.json`.
 - **Directions as live workspaces:** Compact `<!-- brain-entry -->` cards with a hybrid `## На столе` desk (AI-tracked items alongside manual Obsidian bullets), monthly rolling archives (`Archive/DirectionHistory/`), and one-step promotion to projects (`promote_to_project`).
 - **Dual Gantt & OKR planning:** Formal plan/OKR Gantt (`#plan/<id>`) paired with an automatic virtual **Off-plan Projects Gantt** (`#offplan-gantt`) for spontaneous projects outside main OKR reporting, plus proactive suggestions to promote work to projects or attach extra initiatives to existing Key Results (`work_suggestions`).

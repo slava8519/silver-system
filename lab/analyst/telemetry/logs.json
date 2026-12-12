@@ -1,0 +1,9 @@
+{
+  "name": "Shop logs",
+  "uid": "shop-loki",
+  "type": "loki",
+  "url": "http://loki:3100",
+  "access": "proxy",
+  "isDefault": true,
+  "jsonData": {"maxLines": 1000}
+}

@@ -37,6 +37,8 @@ jobs:
         run: |
           python3 -m pip install 'mypy>=1.11,<1.19'
           python3 -m mypy second_brain
+      - name: Test the analyst lab offline
+        run: python3 -m unittest discover -s lab/analyst/tests -v
       - name: Run Python test suite and check platform-specific skips
         run: |
           set -o pipefail

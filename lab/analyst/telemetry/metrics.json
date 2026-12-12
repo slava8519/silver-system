@@ -1,0 +1,9 @@
+{
+  "name": "Shop metrics",
+  "uid": "shop-prom",
+  "type": "prometheus",
+  "url": "http://prometheus:9090",
+  "access": "proxy",
+  "isDefault": true,
+  "jsonData": {"httpMethod": "POST", "timeInterval": "5s", "prometheusType": "Prometheus"}
+}

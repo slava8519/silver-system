@@ -1,0 +1,32 @@
+// Each stream has a fixed service label. Request IDs and revisions stay in JSON.
+loki.source.file "shop" {
+  targets = [
+    { __path__ = "/logs/orders.jsonl", service = "orders", environment = "shop-lab" },
+    { __path__ = "/logs/pricing.jsonl", service = "pricing", environment = "shop-lab" },
+    { __path__ = "/logs/load.jsonl", service = "load", environment = "shop-lab" },
+    { __path__ = "/logs/release.jsonl", service = "release", environment = "shop-lab" },
+  ]
+  file_match {
+    enabled     = true
+    sync_period = "1s"
+  }
+  forward_to = [loki.process.shop.receiver]
+}
+
+loki.process "shop" {
+  stage.json {
+    expressions = { event_time = "timestamp" }
+  }
+  stage.timestamp {
+    source            = "event_time"
+    format            = "RFC3339Nano"
+    action_on_failure = "skip"
+  }
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

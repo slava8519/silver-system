@@ -1,0 +1,22 @@
+{
+  "source": "logs-lab",
+  "tool": "query_loki_logs",
+  "start": "2026-01-01T00:00:00Z",
+  "end": "2026-01-01T00:00:01Z",
+  "limit": 50,
+  "pages": [
+    {
+      "data": [
+        {
+          "line": "{\"event_id\":\"e1\",\"timestamp\":\"2026-01-01T03:00:00+03:00\",\"environment\":\"shop-lab\",\"service\":\"orders\",\"request_id\":\"req-7\",\"commit_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}"
+        },
+        {
+          "line": "{\"event_id\":\"e2\",\"timestamp\":\"2026-01-01T00:00:00.500Z\",\"environment\":\"shop-lab\",\"service\":\"orders\",\"request_id\":\"req-7\",\"commit_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}"
+        },
+        {
+          "line": "{\"event_id\":\"e3\",\"timestamp\":\"2026-01-01T00:00:01Z\",\"environment\":\"shop-lab\",\"service\":\"orders\",\"request_id\":\"req-7\",\"commit_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}"
+        }
+      ]
+    }
+  ]
+}

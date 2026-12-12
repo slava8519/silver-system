@@ -1,0 +1,29 @@
+{
+  "environment": "shop-lab",
+  "operations": {
+    "events": {
+      "source": "logs-lab",
+      "tool": "events_find",
+      "params": {
+        "start": "from_ms",
+        "end": "until_ms",
+        "query": "filter",
+        "cursor": "cursor"
+      },
+      "sha256": "45588b05426c2e124c4d8f5214f4054aca049eeeaed7046211ced76ffd79d3f8"
+    }
+  },
+  "recording": {
+    "rows": "result.events",
+    "unit": "ms",
+    "next": "next_cursor",
+    "fields": {
+      "id": "id",
+      "timestamp": "time_ms",
+      "environment": "scope",
+      "service": "app.name",
+      "request_id": "correlation.id",
+      "commit_sha": "build.revision"
+    }
+  }
+}
