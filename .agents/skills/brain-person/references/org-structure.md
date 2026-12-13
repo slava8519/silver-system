@@ -2,7 +2,7 @@
 
 В разрешённом профиле MCP используй `people_read` для чтения и `people_manage` для изменений; только для явно автономной установки используй CLI (`second-brain --vault "$VAULT" ...` или `python3 -m second_brain --vault "$VAULT" ...`).
 
-- **Жёсткий барьер приватности `People/`:** никогда не читай файлы `People/*.md`, `People/Directory/*.md`, `People/Groups/*.md` или `Settings/Owner.md` напрямую через `read_file`, `cat`, `grep`, `rg`. Карточки и контекст владельца получай через `people_read`, изменения вноси через `people_manage`. Для поиска кандидатов можно использовать `vault_search(query="...", scopes=["person", "team"])`. Персональные наблюдения оставляй закрытыми (`personal=false`), если владелец не запросил их явно.
+- **Жёсткий барьер приватности `People/`:** никогда не читай файлы `People/*.md`, `People/Directory/*.md`, `People/Groups/*.md` или `Settings/Owner.md` напрямую через `read_file`, `cat`, `grep`, `rg`. Карточки и контекст владельца получай через `people_read`, изменения вноси через `people_manage`. Кандидатов ищи через `people_read(action="list", match=ИМЯ)`. Персональные наблюдения оставляй закрытыми (`personal=false`), если владелец не запросил их явно.
 
 ## Контекст с нулевого хода и навигация по компании
 
@@ -11,7 +11,7 @@
    - **Дерево подразделений:** `people_read(action="org_tree", depth=3, include_members=false)` (CLI: `org-tree --depth 3`). Передай `root_id=UNIT_ID` для отдельной ветки, `include_inactive=true` для архивных узлов.
    - **Цепочка подчинения и эскалации:** `people_read(action="org_chain", id=PERSON_OR_TEAM_ID, include_peers=false)` (CLI: `org-chain ID`). Возвращает орг-путь вверх до корня, эффективного руководителя (явный `## Руководитель` приоритетнее `lead` группы/родителя), прямых подчинённых и подгруппы вниз.
    - **Поиск по справочнику:** `people_read(action="list", match="...", team_id=..., subtree=true, placement="root"|"directory"|"all", status="active"|"inactive"|"all", leads_only=true)` (CLI: `people --match ... --team-id ... --subtree --placement ... --status ... --leads-only`). `match` ищет по ФИО, алиасам, должности (`role`), фокусу (`focus`), контактам (`contacts`) и названию подразделения.
-   - **Полнотекстовый поиск:** `vault_search(query="...", scopes=["team", "person"])` находит отделы (по названию, алиасам, `## О подразделении`, родительской ветке и участникам) и профили людей (`role`, `focus`, `contacts`, `## Общие факты`) со строгим исключением `## Личные наблюдения`.
+   - Для уточнения группы используй `people_read(action="teams")`, затем `team_show` по ID. Проверяй принадлежность по явной связи.
 
 ## Двухуровневая раскладка карточек людей
 

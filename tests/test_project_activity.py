@@ -5,6 +5,7 @@ from pathlib import Path
 
 from examples.project_activity_vault import generate
 from second_brain.interfaces.web import okr_web
+from second_brain.mcp_server import SecondBrainMCPServer
 from second_brain.core import state_store, storage
 from second_brain.__main__ import command_line, run
 from second_brain.okr.api import KeyResults
@@ -29,6 +30,28 @@ class ProjectActivityTests(unittest.TestCase):
     def card(self, kind, title, **fields):
         return storage.read_record(storage.create(self.root, kind, title, **fields))["id"]
 
+    def test_distinct_project_links_in_mcp_for_three_directions(self) -> None:
+        server = SecondBrainMCPServer(self.root, lang="ru")
+        self.addCleanup(server.close)
+        for label in ("ИТ-проекты", "Личное", "Парфюмерия"):
+            direction = self.card("direction", label)
+            plan = self.planning.create_plan(label)["id"]
+            standalone = self.planning.create_task(label, direction=direction)
+            self.planning.add_task(plan, standalone["id"])
+            project = self.card("project", "Подготовка " + label, direction=direction)
+            task = self.planning.create_task("Проверка", project=project)
+            goal = self.results.create_objective(label, plan_id=plan, direction=direction)["id"]
+            kr = self.results.create(label, unit="шт", objective_id=goal, task_ids=[task["id"]])
+            self.results.context_project(kr["id"], project, present=True, revision=kr["revision"])
+            reply = server.call_tool("plan_read", {"action": "activity", "view": "plans", "plan_id": plan})
+            self.assertFalse(reply["isError"])
+            item, = reply["structuredContent"]["items"]
+            self.assertEqual(item["taskCount"], 2)
+            self.assertEqual(item["projectCounts"], {"distinct": 1, "withTasks": 1, "explicit": 0,
+                                                     "krContext": 1, "missingCards": 0})
+            self.assertEqual(item, self.cli("activity-list", "--view", "plans", "--plan", plan)["items"][0])
+            self.assertLess(len(reply["content"][0]["text"].encode()), 1800)
+
     def test_project_status_matches_browser_boundary_cases(self):
         fixture = Path(__file__).parent / "helpers" / "project-status.json"
         for status, group in json.loads(fixture.read_text(encoding="utf-8")):
@@ -48,6 +71,10 @@ class ProjectActivityTests(unittest.TestCase):
         self.assertEqual((links[annual]["taskCount"], links[annual]["okrTaskCount"]), (4, 0))
         self.assertEqual((links[quarter]["taskCount"], links[quarter]["okrTaskCount"]), (2, 2))
         self.assertEqual(links[quarter]["contextResultCount"], 1)
+        period = next(p for p in catalog["plans"] if p["id"] == quarter)
+        counts = period["projectCounts"]
+        self.assertEqual(counts["distinct"], len({p["id"] for p in period["projects"]}))
+        self.assertGreater(counts["withTasks"] + counts["krContext"] + counts["explicit"], counts["distinct"])
         self.assertEqual([p["taskCount"] for p in links.values() if p["status"] == "closed"], [1])
         idea = next(p for p in catalog["projects"] if p["title"] == "Таблички для выставочных полок")
         self.assertEqual((idea["taskCount"], idea["plans"], idea["start"]), (0, [], None))
@@ -134,6 +161,11 @@ class ProjectActivityTests(unittest.TestCase):
         self.assertEqual(found["id"], plan)
         self.assertNotIn("results", found)
         self.assertEqual(set(p["id"] for p in period["projects"]), {context, owned})
+        counts = period["projectCounts"]
+        self.assertEqual((counts["distinct"], counts["withTasks"], counts["krContext"], counts["missingCards"]),
+                         (2, 1, 1, 0))
+        page = self.cli("activity-list", "--view", "plans", "--plan", period["id"], "--limit", "1")
+        self.assertEqual(page["items"][0]["projectCounts"], counts)
         links = {p["id"]: p for p in period["projects"]}
         self.assertEqual((links[owned]["taskCount"], links[owned]["okrTaskCount"]), (1, 1))
         self.assertEqual((links[context]["taskCount"], links[context]["contextResultCount"]), (0, 2))
@@ -168,6 +200,7 @@ class ProjectActivityTests(unittest.TestCase):
         relation, = plan["projects"]
         self.assertEqual((plan["status"], plan["end"], relation["id"]), ("closed", "2026-10-09", before))
         self.assertEqual((plan["hierarchyRecorded"], plan["resultCount"], relation["okrTaskCount"]), (False, None, None))
+        self.assertIsNone(plan["projectCounts"]["krContext"])
         self.assertEqual(plan["results"], [])
         projects = {p["id"]: p for p in catalog["projects"]}
         self.assertEqual((projects[before]["taskCount"], len(projects[before]["plans"])), (0, 1))

@@ -11,6 +11,24 @@ _DATE = "2026-04-08"
 
 
 class DailyPlanningTests(DailyHarness):
+    async def test_plan_membership_checks_the_destination_revision(self) -> None:
+        direction = await self.call("record_write", action="create", type="direction", title="Мастерская")
+        plan = await self.call("plan_gantt", action="create", title="Открытие")
+        first, second = [await self.call("task_manage", action="create", title=title, direction=direction["id"])
+                         for title in ("Проверить окна", "Проверить вентиляцию")]
+        request = dict(action="add_to_plan", plan_id=plan["id"], task_id=second["id"])
+        for missing in ({}, {"revision": ""}, {"revision": "  "}):
+            self.assertIn("gateway/revision_required", await self.error("task_manage", **request, **missing))
+        before = await self.call("plan_read", action="summary", id=plan["id"])
+        self.assertEqual(before["uniqueTasks"], 0)
+        updated = await self.call("task_manage", **dict(request, task_id=first["id"]), revision=before["revision"])
+        stale = await self.client.invoke("task_manage", dict(request, revision=before["revision"]))
+        self.assertTrue(stale["isError"])
+        self.assertEqual(stale["_meta"]["second-brain/error"], "conflict")
+        view = await self.call("plan_read", action="view", id=plan["id"])
+        self.assertEqual([row["id"] for row in view["items"]], [first["id"]])
+        self.assertEqual(view["revision"], updated["revision"])
+
     async def test_cascade_approval_is_bound_to_child_membership_and_revisions(self) -> None:
         direction = await self.call("record_write", action="create", type="direction", title="Испытания")
         project = await self.call("record_write", action="create", type="project",
@@ -115,6 +133,8 @@ class DailyPlanningTests(DailyHarness):
         self.assertEqual(links["predecessors"][0]["id"], first)
         scenario = dict(id=first, forecast="2026-04-10")
         preview = await self.call("plan_read", action="task_scenario", **scenario)
+        readonly = await self.call("plan_read", action="task_scenario", apply=False, **scenario)
+        self.assertEqual(preview, readonly)
         same = await self.call("task_manage", action="scenario", **scenario)
         self.assertEqual(preview["revision"], same["revision"])
         applied = await self.call("task_manage", action="scenario", **scenario, revision=preview["revision"])

@@ -15,7 +15,8 @@ from referencing import Registry
 from second_brain.gateway import api
 
 from . import wire
-from .effects import check_paths, classify, requires_approval
+from .diagnostics import validate_daily
+from .effects import check_inspection, check_paths, classify, requires_approval
 from .installation import builds
 from .policy import Profile, compact, digest
 from .routes import Route, external_routes, local_routes
@@ -145,23 +146,28 @@ class Bundle:
             raise ValueError("scope")
         return self.routes[environment][name]
 
-    def check(self, environment: str, name: str, args: Json) -> str:
+    def check(self, environment: str, name: str, args: Json, *, root: Path | None = None) -> str:
         route = self.route(environment, name)
         if route.rule is not None:
             route.rule.check(args)
         elif type(args) is not dict or len(compact(args).encode()) > 4 * 1024 * 1024:
             raise ValueError("arguments")
-        try:
-            if route.access == "context":
-                Draft202012Validator(route.definition["inputSchema"]).validate(args)
-            self.validators[name].validate(args)
-        except Exception:
-            raise ValueError("schema") from None
+        if route.access == "daily":
+            validate_daily(self.validators[name], args)
+        else:
+            try:
+                if route.access == "context":
+                    Draft202012Validator(route.definition["inputSchema"]).validate(args)
+                self.validators[name].validate(args)
+            except Exception:
+                raise ValueError("schema") from None
         if route.rule is not None:
             return "read"
         effect = classify(name, args)
         if name == "read_lines":
-            check_paths(None, args)
+            check_paths(root, args)
+        if name == "vault_inspect":
+            check_inspection(args)
         if effect == "write":
             requires_approval(name, args)
         return effect

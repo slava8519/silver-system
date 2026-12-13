@@ -38,7 +38,12 @@ class DailyCards(DailyHarness):
             args = dict(action=action, id=item["id"], revision=item["revision"])
             if action == "rename":
                 args["new_title"] = "Новое название"
-            self.assertTrue((await self.call("record_lifecycle", **args, dry_run=True))["dryRun"])
+            preview = await self.call("record_lifecycle", **args, dry_run=True)
+            self.assertTrue(preview["dryRun"])
+            if action in ("rename", "delete"):
+                safe = await self.call("vault_inspect", **dict(args, action=action + "_preview"))
+                self.assertEqual(safe, preview)
+                self.assertFalse(api.status(self.home, self.vault)["local"]["pending"])
             await self.call("record_lifecycle", **args)
             self.assertFalse((self.vault / item["path"]).exists())
         persons = [await self.call("people_manage", action="create", name=label) for label in ("Test One", "Test Two")]
@@ -69,14 +74,26 @@ class DailyCards(DailyHarness):
                 error = await self.error(tool["name"], **args, dryRun=True)
                 self.assertIn("gateway/", error)
                 sent += 1
-        self.assertEqual(sent, 168)
+        self.assertEqual(sent, 170)
         await self.error("read_lines", items=[dict(path="Notes/a.md", start=1, end=2),
                                               dict(path="../other/Notes/b.md", start=1, end=2)])
         await self.error("record_get", id="x", source_kee="other")
         await self.error("task_manage", action="create", title="No", dry_run=True)
         rows = api.status(self.home, self.vault)["local"]["operations"]
         self.assertEqual(sum(r["sent"] for r in rows if r["effect"] != "extension"), 0)
-        self.assertEqual(sum(r["denied"] for r in rows), 171)
+        self.assertEqual(sum(r["denied"] for r in rows), 173)
+
+    async def test_invalid_previews_never_reach_the_child(self) -> None:
+        args = dict(action="delete_preview", id="target", revision="r")
+        for invalid in (dict(args, action="rename_preview"), dict(args, new_title="rename"),
+                        dict(args, force=True), dict(args, dry_run=False), dict(args, snapshot="new"),
+                        dict(args, action="find_references"), dict(args, revision=" ")):
+            self.assertIn("gateway/", await self.error("vault_inspect", **invalid))
+        state = api.status(self.home, self.vault)["local"]
+        rows = [r for r in state["operations"] if r["tool"] == "vault_inspect"]
+        self.assertEqual(sum(r["sent"] for r in rows), 0)
+        self.assertEqual(sum(r["denied"] for r in rows), 7)
+        self.assertFalse(state["pending"])
 
     async def test_exact_consent_and_no_replay(self) -> None:
         row = await self.call("record_write", action="create", title="Disposable", type="note")

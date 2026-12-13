@@ -101,6 +101,17 @@ def _project_links(
     return sorted(links.values(), key=_by_title)
 
 
+def _link_counts(links: list[dict[str, Any]], *, known: bool) -> dict[str, int | None]:
+    """The union is distinct by project ID. The three sources of membership may overlap."""
+    return {
+        "distinct": len(links),
+        "withTasks": sum(link["taskCount"] > 0 for link in links),
+        "explicit": sum(link["explicitlyIncluded"] for link in links),
+        "krContext": sum(link["contextResultCount"] > 0 for link in links) if known else None,
+        "missingCards": sum(link["missing"] for link in links),
+    }
+
+
 class ProjectActivity:
     def __init__(self, root: Path | str) -> None:
         self.results = KeyResults(root)
@@ -179,6 +190,7 @@ class ProjectActivity:
                         results=[{"id": r["id"], "title": r["title"], "direction": g.get("direction")}
                                  for g in goal_rows for r in g["results"]],
                         missingTaskCount=sum(bool(row.get("missing")) for row in rows),
+                        projectCounts=_link_counts(links, known=known),
                         directionIds=sorted(areas), projects=links)
             for link in links:
                 if link["id"] in projects:

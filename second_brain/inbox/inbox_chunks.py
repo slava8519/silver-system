@@ -89,6 +89,7 @@ def _format_apply_response(
     return {
         "chunkId": chunk_id,
         "path": batch_result["path"],
+        "source": batch_result["source"],
         "processedPath": batch_result["processedPath"],
         "window": [win_start, win_end],
         "appliedCount": len(batch_result["applied"]),

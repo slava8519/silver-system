@@ -103,6 +103,10 @@ def tool_plan_gantt() -> dict[str, Any]:
                 **_plan_list_options(),
                 "kr_id": {"type": "string", "description": "For set_project with present=true, also link the project to this KR of the same plan atomically. Requires kr_revision."},
                 "kr_revision": {"type": "string", "description": "KR revision read before the joint membership change. Requires kr_id."},
+                "include_exclusions": {
+                    "type": "boolean", "default": False,
+                    "description": "summary only. Page distinct excludedWork and its exclusion kind/id/reason via offset.",
+                },
                 "project_id": {"type": "string"},
                 "task_id": {"type": "string"},
                 "task_ids": {"type": "array", "items": {"type": "string"}},
@@ -153,7 +157,9 @@ def tool_task_manage() -> dict[str, Any]:
         "name": "task_manage",
         "description": (
             "Create tasks, schedule dates, link dependencies, preview forecasts, update readiness and edit Gantt rows. "
-            "create requires title and writes immediately. For schedule, send id, field and value without revision to preview. "
+            "create requires title and writes immediately. For add_to_plan supply plan_id, task_id and revision "
+            "from the TARGET plan, after checking existing membership. Stop on conflict. "
+            "For schedule, send id, field and value without revision to preview. "
             "Apply only with the revision from that preview. For date history use plan_read(action='task_history')."
         ),
         "inputSchema": {
@@ -272,6 +278,8 @@ def tool_okr_manage() -> dict[str, Any]:
                 "result_id": {"type": "string"},
                 "task_id": {"type": "string"},
                 "task_ids": {"type": "array", "items": {"type": "string"}},
+                "compact": {"type": "boolean", "default": False},
+                "max_chars": {"type": "integer", "minimum": 1000, "maximum": 40000},
                 "project_id": {"type": "string"},
                 "criterion_id": {"type": "string"},
                 "direction": {"type": "string"},
@@ -319,7 +327,13 @@ def tool_plan_read() -> dict[str, Any]:
         "name": "plan_read",
         "description": (
             "Read-only plans, Gantt, tasks, readiness, activity, suggestions and updates. "
+            "For project counts use activity with view='plans', plan_id. projectCounts.distinct is the union "
+            "of withTasks, explicit and krContext (can overlap). Check hierarchyRecorded and missingTaskCount. "
+            "For IDs and planLink use activity with view='projects', plan_id. "
             "Use summary for whole-plan counts, status breakdown, exclusions and coverage in one call. "
+            "byKind splits distinct tasks and milestones. excludedCompleted is part of completed. "
+            "Check complete and readyWithoutCompleted. The plan line identifies the plan. "
+            "For excluded work use summary with include_exclusions=true and follow excludedWork.nextOffset. "
             "Use list with status='active', include_counts=true to find the largest active plan. "
             "summary and view auto-select a sole active plan and intersect direction, project_id, objective_id and result_id. "
             "For view, itemsTotal counts all matches and pageSize counts this page. Follow nextOffset for tasks "
@@ -356,6 +370,12 @@ def tool_plan_read() -> dict[str, Any]:
                 "id": {"type": "string"},
                 "plan_id": {"type": "string"},
                 **_plan_list_options(),
+                "project": {"type": "string", "description": "Legacy task_list alias. Prefer project_id."},
+                "apply": {"type": "boolean", "const": False, "description": "task_scenario is preview-only."},
+                "include_exclusions": {
+                    "type": "boolean", "default": False,
+                    "description": "summary only. Page distinct excludedWork and its exclusion kind/id/reason via offset.",
+                },
                 "project_id": {"type": "string"},
                 "task_id": {"type": "string"},
                 "field": {"type": "string", "enum": ["due", "forecast", "completed"],

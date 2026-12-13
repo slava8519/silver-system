@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import posixpath
 import re
-from typing import Iterable
+from typing import Iterable, NamedTuple
 from urllib.parse import SplitResult, quote, unquote, urlsplit, urlunsplit
 
 from ...core import state_store, storage
@@ -276,8 +276,42 @@ def points_to(root: Path, norm: str, target_rel: str, target_path: Path | None) 
     return False
 
 
-def protected_body_lines(lines: list[str], *, skip_history: bool = True) -> set[int]:
-    protected, _ = fenced_lines(lines, comments=False)
+class WikiTarget(NamedTuple):
+    local: bool
+    has_suffix: bool
+    tail: str
+
+
+def _can_omit_md(path: Path) -> bool:
+    # As in Navigation.candidates, an existing attachment wins over appending .md.
+    stem = path.with_suffix("")
+    return not (stem.name.lower().endswith(".md") or stem.is_symlink() or stem.is_file())
+
+
+def match_wiki_target(root: Path, src_parent: Path, wiki: str, target_rel: str) -> WikiTarget | None:
+    """Match only explicit vault paths or ./ and ../ paths. Never infer a card from its title."""
+    raw = wiki.lstrip()
+    # A table cell may escape the alias separator. Preserve the entire suffix verbatim.
+    path = re.split(r"\\?\||[#?]", raw, maxsplit=1)[0].rstrip()
+    if "/" not in path or path.startswith("/"):
+        return None
+    local = path.startswith(("./", "../"))
+    resolved = resolve_relative_link(root, src_parent if local else root, path)
+    if resolved is None:
+        return None
+    norm = resolved[0]
+    has_suffix = norm.lower().endswith(".md")
+    if (norm if has_suffix else norm + ".md") != target_rel:
+        return None
+    if not has_suffix and not _can_omit_md(root / target_rel):
+        return None
+    return WikiTarget(local, has_suffix, raw[len(path):])
+
+
+def protected_body_lines(
+    lines: list[str], *, skip_history: bool = True, fenced: set[int] | None = None
+) -> set[int]:
+    protected = fenced.copy() if fenced is not None else fenced_lines(lines, comments=False)[0]
     closer: str | None = None
     in_cycle_section = False
     blocks = SEALED_BLOCKS if skip_history else SEALED_BLOCKS[:-1]
@@ -347,27 +381,19 @@ def rewrite_links_in_text(
             if match.group("ticks") is not None:
                 return match.group(0)
             if match["wiki"]:
-                # A bare wiki name may belong to another folder. Only rewrite an explicit path.
-                destination, sep, label = match["wiki"].partition("|")
-                target, hash_mark, anchor = destination.partition("#")
-                if not old_target_rel or not new_target_path or "/" not in target or target.startswith("/"):
+                if not old_target_rel or not new_target_path:
                     return match[0]
-                local = target.startswith(("../", "./"))
-                base = old_src_dir if local else root
-                relative = resolve_relative_link(root, base, target)
-                if relative is None:
+                wiki = match_wiki_target(root, old_src_dir, match["wiki"], old_target_rel)
+                if wiki is None:
                     return match[0]
-                has_suffix = target.lower().endswith(".md")
-                known = relative[0] if has_suffix else relative[0] + ".md"
-                if known != old_target_rel:
-                    return match[0]
-                updated = Path(os.path.relpath(new_target_path, new_src_dir if local else root)).as_posix()
-                if not has_suffix:
+                updated = Path(os.path.relpath(new_target_path, new_src_dir if wiki.local else root)).as_posix()
+                if not wiki.has_suffix and _can_omit_md(new_target_path):
                     updated = updated[:-3]
-                if local and not updated.startswith("../"):
+                if wiki.local and not updated.startswith("../"):
                     updated = "./" + updated
+                updated = re.sub(r"[%#\[\]]", lambda part: quote(part[0]), updated)
                 changed = True
-                return f"[[{updated}{hash_mark}{anchor}{sep}{label}]]"
+                return f"[[{updated}{wiki.tail}]]"
             label_bracket = match.group("label")
             bracketed = match.group("bracketed")
             plain = match.group("plain")

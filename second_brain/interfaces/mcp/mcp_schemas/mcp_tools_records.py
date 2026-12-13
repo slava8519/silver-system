@@ -11,7 +11,8 @@ def tool_record_get() -> dict[str, Any]:
     return {
         "name": "record_get",
         "description": (
-            "Read a card by ID or list matching cards. For a compact source lookup, use the exact "
+            "Read a direction, note or project by ID or list matching cards. For report issues use "
+            "report_read (list, show, source), for tasks use plan_read. For a compact source lookup, use the exact "
             "environment/v1 note ID with source_key and optional limit and offset only. Follow nextOffset."
         ),
         "inputSchema": {
@@ -68,7 +69,9 @@ def tool_record_lifecycle() -> dict[str, Any]:
         "name": "record_lifecycle",
         "description": (
             "Find incoming references, safely archive, delete, rename cards, merge duplicate people, "
-            "or promote selected direction desk/event items into a new project (action='promote_to_project')."
+            "or promote selected direction desk/event items into a new project (action='promote_to_project'). "
+            "Use read-only vault_inspect for rename_preview or delete_preview before considering an actual change. "
+            "A preview cannot authorize deletion. Gateway requires separate approval."
         ),
         "inputSchema": {
             "type": "object",

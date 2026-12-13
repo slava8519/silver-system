@@ -71,6 +71,14 @@ class PlanSummaryTests(unittest.TestCase):
         self.assertEqual((data["completed"], data["withoutCompleted"], data["readyWithoutCompleted"]), (1, 2, 1))
         self.assertEqual((data["excluded"], data["missing"], data["duplicates"]), (1, 0, 0))
         self.assertEqual((data["uniqueTasks"], data["totalMatching"]), (3, 3))
+        self.assertEqual(data["byKind"], {"task": {"total": 2, "completed": 1},
+                                         "milestone": {"total": 1, "completed": 0}})
+        self.assertEqual(data["excludedCompleted"], 0)
+        self.assertNotIn("excludedWork", data)
+        scope = self.read("summary", include_exclusions=True, result_id=result["id"])
+        detail, = scope["excludedWork"]["items"]
+        self.assertEqual((detail["id"], detail["exclusion"]["kind"]), (ready["id"], "task"))
+        self.assertEqual(scope["uniqueTasks"], 2)
         self.assertEqual((data["taskStatuses"], data["withoutStatus"]), ({"Ждём": 1}, 2))
         self.assertTrue(data["complete"])
         self.assertFalse(data["historical"])
@@ -95,6 +103,39 @@ class PlanSummaryTests(unittest.TestCase):
         raw = self.read("view", plan_id=pid, compact=False)
         for key in ("pageSize", "itemsTotal", "totalMatching"):
             self.assertEqual(raw[key], len(raw["items"]))
+
+    def test_kind_and_exclusion_overlap_uses_filtered_plan_membership(self) -> None:
+        pid = self.plan["id"]
+        for index, direction in enumerate(self.directions):
+            task = self.planning.create_task(f"Проверка {index}", direction=direction, kind="milestone")
+            self.planning.add_task(pid, task["id"])
+            self.complete(task["id"])
+            set_scope(self.root, pid, "task", task["id"], "Перенос", self.planning.view(pid)["revision"])
+            scope = self.read("summary", direction=direction)
+            self.assertEqual(scope["byKind"], {"milestone": {"total": 1, "completed": 1}})
+            self.assertEqual((scope["excludedCompleted"], scope["completed"]), (1, 1))
+        cycle = Cycles(self.root)
+        cycle.close(pid, cycle.preview(pid)["revision"])
+        frozen = self.read("summary", plan_id=pid)
+        self.assertEqual(frozen["byKind"], {"milestone": {"total": 3, "completed": 3}})
+        self.assertEqual((frozen["excluded"], frozen["excludedCompleted"]), (3, 3))
+        found = set()
+        offset = 0
+        while True:
+            result = self.read("summary", plan_id=pid, include_exclusions=True, offset=offset, max_chars=1400)
+            page = result["excludedWork"]
+            self.assertEqual((page["total"], result["uniqueTasks"]), (3, 3))
+            self.assertEqual(page["offset"], offset)
+            for entry in page["items"]:
+                self.assertNotIn(entry["id"], found)
+                self.assertEqual(entry["exclusion"]["reason"], "Перенос")
+                found.add(entry["id"])
+            if not page["truncated"]:
+                break
+            self.assertGreater(page["nextOffset"], offset)
+            offset = page["nextOffset"]
+        self.assertGreater(offset, 0)
+        self.assertEqual(len(found), 3)
 
     def test_explicit_closed_summary_uses_frozen_membership_and_dates(self) -> None:
         pid = self.plan["id"]
@@ -131,6 +172,7 @@ class PlanSummaryTests(unittest.TestCase):
         data = self.read("summary", plan_id=pid)
         self.assertEqual((data["uniqueTasks"], data["missing"], data["withoutCompleted"], data["withoutStatus"]), (1, 1, 0, 0))
         self.assertFalse(data["complete"])
+        self.assertEqual(data["byKind"], {})
         narrowed = self.read("summary", plan_id=pid, direction=self.directions[0])
         self.assertEqual((narrowed["uniqueTasks"], narrowed["unresolvedMembership"]), (0, 1))
         self.assertFalse(narrowed["complete"])
@@ -143,12 +185,13 @@ class PlanSummaryTests(unittest.TestCase):
         rows = [{"id": f"t{i}", "status": f"{i} " + "🌿" * 100} for i in range(300)]
         rows[0]["completed"] = "2024-02-31"
         rows[1]["completed"] = "2024-02-29"
-        rows[2]["excludedFromCalculation"] = True
+        rows[1]["excludedFromCalculation"] = True
         board["items"] = [*rows, rows[1]]
         with patch.object(KeyResults, "board", return_value=board):
             data = self.read("summary", plan_id=self.plan["id"], max_chars=1000)
         self.assertEqual((data["totalMatching"], data["uniqueTasks"], data["duplicates"]), (301, 300, 1))
         self.assertEqual((data["completed"], data["invalidCompleted"], data["withoutCompleted"]), (1, 1, 299))
         self.assertEqual(len(data["taskStatuses"]) + data["taskStatusesOmitted"], 300)
-        self.assertEqual(data["excluded"], 1)
+        self.assertEqual(data["byKind"], {"unknown": {"total": 300, "completed": 1}})
+        self.assertEqual((data["excluded"], data["excludedCompleted"]), (1, 1))
         self.assertFalse(data["complete"])

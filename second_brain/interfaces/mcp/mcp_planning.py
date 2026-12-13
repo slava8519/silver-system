@@ -145,7 +145,14 @@ def _plan_summary(root: Path, args: dict[str, Any], *, budget: int) -> dict[str,
         root, resolve_plan_id(root, args, "id", "plan_id"),
         direction=optional_str(args, "direction"), objective_id=optional_str(args, "objective_id"),
         result_id=optional_str(args, "result_id"), project_id=optional_str(args, "project_id"),
+        include_exclusions=optional_bool(args, "include_exclusions", False),
+        limit=int_arg(args, "limit", 10, minimum=1, maximum=100), offset=int_arg(args, "offset", 0, minimum=0),
     )
+    if "excludedWork" in result:
+        page = result["excludedWork"]
+        while len(page["items"]) > 1 and mcp_budgets.json_utf8_bytes(result) > budget:
+            page["items"].pop()
+            page.update(truncated=True, nextOffset=page["offset"] + len(page["items"]))
     # Keep every counter, filter and source identifier exact. Drop the least
     # common optional status labels first, recording how many are not shown.
     while mcp_budgets.json_utf8_bytes(result) > budget and result["taskStatuses"]:

@@ -91,7 +91,7 @@ def _entries(root: Path, subfolder: str, report: SourceFindings, source_id: str 
         return None
 
 
-def _header(lines: Sequence[str], digest: str) -> int:
+def receipt_header_error(lines: Sequence[str], digest: str) -> int:
     """Return the header's first invalid line, or zero for a valid receipt."""
     if not lines or lines[0] != "---":
         return 1
@@ -169,7 +169,7 @@ def _check_receipt(root: Path, receipt: Path, original: Path | None, report: Sou
     except UnicodeError:
         report.add("receipt_encoding", receipt, 1, "Текст разбора повреждён или сохранён вне UTF-8.")
         return
-    bad_line = _header(lines, receipt.stem)
+    bad_line = receipt_header_error(lines, receipt.stem)
     if bad_line:
         report.add("receipt_header", receipt, bad_line, "Сверьте шапку разбора и ID источника с именем файла.")
         return
