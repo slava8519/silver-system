@@ -10,7 +10,7 @@ from ..web import web_language
 from ...core import api as core
 from ...inbox import api as inbox_activity
 from .mcp_arguments import int_arg, required_int_arg
-from .mcp_schemas import format_error, int_param, optional_bool, optional_str, require_str
+from .mcp_schemas import format_error, int_param, optional_bool, optional_str, require_bool, require_str
 from ...people.api import owner_context
 from ...projects import api as direction_overview
 from ...search import api as search
@@ -83,8 +83,9 @@ def tool_vault_overview(
     server_diagnostics: Callable[[], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     mode = optional_str(args, "mode") or "brief"
-    if mode != "arrivals" and "project_id" in args:
-        raise ValueError("Parameter 'project_id' requires mode='arrivals'.")
+    for field in ("project_id", "materials", "as_of"):
+        if mode != "arrivals" and field in args:
+            raise ValueError(f"Parameter '{field}' requires mode='arrivals'.")
     direction = optional_str(args, "direction")
     kind = optional_str(args, "kind")
     day = optional_str(args, "day")
@@ -115,7 +116,7 @@ def tool_vault_overview(
         )
         return states_out
     if mode == "arrivals":
-        allowed = {"mode", "direction", "project_id", "kind", "day", "limit", "offset", "dry_run"}
+        allowed = {"mode", "direction", "project_id", "kind", "day", "materials", "as_of", "limit", "offset", "dry_run"}
         if args.keys() - allowed:
             raise ValueError("Unsupported arrivals parameter. Use 'direction' and 'project_id' for scope.")
         arrivals_out: dict[str, Any] = inbox_activity.inbox_activity(
@@ -124,7 +125,9 @@ def tool_vault_overview(
             project_id=require_str(args, "project_id") if "project_id" in args else None,
             kind=kind,
             day=day,
-            limit=limit or 3,
+            materials=require_bool(args, "materials") if "materials" in args else False,
+            as_of=require_str(args, "as_of") if "as_of" in args else None,
+            limit=limit,
             offset=offset,
         )
         return arrivals_out
@@ -461,6 +464,18 @@ def tool_vault_inspect(
     effective_lang: str,
 ) -> dict[str, Any] | list[dict[str, Any]]:
     action = optional_str(args, "action") or "check"
+    if action in ("rename_preview", "delete_preview"):
+        fields = {"action", "id", "revision"}
+        if action == "rename_preview":
+            fields.add("new_title")
+        if args.keys() - fields:
+            raise ValueError("Unexpected option for a read-only lifecycle preview.")
+        record_id, revision = require_str(args, "id"), require_str(args, "revision")
+        if action == "rename_preview":
+            return vault_api.rename_record(root, record_id, revision, require_str(args, "new_title"), dry_run=True)
+        return vault_api.delete_record(root, record_id, revision, dry_run=True)
+    if {"revision", "new_title"} & args.keys():
+        raise ValueError("Revision and new_title are only for lifecycle previews.")
     if action == "check":
         snapshot = optional_str(args, "snapshot")
         if snapshot == "new":

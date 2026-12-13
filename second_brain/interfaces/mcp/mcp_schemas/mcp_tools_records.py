@@ -69,7 +69,9 @@ def tool_record_lifecycle() -> dict[str, Any]:
         "name": "record_lifecycle",
         "description": (
             "Find incoming references, safely archive, delete, rename cards, merge duplicate people, "
-            "or promote selected direction desk/event items into a new project (action='promote_to_project')."
+            "or promote selected direction desk/event items into a new project (action='promote_to_project'). "
+            "Use read-only vault_inspect for rename_preview or delete_preview before considering an actual change. "
+            "A preview cannot authorize deletion. Gateway requires separate approval."
         ),
         "inputSchema": {
             "type": "object",

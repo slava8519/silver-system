@@ -21,6 +21,9 @@ _REASONS = {
 }
 _EFFECTS = {"read", "write", "web", "extension"}
 _CONCURRENCY = 4
+# Disjoint from normal random hex tokens. The complete server-issued token
+# must identify a live database row before any access check can succeed.
+_READBACK = "readback-"
 
 
 def _identity(db: sqlite3.Connection, session: str, manifest: dict[str, Any], now: float) -> sqlite3.Row:
@@ -83,9 +86,32 @@ def local_close(home: Path, session: str) -> None:
         maintain_local(db, time.time())
 
 
+def local_readback(home: Path, session: str, operation: str) -> str:
+    """Exchange a live session with an unsettled write for a read-only one."""
+    with transaction(home) as db:
+        now = time.time()
+        owner = _identity(db, session, bound_manifest(db), now)
+        if owner["mode"] != "daily" or session.startswith(_READBACK):
+            raise ValueError("scope")
+        if not db.execute(
+            "SELECT 1 FROM local_operations WHERE id=? AND session=? AND effect='write' AND outcome='sent'",
+            (operation, session),
+        ).fetchone():
+            raise ValueError("invalid_operation")
+        # Revocation, unknown outcome, cancellation of confirmations and
+        # issuance must be atomic, even if a profile is switched away and back.
+        db.execute("DELETE FROM local_sessions WHERE session=?", (session,))
+        maintain_local(db, now)
+        fresh = _READBACK + secrets.token_hex(24)
+        db.execute("INSERT INTO local_sessions VALUES (?,?,?,?)", (fresh, owner["revision"], "daily", now))
+        return fresh
+
+
 def _guard(db: sqlite3.Connection, owner: sqlite3.Row, tool: str, effect: str) -> str:
     if effect not in _EFFECTS:
         return "policy"
+    if owner["session"].startswith(_READBACK) and effect != "read":
+        return "scope"
     if owner["mode"] == "investigation" and (tool, effect) != ("record_get", "read"):
         return "scope"
     if effect == "extension":

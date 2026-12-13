@@ -5,7 +5,7 @@ import asyncio
 import re
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager, suppress
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from pathlib import Path
 from time import monotonic
 
@@ -38,7 +38,12 @@ def failure(
                   "Request " + operation + "\n" + intent)
     elif code == "unknown":
         action = "reconcile"
-        advice = "Operation " + operation + ". Reconcile by ID and revision. Do not retry."
+        advice = ("Operation " + operation + ". Do not retry. Check the actual result by independent read only. "
+                  "Report this operation number, the verified object ID and full revision (or which are unknown). "
+                  "The request key is separate. Accounting still needs review in Connections.")
+    elif code == "read_only":
+        action = "reconcile"
+        advice = "Read-only after accounting failure. Request not sent. Reconcile in Connections. Do not retry."
     elif code in {"revision_required", "preview_required"}:
         action = "preview"
         advice = "Preview the change and provide the current target revision."
@@ -66,12 +71,17 @@ class Daily:
         self.root = api.local_root(home, bundle.revision)
         self.bundle.verify_root(self.root)
         self.channel: LocalSession
+        self._channels = AsyncExitStack()
+        self._read_only = False
+        self._disabled = False
         if not bundle.local:
             raise ValueError("scope")
         self.installation = Installation(bundle.local["build"], home / (bundle.revision + ".json"))
         self.last_heartbeat = self.last_check = monotonic()
 
     def verify(self) -> None:
+        if self._disabled:
+            raise ValueError("stale_profile")
         now = monotonic()
         full = now - self.last_check >= 1
         self.installation.check(full=full)
@@ -81,20 +91,25 @@ class Daily:
             api.local_heartbeat(self.home, self.session)
             self.last_heartbeat = now
 
-    @asynccontextmanager
-    async def open(self) -> AsyncIterator[Daily]:
+    async def _connect(self) -> None:
         local = self.bundle.local
         if local is None:
             raise ValueError("scope")
-        revision = self.bundle.revision
-        self.session = api.local_open(self.home, revision, self.mode)
+        # Retain this instance even when the first check revokes it. A later
+        # rollback must not create another child for the same revoked grant.
+        self.channel = LocalSession(
+            self.home, self.root, self.bundle.revision, self.bundle.exposed("daily"), lang=local["lang"],
+            web_port=local["webPort"], verify=self.verify, session=self.session,
+            restricted=self.mode == "investigation", verify_start=lambda: self.installation.check(full=True),
+        )
+        await self._channels.enter_async_context(self.channel)
+
+    @asynccontextmanager
+    async def open(self) -> AsyncIterator[Daily]:
+        self.session = api.local_open(self.home, self.bundle.revision, self.mode)
         try:
-            self.channel = LocalSession(
-                self.home, self.root, revision, self.bundle.exposed("daily"), lang=local["lang"],
-                web_port=local["webPort"], verify=self.verify, session=self.session,
-                restricted=self.mode == "investigation", verify_start=lambda: self.installation.check(full=True),
-            )
-            async with self.channel:
+            async with self._channels:
+                await self._connect()
                 yield self
         finally:
             self.close()
@@ -114,7 +129,14 @@ class Daily:
         try:
             api.local_finish(self.home, operation, outcome, reason)
         except Exception:
-            self.close()
+            self.previews.clear()
+            self._read_only = True
+            try:
+                self.session = api.local_readback(self.home, self.session, operation)
+            except Exception:
+                # Never reacquire a closed grant or continue on a broken ledger.
+                self._disabled = True
+                self.close()
             raise
 
     def reject(self, name: str, effect: str, reason: str, problem: InputError | None = None) -> Json:
@@ -151,7 +173,9 @@ class Daily:
         except Exception:
             # The direct receipt is authoritative even when the ledger cannot commit it.
             reply["content"].append({"type": "text", "text": "gateway/accounting_failed. Operation " + operation
-                                     + ". Keep this receipt and reconcile in Connections. Do not retry."})
+                                     + ". Keep this receipt. Check by independent read only if available. "
+                                     "Report the operation number, object ID, revision and any unverified fields. "
+                                     "Accounting still needs review in Connections. Do not retry."})
         if self.mode == "investigation" and refused:
             return failure("scope")
         if not refused:
@@ -159,9 +183,13 @@ class Daily:
         return reply
 
     async def invoke(self, name: str, args: Json) -> Json:
+        if self._disabled:
+            return failure("stale_profile")
         effect = "read"
         try:
             effect = self.bundle.check(self.mode, name, args, root=self.root)
+            if self._read_only and effect != "read":
+                return self.reject(name, effect, "read_only")
             approval = effect == "write" and requires_approval(name, args)
             fingerprint = digest([name, args])
             cascade = approval and args.get("action") == "close_with_cascade"
@@ -178,21 +206,26 @@ class Daily:
             return self.reject(name, effect, code)
         operation = ""
         checking = False
+        session = self.session
 
         def send() -> None:
             nonlocal operation, checking
             if preview and (self.previews.get(preview) != (expires, revision) or expires <= monotonic()):
                 raise ValueError("preview_required")
             checking = True
-            operation = api.local_send(self.home, self.session, name, effect, fingerprint=fingerprint,
+            operation = api.local_send(self.home, session, name, effect, fingerprint=fingerprint,
                                        confirmation=confirmation)
             if preview:
                 self.previews.pop(preview, None)
 
         try:
             checking = True
-            api.local_check(self.home, self.session, name, effect)
+            api.local_check(self.home, session, name, effect)
             checking = False
+            if self.channel.session != session:
+                # The previous worker cannot serve a replacement grant. A new
+                # child repeats the binding, installation and catalog checks.
+                await self._connect()
             reply = await self.channel.call(name, args, send, cascade_revision=revision)
         except (Exception, asyncio.CancelledError) as exc:
             cancelled = isinstance(exc, asyncio.CancelledError)

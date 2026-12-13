@@ -18,6 +18,7 @@ class InputError(ValueError):
         self.code = code
         self.reason = reason
         self.field = field
+        self.bounds: tuple[str, ...] = ()
 
 
 def _declared(schema: Mapping[str, Any] | bool, value: Any, field: str = "") -> None:
@@ -62,7 +63,14 @@ def _schema_error(error: ValidationError) -> InputError:
     reason = {"type": "invalid_type", "enum": "invalid_enum", "const": "invalid_enum",
               "required": "missing_field", "additionalProperties": "unknown_field"}.get(
                   str(error.validator), "invalid_value")
-    return InputError(reason, field, code="schema")
+    problem = InputError(reason, field, code="schema")
+    if error.validator in ("minimum", "maximum", "minItems", "maxItems") and isinstance(error.schema, dict):
+        # Only numeric constants in the reviewed schema may enter the advice.
+        problem.bounds = tuple(
+            f"{key}={error.schema[key]}" for key in ("minimum", "maximum", "minItems", "maxItems")
+            if type(error.schema.get(key)) is int
+        )
+    return problem
 
 
 def validate_daily(validator: Draft202012Validator, args: Json) -> None:
@@ -98,4 +106,7 @@ _HINTS = {
 
 
 def input_advice(problem: InputError) -> tuple[str, str]:
-    return _HINTS[problem.reason]
+    action, advice = _HINTS[problem.reason]
+    if problem.bounds:
+        advice += " " + " ".join(problem.bounds) + "."
+    return action, advice

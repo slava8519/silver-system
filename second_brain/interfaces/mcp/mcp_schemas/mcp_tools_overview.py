@@ -14,7 +14,8 @@ def tool_vault_overview() -> dict[str, Any]:
         "description": (
             "Inspect vault card counts, direction states, inbox arrivals, folder inventory, "
             "relation map, or actionable attention summary with MCP server status (mode='attention'). "
-            "For uploads and last meetings use mode='arrivals'. Scope by direction and/or project_id. "
+            "For uploads and last meetings use mode='arrivals', materials=true for all days in one timeline. "
+            "Follow nextOffset. Scope by direction and/or project_id. "
             "Check scope.complete and unknownCount. meetingDate is the event date. receivedAt and "
             "dateBasis describe receipt, without uploader identity or proof of a complete day. "
             "Confirm content at originalPath or path, never at dateSource."
@@ -34,7 +35,17 @@ def tool_vault_overview() -> dict[str, Any]:
                     "enum": ["meeting", "report", "thread", "recipe", "image", "attachment", "other"],
                     "description": "Filter arrivals by material kind.",
                 },
-                "day": {"type": "string", "description": "Receipt day YYYY-MM-DD or 'undated'. Scoped maxima span all receipt days."},
+                "day": {"type": "string", "description": "Receipt day YYYY-MM-DD or 'undated'. Maxima span all receipt days."},
+                "materials": {
+                    "type": "boolean",
+                    "description": "Arrivals only. Page individual sources by receipt instant, undated last. Default limit 10. "
+                                   "Coverage and maxima precede the day filter. Vault archive counts are global.",
+                },
+                "as_of": {
+                    "type": "string",
+                    "description": "With materials=true, mark receipt at or before this instant, e.g. 2026-05-01T10:00:00+03:00. "
+                                   "receivedByCutoff is null if undated. No filtering or proof of historical knowledge.",
+                },
                 "map_action": {
                     "type": "string",
                     "enum": ["home", "search", "focus", "group", "source"],
@@ -67,7 +78,9 @@ def tool_vault_search() -> dict[str, Any]:
             "supports uppercase OR-groups ('A B OR C D'), quoted phrases, atomic dates (23.07.26 / 2026-07-23), "
             "pagination (offset, totalMatching, truncated), per-file multi-hit lookup (path / path_prefix / hits_per_file), "
             "and automatic migration-snapshot deduplication. "
-            "Working cards/notes/reports rank ahead of raw Sources/Originals/ unless scopes=['original']."
+            "Working cards/notes/reports rank ahead of raw Sources/Originals/ unless scopes=['original']. "
+            "For identities, roles, owner or team membership use people_read only. For distinct terms try "
+            "match_mode='all' before paging broad matches. Hits are capped per file even on the last page."
         ),
         "inputSchema": {
             "type": "object",
@@ -274,17 +287,22 @@ def tool_vault_inspect() -> dict[str, Any]:
         "name": "vault_inspect",
         "description": (
             "Read-only vault diagnostics: integrity checks (action='check'), batch citation verification "
-            "(action='verify_citations'), and incoming card reference lookup (action='find_references')."
+            "(action='verify_citations'), incoming links (action='find_references'). "
+            "For a read-only preview use rename_preview with id, current revision and new_title, "
+            "or delete_preview with id and current revision. No other fields. These previews never apply "
+            "or authorize a change. A rename result shows the projected revision."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["check", "verify_citations", "find_references"],
+                    "enum": ["check", "verify_citations", "find_references", "rename_preview", "delete_preview"],
                     "default": "check",
                 },
                 "id": {"type": "string"},
+                "revision": {"type": "string", "description": "Current target revision for lifecycle previews."},
+                "new_title": {"type": "string", "description": "Required only for rename_preview."},
                 "snapshot": {"type": "string"},
                 "links": {"type": "boolean", "default": False,
                           "description": "Check local Markdown and wiki links only. Omit snapshot."},

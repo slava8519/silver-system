@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from functools import lru_cache
 import json
 from pathlib import Path
@@ -51,6 +51,8 @@ class _Material(_Description, total=False):
     path: str
     originalPath: str
     href: str
+    sourceAvailable: bool
+    receivedByCutoff: bool | None
 
 
 def _folder_dates(files: Iterable[Path]) -> dict[Path, datetime]:
@@ -156,6 +158,11 @@ def _active_digest(path: Path, fingerprint: tuple[int, ...]) -> str:
     return file_digest(path)[0]
 
 
+def _digest(path: Path) -> str:
+    info = path.stat()
+    return _active_digest(path, (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
+
+
 def _kind(name: Path, heading: str) -> str:
     def detect(text: str) -> str | None:
         for kind, pattern in _PATTERNS:
@@ -215,8 +222,11 @@ def _describe(name: Path, raw: bytes, *, scoped: bool) -> _Material:
     return details
 
 
-def _materials(root: Path, kind: str | None, scope: ArrivalScope | None) -> Iterator[_Material]:
+def _materials(
+    root: Path, kind: str | None, scope: ArrivalScope | None, archive: dict[str, int] | None = None,
+) -> Iterator[_Material]:
     root = inbox_core.ensure_inbox_folders(root)
+    detailed = archive is not None
     reviews: set[str] = set()
     if scope:
         reviews.update(p.stem for _, p in state_store.iter_state_files(root, "receipt") if _DIGEST.fullmatch(p.stem))
@@ -226,7 +236,7 @@ def _materials(root: Path, kind: str | None, scope: ArrivalScope | None) -> Iter
     for digest, name, fields in _headers(root, "Sources/Arrivals", "inbox_arrival", seen):
         try:
             stamp_text = fields["received_at"]
-            if scope and stamp_text.endswith("Z"):  # Python 3.9 expects an explicit UTC offset.
+            if (scope or detailed) and stamp_text.endswith("Z"):  # Python 3.9 expects an explicit UTC offset.
                 stamp_text = stamp_text[:-1] + "+00:00"
             received = datetime.fromisoformat(stamp_text)
             if received.utcoffset() is None:
@@ -240,20 +250,30 @@ def _materials(root: Path, kind: str | None, scope: ArrivalScope | None) -> Iter
         names.setdefault(digest, name)
         reviewed[digest] = name
     originals: dict[str, Path | None] = {}
+    archived_ids: set[str] = set()
     for path in storage.inside_vault(root, "Sources/Originals").iterdir():
-        if scope and _DIGEST.fullmatch(path.stem) and ARCHIVE_SUFFIX.fullmatch(path.suffix):
+        if not _DIGEST.fullmatch(path.stem) or not ARCHIVE_SUFFIX.fullmatch(path.suffix):
+            continue
+        if scope:
             reviews.add(path.stem)
-        if path.stem in reviewed and ARCHIVE_SUFFIX.fullmatch(path.suffix):
+        if detailed and not path.is_symlink() and path.is_file():
+            archived_ids.add(path.stem)
+        if path.stem in reviewed or (detailed and path.stem in arrivals):
             # A duplicate or unsafe original cannot provide a unique document link.
             unique = path.stem not in originals and not path.is_symlink() and path.is_file()
             originals[path.stem] = path if unique else None
+    if archive is not None:
+        # Count content-addressed IDs directly under Sources/Originals, independent
+        # of filters. No project, kind or timing can be inferred for a lost header.
+        archive.update(originalIds=len(archived_ids), withoutArrival=len(archived_ids - arrivals.keys()),
+                       withoutReview=len(archived_ids - reviewed.keys()),
+                       withoutEitherRecord=len(archived_ids - names.keys()))
     if scope:
         scope.unresolved.update(reviews)
     active: dict[str, Path] = {}
     for path in inbox_core.list_inbox_files(root):
         try:
-            info = path.stat()
-            digest = _active_digest(path, (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
+            digest = _digest(path)
         except FileNotFoundError:
             continue
         names.setdefault(digest, path.relative_to(root))
@@ -273,16 +293,25 @@ def _materials(root: Path, kind: str | None, scope: ArrivalScope | None) -> Iter
             scope.unresolved.add(digest)
             continue
         try:
+            if detailed and not scope and original and _digest(original) != digest:
+                raise ValueError("Архивный оригинал изменился.")
             raw = _content(source, digest, verify=scope is not None and original is not None)
         except (OSError, ValueError) as error:
             if scope:
                 scope.unresolved.add(digest)
-            elif not isinstance(error, FileNotFoundError):
+                continue
+            if not detailed:
+                if isinstance(error, FileNotFoundError):
+                    continue
                 raise
-            continue
+            # Keep the registration, but do not attribute any content or path to it.
+            source, raw = None, b""
         if scope:
             scope.unresolved.discard(digest)
-        item = _describe(name, raw, scoped=scope is not None)
+        item = _describe(name, raw, scoped=scope is not None or detailed)
+        if detailed:
+            item["sourceId"] = digest
+            item["sourceAvailable"] = source is not None
         if kind and item["kind"] != kind:
             continue
         if scope:
@@ -301,7 +330,7 @@ def _materials(root: Path, kind: str | None, scope: ArrivalScope | None) -> Iter
             item["dateSource"] = current.relative_to(root).as_posix()
         item["day"] = stamp.date().isoformat() if stamp else None
         if stamp:
-            item["receivedAt"] = stamp.isoformat(timespec="auto" if scope else "seconds")
+            item["receivedAt"] = stamp.isoformat(timespec="auto" if scope or detailed else "seconds")
             item["dateBasis"] = basis
         if source:
             item["path"] = source.relative_to(root).as_posix()
@@ -314,7 +343,9 @@ def _materials(root: Path, kind: str | None, scope: ArrivalScope | None) -> Iter
         yield item
 
 
-def _summary(rows: list[_Material], scope: ArrivalScope) -> dict[str, Any]:
+def _summary(
+    rows: list[_Material], scope: ArrivalScope | None, *, compact: bool = False,
+) -> dict[str, Any]:
     """The day and page filters never change these maxima or coverage counts."""
     newest = next((r.get("meetingDate") for r in rows if r.get("meetingDate")), None)
     meetings = [r for r in rows if newest and r.get("meetingDate") == newest]
@@ -322,26 +353,96 @@ def _summary(rows: list[_Material], scope: ArrivalScope) -> dict[str, Any]:
     latest = max((stamp for stamp, _ in timed), default=None)
     arrivals = [r for stamp, r in timed if stamp == latest]
     result: dict[str, Any] = {
-        "scope": scope.summary(len(rows)),
         "undatedCount": len(rows) - len(timed),
         "latestMeeting": meetings[0] if meetings else None,
     }
+    if scope:
+        result["scope"] = scope.summary(len(rows))
     for field, values in (("latestMeetings", meetings), ("latestArrivals", arrivals)):
-        result[field] = values[:3]
+        if compact:
+            key = "meetingDate" if field == "latestMeetings" else "receivedAt"
+            result[field] = [{"sourceId": row["sourceId"], key: row.get(key)} for row in values[:3]]
+        else:
+            result[field] = values[:3]
         result[field + "Total"] = len(values)
         result[field + "Truncated"] = len(values) > 3
         if len(values) > 3:
             result["latestTiesHint"] = (
+                "Follow nextOffset without day to see all tied materials." if compact else
                 "Page all days with the same scope and kind, then page each day (day='undated' for null). "
                 "Compare meetingDate by date and receivedAt by instant including the UTC offset."
             )
     return result
 
 
-def inbox_activity(
-    root: Path | str, *, kind: str | None = None, day: str | None = None, limit: int = 3, offset: int = 0,
-    direction: str | None = None, project_id: str | None = None,
+def _cutoff(value: str | None) -> datetime | None:
+    if value is None:
+        return None
+    if isinstance(value, str) and re.fullmatch(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])", value,
+    ):
+        try:
+            return datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
+        except ValueError:
+            pass
+    raise ValueError("Укажите as_of с датой, временем и смещением UTC, например 2026-05-01T10:00:00+03:00.")
+
+
+def _material_page(
+    rows: list[_Material], scope: ArrivalScope | None, archive: dict[str, int], day: str | None,
+    offset: int, limit: int, cutoff: datetime | None,
 ) -> dict[str, Any]:
+    """Summarise the selected population, then page by absolute receipt time."""
+    stamps = {r["sourceId"]: datetime.fromisoformat(r["receivedAt"]) for r in rows if "receivedAt" in r}
+    for item in rows:
+        item.pop("href", None)
+        if "originalPath" in item:
+            item.pop("path", None)
+        if cutoff:
+            stamp = stamps.get(item["sourceId"])
+            item["receivedByCutoff"] = stamp <= cutoff if stamp is not None else None
+    result = _summary(rows, scope, compact=True)
+    days = {row["day"] for row in rows if row["day"]}
+    result["coverage"] = {
+        "count": len(rows), "firstDay": min(days, default=None), "lastDay": max(days, default=None),
+        "dayCount": len(days), "kinds": dict(Counter(r["kind"] for r in rows)),
+        "unavailableCount": sum(not r["sourceAvailable"] for r in rows),
+        "meetingsWithoutDate": sum(r["kind"] == "meeting" and "meetingDate" not in r for r in rows),
+    }
+    result["vaultArchive"] = archive
+    result["limits"] = (
+        "Registered Inbox materials only. Vault archive counts cover all direct content IDs before filters. "
+        "Receipt does not establish authorship, a complete day, knowledge, or availability of derived versions."
+    )
+    if cutoff:
+        result["asOf"] = cutoff.isoformat()
+    earliest = datetime.min.replace(tzinfo=timezone.utc)
+    rows.sort(key=lambda r: (r["sourceId"] in stamps, stamps.get(r["sourceId"], earliest)), reverse=True)
+    selected = [r for r in rows if not day or (r["day"] or _UNDATED) == day]
+    result.update(total=len(selected), offset=offset, items=[], truncated=False)
+    # Reserve room for a cursor, never abbreviate a source path or identifier.
+    size = len(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode())
+    for item in selected[offset:offset + limit]:
+        size += len(json.dumps(item, ensure_ascii=False, separators=(",", ":")).encode()) + 1
+        if result["items"] and size > 8450:
+            result["budgetTruncated"] = True
+            break
+        result["items"].append(item)
+    end = offset + len(result["items"])
+    if end < len(selected):
+        result.update(truncated=True, nextOffset=end)
+    return result
+
+
+def inbox_activity(
+    root: Path | str, *, kind: str | None = None, day: str | None = None, limit: int | None = None, offset: int = 0,
+    direction: str | None = None, project_id: str | None = None, materials: bool = False, as_of: str | None = None,
+) -> dict[str, Any]:
+    if type(materials) is not bool or (as_of is not None and not materials):
+        raise ValueError("Параметр materials должен быть логическим. Для as_of укажите materials=true.")
+    cutoff = _cutoff(as_of)
+    if limit is None:
+        limit = 10 if materials else 3
     if kind and kind not in KINDS:
         raise ValueError("Неизвестный вид входящего.")
     if day and day != _UNDATED:
@@ -355,10 +456,13 @@ def inbox_activity(
     root = Path(root).resolve()
     with storage.vault_lock(root, write=False):
         scope = ArrivalScope(root, direction, project_id) if direction is not None or project_id is not None else None
-        rows = list(_materials(root, kind, scope))
+        archive: dict[str, int] = {}
+        rows = list(_materials(root, kind, scope, archive if materials else None))
     # The first examples include the newest dated meeting, even in a bulk upload.
     rows.sort(key=lambda r: (r["title"].casefold(), r.get("sourceId", "")))
     rows.sort(key=lambda r: r.get("meetingDate", ""), reverse=True)
+    if materials:
+        return _material_page(rows, scope, archive, day, offset, limit, cutoff)
     summary = _summary(rows, scope) if scope else {}
     if day:
         return {**brief.page((r for r in rows if (r["day"] or _UNDATED) == day), limit, offset), **summary}

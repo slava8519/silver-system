@@ -14,7 +14,7 @@ from .policy import digest
 
 Json = dict[str, Any]
 # Hash of the complete direct tools/list, including field types, defaults and descriptions.
-CONTRACT = "e247d9dc02a6960ef08d7dfa3f628221d27b56a50bcb69325e350ed560b23a27"
+CONTRACT = "f23eee9d11fb3077520dd9ace94541fbea6dfea86308d2b7ea4f93e1998b14d5"
 _BASIC = {"vault_overview": "read", "vault_search": "read", "read_lines": "read",
           "record_get": "read", "open_web": "web"}
 _PEOPLE = "list show teams team_show org_tree org_chain evidence review_packet"
@@ -45,7 +45,7 @@ _ROWS = {
                    "criterion_resolve", "close_with_cascade"),
     "report_read": (_REPORT + " templates series weekly_review", "", ""),
     "report_manage": (_REPORT, "save edit finalize", "templates series weekly_review"),
-    "vault_inspect": ("check verify_citations find_references", "", ""),
+    "vault_inspect": ("check verify_citations find_references rename_preview delete_preview", "", ""),
     "vault_check": ("verify_citations", "refresh_all rebuild init install_skills", "check"),
 }
 ACTIONS = {name: {action: kind for kind, group in zip(("read", "write", "mixed"), groups)
@@ -108,6 +108,10 @@ def classify(name: str, args: Json) -> str:
 def requires_approval(name: str, args: Json) -> bool:
     """Only for writes. Model-provided authorship and consent flags are untrusted."""
     action = args.get("action")
+    if name == "task_manage" and action == "add_to_plan":
+        revision = args.get("revision")
+        if not isinstance(revision, str) or not revision.strip():
+            raise InputError("missing_field", "revision", code="revision_required")
     if action in ("close_with_cascade", "close_apply", "criterion_resolve", "set_resolution"):
         if not args.get("revision"):
             raise ValueError("revision_required")
@@ -118,6 +122,20 @@ def requires_approval(name: str, args: Json) -> bool:
         return True
     return bool(args.get("actor") == "manual" or args.get("owner_confirmed")
                 or args.get("accepted_manual_revision") or args.get("reviewed_unavailable"))
+
+
+def check_inspection(args: Json) -> None:
+    """Keep lifecycle previews disjoint from options for other inspections."""
+    action = args.get("action")
+    if action in ("rename_preview", "delete_preview"):
+        required = ("id", "revision", "new_title") if action == "rename_preview" else ("id", "revision")
+        if args.keys() - {"action", *required}:
+            raise InputError("unknown_field")
+        for field in required:
+            if field not in args or not args[field].strip():
+                raise InputError("missing_field", field)
+    elif {"revision", "new_title"} & args.keys():
+        raise InputError("unknown_field")
 
 
 def check_paths(root: Path | None, args: Json) -> None:

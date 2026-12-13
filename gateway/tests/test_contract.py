@@ -29,7 +29,7 @@ class ContractTest(unittest.IsolatedAsyncioTestCase):
                 handlers = build_tool_handlers(vault, default_lang=None, effective_lang=lambda: "ru",
                                                server_diagnostics=dict, open_web=dict)
                 self.assertEqual(set(handlers), {t["name"] for t in live})
-                self.assertEqual((len(handlers), len(ACTIONS), sum(map(len, ACTIONS.values()))), (21, 16, 163))
+                self.assertEqual((len(handlers), len(ACTIONS), sum(map(len, ACTIONS.values()))), (21, 16, 165))
                 for name, actions in ACTIONS.items():
                     for action in actions:
                         self.assertIn(classify(name, {"action": action}), ("read", "write"))

@@ -154,6 +154,48 @@ class LocalGatewayTests(TestCase):
         with self.assertRaisesRegex(ValueError, "invalid_operation"):
             api.local_finish(self.home, token, "ok")
 
+    def test_readback_revokes_pending_approvals_and_enforces_both_gates(self) -> None:
+        self.pending()
+        operation = self.send(fingerprint=FINGERPRINT)
+        other = api.local_open(self.home, REV, "daily")
+        with self.assertRaisesRegex(ValueError, "invalid_operation"):
+            api.local_readback(self.home, other, operation)
+        fresh = api.local_readback(self.home, self.session, operation)
+        self.assertNotEqual(fresh, self.session)
+        state = self.snapshot()["local"]
+        self.assertFalse(state["pending"])
+        self.assertEqual([r["id"] for r in state["unknown"]], [operation])
+        for gate in (api.local_check, api.local_send):
+            with self.assertRaisesRegex(ValueError, "stale_profile"):
+                gate(self.home, self.session, "record_get", "read")
+            for name, effect in (("record_write", "write"), ("open_web", "web"), ("resources/read", "extension")):
+                with self.assertRaisesRegex(ValueError, "scope"):
+                    gate(self.home, fresh, name, effect)
+        api.local_check(self.home, fresh, "record_get", "read")
+        api.local_finish(self.home, api.local_send(self.home, fresh, "record_get", "read"), "ok")
+        self.assertEqual(self.snapshot()["local"]["unresolved"], 1)
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            api.local_send(self.home, other, "record_write", "write", fingerprint=FINGERPRINT)
+        api.pause(self.home, self.root, "@local", True, self.snapshot()["revision"])
+        with self.assertRaisesRegex(ValueError, "paused"):
+            api.local_send(self.home, fresh, "record_get", "read")
+        api.local_close(self.home, fresh)
+        with self.assertRaisesRegex(ValueError, "stale_profile"):
+            api.local_check(self.home, fresh, "record_get", "read")
+
+    def test_readback_cannot_reopen_revoked_or_completed_sessions(self) -> None:
+        finished = self.send()
+        api.local_finish(self.home, finished, "ok")
+        with self.assertRaisesRegex(ValueError, "invalid_operation"):
+            api.local_readback(self.home, self.session, finished)
+        operation = self.send()
+        newer = "b" * 64
+        api.publish(self.home, self.root, dict(MANIFEST, revision=newer), expected=REV)
+        api.publish(self.home, self.root, MANIFEST, expected=newer)
+        with self.assertRaisesRegex(ValueError, "stale_profile"):
+            api.local_readback(self.home, self.session, operation)
+        self.assertFalse(self.snapshot()["local"]["sessions"])
+
     def test_retargeted_symlink_and_detached_root_block_existing_sessions(self) -> None:
         link = self.root.with_name("symlink")
         link.symlink_to(self.root, target_is_directory=True)

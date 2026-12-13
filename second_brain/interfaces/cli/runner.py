@@ -52,6 +52,8 @@ def _add_core_commands(commands: argparse._SubParsersAction[argparse.ArgumentPar
     overview.add_argument("--attention", action="store_true", help="показать утреннюю сводку внимания (входящие, задачи, архивация, проверка)")
     overview.add_argument("--states", action="store_true", help="показать сводки направлений и последние события с источниками")
     overview.add_argument("--arrivals", action="store_true", help="показать последние поступления в Inbox по дням")
+    overview.add_argument("--materials", action="store_true", help="показать материалы --arrivals за все дни постранично")
+    overview.add_argument("--as-of", help="для --materials отметить поступившее к моменту с часовым поясом ISO 8601")
     overview.add_argument(
         "--kind",
         choices=("meeting", "report", "thread", "recipe", "image", "attachment", "other"),
@@ -292,6 +294,8 @@ def _run_analytics_cli(root: Path, args: argparse.Namespace) -> tuple[bool, Any]
 
 
 def _run_overview(workspace: Any, root: Path, args: argparse.Namespace) -> dict[str, Any]:
+    if (args.materials or args.as_of is not None) and not args.arrivals:
+        raise ValueError("Для списка материалов укажите --arrivals.")
     if args.project_id is not None and not args.arrivals:
         raise ValueError("Для отбора по проекту укажите --arrivals.")
     if args.attention:
@@ -306,8 +310,8 @@ def _run_overview(workspace: Any, root: Path, args: argparse.Namespace) -> dict[
         from ...inbox.api import inbox_activity
 
         return inbox_activity(
-            root, kind=args.kind, day=args.day, limit=args.limit or 3, offset=args.offset or 0,
-            direction=args.direction, project_id=args.project_id,
+            root, kind=args.kind, day=args.day, limit=args.limit, offset=args.offset or 0,
+            direction=args.direction, project_id=args.project_id, materials=args.materials, as_of=args.as_of,
         )
     if args.kind or args.day:
         raise ValueError("Для вида и дня поступления укажите --arrivals.")

@@ -20,6 +20,39 @@ class WikiReferenceTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = storage.initialize(Path(temp.name) / "Vault")
 
+    def test_read_only_previews_require_revision_and_cannot_apply(self) -> None:
+        for index, title in enumerate(("ИТ-проекты", "Личное", "Парфюмерия")):
+            with self.subTest(direction=title):
+                direction = storage.read_record(storage.create(self.root, "direction", title))
+                path = storage.create(self.root, "note", f"Target {index}", direction=direction["id"])
+                record = storage.read_record(path)
+                source = storage.create(self.root, "note", f"Ref {index}", f"[[Notes/{path.stem}]]",
+                                        direction=direction["id"])
+                before = path.read_bytes(), source.read_bytes()
+                for action in ("rename", "delete"):
+                    params = dict(action=action, id=record["id"], revision=record["revision"])
+                    if action == "rename":
+                        params["new_title"] = f"Updated {index}"
+                    args = dict(params, action=action + "_preview")
+                    expected = tool_record_lifecycle(self.root, dict(params, dry_run=True))
+                    preview = tool_vault_inspect(self.root, args, default_lang=None, effective_lang="ru")
+                    self.assertEqual(preview, expected)
+                    self.assertTrue(expected["dryRun"])
+                    self.assertLess(len(json.dumps(preview).encode()), 2048)
+                    if action == "delete":
+                        self.assertTrue(expected["blocked"])
+                    else:
+                        self.assertEqual(expected["updatedLinks"], [source.relative_to(self.root).as_posix()])
+                        self.assertFalse((self.root / expected["to"]).exists())
+                    for invalid in (dict(args, dry_run=False), dict(args, force=True), dict(args, snapshot="new"),
+                                    {k: v for k, v in args.items() if k != "revision"}):
+                        with self.assertRaises(ValueError):
+                            tool_vault_inspect(self.root, invalid, default_lang=None, effective_lang="ru")
+                    with self.assertRaises(storage.ConflictError):
+                        tool_vault_inspect(self.root, dict(args, revision="a" * 64), default_lang=None,
+                                           effective_lang="ru")
+                    self.assertEqual((path.read_bytes(), source.read_bytes()), before)
+
     def test_explicit_links_block_archive_and_delete_in_all_directions_without_writes(self) -> None:
         for index, title in enumerate(("ИТ-проекты", "Личное", "Парфюмерия")):
             with self.subTest(direction=title):

@@ -157,7 +157,9 @@ def tool_task_manage() -> dict[str, Any]:
         "name": "task_manage",
         "description": (
             "Create tasks, schedule dates, link dependencies, preview forecasts, update readiness and edit Gantt rows. "
-            "create requires title and writes immediately. For schedule, send id, field and value without revision to preview. "
+            "create requires title and writes immediately. For add_to_plan supply plan_id, task_id and revision "
+            "from the TARGET plan, after checking existing membership. Stop on conflict. "
+            "For schedule, send id, field and value without revision to preview. "
             "Apply only with the revision from that preview. For date history use plan_read(action='task_history')."
         ),
         "inputSchema": {
@@ -325,6 +327,9 @@ def tool_plan_read() -> dict[str, Any]:
         "name": "plan_read",
         "description": (
             "Read-only plans, Gantt, tasks, readiness, activity, suggestions and updates. "
+            "For project counts use activity with view='plans', plan_id. projectCounts.distinct is the union "
+            "of withTasks, explicit and krContext (can overlap). Check hierarchyRecorded and missingTaskCount. "
+            "For IDs and planLink use activity with view='projects', plan_id. "
             "Use summary for whole-plan counts, status breakdown, exclusions and coverage in one call. "
             "byKind splits distinct tasks and milestones. excludedCompleted is part of completed. "
             "Check complete and readyWithoutCompleted. The plan line identifies the plan. "

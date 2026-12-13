@@ -38,6 +38,17 @@ class DailyDiagnostics(DailyHarness):
         self.assertEqual(sum(r["denied"] for r in rows), count)
         self.assertFalse(status["local"]["pending"])
 
+    async def test_only_declared_bounds_leave_the_validator(self) -> None:
+        for field, invalid, lower, upper in (("max_chars", 543219, 1000, 40000),
+                                             ("hits_per_file", -712, 1, 10), ("limit", 407, 1, 100)):
+            with self.subTest(field=field):
+                reply = await self.refusal("vault_search", {"query": _MARKER, field: invalid},
+                                           "schema", "invalid_value", field)
+                text = reply["content"][0]["text"]
+                self.assertIn(f"minimum={lower} maximum={upper}", text)
+                self.assertNotIn(str(invalid), compact(reply))
+        self.assert_no_sends(3)
+
     async def test_declared_fields_and_types_for_all_daily_tools(self) -> None:
         catalog = reviewed_catalog()
         self.assertEqual(len(catalog), 21)

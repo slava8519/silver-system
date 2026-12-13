@@ -16,7 +16,7 @@ from second_brain.gateway import api
 
 from . import wire
 from .diagnostics import validate_daily
-from .effects import check_paths, classify, requires_approval
+from .effects import check_inspection, check_paths, classify, requires_approval
 from .installation import builds
 from .policy import Profile, compact, digest
 from .routes import Route, external_routes, local_routes
@@ -166,6 +166,8 @@ class Bundle:
         effect = classify(name, args)
         if name == "read_lines":
             check_paths(root, args)
+        if name == "vault_inspect":
+            check_inspection(args)
         if effect == "write":
             requires_approval(name, args)
         return effect

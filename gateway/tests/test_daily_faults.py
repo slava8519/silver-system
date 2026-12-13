@@ -52,6 +52,8 @@ class DailyFaults(unittest.IsolatedAsyncioTestCase):
             with patch.object(local, "MAX_REPLY", 10):
                 result = await session.invoke("record_write", self.create)
             self.assertIn("gateway/unknown", str(result))
+            self.assertIn("object ID and full revision", str(result))
+            self.assertIn("Accounting still needs review", str(result))
         async with self.session().open() as fresh:
             unknown, = self.state()["unknown"]
             self.assertIn(unknown["id"], str(result))
@@ -68,6 +70,7 @@ class DailyFaults(unittest.IsolatedAsyncioTestCase):
 
     async def test_finish_failure_keeps_receipt_and_blocks_replay(self) -> None:
         async with self.session().open() as session:
+            original = session.session
             with patch.object(api, "local_finish", side_effect=OSError("sensitive")):
                 reply = await session.invoke("record_write", self.create)
             self.assertFalse(reply["isError"])
@@ -76,10 +79,39 @@ class DailyFaults(unittest.IsolatedAsyncioTestCase):
             self.assertIn("accounting_failed", reply["content"][1]["text"])
             self.assertNotIn("sensitive", str(reply))
             self.assertEqual(self.state()["unresolved"], 1)
+            self.assertNotEqual(session.session, original)
+            with self.assertRaisesRegex(ValueError, "stale_profile"):
+                api.local_root(self.home, self.bundle.revision, session=original)
+            record = await session.invoke("record_get", {"id": item["id"]})
+            self.assertEqual(record["structuredContent"]["revision"], item["revision"])
+            with patch.object(ClientSession, "call_tool") as call:
+                blocked = await session.invoke("record_write", dict(self.create, request_id="other"))
+                self.assertIn("gateway/read_only", str(blocked))
+                self.assertIn("gateway/read_only", str(await session.invoke("open_web", {})))
+                api.pause(self.home, self.vault, "@local", True, api.status(self.home, self.vault)["revision"])
+                self.assertIn("gateway/paused", str(await session.invoke("record_get", {"id": item["id"]})))
+                api.pause(self.home, self.vault, "@local", False, api.status(self.home, self.vault)["revision"])
+                call.assert_not_awaited()
+            self.assertEqual(self.state()["unresolved"], 1)
+        self.assertFalse(self.state()["sessions"])
         async with self.session().open() as fresh:
             record = await fresh.invoke("record_get", {"id": item["id"]})
             self.assertEqual(record["structuredContent"]["revision"], item["revision"])
             self.assertIn("gateway/duplicate", str(await fresh.invoke("record_write", self.create)))
+
+    async def test_no_readback_without_a_live_ledger(self) -> None:
+        async with self.session().open() as session:
+            with patch.object(api, "local_finish", side_effect=OSError("private")), \
+                    patch.object(api, "local_readback", side_effect=OSError("private")), \
+                    patch.object(api, "local_close", side_effect=OSError("private")):
+                result = await session.invoke("record_write", self.create)
+            self.assertIn("gateway/accounting_failed", str(result))
+            item = result["structuredContent"]
+            with patch.object(ClientSession, "call_tool") as call:
+                check = await session.invoke("record_get", {"id": item["id"]})
+                self.assertIn("gateway/stale_profile", str(check))
+                call.assert_not_awaited()
+        self.assertEqual(self.state()["unresolved"], 1)
 
     async def test_cancellation_after_send_leaves_an_unknown_for_review(self) -> None:
         called = asyncio.Event()
