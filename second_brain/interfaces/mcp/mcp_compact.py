@@ -16,7 +16,7 @@ def _compact_update_entry(entry: dict[str, Any] | None, *, text_len: int = 360) 
     if not isinstance(entry, dict):
         return entry
     out = {}
-    for key in ("field", "entryId", "date", "line", "author", "manual", "path", "archiveId"):
+    for key in ("field", "entryId", "date", "updated", "line", "author", "manual", "path", "archiveId"):
         if key in entry and entry[key] is not None:
             out[key] = entry[key]
     if "end" in entry and entry["end"] is not None and entry["end"] != entry.get("line"):
@@ -72,15 +72,7 @@ def compact_period_events(payload: Mapping[str, Any]) -> dict[str, Any]:
         if c_desk:
             entry["desk"] = c_desk
         groups.append(entry)
-    return {
-        "start": payload.get("start"),
-        "end": payload.get("end"),
-        "direction": payload.get("direction"),
-        "summary": payload.get("summary"),
-        "total": payload.get("total"),
-        "truncated": payload.get("truncated"),
-        "groups": groups,
-    }
+    return {**{k: v for k, v in payload.items() if k not in ("groups", "items")}, "groups": groups}
 
 
 def compact_review_packet(payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -101,13 +93,11 @@ def compact_review_packet(payload: Mapping[str, Any]) -> dict[str, Any]:
             p["title"] = clip_text(p["title"], 120)
         if "matchedEvents" in proj:
             p["matchedEvents"] = [
-                {**ev, "text": clip_text(ev.get("text"), 180)}
-                for ev in proj["matchedEvents"][:3]
+                {**ev, "text": clip_text(ev.get("text"), 180), "sources": compact_sources(ev.get("sources", []))}
+                for ev in proj["matchedEvents"]
             ]
         projects.append(p)
     out["projects"] = projects
-    for key in ("standaloneTasks", "items"):
-        out[key] = [_compact_task_row(item) for item in payload.get(key, ())]
     tasks = []
     for task in payload.get("tasks", ()):
         t = {k: v for k, v in task.items() if v is not None and k != "keyResults"}
@@ -116,7 +106,7 @@ def compact_review_packet(payload: Mapping[str, Any]) -> dict[str, Any]:
         if task.get("keyResults"):
             t["keyResults"] = [
                 {"id": kr["id"], "title": clip_text(kr.get("title"), 90)}
-                for kr in task["keyResults"][:3]
+                for kr in task["keyResults"]
             ]
         tasks.append(t)
     out["tasks"] = tasks
@@ -253,6 +243,8 @@ def _compact_criterion(crit: dict[str, Any] | None) -> dict[str, Any] | None:
         for k in ("id", "title", "kind", "primary", "unit", "operator", "target", "weight", "met", "resolution")
         if k in crit and crit[k] is not None
     }
+    if crit.get("baseline") is not None:
+        out["baseline"] = _compact_measurement(crit["baseline"])
     cur = crit.get("current") or crit.get("measurement")
     if isinstance(cur, dict):
         out["current"] = _compact_measurement(cur)

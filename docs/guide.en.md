@@ -1,7 +1,7 @@
 ---
 type: doc
 schema_version: 1
-updated: 2026-12-12
+updated: 2026-12-14
 status: active
 ---
 
@@ -126,6 +126,8 @@ On the home page, **Recent inbox items** shows arrival dates, item counts by kin
 
 Use `overview --arrivals --direction ID --project ID` or `vault_overview(mode="arrivals", direction=ID, project_id=ID)` to inspect arrivals for one area, one project or their intersection. Either ID can be used alone. The result uses verified review links. Check `scope.complete` and `scope.unknownCount`. A partially linked item can count as both a match and an unresolved item. The latest meetings and receipts include ties across the selected scope and kind before day filtering or pagination. Receipt time does not establish who uploaded an item or whether a day is complete.
 
+Use `overview --arrivals --materials --kind meeting --resume` for the latest verified meeting in scope. Repeat that day and check for duplicates unless you have separate evidence that the whole day was exported. In that case start the next day. For inclusive ranges use `--received-from`, `--received-to` (local receipt days) and `--meeting-from`, `--meeting-to` (meeting dates). Keep the same filters on every page. For a date range, `selection.total` counts distinct source IDs. `selection.unknownCount` counts cases with insufficient dates.
+
 If the attention summary is incomplete, ≥ marks a lower bound. Follow the link in the warning to check the vault.
 
 Expand **Area status** to see a summary, the latest event and its source. An area’s own summary takes precedence. If it has none, the overview shows up to two excerpts from linked records. Select the area to open the card or its source to jump to the cited Markdown line. **Chat prompts** copies a request and the current vault path for Codex or Claude Code. Try asking about progress based on meetings, report series due for another issue, or the compatibility of a software update. [Open the dashboard overview](http://127.0.0.1:8766/#overview)
@@ -174,6 +176,8 @@ python3 examples/planning_vault.py local/PlanningPractice
 Ask Codex, **“In local/PlanningPractice, move the due date of the Маяк project task Проверить восстановление базы to 27 November 2026 and show it in both plans.”** Ask **“Show what will change”** for a preview. The preview reads the existing date and lists the affected plans. Applying it writes the new due date and its history together in the task card.
 
 `Tasks/` contains one Markdown card per task. `Plans/` contains ordered references by ID. In Obsidian, open the same task from either plan. In Codex, `plan-show ID` shows current dates for active plans or the dates captured at closure. `task-list`, `plan-list` and `task-history` help you locate records and verify the change. The example vault also includes trip preparation and cedar fragrance trials. [Planning skill](../.agents/skills/brain-plan/SKILL.md) · [Generator for the three examples](../examples/planning_vault.py)
+
+To compare dates, use `task-history ID --field all` or `plan_read(action="task_history", task_id=ID, field="all")`. Each field has its own history. Pass `nextOffsets` back as `history_offsets` to continue. Supply `as_of` with a time zone to check when a change was recorded and when an original arrived. Neither timestamp establishes when someone read it or approved a decision. A missing timestamp remains unknown.
 
 ## Open the Gantt chart
 
@@ -297,6 +301,8 @@ KR progress is a weighted aggregate of initiative progress. Objective progress u
 
 **Exclude from calculation** retains the row’s progress and the reason for deferral. When the remaining weights are known and add up to a positive value, the remaining rows share 100% in proportion to their original weights. **Include in calculation** restores the row and recalculates those shares. Closed periods display their snapshots. [Defer a row in Gantt](gantt.en.md#defer-a-row-to-the-next-quarter) · [Progress rules and commands](../.agents/skills/brain-plan/references/okr-progress.md)
 
+Use `okr-progress PLAN --details work` for one row per KR and task, or `--details criteria` for one row per KR and criterion. Compare `summary.uniqueTasks` with `summary.links` on the work page. A shared task can contribute to two KRs. Select either `--objective` or `--result`. Check the original weight, effective weight and contribution. A readiness percentage alone cannot establish that a target was met. For a closed plan, rely on its snapshot.
+
 For a separate practice vault run `python3 examples/okr_review_vault.py local/OKRPracticeReview`, then `python3 -m second_brain --vault local/OKRPracticeReview work --port 8772`. Example KR 1.2 begins at 11%, targets ≤5%, and has five initiatives at 50.5% weighted progress. A separate sample meeting record supports entering a new measurement and confirming warehouse participation. [Open the example board](http://127.0.0.1:8772/#okr)
 
 To start a quarter, select an existing plan or choose **Create period plan**. Choose **Add objective**, select the area and describe the desired outcome. Attach quantitative or qualitative KRs to the objective. Enter a dated, sourced observation to record its actual value.
@@ -354,6 +360,8 @@ Processing a text meeting stores an exact copy under `Sources/Originals` and lin
 Work views show shared facts. Open personal observations explicitly on the person card or with `person ID --personal`. A shared link shows only the permitted quotation, even when the same line contains a personal detail. During review the vault owner can open the full original separately. These are reading modes inside one local vault whose owner can access the files in Obsidian.
 
 ## Me and my team
+
+For a directory-only check, use `people_read` with `list` and `show`. A broader `review_packet` also examines project events and work. Continue each page using `offset=nextOffset` or `person-review ID --offset N`. Check `coverage` for missing evidence and date conflicts. A name match alone cannot establish assignment. Zero matches leave availability unknown.
 
 Open **People**, create a group or org unit, and add members from the directory. Your close circle and direct team live in the `People/` root, while wider company colleagues live in `People/Directory/` (`placement: directory`). One person can belong to several groups; changing units updates membership links without moving the person’s file. Each person card shows their groups, org path, manager, and reporting chain, while each unit card shows its parent unit, leads, sub-units, and members.
 

@@ -83,7 +83,8 @@ def tool_vault_overview(
     server_diagnostics: Callable[[], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     mode = optional_str(args, "mode") or "brief"
-    for field in ("project_id", "materials", "as_of"):
+    arrival_keys = ("project_id", "materials", "as_of", "received_from", "received_to", "meeting_from", "meeting_to", "resume")
+    for field in arrival_keys:
         if mode != "arrivals" and field in args:
             raise ValueError(f"Parameter '{field}' requires mode='arrivals'.")
     direction = optional_str(args, "direction")
@@ -116,7 +117,7 @@ def tool_vault_overview(
         )
         return states_out
     if mode == "arrivals":
-        allowed = {"mode", "direction", "project_id", "kind", "day", "materials", "as_of", "limit", "offset", "dry_run"}
+        allowed = {"mode", "direction", "kind", "day", "limit", "offset", "dry_run", *arrival_keys}
         if args.keys() - allowed:
             raise ValueError("Unsupported arrivals parameter. Use 'direction' and 'project_id' for scope.")
         arrivals_out: dict[str, Any] = inbox_activity.inbox_activity(
@@ -127,6 +128,11 @@ def tool_vault_overview(
             day=day,
             materials=require_bool(args, "materials") if "materials" in args else False,
             as_of=require_str(args, "as_of") if "as_of" in args else None,
+            received_from=require_str(args, "received_from") if "received_from" in args else None,
+            received_to=require_str(args, "received_to") if "received_to" in args else None,
+            meeting_from=require_str(args, "meeting_from") if "meeting_from" in args else None,
+            meeting_to=require_str(args, "meeting_to") if "meeting_to" in args else None,
+            resume=require_bool(args, "resume") if "resume" in args else False,
             limit=limit,
             offset=offset,
         )

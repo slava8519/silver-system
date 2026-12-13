@@ -25,18 +25,31 @@ def _plans_page(result: dict[str, Any], args: Namespace) -> dict[str, Any]:
 
 
 def _date_history(root: Path, args: Namespace, field: str | None) -> dict[str, Any]:
-    from ...planning.api import Deadlines, Schedule, date_event
+    from ...planning.api import date_event, read_history, resolved_history, schedule_history, task_date_history
 
-    if field == "due":
-        rows = Deadlines(root).history(args.task_id)
-    else:
-        rows = Schedule(root).history(args.task_id)
-        if field:
-            rows = [row for row in rows if row["field"] == field]
-    state = core.state_path(root, "task", args.task_id).relative_to(root).as_posix()
-    page = core.page(reversed(rows), args.limit, args.offset)
-    page["items"] = [date_event(row, state) for row in page["items"]]
-    return page
+    if field is not None:
+        offsets = {name: vars(args)[name + "_offset"] for name in ("due", "forecast", "completed")
+                   if vars(args).get(name + "_offset") is not None}
+        if field == "all":
+            return task_date_history(root, args.task_id, limit=args.limit, offset=args.offset, history_offsets=offsets or None,
+                                     as_of=args.as_of, max_bytes=args.max_chars if args.max_chars is not None else 8800)
+        if offsets or args.as_of is not None or args.max_chars is not None:
+            raise ValueError("Для отдельных смещений, --as-of и --max-chars укажите --field all.")
+    planning = Planning(root)
+    with core.vault_lock(planning.root, write=False):
+        path, _, record, _ = planning.find("task", args.task_id)
+        relative = path.relative_to(planning.root).as_posix()
+        if field == "due":
+            rows = read_history(record, relative, root=planning.root)
+        else:
+            rows = schedule_history(record, relative, root=planning.root)
+            if field:
+                rows = [row for row in rows if row["field"] == field]
+        state = core.state_path(planning.root, "task", args.task_id).relative_to(planning.root).as_posix()
+        page = core.page(reversed(rows), args.limit, args.offset)
+        selected = page["items"] if field == "due" else resolved_history(planning.root, page["items"])
+        page["items"] = [date_event(row, state) for row in selected]
+        return page
 
 
 def _schedule_command(commands: _SubParsersAction[ArgumentParser]) -> None:
@@ -139,8 +152,12 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     date.add_argument("--clear", action="store_true", help="снять срок")
     move.add_argument("--apply", metavar="REV", help="применить изменение по ревизии из предпросмотра")
     history = commands.add_parser("task-history", help="показать изменения выбранной даты задачи")
-    history.add_argument("--field", choices=("due", "forecast", "completed"), default="due",
-                         help="согласованный срок (по умолчанию), прогноз или подтверждённое завершение")
+    history.add_argument("--field", choices=("due", "forecast", "completed", "all"), default="due",
+                         help="срок (по умолчанию), прогноз, факт завершения или три отдельные истории")
+    history.add_argument("--as-of", help="для all — отметить внесения и поступления к моменту с часовым поясом")
+    history.add_argument("--max-chars", type=int, help="для all — размер ответа в байтах UTF-8 от 1000 до 40000")
+    for name in ("due", "forecast", "completed"):
+        history.add_argument("--" + name + "-offset", type=core.offset, help="для all — смещение истории " + name)
     for parser in (show_task, move, history):
         parser.add_argument("task_id")
     summary = commands.add_parser("plan-summary", help="посчитать задачи, завершения и исключения по всему плану")

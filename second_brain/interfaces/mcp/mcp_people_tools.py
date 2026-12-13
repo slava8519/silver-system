@@ -47,7 +47,9 @@ def people_person_action(root: Path, action: str, args: dict[str, Any]) -> dict[
                 item.pop("history", None)
             brief.clip_fields(item, ("text", "quote"))
             displayed.append(item)
-        return {**card, "facts": displayed, "total": page["total"], "truncated": page["truncated"]}
+        return {**card, "facts": displayed, "total": page["total"], "truncated": page["truncated"],
+                "personalIncluded": personal, "availability": "notChecked",
+                **({"nextOffset": offset + len(displayed)} if page["truncated"] else {})}
     if action == "evidence":
         evidence_out: dict[str, Any] = inbox.Inbox(root).fact_evidence(
             require_str(args, "id"),
@@ -146,18 +148,38 @@ def people_org_action(
         return mcp_budgets.compact_org_sync_response(synced, compact=compact)
     limit = int_arg(args, "limit", 20, minimum=1, maximum=100)
     compact = optional_bool(args, "compact", default_compact)
+    offset = int_arg(args, "offset", 0, minimum=0)
+    budget = int_arg(args, "max_chars", 12000, minimum=mcp_budgets.MIN_BUDGET_CHARS,
+                     maximum=mcp_budgets.MAX_BUDGET_CHARS)
     pkt = direction_analytics.person_review_packet(
         root,
         require_str(args, "id"),
         start=optional_str(args, "start"),
         end=optional_str(args, "end"),
         personal=optional_bool(args, "personal", False),
-        limit=limit,
+        limit=limit, offset=offset,
     )
-    if compact:
-        compacted_pkt: dict[str, Any] = mcp_compact.compact_review_packet(pkt)
-        return compacted_pkt
-    return pkt
+    return _fit_review(mcp_compact.compact_review_packet(pkt) if compact else pkt, budget)
+
+
+def _fit_review(packet: dict[str, Any], budget: int) -> dict[str, Any]:
+    """Trim aligned pages as a unit so the same offset works for every section."""
+    if mcp_budgets.json_utf8_bytes(packet) <= budget:
+        return packet
+    sections = ("facts", "undatedFacts", "projects", "tasks", "directionEvents")
+    low, high = 1, max(len(packet[key]) for key in sections) - 1
+    best = None
+    while low <= high:
+        n = (low + high) // 2
+        page = {**packet, **{key: packet[key][:n] for key in sections},
+                "budgetTruncated": True, "truncated": True, "nextOffset": packet["offset"] + n}
+        if mcp_budgets.json_utf8_bytes(page) <= budget:
+            best, low = page, n + 1
+        else:
+            high = n - 1
+    if best is None:
+        raise ValueError("Increase max_chars to fit one complete review_packet row per section.")
+    return best
 
 
 def people_team_action(root: Path, action: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -275,6 +297,8 @@ def people_team_action(root: Path, action: str, args: dict[str, Any]) -> dict[st
 
 def tool_people_manage(root: Path, args: dict[str, Any], *, default_compact: bool = False) -> dict[str, Any]:
     action = require_str(args, "action")
+    if "max_chars" in args and action != "review_packet":
+        raise ValueError("max_chars applies only to review_packet.")
     if action in ("list", "show", "evidence", "correct", "person_update"):
         return people_person_action(root, action, args)
     if action in ("org_tree", "org_chain", "org_sync", "review_packet"):

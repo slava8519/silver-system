@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from pathlib import Path
 from argparse import ArgumentParser, Namespace, _SubParsersAction
 from typing import Any
-from ...okr.api import Progress
+from ...okr import api as okr
 
 from ...core import api as brief
 
@@ -47,7 +47,10 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     scope = progress.add_mutually_exclusive_group()
     scope.add_argument("--objective")
     scope.add_argument("--result")
+    progress.add_argument("--details", choices=("work", "criteria"),
+                          help="сводка и страница связей КР с работами или критериями")
     _page_arguments(progress)
+    progress.set_defaults(limit=None)
     for command in (weight, ready, progress, plan):
         command.set_defaults(okr_progress=True)
 
@@ -68,52 +71,11 @@ def _short_card(row: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def progress_page(service: Progress, args: Namespace | SimpleNamespace) -> dict[str, Any]:
-    board = service.results.board(args.plan)
-    selected = board["plan"]
-    members = board["objectives"]
-    weights = {}
-    if args.objective:
-        selected = next((g for g in members if g["id"] == args.objective), None)
-        if selected is None:
-            raise FileNotFoundError("Цель отсутствует в этом плане.")
-        members = selected["results"]
-        weights = {result["id"]: result.get("weight") for result in members}
-    elif args.result:
-        selected = next((result for g in members for result in g["results"] if result["id"] == args.result), None)
-        if selected is None:
-            raise FileNotFoundError("КР отсутствует в этом плане.")
-        tasks = {task["id"]: task for task in board["items"]}
-        members = [tasks[identifier] for identifier in selected["taskIds"]]
-        weights = selected.get("taskWeights", {})
-    summary = selected.get("progress") if args.result or args.objective else board.get("progress")
-    output = {k: selected[k] for k in ("id", "title", "path") if k in selected}
-    if selected.get("exclusion"):
-        output["exclusion"] = selected["exclusion"]
-    output.update(historical=board["historical"], progress=None)
-    if summary:
-        output["progress"] = {k: v for k, v in summary.items()
-                              if k not in ("missingWeights", "missingValues", "contributions", "effectiveWeights")}
-        output["progress"].update(missingWeightCount=len(summary["missingWeights"]),
-                                  missingValueCount=len(summary["missingValues"]))
-    rows = brief.page(members, args.limit, args.offset)
-    items = []
-    for member in rows["items"]:
-        item = {k: member.get(k) for k in ("id", "title", "path")}
-        item["effectiveWeight"] = (summary or {}).get("effectiveWeights", {}).get(member["id"])
-        exclusion = member.get("exclusion") or selected.get("exclusion")
-        if exclusion:
-            item["exclusion"] = exclusion
-        if args.objective or args.result:
-            item["weight"] = weights.get(member["id"])
-            item["contribution"] = summary["contributions"].get(member["id"]) if summary else None
-        if args.result:
-            item["readiness"] = _readiness(member.get("readiness"))
-        else:
-            p = member.get("progress")
-            item.update(value=p["value"] if p else None, hasEstimates=p["hasEstimates"] if p else None)
-        items.append(_short_card(item))
-    return {**_short_card(output), **rows, "items": items, "limit": args.limit, "offset": args.offset}
+def progress_page(service: okr.Progress, args: Namespace | SimpleNamespace) -> dict[str, Any]:
+    details = getattr(args, "details", None)
+    limit = args.limit if args.limit is not None else (20 if details else brief.DEFAULT_LIMIT)
+    return okr.progress_page(service.results, args.plan, objective_id=args.objective, result_id=args.result,
+                             details=details, limit=limit, offset=args.offset)
 
 
 def run(root: Path, args: Namespace) -> dict[str, Any]:
@@ -122,10 +84,13 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
         plan_id = resolve_active_plan_id(root, args.plan or getattr(args, "plan_flag", None))
         return plan_readiness(root, plan_id, limit=args.limit, offset=args.offset,
                               review_on=args.review_on, candidates=args.candidates)
-    service = Progress(root)
+    service = okr.Progress(root)
     if args.command == "okr-progress":
         from ...planning.api import resolve_active_plan_id
-        args.plan = resolve_active_plan_id(root, args.plan or getattr(args, "plan_flag", None))
+        flag = getattr(args, "plan_flag", None)
+        if args.plan is not None and flag is not None and args.plan != flag:
+            raise ValueError("Укажите один ID плана.")
+        args.plan = resolve_active_plan_id(root, args.plan or flag)
         return progress_page(service, args)
     if args.command == "okr-weight":
         return service.set_weight(args.result, task_id=args.task, weight=args.value, revision=args.revision)

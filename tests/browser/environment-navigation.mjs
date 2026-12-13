@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {setTimeout as delay} from "node:timers/promises";
-import {connectPage} from "./chromium.mjs";
+import {assertViewportWidth, connectPage} from "./chromium.mjs";
 
 const [portFile, url] = process.argv.slice(2);
 const {command, diagnostics, close} = await connectPage(portFile);
@@ -43,12 +43,13 @@ async function resize(width) {
   await until(narrow => Boolean(document.querySelector(".workspace-mobile-tools .theme-switch")) === narrow, width <= 680);
 }
 async function verifyWidth(width) {
+  await assertViewportWidth(command, width);
   const metrics = await read(() => {
     const section = document.querySelector(".section-name");
-    return [document.documentElement.scrollWidth, section.scrollWidth <= section.clientWidth,
+    return [section.scrollWidth <= section.clientWidth,
       document.querySelector(".palette-trigger").checkVisibility()];
   });
-  assert.deepEqual(metrics, [width, true, true]);
+  assert.deepEqual(metrics, [true, true]);
 }
 
 try {

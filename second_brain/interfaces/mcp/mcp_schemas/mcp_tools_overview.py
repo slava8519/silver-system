@@ -15,7 +15,8 @@ def tool_vault_overview() -> dict[str, Any]:
             "Inspect vault card counts, direction states, inbox arrivals, folder inventory, "
             "relation map, or actionable attention summary with MCP server status (mode='attention'). "
             "For uploads and last meetings use mode='arrivals', materials=true for all days in one timeline. "
-            "Follow nextOffset. Scope by direction and/or project_id. "
+            "Follow nextOffset. Scope by direction and/or project_id. For date ranges reuse selection.filters on refinement. "
+            "selection.total counts distinct sourceId across pages, excluding selection.unknownCount. "
             "Check scope.complete and unknownCount. meetingDate is the event date. receivedAt and "
             "dateBasis describe receipt, without uploader identity or proof of a complete day. "
             "Confirm content at originalPath or path, never at dateSource."
@@ -39,7 +40,24 @@ def tool_vault_overview() -> dict[str, Any]:
                 "materials": {
                     "type": "boolean",
                     "description": "Arrivals only. Page individual sources by receipt instant, undated last. Default limit 10. "
-                                   "Coverage and maxima precede the day filter. Vault archive counts are global.",
+                                   "Coverage and maxima precede all date filters. Vault archive counts are global.",
+                },
+                "received_from": {
+                    "type": "string", "description": "First local receipt day inclusive (YYYY-MM-DD). Requires materials=true, excludes day.",
+                },
+                "received_to": {
+                    "type": "string", "description": "Last local receipt day inclusive (YYYY-MM-DD). Requires materials=true, excludes day.",
+                },
+                "meeting_from": {
+                    "type": "string", "description": "First meeting date inclusive (YYYY-MM-DD). Requires materials=true, kind='meeting'.",
+                },
+                "meeting_to": {
+                    "type": "string", "description": "Last meeting date inclusive (YYYY-MM-DD). Requires materials=true, kind='meeting'.",
+                },
+                "resume": {
+                    "type": "boolean",
+                    "description": "With materials=true use the latest meeting before filters. Default limit 1. "
+                                   "Repeat ifUnverified with deduplication. Use ifComplete only with separate proof of day completeness.",
                 },
                 "as_of": {
                     "type": "string",

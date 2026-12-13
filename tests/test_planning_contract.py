@@ -45,7 +45,9 @@ class PlanningContractTests(unittest.TestCase):
         self.assertTrue(plan["annotations"]["readOnlyHint"])
         properties = plan["inputSchema"]["properties"]
         self.assertTrue({"summary", "task_history"} <= set(properties["action"]["enum"]))
-        self.assertEqual(set(properties["field"]["enum"]), {"due", "forecast", "completed"})
+        self.assertEqual(set(properties["field"]["enum"]), {"due", "forecast", "completed", "all"})
+        self.assertEqual(set(properties["history_offsets"]["properties"]), {"due", "forecast", "completed"})
+        self.assertEqual(properties["as_of"]["type"], "string")
         self.assertTrue({"status", "include_counts"} <= properties.keys())
         top = self.call("list", status="active", include_counts=True, limit=1)
         self.assertEqual(top["items"], self.cli("plan-list", "--status", "active", "--include-counts",
@@ -108,6 +110,11 @@ class PlanningContractTests(unittest.TestCase):
                 history = self.call(**detail["historyHint"]["arguments"])
                 self.assertEqual(history["items"], self.cli("task-history", key)["items"])
                 self.assertEqual(self.cli("task-history", key, "--field", "forecast")["total"], 0)
+                combined = self.call("task_history", task_id=key, field="all", as_of="2020-03-01T04:30Z")
+                self.assertEqual(combined, self.cli("task-history", key, "--field", "all", "--as-of", "2020-03-01T04:30Z"))
+                self.assertEqual(combined["histories"]["due"]["total"], 1)
+                self.assertEqual(self.cli("task-history", key, "--field", "all", "--due-offset", "1")
+                                 ["histories"]["due"]["items"], [])
                 entry, = history["items"]
                 self.assertNotIn("line", entry)
                 self.assertEqual((entry["before"], entry["after"]), ("2028-04-04", "2028-04-06"))

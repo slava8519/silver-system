@@ -1,7 +1,24 @@
+import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {setTimeout as delay} from "node:timers/promises";
 
 if (typeof WebSocket !== "function") process.exit(77);
+
+// A classic vertical scrollbar consumes layout space. Compare the emulated
+// window and the document's available width separately, after a paint.
+export async function assertViewportWidth(command, width) {
+  const {result, exceptionDetails} = await command("Runtime.evaluate", {
+    expression:`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
+      const {clientWidth, scrollWidth} = document.documentElement;
+      resolve({innerWidth, clientWidth, scrollWidth});
+    })))`,
+    awaitPromise:true, returnByValue:true,
+  });
+  if (exceptionDetails) throw Error(exceptionDetails.exception?.description || exceptionDetails.text);
+  const {innerWidth, clientWidth, scrollWidth} = result.value;
+  assert.equal(innerWidth, width, "Unexpected emulated window width");
+  assert.equal(scrollWidth, clientWidth, "Horizontal overflow at window width " + width);
+}
 
 async function connect(portFile) {
   const deadline = Date.now() + 20_000;

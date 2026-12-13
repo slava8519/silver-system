@@ -73,11 +73,11 @@ def compact_search_hits(
 
 
 def compact_source(src: dict[str, Any]) -> dict[str, Any]:
-    """Shrink a resolved source citation to minimal verifiable coordinates {path, line}."""
+    """Shrink a resolved source citation to stable identity and verifiable coordinates."""
     if not isinstance(src, dict):
         return src
     out = {}
-    for key in ("path", "line"):
+    for key in ("id", "path", "line"):
         if key in src and src[key] is not None:
             out[key] = src[key]
     if src.get("available") is False:
@@ -99,8 +99,10 @@ def compact_sources(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for src in sources:
         item = compact_source(src)
         if isinstance(item, dict):
-            key = (item.get("path"), item.get("line"))
-            if key != (None, None):
+            # Equal coordinates can refer to distinct revisions or a failed verification.
+            key = (item.get("path"), item.get("line"), item.get("id"), item.get("available"),
+                   item.get("unavailable"), item.get("sectionState"))
+            if key[:2] != (None, None):
                 if key in seen:
                     continue
                 seen.add(key)

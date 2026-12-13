@@ -7,8 +7,7 @@ from pathlib import Path
 import re
 from typing import Any, Sequence
 
-from ..core import brief, evidence, storage
-from ..inbox import api as inbox_activity
+from ..core import brief, evidence, originals, storage
 from ..okr import api as okr
 from ..people import api as people
 from ..planning import api as planning
@@ -38,46 +37,26 @@ def mentions_person(text: str, patterns: Sequence[re.Pattern[str]]) -> bool:
     return any(pat.search(folded) for pat in patterns)
 
 
-def source_line_date(
-    root: Path,
-    source_path: str | None,
-    line_num: int | None,
-    cache: dict[str, list[str]],
+def _fact_line(
+    root: Path, fact: dict[str, Any], cache: dict[str, tuple[Path, list[str]] | None],
 ) -> str | None:
-    if not source_path or not isinstance(line_num, int) or line_num < 1:
+    """Only trust a line in the original identified by the saved content hash."""
+    source_id, number = fact.get("sourceId"), fact.get("line")
+    if not source_id or type(number) is not int or number < 1:
         return None
-    lines = cache.get(source_path)
-    if lines is None:
+    if source_id not in cache:
         try:
-            path = storage.inside_vault(root, source_path)
-            lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+            cache[source_id] = originals.original_text(root, source_id)
         except (OSError, ValueError):
-            lines = []
-        cache[source_path] = lines
-    if line_num <= len(lines):
-        spans = sorted(str(d) for d in evidence.date_spans(lines[line_num - 1]).values())
-        if spans:
-            return spans[-1]
-    return None
-
-
-def arrival_date(root: Path, source_id: str | None, cache: dict[str, str | None]) -> str | None:
-    if not source_id:
+            cache[source_id] = None
+    source = cache[source_id]
+    if source is None or source[0] != root / fact["sourcePath"] or number > len(source[1]):
         return None
-    if source_id in cache:
-        return cache[source_id]
-    result: str | None = None
-    try:
-        path = storage.inside_vault(root, f"Sources/Arrivals/{source_id}.md")
-        if path.is_file():
-            meta = inbox_activity.read_metadata(path)
-            received = meta.get("received_at")
-            if isinstance(received, str) and len(received) >= 10 and storage.iso_date(received[:10]):
-                result = received[:10]
-    except (OSError, ValueError):
-        pass
-    cache[source_id] = result
-    return result
+    return source[1][number - 1]
+
+
+def _fact_dates(text: str) -> set[str]:
+    return {d for d in evidence.date_spans(text).values() if storage.iso_date(d)}
 
 
 def collect_person_facts(
@@ -88,29 +67,29 @@ def collect_person_facts(
     end: str | None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], set[str | None], set[str | None]]:
     arrival_cache: dict[str, str | None] = {}
-    source_line_cache: dict[str, list[str]] = {}
+    source_line_cache: dict[str, tuple[Path, list[str]] | None] = {}
     dated_facts: list[dict[str, Any]] = []
     undated_facts: list[dict[str, Any]] = []
     fact_source_ids: set[str | None] = set()
     fact_directions: set[str | None] = set()
 
     for fact in detail["facts"]:
-        quote_dates = sorted(
-            str(d)
-            for d in evidence.date_spans(f"{fact.get('quote') or ''} {fact.get('text') or ''}").values()
-        )
-        fact_date: str | None = quote_dates[-1] if quote_dates else None
-        date_basis: str | None = "quote" if fact_date else None
-        if fact_date is None:
-            line_date = source_line_date(root, fact.get("sourcePath"), fact.get("line"), source_line_cache)
-            if line_date:
-                fact_date = line_date
-                date_basis = "quote"
-        if fact_date is None:
-            arr = arrival_date(root, fact.get("sourceId"), arrival_cache)
-            if arr:
-                fact_date = arr
-                date_basis = "arrival"
+        line = _fact_line(root, fact, source_line_cache)
+        source_id = fact["sourceId"]
+        if source_id not in arrival_cache:
+            stamp = originals.arrival_time(root, source_id, allow_legacy=True)
+            arrival_cache[source_id] = stamp.date().isoformat() if stamp else None
+        received = arrival_cache[source_id]
+        original = _fact_dates(line or "")
+        saved = _fact_dates(fact.get("quote") or "")
+        quoted = original | saved
+        stated = _fact_dates(fact.get("text") or "")
+        candidates = sorted(quoted | stated)
+        ambiguous = len(candidates) > 1
+        conflict = bool((original and saved and original.isdisjoint(saved))
+                        or (quoted and stated and quoted.isdisjoint(stated)))
+        fact_date = None if ambiguous else candidates[0] if candidates else received
+        basis = "quote" if quoted else "text" if stated else "arrival"
         entry: dict[str, Any] = {
             "id": fact["id"],
             "kind": fact["kind"],
@@ -118,21 +97,22 @@ def collect_person_facts(
             "direction": fact["direction"],
             "text": fact["text"],
             "date": fact_date,
-            "dateBasis": date_basis,
+            "dateBasis": basis if fact_date else None,
+            "sourceAvailable": line is not None,
+            "receivedDay": received,
+            **({"dateCandidates": candidates, "dateConflict": conflict} if ambiguous else {}),
             "cardLine": fact["cardLine"],
             "sourceId": fact["sourceId"],
             "sourcePath": fact["sourcePath"],
             "line": fact["line"],
         }
         brief.clip_fields(entry, ("text",))
-        if fact_date is None:
-            undated_facts.append(entry)
-            fact_source_ids.add(fact["sourceId"])
-            fact_directions.add(fact["direction"])
-        elif (not start or start <= fact_date) and (not end or fact_date <= end):
-            dated_facts.append(entry)
-            fact_source_ids.add(fact["sourceId"])
-            fact_directions.add(fact["direction"])
+        if fact_date and ((start and fact_date < start) or (end and fact_date > end)):
+            continue
+        (dated_facts if fact_date else undated_facts).append(entry)
+        if source_id:
+            fact_source_ids.add(source_id)
+        fact_directions.add(fact["direction"])
 
     dated_facts.sort(key=lambda f: str(f["date"] or ""), reverse=True)
     return dated_facts, undated_facts, fact_source_ids, fact_directions
@@ -144,6 +124,7 @@ def match_person_projects(
     patterns: Sequence[re.Pattern[str]],
     fact_source_ids: set[str | None],
     *,
+    unreadable_cards: list[str],
     start: str | None,
     end: str | None,
 ) -> tuple[dict[str, tuple[Path, Record]], list[dict[str, Any]]]:
@@ -156,7 +137,7 @@ def match_person_projects(
             raw_owner = record.get("owner")
             owner = raw_owner if isinstance(raw_owner, str) else ""
             owner_hit = owner == person_id or mentions_person(owner, patterns)
-            _, events = all_stream_events(root, path, record, start=start, end=end)
+            _, events = all_stream_events(root, path, record, start=start, end=end, unreadable=unreadable_cards)
             matched_evs = [
                 ev for ev in events
                 if owner_hit
@@ -165,7 +146,9 @@ def match_person_projects(
             ]
             if owner_hit or matched_evs:
                 matched_ev_rows: list[dict[str, Any]] = [
-                    {"date": ev["date"], "text": ev["text"], "path": ev["path"], "line": ev["line"]}
+                    {"date": ev["date"], "text": ev["text"], "path": ev["path"], "line": ev["line"],
+                     "matchKind": "owner" if owner_hit else "mention" if mentions_person(str(ev["text"]), patterns)
+                     else "source_id", "sources": resolve_sources(root, ev.get("sources"))}
                     for ev in matched_evs[:5]
                 ]
                 for ev_row in matched_ev_rows:
@@ -178,7 +161,9 @@ def match_person_projects(
                     "status": record.get("status"),
                     "due": record.get("due"),
                     "owner": owner or None,
+                    "matchKind": ("owner_id" if owner == person_id else "mention" if owner_hit else "event"),
                     "matchedEvents": matched_ev_rows,
+                    "matchedEventsTotal": len(matched_evs),
                 }
                 brief.clip_fields(row, ("title",))
                 matched_projects.append(row)
@@ -192,7 +177,8 @@ def match_person_tasks(
     *,
     start: str | None,
     end: str | None,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], int]:
+    unreadable = 0
     plan_svc = planning.Planning(root)
     kr_svc = okr.KeyResults(root)
     task_krs: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -220,7 +206,7 @@ def match_person_tasks(
                 if not title_or_body_hit and mentions_person(ev.get("text") or "", patterns):
                     event_mention_hit = True
         except ValueError:
-            pass
+            unreadable += 1
         if not (title_or_body_hit or source_hit or event_mention_hit):
             continue
         row: dict[str, Any] = {
@@ -232,6 +218,8 @@ def match_person_tasks(
             "status": t_rec.get("status"),
             "due": t_rec.get("due"),
             "completed": completed,
+            "matchKind": "source_id" if source_hit else "mention",
+            "keyResultsTotal": len(task_krs.get(t_rec["id"], [])),
             "keyResults": task_krs.get(t_rec["id"], [])[:5],
         }
         brief.clip_fields(row, ("title",))
@@ -240,7 +228,7 @@ def match_person_tasks(
         key=lambda t: (str(t.get("completed") or ""), str(t.get("due") or ""), str(t["title"]).casefold()),
         reverse=True,
     )
-    return matched_tasks
+    return matched_tasks, unreadable
 
 
 def match_person_direction_events(
@@ -250,6 +238,7 @@ def match_person_direction_events(
     fact_source_ids: set[str | None],
     patterns: Sequence[re.Pattern[str]],
     *,
+    unreadable_cards: list[str],
     start: str | None,
     end: str | None,
 ) -> list[dict[str, Any]]:
@@ -265,7 +254,7 @@ def match_person_direction_events(
 
     seen_dir_events: set[tuple[str, Any, Any, Any, Any]] = set()
     for did, (d_path, d_rec) in scan_directions:
-        _, events = all_stream_events(root, d_path, d_rec, start=start, end=end)
+        _, events = all_stream_events(root, d_path, d_rec, start=start, end=end, unreadable=unreadable_cards)
         for ev in events:
             by_source = any(
                 s.get("id") in fact_source_ids
@@ -309,13 +298,14 @@ def person_review_packet(
     end: str | None = None,
     personal: bool = False,
     limit: int = 20,
+    offset: int = 0,
 ) -> dict[str, Any]:
     """Assemble a sourced review packet for one person: People facts, projects/tasks, and direction impact events."""
     start_val, end_val = validate_range(start, end, required=False)
     if type(personal) is not bool:
         raise ValueError("Параметр personal должен быть логическим значением.")
-    if type(limit) is not int or not 1 <= limit <= 100:
-        raise ValueError("Укажите limit от 1 до 100.")
+    if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
+        raise ValueError("Укажите размер страницы от 1 до 100 и неотрицательное смещение.")
     resolved_root = Path(root).expanduser().resolve()
 
     with storage.vault_lock(resolved_root, write=False):
@@ -324,10 +314,12 @@ def person_review_packet(
         dated_facts, undated_facts, fact_source_ids, fact_directions = collect_person_facts(
             resolved_root, detail, start=start_val, end=end_val
         )
+        unreadable_cards: list[str] = []
         directions, matched_projects = match_person_projects(
-            resolved_root, person_id, patterns, fact_source_ids, start=start_val, end=end_val
+            resolved_root, person_id, patterns, fact_source_ids, start=start_val, end=end_val,
+            unreadable_cards=unreadable_cards,
         )
-        matched_tasks = match_person_tasks(
+        matched_tasks, unreadable = match_person_tasks(
             resolved_root, patterns, fact_source_ids, start=start_val, end=end_val
         )
         direction_events = match_person_direction_events(
@@ -336,29 +328,34 @@ def person_review_packet(
             fact_directions,
             fact_source_ids,
             patterns,
+            unreadable_cards=unreadable_cards,
             start=start_val,
             end=end_val,
         )
 
+        sections = {
+            "facts": dated_facts, "undatedFacts": undated_facts, "projects": matched_projects,
+            "tasks": matched_tasks, "directionEvents": direction_events,
+        }
+        next_offset = offset + limit
+        more = any(len(rows) > next_offset for rows in sections.values())
         return {
-            "person": {
-                "id": detail["id"],
-                "name": detail["name"],
-                "aliases": detail["aliases"],
-                "path": detail["path"],
-            },
+            "person": {k: detail[k] for k in ("id", "name", "aliases", "path", "role", "focus")
+                       if k in detail},
             "period": {"start": start_val, "end": end_val},
             "personalIncluded": personal,
-            "summary": {
-                "factsTotal": len(dated_facts),
-                "undatedFactsTotal": len(undated_facts),
-                "projectsTotal": len(matched_projects),
-                "tasksTotal": len(matched_tasks),
-                "directionEventsTotal": len(direction_events),
+            "scope": {"facts": "dateOrReceipt", "events": "eventDate", "tasks": "completionOrOpen",
+                      "projects": "ownerOrPeriodEvent"},
+            "coverage": {
+                "availability": "notChecked", "assignment": "notChecked", "matches": "candidates",
+                "unreadableTaskHistories": unreadable, "unreadableEventStreams": len(unreadable_cards),
+                "undatedTasks": sum(not row["completed"] for row in matched_tasks),
+                "dateConflicts": sum(bool(row.get("dateConflict")) for row in undated_facts),
+                "receiptOnly": sum(row["dateBasis"] == "arrival" for row in dated_facts),
+                "unavailableFacts": sum(not row["sourceAvailable"] for row in dated_facts + undated_facts),
             },
-            "facts": dated_facts[:limit],
-            "undatedFacts": undated_facts[:limit],
-            "projects": matched_projects[:limit],
-            "tasks": matched_tasks[:limit],
-            "directionEvents": direction_events[:limit],
+            "summary": {key + "Total": len(rows) for key, rows in sections.items()},
+            "offset": offset, "truncated": more,
+            **({"nextOffset": next_offset} if more else {}),
+            **{key: rows[offset:next_offset] for key, rows in sections.items()},
         }

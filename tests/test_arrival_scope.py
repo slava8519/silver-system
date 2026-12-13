@@ -12,6 +12,7 @@ import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
+from unittest.mock import patch
 from urllib.parse import urlencode
 
 from second_brain.core import state_store, storage
@@ -45,8 +46,10 @@ class ScopedArrivalsTests(unittest.TestCase):
             return {**fields, "kind": "direction_event", "direction": target}
         return {**fields, "kind": "project_event", "project": target, "direction": card["direction"]}
 
-    def material(self, name, *targets, event=6, stamp="2026-05-08T10:00:00+03:00", extra="", window=None):
-        header = f"Транскрипция записи «{name}» {event} мая 2026 г." if event else "Рецепт"
+    def material(self, name: str, *targets: str, event: int = 6, stamp: str | None = "2026-05-08T10:00:00+03:00",
+                 extra: str = "", window: list[int] | None = None, header: str | None = None) -> str:
+        if header is None:
+            header = f"Транскрипция записи «{name}» {event} мая 2026 г." if event else "Рецепт"
         quote = f"Согласован вариант {name}."
         body = f"{header}\n{quote}{extra}".encode()
         digest = hashlib.sha256(body).hexdigest()
@@ -399,6 +402,111 @@ class ScopedArrivalsTests(unittest.TestCase):
         self.assertCountEqual(seen, ids)
         self.assertEqual(inbox_activity(self.root, materials=True, limit=1)["nextOffset"], 1)
 
+    def test_intersecting_ranges_refine_by_local_day_without_changing_population(self) -> None:
+        west = self.material("К западному берегу", self.beacon, event=5, stamp="2026-05-08T23:15:00-04:00")
+        east = self.material("С востока", self.beacon, self.other, event=6, stamp="2026-05-09T06:15:00+03:00")
+        (self.root / "Inbox/повтор.md").write_bytes((self.root / "Sources/Originals" / (east + ".md")).read_bytes())
+        self.material("Запоздалая запись", self.beacon, event=4)
+        self.material("Сосед", self.other, event=18)
+        self.material("Заметки", self.beacon, header="Переписка")
+        self.material("Нет дня", self.beacon, event=5, stamp=None)
+        self.material("Нет события", self.beacon, header="Встреча", stamp="2026-05-09T18:00:00+03:00")
+        self.material("Без обеих дат", self.beacon, header="Транскрипция записи", stamp=None)
+        self.material("Вне интервала", self.beacon, event=7, stamp=None)
+        scope = {"direction": self.it, "project_id": self.beacon}
+        query = {"kind": "meeting", **scope, "received_from": "2026-05-08", "received_to": "2026-05-09",
+                 "meeting_from": "2026-05-05", "meeting_to": "2026-05-06"}
+        first = inbox_activity(self.root, materials=True, as_of="2026-05-09T03:14:59Z", **query)
+        self.assertEqual(first["selection"], {
+            "filters": query, "total": 2, "unit": "sourceId", "kinds": {"meeting": 2}, "unknownCount": 3,
+        })
+        self.assertCountEqual([row["sourceId"] for row in first["items"]], [west, east])
+        self.assertEqual([row["receivedByCutoff"] for row in first["items"]], [False, False])
+        self.assertEqual(first["scope"]["matched"], 7)
+        self.assertEqual(first["coverage"]["meetingsWithoutDate"], 2)
+        self.assertEqual(first["latestMeeting"]["meetingDate"], "2026-05-07")
+        refined = dict(first["selection"]["filters"], received_from="2026-05-09")
+        second = inbox_activity(self.root, materials=True, **refined)
+        self.assertEqual((second["total"], second["selection"]["unknownCount"]), (1, 3))
+        self.assertEqual(second["items"][0]["sourceId"], east)
+        for field in ("scope", "coverage", "vaultArchive", "latestArrivals", "latestMeetings"):
+            self.assertEqual(first[field], second[field])
+        mixed = inbox_activity(self.root, materials=True, received_to="2026-05-08", **scope)
+        self.assertEqual(mixed["selection"]["kinds"], {"meeting": 2, "thread": 1})
+        self.assertEqual(mixed["selection"]["unknownCount"], 3)
+        undated = inbox_activity(self.root, materials=True, kind="meeting", day="undated", meeting_to="2026-05-06", **scope)
+        self.assertEqual((undated["total"], undated["selection"]["unknownCount"]), (1, 1))
+
+    def test_resume_uses_source_before_filters_and_never_assumes_full_day(self) -> None:
+        query = {"materials": True, "project_id": self.beacon, "kind": "meeting", "resume": True}
+        self.material("Соседний проект", self.other, header="Транскрипция записи 2 января 2027 г.",
+                      stamp="2027-01-03T11:30:00+03:00")
+        empty = inbox_activity(self.root, **query)
+        for key in ("ifComplete", "ifUnverified", "dayComplete", "sourceId", "meetingDateLine"):
+            self.assertIsNone(empty["resume"][key])
+        one = self.material("Первый", self.beacon, header="Транскрипция записи 31 мая 2026 г.",
+                            stamp="2026-06-02T10:00:00+03:00")
+        single = inbox_activity(self.root, **query)
+        self.assertTrue(single["scope"]["complete"])
+        self.assertFalse(single["truncated"])
+        self.assertEqual(single["resume"]["ifComplete"], "2026-06-01")
+        self.assertIsNone(single["resume"]["dayComplete"])
+        december = {self.material(f"Декабрь {i}", self.beacon, header="Транскрипция записи 31 декабря 2026 г.",
+                                  stamp="2027-01-03T11:30:00+03:00") for i in range(2)}
+        page = inbox_activity(self.root, received_to="2026-01-01", **query)
+        self.assertEqual((page["items"], page["total"], page["latestMeetingsTotal"]), ([], 0, 2))
+        self.assertIn(page["resume"]["sourceId"], december)
+        self.assertEqual(page["resume"]["sourceId"], page["latestMeeting"]["sourceId"])
+        self.assertEqual(page["resume"]["meetingDateLine"], 1)
+        self.assertEqual(page["resume"]["ifUnverified"], "2026-12-31")
+        self.assertEqual(page["resume"]["ifComplete"], "2027-01-01")
+        self.assertTrue(page["resume"]["checkDuplicates"])
+        self.assertEqual(inbox_activity(self.root, **query)["nextOffset"], 1)
+        for digest in december:
+            (self.root / "Sources/Originals" / (digest + ".md")).unlink()
+        partial = inbox_activity(self.root, **query)
+        self.assertEqual(partial["scope"]["unknownCount"], 2)
+        self.assertTrue(partial["resume"]["earlierGapsPossible"])
+        self.assertEqual(partial["resume"]["sourceId"], one)
+        (self.root / "Sources/Originals" / (one + ".md")).unlink()
+        self.assertIsNone(inbox_activity(self.root, **query)["resume"]["ifUnverified"])
+
+    def test_selection_reaches_all_ties_under_utf8_budget(self) -> None:
+        ids = {self.material(f"Оценка возможностей {n}", self.beacon) for n in range(18)}
+        filters = {"meeting_from": "2026-05-06", "kind": "meeting", "received_to": "2026-05-08",
+                   "direction": self.it, "project_id": self.beacon}
+        for limit in (1, 4, 100):
+            reached = []
+            while True:
+                page = inbox_activity(self.root, materials=True, resume=True, limit=limit, offset=len(reached), **filters)
+                self.assertLessEqual(len(json.dumps(page, ensure_ascii=False, separators=(",", ":")).encode()), 8500)
+                self.assertEqual((page["total"], page["selection"]["total"], page["latestMeetingsTotal"]), (18, 18, 18))
+                self.assertEqual(page["selection"]["filters"], filters)
+                self.assertTrue(page["latestMeetingsTruncated"])
+                self.assertIn("remove all date filters", page["latestTiesHint"])
+                self.assertTrue(page["items"])
+                reached.extend(r["sourceId"] for r in page["items"])
+                if not page["truncated"]:
+                    break
+                self.assertEqual(page["nextOffset"], len(reached))
+                if limit == 100:
+                    self.assertTrue(page["budgetTruncated"])
+            self.assertCountEqual(reached, ids)
+
+    def test_range_validation_rejects_before_vault_access(self) -> None:
+        with patch.object(storage, "vault_lock", side_effect=AssertionError("unexpected vault read")):
+            for args in (
+                {"received_from": "2026-05-03", "received_to": "2026-05-02"},
+                {"meeting_from": "2026-05-03", "meeting_to": "2026-05-02"},
+                {"meeting_from": "2026-05-03", "kind": "thread"}, {"meeting_to": "2026-05-03", "kind": None},
+                {"day": "undated", "received_from": "2026-05-03"}, {"day": "2026-05-03", "received_to": "2026-05-03"},
+                {"received_from": "2026-05-03", "materials": False}, {"received_to": "2026-02-29"},
+                {"meeting_from": ""}, {"meeting_to": "20260503"}, {"resume": True, "kind": "thread"},
+                {"resume": True, "materials": False}, {"resume": "yes"},
+            ):
+                with self.subTest(args=args), self.assertRaises(ValueError):
+                    inbox_activity(self.root, **{"materials": True, "kind": "meeting", **args})
+
     def test_materials_http_cli_and_mcp_cutoff_validation(self) -> None:
         self.material("Осмотр", self.home)
         query = {"materials": True, "direction": self.home, "as_of": "2026-05-04T10:00:00+03:00"}
@@ -434,3 +542,29 @@ class ScopedArrivalsTests(unittest.TestCase):
                                                                 "2026-05-30T10:00+03:70", "2026-02-31T12:00Z"))):
             self.assertTrue(mcp.call_tool("vault_overview", {"mode": "arrivals", **bad})["isError"], bad)
             self.assertEqual(get({k: "true" if v is True else v for k, v in bad.items()})[0], 400, bad)
+
+        ranges = dict(query, kind="meeting", resume=True, meeting_from="2026-05-06", meeting_to="2026-05-06",
+                      received_from="2026-05-01", received_to="2026-05-08")
+        flags = ["--arrivals", "--materials", "--resume", "--kind", "meeting", "--direction", self.home,
+                 "--as-of", query["as_of"], "--meeting-from", "2026-05-06", "--meeting-to", "2026-05-06",
+                 "--received-from", "2026-05-01", "--received-to", "2026-05-08"]
+        limited = inbox_activity(self.root, **ranges)
+        self.assertEqual(json.loads(subprocess.check_output(cli + flags)), limited)
+        for bad_flags in (["--resume"], ["--meeting-to", "2026-05-08"], [*flags, "--day", "2026-05-08"]):
+            self.assertNotEqual(subprocess.run(cli + bad_flags, capture_output=True).returncode, 0)
+        for lang in ("ru", "en"):
+            client = SecondBrainMCPServer(self.root, lang=lang)
+            self.addCleanup(client.close)
+            params = {**ranges, "resume": "1", "materials": "true", "lang": lang}
+            self.assertEqual(get(params), (200, limited))
+            self.assertEqual(client.call_tool("vault_overview", {"mode": "arrivals", **ranges})["structuredContent"], limited)
+            status, diagnostic = get({**params, "day": "undated"})
+            self.assertEqual(status, 400)
+            error = client.call_tool("vault_overview", {"mode": "arrivals", **ranges, "day": "undated"})
+            self.assertTrue(error["isError"])
+            self.assertIn(diagnostic["error"], error["content"][0]["text"])
+            self.assertEqual(diagnostic["error"].isascii(), lang == "en")
+        for option in ("meeting_from", "meeting_to", "received_from", "received_to", "resume"):
+            self.assertTrue(mcp.call_tool("vault_overview", {"mode": "brief", option: ranges[option]})["isError"])
+            self.assertTrue(mcp.call_tool("vault_overview", {"mode": "arrivals", **ranges, option: None})["isError"])
+            self.assertEqual(get({**params, option: ""})[0], 400)

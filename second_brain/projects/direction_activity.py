@@ -74,11 +74,14 @@ def all_stream_events(
     *,
     start: str | None = None,
     end: str | None = None,
+    unreadable: list[str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Return (desk_items, events) for one project or direction card, including matching archive parts."""
     try:
         _, entries, _ = project_updates.parse_layout(record, root=root)
     except ValueError:
+        if unreadable is not None:
+            unreadable.append(record["id"])
         return [], []
     rel = path.relative_to(root).as_posix()
     desk: list[dict[str, Any]] = [
@@ -134,10 +137,12 @@ def period_events(
         if direction and direction not in directions:
             raise ValueError("Указанное направление не найдено.")
 
+        unreadable: list[str] = []
         all_events: list[dict[str, Any]] = []
         desk_by_direction: dict[str | None, list[dict[str, Any]]] = defaultdict(list)
         for path, record, dir_id in cards:
-            desk, events = all_stream_events(resolved_root, path, record, start=start_val, end=end_val)
+            desk, events = all_stream_events(resolved_root, path, record, start=start_val, end=end_val,
+                                              unreadable=unreadable)
             if include_desk and record["type"] == "direction":
                 for item in desk:
                     row: dict[str, Any] = {
@@ -213,6 +218,12 @@ def period_events(
             "start": start_val,
             "end": end_val,
             "direction": direction,
+            "scope": {"directions": include_directions, "projects": include_projects, "desk": include_desk,
+                      "unit": "event", "dateBasis": "event"},
+            "coverage": {"unreadableEventStreams": len(unreadable),
+                         "deskTruncated": any(len(items) > 10 for items in desk_by_direction.values())},
+            "offset": offset,
+            **({"nextOffset": offset + len(page["items"])} if page["truncated"] else {}),
             "summary": {
                 "totalEvents": page["total"],
                 "directionEvents": sum(1 for e in all_events if e["recordType"] == "direction"),

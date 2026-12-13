@@ -104,6 +104,30 @@ class PlanSummaryTests(unittest.TestCase):
         for key in ("pageSize", "itemsTotal", "totalMatching"):
             self.assertEqual(raw[key], len(raw["items"]))
 
+    def test_plan_counts_unique_work_while_progress_counts_each_selected_link(self) -> None:
+        pid = self.plan["id"]
+        service = KeyResults(self.root)
+        task = self.planning.create_task("Общая работа", direction=self.directions[1])
+        goals = [service.create_objective("Цель", plan_id=pid, direction=d) for d in self.directions]
+        results = [service.create("Результат", objective_id=g["id"], task_ids=[task["id"]]) for g in goals[:2]]
+        set_scope(self.root, pid, "key_result", results[1]["id"], "Перенос", self.planning.view(pid)["revision"])
+        self.assertEqual(self.read("summary")["uniqueTasks"], 1)
+        for goal, result in zip(goals, results):
+            in_branch = self.read("summary", objective_id=goal["id"], result_id=result["id"])
+            self.assertEqual(in_branch["uniqueTasks"], 1)
+            self.assertEqual(self.read("summary", objective_id=goals[2]["id"], result_id=result["id"])["uniqueTasks"], 0)
+        args = {"action": "progress", "details": "work", "plan_id": pid}
+        data = self.server.call_tool("okr_read", args)["structuredContent"]
+        self.assertEqual((data["summary"]["links"], data["summary"]["uniqueTasks"]), (2, 1))
+        self.assertEqual((data["summary"]["excluded"], data["summary"]["emptyObjectives"]), (1, 1))
+        by_result = {item["resultId"]: item for item in data["items"]}
+        self.assertFalse(by_result[results[0]["id"]]["excluded"])
+        self.assertEqual(by_result[results[1]["id"]]["resultExclusion"]["reason"], "Перенос")
+        empty = self.server.call_tool("okr_read", dict(args, objective_id=goals[2]["id"]))["structuredContent"]
+        self.assertEqual((empty["summary"]["emptyObjectives"], empty["summary"]["links"]), (1, 0))
+        self.assertIsNone(empty["progress"]["value"])
+        self.assertFalse(empty["truncated"])
+
     def test_kind_and_exclusion_overlap_uses_filtered_plan_membership(self) -> None:
         pid = self.plan["id"]
         for index, direction in enumerate(self.directions):

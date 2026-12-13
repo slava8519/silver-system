@@ -53,6 +53,8 @@ from .schedule import payload_hash as payload_hash
 from .schedule import read_entries as read_schedule_entries
 from .schedule import resolved_history as resolved_history
 from .schedule import schedule_history as schedule_history
+from .task_history import dated_change as dated_change
+from .task_history import task_date_history as task_date_history
 
 from .plan_view import filter_plan_scope as filter_plan_scope
 from .plan_view import plan_list as plan_list
@@ -83,6 +85,7 @@ __all__ = [
     "closed_metadata",
     "decisions",
     "date_event",
+    "dated_change",
     "dependency_history",
     "entry_to_state",
     "frozen_rows",
@@ -110,6 +113,7 @@ __all__ = [
     "set_parent",
     "set_scope",
     "source_keys",
+    "task_date_history",
     "validate_due",
     "validate_state_parents",
     "work_events",

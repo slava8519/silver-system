@@ -153,14 +153,15 @@ async function checkDialog(compact = false) {
     `Cancel should be directly beside the submit button: ${JSON.stringify(actions)}`);
 }
 
-async function visit(hash) {
+async function visit(hash, selector = "") {
   await command("Page.navigate", {url:base + hash});
-  await until(`location.hash === ${quote(hash)} && document.querySelector('main#content:not([aria-busy=true])')`);
+  const target = "main#content:not([aria-busy=true])" + (selector ? " " + selector : "");
+  await until(`location.hash === ${quote(hash)} && document.querySelector(${quote(target)})`);
 }
 
 try {
   await viewport(1366, 650);
-  await visit("#records");
+  await visit("#records", ".record-list");
   await click("Создать карточку");
   await until("document.querySelector('input[name=title]')");
   await evaluate("document.querySelector('input[name=title]').focus()");
@@ -215,8 +216,8 @@ try {
   const snapshot = await checkSource(".cycle-row a[href*='kind=snapshot']", "Сравнить пробы");
   await visit("#plan/" + closed + "?task=" + predecessor);
   assert.notEqual(await checkSource(".cycle-row a[href*='kind=snapshot']", "Подготовить блоттеры"), snapshot);
-  await visit("#records");
-  await visit("#record/" + card);
+  await visit("#records", ".record-list");
+  await visit("#record/" + card, ".record-head");
   await click("Редактировать");
   await checkDialog();
   await key("Tab", "Tab");
@@ -276,9 +277,10 @@ try {
   assert.equal(await evaluate(`document.querySelectorAll('.record-prose input[type="checkbox"]').length`), 2);
 
   await evaluate("history.back()");
-  await until('location.hash === "#records"');
+  // The URL changes before the async catalog render replaces the old card.
+  await until('location.hash === "#records" && document.querySelector("main#content:not([aria-busy]) .record-list")');
 
-  await visit("#record/" + project);
+  await visit("#record/" + project, ".project-brief");
   await click("Изменить", 'document.querySelector(".project-brief")');
   await checkDialog();
   await openFormats();

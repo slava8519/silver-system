@@ -151,6 +151,114 @@ class MCPTaskHistoryTests(MCPServerFixture):
             self.assertEqual([row["revision"] for row in rows], [due] if field == "due" else [done, forecast])
             self.assertTrue(all("line" not in row and row["path"].endswith(".json") for row in rows))
 
+    def test_all_fields_page_independently_and_resolve_only_returned_references(self) -> None:
+        note = storage.create(self.root, "note", "Сверка", body="Предварительная договорённость.")
+        source = {"path": note.relative_to(self.root).as_posix(), "line": storage.read_record(note)["body_start"]}
+        expected = {
+            "due": [self.change("due", f"2020-05-{day}") for day in range(10, 15)],
+            "forecast": [self.change("forecast", f"2020-06-{day}", sources=[source]) for day in range(10, 14)],
+            "completed": [self.change("completed", date, reason="Сверено вручную.") for date in ("2020-05-04", None)],
+        }
+        cutoff = "2020-05-05T00:00:00+05:00"
+        first = self.read(field="all", as_of=cutoff, limit=1)
+        self.assertEqual(self.read(field="all", as_of=cutoff, limit=1, compact=False), first)
+        self.assertEqual(first["nextOffsets"], dict.fromkeys(expected, 1))
+        self.assertEqual(first["asOf"], cutoff)
+        self.assertIn("owner confirmation", first["limits"])
+        for field, page in first["histories"].items():
+            self.assertEqual(page["total"], len(expected[field]))
+            self.assertEqual(page["items"][0]["revision"], expected[field][-1])
+        custom = self.read(field="all", limit=1, history_offsets={"due": 2, "completed": 2})
+        self.assertEqual(custom["nextOffsets"], {"due": 3, "forecast": 1, "completed": 2})
+        self.assertFalse(custom["histories"]["completed"]["truncated"])
+        self.assertEqual(custom["histories"]["completed"]["items"], [])
+        self.assertEqual(custom["histories"]["due"]["items"][0]["revision"], expected["due"][-3])
+
+        seen = {key: [] for key in expected}
+        offsets = dict.fromkeys(expected, 0)
+        for _ in range(sum(map(len, expected.values()))):
+            with patch("second_brain.planning.schedule.resolve_source", wraps=evidence.resolve_source) as resolve:
+                page = self.read(field="all", as_of=cutoff, limit=10, history_offsets=offsets, max_chars=1900)
+            self.assertLessEqual(len(json.dumps(page, ensure_ascii=False, separators=(",", ":")).encode()), 1900)
+            self.assertEqual(resolve.call_count, len(page["histories"]["forecast"]["items"]))
+            for field, history in page["histories"].items():
+                self.assertEqual((history["offset"], history["pageSize"]), (len(seen[field]), len(history["items"])))
+                seen[field].extend(item["revision"] for item in history["items"])
+                if history["truncated"]:
+                    self.assertEqual(history["nextOffset"], len(seen[field]))
+                else:
+                    self.assertNotIn("nextOffset", history)
+            if not page["truncated"]:
+                self.assertNotIn("nextOffsets", page)
+                break
+            self.assertTrue(page["budgetTruncated"])
+            self.assertNotEqual(offsets, page["nextOffsets"])
+            offsets = page["nextOffsets"]
+        self.assertEqual(seen, {key: rows[::-1] for key, rows in expected.items()})
+
+    def test_joint_history_and_task_preview_do_not_date_a_note_or_hide_stale_evidence(self) -> None:
+        quote = "Проверка завершена 6 апреля 2020 года."
+        note = storage.create(self.root, "note", "Результат 2020-04-06", body=quote)
+        source = {"path": note.relative_to(self.root).as_posix(), "line": storage.read_record(note)["body_start"]}
+        self.change("completed", "2020-04-06", sources=[source])
+        for changed in (False, True):
+            if changed:
+                note.write_text(note.read_text().replace(quote, "Проверка отложена."))
+            joint = self.read(field="all", as_of="2020-04-07T12:00Z")
+            row, = joint["histories"]["completed"]["items"]
+            detail, = self.read("task_show")["scheduleHistory"]
+            self.assertEqual(detail["recordedAt"], row["recordedAt"])
+            self.assertEqual(detail["eventDate"], row["eventDate"])
+            self.assertFalse(row["recordedByCutoff"])
+            self.assertIsNone(row["sources"][0]["receivedByCutoff"])
+            for entry in (row, detail):
+                ref, = entry["sources"]
+                self.assertIsNone(ref["evidenceAt"])
+                self.assertEqual(bool(ref.get("unavailable")), changed)
+                self.assertEqual(ref["quote"], quote)
+                self.assertEqual("href" in ref, not changed)
+
+    def test_bad_combined_queries_and_tiny_budgets_are_actionable(self) -> None:
+        for key in ({"as_of": "2020-04-07"}, {"as_of": "2020-04-07T10:00"}, {"as_of": "2020-04-40T11:00Z"},
+                    {"history_offsets": {"due": True}}, {"history_offsets": {"other": 1}},
+                    {"history_offsets": {"completed": -1}}, {"history_offsets": []},
+                    {"history_offsets": {"forecast": 0}, "offset": 1}):
+            with self.subTest(key=key):
+                self.read(field="all", expect_error=True, **key)
+        for action in ("task_history", "task_show"):
+            self.read(action, field="due", expect_error=True, history_offsets={"due": 1})
+            self.read(action, field="due", expect_error=True, as_of="2020-04-10T00:00:00Z")
+        self.change("forecast", "2020-04-18", reason="Описание переноса. " * 25)
+        self.assertIn("max_chars", self.read(field="all", max_chars=1000, expect_error=True))
+        self.assertEqual(len(self.read(field="all", max_chars=3000)["histories"]["forecast"]["items"]), 1)
+
+    def test_project_event_report_period_and_issue_times_keep_separate_meanings(self) -> None:
+        from second_brain.projects.api import write_update
+        from second_brain.reports.api import save_issue
+
+        quote = "Проверка завершена 2020-04-06."
+        project = storage.read_record(storage.create(self.root, "project", "Восстановление"))
+        note = storage.create(self.root, "note", "Сверка", body=quote)
+        source = {"path": note.relative_to(self.root).as_posix(), "line": storage.read_record(note)["body_start"],
+                  "quote": quote}
+        write_update(self.root, project["id"], field="event", text=quote, revision=project["revision"],
+                     date="2020-04-06", actor="ai", sources=[source])
+        report = save_issue(self.root, title="Проверка", template_id="free-report", template_version=1,
+                            body=quote, start="2020-04-01", end="2020-04-08", as_of="2020-04-10", sources=[source])
+        args = {"action": "project_updates", "id": project["id"]}
+        full, = self.call("plan_read", {**args, "compact": False})["events"]
+        compact, = self.call("plan_read", args)["events"]
+        self.assertEqual(compact["date"], "2020-04-06")
+        self.assertEqual(compact["updated"], full["updated"])
+        self.assertNotEqual(compact["date"], compact["updated"])
+        self.assertEqual(compact["sources"][0]["line"], source["line"])
+        issue = self.call("report_read", {"action": "show", "id": report["id"]})
+        self.assertEqual((issue["end"], issue["asOf"]), ("2020-04-08", "2020-04-10"))
+        self.assertNotEqual(issue["createdAt"], issue["asOf"])
+        ref = self.call("report_read", {"action": "source", "id": report["id"], "index": 0})
+        self.assertTrue(ref["available"])
+        self.assertEqual((ref["path"], ref["line"], ref["quote"]), (source["path"], source["line"], quote))
+
     def test_invalid_queries_and_oversize_event_never_write_or_drop_evidence(self):
         reason = ("Перенос заседания. " * 28).strip()
         self.change("forecast", "2020-05-04", reason=reason)
