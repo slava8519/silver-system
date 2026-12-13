@@ -12,13 +12,11 @@ def tool_vault_overview() -> dict[str, Any]:
     return {
         "name": "vault_overview",
         "description": (
-            "Inspect vault card counts, direction states, inbox arrivals, folder inventory, "
-            "relation map, or actionable attention summary with MCP server status (mode='attention'). "
-            "For registered materials use mode='arrivals', materials=true, scope by direction and/or project_id. "
-            "Prefer arrival_view='boundary' for meeting intake or 'table' for lists, dates and counts. "
-            "Both supply verified meetingDateQuote and line. Check scope.complete and unknownCount. "
-            "Follow nextOffset with unchanged filters. Receipt does not prove who uploaded or day completeness. "
-            "Read originalPath or path for additional content, never dateSource."
+            "Vault counts, direction states, folders, map, attention with MCP status or inbox arrivals. "
+            "For mode='arrivals', materials=true, choose arrival_view and optionally one exact direction_title "
+            "or project_title instead of IDs. Cite verified meetingDateQuote and line directly. "
+            "Read originalPath or path for extra content only, never dateSource. Check scope.complete and "
+            "unknownCount. Receipt proves neither uploader nor day completeness."
         ),
         "inputSchema": {
             "type": "object",
@@ -30,6 +28,8 @@ def tool_vault_overview() -> dict[str, Any]:
                 },
                 "direction": {"type": "string", "description": "Filter brief, states or arrivals by direction ID."},
                 "project_id": {"type": "string", "minLength": 1, "description": "Arrivals only. Intersects direction by ID."},
+                "direction_title": {"type": "string", "minLength": 1, "description": "Unique direction title with arrival_view."},
+                "project_title": {"type": "string", "minLength": 1, "description": "Unique project title with arrival_view."},
                 "kind": {
                     "type": "string",
                     "enum": ["meeting", "report", "thread", "recipe", "image", "attachment", "other"],
@@ -42,10 +42,10 @@ def tool_vault_overview() -> dict[str, Any]:
                 },
                 "arrival_view": {
                     "type": "string", "enum": ["table", "boundary"],
-                    "description": "With materials=true. table: selection.total distinct matches, plus unknownItems "
-                                   "with missing dates, one cursor. Reuse selection.filters on refinement. "
-                                   "boundary: kind=meeting without date filters. Includes resume, tied latestMeeting "
-                                   "and latestArrival, calendar and missing dates. Default limit 20.",
+                    "description": "Requires materials=true. table lists distinct matches (selection.total) then "
+                                   "unknownItems with missing dates. Follow nextOffset with unchanged filters. "
+                                   "boundary requires kind=meeting without date filters and gives resume, tied "
+                                   "latestMeeting and latestArrival, calendar and missing dates. Default limit 20.",
                 },
                 "received_from": {
                     "type": "string", "description": "First local receipt day inclusive (YYYY-MM-DD). Requires materials=true, excludes day.",

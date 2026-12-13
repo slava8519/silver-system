@@ -84,7 +84,7 @@ def tool_vault_overview(
 ) -> dict[str, Any]:
     mode = optional_str(args, "mode") or "brief"
     arrival_keys = ("project_id", "materials", "as_of", "received_from", "received_to", "meeting_from",
-                    "meeting_to", "resume", "arrival_view")
+                    "meeting_to", "resume", "arrival_view", "direction_title", "project_title")
     for field in arrival_keys:
         if mode != "arrivals" and field in args:
             raise ValueError(f"Parameter '{field}' requires mode='arrivals'.")
@@ -120,11 +120,13 @@ def tool_vault_overview(
     if mode == "arrivals":
         allowed = {"mode", "direction", "kind", "day", "limit", "offset", "dry_run", *arrival_keys}
         if args.keys() - allowed:
-            raise ValueError("Unsupported arrivals parameter. Use 'direction' and 'project_id' for scope.")
+            raise ValueError("Unsupported arrivals parameter. Use direction/project_id or one exact title with arrival_view.")
         arrivals_out: dict[str, Any] = inbox_activity.inbox_activity(
             root,
             direction=require_str(args, "direction") if "direction" in args else None,
             project_id=require_str(args, "project_id") if "project_id" in args else None,
+            direction_title=require_str(args, "direction_title") if "direction_title" in args else None,
+            project_title=require_str(args, "project_title") if "project_title" in args else None,
             kind=kind,
             day=day,
             materials=require_bool(args, "materials") if "materials" in args else False,

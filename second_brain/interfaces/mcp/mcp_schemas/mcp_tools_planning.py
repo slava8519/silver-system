@@ -430,15 +430,12 @@ def tool_okr_read() -> dict[str, Any]:
     return {
         "name": "okr_read",
         "description": (
-            "Read-only inspection of OKR boards, objectives, key results (action='show' accepts either a KR ID or an Objective ID), "
-            "criteria, weighted OKR progress, unpackaged activity outside OKR key results (action='unpackaged_activity'; start/end optional), "
-            "and suggestions for off-plan projects or extra KR initiatives (action='work_suggestions'). "
-            "show with section='tasks' lists task IDs and their project IDs (project absent for standalone tasks). "
-            "For calculations start with progress, details='calculation', plan_id or match=exact plan title. "
-            "One board covers counts, IDs, weights, contributions, exclusions, criteria, evidence and unlinked tasks. "
-            "Use at most one objective_id or result_id. Keep closed snapshots separate from live data, readiness from achievement. "
-            "Without ID or match, board/progress selects the sole active plan. "
-            "Responses default to compact=true (pass compact=false for full raw payloads)."
+            "Read OKRs. For calculations use action='progress', details='calculation', plan_id or match=exact plan title. "
+            "One view covers counts, weights, contributions, exclusions, criteria, evidence and unlinked tasks. "
+            "Use at most one of objective_id and result_id. Separate closed snapshots from live data, readiness from achievement. "
+            "Board/progress defaults to the sole active plan. Show takes a KR or objective ID, section='tasks' lists task "
+            "and optional project IDs. Use unpackaged_activity for work outside KRs (optional start/end), "
+            "work_suggestions for off-plan projects or extra initiatives."
         ),
         "inputSchema": {
             "type": "object",

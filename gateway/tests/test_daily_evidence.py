@@ -48,6 +48,13 @@ class DailyEvidenceTests(DailyHarness):
         self.assertIsNone(boundary["resume"]["ifComplete"])
         table = await compare("vault_overview", dict(meetings, arrival_view="table", meeting_from="2026-03-01"))
         self.assertEqual(table["selection"]["unknownCount"], 0)
+        named = dict(mode="arrivals", materials=True, kind="meeting", direction_title="Серия")
+        self.assertEqual(boundary, await compare("vault_overview", dict(named, arrival_view="boundary")))
+        filtered = dict(named, arrival_view="table", meeting_from="2026-03-01")
+        self.assertEqual(table, await compare("vault_overview", filtered))
+        await compare("vault_overview", dict(filtered, direction=direction["id"]), error=True)
+        await compare("vault_overview", dict(filtered, project_title="Серия"), error=True)
+        await compare("vault_overview", dict(filtered, direction_title="Сери"), error=True)
         await compare("vault_overview", dict(meetings, arrival_view="boundary", day="2026-03-01"), error=True)
         for tool in ("okr_read", "okr_manage"):
             args = dict(action="progress", plan_id=plan["id"])

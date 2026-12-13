@@ -537,7 +537,7 @@ def inbox_activity(
     direction: str | None = None, project_id: str | None = None, materials: bool = False, as_of: str | None = None,
     received_from: str | None = None, received_to: str | None = None,
     meeting_from: str | None = None, meeting_to: str | None = None, resume: bool = False,
-    arrival_view: str | None = None,
+    arrival_view: str | None = None, direction_title: str | None = None, project_title: str | None = None,
 ) -> dict[str, Any]:
     if type(materials) is not bool or (as_of is not None and not materials):
         raise ValueError("Параметр materials должен быть логическим. Для as_of укажите materials=true.")
@@ -550,13 +550,25 @@ def inbox_activity(
         raise ValueError("Неизвестный вид входящего.")
     query = _MaterialQuery(kind, day, received_from, received_to, meeting_from, meeting_to, resume, arrival_view)
     query.validate(materials)
+    title = None
+    if direction_title is not None or project_title is not None:
+        if not arrival_view:
+            raise ValueError("Для direction_title или project_title укажите arrival_view и materials=true.")
+        if direction is not None or project_id is not None or (direction_title is not None and project_title is not None):
+            raise ValueError("Укажите одно название направления или проекта без других параметров области.")
+        value = direction_title if direction_title is not None else project_title
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("Укажите непустое название направления или проекта.")
+        title = ("direction" if direction_title is not None else "project", value.strip().casefold())
     if day and day != _UNDATED and storage.iso_date(day) is None:
         raise ValueError("Укажите день в формате ГГГГ-ММ-ДД или undated.")
     if not 1 <= limit <= 100 or offset < 0:
         raise ValueError("Укажите от 1 до 100 результатов и неотрицательное смещение.")
     root = Path(root).resolve()
     with storage.vault_lock(root, write=False):
-        scope = ArrivalScope(root, direction, project_id) if direction is not None or project_id is not None else None
+        scope = None
+        if direction is not None or project_id is not None or title:
+            scope = ArrivalScope(root, direction, project_id, title=title)
         archive = _Archive(counts={})
         rows = list(_materials(root, kind, scope, archive if materials else None, quote=arrival_view is not None))
     # The first examples include the newest dated meeting, even in a bulk upload.
