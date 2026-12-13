@@ -1,13 +1,13 @@
 ---
 type: doc
 schema_version: 1
-updated: 2026-12-13
+updated: 2026-12-14
 status: candidate
 ---
 
 # Стабилизация повседневной работы с ИИ
 
-[Дорожная карта](../ROADMAP.md) · [Программа независимых испытаний](stabilization-acceptance.md) · [Приёмка Gateway](gateway-daily-acceptance.md) · [Следующий этап](personalization-plan.md)
+[Дорожная карта](../ROADMAP.md) · [Программа независимых испытаний](stabilization-acceptance.md) · [Приёмка Gateway](gateway-daily-acceptance.md) · [План инженерной итерации](engineering-iteration.md) · [Персонализация](personalization-plan.md)
 
 **Отдельный этап S перед реализацией персонализации.** Цель — получать достоверный ответ с проверяемыми источниками и разумным объёмом чтения в новом чате на обычной установке. В кандидате реализованы изменения S1–S5 и проверки S6. Для решения S7 действуют заранее зафиксированные [условия выпуска](stabilization-acceptance.md#оценка). Рабочее переключение и дальнейшие этапы требуют отдельного решения.
 
