@@ -218,7 +218,7 @@ def _describe(name: Path, raw: bytes, *, scoped: bool, quote: bool) -> _Material
 @dataclass
 class _Archive:
     counts: dict[str, int]
-    unknown_kind: bool = False
+    unknown_kind_count: int = 0
 
 
 def _materials(
@@ -313,7 +313,7 @@ def _materials(
         if kind and item["kind"] != kind:
             if archive is not None and source is None:
                 # The name alone cannot rule out a meeting when the original was lost.
-                archive.unknown_kind = True
+                archive.unknown_kind_count += 1
             continue
         if scope:
             line = scope.match_line(digest, original, reviewed.get(digest), raw)
@@ -503,8 +503,10 @@ def _material_page(
         result["asOf"] = cutoff.isoformat()
     earliest = datetime.min.replace(tzinfo=timezone.utc)
     rows.sort(key=lambda r: (r["sourceId"] in stamps, stamps.get(r["sourceId"], earliest)), reverse=True)
+    if query.view and archive.unknown_kind_count:
+        result["coverage"]["unclassifiedCount"] = archive.unknown_kind_count
     if query.resume or query.view == "boundary":
-        result["resume"] = _resume_hint(result, unknown_kind=archive.unknown_kind)
+        result["resume"] = _resume_hint(result, unknown_kind=bool(archive.unknown_kind_count))
     if query.view == "boundary":
         return views.boundary_page(result, rows, stamps, offset, limit)
     if query.view == "table" or query.has_range or (query.resume and query.day):

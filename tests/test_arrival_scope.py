@@ -508,6 +508,19 @@ class ScopedArrivalsTests(unittest.TestCase):
                 self.assertEqual(page["total"], 1)
                 self.assertEqual(page["coverage"], inbox_activity(self.root, **query)["coverage"])
 
+    def test_global_views_keep_classification_gaps_separate_from_missing_dates(self) -> None:
+        ids = [self.material(title, self.beacon) for title in ("Альфа", "Бета", "Гамма")]
+        query = {"materials": True, "kind": "meeting"}
+        full = inbox_activity(self.root, arrival_view="table", **query)
+        self.assertNotIn("unclassifiedCount", full["coverage"])
+        (self.root / "Sources/Originals" / (ids[0] + ".md")).unlink()
+        (self.root / "Sources/Originals" / (ids[1] + ".md")).write_text("Другое")
+        table = inbox_activity(self.root, arrival_view="table", **query)
+        self.assertEqual((table["selection"]["total"], table["selection"]["unknownCount"]), (1, 0))
+        for page in (table, inbox_activity(self.root, arrival_view="boundary", **query)):
+            self.assertEqual(page["coverage"]["unclassifiedCount"], 2)
+            self.assertEqual([row["sourceId"] for row in page["items"]], ids[2:])
+
     def test_selection_reaches_all_ties_under_utf8_budget(self) -> None:
         ids = {self.material(f"Оценка возможностей {n}", self.beacon) for n in range(18)}
         filters = {"meeting_from": "2026-05-06", "kind": "meeting", "received_to": "2026-05-08",
