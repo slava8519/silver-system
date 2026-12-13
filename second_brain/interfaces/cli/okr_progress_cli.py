@@ -47,8 +47,9 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     scope = progress.add_mutually_exclusive_group()
     scope.add_argument("--objective")
     scope.add_argument("--result")
-    progress.add_argument("--details", choices=("work", "criteria"),
-                          help="сводка и страница связей КР с работами или критериями")
+    progress.add_argument("--details", choices=("work", "criteria", "calculation"),
+                          help="связи работ, критерии или весь расчёт по уровням")
+    progress.add_argument("--match", help="полное название плана вместо ID для --details calculation")
     _page_arguments(progress)
     progress.set_defaults(limit=None)
     for command in (weight, ready, progress, plan):
@@ -74,8 +75,9 @@ def _short_card(row: dict[str, Any]) -> dict[str, Any]:
 def progress_page(service: okr.Progress, args: Namespace | SimpleNamespace) -> dict[str, Any]:
     details = getattr(args, "details", None)
     limit = args.limit if args.limit is not None else (20 if details else brief.DEFAULT_LIMIT)
-    return okr.progress_page(service.results, args.plan, objective_id=args.objective, result_id=args.result,
-                             details=details, limit=limit, offset=args.offset)
+    return okr.progress_page(service.results, args.plan, match=getattr(args, "match", None),
+                             objective_id=args.objective, result_id=args.result, details=details,
+                             limit=limit, offset=args.offset)
 
 
 def run(root: Path, args: Namespace) -> dict[str, Any]:
@@ -92,7 +94,9 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
             raise ValueError("Укажите непустой ID плана.")
         if args.plan is not None and flag is not None and args.plan != flag:
             raise ValueError("Укажите один ID плана.")
-        args.plan = resolve_active_plan_id(root, args.plan or flag)
+        args.plan = args.plan or flag
+        if getattr(args, "match", None) is None:
+            args.plan = resolve_active_plan_id(root, args.plan)
         return progress_page(service, args)
     if args.command == "okr-weight":
         return service.set_weight(args.result, task_id=args.task, weight=args.value, revision=args.revision)

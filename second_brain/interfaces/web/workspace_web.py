@@ -269,7 +269,7 @@ def get_workspace_route(
         )
     if path == "/api/inbox/arrivals":
         allowed = {"direction", "project_id", "kind", "day", "materials", "as_of", "limit", "offset", "lang",
-                   "received_from", "received_to", "meeting_from", "meeting_to", "resume"}
+                   "received_from", "received_to", "meeting_from", "meeting_to", "resume", "arrival_view"}
         if params.keys() - allowed:
             raise ValueError("Unsupported arrivals parameter. Use 'direction' and 'project_id' for scope.")
         if params.get("materials", "0") not in {"0", "1", "true", "false"}:
@@ -283,6 +283,7 @@ def get_workspace_route(
             kind=params.get("kind"),
             day=params.get("day"),
             materials=params.get("materials") in {"1", "true"},
+            arrival_view=params.get("arrival_view"),
             as_of=params.get("as_of"),
             received_from=params.get("received_from"),
             received_to=params.get("received_to"),

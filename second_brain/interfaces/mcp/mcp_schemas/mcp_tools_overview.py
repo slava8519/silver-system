@@ -14,12 +14,11 @@ def tool_vault_overview() -> dict[str, Any]:
         "description": (
             "Inspect vault card counts, direction states, inbox arrivals, folder inventory, "
             "relation map, or actionable attention summary with MCP server status (mode='attention'). "
-            "For uploads and last meetings use mode='arrivals', materials=true for all days in one timeline. "
-            "Follow nextOffset. Scope by direction and/or project_id. For date ranges reuse selection.filters on refinement. "
-            "selection.total counts distinct sourceId across pages, excluding selection.unknownCount. "
-            "Check scope.complete and unknownCount. meetingDate is the event date. receivedAt and "
-            "dateBasis describe receipt, without uploader identity or proof of a complete day. "
-            "Confirm content at originalPath or path, never at dateSource."
+            "For registered materials use mode='arrivals', materials=true, scope by direction and/or project_id. "
+            "Prefer arrival_view='boundary' for meeting intake or 'table' for lists, dates and counts. "
+            "Both supply verified meetingDateQuote and line. Check scope.complete and unknownCount. "
+            "Follow nextOffset with unchanged filters. Receipt does not prove who uploaded or day completeness. "
+            "Read originalPath or path for additional content, never dateSource."
         ),
         "inputSchema": {
             "type": "object",
@@ -39,8 +38,14 @@ def tool_vault_overview() -> dict[str, Any]:
                 "day": {"type": "string", "description": "Receipt day YYYY-MM-DD or 'undated'. Maxima span all receipt days."},
                 "materials": {
                     "type": "boolean",
-                    "description": "Arrivals only. Page individual sources by receipt instant, undated last. Default limit 10. "
-                                   "Coverage and maxima precede all date filters. Vault archive counts are global.",
+                    "description": "Arrivals only. Coverage precedes date filters. Archive counts are global.",
+                },
+                "arrival_view": {
+                    "type": "string", "enum": ["table", "boundary"],
+                    "description": "With materials=true. table: selection.total distinct matches, plus unknownItems "
+                                   "with missing dates, one cursor. Reuse selection.filters on refinement. "
+                                   "boundary: kind=meeting without date filters. Includes resume, tied latestMeeting "
+                                   "and latestArrival, calendar and missing dates. Default limit 20.",
                 },
                 "received_from": {
                     "type": "string", "description": "First local receipt day inclusive (YYYY-MM-DD). Requires materials=true, excludes day.",
@@ -56,7 +61,7 @@ def tool_vault_overview() -> dict[str, Any]:
                 },
                 "resume": {
                     "type": "boolean",
-                    "description": "With materials=true use the latest meeting before filters. Default limit 1. "
+                    "description": "For materials without arrival_view, add intake guidance before filters. Default limit 1. "
                                    "Repeat ifUnverified with deduplication. Use ifComplete only with separate proof of day completeness.",
                 },
                 "as_of": {

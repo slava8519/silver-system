@@ -83,7 +83,8 @@ def tool_vault_overview(
     server_diagnostics: Callable[[], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     mode = optional_str(args, "mode") or "brief"
-    arrival_keys = ("project_id", "materials", "as_of", "received_from", "received_to", "meeting_from", "meeting_to", "resume")
+    arrival_keys = ("project_id", "materials", "as_of", "received_from", "received_to", "meeting_from",
+                    "meeting_to", "resume", "arrival_view")
     for field in arrival_keys:
         if mode != "arrivals" and field in args:
             raise ValueError(f"Parameter '{field}' requires mode='arrivals'.")
@@ -127,6 +128,7 @@ def tool_vault_overview(
             kind=kind,
             day=day,
             materials=require_bool(args, "materials") if "materials" in args else False,
+            arrival_view=require_str(args, "arrival_view") if "arrival_view" in args else None,
             as_of=require_str(args, "as_of") if "as_of" in args else None,
             received_from=require_str(args, "received_from") if "received_from" in args else None,
             received_to=require_str(args, "received_to") if "received_to" in args else None,

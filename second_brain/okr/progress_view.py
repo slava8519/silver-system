@@ -6,9 +6,9 @@ from collections.abc import Iterator
 from decimal import Decimal, localcontext
 from typing import Any
 
-from ..core import brief
+from ..core import brief, storage
 from .okr import KeyResults
-from .okr_readiness import plain_decimal
+from .okr_readiness import decimal_quotient, plain_decimal
 
 Row = dict[str, Any]
 
@@ -100,28 +100,27 @@ def _level_page(
     return {**output, **rows, "items": items, "limit": limit, "offset": offset}
 
 
+def _task(key: str, task: Row) -> Row:
+    row: Row = {"taskId": key, "title": task.get("title"), "readiness": _evidence(task.get("readiness"))}
+    if task.get("missing") or not task:
+        row["unresolved"] = True
+    for field in ("exclusion", "excludedFromCalculation", "snapshotLine"):
+        if task.get(field):
+            row[field] = task[field]
+    if task.get("resolution"):
+        row["resolution"] = _evidence(task["resolution"])
+    return row
+
+
 def _work(result: Row, tasks: dict[str, Row]) -> Iterator[Row]:
     progress = result.get("progress") or {}
     for key in result["taskIds"]:
-        task = tasks.get(key, {})
-        row = {
-            "taskId": key, "title": task.get("title"),
+        yield {
+            **_task(key, tasks.get(key, {})),
             "weight": result.get("taskWeights", {}).get(key),
             "effectiveWeight": progress.get("effectiveWeights", {}).get(key),
             "contribution": progress.get("contributions", {}).get(key),
-            "readiness": _evidence(task.get("readiness")),
         }
-        if task.get("missing") or not task:
-            row["unresolved"] = True
-        if task.get("exclusion"):
-            row["exclusion"] = task["exclusion"]
-        if task.get("resolution"):
-            row["resolution"] = _evidence(task["resolution"])
-        if task.get("excludedFromCalculation"):
-            row["excludedFromCalculation"] = True
-        if task.get("snapshotLine"):
-            row["snapshotLine"] = task["snapshotLine"]
-        yield row
 
 
 def _criteria(result: Row) -> Iterator[Row]:
@@ -164,6 +163,61 @@ def _pairs(goals: list[Row], results: list[Row], tasks: dict[str, Row], details:
             yield row
 
 
+def _rollup(member: Row, parent: Row, *, objective: bool) -> Row:
+    """Keep local progress separate from this member's edge into its parent."""
+    identifier = member["id"]
+    progress = _progress(member.get("progress"))
+    edge = parent.get("progress") or {}
+    share = edge.get("effectiveWeights", {}).get(identifier)
+    row: Row = {"title": member["title"], "progress": progress, "effectiveWeight": share,
+                "contribution": edge.get("contributions", {}).get(identifier)}
+    if member.get("exclusion"):
+        row["exclusion"] = member["exclusion"]
+    if objective:
+        row.update(rowType="objective", objectiveId=identifier)
+        # The period mean uses exact division, not a rounded displayed share.
+        if share not in (None, "0") and progress and progress["value"] is not None and edge.get("count"):
+            with localcontext() as ctx:
+                ctx.prec = 600
+                row["contribution"] = decimal_quotient(Decimal(progress["value"]), edge["count"])
+    else:
+        criteria = member.get("criteria")
+        row.update(rowType="result", objectiveId=parent["id"], resultId=identifier, weight=member.get("weight"),
+                   criteriaCount=len(criteria) if criteria is not None else None, criteriaMet=member.get("criteriaMet"))
+        # Older results may have a numeric target without a comparison rule.
+        if not any(c.get("primary") for c in criteria or ()) and (
+            member.get("target") is not None or member.get("measurement")
+        ):
+            row.update(target=member.get("target"), unit=member.get("unit"),
+                       measurement=_evidence(member.get("measurement")))
+    return row
+
+
+def _calculation(
+    board: Row, goals: list[Row], results: list[Row], tasks: dict[str, Row], level: str,
+) -> Iterator[Row]:
+    """One cursor for all levels, with each parent emitted once, including empty branches."""
+    parents = {goal["id"]: goal for goal in goals}
+    if level != "result":
+        for goal in goals:
+            yield _rollup(goal, board, objective=True)
+    for result in results:
+        yield _rollup(result, parents[result["objectiveId"]], objective=False)
+        for row in _work(result, tasks):
+            task = tasks.get(row["taskId"], {})
+            row.update(rowType="work", resultId=result["id"], completed=task.get("completed"),
+                       excluded=bool(row.get("exclusion") or result.get("exclusion") or row.get("excludedFromCalculation")))
+            yield row
+        for row in _criteria(result):
+            row.update(rowType="criterion", resultId=result["id"],
+                       excluded=bool(row.get("excludedFromCalculation") or result.get("exclusion")))
+            yield row
+    if level == "plan" and board["hierarchyRecorded"]:
+        for key in board["gaps"]["unlinkedTaskIds"]:
+            task = tasks.get(key, {})
+            yield {"rowType": "unlinked", **_task(key, task), "completed": task.get("completed")}
+
+
 def _detail_page(
     board: Row, selected: Row, goals: list[Row], results: list[Row], level: str, details: str, limit: int, offset: int,
 ) -> Row:
@@ -178,51 +232,86 @@ def _detail_page(
         "links": 0, "zeroWeights": 0, "missingWeights": 0, "missingValues": 0,
         "excluded": 0, "unresolved": 0, "unavailableSources": 0,
     }
-    child_key = "taskIds" if details == "work" else "criteria"
+    combined = details == "calculation"
+    child_key = "criteria" if details == "criteria" else "taskIds"
     summary["emptyResults"] = sum(child_key in r and not r[child_key] for r in results)
-    missing = sum(child_key not in r for r in results)
+    missing = sum(child_key not in r or (combined and "criteria" not in r) for r in results)
     if missing:
         summary["unrecordedResults"] = missing
-    value_key = "readiness" if details == "work" else "measurement"
+    if combined:
+        summary["criteria"] = sum(len(r.get("criteria", ())) for r in results)
+    value_key = "measurement" if details == "criteria" else "readiness"
+    rows = (_calculation(board, goals, results, tasks, level) if combined
+            else _pairs(goals, results, tasks, details))
     items = []
-    for row in _pairs(goals, results, tasks, details):
-        if offset <= summary["links"] < offset + limit:
-            brief.clip_fields(row, ("resultTitle", "title"))
+    total = 0
+    for row in rows:
+        if offset <= total < offset + limit:
+            brief.clip_fields(row, ("title",) if combined else ("resultTitle", "title"))
             items.append(row)
+        total += 1
+        for key in ("readiness", "measurement", "baseline", "resolution"):
+            summary["unavailableSources"] += bool(((row.get(key) or {}).get("source") or {}).get("unavailable"))
+        if combined and row["rowType"] != "work":
+            continue
         summary["links"] += 1
         summary["zeroWeights"] += row["weight"] == "0"
         summary["missingWeights"] += row["weight"] is None
         summary["missingValues"] += row[value_key] is None
         summary["excluded"] += row["excluded"]
         summary["unresolved"] += bool(row.get("unresolved"))
-        for key in (value_key, "baseline", "resolution"):
-            summary["unavailableSources"] += bool(((row.get(key) or {}).get("source") or {}).get("unavailable"))
     end = offset + len(items)
-    more = end < summary["links"]
+    more = end < total
+    extra: Row = {}
+    if combined:
+        extra["planTitle"] = plan["title"]
+        brief.clip_fields(extra, ("planTitle",))
     return {
         "planId": plan["id"], "planPath": plan["path"], "scope": level, "id": selected["id"], "details": details,
+        **extra,
         "historical": board["historical"], "hierarchyRecorded": recorded,
         **({"closedAt": plan["closedAt"]} if board["historical"] else {}),
         "progress": _progress((board if level == "plan" else selected).get("progress")),
         "summary": summary if recorded else None, "items": items,
-        "offset": offset, "pageSize": len(items), "total": summary["links"], "totalMatching": summary["links"],
+        "offset": offset, "pageSize": len(items), "total": total, "totalMatching": total,
         "truncated": more, **({"nextOffset": end} if more else {}),
     }
 
 
+def _matched_board(service: KeyResults, match: str) -> Row:
+    """Match the full display title of active and sealed plans without a status fallback."""
+    if not isinstance(match, str) or not match.strip():
+        raise ValueError("Provide a non-empty plan title in match.")
+    title = match.strip().casefold()
+    with storage.vault_lock(service.root, write=False):
+        hits = [plan for plan in service.planning.plans() if plan["title"].strip().casefold() == title]
+        if len(hits) != 1:
+            raise ValueError(f"Exact plan title matches: {len(hits)}. List plans and specify plan_id.")
+        board = service.board(hits[0]["id"])
+        if board["plan"]["revision"] != hits[0]["revision"]:
+            raise storage.ConflictError("Plan changed during lookup. Check the title and plan_id.")
+        return board
+
+
 def progress_page(
-    service: KeyResults, plan_id: str, *, objective_id: str | None = None, result_id: str | None = None,
+    service: KeyResults, plan_id: str | None = None, *, match: str | None = None,
+    objective_id: str | None = None, result_id: str | None = None,
     details: str | None = None, limit: int = brief.DEFAULT_LIMIT, offset: int = 0,
 ) -> Row:
     """Read one live or frozen board. Count the entire chosen scope before paging its links."""
     validate_progress_scope(objective_id, result_id)
-    if not isinstance(plan_id, str) or not plan_id.strip():
-        raise ValueError("Provide a non-empty plan_id.")
-    if details not in (None, "work", "criteria"):
-        raise ValueError("For progress, details must be 'work' or 'criteria'.")
+    if details not in (None, "work", "criteria", "calculation"):
+        raise ValueError("For progress, details must be 'work', 'criteria' or 'calculation'.")
     if type(limit) is not int or type(offset) is not int or not 1 <= limit <= brief.MAX_LIMIT or offset < 0:
         raise ValueError("Укажите от 1 до 100 строк и неотрицательное смещение.")
-    board = service.board(plan_id)
+    if match is not None:
+        if details != "calculation" or plan_id is not None:
+            raise ValueError("Use match only with details='calculation' and without plan_id or id.")
+        board = _matched_board(service, match)
+    else:
+        if not isinstance(plan_id, str) or not plan_id.strip():
+            raise ValueError("Provide a non-empty plan_id.")
+        board = service.board(plan_id)
     level = "objective" if objective_id else "result" if result_id else "plan"
     selected, goals, results = _select(board, objective_id, result_id)
     if details is None:

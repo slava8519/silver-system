@@ -605,3 +605,28 @@ class ScopedArrivalsTests(unittest.TestCase):
             self.assertTrue(mcp.call_tool("vault_overview", {"mode": "brief", option: ranges[option]})["isError"])
             self.assertTrue(mcp.call_tool("vault_overview", {"mode": "arrivals", **ranges, option: None})["isError"])
             self.assertEqual(get({**params, option: ""})[0], 400)
+
+        self.material("Напрямую", self.home, stamp=None)
+        self.material("Вне направления", self.other, event=15)
+        for view in ("boundary", "table"):
+            query = dict(materials=True, direction=self.home, kind="meeting", arrival_view=view)
+            flags = ["--arrivals", "--materials", "--direction", self.home, "--kind", "meeting", "--arrival-view", view]
+            if view == "table":
+                query.update(received_from="2026-05-01")
+                flags.extend(["--received-from", query["received_from"]])
+            expected = inbox_activity(self.root, **query)
+            self.assertEqual(expected["scope"]["matched"], 2)
+            self.assertEqual(expected["items"][0]["scopeLine"], 2)
+            self.assertEqual(json.loads(subprocess.check_output(cli + flags)), expected)
+            for lang in ("ru", "en"):
+                client = SecondBrainMCPServer(self.root, lang=lang)
+                self.addCleanup(client.close)
+                params = {**query, "materials": "true", "lang": lang}
+                self.assertEqual(get(params), (200, expected))
+                result = client.call_tool("vault_overview", {"mode": "arrivals", **query})
+                self.assertEqual(result["structuredContent"], expected)
+                status, error = get({**params, "materials": "false"})
+                self.assertEqual(status, 400)
+                self.assertEqual(error["error"].isascii(), lang == "en")
+            for wrong in ({"mode": "brief", "arrival_view": view}, {"mode": "arrivals", **query, "arrival_view": None}):
+                self.assertTrue(mcp.call_tool("vault_overview", wrong)["isError"])

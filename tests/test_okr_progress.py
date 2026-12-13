@@ -324,6 +324,88 @@ class WeightedProgress(unittest.TestCase):
         self.assertEqual(missing["summary"]["unresolved"], 2)
         self.assertEqual({row["taskId"] for row in missing["items"] if row.get("unresolved")}, {common["id"]})
 
+    def test_calculation_pages_retain_rollups_shared_links_exclusions_and_gaps(self) -> None:
+        shared, zero, later, free = [self.task(t) for t in ("Общая", "Резерв", "Выезд", "Проба")]
+        first = self.create_result([shared, zero, later])
+        second = self.create_result([shared])
+        self.planning.add_task(self.plan, free["id"])
+        self.reading(shared, 80)
+        for result, weight in ((first, "0.75"), (second, "0.25")):
+            self.weight(result, weight)
+        self.weight(first, "0.8", shared)
+        self.weight(first, 0, zero)
+        self.weight(first, "0.2", later)
+        self.weight(second, 1, shared)
+        set_scope(self.root, self.plan, "task", later["id"], "Перенос", self.planning.view(self.plan)["revision"])
+        with patch.object(self.results, "board", wraps=self.results.board) as read:
+            page = progress_page(self.results, match="квартал", details="calculation", limit=20)
+            read.assert_called_once_with(self.plan)
+        self.assertEqual(self.cli("okr-progress", "--match", "Квартал", "--details", "calculation"), page)
+        self.assertEqual((page["planTitle"], page["progress"]["value"], page["total"]), ("Квартал", "80", 8))
+        counts = page["summary"]
+        self.assertEqual((counts["planTasks"], counts["uniqueTasks"], counts["links"], counts["criteria"]), (4, 3, 4, 0))
+        goal, = [r for r in page["items"] if r["rowType"] == "objective"]
+        self.assertEqual((goal["objectiveId"], goal["effectiveWeight"], goal["contribution"]), (self.goal, "1", "80"))
+        results = {r["resultId"]: r for r in page["items"] if r["rowType"] == "result"}
+        self.assertEqual((results[first["id"]]["progress"]["weightSum"], results[first["id"]]["contribution"]),
+                         ("0.8", "60"))
+        self.assertEqual(results[second["id"]]["contribution"], "20")
+        pairs = {(r["resultId"], r["taskId"]): r for r in page["items"] if r["rowType"] == "work"}
+        self.assertEqual((pairs[first["id"], shared["id"]]["effectiveWeight"],
+                          pairs[second["id"], shared["id"]]["contribution"]), ("1", "80"))
+        self.assertEqual(pairs[first["id"], zero["id"]]["contribution"], "0")
+        self.assertEqual(pairs[first["id"], later["id"]]["exclusion"]["reason"], "Перенос")
+        self.assertEqual([r["taskId"] for r in page["items"] if r["rowType"] == "unlinked"], [free["id"]])
+        server = SecondBrainMCPServer(self.root)
+        self.addCleanup(server.close)
+        args = {"action": "progress", "details": "calculation", "match": "Квартал", "max_chars": 1800}
+        collected = []
+        while True:
+            reply = server.call_tool("okr_read", args)
+            self.assertFalse(reply["isError"], reply)
+            self.assertLessEqual(len(reply["content"][0]["text"].encode()), 1800)
+            data = reply["structuredContent"]
+            self.assertEqual((data["summary"], data["total"]), (counts, 8))
+            collected.extend(data["items"])
+            if not data["truncated"]:
+                break
+            self.assertTrue(data["budgetTruncated"])
+            self.assertEqual(data["nextOffset"], len(collected))
+            args.pop("match", None)
+            args.update(plan_id=data["planId"], offset=data["nextOffset"])
+        self.assertEqual(collected, page["items"])
+        filtered = progress_page(self.results, self.plan, details="calculation", result_id=second["id"])
+        self.assertEqual([r["rowType"] for r in filtered["items"]], ["result", "work"])
+        self.assertEqual(filtered["summary"]["links"], 1)
+
+    def test_calculation_title_must_be_unique_across_active_and_closed_plans(self) -> None:
+        self.planning.create_plan("Квартал 2")
+        active_plans = self.results.planning.plans()
+        cycles = Cycles(self.root)
+        cycles.close(self.plan, cycles.preview(self.plan)["revision"])
+        with patch.object(self.results.planning, "plans", return_value=active_plans):
+            with self.assertRaises(storage.ConflictError):
+                progress_page(self.results, match="Квартал", details="calculation")
+        for flag in ((self.plan,), ("--plan-id", self.plan)):
+            with self.assertRaisesRegex(ValueError, "plan_id"):
+                self.cli("okr-progress", *flag, "--match", "Квартал", "--details", "calculation")
+        args = {"action": "progress", "details": "calculation", "match": "Квартал"}
+        server = SecondBrainMCPServer(self.root)
+        self.addCleanup(server.close)
+        for tool in ("okr_read", "okr_manage"):
+            result = server.call_tool(tool, args)["structuredContent"]
+            self.assertTrue(result["historical"])
+            self.assertEqual((result["planId"], result["summary"]["emptyObjectives"]), (self.plan, 1))
+            self.assertTrue(server.call_tool(tool, {"action": "board", "match": "Квартал"})["isError"])
+            self.assertFalse(server.call_tool(tool, {"action": "list", "match": "Квартал"})["isError"])
+            for bad in ({"plan_id": self.plan}, {"id": self.plan}, {"match": " "}, {"match": "Квар"},
+                        {"details": "work"}, {"objective_id": self.goal, "result_id": "absent"}):
+                self.assertTrue(server.call_tool(tool, {**args, **bad})["isError"], bad)
+        self.planning.create_plan("Квартал")
+        self.assertTrue(server.call_tool("okr_read", args)["isError"])
+        with self.assertRaisesRegex(ValueError, "plan_id"):
+            self.cli("okr-progress", "--match", "Квартал", "--details", "calculation")
+
     def test_old_snapshot_derives_contributions_only_from_its_frozen_readings(self):
         task = self.task("Контроль")
         kr = self.create_result([task])

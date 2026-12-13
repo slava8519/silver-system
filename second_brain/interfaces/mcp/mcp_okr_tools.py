@@ -286,8 +286,10 @@ def _progress(
     if len(plans) > 1:
         raise ValueError("For progress, specify a single plan_id.")
     details = optional_str(args, "details")
+    match = require_str(args, "match") if "match" in args else None
+    plan_id = next(iter(plans), None) if match is not None else resolve_plan_id(service.root, args, "plan_id", "id")
     page = okr_api.progress_page(
-        service, resolve_plan_id(service.root, args, "plan_id", "id"), objective_id=objective,
+        service, plan_id, match=match, objective_id=objective,
         result_id=result, details=details, limit=limit, offset=offset,
     )
     if max_chars is None and (details is None or not compact):
@@ -303,6 +305,8 @@ def tool_okr_manage(root: Path, args: dict[str, Any], *, default_compact: bool =
     action = require_str(args, "action")
     if "details" in args and action != "progress":
         raise ValueError("Use details only for progress.")
+    if "match" in args and action not in ("list", "progress"):
+        raise ValueError("Use match only with list or progress details='calculation'.")
     default_limit = 20 if "details" in args else core.DEFAULT_LIMIT
     limit = int_arg(args, "limit", default_limit, minimum=1, maximum=100)
     offset = int_arg(args, "offset", 0, minimum=0)

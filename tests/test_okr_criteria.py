@@ -50,6 +50,11 @@ class CriteriaTests(unittest.TestCase):
         cycle = Cycles(self.root)
         cycle.close(pid, cycle.preview(pid)["revision"])
         frozen = progress_page(self.service, pid, details="criteria")
+        combined = progress_page(self.service, pid, details="calculation")
+        self.assertEqual((combined["summary"]["links"], combined["summary"]["criteria"]), (0, 1))
+        combined_item, = [r for r in combined["items"] if r["rowType"] == "criterion"]
+        self.assertEqual(combined_item["baseline"], frozen["items"][0]["baseline"])
+        self.assertIsNone(combined_item["measurement"])
         self.assertTrue(frozen["historical"])
         pair, = frozen["items"]
         self.assertEqual((pair["resultId"], pair["criterionId"]), (row["id"], row["criteria"][0]["id"]))
@@ -66,6 +71,8 @@ class CriteriaTests(unittest.TestCase):
         self.assertTrue(server.call_tool("vault_inspect", check)["structuredContent"]["allVerified"])
         live = self.observe(row, 0, 7, "2026-10-10", self.proof("Измерено 7 кг."))
         self.assertTrue(live["criteriaMet"])
+        by_title = {"action": "progress", "details": "calculation", "match": combined["planTitle"]}
+        self.assertEqual(server.call_tool("okr_read", by_title)["structuredContent"], combined)
         (self.root / initial["path"]).unlink()
         self.assertFalse(server.call_tool("vault_inspect", check)["structuredContent"]["allVerified"])
         compact = server.call_tool("okr_read", {"action": "board", "plan_id": pid})["structuredContent"]
@@ -113,6 +120,12 @@ class CriteriaTests(unittest.TestCase):
         self.assertEqual(other["resolution"]["status"], "cancelled")
         updated = progress_page(self.service, self.plan["id"], details="criteria")
         self.assertTrue(updated["items"][0]["resolution"]["source"]["unavailable"])
+        combined = progress_page(self.service, self.plan["id"], details="calculation", result_id=row["id"])
+        self.assertEqual(combined["summary"]["unavailableSources"], 1)
+        kr, accepted_item, cancelled = combined["items"]
+        self.assertEqual((kr["criteriaMet"], kr["progress"]["value"]), (True, None))
+        self.assertTrue(accepted_item["resolution"]["source"]["unavailable"])
+        self.assertEqual((accepted_item["contribution"], cancelled["excluded"]), ("100", True))
 
     def test_future_secondary_observation_and_baseline_stay_out_of_current_criterion(self):
         future = date.today() + timedelta(days=2)

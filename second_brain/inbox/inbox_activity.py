@@ -14,7 +14,7 @@ import sys
 from typing import Any, Iterable, Iterator, TypedDict
 from urllib.parse import urlencode
 
-from . import inbox_core
+from . import arrival_view as views, inbox_core
 from ..core import brief, state_store, storage
 from ..core.originals import parse_cutoff, read_metadata, receipt_name, timestamp
 from .arrival_scope import ArrivalScope
@@ -46,6 +46,7 @@ class _Material(_Description, total=False):
     scopeLine: int
     meetingDate: str
     meetingDateLine: int
+    meetingDateQuote: str
     day: str | None
     dateSource: str
     dateBasis: str | None
@@ -189,7 +190,7 @@ def _content(source: Path | None, digest: str, *, verify: bool) -> bytes:
     return raw
 
 
-def _describe(name: Path, raw: bytes, *, scoped: bool) -> _Material:
+def _describe(name: Path, raw: bytes, *, scoped: bool, quote: bool) -> _Material:
     lines = raw[:4096].decode("utf-8-sig", errors="replace").splitlines()
     lines = [line.strip(" #*\t") for line in lines]
     heading = next((line for line in lines if line), "")[:300]
@@ -206,6 +207,8 @@ def _describe(name: Path, raw: bytes, *, scoped: bool) -> _Material:
                     details["meetingDate"] = date(int(match[3]), _MONTHS.index(match[2]) + 1, int(match[1])).isoformat()
                     if scoped:
                         details["meetingDateLine"] = number
+                    if quote:
+                        details["meetingDateQuote"] = line[match.start():match.end()]
                     break
                 except ValueError:
                     continue
@@ -220,6 +223,7 @@ class _Archive:
 
 def _materials(
     root: Path, kind: str | None, scope: ArrivalScope | None, archive: _Archive | None = None,
+    *, quote: bool = False,
 ) -> Iterator[_Material]:
     root = inbox_core.ensure_inbox_folders(root)
     detailed = archive is not None
@@ -286,6 +290,10 @@ def _materials(
             if detailed and not scope and original and _digest(original) != digest:
                 raise ValueError("Архивный оригинал изменился.")
             raw = _content(source, digest, verify=scope is not None and original is not None)
+            # Unscoped date excerpts need only a header and the streaming digest.
+            # Check its fingerprint again in case a file changed while reading.
+            if quote and not scope and source and _digest(source) != digest:
+                raise ValueError("Архивный оригинал изменился.")
         except (OSError, ValueError) as error:
             if scope:
                 scope.unresolved.add(digest)
@@ -298,7 +306,7 @@ def _materials(
             source, raw = None, b""
         if scope:
             scope.unresolved.discard(digest)
-        item = _describe(name, raw, scoped=scope is not None or detailed)
+        item = _describe(name, raw, scoped=scope is not None or detailed, quote=quote)
         if detailed:
             item["sourceId"] = digest
             item["sourceAvailable"] = source is not None
@@ -385,6 +393,7 @@ class _MaterialQuery:
     meeting_from: str | None
     meeting_to: str | None
     resume: bool
+    view: str | None
 
     @property
     def has_range(self) -> bool:
@@ -395,6 +404,13 @@ class _MaterialQuery:
     def validate(self, materials: bool) -> None:
         if type(self.resume) is not bool:
             raise ValueError("Параметр resume должен быть логическим.")
+        if self.view is not None:
+            if not materials or self.view not in ("boundary", "table"):
+                raise ValueError("Для arrival_view укажите table или boundary и materials=true.")
+            if self.view == "boundary" and (self.kind != "meeting" or self.day is not None or self.has_range):
+                raise ValueError("Для boundary укажите kind=meeting без day и диапазонов дат.")
+            if self.view == "table" and self.resume:
+                raise ValueError("Для table уберите resume. Для продолжения загрузки используйте boundary.")
         if (self.has_range or self.resume) and not materials:
             raise ValueError("Для диапазонов дат и resume укажите materials=true.")
         if self.day is not None and (self.received_from is not None or self.received_to is not None):
@@ -409,10 +425,12 @@ class _MaterialQuery:
             if start and end and start > end:
                 raise ValueError("Начало диапазона не может быть позже его конца.")
 
-    def select(self, rows: list[_Material], scope: ArrivalScope | None) -> tuple[list[_Material], dict[str, Any]]:
+    def select(
+        self, rows: list[_Material], scope: ArrivalScope | None,
+    ) -> tuple[list[_Material], list[_Material], dict[str, Any]]:
         # _materials already deduplicates by sourceId across the queue and archive.
         selected = []
-        unknown = 0
+        unknown = []
         for row in rows:
             receipt: bool | None
             if self.day == _UNDATED:
@@ -423,7 +441,7 @@ class _MaterialQuery:
             if receipt is False or meeting is False:
                 continue  # A known mismatch settles the result even if the other date is missing.
             if receipt is None or meeting is None:
-                unknown += 1
+                unknown.append(row)
             else:
                 selected.append(row)
         filters = {
@@ -431,10 +449,10 @@ class _MaterialQuery:
             "kind": self.kind, "day": self.day, "received_from": self.received_from, "received_to": self.received_to,
             "meeting_from": self.meeting_from, "meeting_to": self.meeting_to,
         }
-        return selected, {
+        return selected, unknown, {
             "filters": {k: v for k, v in filters.items() if v is not None},
             "unit": "sourceId", "total": len(selected), "kinds": dict(Counter(r["kind"] for r in selected)),
-            "unknownCount": unknown,
+            "unknownCount": len(unknown),
         }
 
 
@@ -485,10 +503,14 @@ def _material_page(
         result["asOf"] = cutoff.isoformat()
     earliest = datetime.min.replace(tzinfo=timezone.utc)
     rows.sort(key=lambda r: (r["sourceId"] in stamps, stamps.get(r["sourceId"], earliest)), reverse=True)
-    if query.resume:
+    if query.resume or query.view == "boundary":
         result["resume"] = _resume_hint(result, unknown_kind=archive.unknown_kind)
-    if query.has_range or (query.resume and query.day):
-        selected, result["selection"] = query.select(rows, scope)
+    if query.view == "boundary":
+        return views.boundary_page(result, rows, stamps, offset, limit)
+    if query.view == "table" or query.has_range or (query.resume and query.day):
+        selected, unknown, result["selection"] = query.select(rows, scope)
+        if query.view == "table":
+            return views.table_page(result, selected, unknown, offset, limit)
         if "latestTiesHint" in result:
             result["latestTiesHint"] = "Keep scope and kind, remove all date filters and page from offset 0."
     else:
@@ -513,15 +535,18 @@ def inbox_activity(
     direction: str | None = None, project_id: str | None = None, materials: bool = False, as_of: str | None = None,
     received_from: str | None = None, received_to: str | None = None,
     meeting_from: str | None = None, meeting_to: str | None = None, resume: bool = False,
+    arrival_view: str | None = None,
 ) -> dict[str, Any]:
     if type(materials) is not bool or (as_of is not None and not materials):
         raise ValueError("Параметр materials должен быть логическим. Для as_of укажите materials=true.")
     cutoff = parse_cutoff(as_of)
     if limit is None:
         limit = 1 if resume else (10 if materials else 3)
+        if arrival_view:
+            limit = 20
     if kind and kind not in KINDS:
         raise ValueError("Неизвестный вид входящего.")
-    query = _MaterialQuery(kind, day, received_from, received_to, meeting_from, meeting_to, resume)
+    query = _MaterialQuery(kind, day, received_from, received_to, meeting_from, meeting_to, resume, arrival_view)
     query.validate(materials)
     if day and day != _UNDATED and storage.iso_date(day) is None:
         raise ValueError("Укажите день в формате ГГГГ-ММ-ДД или undated.")
@@ -531,7 +556,7 @@ def inbox_activity(
     with storage.vault_lock(root, write=False):
         scope = ArrivalScope(root, direction, project_id) if direction is not None or project_id is not None else None
         archive = _Archive(counts={})
-        rows = list(_materials(root, kind, scope, archive if materials else None))
+        rows = list(_materials(root, kind, scope, archive if materials else None, quote=arrival_view is not None))
     # The first examples include the newest dated meeting, even in a bulk upload.
     rows.sort(key=lambda r: (r["title"].casefold(), r.get("sourceId", "")))
     rows.sort(key=lambda r: r.get("meetingDate", ""), reverse=True)

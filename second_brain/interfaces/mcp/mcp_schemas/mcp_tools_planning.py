@@ -234,6 +234,11 @@ def tool_task_manage() -> dict[str, Any]:
     }
 
 
+def _progress_details() -> dict[str, Any]:
+    return {"type": "string", "enum": ["work", "criteria", "calculation"],
+            "description": "Progress only. calculation combines all levels. work or criteria returns one kind of KR link. Use offset=nextOffset."}
+
+
 def tool_okr_manage() -> dict[str, Any]:
     return {
         "name": "okr_manage",
@@ -311,8 +316,7 @@ def tool_okr_manage() -> dict[str, Any]:
                 "revision": {"type": "string"},
                 "request_id": {"type": "string"},
                 "view": {"type": "string", "enum": ["objectives", "results", "tasks", "gaps"]},
-                "details": {"type": "string", "enum": ["work", "criteria"],
-                            "description": "Progress only. Scope totals and paged KR-task or KR-criterion pairs. Continue with offset=nextOffset."},
+                "details": _progress_details(),
                 "section": {"type": "string", "enum": ["tasks", "history", "criteria", "projects"]},
                 "history": {"type": "string", "enum": ["measurements", "baselines", "targets", "resolutions"]},
                 "match": {"type": "string"},
@@ -430,11 +434,10 @@ def tool_okr_read() -> dict[str, Any]:
             "criteria, weighted OKR progress, unpackaged activity outside OKR key results (action='unpackaged_activity'; start/end optional), "
             "and suggestions for off-plan projects or extra KR initiatives (action='work_suggestions'). "
             "show with section='tasks' lists task IDs and their project IDs (project absent for standalone tasks). "
-            "Use plan_read(summary or view) with result_id and project_id to cross-check. "
-            "For progress select either objective_id or result_id or neither. Use details='work' for all task links, "
-            "weights, exclusions and contributions or details='criteria' for baselines, measurements and decisions. "
-            "Use the closed plan for historical values. Show IDs, distinguish work readiness from achievement. "
-            "When plan_id/id is omitted on board/progress and exactly one active plan exists, it is selected automatically. "
+            "For calculations start with progress, details='calculation', plan_id or match=exact plan title. "
+            "One board covers counts, IDs, weights, contributions, exclusions, criteria, evidence and unlinked tasks. "
+            "Use at most one objective_id or result_id. Keep closed snapshots separate from live data, readiness from achievement. "
+            "Without ID or match, board/progress selects the sole active plan. "
             "Responses default to compact=true (pass compact=false for full raw payloads)."
         ),
         "inputSchema": {
@@ -453,8 +456,7 @@ def tool_okr_read() -> dict[str, Any]:
                 "start": {"type": "string"},
                 "end": {"type": "string"},
                 "view": {"type": "string", "enum": ["objectives", "results", "tasks", "gaps"]},
-                "details": {"type": "string", "enum": ["work", "criteria"],
-                            "description": "Progress only. Scope totals and paged KR-task or KR-criterion pairs. Continue with offset=nextOffset."},
+                "details": _progress_details(),
                 "section": {"type": "string", "enum": ["tasks", "history", "criteria", "projects"]},
                 "history": {"type": "string", "enum": ["measurements", "baselines", "targets", "resolutions"]},
                 "compact": {"type": "boolean", "default": True, "description": "Return compact OKR board/show/analytics payloads (default true; false preserves full fields, filters and explicit limits. For suggestions and offplan use nextOffset across all lists)."},

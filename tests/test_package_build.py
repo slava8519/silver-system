@@ -36,7 +36,10 @@ class PackageBuildTests(unittest.TestCase):
                     self.assertEqual(install_skills(vault, language=language)["skillsCount"], 15)
                     for name in ("AGENTS.md", "CLAUDE.md", install.BASE):
                         self.assertEqual((vault / name).read_bytes(), (target / name).read_bytes())
-                    self.assertIn(b"second-brain-gateway", (vault / "AGENTS.md").read_bytes())
+                    instructions = (vault / "AGENTS.md").read_text(encoding="utf-8")
+                    for token in ("second-brain-gateway", "arrival_view='boundary'", "'table'",
+                                  "details='calculation'", "inbox_read list", "plan_read summary"):
+                        self.assertIn(token, instructions)
                     for skill in (vault / ".agents/skills").glob("*/SKILL.md"):
                         text = skill.read_text(encoding="utf-8")
                         self.assertIn("second-brain-gateway", text, skill)

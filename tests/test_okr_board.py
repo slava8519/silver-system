@@ -294,7 +294,7 @@ class OkrBoardTests(unittest.TestCase):
                 filtered = server.call_tool("plan_read", {**query, key: "unknown"})
                 self.assertTrue(filtered["isError"])
                 self.assertIn(key, filtered["content"][0]["text"])
-        for details in ("work", "criteria"):
+        for details in ("work", "criteria", "calculation"):
             query = {"action": "progress", "plan_id": pid, "details": details}
             page = server.call_tool("okr_read", query)["structuredContent"]
             self.assertFalse(page["hierarchyRecorded"])

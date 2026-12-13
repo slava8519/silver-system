@@ -53,6 +53,8 @@ def _add_core_commands(commands: argparse._SubParsersAction[argparse.ArgumentPar
     overview.add_argument("--states", action="store_true", help="показать сводки направлений и последние события с источниками")
     overview.add_argument("--arrivals", action="store_true", help="показать последние поступления в Inbox по дням")
     overview.add_argument("--materials", action="store_true", help="показать материалы --arrivals за все дни постранично")
+    overview.add_argument("--arrival-view", choices=("table", "boundary"),
+                          help="для --materials показать выборку с пропусками или границу выгрузки встреч")
     overview.add_argument("--as-of", help="для --materials отметить поступившее к моменту с часовым поясом ISO 8601")
     overview.add_argument("--received-from", metavar="YYYY-MM-DD", help="первый день поступления включительно для --materials")
     overview.add_argument("--received-to", metavar="YYYY-MM-DD", help="последний день поступления включительно для --materials")
@@ -302,7 +304,7 @@ def _run_analytics_cli(root: Path, args: argparse.Namespace) -> tuple[bool, Any]
 
 def _run_overview(workspace: Any, root: Path, args: argparse.Namespace) -> dict[str, Any]:
     dates = (args.as_of, args.received_from, args.received_to, args.meeting_from, args.meeting_to)
-    if (args.materials or args.resume or any(v is not None for v in dates)) and not args.arrivals:
+    if (args.materials or args.arrival_view or args.resume or any(v is not None for v in dates)) and not args.arrivals:
         raise ValueError("Для списка материалов укажите --arrivals.")
     if args.project_id is not None and not args.arrivals:
         raise ValueError("Для отбора по проекту укажите --arrivals.")
@@ -321,7 +323,7 @@ def _run_overview(workspace: Any, root: Path, args: argparse.Namespace) -> dict[
             root, kind=args.kind, day=args.day, limit=args.limit, offset=args.offset or 0,
             direction=args.direction, project_id=args.project_id, materials=args.materials, as_of=args.as_of,
             received_from=args.received_from, received_to=args.received_to, meeting_from=args.meeting_from,
-            meeting_to=args.meeting_to, resume=args.resume,
+            meeting_to=args.meeting_to, resume=args.resume, arrival_view=args.arrival_view,
         )
     if args.kind or args.day:
         raise ValueError("Для вида и дня поступления укажите --arrivals.")
