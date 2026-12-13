@@ -16,7 +16,7 @@ from urllib.parse import urlencode
 
 from . import inbox_core
 from ..core import brief, state_store, storage
-from ..core.originals import parse_cutoff, read_metadata, receipt_name
+from ..core.originals import parse_cutoff, read_metadata, receipt_name, timestamp
 from .arrival_scope import ArrivalScope
 from .inbox_core import EXTENSIONS, ARCHIVE_SUFFIX, file_digest
 
@@ -212,8 +212,14 @@ def _describe(name: Path, raw: bytes, *, scoped: bool) -> _Material:
     return details
 
 
+@dataclass
+class _Archive:
+    counts: dict[str, int]
+    unknown_kind: bool = False
+
+
 def _materials(
-    root: Path, kind: str | None, scope: ArrivalScope | None, archive: dict[str, int] | None = None,
+    root: Path, kind: str | None, scope: ArrivalScope | None, archive: _Archive | None = None,
 ) -> Iterator[_Material]:
     root = inbox_core.ensure_inbox_folders(root)
     detailed = archive is not None
@@ -224,14 +230,8 @@ def _materials(
     arrivals = {}
     seen = scope.unresolved if scope else None
     for digest, name, fields in _headers(root, "Sources/Arrivals", "inbox_arrival", seen):
-        try:
-            stamp_text = fields["received_at"]
-            if (scope or detailed) and stamp_text.endswith("Z"):  # Python 3.9 expects an explicit UTC offset.
-                stamp_text = stamp_text[:-1] + "+00:00"
-            received = datetime.fromisoformat(stamp_text)
-            if received.utcoffset() is None:
-                continue
-        except (KeyError, ValueError, TypeError):
+        received = timestamp(fields.get("received_at"))
+        if received is None:
             continue
         arrivals[digest] = (received, fields.get("date_basis", "capture"))
         names[digest] = name
@@ -255,9 +255,9 @@ def _materials(
     if archive is not None:
         # Count content-addressed IDs directly under Sources/Originals, independent
         # of filters. No project, kind or timing can be inferred for a lost header.
-        archive.update(originalIds=len(archived_ids), withoutArrival=len(archived_ids - arrivals.keys()),
-                       withoutReview=len(archived_ids - reviewed.keys()),
-                       withoutEitherRecord=len(archived_ids - names.keys()))
+        archive.counts.update(originalIds=len(archived_ids), withoutArrival=len(archived_ids - arrivals.keys()),
+                              withoutReview=len(archived_ids - reviewed.keys()),
+                              withoutEitherRecord=len(archived_ids - names.keys()))
     if scope:
         scope.unresolved.update(reviews)
     active: dict[str, Path] = {}
@@ -303,6 +303,9 @@ def _materials(
             item["sourceId"] = digest
             item["sourceAvailable"] = source is not None
         if kind and item["kind"] != kind:
+            if archive is not None and source is None:
+                # The name alone cannot rule out a meeting when the original was lost.
+                archive.unknown_kind = True
             continue
         if scope:
             line = scope.match_line(digest, original, reviewed.get(digest), raw)
@@ -435,7 +438,7 @@ class _MaterialQuery:
         }
 
 
-def _resume_hint(summary: dict[str, Any]) -> dict[str, Any]:
+def _resume_hint(summary: dict[str, Any], *, unknown_kind: bool) -> dict[str, Any]:
     """Conditional dates, never an assertion that the last meeting day is complete."""
     latest = summary["latestMeeting"] or {}
     anchor = storage.iso_date(latest.get("meetingDate"))
@@ -446,14 +449,14 @@ def _resume_hint(summary: dict[str, Any]) -> dict[str, Any]:
         "ifUnverified": latest.get("meetingDate"), "checkDuplicates": True,
     }
     coverage = summary["coverage"]
-    if (summary.get("scope", {}).get("unknownCount") or coverage["meetingsWithoutDate"]
+    if (unknown_kind or summary.get("scope", {}).get("unknownCount") or coverage["meetingsWithoutDate"]
             or coverage["unavailableCount"] or summary["undatedCount"] or summary["vaultArchive"]["withoutEitherRecord"]):
         hint["earlierGapsPossible"] = True
     return hint
 
 
 def _material_page(
-    rows: list[_Material], scope: ArrivalScope | None, archive: dict[str, int], query: _MaterialQuery,
+    rows: list[_Material], scope: ArrivalScope | None, archive: _Archive, query: _MaterialQuery,
     offset: int, limit: int, cutoff: datetime | None,
 ) -> dict[str, Any]:
     """Summarise the selected population, then page by absolute receipt time."""
@@ -473,7 +476,7 @@ def _material_page(
         "unavailableCount": sum(not r["sourceAvailable"] for r in rows),
         "meetingsWithoutDate": sum(r["kind"] == "meeting" and "meetingDate" not in r for r in rows),
     }
-    result["vaultArchive"] = archive
+    result["vaultArchive"] = archive.counts
     result["limits"] = (
         "Registered Inbox materials only. Vault archive counts cover all direct content IDs before filters. "
         "Receipt does not establish authorship, a complete day, knowledge, or availability of derived versions."
@@ -483,7 +486,7 @@ def _material_page(
     earliest = datetime.min.replace(tzinfo=timezone.utc)
     rows.sort(key=lambda r: (r["sourceId"] in stamps, stamps.get(r["sourceId"], earliest)), reverse=True)
     if query.resume:
-        result["resume"] = _resume_hint(result)
+        result["resume"] = _resume_hint(result, unknown_kind=archive.unknown_kind)
     if query.has_range or (query.resume and query.day):
         selected, result["selection"] = query.select(rows, scope)
         if "latestTiesHint" in result:
@@ -527,7 +530,7 @@ def inbox_activity(
     root = Path(root).resolve()
     with storage.vault_lock(root, write=False):
         scope = ArrivalScope(root, direction, project_id) if direction is not None or project_id is not None else None
-        archive: dict[str, int] = {}
+        archive = _Archive(counts={})
         rows = list(_materials(root, kind, scope, archive if materials else None))
     # The first examples include the newest dated meeting, even in a bulk upload.
     rows.sort(key=lambda r: (r["title"].casefold(), r.get("sourceId", "")))

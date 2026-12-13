@@ -52,8 +52,11 @@ def _evidence(observation: Row | None, *, legacy: bool = False) -> Row | None:
     if "reason" in result:
         brief.clip_fields(result, ("reason",))
     if result.get("source"):
-        fields = ("path", "line", "unavailable") if legacy else ("path", "line", "id", "unavailable")
-        result["source"] = {k: v for k, v in result["source"].items() if k in fields}
+        source = result["source"]
+        result["source"] = {k: source[k] for k in ("path", "line", "unavailable") if k in source}
+        if not legacy and source.get("id") is not None:
+            # verify_citations reserves id for card references without a path.
+            result["source"]["sourceId"] = source["id"]
     if not legacy and result.get("line") == 0:
         result.pop("line")  # State entries have no Markdown row at line zero.
     return result

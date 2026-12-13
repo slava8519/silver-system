@@ -279,6 +279,9 @@ def _progress(
 ) -> dict[str, Any]:
     objective, result = optional_str(args, "objective_id"), optional_str(args, "result_id")
     okr_api.validate_progress_scope(objective, result)
+    for key in ("criterion_id", "direction", "project_id", "task_id", "task_ids"):
+        if key in args:
+            raise ValueError(f"Filter '{key}' is not supported for progress.")
     plans = {require_str(args, key).strip() for key in ("id", "plan_id") if key in args}
     if len(plans) > 1:
         raise ValueError("For progress, specify a single plan_id.")

@@ -51,7 +51,7 @@ def compact_period_events(payload: Mapping[str, Any]) -> dict[str, Any]:
             }
             row["text"] = clip_text(ev.get("text"), 300)
             if ev.get("sources"):
-                row["sources"] = compact_sources(ev["sources"])
+                row["sources"] = compact_sources(ev["sources"], include_identity=True)
             c_events.append(row)
         c_desk = []
         for dk in grp.get("desk", ()):
@@ -62,7 +62,7 @@ def compact_period_events(payload: Mapping[str, Any]) -> dict[str, Any]:
             }
             row["text"] = clip_text(dk.get("text"), 260)
             if dk.get("sources"):
-                row["sources"] = compact_sources(dk["sources"])
+                row["sources"] = compact_sources(dk["sources"], include_identity=True)
             c_desk.append(row)
         entry = {
             "directionId": grp.get("directionId"),
@@ -93,7 +93,7 @@ def compact_review_packet(payload: Mapping[str, Any]) -> dict[str, Any]:
             p["title"] = clip_text(p["title"], 120)
         if "matchedEvents" in proj:
             p["matchedEvents"] = [
-                {**ev, "text": clip_text(ev.get("text"), 180), "sources": compact_sources(ev.get("sources", []))}
+                {**ev, "text": clip_text(ev.get("text"), 180), "sources": compact_sources(ev.get("sources", []), include_identity=True)}
                 for ev in proj["matchedEvents"]
             ]
         projects.append(p)
@@ -115,7 +115,7 @@ def compact_review_packet(payload: Mapping[str, Any]) -> dict[str, Any]:
         row = {k: v for k, v in ev.items() if k != "sources" and v is not None}
         row["text"] = clip_text(ev.get("text"), 240)
         if ev.get("sources"):
-            row["sources"] = compact_sources(ev["sources"])
+            row["sources"] = compact_sources(ev["sources"], include_identity=True)
         dir_events.append(row)
     out["directionEvents"] = dir_events
     return out

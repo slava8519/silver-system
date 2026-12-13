@@ -57,14 +57,17 @@ class CriteriaTests(unittest.TestCase):
         self.assertEqual((pair["weight"], pair["effectiveWeight"]), (None, "1"))
         self.assertEqual(pair["baseline"]["date"], "2026-09-10")
         self.assertEqual(pair["baseline"]["source"]["line"], initial["line"])
-        self.assertEqual(pair["baseline"]["source"]["id"], storage.read_record(self.root / initial["path"])["id"])
+        self.assertEqual(pair["baseline"]["source"]["sourceId"], storage.read_record(self.root / initial["path"])["id"])
         for field in ("measurement", "resolution", "met", "criteriaMet", "factualProgress", "contribution"):
             self.assertIsNone(pair[field])
+        server = SecondBrainMCPServer(self.root)
+        self.addCleanup(server.close)
+        check = {"action": "verify_citations", "citations": [pair["baseline"]["source"]]}
+        self.assertTrue(server.call_tool("vault_inspect", check)["structuredContent"]["allVerified"])
         live = self.observe(row, 0, 7, "2026-10-10", self.proof("Измерено 7 кг."))
         self.assertTrue(live["criteriaMet"])
         (self.root / initial["path"]).unlink()
-        server = SecondBrainMCPServer(self.root)
-        self.addCleanup(server.close)
+        self.assertFalse(server.call_tool("vault_inspect", check)["structuredContent"]["allVerified"])
         compact = server.call_tool("okr_read", {"action": "board", "plan_id": pid})["structuredContent"]
         original = compact["objectives"][0]["results"][0]["criteria"][0]
         self.assertEqual(original["baseline"]["value"], "11")

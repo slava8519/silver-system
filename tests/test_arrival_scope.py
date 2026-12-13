@@ -320,6 +320,25 @@ class ScopedArrivalsTests(unittest.TestCase):
         self.assertFalse(empty_page["truncated"])
         self.assertEqual(empty_page["coverage"], page["coverage"])
 
+    def test_receipt_rejects_invalid_offset_and_preserves_fractional_utc(self) -> None:
+        digest = self.material("Календарь", self.beacon)
+        path = self.root / "Sources/Arrivals" / (digest + ".md")
+        original = path.read_text()
+        query = {"materials": True, "as_of": "2026-05-08T10:00:00Z", "project_id": self.beacon}
+        for before, after in (("+03:00", "+03:70"), ("08T10", "08Z10")):
+            with self.subTest(after=after):
+                path.write_text(original.replace(before, after))
+                page = inbox_activity(self.root, **query)
+                self.assertIsNone(page["items"][0]["receivedByCutoff"])
+                self.assertIsNone(page["items"][0]["day"])
+                self.assertEqual(page["undatedCount"], 1)
+                ranged = inbox_activity(self.root, received_from="2026-05-08", **query)
+                self.assertEqual((ranged["total"], ranged["selection"]["unknownCount"]), (0, 1))
+        path.write_text(original.replace("+03:00", ".123456Z"))
+        row = inbox_activity(self.root, **query)["items"][0]
+        self.assertIs(row["receivedByCutoff"], False)
+        self.assertEqual(row["receivedAt"], "2026-05-08T10:00:00.123456+00:00")
+
     def test_materials_follow_ids_across_three_directions_and_expose_queue_paths(self) -> None:
         targets = [(self.it, self.beacon), (self.home, self.home), (self.perfume, self.perfume)]
         for idx, (_, target) in enumerate(targets):
@@ -470,6 +489,24 @@ class ScopedArrivalsTests(unittest.TestCase):
         self.assertEqual(partial["resume"]["sourceId"], one)
         (self.root / "Sources/Originals" / (one + ".md")).unlink()
         self.assertIsNone(inbox_activity(self.root, **query)["resume"]["ifUnverified"])
+
+    def test_global_resume_warns_when_kind_filter_hides_a_lost_source(self) -> None:
+        first = self.material("Альфа", self.beacon, event=2)
+        latest = self.material("Бета", self.beacon, event=6)
+        original = self.root / "Sources/Originals" / (first + ".md")
+        query = {"materials": True, "kind": "meeting"}
+        self.assertNotIn("earlierGapsPossible", inbox_activity(self.root, resume=True, **query)["resume"])
+        for fault in ("changed", "missing"):
+            with self.subTest(fault=fault):
+                if fault == "changed":
+                    original.write_text("Рецепт")
+                else:
+                    original.unlink()
+                page = inbox_activity(self.root, resume=True, **query)
+                self.assertTrue(page["resume"]["earlierGapsPossible"])
+                self.assertEqual(page["resume"]["sourceId"], latest)
+                self.assertEqual(page["total"], 1)
+                self.assertEqual(page["coverage"], inbox_activity(self.root, **query)["coverage"])
 
     def test_selection_reaches_all_ties_under_utf8_budget(self) -> None:
         ids = {self.material(f"Оценка возможностей {n}", self.beacon) for n in range(18)}

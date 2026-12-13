@@ -228,6 +228,10 @@ class WeightedProgress(unittest.TestCase):
         result = self.create_result([self.task("Прогон")])["id"]
         with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
             self.cli("okr-progress", self.plan, "--objective", self.goal, "--result", result)
+        self.assertEqual(self.cli("okr-progress"), self.cli("okr-progress", "--plan-id", self.plan))
+        for args in (("",), ("  ",), ("--plan-id", " "), ("--plan", ""), (self.plan, "--plan", "other")):
+            with self.subTest(args=args), self.assertRaisesRegex(ValueError, "ID плана"):
+                self.cli("okr-progress", *args)
         with patch.object(self.results, "board", side_effect=AssertionError("unexpected read")):
             for bad in ({"objective_id": self.goal, "result_id": result}, {"result_id": ""},
                         {"details": "bogus"}, {"limit": False}, {"offset": True}, {"limit": 1.5},
@@ -249,6 +253,12 @@ class WeightedProgress(unittest.TestCase):
                     self.assertTrue(reply["isError"])
                     if "result_id" in bad:
                         self.assertRegex(reply["content"][0]["text"], "objective_id.*result_id")
+                for key in ("criterion_id", "direction", "project_id", "task_id", "task_ids"):
+                    bad = {"action": "progress", "plan_id": self.plan, "details": "criteria",
+                           key: ["absent"] if key == "task_ids" else "absent"}
+                    reply = server.call_tool(tool, bad)
+                    self.assertTrue(reply["isError"], bad)
+                    self.assertIn(key, reply["content"][0]["text"])
             tasks = server.call_tool("okr_read", {"action": "board", "view": "tasks",
                                                  "objective_id": self.goal, "result_id": result})
             self.assertEqual(tasks["structuredContent"]["total"], 1)

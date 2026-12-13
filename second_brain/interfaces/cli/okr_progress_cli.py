@@ -88,6 +88,8 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
     if args.command == "okr-progress":
         from ...planning.api import resolve_active_plan_id
         flag = getattr(args, "plan_flag", None)
+        if any(value is not None and not value.strip() for value in (args.plan, flag)):
+            raise ValueError("Укажите непустой ID плана.")
         if args.plan is not None and flag is not None and args.plan != flag:
             raise ValueError("Укажите один ID плана.")
         args.plan = resolve_active_plan_id(root, args.plan or flag)

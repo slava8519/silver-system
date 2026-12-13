@@ -572,6 +572,11 @@ class PeriodAnalyticsTests(Stage3AnalyticsFixture):
                 self.root, self.dir_it, field="event", text="Состоялась сверка", date=text,
                 sources=[self._source(note, text)], revision=project_updates.read_updates(self.root, self.dir_it)["revision"],
             )
+        page = self._mcp("report_read", dict(action="period_events", start="2026-10-01", end="2026-10-31"))
+        cite, = page["groups"][0]["events"][0]["sources"]
+        self.assertEqual(cite["sourceId"], storage.read_record(note)["id"])
+        verified = self._mcp("vault_inspect", dict(action="verify_citations", citations=[cite]))
+        self.assertTrue(verified["allVerified"])
         note.unlink()
         for compact in (True, False):
             args = dict(action="period_events", start="2026-10-01", end="2026-10-31", direction=self.dir_it,
@@ -582,6 +587,6 @@ class PeriodAnalyticsTests(Stage3AnalyticsFixture):
             self.assertFalse(p["scope"]["projects"])
             self.assertEqual(p["nextOffset"], 1)
             ref, = p["groups"][0]["events"][0]["sources"]
-            self.assertTrue(ref["id"])
+            self.assertEqual(ref["sourceId" if compact else "id"], cite["sourceId"])
             self.assertFalse(ref["available"])
             self.assertFalse(self._mcp("report_read", {**args, "offset": p["nextOffset"]})["truncated"])
