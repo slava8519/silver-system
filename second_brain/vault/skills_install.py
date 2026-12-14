@@ -34,6 +34,7 @@ _SKILLS_INVENTORY = {
     "brain-intake": ("references/queue.md",),
     "brain-overview": ("references/overview.md",),
     "brain-person": ("references/teams.md", "references/org-structure.md"),
+    "brain-personalize": (),
     "brain-plan": (
         "references/cycles.md",
         "references/dependencies.md",
@@ -147,6 +148,7 @@ def _agents_instructions(language: str) -> bytes:
             "meeting_from/meeting_to are inclusive. Count selection.total separately from unknownItems with missing dates. "
             "Cite verified meetingDateQuote via originalPath or path and meetingDateLine. Check scope, coverage, "
             "vaultArchive. Receipt proves neither uploader nor completeness.\n\n"
+            "For owner arrivals use brain-personalize if personalization_read is available. Preserve verified dates.\n\n"
             "- OKR (brain-plan) — okr_read(action='progress', details='calculation', limit=30) with exact plan title in "
             "match or plan_id. Use only the snapshot for a closed plan. Use summary for counts. Distinguish tasks from "
             "links, exclusions from missing values and zeros. Check contributions using effectiveWeight. Separate "
@@ -174,7 +176,7 @@ def _agents_instructions(language: str) -> bytes:
             "Используй разрешённые инструменты `second-brain-gateway` с префиксом клиента. Прямой MCP — без шлюза, "
             "`second-brain --vault .` или `python3 -m second_brain --vault .` — автономно. Пути от корня хранилища.\n\n"
             "## Две встроенные инструкции чтения\n\n"
-            "Сразу вызови инструмент. Для остальных задач, при нехватке правил и перед записью читай подходящий SKILL.md из "
+            "Для других задач, уточнений и перед записью читай нужный SKILL.md из "
             "`.agents/skills/`.\n\n"
             "- Встречи (brain-overview) — vault_overview(mode='arrivals', materials=true, kind='meeting', limit=20) с "
             "точным project_title или direction_title либо известным ID. Для продолжения задай arrival_view='boundary' без "
@@ -184,13 +186,14 @@ def _agents_instructions(language: str) -> bytes:
             "selection.total и unknownItems с missing считай отдельно. Цитируй проверенные meetingDateQuote по originalPath "
             "или path и meetingDateLine. Сверь scope, coverage, vaultArchive. Дата поступления не доказывает авторство или "
             "полноту дня.\n\n"
+            "Для ответа владельцу о поступлениях при наличии personalization_read примени brain-personalize.\n\n"
             "- OKR (brain-plan) — okr_read(action='progress', details='calculation', limit=30) с точным названием плана в "
             "match либо plan_id. Закрытый период проверяй только по снимку. Для счётчиков используй summary. Различай "
             "работы и связи, исключения, пропуски и нули. Сверь вклад по effectiveWeight. Разделяй готовность, завершение и "
             "достижение критерия. Для цитат проверь source.line пакетом read_lines.\n\n"
-            "Ответь кратко. Вывод одной фразой, затем только нужные строки без подзаголовков и пересказа. Сохрани все "
-            "запрошенные детали, полные ID, основания и существенные оговорки. Общее укажи один раз. Для списка достаточно "
-            "имён и общей ссылки на поля реестра с фильтрами. Для цитат и по запросу дай путь и строку. Не дублируй ID "
+            "Сначала вывод, затем нужные строки. Сохрани все "
+            "запрошенные детали, полные ID, основания и существенные оговорки. Общее укажи один раз. Для списка хватит "
+            "имён и общей ссылки на поля и фильтры. Для цитат и по запросу дай путь и строку. Не дублируй ID "
             "длинными ссылками.\n\n"
             "Если нужны ещё строки, продолжай по nextOffset с теми же фильтрами. Сужение считай по полной актуальной "
             "выборке с неизвестными датами. В уточнении дай только изменения и запрошенные итоги. Различай событие, "

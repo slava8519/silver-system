@@ -74,14 +74,14 @@ class DailyCards(DailyHarness):
                 error = await self.error(tool["name"], **args, dryRun=True)
                 self.assertIn("gateway/", error)
                 sent += 1
-        self.assertEqual(sent, 170)
+        self.assertEqual(sent, 174)
         await self.error("read_lines", items=[dict(path="Notes/a.md", start=1, end=2),
                                               dict(path="../other/Notes/b.md", start=1, end=2)])
         await self.error("record_get", id="x", source_kee="other")
         await self.error("task_manage", action="create", title="No", dry_run=True)
         rows = api.status(self.home, self.vault)["local"]["operations"]
         self.assertEqual(sum(r["sent"] for r in rows if r["effect"] != "extension"), 0)
-        self.assertEqual(sum(r["denied"] for r in rows), 173)
+        self.assertEqual(sum(r["denied"] for r in rows), 177)
 
     async def test_invalid_previews_never_reach_the_child(self) -> None:
         args = dict(action="delete_preview", id="target", revision="r")
@@ -200,6 +200,8 @@ class DirectComparison(unittest.IsolatedAsyncioTestCase):
                 for name, args in (("record_get", dict(good, id="other")), ("record_get", {"id": note_id}),
                                    ("record_get", dict(good, source_key="code-lab")),
                                    ("people_read", {"action": "owner_context"}), ("open_web", {"restart": True}),
+                                   ("personalization_read", {"action": "resolve", "operation": "ask", "audience": "owner"}),
+                                   ("personalization_manage", {"action": "propose"}),
                                    ("vault_search", {"query": "other"}), ("record_write", {"action": "create"})):
                     self.assertTrue((await restricted.invoke(name, args))["isError"])
                 state = api.status(home, b)

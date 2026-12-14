@@ -1,4 +1,5 @@
 import {uiText} from "../shared/i18n.js";
+import {proposalInbox} from "../personalization/panel.js";
 import {capturePanel} from "./capture.js";
 import {showToast} from "../shared/toast.js";
 import {renderAiPromptCard} from "../shared/ai-prompt-card.js";
@@ -17,6 +18,7 @@ export async function openInboxView(helpers, state, batch, openIntakeForm, view,
   const mode = params.get("view");
   if (mode === "triage" || mode === "questions" || mode === "rules") {
     await batch.page(view, vault, mode === "questions" ? "triage" : mode, params);
+    if (mode !== "rules" && binding) await proposalInbox(view, api, binding);
     return;
   }
   view.append(pageHead(vault, uiText("Входящие")));

@@ -10,6 +10,7 @@ from . import (
     intake_cli,
     okr_cli,
     okr_progress_cli,
+    personalization_cli,
     plan_tree,
     planning_cli,
     project_activity_cli,
@@ -27,6 +28,7 @@ def add_subcommands(commands: argparse._SubParsersAction[argparse.ArgumentParser
     planning_cli.add_commands(commands)
     okr_cli.add_commands(commands)
     okr_progress_cli.add_commands(commands)
+    personalization_cli.add_commands(commands)
     project_activity_cli.add_commands(commands)
     project_updates_cli.add_commands(commands)
     relation_map_cli.add_commands(commands)
@@ -48,6 +50,8 @@ def run_subcommand(root: Path, args: argparse.Namespace) -> tuple[bool, Any]:
         return True, okr_cli.run(root, args)
     if getattr(args, "okr_progress", False):
         return True, okr_progress_cli.run(root, args)
+    if args.command == "personalization":
+        return True, personalization_cli.run(root, args)
     if getattr(args, "project_activity", False):
         return True, project_activity_cli.run(root, args)
     if args.command in ("project-updates", "project-update", "project-history-archive"):

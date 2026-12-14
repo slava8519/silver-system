@@ -34,7 +34,7 @@ export const intakePeopleMessages = {
   "Ко входящим": "Back to Inbox",
   "Откройте исходную строку и добавьте недостающие сведения. Codex учтёт ваш ответ в следующий раз, когда вы попросите разобрать всё новое.": "Open the source line and add the missing details. Codex will use your answer the next time you ask it to process new Inbox items.",
   "Страница пуста": "This page is empty",
-  "Открытых вопросов нет": "No open questions",
+  "Нет открытых вопросов по материалам": "No open questions about materials",
   "Пока нет направлений": "No areas yet",
   "К началу списка": "Back to the start of the list",
   "Здесь появятся фрагменты входящих, для которых Codex запросит уточнение.": "Inbox excerpts appear here when Codex has a question for you.",

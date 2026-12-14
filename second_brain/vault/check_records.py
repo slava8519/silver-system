@@ -433,6 +433,13 @@ def _body_links(
 
 def _check_state_files(root: Path, report: Any, identities: Mapping[str, Sequence[tuple[Path, int, str]]]) -> None:
     """Validate structured JSON state files under Settings/State/."""
+    from ..personalization.api import check as check_preferences
+
+    # This check must still run when only an orphan Markdown card survives.
+    # Do not publish IDs, file names or preferred values in the shared report.
+    for code in sorted(set(check_preferences(root))):
+        report.add(f"personalization.{code}", root / "Settings", 0,
+                   "Проверьте настройки в разделе «Персонализация».")
     base = root / state_store.STATE_DIR
     try:
         storage.inside_vault(root, state_store.STATE_DIR)

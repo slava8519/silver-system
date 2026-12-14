@@ -1,0 +1,305 @@
+import {uiText} from "../shared/i18n.js";
+import {node, el, labelled, button, link, notice, pageHead, svgIcon} from "../shared/dom.js";
+import {obsidianOpenUrl} from "../shared/obsidian.js";
+import {actions, aspects, dateTime, describeError, operations, origins, scopeLabel, states, valueLabel} from "./labels.js";
+import {scopeCode, scopeFields, scopePicker, selectField} from "./controls.js";
+import {previewExample, review} from "./review.js";
+
+const primary = "button button-primary";
+const secondary = "button button-secondary";
+const tabTitles = {
+  active:uiText("Действующие"),
+  proposed:uiText("Предложения"),
+  history:uiText("История")
+};
+
+export function tabFor(item) {
+  if (item.status === "proposed") return "proposed";
+  if (["active", "paused", "needs_review"].includes(item.status)) return "active";
+  return "history";
+}
+
+function modePanel(ctx) {
+  const panel = el("section", {className:"pref-modes", "aria-label":uiText("Режимы работы")});
+  const settings = {enabled:ctx.enabled, proposals:ctx.proposals, learning:ctx.learning};
+  const rows = [
+    ["enabled", uiText("Применять настройки"),
+      uiText("Только в ответах для вас. Пауза останавливает и пополнение."),
+      ["M2 4h12M2 12h12M5 2v4M11 10v4"]],
+    ["proposals", uiText("Предложения из чата"),
+      uiText("Просьбы запомнить попадут во Входящие и ждут вашего решения."),
+      ["M2 2h12v9H8l-4 3v-3H2zM5 5h6M5 8h3"]],
+    ["learning", uiText("Учитывать правки"),
+      uiText("Только отмеченные вами. Две задачи за 30 дней дают повод предложить правило."),
+      ["M2 4l2 2 3-4M2 11l2 2 3-4M9 5h5M9 12h5"]]
+  ];
+  for (const [key, title, description, paths] of rows) {
+    const next = !ctx[key];
+    const question = {
+      enabled: next ? uiText("Включить персонализацию?") : uiText("Приостановить персонализацию?"),
+      proposals: next ? uiText("Принимать предложения из чата?") : uiText("Остановить приём предложений?"),
+      learning: next ? uiText("Учитывать мои правки?") : uiText("Остановить сбор правок?")
+    };
+    const toggle = button("", "pref-switch", () => review(ctx, "configure", null, {
+      settings:{...settings, [key]:next},
+      title:question[key], description:next ? description : ""
+    }));
+    toggle.dataset.mode = key;
+    toggle.setAttribute("role", "switch");
+    toggle.setAttribute("aria-label", title);
+    toggle.setAttribute("aria-checked", String(ctx[key]));
+    toggle.disabled = key !== "enabled" && !ctx.enabled;
+    const state = toggle.disabled && ctx[key] ? uiText("На паузе") : ctx[key] ? uiText("Вкл") : uiText("Выкл");
+    toggle.append(node("span", "", state), el("i", {"aria-hidden":"true"}));
+    panel.append(el("div", {className:"pref-mode"}, el("div", {className:"pref-line"},
+      svgIcon(paths, 18, "pref-icon"), node("strong", "", title), toggle), node("p", "", description)));
+  }
+  return panel;
+}
+
+export function correctionGroup(ctx) {
+  const group = node("section", "work-panel pref-learning");
+  const signals = ctx.signals;
+  const details = el("details", {}, node("summary", "", uiText("Мои правки") + " · " + signals.length));
+  if (ctx.cleaned_at) details.append(node("p", "muted", uiText("Последняя очистка · ") + dateTime(ctx.cleaned_at)));
+  if (!signals.length) details.append(node("p", "muted", uiText("Изменили подачу ответа? Отметьте здесь, как вам удобнее.")));
+  for (const signal of signals) {
+    const row = el("div", {className:"pref-signal"},
+      el("div", {}, node("strong", "", [operations[signal.operation], valueLabel(signal)].join(" · ")),
+        node("p", "muted", [scopeLabel(ctx, signal), dateTime(signal.at), signal.task_id.slice(0, 8)].join(" · "))),
+      button(uiText("Удалить отметку"), "pager-action", () => review(ctx, "clear_signals", signal)));
+    details.append(row);
+  }
+  if (signals.length) details.append(button(uiText("Удалить все отметки"), "pager-action", () => review(ctx, "clear_signals")));
+  if (signals.some(signal => signal.conflict)) {
+    group.append(node("p", "pref-caution", uiText("Правки различаются. Предложение по ним приостановлено.")));
+    details.open = true;
+  }
+  group.append(details);
+  if (ctx.enabled && ctx.learning) {
+    const add = button(uiText("Я изменил подачу"), secondary, () => review(ctx, "signal"));
+    add.dataset.action = "signal";
+    group.append(add);
+  }
+  return group;
+}
+
+function recordDetails(ctx, item) {
+  const details = el("details", {className:"pref-details"}, node("summary", "", uiText("Версия и решения")));
+  const folder = {glossary:"Glossary", workflow:"Workflows"}[item.operation] || "Preferences";
+  const file = "Settings/" + folder + "/" + item.id + ".md";
+  const href = ctx.root ? obsidianOpenUrl({root:ctx.root, path:file}) : obsidianOpenUrl({vault:ctx.vault, file});
+  details.append(node("code", "pref-version", item.id + " · " + item.revision), link(uiText("Открыть в Obsidian"), href, "text-link"));
+  if (item.channel && item.channel !== "owner_web") details.append(node("p", "", uiText("Источник") + " · " + item.channel.toUpperCase()));
+  if (item.replaces) details.append(node("p", "", uiText("Предыдущая версия · ") + item.replaces));
+  if (item.approved_at) details.append(node("p", "", uiText("Подтверждено в панели · ") + dateTime(item.approved_at)));
+  if (item.contract) details.append(node("p", "", uiText("Версия сценария · ") + item.contract));
+  for (const event of item.events || []) {
+    const label = actions[event.action] || {propose:tabTitles.proposed, replace:states.superseded}[event.action] || event.action;
+    details.append(node("p", "", dateTime(event.at) + " · " + label));
+  }
+  return details;
+}
+
+function itemTools(ctx, item) {
+  const tools = node("div", "work-tools");
+  function add(action, label = actions[action], style = secondary, target = item) {
+    const control = button(label, style, () => review(ctx, action, target));
+    control.dataset.action = action;
+    if (!ctx.enabled && ["save", "accept", "resume", "restore"].includes(action)) control.disabled = true;
+    tools.append(control);
+  }
+  if (item.status === "proposed") {
+    add("accept", actions.accept, primary);
+    add("save", uiText("Уточнить область"));
+    add("reject");
+  } else if (item.status === "active" || item.status === "paused") {
+    add("save", uiText("Изменить"));
+    add(item.status === "active" ? "pause" : "resume");
+    add("revoke", actions.revoke, "pager-action");
+  } else if (item.status === "needs_review") {
+    add("save", uiText("Сверить и сохранить"), secondary, {...item, ...item.edited});
+    add("revoke");
+  } else if (tabFor(item) === "history") add("restore");
+  if (!ctx.inbox) add("forget", actions.forget, "pager-action pref-forget");
+  return tools;
+}
+
+function ruleCard(ctx, item) {
+  const status = !ctx.enabled && item.status === "active" ? states.paused : states[item.status];
+  const title = [operations[item.operation], aspects[item.key]].join(" · ");
+  const card = el("article", {className:"pref-card", dataset:{status:item.status, id:item.id}});
+  card.append(el("div", {className:"pref-labels"}, node("span", "pref-tag", status), node("strong", "", scopeLabel(ctx, item)),
+    node("span", "muted", title)), node("h3", "", valueLabel(item)));
+  const origin = origins[item.origin] + (item.signal_count ? " · " + item.signal_count : "");
+  const end = item.valid_until ? uiText("До ") + dateTime(item.valid_until) : uiText("Без срока");
+  card.append(node("p", "muted", [origin, end].join(" · ")));
+  if (item.status === "needs_review") {
+    const edited = item.edited;
+    card.append(node("p", "pref-caution", edited
+      ? uiText("В файле · ") + [scopeLabel(ctx, edited), operations[edited.operation], valueLabel(edited), edited.valid_until && dateTime(edited.valid_until)].filter(Boolean).join(" · ")
+      : uiText("Проверьте карточку и её связи. До сверки правило пропущено.")));
+  }
+  const example = el("details", {}, node("summary", "", uiText("Показать пример")), previewExample(item));
+  const links = el("div", {className:"pref-links"}, example, recordDetails(ctx, item));
+  if (item.status === "active" && ctx.enabled) {
+    links.append(button(uiText("Почему так?"), "pager-action", () => review(ctx, "resolve", item)));
+  }
+  card.append(links, itemTools(ctx, item));
+  return card;
+}
+
+function emptyView(ctx, tab, filters) {
+  if (filters) return node("p", "muted", uiText("По этим фильтрам ничего нет."));
+  if (tab === "proposed") return node("p", "muted", uiText("Нет предложений на проверку. Подтверждение возможно только здесь или во Входящих."));
+  if (tab === "history") return node("p", "muted", uiText("Здесь будут заменённые, отозванные, отклонённые и истёкшие настройки."));
+  if (!ctx.enabled && ctx.items.length) return node("p", "muted", uiText("Чтобы сохранить новую настройку, возобновите персонализацию."));
+  const panel = el("div", {className:"pref-empty"},
+    node("h2", "work-heading", uiText("Как вам удобнее читать ответы?")),
+    node("p", "", uiText("Начните с одного выбора. Например, попросите короткие ответы только для рабочего проекта.")));
+  const cards = node("div", "pref-starters");
+  for (const [operation, caption, paths] of [
+    ["ask", uiText("Выбрать подробность"), ["M2 3h12M2 8h8M2 13h5"]],
+    ["arrivals", uiText("Упорядочить даты"), ["M2 4h12v10H2zM5 2v4M11 2v4M3 8h10"]],
+    ["retrospective", uiText("Начать с рисков"), ["M2 13l6-11 6 11zM8 6v3M8 11v.1"]]
+  ]) {
+    const preset = operation === "retrospective" ? {operation, key:"retrospective.order", value:"risks_first"} : {operation};
+    const control = button("", "pref-starter", () => review(ctx, "save", preset));
+    control.disabled = !ctx.enabled && ctx.items.length > 0;
+    control.dataset.preset = operation;
+    control.append(svgIcon(paths, 22, "pref-icon"), node("strong", "", caption), node("span", "muted", operations[operation]));
+    cards.append(control);
+  }
+  panel.append(cards);
+  return panel;
+}
+
+function renderList(ctx, host, filter) {
+  const scopes = scopePicker(ctx, null, uiText("Все области"));
+  const tasks = selectField("operation", operations, "", uiText("Все задачи"));
+  scopes.value = filter.scope;
+  tasks.value = filter.operation;
+  const navbar = el("nav", {className:"pref-tabs", "aria-label":uiText("Настройки")});
+  const list = el("div", {className:"pref-list"});
+  function update() {
+    filter.scope = scopes.value;
+    filter.operation = tasks.value;
+    const matches = ctx.items.filter(item => (!filter.scope || filter.scope === scopeCode(item)) &&
+      (!filter.operation || filter.operation === item.operation));
+    navbar.replaceChildren();
+    for (const [tab, title] of Object.entries(tabTitles)) {
+      const n = matches.filter(item => tabFor(item) === tab).length;
+      const control = button(title + " · " + n, "", () => {
+        filter.tab = tab;
+        update();
+        navbar.querySelector("[aria-current]")?.focus({preventScroll:true});
+      });
+      control.dataset.tab = tab;
+      if (filter.tab === tab) control.setAttribute("aria-current", "page");
+      navbar.append(control);
+    }
+    const rows = matches.filter(item => tabFor(item) === filter.tab);
+    list.replaceChildren();
+    if (!rows.length) list.append(emptyView(ctx, filter.tab, filter.scope || filter.operation));
+    else {
+      let count = 0;
+      const more = button(uiText("Показать ещё"), secondary, append);
+      function append() {
+        for (const item of rows.slice(count, count + 20)) list.append(ruleCard(ctx, item));
+        count += 20;
+        if (count < rows.length) list.append(more);
+        else more.remove();
+      }
+      append();
+    }
+  }
+  ctx.selected = () => ({...scopeFields(scopes.value), operation:tasks.value || "ask"});
+  scopes.addEventListener("change", update);
+  tasks.addEventListener("change", update);
+  const filters = el("div", {className:"pref-filters"}, labelled(uiText("Область"), scopes), labelled(uiText("Задача"), tasks));
+  host.append(el("div", {className:"pref-bar"}, navbar, filters), list);
+  update();
+}
+
+function savedMessage(result) {
+  if (result?.status === "proposed") return uiText("Предложение ждёт вашего решения.");
+  if (result?.status === "forgotten") return uiText("Связанные записи удалены.");
+  if (result?.status === "recorded") return uiText("Правка учтена.");
+  return uiText("Изменения сохранены.");
+}
+
+export async function personalizationPage(view, params, api) {
+  const {name, root, binding} = await api("planning-vault");
+  const request = (endpoint, payload = {}) => api("personalization/" + endpoint, payload, binding);
+  const filter = {scope:"", operation:"", tab:Object.hasOwn(tabTitles, params.get("view")) ? params.get("view") : "active"};
+  async function refresh(action = "", result = null) {
+    try {
+      const data = await request("view");
+      const updated = data.items.find(row => row.id === result?.id);
+      if (updated && ["save", "accept", "signal", "restore"].includes(action)) {
+        filter.tab = tabFor(updated);
+        if (filter.scope && filter.scope !== scopeCode(updated)) filter.scope = "";
+        if (filter.operation && filter.operation !== updated.operation) filter.operation = "";
+      }
+      const ctx = {...data, vault:name, root, request, refresh};
+      const why = button(uiText("Почему так?"), secondary, () => review(ctx, "resolve", ctx.selected()));
+      const add = button(uiText("Добавить настройку"), primary, () => review(ctx, "save", ctx.selected()));
+      add.prepend(svgIcon(["M2 8h12M8 2v12"], 16, "pref-icon"));
+      add.dataset.action = "new";
+      why.dataset.action = "resolve";
+      const head = pageHead(name, uiText("Персонализация"), why, add);
+      head.classList.add("pref-head");
+      view.replaceChildren(head, modePanel(ctx));
+      const paused = !ctx.enabled && ctx.items.length > 0;
+      add.disabled = paused;
+      if (paused) view.append(node("p", "pref-caution", uiText("Персонализация на паузе. Чтобы создавать и принимать настройки, включите их применение.")));
+      if (ctx.issues.length) view.append(el("p", {className:"pref-caution"}, uiText("Есть записи, требующие сверки. "), link(uiText("Проверить хранилище"), "#check", "text-link")));
+      if (ctx.learning || ctx.signals.length) view.append(correctionGroup(ctx));
+      const host = node("section", "work-panel pref-library");
+      renderList(ctx, host, filter);
+      view.append(host);
+      const extras = el("div", {className:"pref-extras"}, node("strong", "", uiText("Для направления или проекта")));
+      for (const [operation, label] of [["glossary", uiText("Добавить термин")], ["workflow", uiText("Создать сценарий")]]) {
+        const create = button(label, "pager-action", () => review(ctx, "save", {...ctx.selected(), operation}));
+        create.dataset.action = operation;
+        create.disabled = paused;
+        extras.append(create);
+      }
+      view.append(extras);
+      if (result) {
+        const saved = el("span", {role:"status", className:"pref-saved"});
+        head.querySelector(".work-vault").append(saved);
+        saved.textContent = " · " + savedMessage(result);
+        const row = updated && [...view.querySelectorAll(".pref-card")].find(card => card.dataset.id === updated.id);
+        const target = row || (action === "configure" ? view.querySelector("[data-mode=enabled]") : host);
+        if (target === row || target === host) target.tabIndex = -1;
+        target.focus({preventScroll:true});
+      }
+    } catch (error) {
+      view.replaceChildren(notice(describeError(error)), button(uiText("Повторить"), secondary, () => refresh()));
+    }
+  }
+  await refresh();
+}
+
+export async function proposalInbox(view, api, binding) {
+  const request = (endpoint, payload = {}) => api("personalization/" + endpoint, payload, binding);
+  const panel = node("section", "work-panel pref-library");
+  view.append(panel);
+  async function refresh(action, result) {
+    try {
+      const data = await request("proposals");
+      const ctx = {...data, request, refresh, inbox:true};
+      panel.hidden = !data.items.length && !result;
+      panel.replaceChildren(el("div", {className:"pref-bar"}, node("h2", "work-heading", uiText("Предложения по персонализации")),
+        link(uiText("Все настройки"), "#personalization?view=proposed", "text-link")));
+      if (!data.enabled && data.items.length) panel.append(node("p", "pref-caution", uiText("Персонализация на паузе. Чтобы создавать и принимать настройки, включите их применение.")));
+      if (result) panel.append(el("p", {role:"status", className:"pref-saved"}, savedMessage(result)));
+      for (const item of data.items) panel.append(ruleCard(ctx, item));
+    } catch (error) {
+      panel.hidden = false;
+      panel.replaceChildren(notice(describeError(error)), button(uiText("Повторить"), secondary, () => refresh()));
+    }
+  }
+  await refresh();
+}

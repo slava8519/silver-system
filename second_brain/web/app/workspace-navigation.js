@@ -35,6 +35,7 @@ export function parentView(hash) {
       if (["template", "edit-template"].includes(id)) return "#reports/templates";
       if (["series-detail", "new-series"].includes(id)) return "#reports/series";
       return id || query ? "#reports" : "#overview";
+    case "personalization": return query ? "#personalization" : "#overview";
     case "gateway": return query ? "#gateway" : "#overview";
     case "map": return query ? "#map" : "#overview";
     case "activity": return "#overview";

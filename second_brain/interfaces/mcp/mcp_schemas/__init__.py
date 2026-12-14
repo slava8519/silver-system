@@ -31,6 +31,7 @@ from .mcp_tools_overview import (
     tool_vault_search,
 )
 from .mcp_tools_people import tool_people_manage, tool_people_read
+from .mcp_tools_personalization import tool_personalization_manage, tool_personalization_read
 from .mcp_tools_planning import (
     tool_okr_manage,
     tool_okr_read,
@@ -84,6 +85,8 @@ def tool_definitions() -> list[dict[str, Any]]:
         tool_okr_read(),
         tool_report_read(),
         tool_vault_inspect(),
+        tool_personalization_read(),
+        tool_personalization_manage(),
         tool_open_web(),
     ]
     for tool in tools:

@@ -17,6 +17,7 @@ else:
 DEPENDENCIES = {
     "core": set(),
     "gateway": {"core"},
+    "personalization": {"core"},
     "catalog": {"core"},
     "work": {"catalog", "core"},
     "people": {"catalog", "core"},
@@ -27,7 +28,7 @@ DEPENDENCIES = {
     "projects": {"core", "inbox", "okr", "people", "planning", "project_records", "work"},
     "search": {"catalog", "core", "inbox", "people", "planning", "project_records"},
     "reports": {"core", "planning", "project_records", "search"},
-    "vault": {"core", "inbox", "okr", "people", "planning", "project_records", "projects", "reports", "search"},
+    "vault": {"core", "personalization", "inbox", "okr", "people", "planning", "project_records", "projects", "reports", "search"},
 }
 NARROW_FACADES = {"inbox.receipts_api", "okr.readiness_api", "people.index_api", "planning.work_api", "projects.card_api"}
 

@@ -1,5 +1,8 @@
 // Product interface copy (common). Keys are fixed Russian UI messages.
+import {personalizationMessages} from "./personalization.en.js";
+
 export const commonMessages = {
+  ...personalizationMessages,
   "Сводка неполная. Часть записей не удалось проверить.": "This overview is incomplete. Some records could not be checked.",
   "Ключевой результат не входит в выбранный план.": "This key result does not belong to the selected plan.",
   "Предложения недоступны": "Suggestions unavailable",

@@ -34,11 +34,25 @@ class UnsupportedSchema(ValueError):
 
 def inside_vault(root: str | Path, relative: str | PurePath) -> Path:
     path = Path(root)
-    for part in Path(relative).parts:
+    rel = Path(relative)
+    if rel.anchor or ".." in rel.parts:
+        raise ValueError("Нужен относительный путь внутри хранилища.")
+    for part in rel.parts:
         path = path / part
         if path.is_symlink():
             raise ValueError(f"Символическая ссылка в пути хранилища: {path}")
     return path
+
+
+def is_personalization_path(relative: str | PurePath) -> bool:
+    """Keep local settings out of ordinary Markdown discovery and source lookups."""
+    parts = PurePath(relative).parts
+    if len(parts) < 2 or parts[0].rstrip(" .").casefold() != "settings":
+        return False
+    folder = parts[1].rstrip(" .").casefold()
+    if folder == "state":
+        return len(parts) >= 3 and parts[2].rstrip(" .").casefold() == "preferences"
+    return folder in {"preferences", "glossary", "workflows"}
 
 
 @contextmanager
@@ -306,11 +320,15 @@ def markdown_newline(body: str, header: bytes) -> str:
 def walk_markdown(root: str | Path, folders: Iterable[str]) -> Iterator[Path]:
     root = Path(root).resolve()
     for folder in folders:
+        if is_personalization_path(folder):
+            continue
         start = inside_vault(root, folder)
         if not start.is_dir():
             continue
         for current, directories, files in os.walk(start):
-            directories[:] = sorted(d for d in directories if not (Path(current) / d).is_symlink())
+            parent = Path(current)
+            directories[:] = sorted(d for d in directories if not (parent / d).is_symlink()
+                                    and not is_personalization_path((parent / d).relative_to(root)))
             for name in sorted(files):
                 path = Path(current) / name
                 if path.suffix.lower() != ".md" or path.is_symlink() or not path.is_file():

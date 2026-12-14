@@ -78,9 +78,9 @@ def _states(root: Path, base: str, buckets: dict[str, str]) -> StateStamps:
     if not directory.is_dir():
         return result
     for kind, bucket in buckets.items():
-        # Owner profile and receipts are not searchable records. A shared
+        # Owner profile, preferences and receipts are not searchable records. A shared
         # catalogue must still notice all other changes regardless of query scope.
-        if kind in {"owner", "receipt"}:
+        if kind in {"owner", "receipt", "preference"}:
             continue
         folder = directory / bucket
         if folder.is_symlink() or not folder.is_dir():

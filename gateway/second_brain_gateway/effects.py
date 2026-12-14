@@ -14,7 +14,7 @@ from .policy import digest
 
 Json = dict[str, Any]
 # Hash of the complete direct tools/list, including field types, defaults and descriptions.
-CONTRACT = "3f1cd848a458604411618f52afb1cc33bd2fb7db4e5803a8584def3ab1f0913e"
+CONTRACT = "3a1cbbdce3285affd7ceb134635a0c0f3007dc0318f21ec457c56e8bfc0552a2"
 _BASIC = {"vault_overview": "read", "vault_search": "read", "read_lines": "read",
           "record_get": "read", "open_web": "web"}
 _PEOPLE = "list show teams team_show org_tree org_chain evidence review_packet"
@@ -47,6 +47,8 @@ _ROWS = {
     "report_manage": (_REPORT, "save edit finalize", "templates series weekly_review"),
     "vault_inspect": ("check verify_citations find_references rename_preview delete_preview", "", ""),
     "vault_check": ("verify_citations", "refresh_all rebuild init install_skills", "check"),
+    "personalization_read": ("resolve preview receipt", "", ""),
+    "personalization_manage": ("", "propose", ""),
 }
 ACTIONS = {name: {action: kind for kind, group in zip(("read", "write", "mixed"), groups)
                   for action in group.split()} for name, groups in _ROWS.items()}

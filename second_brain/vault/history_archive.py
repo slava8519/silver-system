@@ -196,7 +196,8 @@ def _portable(root: Path, text: str, cache: ReadCache) -> bool:
     for match in _WIKI.finditer(text):
         target, marker, fragment = match[1].split("|", 1)[0].partition("#")
         parts = target.split("/")
-        if len(parts) < 2 or any(not p or p.startswith(".") or "\\" in p for p in parts):
+        if (len(parts) < 2 or any(not p or p.startswith(".") or "\\" in p for p in parts)
+                or storage.is_personalization_path(target)):
             return False
         try:
             path = storage.inside_vault(root, target)
@@ -388,6 +389,7 @@ def _reviewed_entries(root: Path, source: Path, record: Record, lines: list[str]
         if name == "sourceFooter":
             target = item["target"]
             if (not isinstance(target, str) or not target or "\\" in target or Path(target).is_absolute()
+                    or storage.is_personalization_path(target)
                     or any(not p or p.startswith(".") for p in target.split("/"))):
                 raise ValueError("Укажите путь к источнику внутри хранилища.")
             path = storage.inside_vault(root, target)

@@ -61,6 +61,14 @@ class OverviewPageTests(unittest.TestCase):
         with TemporaryDirectory() as profile:
             self.browser_html("reports/new", profile, "report-source-draft.mjs")
 
+    def test_personalization_review_in_chromium(self) -> None:
+        for name in ("Work", "Home", "Perfumery"):
+            direction = storage.read_record(storage.create(self.root, "direction", name))["id"]
+            storage.create(self.root, "project", name + " project", direction=direction)
+        with TemporaryDirectory() as profile:
+            self.browser_html("personalization", profile, "personalization.mjs")
+        self.assertFalse(self.get("/api/inbox")["items"])
+
     def test_gateway_source_controls_in_chromium(self) -> None:
         env = storage.read_record(storage.create(
             self.root, "note", "Сборка", "## Источники\n- mcp: logs\n- mcp: not-in-profile", aliases=["environment/v1"],

@@ -9,12 +9,13 @@ IDENTIFIER = re.compile(r"[a-z][a-z0-9-]{0,31}")
 TOOL_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,55}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 _ERROR = "invalid_manifest"
-LOCAL_TOOLS = frozenset({
+_PREVIOUS_LOCAL_TOOLS = frozenset({
     "vault_overview", "vault_search", "read_lines", "record_get", "record_write", "record_lifecycle",
     "inbox_read", "inbox_manage", "people_read", "people_manage", "project_updates", "plan_read",
     "plan_gantt", "task_manage", "okr_read", "okr_manage", "report_read", "report_manage",
     "vault_inspect", "vault_check", "open_web",
 })
+LOCAL_TOOLS = _PREVIOUS_LOCAL_TOOLS | {"personalization_read", "personalization_manage"}
 
 
 def _keys(row: object, fields: set[str]) -> None:
@@ -40,7 +41,7 @@ def _integer(value: object, maximum: int, minimum: int = 1) -> None:
         raise ValueError(_ERROR)
 
 
-def validate(manifest: dict[str, Any]) -> None:
+def validate(manifest: dict[str, Any], *, stored: bool = False) -> None:
     """Fail closed on unknown fields, including accidental full configuration payloads."""
     fields = {"profile", "revision", "groups", "sources"}
     local = type(manifest) is dict and "version" in manifest
@@ -50,8 +51,12 @@ def validate(manifest: dict[str, Any]) -> None:
             raise ValueError(_ERROR)
         _keys(manifest["local"], {"tools", "modes"})
         names = manifest["local"]["tools"]
-        if (type(names) is not list or len(names) != len(LOCAL_TOOLS)
-                or not all(type(name) is str for name in names) or set(names) != LOCAL_TOOLS):
+        if type(names) is not list or not all(type(name) is str for name in names):
+            raise ValueError(_ERROR)
+        # A previous installation must still be inspectable during prepare.
+        # Publication and transport admission both require the current catalog.
+        tools = frozenset(names)
+        if len(names) != len(tools) or not (tools == LOCAL_TOOLS or stored and tools == _PREVIOUS_LOCAL_TOOLS):
             raise ValueError(_ERROR)
         if manifest["local"]["modes"] not in (["daily"], ["daily", "investigation"]):
             raise ValueError(_ERROR)

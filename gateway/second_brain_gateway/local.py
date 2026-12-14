@@ -76,6 +76,8 @@ class LocalSession:
         self.protocol: str | None = None
         self.client_protocol: str | None = None
         self.starts = self.catalog_reads = 0
+        if restricted:
+            tools = [tool for tool in tools if tool["name"] == "record_get"]
         self._catalog = _encode(tools)
         self._names = frozenset(t["name"] for t in tools)
         self._queue: deque[_Job] = deque()

@@ -1505,6 +1505,7 @@ export const CANONICAL_CSS_FILES = [
   "intake/intake-people.css",
   "map/relation-map.css",
   "overview/overview.css",
+  "personalization/panel.css",
   "reports/reports.css",
   "shared/editor.css",
   "tokens.css",
@@ -2043,7 +2044,7 @@ test("frontend CSS custom properties, !important, raw hex, dead CSS classes, and
   assert.deepEqual(darkThemeLeaks, [], `Dark theme selectors must be scoped inside @media screen: ${JSON.stringify(darkThemeLeaks)}`);
 
   const cssLayout = await findCssConsolidationViolations(WEB_DIR);
-  assert.equal(cssLayout.actualCount, 12, `Expected strictly 12 CSS files, found ${cssLayout.actualCount}`);
+  assert.equal(cssLayout.actualCount, 13, `Expected strictly 13 CSS files, found ${cssLayout.actualCount}`);
   assert.deepEqual(cssLayout.extraCssFiles, [], `Unexpected CSS files: ${JSON.stringify(cssLayout.extraCssFiles)}`);
   assert.deepEqual(cssLayout.missingCssFiles, [], `Missing canonical CSS files: ${JSON.stringify(cssLayout.missingCssFiles)}`);
   assert.deepEqual(cssLayout.nonCanonicalBreakpoints, [], `Non-canonical @media width breakpoints: ${JSON.stringify(cssLayout.nonCanonicalBreakpoints)}`);
