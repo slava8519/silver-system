@@ -62,6 +62,10 @@ class PackageBuildTests(unittest.TestCase):
                     text = (root / "AGENTS.md").read_text(encoding="utf-8")
                     self.assertLessEqual(len(text.encode("utf-8")), 4608)
                     self.assertIn(before_write, text)
+                    source_rules = (("общей ссылки", "путь и строку", "полные ID") if language == "ru"
+                                    else ("one reference", "path and line", "full IDs"))
+                    for rule in source_rules:
+                        self.assertIn(rule, text)
                     self.assertIn("SKILL.md", text)
                     meetings, okrs = text.split("\n- OKR (brain-plan)")
                     for token in ("brain-overview", "ifUnverified", "ifComplete", "meetingDateLine",
