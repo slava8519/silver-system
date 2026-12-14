@@ -24,6 +24,23 @@ async function viewport(width, height) {
   await command("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor:1, mobile:false});
   await assertViewportWidth(command, width);
 }
+async function desktopHeader() {
+  for (const width of [681, 900, 1200]) await viewport(width, 960);
+  const style = "document.querySelector('#workspace-nav').style";
+  await evaluate(style + ".letterSpacing='2px'");
+  try {
+    for (const width of [1201, 1250, 1440, 1441, 1536, 1760]) {
+      await viewport(width, 960);
+      assert.ok(await evaluate(`[...document.querySelectorAll('#workspace-nav a, .palette-trigger, .language-switch')].every(link => {
+        const r = link.getBoundingClientRect();
+        return r.width > 0 && r.left >= 0 && r.right <= document.documentElement.clientWidth
+          && link.scrollWidth <= link.clientWidth && document.elementFromPoint(r.x+r.width/2, r.y+r.height/2)?.closest('a,button') === link;
+      })`), "All header links and controls fit with wide text at " + width);
+    }
+  } finally {
+    await evaluate(style + ".removeProperty('letter-spacing')");
+  }
+}
 async function capture(file) {
   if (!process.env.SB_PREFERENCE_SHOTS) return;
   await delay(100);
@@ -56,7 +73,7 @@ const cards = "document.querySelectorAll('.pref-card').length";
 try {
   await command("Page.navigate", {url});
   await until(element(".pref-starters"));
-  for (const width of [1201, 1441, 1536]) await viewport(width, 960);
+  await desktopHeader();
   await viewport(1366, 880);
   await click(".theme-switch");
   await capture("first-run");
@@ -130,6 +147,7 @@ try {
   await click(".theme-switch");
   await command("Page.navigate", {url:new URL("/en/#personalization", url).href});
   await until("document.querySelector('h1')?.textContent==='Personalization'");
+  await desktopHeader();
   await viewport(1201, 960);
   await viewport(360, 820);
   assert.doesNotMatch(await evaluate("document.querySelector('.pref-library').innerText"), /[а-яё]/i);
