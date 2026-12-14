@@ -238,6 +238,8 @@ For an Inbox original, cite `Sources/Originals/<SHA-256>.txt` or `.md` and a lin
 
 In **Templates**, specify the reader, rules for choosing material and document structure. Saving an edit creates a new version. Each issue records the version used. For a series, choose a template, cadence and start date. Its page shows the next period and earlier issues. To automate preparation, copy the scheduling prompt to Codex and choose the time and time zone. [Series, schedules and template versions](../.agents/skills/brain-report/references/formats.md)
 
+One-off reports go to `Reports/`. Each series gets its own folder under `Reports/Collections/`, named `Series-<series ID>` by default. To name the folder, set the `collection` field in the series file under `Settings/Formats/ReportSeries/`. Use a unique English name of up to 96 letters, digits, hyphens or underscores starting with a letter. `WeeklyReviews` is reserved for weekly reviews of closed plans. New issues use the selected folder. Previous issues keep their paths.
+
 The report example includes a database recovery digest, a pre-trip agenda and a cedar trial report. In the 16–22 November digest the measurement took place on 19 November. The next step was agreed on 23 November. **Data as of** records how current the evidence is independently of the reporting period. Expand the sources to compare the measurement with its target. The issue links to version one of the template. Open version two to see the revised rule for numeric comparisons.
 
 ```sh
@@ -249,7 +251,7 @@ python3 -m second_brain --vault local/ReportsLab work --port 8775
 
 ## Weekly review
 
-Ask Codex, **“In GanttLab, write a review for 16–22 November from the closed План недели. Save it with links to the Gantt chart and the records.”** The issue appears in Obsidian under `Reports/`. You can also open it from **About the plan** in the closed Gantt chart.
+Ask Codex, **“In GanttLab, write a review for 16–22 November from the closed План недели. Save it with links to the Gantt chart and the records.”** The new issue appears in Obsidian under `Reports/Collections/WeeklyReviews/`. You can also open it from **About the plan** in the closed Gantt chart.
 
 Each statement in **Events of the week** links to a dated entry or confirmed completion. **At closure** shows what was known about each task when the plan closed. A Gantt link selects the relevant row. A Source link opens its evidence, and Markdown links open the records in Obsidian. Set the title and grouping of future issues in `Settings/Formats/Weekly.md`. [Weekly review skill and commands](../.agents/skills/brain-weekly-review/SKILL.md)
 

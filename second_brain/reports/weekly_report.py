@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 
 from ..core import brief, storage
 from ..planning.api import Planning
+from .report_formats import WEEKLY_COLLECTION
 from .weekly_evidence import (
     Snapshot, WeeklyEvidence, WeeklyFact, WeeklySource, WeeklyWarning, review_period, build_weekly_evidence,
 )
@@ -348,9 +349,9 @@ def weekly_review(root: Path | str, plan_id: str, *, start: str | None = None, e
         previous_issue, old = _prior_issue(root, issues, data, previous)
         if previous_issue and old:
             data["facts"] += _changes(old, data["facts"])
-        folder = storage.inside_vault(root, "Reports")
-        if not folder.is_dir():
+        if not storage.inside_vault(root, "Reports").is_dir():
             raise ValueError("Для обзора нужна папка Reports в выбранном хранилище.")
+        folder = storage.inside_vault(root, Path("Reports/Collections") / WEEKLY_COLLECTION)
         warnings = brief.page(data["warnings"], limit, offset if warnings_only else 0)
         detail = {"id": issue_id, "planId": plan_id, "title": title, "start": data["start"],
                   "end": data["end"], "timezone": data["timezone"], "closedAt": data["closedAt"],
@@ -364,7 +365,8 @@ def weekly_review(root: Path | str, plan_id: str, *, start: str | None = None, e
                       "plan_id": plan_id, "period_start": data["start"], "period_end": data["end"],
                       "timezone": data["timezone"], "closed_at": data["closedAt"]}
             body = _render(root, folder, title, data, format_, previous_issue, origin)
-            path = storage.publish_record(root, fields, body, kinds={_REPORT_TYPE: "Reports"})
+            folder.mkdir(parents=True, exist_ok=True)
+            path = storage.publish_record(root, fields, body, kinds={_REPORT_TYPE: folder.relative_to(root).as_posix()})
             return {**detail, "path": path.relative_to(root).as_posix(), "total": len(data["facts"]),
                     "saved": True, "replayed": False}
         path = folder / (storage.safe_filename(title) + ".md")

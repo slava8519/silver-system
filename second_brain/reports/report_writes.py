@@ -22,7 +22,7 @@ from .report_content import (
 from .report_formats import (
     ISSUE_FIELDS, SERIES, SERIES_FIELDS, Result, Row, Sources, boundary, catalog_records, checked_id,
     checked_text, content_hash, day, freeze_builtin, period_index, record_bytes, request_identity,
-    series_schedule, template_record, version_number,
+    series_folder, series_schedule, template_record, version_number,
 )
 from .weekly_report import issue_catalog
 
@@ -141,7 +141,8 @@ def save_issue(root: Path | str, *, title: str, body: str, template_id: str, tem
         elif retry_revision:
             raise storage.ConflictError("Сохранённый выпуск больше не найден. Проверьте карточку перед повтором.")
         if series_id is not None:
-            series = catalog_records(root, SERIES, "report_series", SERIES_FIELDS).get(series_id)
+            records = catalog_records(root, SERIES, "report_series", SERIES_FIELDS)
+            series = records.get(series_id)
             if series is None:
                 raise FileNotFoundError("Серия не найдена.")
             anchor, cadence = series_schedule(series)
@@ -150,6 +151,7 @@ def save_issue(root: Path | str, *, title: str, body: str, template_id: str, tem
             index = period_index(anchor, cadence, first)
             if last != boundary(anchor, cadence, index + 1) - timedelta(days=1):
                 raise ValueError("Конец периода должен совпадать с календарём серии.")
+            folder = series_folder(root, series, records)
         selected = template_record(root, template_id, version, language, template_revision)[0]
         if template_revision is not None and template_revision != selected["revision"]:
             raise storage.ConflictError("Файл выбранной версии шаблона изменился. Проверьте текст перед сохранением.")
@@ -167,7 +169,7 @@ def save_issue(root: Path | str, *, title: str, body: str, template_id: str, tem
                   **({"as_of": as_of} if as_of is not None else {}),
                   **({"series_id": series_id} if series_id else {}),
                   **({"period_start": start, "period_end": end} if start is not None else {})}
-        rendered = render_issue(root, body, template, evidence, language or storage.vault_language(root))
+        rendered = render_issue(root, body, template, evidence, language or storage.vault_language(root), folder=folder)
         if not draft:
             fields["finalized_hash"] = approval_hash_v2(fields, rendered, evidence)
         if previous is not None:
@@ -176,7 +178,9 @@ def save_issue(root: Path | str, *, title: str, body: str, template_id: str, tem
             fields["draft_attempt"] = draft_attempt
             fields["draft_write_hash"] = sha256(record_bytes(fields, rendered)).hexdigest()
         if previous is None:
-            path, after_bytes = storage.prepare_record_bytes(root, fields, rendered, kinds={"report_issue": "Reports"})
+            folder.mkdir(parents=True, exist_ok=True)
+            path, after_bytes = storage.prepare_record_bytes(
+                root, fields, rendered, kinds={"report_issue": folder.relative_to(root).as_posix()})
         else:
             after_bytes = record_bytes(fields, rendered)
         _publish_issue(root, identifier, path, previous, after_bytes, expected_state, evidence)
