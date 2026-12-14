@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from ..core.event_calendar import remap_event_basis
 from ..core import evidence, state_store, storage
 from ..core.text_utils import require_line
 from ..planning.api import Gantt, GanttGroups, group_card_id, validate_due, work_events
@@ -38,6 +39,8 @@ def _marker(event: dict[str, Any]) -> dict[str, Any]:
     # File renames and shifted line numbers preserve the stable ID and passage fingerprint.
     refs = [[source.get(k) for k in ("id", "ref", "quote", "section")] for source in event["sources"]]
     data = [event["text"], event.get("date"), event.get("author"), refs]
+    if event.get("dateEvidence"):
+        data.append(event["dateEvidence"])
     return {"entry": _entry_id(event), "digest": hashlib.sha256(json.dumps(data).encode()).hexdigest()}
 
 
@@ -55,7 +58,7 @@ def _verified(root: Path, fact: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("Укажите строку источника для факта.")
     result["date"] = validate_due(fact.get("date"))
     if result["date"]:
-        evidence.require_event_date(result["date"], result["sources"])
+        evidence.require_event_date(result["date"], result["sources"], result.get("date_basis"), root=root)
     return result
 
 
@@ -96,6 +99,8 @@ class _Card:
                 "sources": fact["sources"]}
         if field == "latest":
             data["date"] = fact["date"]
+            if fact.get("date_basis"):
+                data["date_basis"] = fact["date_basis"]
         if entry_id:
             data["entryId"] = entry_id
         if self.stream:
@@ -137,25 +142,28 @@ class _Card:
 
     def corroborate(
         self, row: dict[str, Any], event: dict[str, Any], additional: list[dict[str, Any]],
-        date: str | None,
+        date: str | None, fact: dict[str, Any],
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         identifier = _entry_id(event)
         if not identifier or event.get("manual") or event.get("protected") or event.get("author") != "ai":
             raise storage.ConflictError("Дополнение оснований защищённого события требует согласования.")
         if len(event["sources"]) + len(additional) > 8:
             raise ValueError("У события уже исчерпан лимит в восемь источников.")
+        basis = event.get("dateEvidence")
+        if date and fact.get("date_basis") and not basis:
+            basis = remap_event_basis(fact["date_basis"], fact["sources"], [*event["sources"], *additional])
         if self.stream:
             path, before, record, header = streams.load_stream_card(self.root, self.id)
             entries = streams.load_entries_state(self.root, record)
             if identifier not in entries or record["revision"] != row["revision"]:
                 raise storage.ConflictError("Событие отсутствует в рабочей версии карточки.")
             sources = [*entries[identifier]["sources"], *(streams.verify_source(self.root, ref) for ref in additional)]
-            body, state = streams.redate_event(self.root, path, record, entries, identifier, date, sources)
+            body, state = streams.redate_event(self.root, path, record, entries, identifier, date, sources, date_basis=basis)
             target, old, updated = state_store.prepare_domains(self.root, self.kind, self.id, {"entries": state})
             storage.publish_transaction(self.root, [(path, before, header + body.encode()), (target, old, updated, path)])
             row = self.read()
         else:
-            merged = {"date": date, "sources": [*event["sources"], *additional]}
+            merged = {"date": date, "date_basis": basis, "sources": [*event["sources"], *additional]}
             row = self.edit(row, merged, "latest", event["text"], entry_id=identifier)
         saved = [e for e in row["latest"] if _entry_id(e) == identifier]
         if (len(saved) != 1 or saved[0]["text"] != event["text"] or saved[0]["date"] != date
@@ -242,17 +250,35 @@ def _visible(card: _Card, fact: dict[str, Any], text: str) -> bool:
         offset += len(page["items"])
 
 
+def _permissions(root: Path, target: dict[str, Any], rule: dict[str, Any]) -> list[str]:
+    if "contextProjectId" not in target:
+        scope = "project_fields" if target["kind"] == "project" or target.get("project") else "direction_fields"
+        return list(rule[scope])
+    directions = list(storage.record_headers(root, ("direction",), {target["targetDirectionId"]}))
+    if len(directions) != 1:
+        raise ValueError("Проверьте направление КР.")
+    destination = Routing(root).rule(directions[0])
+    if destination.get("error"):
+        raise ValueError(destination["error"])
+    allowed = [field for field in rule["project_fields"] if field in destination["direction_fields"]]
+    if "event" not in allowed:
+        raise ValueError("Проверьте разрешение на события в правилах исходного проекта и направления КР.")
+    return allowed
+
+
 def _sync(
     root: Path, target: dict[str, Any], fact: dict[str, Any], rule: dict[str, Any],
     routes: LinkedTargets, reflected: dict[str, str],
 ) -> dict[str, Any]:
     members = routes.resolve(target)
     result = {**identity(target), "history": "existing", "summary": "unchanged"}
+    if "contextProjectId" in target:
+        result.update(contextProjectId=target["contextProjectId"], targetDirectionId=target["targetDirectionId"])
     if target.get("closed"):
         return {**result, "history": "closed"}
     card = _Card(root, target)
     origin = card.stream and card.id == routes.origin
-    allowed = rule["project_fields" if card.kind == "project" or target.get("project") else "direction_fields"]
+    allowed = _permissions(root, target, rule)
     if not origin and "event" not in allowed:
         return {**result, "history": "not_permitted", "summary": "not_permitted"}
     row = card.read()
@@ -290,7 +316,7 @@ def _sync(
         result.update(history="added")
     elif additional or restore_date:
         date = fact["date"] if restore_date else event.get("date")
-        row, event = card.corroborate(row, event, additional, date)
+        row, event = card.corroborate(row, event, additional, date, fact)
         if restore_date:
             result.update(date_restored=date)
         result.update(sources_added=len(additional))

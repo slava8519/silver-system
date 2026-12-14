@@ -376,13 +376,13 @@ def budget_paged_list(
 def _compact_task_entry(entry: Mapping[str, Any]) -> dict[str, Any]:
     row: dict[str, Any] = {
         k: entry[k]
-        for k in ("id", "entryId", "date", "line", "manual", "author")
+        for k in ("id", "entryId", "date", "line", "manual", "author", "dateEvidence")
         if k in entry and entry[k] is not None
     }
     if isinstance(entry.get("text"), str):
         row["text"] = mcp_compact.clip_text(entry["text"], 260)
     if entry.get("sources"):
-        row["sources"] = mcp_compact.compact_sources(entry["sources"])
+        row["sources"] = mcp_compact.compact_entry_sources(entry)
     return row
 
 

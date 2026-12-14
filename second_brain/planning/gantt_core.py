@@ -366,7 +366,7 @@ def _check_ai_event(
     sources = entry["sources"]
     if entry["date"]:
         if not (accepted and previous.get("date") == entry["date"]):
-            require_event_date(entry["date"], sources)
+            require_event_date(entry["date"], sources, entry.get("dateEvidence"), root=root)
     if entry_id is None:
         protected = {e["id"] for e, _, _ in entries if e["manual"]}
         live = {e["id"] for e, _, _ in entries}
@@ -431,6 +431,11 @@ def write_entry(
         is_managed_old = old is not None and (lines[old[1]].startswith(GANTT_OPEN) or (entry_id in gantt_state))
         existing_id = entry_id if (old is None or is_managed_old) else None
         entry.update(id=existing_id or str(uuid.uuid4()), date=validate_due(data.get("date", previous.get("date"))))
+
+        if actor == "ai" and data.get("date_basis") is not None:
+            if not entry["date"]:
+                raise ValueError("Укажите подтверждённую дату вместе с основанием.")
+            entry["dateEvidence"] = data["date_basis"]
 
     def same_as(candidate: Mapping[str, Any]) -> bool:
         return (candidate["text"] == text and candidate["author"] == actor

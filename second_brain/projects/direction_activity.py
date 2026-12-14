@@ -162,7 +162,7 @@ def period_events(
                         "manual": bool(item.get("manual")),
                         "sources": resolve_sources(resolved_root, item.get("sources")),
                     }
-                    for key in ("author", "provenance", "protected", "acceptedByOwner"):
+                    for key in ("author", "provenance", "protected", "acceptedByOwner", "dateEvidence"):
                         if key in item:
                             row[key] = item[key]
                     brief.clip_fields(row, ("text",))
@@ -182,7 +182,7 @@ def period_events(
                     "manual": bool(ev.get("manual")),
                     "sources": resolve_sources(resolved_root, ev.get("sources")),
                 }
-                for key in ("entryId", "author", "provenance", "protected", "acceptedByOwner"):
+                for key in ("entryId", "author", "provenance", "protected", "acceptedByOwner", "dateEvidence"):
                     if key in ev:
                         ev_row[key] = ev[key]
                 if ev.get("archiveId"):

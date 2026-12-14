@@ -501,7 +501,7 @@ def _expand_single_action(
             act["field"] = raw_action.get("field") or "next_step"
             act["value"] = raw_action.get("value")
         else:
-            for opt in ("text", "date", "summary", "sources", "fact_key", "targets", "personal", "visibility"):
+            for opt in ("text", "date", "date_basis", "summary", "sources", "fact_key", "targets", "personal", "visibility"):
                 if raw_action.get(opt) is not None:
                     act[opt] = raw_action[opt]
         return [act]
@@ -528,7 +528,7 @@ def _expand_single_action(
             act["field"] = raw_action.get("field")
             act["value"] = raw_action.get("value")
         else:
-            for opt in ("text", "date", "summary", "sources", "fact_key", "targets", "personal", "visibility"):
+            for opt in ("text", "date", "date_basis", "summary", "sources", "fact_key", "targets", "personal", "visibility"):
                 if raw_action.get(opt) is not None:
                     act[opt] = raw_action[opt]
         return [act]

@@ -12,6 +12,8 @@ from .capture import Capture as Capture
 from .capture import CaptureTooLarge as CaptureTooLarge
 from .capture import MAX_FILE_BYTES as MAX_FILE_BYTES
 from .capture import MAX_TEXT_BYTES as MAX_TEXT_BYTES
+from .event_sources import confirmed_date_basis as confirmed_date_basis
+from .event_sources import calendar_witnesses as calendar_witnesses
 from .event_sources import additional_event_source as additional_event_source
 from .event_sources import verify_event_visibility as verify_event_visibility
 from .extract_text import DEFAULT_MAX_PAGES as DEFAULT_MAX_PAGES
@@ -53,6 +55,8 @@ __all__ = [
     "MAX_TEXT_BYTES",
     "Routing",
     "additional_event_source",
+    "calendar_witnesses",
+    "confirmed_date_basis",
     "apply_chunk",
     "archive_copy_enabled",
     "archive_inbox",

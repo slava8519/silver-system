@@ -108,6 +108,7 @@ class StreamEdit:
     stamp: str
     newline: str
     promotion: Mapping[str, Any] | None = None
+    date_basis: Mapping[str, Any] | None = None
 
     def _block(self, field: str, value: str, next_entries: dict[str, Any]) -> list[str]:
         entry_id = _new_entry_id(field, next_entries)
@@ -115,6 +116,8 @@ class StreamEdit:
         base = self.path.parent.relative_to(self.root).as_posix()
         meta = _entry_metadata(value, footer, self.sources, "" if base == "." else base)
         meta.update(field=field, author=self.actor, updated=self.stamp, date=self.date)
+        if self.date_basis and field != "brief":
+            meta["dateEvidence"] = dict(self.date_basis)
         if self.promotion is not None:
             meta.update(provenance=dict(self.promotion),
                         protected=field == "brief" or self.actor == "manual" or bool(self.promotion.get("protected")))
@@ -175,7 +178,8 @@ class StreamEdit:
 
 def redate_event(
     root: Path, path: Path, record: Mapping[str, Any], entries_state: Mapping[str, Any],
-    entry_id: str, date: str | None, sources: Sequence[Mapping[str, Any]],
+    entry_id: str, date: str | None, sources: Sequence[Mapping[str, Any]], *,
+    date_basis: Mapping[str, Any] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Patch one owned footer in place. Never replace user prose or allocate a new ID."""
     _, rows, _ = parse_layout(record, root=root, state_entries=entries_state, strict=True)
@@ -197,12 +201,16 @@ def redate_event(
     metadata = _entry_metadata(row["text"], footer, sources, "" if base_dir == "." else base_dir)
     lines[end - 1] = footer + lines[end - 1][len(previous):]
     body = "".join(lines)
+    if date_basis is not None:
+        metadata["dateEvidence"] = dict(date_basis)
     state = {**entries_state, entry_id: {**meta, **metadata, "date": date}}
     _, checked, _ = parse_layout({**record, "body": body}, strict=True, root=root, state_entries=state)
     if len(rows) != len(checked):
         raise storage.ConflictError("При смене даты изменилась структура карточки.")
     for (before, _, _), (after, _, _) in zip(rows, checked):
         expected = {**before, "date": date, "sources": sources} if before.get("entryId") == entry_id else before
+        if before.get("entryId") == entry_id and date_basis is not None:
+            expected["dateEvidence"] = date_basis
         if after != expected:
             raise storage.ConflictError("После сверки изменилось соответствие между текстом и ID событий.")
     return body, state

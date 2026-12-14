@@ -22,6 +22,7 @@ from .okr_editing import wording_history as wording_history
 from .okr_links import connections as connections
 from .okr_links import context_project_rows as context_project_rows
 from .okr_links import context_projects as context_projects
+from .okr_links import has_project_context as has_project_context
 from .okr_links import remove_connection as remove_connection
 from .okr_links import strip_legacy_project_markers as strip_legacy_project_markers
 from .okr_progress import Progress as Progress
@@ -44,6 +45,7 @@ __all__ = [
     "check_readiness_fact",
     "connections",
     "context_project_rows",
+    "has_project_context",
     "context_projects",
     "create_initiative",
     "criterion_id",

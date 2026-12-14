@@ -64,6 +64,8 @@ _TECHNICAL_FAILURES = {
 def retry_code(action: dict[str, Any], reason: str) -> str | None:
     if action.get("kind") not in (*PROJECT_ACTIONS, *DIRECTION_ACTIONS):
         return None
+    if reason.startswith("Проверьте основание даты события. "):
+        return "unconfirmed_date"
     return _TECHNICAL_FAILURES.get(reason)
 
 

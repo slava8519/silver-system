@@ -243,6 +243,7 @@ class Batch:
                     destination = (kind, target, action["line"], action["quote"], action.get("fact_key", ""))
                     value = (action.get("text") or action["quote"], action.get("date"), action.get("summary"),
                              json.dumps(action.get("sources") or [], sort_keys=True),
+                             json.dumps(action.get("date_basis"), sort_keys=True),
                              json.dumps(action.get("targets") or [], sort_keys=True))
                 else:
                     target = action["project"] if kind == "project" else action["direction"]

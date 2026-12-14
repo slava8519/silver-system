@@ -39,9 +39,10 @@ def _date(root: Path, action: Row) -> Row:
     if not isinstance(sources, list) or not all(isinstance(s, dict) for s in sources):
         raise ValueError("Укажите список проверяемых оснований даты.")
     date = required(action, "date")
-    result = set_event_date(root, card_id, entry_id, date, sources, card["revision"])
+    result = set_event_date(root, card_id, entry_id, date, sources, card["revision"], date_basis=action.get("date_basis"))
     return {"id": card_id, "entryId": entry_id, "before": entry.get("date"), "after": date,
-            "changed": result["changed"], "path": result["path"], "sources": sources}
+            "changed": result["changed"], "path": result["path"], "sources": sources,
+            **({"dateEvidence": result["dateEvidence"]} if "dateEvidence" in result else {})}
 
 
 def _execute(root: Path, action: Row) -> Row:

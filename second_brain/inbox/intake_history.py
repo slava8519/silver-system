@@ -80,6 +80,7 @@ def _evidence_location(root: Path, source: str, action: Row, cache: dict[str, li
         if len(matches) == 1 and matches[0].get("entryId"):
             row = matches[0]
             return {"entryId": row["entryId"], "date": row["date"], "author": row["author"],
+                    **({"dateEvidence": row["dateEvidence"]} if row.get("dateEvidence") else {}),
                     "protected": bool(row.get("protected") or row["manual"])}
     except (ValueError, FileNotFoundError):
         pass
@@ -145,8 +146,8 @@ def _saved_fact(root: Path, source: str, action: Row, options: Row) -> Row:
     refs = [dict(verify_source(root, ref)) for ref in entry["sources"]]
     verify_event_visibility(root, refs)
     return {"fact_id": _fact_id(source, action), "text": text, "date": entry.get("date"),
-            "sources": refs, "targets": _targets(options), "origin_id": origin, "origin_entry_id": entry_id,
-            "direction": action["direction"]}
+            "date_basis": entry.get("dateEvidence"), "sources": refs, "targets": _targets(options),
+            "origin_id": origin, "origin_entry_id": entry_id, "direction": action["direction"]}
 
 
 def project_step(root: Path, source: str, action: Row, step: Row, override: Row | None = None) -> Row:
@@ -200,6 +201,8 @@ def _corroborate(root: Path, source: str, options: Row) -> Row:
     # Verify the original entry before allowing attribution to any other card.
     _sync(root, {**fact, "targets": []})
     origin = fact.pop("origin_id")
+    if kind == "project":
+        fact["corroborating_project_id"] = origin
     fact.pop("origin_entry_id")
     if any(t["id"] == origin for t in fact["targets"]):
         raise ValueError("Исходная карточка добавляется автоматически.")
@@ -285,9 +288,10 @@ def _context(root: Path, source: str, jobs: dict[str, Row], options: Row) -> Row
     targets = _targets(options)
     if not targets:
         raise ValueError("Укажите подтверждённые карточки для пропущенного факта.")
-    refs, _ = event_sources(root, {"id": source}, options)
+    refs, info = event_sources(root, {"id": source}, options)
     return _sync(root, {"fact_id": _fact_id(source, options), "text": options.get("text") or quote,
-                        "date": options.get("date"), "sources": refs, "direction": direction, "targets": targets})
+                        "date": options.get("date"), "date_basis": info.get("dateEvidence"),
+                        "sources": refs, "direction": direction, "targets": targets})
 
 
 def recover_fact(root: Path, action: Row) -> Row:

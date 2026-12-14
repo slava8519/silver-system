@@ -269,6 +269,8 @@ class Routing:
         sign_fields = [action["direction"], date, text, summary]
         if len(refs) > 1:
             sign_fields.append(refs[1:])
+        if "dateEvidence" in date_info:
+            sign_fields.append(json.dumps(date_info["dateEvidence"], sort_keys=True))
         signature = bytes_digest(json.dumps(sign_fields).encode())
         result = {"eventId": event_key, "path": path.relative_to(self.root).as_posix(), "dateInfo": date_info}
         expected = action["expected_revision"]
@@ -284,7 +286,8 @@ class Routing:
             raise storage.ConflictError("Проект изменился. Перечитайте карточку и сверьте решение.")
         allow_summary = "summary" in rule["project_fields"]
         body, state, brief_change, entries_state = prepare_inbox_update(
-            self.root, path, record, source=refs[0], additional_sources=refs[1:], date=date, text=text,
+            self.root, path, record, source=refs[0], additional_sources=refs[1:], date=date,
+            date_basis=date_info.get("dateEvidence"), text=text,
             summary=summary if allow_summary else None,
         )
         if summary and not allow_summary:
@@ -327,6 +330,8 @@ class Routing:
         sign_fields = [direction_id, kind, date, text, summary]
         if len(refs) > 1:
             sign_fields.append(refs[1:])
+        if "dateEvidence" in date_info:
+            sign_fields.append(json.dumps(date_info["dateEvidence"], sort_keys=True))
         signature = bytes_digest(json.dumps(sign_fields).encode())
         result = {"eventId": event_key, "path": path.relative_to(self.root).as_posix(), "dateInfo": date_info}
         expected = action["expected_revision"]
@@ -343,12 +348,14 @@ class Routing:
             raise storage.ConflictError("Направление изменилось. Перечитайте карточку и сверьте решение.")
         if is_desk:
             body, state, brief_change, entries_state = prepare_inbox_update(
-                self.root, path, record, source=refs[0], additional_sources=refs[1:], date=date, desk=text,
+                self.root, path, record, source=refs[0], additional_sources=refs[1:], date=date,
+                date_basis=date_info.get("dateEvidence"), desk=text,
             )
         else:
             allow_summary = "summary" in rule["direction_fields"]
             body, state, brief_change, entries_state = prepare_inbox_update(
-                self.root, path, record, source=refs[0], additional_sources=refs[1:], date=date, text=text,
+                self.root, path, record, source=refs[0], additional_sources=refs[1:], date=date,
+                date_basis=date_info.get("dateEvidence"), text=text,
                 summary=summary if allow_summary else None,
             )
             if summary and not allow_summary:

@@ -79,7 +79,7 @@ def validate_entries(entries: Any) -> dict[str, dict[str, Any]]:
 
 
 def _origin(meta: Mapping[str, Any]) -> dict[str, Any]:
-    return {key: meta[key] for key in ("protected", "provenance") if key in meta}
+    return {key: meta[key] for key in ("protected", "provenance", "dateEvidence") if key in meta}
 
 
 def _resolve_state_entries(

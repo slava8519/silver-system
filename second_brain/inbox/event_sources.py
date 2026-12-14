@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from ..core import evidence, storage
+from ..core.event_calendar import short_date_basis
 from ..core.entry_dates import validate_due
 from ..project_records.api import verify_source
 from . import inbox_core
@@ -100,8 +101,31 @@ def _check_original_scope(
     raise ValueError("Для другого оригинала выберите уже подтверждённую общую цитату этого направления.")
 
 
+def _witnessed_header(
+    jobs: Mapping[str, dict[str, Any]], digest: str, direction: str,
+    line: int, quote: str, witnesses: Sequence[Mapping[str, Any]],
+) -> bool:
+    # Only the date token may cross the original boundary. An already reviewed public
+    # fact in the same direction must tie this document to the event being dated.
+    if not 1 <= line <= 5 or len(quote) > 64 or not quote[:1].isdigit():
+        return False
+    if not any(a["kind"] == "context" and a["line"] == line and quote in a["quote"]
+               and job["steps"].get(n, {}).get("kind") == "context"
+               for job in jobs.values() if job["done"] for n, a in enumerate(job["actions"])):
+        return False
+    for ref in witnesses:
+        if ref["id"] == digest and ref["line"] != line:
+            try:
+                _check_original_scope(jobs, digest, direction, ref["line"], ref["quote"])
+            except ValueError:
+                continue
+            return True
+    return False
+
+
 def additional_event_source(
     inbox: Inbox, ref: Any, originals: set[str], direction: str | None,
+    *, calendar_witnesses: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
     """Accept an exact quote from this material, another shared receipt, or a scoped card."""
     if (not isinstance(ref, dict) or set(ref) - {"line", "quote", "source_id", "path", "id", "ref", "section", "archivePlan"}
@@ -138,11 +162,46 @@ def additional_event_source(
     if ref.get("path", path) != path or ref.get("source_id", digest) != digest or ref.get("id", digest) != digest:
         raise ValueError("ID и путь сохранённого оригинала не совпадают.")
     jobs = _reviewed_jobs(inbox, digest, ref["line"], ref["quote"])
-    if digest not in originals:
+    if digest not in originals and not (calendar_witnesses and _witnessed_header(
+            jobs, digest, direction or "", ref["line"], ref["quote"], calendar_witnesses)):
         _check_original_scope(jobs, digest, direction or "", ref["line"], ref["quote"])
     citation = {k: v for k, v in ref.items() if k != "source_id"}
     citation.update(id=digest, path=path)
     return dict(verify_source(inbox.root, citation))
+
+
+def calendar_witnesses(
+    basis: Any, raw: Any, refs: Sequence[Mapping[str, Any]],
+) -> Sequence[Mapping[str, Any]]:
+    """Restrict the header exception to the explicitly selected expression or anchor."""
+    if isinstance(basis, dict) and isinstance(raw, dict):
+        for key, index in (("expression", "source"), ("anchor", "anchor_source")):
+            idx = basis.get(index)
+            if type(idx) is not int or idx < 0 or raw.get("quote") != basis.get(key):
+                continue
+            if idx == len(refs):
+                duplicate = any(r["line"] == raw.get("line") and r["quote"] == raw.get("quote")
+                                and (r["id"] == raw.get("source_id") or r["path"] == raw.get("path")) for r in refs)
+                if not duplicate:
+                    return refs
+            if (idx < len(refs) and all(refs[idx][k] == raw.get(k) for k in ("line", "quote"))
+                    and (refs[idx]["id"] == raw.get("source_id") or refs[idx]["path"] == raw.get("path"))):
+                return refs
+    return ()
+
+
+def confirmed_date_basis(
+    root: Path, day: str, refs: Sequence[Mapping[str, Any]], basis: Any,
+) -> dict[str, Any] | None:
+    try:
+        if basis is None and not evidence.dated_quote(day, refs):
+            basis = short_date_basis(day, refs)
+        evidence.require_event_date(day, refs, basis, root=root)
+    except ValueError as exc:
+        if basis is not None:
+            raise ValueError(f"Проверьте основание даты события. {exc}") from exc
+        raise ValueError("Дата события должна быть подтверждена цитатой источника.") from exc
+    return dict(basis) if basis is not None else None
 
 
 def event_sources(
@@ -163,12 +222,17 @@ def event_sources(
     if not isinstance(extra, list) or len(extra) > 7:
         raise ValueError("Для события допускается до семи дополнительных оснований.")
     for raw in extra:
-        ref = additional_event_source(inbox, raw, {source["id"]}, action["direction"])
+        ref = additional_event_source(inbox, raw, {source["id"]}, action["direction"],
+                                      calendar_witnesses=calendar_witnesses(action.get("date_basis"), raw, refs))
         if not any(all(r[k] == ref[k] for k in ("path", "line", "quote")) for r in refs):
             refs.append(ref)
     date = validate_due(action.get("date"))
     if date is None:
+        if action.get("date_basis") is not None:
+            raise ValueError("Укажите подтверждённую дату вместе с основанием.")
         return refs, {"dateReason": "no_confirmed_date"}
-    evidence.require_event_date(date, refs)
+    basis = confirmed_date_basis(root, date, refs, action.get("date_basis"))
+    if basis:
+        return refs, {"date": date, "dateBasis": "derived", "dateEvidence": basis, "dateSourceIndex": basis["source"]}
     index = next(i for i, ref in enumerate(refs) if evidence.dated_quote(date, [ref]))
     return refs, {"date": date, "dateBasis": "primary" if not index else "additional", "dateSourceIndex": index}

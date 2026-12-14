@@ -12,7 +12,13 @@ from .mcp_excerpts import (
 )
 
 
-_ATTRIBUTION = ("author", "manual", "protected", "provenance", "acceptedByOwner")
+_ATTRIBUTION = ("author", "manual", "protected", "provenance", "acceptedByOwner", "dateEvidence")
+
+
+def compact_entry_sources(entry: Mapping[str, Any], *, include_identity: bool = False) -> list[dict[str, Any]]:
+    """Two excerpts on one line may be the expression and anchor of a single date."""
+    return compact_sources(entry.get("sources", []), include_identity=include_identity,
+                           preserve_indices=entry.get("dateEvidence") is not None)
 
 
 def _compact_update_entry(entry: dict[str, Any] | None, *, text_len: int = 360) -> dict[str, Any] | None:
@@ -30,7 +36,7 @@ def _compact_update_entry(entry: dict[str, Any] | None, *, text_len: int = 360) 
     if "text" in entry:
         out["text"] = clip_text(entry["text"], text_len)
     if entry.get("sources"):
-        out["sources"] = compact_sources(entry["sources"])
+        out["sources"] = compact_entry_sources(entry)
     return out
 
 
@@ -57,7 +63,7 @@ def compact_period_events(payload: Mapping[str, Any]) -> dict[str, Any]:
             }
             row["text"] = clip_text(ev.get("text"), 300)
             if ev.get("sources"):
-                row["sources"] = compact_sources(ev["sources"], include_identity=True)
+                row["sources"] = compact_entry_sources(ev, include_identity=True)
             c_events.append(row)
         c_desk = []
         for dk in grp.get("desk", ()):
@@ -68,7 +74,7 @@ def compact_period_events(payload: Mapping[str, Any]) -> dict[str, Any]:
             }
             row["text"] = clip_text(dk.get("text"), 260)
             if dk.get("sources"):
-                row["sources"] = compact_sources(dk["sources"], include_identity=True)
+                row["sources"] = compact_entry_sources(dk, include_identity=True)
             c_desk.append(row)
         entry = {
             "directionId": grp.get("directionId"),
@@ -99,7 +105,7 @@ def compact_review_packet(payload: Mapping[str, Any]) -> dict[str, Any]:
             p["title"] = clip_text(p["title"], 120)
         if "matchedEvents" in proj:
             p["matchedEvents"] = [
-                {**ev, "text": clip_text(ev.get("text"), 180), "sources": compact_sources(ev.get("sources", []), include_identity=True)}
+                {**ev, "text": clip_text(ev.get("text"), 180), "sources": compact_entry_sources(ev, include_identity=True)}
                 for ev in proj["matchedEvents"]
             ]
         projects.append(p)
@@ -121,7 +127,7 @@ def compact_review_packet(payload: Mapping[str, Any]) -> dict[str, Any]:
         row = {k: v for k, v in ev.items() if k != "sources" and v is not None}
         row["text"] = clip_text(ev.get("text"), 240)
         if ev.get("sources"):
-            row["sources"] = compact_sources(ev["sources"], include_identity=True)
+            row["sources"] = compact_entry_sources(ev, include_identity=True)
         dir_events.append(row)
     out["directionEvents"] = dir_events
     return out
@@ -135,7 +141,7 @@ def compact_unpackaged_activity(payload: Mapping[str, Any]) -> dict[str, Any]:
         row = {k: v for k, v in item.items() if k != "sources" and v is not None}
         row["text"] = clip_text(item.get("text"), 220)
         if item.get("sources"):
-            row["sources"] = compact_sources(item["sources"])
+            row["sources"] = compact_entry_sources(item)
         items.append(row)
     out["items"] = items
     out["openDesk"] = [

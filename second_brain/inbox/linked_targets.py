@@ -7,7 +7,7 @@ from typing import Any, Iterator
 
 from ..core import storage
 from ..core.text_utils import require_line
-from ..okr.api import KeyResults
+from ..okr.api import KeyResults, has_project_context
 from ..planning.api import board_tasks, membership, outline
 
 KINDS = ("task", "key_result", "objective", "group", "plan", "project", "direction")
@@ -49,6 +49,11 @@ class LinkedTargets:
             if kind == "project":
                 self.project = self.origin
             self.requested[kind, self.origin, ""] = {"kind": kind, "id": self.origin}
+        # A proposed project target cannot establish the provenance of a direction
+        # event. For same_as only the previously verified original supplies the ID.
+        self.source_project = self.project
+        if not self.origin and fact.get("same_as") is True:
+            self.source_project = fact.get("corroborating_project_id")
         targets = fact.get("targets", [])
         if not isinstance(targets, list):
             raise ValueError("Укажите список адресатов факта.")
@@ -88,6 +93,16 @@ class LinkedTargets:
     def ordered(self) -> list[dict[str, Any]]:
         return sorted(self.requested.values(), key=lambda row: KINDS.index(row["kind"]))
 
+    def _context_result(self, card: dict[str, Any], target: dict[str, Any]) -> None:
+        """Only an explicit, live project link on this particular KR bridges directions."""
+        project = self.source_project
+        if not project or project not in _contexts(card):
+            raise ValueError("Для КР другого направления нужна прямая связь с исходным проектом в контексте этого КР.")
+        path, _, record, _ = self.okr.find(card["id"])
+        if not has_project_context(self.root, path, record, project):
+            raise ValueError("Проверьте действующую связь проекта в карточке КР.")
+        target.update(contextProjectId=project, targetDirectionId=card["direction"])
+
     def resolve(self, target: dict[str, Any]) -> set[str]:
         """Validate one explicit card. Return work whose journal is visible on the row."""
         kind, identifier, plan = target["kind"], target["id"], target.get("plan_id")
@@ -118,14 +133,17 @@ class LinkedTargets:
         projects: set[str] = set()
         if kind in ("key_result", "objective"):
             card = self.okr.show(identifier) if kind == "key_result" else dict(self.okr.objective(identifier))
-            _check(card["direction"] == self.direction and not card.get("missingObjective"))
+            _check(not card.get("missingObjective"))
             _check(plan is None or card["planId"] == plan)
             plan = target["plan_id"] = card["planId"]
+            if card["direction"] != self.direction:
+                _check(kind == "key_result")
+                self._context_result(card, target)
             if kind == "key_result":
                 projects.update(_contexts(card))
             if plan is None:
                 rows = [row for row in card["tasks"] if not row.get("missing")]
-                return self._members(rows, projects)
+                return self._members(rows, projects, target)
         elif kind == "plan":
             _check(plan is None or plan == identifier)
             plan = target["plan_id"] = identifier
@@ -143,10 +161,13 @@ class LinkedTargets:
             _check(bool(goals) or any(row.get("direction") == self.direction for row in rows))
         elif kind == "group":
             _check(any(row.get("direction") == self.direction for row in rows))
-        return self._members(rows, projects)
+        return self._members(rows, projects, target)
 
-    def _members(self, rows: list[dict[str, Any]], projects: set[str]) -> set[str]:
+    def _members(self, rows: list[dict[str, Any]], projects: set[str], target: dict[str, Any]) -> set[str]:
         members = {row["id"] for row in rows}
+        if "contextProjectId" in target:
+            # The direct context link is sufficient. Task IDs only prevent duplicate display.
+            return members
         if self.task_ids:
             _check(bool(self.tasks & members))
         elif self.project:

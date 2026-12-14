@@ -11,6 +11,7 @@ from urllib.parse import quote
 
 from . import archive_reader, citations, storage
 from . import originals
+from .event_calendar import check_expression_line, validate_event_basis
 from .markdown_sections import same_section
 from .types import EvidenceRef
 
@@ -330,8 +331,20 @@ def dated_quote(date: str, sources: Sequence[Mapping[str, Any]]) -> str | None:
     return None
 
 
-def require_event_date(date: str, sources: Sequence[Mapping[str, Any]]) -> None:
-    if dated_quote(date, sources) is None:
+def require_event_date(
+    date: str, sources: Sequence[Mapping[str, Any]], basis: Mapping[str, Any] | None = None,
+    *, root: Path | None = None,
+) -> None:
+    if basis is not None:
+        validate_event_basis(date, sources, basis)
+        for key, index in (("expression", "source"), ("anchor", "anchor_source")):
+            if key in basis:
+                source = sources[basis[index]]
+                if root is None:
+                    raise ValueError("Для проверки основания даты нужен оригинал.")
+                _, text = verify_source_line(root, source, allow_originals=True)
+                check_expression_line(text, source["quote"], basis[key])
+    elif dated_quote(date, sources) is None:
         raise ValueError("Дата события должна быть подтверждена цитатой источника.")
 
 

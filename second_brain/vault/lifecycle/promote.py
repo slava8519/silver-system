@@ -129,7 +129,7 @@ def _copy_origin(origin: dict[str, Any], entry: dict[str, Any]) -> dict[str, Any
 
 
 def _verified_inputs(
-    rows: list[tuple[dict[str, Any], list[dict[str, Any]]]], summary: str | None, author: str,
+    root: Path, rows: list[tuple[dict[str, Any], list[dict[str, Any]]]], summary: str | None, author: str,
 ) -> list[dict[str, Any]]:
     sources: list[dict[str, Any]] = []
     for item, refs in rows:
@@ -138,10 +138,13 @@ def _verified_inputs(
         if len(refs) != len(item["sources"]):
             raise storage.ConflictError("Проверьте отсутствующие основания записи перед выделением проекта.")
         if item.get("author") == "ai":
-            if not refs or (
-                item.get("date") and evidence.dated_quote(item["date"], refs) is None
-            ):
-                raise storage.ConflictError("Проверьте основания записи ИИ перед выделением проекта.")
+            try:
+                if not refs:
+                    raise ValueError("Нет подтверждающих цитат.")
+                if item.get("date"):
+                    evidence.require_event_date(item["date"], refs, item.get("dateEvidence"), root=root)
+            except ValueError as error:
+                raise storage.ConflictError("Проверьте основания записи ИИ перед выделением проекта.") from error
         if summary and author == "ai":
             for ref in refs:
                 if ref not in sources and len(sources) < 8:
@@ -194,7 +197,7 @@ def _apply_promote_writes(
     for entry, verified_sources in prepared_desk:
         proj_state = project_updates.write_update(
             root, proj_id, field="desk", text=entry["text"], date=entry.get("date"),
-            actor=entry["author"], promotion=_copy_origin(origin, entry),
+            actor=entry["author"], promotion=_copy_origin(origin, entry), date_basis=entry.get("dateEvidence"),
             sources=verified_sources,
             revision=proj_rev,
         )
@@ -205,7 +208,7 @@ def _apply_promote_writes(
     for entry, verified_sources in prepared_events:
         proj_state = project_updates.write_update(
             root, proj_id, field="event", text=entry["text"], date=entry.get("date"),
-            actor=entry["author"], promotion=_copy_origin(origin, entry),
+            actor=entry["author"], promotion=_copy_origin(origin, entry), date_basis=entry.get("dateEvidence"),
             sources=verified_sources,
             revision=proj_rev,
         )
@@ -299,7 +302,7 @@ def promote_to_project(
         prepared_desk, prepared_events, warnings = _select_and_verify_entries(
             root, dir_path, dir_record, entry_ids, desk_texts
         )
-        summary_sources = _verified_inputs([*prepared_desk, *reversed(prepared_events)], summary, summary_author)
+        summary_sources = _verified_inputs(root, [*prepared_desk, *reversed(prepared_events)], summary, summary_author)
         preview: dict[str, Any] = {
             "action": "promote_to_project",
             "dryRun": dry_run,

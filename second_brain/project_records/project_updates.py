@@ -364,6 +364,7 @@ def apply_changes(
     date: str | None = None, text: str | None = None, summary: str | None = None,
     desk: str | None = None, inbox: bool = False, accepted: bool = False,
     promotion: Mapping[str, Any] | None = None,
+    date_basis: Mapping[str, Any] | None = None,
 ) -> tuple[str, str, dict[str, Any] | None, dict[str, Any] | None]:
     system_event = (actor == "system" and promotion is not None and text is not None
                     and not sources and date is None and summary is None and desk is None)
@@ -374,7 +375,7 @@ def apply_changes(
     sources = _sources(root, sources, actor)
     date = validate_due(date)
     if date and actor == "ai":
-        evidence.require_event_date(date, sources)
+        evidence.require_event_date(date, sources, date_basis, root=root)
     entries_state = load_entries_state(root, record)
     sections, entries, hidden = parse_layout(record, strict=True, root=root, state_entries=entries_state)
     _check_independent_sources(root, path, record, sources, entries, hidden)
@@ -386,7 +387,7 @@ def apply_changes(
     events.extend(archived_events(root, path, record))
     status = "unchanged"
     stamp = datetime.now(timezone.utc).isoformat()
-    edit = StreamEdit(root, path, actor, date, sources, accepted, stamp, newline, promotion)
+    edit = StreamEdit(root, path, actor, date, sources, accepted, stamp, newline, promotion, date_basis)
     changes = {}
     if summary is not None:
         summary = validate_entry_text(summary)
@@ -413,7 +414,7 @@ def apply_changes(
     brief_change: dict[str, Any] | None = None
     if "brief" in changes:
         previous = None if not current else {k: current[k] for k in (
-            "text", "author", "sources", "date", "protected", "provenance", "acceptedByOwner"
+            "text", "author", "sources", "date", "protected", "provenance", "acceptedByOwner", "dateEvidence"
         ) if k in current}
         brief_change = {"before": previous, "after": summary, "actor": actor, "updated": stamp}
         if promotion:
@@ -436,11 +437,11 @@ def _apply(
 def prepare_inbox_update(
     root: Path, path: Path, record: Mapping[str, Any], *, source: Mapping[str, Any], date: str | None = None,
     text: str | None = None, summary: str | None = None, desk: str | None = None,
-    additional_sources: Sequence[Mapping[str, Any]] = (),
+    additional_sources: Sequence[Mapping[str, Any]] = (), date_basis: Mapping[str, Any] | None = None,
 ) -> tuple[str, str, dict[str, Any] | None, dict[str, Any] | None]:
     """Prepare body changes and structured state updates under the importer's lock."""
     return apply_changes(root, path, record, actor="ai", sources=[source, *additional_sources], date=date, text=text,
-                          summary=summary, desk=desk, inbox=True)
+                          summary=summary, desk=desk, inbox=True, date_basis=date_basis)
 
 
 def inbox_update(
@@ -483,6 +484,7 @@ def write_update(
     root: Path | str, card_id: str, *, field: str, text: str, revision: str, actor: str = "ai",
     sources: list[dict[str, Any]] | None = None, date: str | None = None,
     accepted_manual_revision: str | None = None, promotion: Mapping[str, Any] | None = None,
+    date_basis: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     if field not in SECTION_HEADINGS or (field == "brief" and date is not None):
         raise ValueError("Выберите brief, desk или event. Дата указывается для события или пункта «На столе».")
@@ -497,6 +499,7 @@ def write_update(
             root, path, record, actor=actor, sources=[] if sources is None else sources,
             date=date, accepted=accepted, summary=text if field == "brief" else None,
             desk=text if field == "desk" else None, text=text if field == "event" else None, promotion=promotion,
+            date_basis=date_basis,
         )
         if body == record["body"] and brief_change is None and entries_state is None:
             return read_record_updates(root, path, record)

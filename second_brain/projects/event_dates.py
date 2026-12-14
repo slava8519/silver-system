@@ -8,12 +8,14 @@ from typing import Any, Mapping
 from ..core import evidence, state_store, storage
 from ..core.entry_dates import validate_due
 from ..core.types import Record
-from ..inbox.api import Inbox, additional_event_source, verify_event_visibility
+from ..inbox.api import (
+    Inbox, additional_event_source, calendar_witnesses, confirmed_date_basis, verify_event_visibility,
+)
 from ..project_records import api as records
 
 
 def _merged_sources(
-    root: Path, record: Record, event: Mapping[str, Any], sources: list[dict[str, Any]],
+    root: Path, record: Record, event: Mapping[str, Any], sources: list[dict[str, Any]], basis: Any,
 ) -> list[dict[str, Any]]:
     if not isinstance(sources, list) or len(sources) > 8:
         raise ValueError("Для поправки нужны проверяемые основания даты.")
@@ -25,9 +27,10 @@ def _merged_sources(
     if not refs:
         raise storage.ConflictError("У события нет подтверждённого источника.")
     direction = record["id"] if record["type"] == "direction" else record.get("direction")
-    originals = {ref["id"] for ref in refs if evidence.is_original_path(ref["path"])}
+    originals = {ref["id"] for ref in refs[:1] if evidence.is_original_path(ref["path"])}
     for raw in sources:
-        checked = additional_event_source(Inbox(root), raw, originals, direction)
+        checked = additional_event_source(Inbox(root), raw, originals, direction,
+                                          calendar_witnesses=calendar_witnesses(basis, raw, refs))
         if checked["id"] == record["id"]:
             raise ValueError("Нужно независимое основание даты события.")
         if not any(all(ref[k] == checked[k] for k in ("id", "line", "ref", "quote")) for ref in refs):
@@ -38,7 +41,8 @@ def _merged_sources(
 
 
 def set_event_date(
-    root: Path | str, card_id: str, entry_id: str, date: str, sources: list[dict[str, Any]], revision: str,
+    root: Path | str, card_id: str, entry_id: str, date: str, sources: list[dict[str, Any]], revision: str, *,
+    date_basis: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Recover a missing date on an existing live entry. The caller owns the correction log."""
     root = Path(root).resolve()
@@ -54,9 +58,12 @@ def set_event_date(
             raise storage.ConflictError("Событие отсутствует в рабочей карточке.")
         if event.get("date") and event["date"] != date:
             raise storage.ConflictError("Событие уже датировано. Сверьте расхождение.")
-        refs = _merged_sources(root, record, event, sources)
-        evidence.require_event_date(date, refs)
-        body, state = records.redate_event(root, path, record, entries, entry_id, date, refs)
+        if date_basis is not None and event.get("dateEvidence") not in (None, date_basis):
+            raise storage.ConflictError("У события уже есть другое основание даты.")
+        selected = event.get("dateEvidence") if date_basis is None else date_basis
+        refs = _merged_sources(root, record, event, sources, selected)
+        basis = confirmed_date_basis(root, date, refs, selected)
+        body, state = records.redate_event(root, path, record, entries, entry_id, date, refs, date_basis=basis)
         after = header + body.encode("utf-8")
         state_path, old, updated = state_store.prepare_domains(root, record["type"], card_id, {"entries": state})
         changed = before != after or old != updated
@@ -64,4 +71,5 @@ def set_event_date(
             storage.publish_transaction(root, [(path, before, after), (state_path, old, updated, path)])
         _, _, saved, _ = records.load_stream_card(root, card_id)
         return {"id": card_id, "path": path.relative_to(root).as_posix(), "entryId": entry_id,
-                "date": date, "revision": saved["revision"], "changed": changed}
+                "date": date, "revision": saved["revision"], "changed": changed,
+                **({"dateEvidence": basis} if basis else {})}
