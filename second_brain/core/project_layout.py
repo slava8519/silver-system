@@ -40,7 +40,7 @@ def validate_entry_meta(entry_id: Any, meta: Any) -> dict[str, Any]:
     if (not isinstance(entry_id, str) or not _COMPACT_ID.fullmatch(entry_id)
             or not isinstance(meta, dict)
             or meta.get("field") not in SECTION_HEADINGS
-            or meta.get("author") not in ("ai", "manual")
+            or meta.get("author") not in ("ai", "manual", "system")
             or not isinstance(meta.get("updated"), str) or not meta["updated"].strip()
             or not isinstance(meta.get("sources"), list) or len(meta["sources"]) > 8
             or not isinstance(meta.get("footer", ""), str)
@@ -49,6 +49,16 @@ def validate_entry_meta(entry_id: Any, meta: Any) -> dict[str, Any]:
     validate_due(meta.get("date"))
     if "acceptedByOwner" in meta and type(meta["acceptedByOwner"]) is not bool:
         raise ValueError("Проверьте отметку согласия владельца в метаданных записи.")
+    if "protected" in meta and type(meta["protected"]) is not bool:
+        raise ValueError("Проверьте защиту записи от автоматической замены.")
+    if "provenance" in meta or meta["author"] == "system":
+        origin = meta.get("provenance")
+        if (not isinstance(origin, dict) or origin.get("operation") != "promote_to_project"
+                or origin.get("executedBy") != "system"
+                or ("copiedFrom" in origin and not isinstance(origin["copiedFrom"], dict))
+                or not all(isinstance(origin.get(k), str) and origin[k] for k in ("projectId", "directionId"))
+                or (meta["author"] == "system" and meta["field"] != "event")):
+            raise ValueError("Проверьте основание выделения проекта.")
     if "footerLinks" in meta and (not isinstance(meta["footerLinks"], list) or not all(isinstance(x, str) for x in meta["footerLinks"])):
         raise ValueError("Проверьте ссылки оснований в метаданных записи.")
     if "textDigest" in meta and not isinstance(meta["textDigest"], str):
@@ -66,6 +76,10 @@ def validate_entries(entries: Any) -> dict[str, dict[str, Any]]:
     if not isinstance(entries, dict):
         raise ValueError("Проверьте каталог записей в структурированном состоянии.")
     return {entry_id: validate_entry_meta(entry_id, meta) for entry_id, meta in entries.items()}
+
+
+def _origin(meta: Mapping[str, Any]) -> dict[str, Any]:
+    return {key: meta[key] for key in ("protected", "provenance") if key in meta}
 
 
 def _resolve_state_entries(
@@ -187,6 +201,7 @@ def _compact_entry(
                        "updated": meta["updated"], "sources": [dict(s) for s in meta["sources"]]}
         if meta.get("acceptedByOwner") is True:
             attribution.update(manual=True, acceptedByOwner=True)
+        attribution.update(_origin(meta))
     date = None if modified and footer != expected_footer else validate_due(meta.get("date"))
     row = make_entry_row(text, field, base + text_idx, base + text_idx, date=date,
                          entryId=entry_id, compact=True, **attribution)
@@ -418,6 +433,7 @@ def _match_clean_entries(
                 "date": validate_due(meta.get("date")),
                 "entryId": eid,
             }
+            attribution.update(_origin(meta))
             if meta.get("acceptedByOwner") is True:
                 attribution.update(manual=True, acceptedByOwner=True)
             row.update(attribution)

@@ -107,6 +107,7 @@ class StreamEdit:
     accepted: bool
     stamp: str
     newline: str
+    promotion: Mapping[str, Any] | None = None
 
     def _block(self, field: str, value: str, next_entries: dict[str, Any]) -> list[str]:
         entry_id = _new_entry_id(field, next_entries)
@@ -114,6 +115,9 @@ class StreamEdit:
         base = self.path.parent.relative_to(self.root).as_posix()
         meta = _entry_metadata(value, footer, self.sources, "" if base == "." else base)
         meta.update(field=field, author=self.actor, updated=self.stamp, date=self.date)
+        if self.promotion is not None:
+            meta.update(provenance=dict(self.promotion),
+                        protected=field == "brief" or self.actor == "manual" or bool(self.promotion.get("protected")))
         if self.accepted and field == "brief":
             meta["acceptedByOwner"] = True
         next_entries[entry_id] = meta
@@ -167,3 +171,38 @@ class StreamEdit:
         moved = {old: first + i for i, old in enumerate(origins) if old is not None and old != first + i}
         update_source_labels(self.root, self.path, record, lines, moved, newline, entries_state=next_entries)
         return "".join(lines), next_entries
+
+
+def redate_event(
+    root: Path, path: Path, record: Mapping[str, Any], entries_state: Mapping[str, Any],
+    entry_id: str, date: str | None, sources: Sequence[Mapping[str, Any]],
+) -> tuple[str, dict[str, Any]]:
+    """Patch one owned footer in place. Never replace user prose or allocate a new ID."""
+    _, rows, _ = parse_layout(record, root=root, state_entries=entries_state, strict=True)
+    matches = [(row, end) for row, _, end in rows if row.get("entryId") == entry_id]
+    if len(matches) != 1 or matches[0][0]["field"] != "event":
+        raise storage.ConflictError("Не удалось однозначно определить событие в рабочей карточке.")
+    row, end = matches[0]
+    meta = entries_state[entry_id]
+    if (meta.get("date") and date != meta["date"]) or any(s not in sources for s in meta["sources"]):
+        raise storage.ConflictError("Сохраните прежнюю дату и все основания события.")
+    lines = record["body"].splitlines(keepends=True)
+    previous = meta.get("footer")
+    if (row["manual"] or row.get("protected") or meta.get("deleted") or meta["author"] != "ai"
+            or not previous or previous != lines[end - 1].rstrip("\r\n")
+            or meta["digest"] != entry_digest(row["text"] + "\0" + previous)):
+        raise storage.ConflictError("У события есть ручная правка или изменено основание. Нужна сверка.")
+    footer = _format_footer(root, path, "event", date, sources)
+    base_dir = path.parent.relative_to(root).as_posix()
+    metadata = _entry_metadata(row["text"], footer, sources, "" if base_dir == "." else base_dir)
+    lines[end - 1] = footer + lines[end - 1][len(previous):]
+    body = "".join(lines)
+    state = {**entries_state, entry_id: {**meta, **metadata, "date": date}}
+    _, checked, _ = parse_layout({**record, "body": body}, strict=True, root=root, state_entries=state)
+    if len(rows) != len(checked):
+        raise storage.ConflictError("При смене даты изменилась структура карточки.")
+    for (before, _, _), (after, _, _) in zip(rows, checked):
+        expected = {**before, "date": date, "sources": sources} if before.get("entryId") == entry_id else before
+        if after != expected:
+            raise storage.ConflictError("После сверки изменилось соответствие между текстом и ID событий.")
+    return body, state

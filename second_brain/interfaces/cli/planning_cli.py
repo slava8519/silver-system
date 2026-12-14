@@ -178,7 +178,7 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
         _paging(parser)
     row = commands.add_parser("gantt-row", help="прочитать сводку и историю выбранной строки Ганта")
     row.add_argument("row_id")
-    row.add_argument("--plan", metavar="ID", help="план выбранной цели, КР или группы")
+    row.add_argument("--plan", metavar="ID", help="план выбранной строки, для самостоятельного КР пропустите")
     row.add_argument("--kind", choices=("task", "plan", "objective", "key_result", "group"), default="task")
     journals = row.add_mutually_exclusive_group()
     journals.add_argument("--changes", action="store_true", help="показать правки текста сводной строки")
@@ -255,12 +255,12 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
                 saved = gantt.edit({**data, "actor": "ai"}, accepted_manual_revision=args.accept_manual)
             else:
                 from ...planning.api import GanttGroups
-                saved = GanttGroups(root).edit(data.pop("planId", ""), kind, data.get("id", ""),
+                saved = GanttGroups(root).edit(data.pop("planId", None), kind, data.get("id", ""),
                                                {**data, "actor": "ai"}, accepted_manual_revision=args.accept_manual)
             return {key: saved[key] for key in ("id", "path", "revision", "latestTotal")}
         if args.kind != "task":
             from ...planning.api import GanttGroups
-            if not args.plan:
+            if not args.plan and args.kind != "key_result":
                 raise ValueError("Укажите --plan для выбранной сводной строки.")
             if args.work_events:
                 from ...planning.api import work_events

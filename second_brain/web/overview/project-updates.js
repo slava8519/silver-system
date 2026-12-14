@@ -5,6 +5,18 @@ import {markdownEditor} from "../shared/markdown-editor.js";
 import {dateText} from "../gantt/gantt-axis.js";
 import {recordDocument} from "../shared/record-document.js";
 
+function addByline(node, container, item, summary = false) {
+  const labels = [];
+  if (item.acceptedByOwner) labels.push(uiText("ИИ · принято владельцем"));
+  else if (item.author === "manual") labels.push(uiText("Формулировка владельца"));
+  else if (item.author === "system") labels.push(uiText("Служебное событие"));
+  else if (item.author === "ai") labels.push(summary ? uiText("Сводка ИИ") : uiText("Запись ИИ"));
+  if (item.provenance?.copiedFrom) labels.push(uiText("Копия из направления"));
+  else if (item.provenance?.corrected) labels.push(uiText("Авторство исправлено"));
+  if (summary && item.protected) labels.push(uiText("Защищено от автоматической замены"));
+  if (labels.length) container.append(node("small", "muted", labels.join(" · ")));
+}
+
 export function projectUpdatesPanel(ui, project, afterSave) {
   const {node, button, notice} = ui;
   const isDir = project.type === "direction";
@@ -25,9 +37,7 @@ export function projectUpdatesPanel(ui, project, afterSave) {
     : isDir ? uiText("Сводка направления пока не записана.") : uiText("Сводка проекта пока не записана.")));
   else {
     brief.append(recordDocument(project, current.brief.text, ui));
-    const byline = current.brief.acceptedByOwner ? uiText("ИИ · принято владельцем")
-      : current.brief.author === "manual" ? uiText("Формулировка владельца") : uiText("Сводка ИИ");
-    brief.append(node("small", "muted", byline));
+    addByline(node, brief, current.brief, true);
     appendSources(ui, brief, current.brief);
   }
   panel.append(brief);
@@ -60,6 +70,7 @@ function streamDeskPanel(ui, card, afterSave) {
         content.append(stamp);
       }
       content.append(recordDocument(card, item.text, ui));
+      addByline(node, content, item);
       row.append(content);
       if (afterSave) {
         const tools = node("div", "stream-desk-actions");
@@ -160,6 +171,7 @@ export function projectEvents(ui, project, includeArchived = false) {
       if (row.date) stamp.dateTime = row.date;
       const location = row.archiveId ? {type:"markdown", path:row.path, vaultName:project.vaultName} : project;
       li.append(stamp, recordDocument(location, row.text, ui));
+      addByline(node, li, row);
       appendSources(ui, li, row);
       if (row.archiveId) {
         const label = uiText("Архив · строка ") + row.line;

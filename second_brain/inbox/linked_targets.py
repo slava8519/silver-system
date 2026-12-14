@@ -1,0 +1,194 @@
+"""Resolve a fact's explicit addressees and the rows that inherit it from work."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Iterator
+
+from ..core import storage
+from ..core.text_utils import require_line
+from ..okr.api import KeyResults
+from ..planning.api import board_tasks, membership, outline
+
+KINDS = ("task", "key_result", "objective", "group", "plan", "project", "direction")
+STREAMS = ("project", "direction")
+
+
+def identity(target: dict[str, Any]) -> dict[str, Any]:
+    return {key: target[key] for key in ("kind", "id", "plan_id") if target.get(key)}
+
+
+def _key(target: dict[str, Any]) -> tuple[str, str, str]:
+    return target["kind"], target["id"], target.get("plan_id", "") if target["kind"] == "group" else ""
+
+
+def _check(condition: bool) -> None:
+    if not condition:
+        raise ValueError("Связь с направлением, проектом или указанной работой не подтверждена.")
+
+
+def _contexts(result: dict[str, Any]) -> set[str]:
+    return {row["id"] for row in result["contextProjects"] if not row.get("missing")}
+
+
+class LinkedTargets:
+    """Membership is evidence of visibility, never permission to copy a fact to a sibling."""
+
+    def __init__(self, root: Path, fact: dict[str, Any]) -> None:
+        self.root = root
+        self.direction = fact["direction"]
+        self.okr = KeyResults(root)
+        self.boards: dict[str, dict[str, Any]] = {}
+        self.origin = fact.get("origin_id")
+        self.project: str | None = None
+        self.tasks: set[str] = set()
+        self.parents: set[str] = set()
+        self.requested: dict[tuple[str, str, str], dict[str, Any]] = {}
+        if self.origin:
+            kind = "direction" if self.origin == self.direction else "project"
+            if kind == "project":
+                self.project = self.origin
+            self.requested[kind, self.origin, ""] = {"kind": kind, "id": self.origin}
+        targets = fact.get("targets", [])
+        if not isinstance(targets, list):
+            raise ValueError("Укажите список адресатов факта.")
+        for raw in targets:
+            self._include(raw)
+        if not self.requested:
+            raise ValueError("Укажите хотя бы одного адресата факта.")
+        if fact.get("same_as") is True and not self.origin:
+            projects = [row["id"] for row in self.requested.values() if row["kind"] == "project"]
+            if len(projects) == 1:
+                # The original card becomes a writable target when adding a second citation.
+                self.project = projects[0]
+        self.task_ids = {row["id"] for row in self.requested.values() if row["kind"] == "task"}
+
+    def _include(self, raw: dict[str, Any]) -> None:
+        if not isinstance(raw, dict) or raw.get("kind") not in KINDS:
+            raise ValueError("Допустимы только карточки работ, КР, целей, групп, планов, проектов и направлений.")
+        if set(raw) - {"kind", "id", "plan_id", "text", "summary", "revision"}:
+            raise ValueError("Недопустимые поля адресата факта.")
+        target = {key: require_line(value, key) for key, value in raw.items() if value is not None}
+        target["id"] = require_line(raw.get("id"), "ID адресата")
+        if target["kind"] == "group":
+            target["plan_id"] = require_line(raw.get("plan_id"), "план группы")
+        previous = self.requested.setdefault(_key(target), {})
+        plans = set(previous.get("plans", ()))
+        if target["kind"] == "task" and target.get("plan_id"):
+            plans.add(target.pop("plan_id"))
+        if any(previous.get(k, v) != v for k, v in target.items()):
+            previous["ambiguous"] = True
+        previous.update(target, plans=plans)
+
+    def board(self, plan_id: str) -> dict[str, Any]:
+        if plan_id not in self.boards:
+            self.boards[plan_id] = self.okr.board(plan_id)
+        return self.boards[plan_id]
+
+    def ordered(self) -> list[dict[str, Any]]:
+        return sorted(self.requested.values(), key=lambda row: KINDS.index(row["kind"]))
+
+    def resolve(self, target: dict[str, Any]) -> set[str]:
+        """Validate one explicit card. Return work whose journal is visible on the row."""
+        kind, identifier, plan = target["kind"], target["id"], target.get("plan_id")
+        if target.get("ambiguous"):
+            raise ValueError("Разные варианты записи для одной карточки.")
+        if kind in STREAMS:
+            headers = list(storage.record_headers(self.root, (kind,), {identifier}))
+            _check(len(headers) == 1)
+            record = headers[0]
+            _check(plan is None)
+            if kind == "direction":
+                _check(identifier == self.direction)
+            else:
+                _check(record.get("direction") == self.direction and self.project in (None, identifier))
+                if self.task_ids and identifier != self.origin:
+                    _check(identifier in self.parents)
+            return set()
+        if kind == "task":
+            task = self.okr.planning.task(identifier)
+            _check(task.get("direction") == self.direction)
+            _check(self.project is None or task.get("project") == self.project)
+            for pid in target.get("plans", ()):
+                _check(any(row["id"] == identifier for row in board_tasks(self.board(pid), "plan", pid)))
+            if task.get("project"):
+                target["project"] = task["project"]
+            return set()
+
+        projects: set[str] = set()
+        if kind in ("key_result", "objective"):
+            card = self.okr.show(identifier) if kind == "key_result" else dict(self.okr.objective(identifier))
+            _check(card["direction"] == self.direction and not card.get("missingObjective"))
+            _check(plan is None or card["planId"] == plan)
+            plan = target["plan_id"] = card["planId"]
+            if kind == "key_result":
+                projects.update(_contexts(card))
+            if plan is None:
+                rows = [row for row in card["tasks"] if not row.get("missing")]
+                return self._members(rows, projects)
+        elif kind == "plan":
+            _check(plan is None or plan == identifier)
+            plan = target["plan_id"] = identifier
+        board = self.board(require_line(plan, "ID плана"))
+        if board["historical"]:
+            target["closed"] = True
+            return set()
+        rows = board_tasks(board, kind, identifier)
+        if kind in ("objective", "plan"):
+            goals = [goal for goal in board["objectives"] if goal.get("direction") == self.direction
+                     and (kind == "plan" or goal["id"] == identifier)]
+            for goal in goals:
+                for result in goal["results"]:
+                    projects.update(_contexts(result))
+            _check(bool(goals) or any(row.get("direction") == self.direction for row in rows))
+        elif kind == "group":
+            _check(any(row.get("direction") == self.direction for row in rows))
+        return self._members(rows, projects)
+
+    def _members(self, rows: list[dict[str, Any]], projects: set[str]) -> set[str]:
+        members = {row["id"] for row in rows}
+        if self.task_ids:
+            _check(bool(self.tasks & members))
+        elif self.project:
+            _check(self.project in projects or any(row.get("project") == self.project for row in rows))
+        return members
+
+    def inherited(self, tasks: set[str]) -> Iterator[dict[str, Any]]:
+        """Only report live task projections, including standalone results and multi-plan work."""
+        if not tasks:
+            return
+        seen = set(self.requested)
+        for path, _, result, _ in self.okr.entries():
+            if result.get("objective_id") or result.get("direction") != self.direction:
+                continue
+            ids, _ = membership(result["body"], root=self.root, record=result, card_path=path)
+            target = {"kind": "key_result", "id": result["id"]}
+            if tasks.intersection(ids) and _key(target) not in seen:
+                yield target
+        for plan in self.okr.planning.plans():
+            if plan["status"] != "active":
+                continue
+            pid = plan["id"]
+            board = self.board(pid)
+            rows = [row for row in board["items"] if row["id"] in tasks and not row.get("missing")]
+            if not rows:
+                continue
+            candidates = [("plan", pid)]
+            for row in rows:
+                candidates.extend(("group", field + "/" + row[field]) for field in ("project", "direction") if row.get(field))
+            tree = outline(board)
+            branches = {row["resultId"] for row in tree
+                        if row["kind"] == "task" and row["id"] in tasks and not row.get("contextOnly")}
+            if None in branches and any(row["kind"] == "outside" for row in tree):
+                candidates.append(("group", "outside"))
+            for goal in board["objectives"]:
+                results = [result["id"] for result in goal["results"] if result["id"] in branches]
+                if goal.get("direction") == self.direction and results:
+                    candidates.append(("objective", goal["id"]))
+                    candidates.extend(("key_result", identifier) for identifier in results)
+            for kind, identifier in candidates:
+                target = {"kind": kind, "id": identifier, "plan_id": pid}
+                if _key(target) in seen:
+                    continue
+                seen.add(_key(target))
+                yield target

@@ -11,6 +11,7 @@ from ..core import state_store, storage
 from ..core.originals import bytes_digest
 from ..core.types import Record
 from .inbox import Inbox, KINDS, VISIBILITY
+from .event_sources import event_sources
 from .inbox_markers import (
     legacy_applied_inbox_events as legacy_applied_inbox_events,
     replayed, save_marked_state, validate_applied_inbox_events as validate_applied_inbox_events,
@@ -247,17 +248,11 @@ class Routing:
 
     def apply_project_event_locked(self, action: Mapping[str, Any], source: Mapping[str, str]) -> dict[str, Any]:
         """Store only the reviewed public excerpt from the immutable Inbox original."""
-        from ..core.evidence import require_event_date
-
         project_id, line, quote = action["project"], action["line"], action["quote"]
         if action.get("visibility", "shared") != "shared":
             raise ValueError("События проекта доступны в общем поиске. Выберите общую цитату.")
-        original = Inbox(self.root).evidence(source["id"], line)
-        if not is_single_line(quote) or quote not in original["text"]:
-            raise ValueError("Цитата события не совпадает со строкой оригинала.")
+        refs, date_info = event_sources(self.root, source, action)
         date = action.get("date")
-        if date is not None:
-            require_event_date(date, [{"quote": quote}])
         path = storage.find_record(self.root, project_id)
         before = path.read_bytes()
         record, header = storage.parse_record(path, before)
@@ -266,10 +261,16 @@ class Routing:
         state_store.apply_revision(self.root, record)
         text = action.get("text") or quote
         summary = action.get("summary")
-        event_key = bytes_digest(json.dumps([source["id"], line, quote, project_id]).encode())
+        identity = [source["id"], line, quote, project_id]
+        if "fact_key" in action:
+            identity.append(action["fact_key"])
+        event_key = bytes_digest(json.dumps(identity).encode())
         prefix = f"# inbox-event {event_key} ".encode()
-        signature = bytes_digest(json.dumps([action["direction"], date, text, summary]).encode())
-        result = {"eventId": event_key, "path": path.relative_to(self.root).as_posix()}
+        sign_fields = [action["direction"], date, text, summary]
+        if len(refs) > 1:
+            sign_fields.append(refs[1:])
+        signature = bytes_digest(json.dumps(sign_fields).encode())
+        result = {"eventId": event_key, "path": path.relative_to(self.root).as_posix(), "dateInfo": date_info}
         expected = action["expected_revision"]
         replay = replayed(self.root, record, before, header, "event", event_key, prefix, signature, expected, event=True)
         if replay:
@@ -281,10 +282,9 @@ class Routing:
             raise ValueError("Проект должен принадлежать выбранному направлению.")
         if record["revision"] != expected:
             raise storage.ConflictError("Проект изменился. Перечитайте карточку и сверьте решение.")
-        excerpt = {"id": source["id"], "path": original["path"], "line": line, "quote": quote}
         allow_summary = "summary" in rule["project_fields"]
         body, state, brief_change, entries_state = prepare_inbox_update(
-            self.root, path, record, source=excerpt, date=date, text=text,
+            self.root, path, record, source=refs[0], additional_sources=refs[1:], date=date, text=text,
             summary=summary if allow_summary else None,
         )
         if summary and not allow_summary:
@@ -302,20 +302,14 @@ class Routing:
 
     def apply_direction_event_locked(self, action: Mapping[str, Any], source: Mapping[str, str]) -> dict[str, Any]:
         """Store a reviewed public event or desk item directly on a direction card."""
-        from ..core.evidence import require_event_date
-
         kind = action.get("kind")
         if kind not in ("direction_event", "direction_desk"):
             raise ValueError("Укажите действие direction_event или direction_desk.")
         direction_id, line, quote = action["direction"], action["line"], action["quote"]
         if action.get("visibility", "shared") != "shared":
             raise ValueError("События и пункты «На столе» направления доступны в общем поиске. Выберите общую цитату.")
-        original = Inbox(self.root).evidence(source["id"], line)
-        if not is_single_line(quote) or quote not in original["text"]:
-            raise ValueError("Цитата события не совпадает со строкой оригинала.")
+        refs, date_info = event_sources(self.root, source, action)
         date = action.get("date")
-        if date is not None:
-            require_event_date(date, [{"quote": quote}])
         path = storage.find_record(self.root, direction_id)
         before = path.read_bytes()
         record, header = storage.parse_record(path, before)
@@ -325,10 +319,16 @@ class Routing:
         is_desk = kind == "direction_desk"
         text = action.get("text") or quote
         summary = None if is_desk else action.get("summary")
-        event_key = bytes_digest(json.dumps([source["id"], line, quote, direction_id, kind]).encode())
+        identity = [source["id"], line, quote, direction_id, kind]
+        if "fact_key" in action:
+            identity.append(action["fact_key"])
+        event_key = bytes_digest(json.dumps(identity).encode())
         prefix = f"# inbox-event {event_key} ".encode()
-        signature = bytes_digest(json.dumps([direction_id, kind, date, text, summary]).encode())
-        result = {"eventId": event_key, "path": path.relative_to(self.root).as_posix()}
+        sign_fields = [direction_id, kind, date, text, summary]
+        if len(refs) > 1:
+            sign_fields.append(refs[1:])
+        signature = bytes_digest(json.dumps(sign_fields).encode())
+        result = {"eventId": event_key, "path": path.relative_to(self.root).as_posix(), "dateInfo": date_info}
         expected = action["expected_revision"]
         replay = replayed(self.root, record, before, header, "event", event_key, prefix, signature, expected, event=True)
         if replay:
@@ -341,15 +341,14 @@ class Routing:
             raise ValueError("Правило направления не разрешает сохранять события направления.")
         if record["revision"] != expected:
             raise storage.ConflictError("Направление изменилось. Перечитайте карточку и сверьте решение.")
-        excerpt = {"id": source["id"], "path": original["path"], "line": line, "quote": quote}
         if is_desk:
             body, state, brief_change, entries_state = prepare_inbox_update(
-                self.root, path, record, source=excerpt, date=date, desk=text,
+                self.root, path, record, source=refs[0], additional_sources=refs[1:], date=date, desk=text,
             )
         else:
             allow_summary = "summary" in rule["direction_fields"]
             body, state, brief_change, entries_state = prepare_inbox_update(
-                self.root, path, record, source=excerpt, date=date, text=text,
+                self.root, path, record, source=refs[0], additional_sources=refs[1:], date=date, text=text,
                 summary=summary if allow_summary else None,
             )
             if summary and not allow_summary:

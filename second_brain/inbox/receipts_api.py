@@ -14,7 +14,7 @@ import stat
 from urllib.parse import unquote
 
 from ..core import brief, storage
-from . import inbox_core
+from . import inbox_core, receipt_authors
 from ..people import api as people
 
 
@@ -228,6 +228,8 @@ def _check_receipt(root: Path, receipt: Path, original: Path | None, report: Sou
         return
     try:
         jobs, _ = inbox_core.read_journal(raw, receipt.stem, root=root)
+        if state_data and "authorCorrections" in state_data:
+            receipt_authors.clarification_authors(root, receipt.stem)
     except (ValueError, RecursionError):
         loc = _broken_event(markers, receipt.stem) if markers else 1
         report.add("receipt_journal", receipt, loc,

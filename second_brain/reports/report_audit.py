@@ -39,3 +39,36 @@ class ReportAudit:
                 self.counts["unavailableReportSources"] += 1
                 findings.append(("report.source_unavailable", 0, f"Не удалось подтвердить основание выпуска №{index}."))
         return findings
+
+
+def affected_citations(root: Path, staged: Path, paths: set[str]) -> dict[str, Any]:
+    """Compare exact stored references for changed work cards. An existing gap is not a new loss."""
+    from ..core import storage
+    from .report_formats import ISSUE_FIELDS
+
+    result: dict[str, Any] = {"checked": 0, "lost": [], "unreadable": []}
+    if not paths:
+        return result
+    originals: dict[Path, Any] = {}
+    trial: dict[Path, Any] = {}
+    for path in storage.versioned_paths(root, ("Reports",), storage.previous_versions(root)):
+        try:
+            raw = path.read_bytes()
+            record, _ = storage.parse_record(path, raw, kinds=("report_issue",), optional_scalars=ISSUE_FIELDS)
+            review = review_evidence(root, record)
+        except storage.UnmanagedMarkdown:
+            continue
+        except (ValueError, OSError):
+            result["unreadable"].append(path.relative_to(root).as_posix())
+            continue
+        for index, source in enumerate(review.sources):
+            # A different stream can cite a changed brief or event as its own evidence.
+            stream = source["path"].startswith(("Projects/", "Directions/", "Archive/ProjectHistory/",
+                                                 "Archive/DirectionHistory/"))
+            if not stream and source["path"] not in paths:
+                continue
+            result["checked"] += 1
+            if (report_sources.resolve(root, source, "", originals=originals)["available"]
+                    and not report_sources.resolve(staged, source, "", originals=trial)["available"]):
+                result["lost"].append({"issueId": record["id"], "index": index, "path": source["path"]})
+    return result

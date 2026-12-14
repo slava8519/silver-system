@@ -1,6 +1,7 @@
 import {uiText} from "../shared/i18n.js";
 import {proposalInbox} from "../personalization/panel.js";
 import {capturePanel} from "./capture.js";
+import {showIntakeHistory} from "./intake-history.js";
 import {showToast} from "../shared/toast.js";
 import {renderAiPromptCard} from "../shared/ai-prompt-card.js";
 
@@ -16,6 +17,7 @@ export async function openInboxView(helpers, state, batch, openIntakeForm, view,
     return;
   }
   const mode = params.get("view");
+  if (mode === "history") return showIntakeHistory(helpers, view, vault, binding, params);
   if (mode === "triage" || mode === "questions" || mode === "rules") {
     await batch.page(view, vault, mode === "questions" ? "triage" : mode, params);
     if (mode !== "rules" && binding) await proposalInbox(view, api, binding);
@@ -30,6 +32,7 @@ export async function openInboxView(helpers, state, batch, openIntakeForm, view,
   const controls = node("div", "work-tools");
   const questions = link(uiText("Вопросы владельцу"), "#inbox?view=triage", "button button-secondary");
   controls.append(questions, link(uiText("Правила направлений"), "#inbox?view=rules", "text-link"));
+  controls.append(link(uiText("История разбора"), "#inbox?view=history", "text-link"));
   const review = renderAiPromptCard({
     title: uiText("Разбор в Codex"),
     className: "work-panel ai-prompt-card batch-start",
@@ -43,9 +46,12 @@ export async function openInboxView(helpers, state, batch, openIntakeForm, view,
   async function refresh() {
     const sequence = ++request;
     try {
-      const {items, triageOpen} = await api("inbox");
+      const {items, triageOpen, technicalOpen} = await api("inbox");
       if (sequence !== request) return;
-      questions.textContent = triageOpen ? uiText("Вопросы владельцу · ") + triageOpen : uiText("Вопросы владельцу");
+      const counts = [];
+      if (triageOpen) counts.push(uiText("Вопросы владельцу · ") + triageOpen);
+      if (technicalOpen) counts.push(uiText("Технические проверки · ") + technicalOpen);
+      questions.textContent = counts.join(" / ") || uiText("Вопросы владельцу");
       list.replaceChildren();
       for (const item of items) {
         const row = item.attachment ? node("div", "list-row record-row") : link("", "#inbox?" + paramsFor({path: item.path}), "list-row record-row");

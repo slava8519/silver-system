@@ -196,6 +196,13 @@ class KeyResults:
             raise FileNotFoundError(f"Ключевой результат не найден: {identifier}")
         return matches[0]
 
+    def standalone_entry(self, identifier: str) -> CardEntry:
+        """A missing objective card never makes a plan result an independent result."""
+        entry = self.find(identifier)
+        if entry[2].get("objective_id"):
+            raise storage.ConflictError("КР связан с целью. Укажите её план и перечитайте строку.")
+        return entry
+
     def summarize(
         self, path: Path, record: Record, detailed: bool = False, parent: Objective | None = None,
         project_cache: dict[str, dict[str, Any]] | None = None, *, catalog: storage.HeaderCatalog | None = None,

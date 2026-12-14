@@ -14,6 +14,7 @@ from . import project_updates
 from ..okr import api as okr_api
 from ..planning import api as planning
 from ..core.types import Record
+from ..project_records.api import EventCoverage
 
 
 class PeriodEventGroup(TypedDict):
@@ -75,10 +76,12 @@ def all_stream_events(
     start: str | None = None,
     end: str | None = None,
     unreadable: list[str] | None = None,
+    coverage: EventCoverage | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Return (desk_items, events) for one project or direction card, including matching archive parts."""
+    warnings: list[str] | None = [] if coverage is not None else None
     try:
-        _, entries, _ = project_updates.parse_layout(record, root=root)
+        _, entries, _ = project_updates.parse_layout(record, root=root, warnings=warnings)
     except ValueError:
         if unreadable is not None:
             unreadable.append(record["id"])
@@ -94,7 +97,11 @@ def all_stream_events(
         for entry, _, _ in entries
         if entry["field"] == "event" and entry["text"]
     ]
-    events.extend(project_updates.archived_events(root, path, record, start=start, end=end))
+    events.extend(project_updates.archived_events(root, path, record, start=start, end=end, warnings=warnings))
+    if warnings and unreadable is not None:
+        unreadable.append(record["id"])
+    if coverage is not None:
+        coverage.collect(events, record["id"], rel, start, end)
     if start or end:
         events = [
             ev for ev in events
@@ -138,11 +145,12 @@ def period_events(
             raise ValueError("Указанное направление не найдено.")
 
         unreadable: list[str] = []
+        coverage = EventCoverage(limit, offset)
         all_events: list[dict[str, Any]] = []
         desk_by_direction: dict[str | None, list[dict[str, Any]]] = defaultdict(list)
         for path, record, dir_id in cards:
             desk, events = all_stream_events(resolved_root, path, record, start=start_val, end=end_val,
-                                              unreadable=unreadable)
+                                              unreadable=unreadable, coverage=coverage)
             if include_desk and record["type"] == "direction":
                 for item in desk:
                     row: dict[str, Any] = {
@@ -154,6 +162,9 @@ def period_events(
                         "manual": bool(item.get("manual")),
                         "sources": resolve_sources(resolved_root, item.get("sources")),
                     }
+                    for key in ("author", "provenance", "protected", "acceptedByOwner"):
+                        if key in item:
+                            row[key] = item[key]
                     brief.clip_fields(row, ("text",))
                     desk_by_direction[dir_id].append(row)
             dir_title = directions.get(dir_id) if dir_id is not None else None
@@ -171,8 +182,9 @@ def period_events(
                     "manual": bool(ev.get("manual")),
                     "sources": resolve_sources(resolved_root, ev.get("sources")),
                 }
-                if ev.get("entryId"):
-                    ev_row["entryId"] = ev["entryId"]
+                for key in ("entryId", "author", "provenance", "protected", "acceptedByOwner"):
+                    if key in ev:
+                        ev_row[key] = ev[key]
                 if ev.get("archiveId"):
                     ev_row["archiveId"] = ev["archiveId"]
                 brief.clip_fields(ev_row, ("text", "recordTitle", "directionTitle"))
@@ -220,8 +232,7 @@ def period_events(
             "direction": direction,
             "scope": {"directions": include_directions, "projects": include_projects, "desk": include_desk,
                       "unit": "event", "dateBasis": "event"},
-            "coverage": {"unreadableEventStreams": len(unreadable),
-                         "deskTruncated": any(len(items) > 10 for items in desk_by_direction.values())},
+            **coverage.result(len(unreadable), deskTruncated=any(len(v) > 10 for v in desk_by_direction.values())),
             "offset": offset,
             **({"nextOffset": offset + len(page["items"])} if page["truncated"] else {}),
             "summary": {

@@ -22,6 +22,7 @@ from ...inbox.api import (
     is_extractable,
     prepare_chunk,
 )
+from ...vault.api import history_operation
 from ..cli import intake_cli
 from . import mcp_budgets, mcp_plan_budgets
 from .mcp_arguments import int_arg
@@ -175,6 +176,13 @@ def tool_inbox_manage(
         minimum=mcp_budgets.MIN_BUDGET_CHARS,
         maximum=mcp_budgets.MAX_BUDGET_CHARS,
     )
+    if action.startswith("history_"):
+        return history_operation(root, args)
+    if action == "retry":
+        actions = args.get("actions")
+        if not isinstance(actions, list) or not all(isinstance(item, dict) for item in actions):
+            raise ValueError("Parameter 'actions' must be an array of objects.")
+        return Batch(root).retry(require_str(args, "id"), actions)
     if action == "capture_text":
         captured_text: dict[str, Any] = Capture(root).save_text(
             require_str(args, "text"),
@@ -256,7 +264,8 @@ def tool_inbox_manage(
 
 def tool_inbox_read(root: Path, args: dict[str, Any], *, lang: str) -> dict[str, Any]:
     action = require_str(args, "action")
-    allowed = {"list", "new", "read", "original", "triage", "rules", "prepare_chunk"}
+    allowed = {"list", "new", "read", "original", "triage", "rules", "prepare_chunk",
+               "history_sources", "history_preview", "history_receipt"}
     if action not in allowed:
         raise ValueError(f"Action '{action}' is not read-only; use inbox_manage for writes.")
     return tool_inbox_manage(root, args, lang=lang, default_compact=True)

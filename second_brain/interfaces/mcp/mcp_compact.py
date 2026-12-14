@@ -12,13 +12,19 @@ from .mcp_excerpts import (
 )
 
 
+_ATTRIBUTION = ("author", "manual", "protected", "provenance", "acceptedByOwner")
+
+
 def _compact_update_entry(entry: dict[str, Any] | None, *, text_len: int = 360) -> dict[str, Any] | None:
     if not isinstance(entry, dict):
         return entry
     out = {}
-    for key in ("field", "entryId", "date", "updated", "line", "author", "manual", "path", "archiveId"):
+    for key in ("field", "entryId", "date", "updated", "line", "path", "archiveId", *_ATTRIBUTION):
         if key in entry and entry[key] is not None:
             out[key] = entry[key]
+    if entry.get("field") == "event":
+        # Neither the time of writing nor an Inbox arrival is an event date.
+        out["date"] = entry.get("date")
     if "end" in entry and entry["end"] is not None and entry["end"] != entry.get("line"):
         out["end"] = entry["end"]
     if "text" in entry:
@@ -46,7 +52,7 @@ def compact_period_events(payload: Mapping[str, Any]) -> dict[str, Any]:
         for ev in grp.get("events", ()):
             row = {
                 k: ev[k]
-                for k in ("recordId", "recordType", "recordTitle", "date", "path", "line", "manual", "entryId", "archiveId")
+                for k in ("recordId", "recordType", "recordTitle", "date", "path", "line", "entryId", "archiveId", *_ATTRIBUTION)
                 if k in ev and ev[k] is not None
             }
             row["text"] = clip_text(ev.get("text"), 300)
@@ -57,7 +63,7 @@ def compact_period_events(payload: Mapping[str, Any]) -> dict[str, Any]:
         for dk in grp.get("desk", ()):
             row = {
                 k: dk[k]
-                for k in ("entryId", "date", "path", "line", "manual")
+                for k in ("entryId", "date", "path", "line", *_ATTRIBUTION)
                 if k in dk and dk[k] is not None
             }
             row["text"] = clip_text(dk.get("text"), 260)

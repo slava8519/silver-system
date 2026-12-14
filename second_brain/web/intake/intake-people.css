@@ -132,3 +132,8 @@
   .org-children { margin-left: 4px; }
   .org-chain-panel { grid-template-columns: minmax(0,1fr); }
 }
+.history-lookup { align-items: end; }
+.history-lookup .work-field { flex: 1 1 18rem; max-width: 35rem; min-width: 0; }
+.history-targets { margin: 0; padding-inline-start: 1.25rem; overflow-wrap: anywhere; }
+.history-targets li + li { margin-top: 8px; }
+.history-targets .record-path { display: block; margin-top: 2px; }

@@ -77,11 +77,14 @@ def intake_or_people_route(
     original_path_decoded: bool = False,
 ) -> tuple[int, Any, str, str | None] | None:
     if path == "/api/inbox":
+        unresolved = [row for row in Batch(root).triage() if row["status"] in {"open", "damaged"}]
+        technical = sum(bool(row.get("retryable")) for row in unresolved)
         return (
             200,
             {
                 "items": Inbox(root).list_items(),
-                "triageOpen": sum(row["status"] in {"open", "damaged"} for row in Batch(root).triage()),
+                "triageOpen": len(unresolved) - technical,
+                "technicalOpen": technical,
             },
             "application/json; charset=utf-8",
             None,
@@ -113,6 +116,7 @@ def intake_or_people_route(
         card = people.detail(params.get("id", ""), personal=params.get("personal") == "1")
         if "direction" in params:
             card["facts"] = [f for f in card["facts"] if f["direction"] == params["direction"]]
+            card["sharedSummary"] = People.shared_summary(card["facts"])
         return 200, card, "application/json; charset=utf-8", None
     if path.startswith("/evidence/"):
         parts = path.strip("/").split("/")

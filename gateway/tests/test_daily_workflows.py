@@ -52,6 +52,7 @@ class DailyWorkflows(DailyHarness):
             original = await self.call(tool, action="original", source_id=source, remaining=True)
             self.assertEqual([line["n"] for line in original["lines"]], [3])
         await self.triage(meeting["path"], source, pending)
+        await self.recover(area, policy["revision"])
         await self.windows_and_file()
         await self.people(receipt["personId"], shared, private)
         self.assert_actions("inbox_read", "inbox_manage", "people_read", "people_manage")
@@ -73,6 +74,49 @@ class DailyWorkflows(DailyHarness):
                                clarification_revision=decision["clarification_revision"])
         self.assertEqual(done["context"], 1)
         self.assertEqual(done["check"]["status"], "ok")
+
+    async def recover(self, area: str, rule: str) -> None:
+        header, quote = "Синк 15 апреля 2026 г.", "Утвердили план проверки."
+        captured = await self.call("inbox_manage", action="capture_text", text=header + "\n" + quote)
+        initial = await self.call("project_updates", action="read", id=area)
+        event = dict(kind="direction_event", direction=area, line=2, quote=quote, rule_revision=rule,
+                     expected_revision=initial["revision"])
+        day = "2026-04-15"
+        failed = await self.call("inbox_manage", action="apply", path=captured["path"], revision=captured["revision"],
+                                 actions=[dict(kind="context", line=1, quote=header), dict(event, date=day)])
+        question, = failed["triage"]
+        self.assertTrue(question["retryable"])
+        retry = await self.call("inbox_manage", action="retry", id=question["id"], actions=[event])
+        self.assertEqual(retry["actor"], "ai")
+        source = retry["source"]
+        stored = await self.call("project_updates", action="read", id=area)
+        row, = stored["events"]
+        self.assertIsNone(row["date"])
+        evidence = dict(path=source["path"], line=1, quote=header)
+        actions = [dict(kind="date", card_id=area, entry_id=row["entryId"], date=day, sources=[evidence],
+                        reason="Дата указана в заголовке протокола.")]
+        previews = []
+        for tool in ("inbox_read", "inbox_manage"):
+            details = await self.call(tool, action="history_sources", source_id=source["id"])
+            self.assertTrue(any(i["kind"] == "direction_event" for i in details["items"]))
+            preview = await self.call(tool, action="history_preview", actions=actions)
+            self.assertTrue(preview["applicable"], preview)
+            previews.append(preview["revision"])
+        self.assertEqual(len(set(previews)), 1)
+        self.assertEqual(stored, await self.call("project_updates", action="read", id=area))
+        request = "recover-test"
+        change = dict(action="history_apply", actions=actions, request_id=request, revision=previews[0])
+        await self.error("inbox_read", **change)
+        applied = await self.call("inbox_manage", **change)
+        self.assertTrue(applied["changed"])
+        for tool in ("inbox_read", "inbox_manage"):
+            self.assertEqual(await self.call(tool, action="history_receipt", request_id=request), applied)
+        fixed, = (await self.call("project_updates", action="read", id=area))["events"]
+        self.assertEqual((fixed["entryId"], fixed["date"], fixed["author"]), (row["entryId"], day, "ai"))
+        reversed_ = await self.call("inbox_manage", action="history_undo", request_id=request,
+                                    revision=applied["revision"])
+        self.assertEqual(reversed_["status"], "undone")
+        self.assertEqual(stored, await self.call("project_updates", action="read", id=area))
 
     async def windows_and_file(self) -> None:
         for i, tool in enumerate(("inbox_read", "inbox_manage")):

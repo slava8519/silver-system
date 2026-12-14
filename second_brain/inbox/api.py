@@ -3,10 +3,17 @@
 from __future__ import annotations
 
 from .batch import Batch as Batch
+from . import recovery_store as recovery_store
+from .intake_history import (
+    EVENTS as HISTORY_EVENTS, completed_steps as completed_steps, evidence_rows as evidence_rows,
+    recover_fact as recover_fact, required as history_field,
+)
 from .capture import Capture as Capture
 from .capture import CaptureTooLarge as CaptureTooLarge
 from .capture import MAX_FILE_BYTES as MAX_FILE_BYTES
 from .capture import MAX_TEXT_BYTES as MAX_TEXT_BYTES
+from .event_sources import additional_event_source as additional_event_source
+from .event_sources import verify_event_visibility as verify_event_visibility
 from .extract_text import DEFAULT_MAX_PAGES as DEFAULT_MAX_PAGES
 from .extract_text import MAX_PAGES_LIMIT as MAX_PAGES_LIMIT
 from .extract_text import extract_inbox_text as extract_inbox_text
@@ -23,6 +30,11 @@ from .inbox_chunks import apply_chunk as apply_chunk
 from .inbox_chunks import prepare_chunk as prepare_chunk
 from .inbox_core import BATCH_MARKER as BATCH_MARKER
 from .inbox_core import EXTENSIONS as EXTENSIONS
+from .receipt_authors import clarification_authors as clarification_authors
+from .receipt_authors import correct_clarification_author as correct_clarification_author
+from .receipt_authors import verified_desk_event as verified_desk_event
+from .receipt_routes import link_existing_route as link_existing_route
+from .receipt_routes import receipt_routes as receipt_routes
 from .routing import Routing as Routing
 from .routing import parse_rule_parts as parse_rule_parts
 from .routing import validate_applied_inbox_events as validate_applied_inbox_events
@@ -30,6 +42,7 @@ from .routing import validate_applied_inbox_events as validate_applied_inbox_eve
 __all__ = [
     "BATCH_MARKER",
     "Batch",
+    "HISTORY_EVENTS", "completed_steps", "evidence_rows", "recover_fact", "history_field", "recovery_store",
     "Capture",
     "CaptureTooLarge",
     "DEFAULT_MAX_PAGES",
@@ -39,17 +52,24 @@ __all__ = [
     "MAX_PAGES_LIMIT",
     "MAX_TEXT_BYTES",
     "Routing",
+    "additional_event_source",
     "apply_chunk",
     "archive_copy_enabled",
     "archive_inbox",
+    "clarification_authors",
+    "correct_clarification_author",
     "extract_inbox_text",
     "inbox_activity",
     "is_extractable",
+    "link_existing_route",
     "parse_rule_parts",
     "prepare_chunk",
     "read_metadata",
+    "receipt_routes",
     "record_arrival",
     "remember_inbox_date",
     "review_lines",
     "validate_applied_inbox_events",
+    "verify_event_visibility",
+    "verified_desk_event",
 ]

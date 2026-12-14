@@ -14,7 +14,7 @@ from .policy import digest
 
 Json = dict[str, Any]
 # Hash of the complete direct tools/list, including field types, defaults and descriptions.
-CONTRACT = "3a1cbbdce3285affd7ceb134635a0c0f3007dc0318f21ec457c56e8bfc0552a2"
+CONTRACT = "ae7650d0089f087f5fc0de6f05fdbe119979bf98b715820284dbf2000fdb97e0"
 _BASIC = {"vault_overview": "read", "vault_search": "read", "read_lines": "read",
           "record_get": "read", "open_web": "web"}
 _PEOPLE = "list show teams team_show org_tree org_chain evidence review_packet"
@@ -22,14 +22,14 @@ _PLAN = ("list summary view project_gantt feedback tree project_history activity
          "unpackaged_activity offplan_gantt work_suggestions")
 _OKR = "board list show progress criterion_show unpackaged_activity work_suggestions"
 _REPORT = "list show source period_events"
-_INBOX = "list new read original triage rules"
+_INBOX = "list new read original triage rules history_sources history_preview history_receipt"
 # Each row lists fixed reads, fixed writes and parameter-dependent operations.
 _ROWS = {
     "record_write": ("", "create edit", ""),
     "record_lifecycle": ("find_references", "", "archive delete rename merge_people promote_to_project"),
     "inbox_read": (_INBOX, "prepare_chunk", ""),
     "inbox_manage": (_INBOX, "prepare_chunk capture_text capture_file extract_text apply_chunk process "
-                     "resolve apply save_rule", "archive"),
+                     "resolve retry apply save_rule history_apply history_undo", "archive"),
     "people_read": (_PEOPLE + " owner_context", "", ""),
     "people_manage": (_PEOPLE, "create team_member team_rename team_update person_update correct",
                       "org_sync owner_context"),

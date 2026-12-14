@@ -15,7 +15,7 @@ from ...people.api import People
 from ...planning.api import Planning
 from ...projects.api import close_desk, direction_overview, read_updates, write_update
 from ...search.api import RelationMap, WorkspaceQuery, unified_search_page
-from ...vault.api import Workspace, check_vault, overview_attention, promote_to_project, rotate
+from ...vault.api import Workspace, check_vault, history_operation, overview_attention, promote_to_project, rotate
 
 
 def unified_search_payload(root: Path, params: Mapping[str, str]) -> dict[str, Any]:
@@ -107,6 +107,7 @@ def _post_stream_or_promote(root: Path, path: str, data: Mapping[str, Any]) -> t
             entry_ids=data.get("entryIds"),
             desk_texts=data.get("deskTexts"),
             summary=data.get("summary"),
+            summary_author="manual",
             status=data.get("status"),
             due=data.get("due"),
             project_start=data.get("projectStart"),
@@ -166,6 +167,10 @@ def post_inbox_or_person_route(
     *,
     language: str,
 ) -> tuple[int, dict[str, Any]] | None:
+    if path == "/api/inbox/history":
+        if data.get("action") not in ("history_preview", "history_apply", "history_undo"):
+            raise ValueError("Для поправки укажите предпросмотр, применение или отмену.")
+        return 200, history_operation(root, dict(data))
     if path == "/api/inbox/process":
         return 200, Inbox(root).process(data)
     if path == "/api/inbox/ocr":
@@ -273,6 +278,17 @@ def get_workspace_route(
             offset=int(params.get("offset", 0)),
             direction=params.get("direction"),
         )
+    if path == "/api/inbox/history":
+        action = params.get("action", "history_sources")
+        if action not in ("history_sources", "history_receipt"):
+            raise ValueError("Доступно чтение списка источников или квитанции поправки.")
+        key = "source_id" if action == "history_sources" else "request_id"
+        if params.keys() - {"action", key, "offset", "limit", "lang"}:
+            raise ValueError("Проверьте параметры просмотра истории.")
+        query = {"action": action, "offset": int(params.get("offset", "0")), "limit": int(params.get("limit", "10"))}
+        if key in params:
+            query[key] = params[key]
+        return 200, history_operation(root, query)
     if path == "/api/inbox/arrivals":
         allowed = {"direction", "project_id", "direction_title", "project_title",
                    "kind", "day", "materials", "as_of", "limit", "offset", "lang",

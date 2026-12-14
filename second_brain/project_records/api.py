@@ -17,6 +17,8 @@ from .project_feedback import (
     events_for as events_for,
     ProjectFeedback as ProjectFeedback,
 )
+from .event_coverage import EventCoverage as EventCoverage
+from .project_render import redate_event as redate_event
 from .project_render import update_source_labels as update_source_labels
 from .project_updates import (
     load_entries_state as load_entries_state,

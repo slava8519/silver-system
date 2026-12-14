@@ -1,0 +1,304 @@
+"""One fact projection for completed Inbox decisions and reviewed historical evidence."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Iterator
+
+from ..core import storage
+from .inbox import Inbox
+from .routing import Routing
+from .receipt_authors import clarification_authors
+from .receipt_routes import receipt_routes
+from .event_sources import event_sources, verify_event_visibility
+from .inbox_core import read_journal
+from ..project_records.api import load_entries_state, load_stream_card, verify_source
+from .recovery_store import Row, digest, encode, snapshot, changes, paired_cards, paired_rows
+
+EVENTS = ("project_event", "direction_event", "direction_desk")
+
+
+def required(data: Row, key: str) -> str:
+    value = data.get(key)
+    if not isinstance(value, str) or not value.strip() or len(value) > 2000:
+        raise ValueError(f"Укажите поле {key}.")
+    return value
+
+
+def journal(root: Path, source: str) -> dict[str, Row]:
+    inbox = Inbox(root)
+    raw = inbox.receipt_bytes(inbox.receipt(source), source)
+    if not raw:
+        raise FileNotFoundError("Квитанция оригинала не найдена.")
+    jobs, _ = read_journal(raw, source, root=root)
+    return jobs
+
+
+def completed_steps(jobs: dict[str, Row]) -> Iterator[tuple[Row, Row]]:
+    for job in jobs.values():
+        if job["done"]:
+            for index, result in job["steps"].items():
+                yield job["actions"][index], result
+
+
+def _fact_id(source: str, action: Row) -> str:
+    return digest(encode([source, action["line"], action["quote"], action.get("fact_key")]))
+
+
+def _targets(action: Row) -> list[Row]:
+    targets = action.get("targets", [])
+    if not isinstance(targets, list) or len(targets) > 50:
+        raise ValueError("Укажите до 50 адресатов факта.")
+    for target in targets:
+        if not isinstance(target, dict) or target.keys() - {"id", "kind", "text", "summary", "plan_id", "revision"}:
+            raise ValueError("Для адресата допустимы id, kind, text, summary, plan_id, revision.")
+        for field in target:
+            required(target, field)
+        required(target, "id")
+        required(target, "kind")
+    return [dict(t) for t in targets]
+
+
+def _history_path(root: Path, source: str, job: str) -> Path:
+    return storage.inside_vault(root, "Settings/State/history_links/" + digest(encode([source, job])) + ".json")
+
+
+def _evidence_location(root: Path, source: str, action: Row, cache: dict[str, list[Row]]) -> Row:
+    card_id = action.get("project") or action["direction"]
+    field = "desk" if action["kind"] == "direction_desk" else "event"
+    try:
+        if card_id not in cache:
+            from ..core.project_layout import parse_layout
+            _, _, card, _ = load_stream_card(root, card_id)
+            _, rows, _ = parse_layout(card, root=root, strict=True)
+            cache[card_id] = [row for row, _, _ in rows]
+        matches = [e for e in cache[card_id] if e["field"] == field and e["text"] == (action.get("text") or action["quote"])
+                   and any((r["id"], r["line"], r["quote"]) == (source, action["line"], action["quote"])
+                           for r in e["sources"])]
+        if len(matches) == 1 and matches[0].get("entryId"):
+            row = matches[0]
+            return {"entryId": row["entryId"], "date": row["date"], "author": row["author"],
+                    "protected": bool(row.get("protected") or row["manual"])}
+    except (ValueError, FileNotFoundError):
+        pass
+    return {"status": "needs_review"}
+
+
+def evidence_rows(root: Path, source: str) -> Iterator[Row]:
+    jobs = journal(root, source)
+    cache: dict[str, list[Row]] = {}
+    routes = receipt_routes(root, source)
+    for name, job in jobs.items():
+        path = _history_path(root, source, name)
+        if path.is_file():
+            for item in json.loads(path.read_bytes())["items"]:
+                yield {"kind": "sync", **item}
+        for action, step in completed_steps({name: job}):
+            kind = step["kind"]
+            if kind in EVENTS:
+                route = routes.get(step["eventId"])
+                if route:
+                    action = {**action, "project": route["cardId"], "direction": route["direction"]}
+                yield {"kind": kind, "eventId": step["eventId"], "factId": _fact_id(source, action),
+                       "cardId": action.get("project") or action["direction"], "line": step["line"],
+                       "initialDate": action.get("date"), "direction": action["direction"],
+                       **_evidence_location(root, source, action, cache),
+                       **({"previousCardId": route["previousCardId"]} if route else {})}
+            elif kind in ("context", "triage"):
+                yield {"kind": kind, "line": step["line"], "answered": ":" in name and not name.startswith("window:"),
+                       **({"skipped": True} if action.get("skip") else {})}
+    for row in clarification_authors(root, source):
+        yield {"kind": "clarification", **row}
+
+
+def _sync(root: Path, fact: Row) -> Row:
+    from .linked_history import sync_fact
+
+    result = sync_fact(root, fact)
+    result.pop("fact_id", None)
+    for card in result["items"]:
+        if card["history"] == "needs_review" or card["summary"] in ("manual_preserved", "needs_review"):
+            requested: Row = next((t for t in fact["targets"] if t["id"] == card["id"]
+                                   and t["kind"] == card["kind"] and (t["kind"] != "group"
+                                   or t["plan_id"] == card["plan_id"])), {})
+            card["review"] = {k: requested[k] for k in ("summary", "text") if k in requested}
+    return {**result, "factId": fact["fact_id"]}
+
+
+def _saved_fact(root: Path, source: str, action: Row, options: Row) -> Row:
+    """Bind the saved decision to its live identity. Never re-run an old write."""
+    origin = action.get("project") or action["direction"]
+    _, _, card, _ = load_stream_card(root, origin)
+    if card.get("direction", card["id"]) != action["direction"] and card["id"] != action["direction"]:
+        raise storage.ConflictError("Область карточки изменилась.")
+    text = action.get("text") or action["quote"]
+    field = "desk" if action["kind"] == "direction_desk" else "event"
+    entries = load_entries_state(root, card)
+    matches = [(key, e) for key, e in entries.items() if e["field"] == field and e.get("textSnapshot") == text
+               and any((r["id"], r["line"], r["quote"]) == (source, action["line"], action["quote"])
+                       for r in e["sources"])]
+    if len(matches) != 1:
+        raise storage.ConflictError("Нет однозначной действующей записи. Сверьте архив, перенос и ручные правки.")
+    entry_id, entry = matches[0]
+    refs = [dict(verify_source(root, ref)) for ref in entry["sources"]]
+    verify_event_visibility(root, refs)
+    return {"fact_id": _fact_id(source, action), "text": text, "date": entry.get("date"),
+            "sources": refs, "targets": _targets(options), "origin_id": origin, "origin_entry_id": entry_id,
+            "direction": action["direction"]}
+
+
+def project_step(root: Path, source: str, action: Row, step: Row, override: Row | None = None) -> Row:
+    fact = _saved_fact(root, source, action, override if override is not None else action)
+    fact["recovering"] = override is not None
+    result = _sync(root, fact)
+    for card in result["items"]:
+        if card["id"] == fact["origin_id"] and override is None:
+            card["summary"] = step.get("summaryStatus", card["summary"])
+    return {**result, "eventId": step["eventId"], "entryId": fact["origin_entry_id"], "line": action["line"]}
+
+
+def _current_destination(root: Path, source: str, event: str, recorded: Row) -> Row:
+    route = receipt_routes(root, source).get(event)
+    if route:
+        return {**recorded, "project": route["cardId"], "direction": route["direction"]}
+    return recorded
+
+
+def _corroborate(root: Path, source: str, options: Row) -> Row:
+    reference = options["same_as"]
+    if not isinstance(reference, dict) or set(reference) != {"source_id", "event_id"}:
+        raise ValueError("Для same_as укажите source_id и event_id предыдущего решения.")
+    prior, event = required(reference, "source_id"), required(reference, "event_id")
+    direction = required(options, "direction")
+    if prior == source or options.get("visibility", "shared") != "shared":
+        raise ValueError("Требуется общая цитата отдельного оригинала.")
+    saved = [(a, s) for a, s in completed_steps(journal(root, prior))
+             if s["kind"] in ("project_event", "direction_event") and s["eventId"] == event]
+    if len(saved) != 1:
+        raise storage.ConflictError("Не найдено однозначное событие этого направления.")
+    original = _current_destination(root, prior, event, saved[0][0])
+    if original["direction"] != direction:
+        raise storage.ConflictError("Не найдено однозначное событие этого направления.")
+    fact = _saved_fact(root, prior, original, options)
+    _, _, card, _ = load_stream_card(root, fact["origin_id"])
+    if required(options, "expected_revision") != card["revision"] and not any(
+        ref["id"] == source and ref["line"] == options["line"] and ref["quote"] == options["quote"]
+        for ref in fact["sources"]
+    ):
+        raise storage.ConflictError("Карточка изменилась. Перечитайте прежнее событие.")
+    routing = Routing(root)
+    rule = routing.rule(routing.direction(direction))
+    kind = "project" if original.get("project") else "direction"
+    if ("rule_revision" not in options or options["rule_revision"] != rule["revision"]
+            or "event" not in rule[kind + "_fields"]):
+        raise storage.ConflictError("Сверьте правило направления для нового подтверждения.")
+    refs, _ = event_sources(root, {"id": source}, options)
+    if options.get("date") and options["date"] != fact["date"]:
+        raise storage.ConflictError("Даты не совпадают. Сначала уточните дату прежней записи.")
+    # Verify the original entry before allowing attribution to any other card.
+    _sync(root, {**fact, "targets": []})
+    origin = fact.pop("origin_id")
+    fact.pop("origin_entry_id")
+    if any(t["id"] == origin for t in fact["targets"]):
+        raise ValueError("Исходная карточка добавляется автоматически.")
+    fact["targets"].append({"kind": kind, "id": origin, "revision": required(options, "expected_revision")})
+    fact["same_as"] = True
+    for ref in refs:
+        if not any(all(s[k] == ref[k] for k in ("id", "line", "quote")) for s in fact["sources"]):
+            fact["sources"].append(ref)
+    return {**_sync(root, fact), "eventId": event, "line": options["line"], "sameAs": reference}
+
+
+def sync_intake(root: Path, result: Row) -> Row:
+    """A replay resumes an interrupted projection using only the verified journal."""
+    source = result["source"]["id"]
+    job = result["job"]
+    path = _history_path(root, source, job)
+    with storage.write_lock(root):
+        if path.exists():
+            previous: Row = json.loads(path.read_bytes())
+            return previous
+        saved = journal(root, source)[job]
+        if not any(a.get("targets") or "same_as" in a for a in saved["actions"]):
+            # A primary event was already verified by Routing. No secondary writes need staging.
+            out = _project_job(root, source, saved)
+            storage.publish_transaction(root, [(path, None, encode(out))])
+            return out
+        with TemporaryDirectory(prefix="second-brain-intake-") as directory:
+            stage = Path(directory).resolve()
+            original = snapshot(root, stage)[0]
+            out = _project_job(stage, source, saved)
+            updated = changes(stage, original)
+        rows = [(storage.inside_vault(root, file), original.get(file), raw) for file, raw in updated.items()]
+        storage.publish_transaction(root, paired_rows(root, [*rows, (path, None, encode(out))],
+                                                      paired_cards(original, updated)))
+        return out
+
+
+def _project_job(stage: Path, source: str, saved: Row) -> Row:
+    items = []
+    for action, step in completed_steps({saved["job"]: saved}):
+        corroborate = step["kind"] == "context" and "same_as" in action
+        if not corroborate and step["kind"] not in EVENTS:
+            continue
+        try:
+            item = (_corroborate(stage, source, action) if corroborate
+                    else project_step(stage, source, action, step))
+        except (ValueError, FileNotFoundError) as error:
+            item = {"eventId": step.get("eventId"), "line": action["line"], "factId": _fact_id(source, action),
+                    "status": "needs_review", "reason": str(error)}
+        items.append(item)
+    review = sum(1 for item in items if item.get("status") == "needs_review"
+                 or any("review" in row for row in item.get("items", [])))
+    out = {"items": items, "needsReview": review, "facts": len({item["factId"] for item in items}),
+           "cards": len({(i["id"], i.get("plan_id")) for item in items for i in item.get("items", [])})}
+    return out
+
+
+def _context(root: Path, source: str, jobs: dict[str, Row], options: Row) -> Row:
+    line = options.get("line")
+    quote = required(options, "quote")
+    direction = required(options, "direction")
+    if type(line) is not int or line < 1:
+        raise ValueError("Нужен номер строки первоначального контекста.")
+    if (options.get("visibility", "shared") != "shared" or options.get("personal")
+            or any(a.get("skip") or a.get("visibility", "shared") != "shared" or a.get("personal")
+                   for a, s in completed_steps(jobs) if s["line"] == line)):
+        raise storage.ConflictError("Явно пропущенную или личную строку нельзя перенести в общую историю.")
+    rows = [s for _, s in completed_steps(jobs) if s["line"] == line]
+    if not rows or any(s["kind"] != "context" for s in rows) or not any(quote in s["quote"] for s in rows):
+        raise storage.ConflictError("Используйте только проверенный контекст без других решений и вопросов.")
+    if any(line == s["line"] for name, job in jobs.items() if ":" in name and not name.startswith("window:")
+           for s in job["steps"].values()):
+        raise storage.ConflictError("Нельзя менять фрагмент, ранее рассмотренный владельцем.")
+    if "same_as" in options:
+        return _corroborate(root, source, options)
+    if any("same_as" in a for a, s in completed_steps(jobs) if s["line"] == line):
+        raise storage.ConflictError("Строка уже использована как второе подтверждение.")
+    if not any(a.get("direction") == direction and s["kind"] in EVENTS for a, s in completed_steps(jobs)):
+        raise ValueError("Квитанция не подтверждает общую область исходного материала.")
+    rule = next((r for r in Routing(root).rules() if r["direction"] == direction), None)
+    if not rule or not any("event" in rule[k] for k in ("project_fields", "direction_fields")):
+        raise ValueError("Правило не разрешает добавлять события.")
+    targets = _targets(options)
+    if not targets:
+        raise ValueError("Укажите подтверждённые карточки для пропущенного факта.")
+    refs, _ = event_sources(root, {"id": source}, options)
+    return _sync(root, {"fact_id": _fact_id(source, options), "text": options.get("text") or quote,
+                        "date": options.get("date"), "sources": refs, "direction": direction, "targets": targets})
+
+
+def recover_fact(root: Path, action: Row) -> Row:
+    source = required(action, "source_id")
+    jobs = journal(root, source)
+    if action["kind"] == "context":
+        return _context(root, source, jobs, action)
+    event = required(action, "event_id")
+    matches = [(a, s) for a, s in completed_steps(jobs) if s["kind"] in EVENTS and s["eventId"] == event]
+    if len(matches) != 1:
+        raise storage.ConflictError("Нужна единственная завершённая запись в квитанции.")
+    recorded, step = matches[0]
+    recorded = _current_destination(root, source, event, recorded)
+    return project_step(root, source, recorded, step, override=action)

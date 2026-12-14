@@ -1,0 +1,339 @@
+"""Reconcile a sourced Inbox fact on a staged vault. The caller publishes the diff."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+from typing import Any
+
+from ..core import evidence, state_store, storage
+from ..core.text_utils import require_line
+from ..planning.api import Gantt, GanttGroups, group_card_id, validate_due, work_events
+from ..project_records import api as streams
+from .linked_targets import STREAMS, LinkedTargets, identity
+from .routing import Routing
+
+
+class _FailedCheck(RuntimeError):
+    """The staged batch must not publish an unverified write."""
+
+
+def _entry_id(row: dict[str, Any]) -> str | None:
+    return row.get("entryId") or row.get("id")
+
+
+def _same_source(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    return (a.get("available", True) and not a.get("unavailable")
+            and all(a.get(key) == b.get(key) for key in ("id", "ref", "quote")))
+
+
+def _matches(row: dict[str, Any], text: str, fact: dict[str, Any]) -> bool:
+    sources = fact["sources"] if fact.get("same_as") is True else fact["sources"][:1]
+    return (not row.get("deleted") and row["text"] == text
+            and any(_same_source(source, cited) for source in row["sources"] for cited in sources))
+
+
+def _marker(event: dict[str, Any]) -> dict[str, Any]:
+    # File renames and shifted line numbers preserve the stable ID and passage fingerprint.
+    refs = [[source.get(k) for k in ("id", "ref", "quote", "section")] for source in event["sources"]]
+    data = [event["text"], event.get("date"), event.get("author"), refs]
+    return {"entry": _entry_id(event), "digest": hashlib.sha256(json.dumps(data).encode()).hexdigest()}
+
+
+def _verified(root: Path, fact: dict[str, Any]) -> dict[str, Any]:
+    if fact.get("personal") or fact.get("visibility") not in (None, "public", "shared"):
+        raise ValueError("Личные наблюдения недоступны для записи в общие карточки.")
+    result = dict(fact)
+    for key in ("fact_id", "direction", "text"):
+        result[key] = require_line(fact.get(key), key)
+    for key in ("origin_id", "origin_entry_id", "summary"):
+        if fact.get(key) is not None:
+            result[key] = require_line(fact[key], key)
+    result["sources"] = evidence.verify_sources(root, fact.get("sources"), allow_originals=True)
+    if not result["sources"]:
+        raise ValueError("Укажите строку источника для факта.")
+    result["date"] = validate_due(fact.get("date"))
+    if result["date"]:
+        evidence.require_event_date(result["date"], result["sources"])
+    return result
+
+
+class _Card:
+    def __init__(self, root: Path, target: dict[str, Any]) -> None:
+        self.root = root
+        self.kind, self.id = target["kind"], target["id"]
+        self.plan = target.get("plan_id")
+        self.stream = self.kind in STREAMS
+        self.state_kind = "gantt_group" if self.kind == "group" else self.kind
+        self.state_id = group_card_id(target["plan_id"], self.id) if self.kind == "group" else self.id
+
+    def read(self) -> dict[str, Any]:
+        if self.kind == "task":
+            return Gantt(self.root).detail(self.id, all_entries=True)
+        if self.stream:
+            row = streams.read_updates(self.root, self.id, limit=100)
+            if row["type"] != self.kind or row.get("warnings"):
+                raise storage.ConflictError("Проверьте карточку и полноту доступной истории.")
+            while len(row["events"]) < row["total"]:
+                page = streams.read_updates(self.root, self.id, limit=100, offset=len(row["events"]))
+                row["events"].extend(page["events"])
+            row["latest"] = [*row["events"], *row["desk"]]
+            if not row["brief"] and streams.has_brief_history(self.root, {"type": self.kind, "id": self.id}):
+                row["brief"] = {"manual": True, "deleted": True, "text": ""}
+            return row
+        service = GanttGroups(self.root)
+        row = service.detail(self.plan, self.kind, self.id, limit=100)
+        while len(row["latest"]) < row["latestTotal"]:
+            page = service.detail(self.plan, self.kind, self.id, limit=100, offset=len(row["latest"]))
+            row["latest"].extend(page["latest"])
+        return row
+
+    def edit(
+        self, row: dict[str, Any], fact: dict[str, Any], field: str, text: str, *, entry_id: str | None = None,
+    ) -> dict[str, Any]:
+        data: dict[str, Any] = {"actor": "ai", "field": field, "revision": row["revision"], "text": text,
+                "sources": fact["sources"]}
+        if field == "latest":
+            data["date"] = fact["date"]
+        if entry_id:
+            data["entryId"] = entry_id
+        if self.stream:
+            if field == "latest":
+                data["field"] = "event"
+            saved = streams.write_update(self.root, self.id, **data)
+        elif self.kind == "task":
+            saved = Gantt(self.root).edit({**data, "id": self.id})
+        else:
+            saved = GanttGroups(self.root).edit(self.plan, self.kind, self.id, data)
+        current = self.read()
+        if current["id"] != self.id or current["revision"] != saved["revision"]:
+            raise _FailedCheck("После записи изменилась версия карточки.")
+        return current
+
+    def markers(self) -> dict[str, Any]:
+        present, markers = state_store.get_domain(self.root, self.state_kind, self.state_id, "linkedFacts")
+        if not present:
+            return {}
+        if not isinstance(markers, dict) or not all(
+            isinstance(value, dict) and value.get("entry") and value.get("digest") for value in markers.values()
+        ):
+            raise storage.ConflictError("Проверьте соответствие фактов событиям карточки.")
+        return markers
+
+    def reserve(self, fact_id: str, event: dict[str, Any]) -> dict[str, Any]:
+        identifier = _entry_id(event)
+        if not identifier:
+            raise _FailedCheck("Не удалось подтвердить ID нового события.")
+        marker = _marker(event)
+        state_store.write_domain(self.root, self.state_kind, self.state_id, "linkedFacts",
+                                 {**self.markers(), fact_id: marker})
+        row = self.read()
+        if self.markers().get(fact_id) != marker or not any(
+            _entry_id(entry) == identifier and entry == event for entry in row["latest"]
+        ):
+            raise _FailedCheck("Не удалось проверить сохранённую связь факта с событием.")
+        return row
+
+    def corroborate(
+        self, row: dict[str, Any], event: dict[str, Any], additional: list[dict[str, Any]],
+        date: str | None,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        identifier = _entry_id(event)
+        if not identifier or event.get("manual") or event.get("protected") or event.get("author") != "ai":
+            raise storage.ConflictError("Дополнение оснований защищённого события требует согласования.")
+        if len(event["sources"]) + len(additional) > 8:
+            raise ValueError("У события уже исчерпан лимит в восемь источников.")
+        if self.stream:
+            path, before, record, header = streams.load_stream_card(self.root, self.id)
+            entries = streams.load_entries_state(self.root, record)
+            if identifier not in entries or record["revision"] != row["revision"]:
+                raise storage.ConflictError("Событие отсутствует в рабочей версии карточки.")
+            sources = [*entries[identifier]["sources"], *(streams.verify_source(self.root, ref) for ref in additional)]
+            body, state = streams.redate_event(self.root, path, record, entries, identifier, date, sources)
+            target, old, updated = state_store.prepare_domains(self.root, self.kind, self.id, {"entries": state})
+            storage.publish_transaction(self.root, [(path, before, header + body.encode()), (target, old, updated, path)])
+            row = self.read()
+        else:
+            merged = {"date": date, "sources": [*event["sources"], *additional]}
+            row = self.edit(row, merged, "latest", event["text"], entry_id=identifier)
+        saved = [e for e in row["latest"] if _entry_id(e) == identifier]
+        if (len(saved) != 1 or saved[0]["text"] != event["text"] or saved[0]["date"] != date
+                or not all(any(_same_source(s, ref) for s in saved[0]["sources"])
+                           for ref in (*event["sources"], *additional))):
+            raise _FailedCheck("Не удалось подтвердить исходное событие со всеми основаниями.")
+        return row, saved[0]
+
+
+def _locate(
+    card: _Card, row: dict[str, Any], fact: dict[str, Any], text: str, *, origin: bool = False,
+) -> dict[str, Any] | None:
+    reserved = None if origin else card.markers().get(fact["fact_id"])
+    matches: list[dict[str, Any]] = [
+        event for event in row["latest"]
+        if (_entry_id(event) == reserved["entry"] if reserved else _matches(event, text, fact))
+    ]
+    if origin and fact.get("origin_entry_id"):
+        matches = [event for event in matches if _entry_id(event) == fact["origin_entry_id"]]
+    if not matches and not reserved and not origin:
+        return None
+    if len(matches) != 1:
+        raise storage.ConflictError("У события нет однозначного совпадения по тексту и источнику.")
+    event = matches[0]
+    if reserved and (event.get("manual") or event.get("deleted") or _marker(event) != reserved
+                     or fact.get("same_as") is not True and not _matches(event, text, fact)):
+        raise storage.ConflictError("Сохранённое событие изменено. Проверьте историю.")
+    if reserved or origin:
+        for source in event["sources"]:
+            if not source.get("available", True) or source.get("unavailable"):
+                raise storage.ConflictError("Прежний источник события недоступен.")
+            evidence.resolve_source(card.root, source, allow_originals=True, bind_section=card.stream)
+    if event.get("date") and fact["date"] and event["date"] != fact["date"]:
+        raise storage.ConflictError("У события уже указана другая дата.")
+    return event
+
+
+def _summary(
+    card: _Card, row: dict[str, Any], fact: dict[str, Any], target: dict[str, Any], event: dict[str, Any] | None,
+    allowed: list[str], receipt: dict[str, Any],
+) -> None:
+    proposed = target.get("summary")
+    if not proposed and not fact.get("origin_id") and len(fact.get("targets", [])) == 1:
+        proposed = fact.get("summary")
+    current = row.get("brief") or {}
+    if not proposed or proposed == current.get("text"):
+        return
+    if "summary" not in allowed:
+        receipt["summary"] = "not_permitted"
+        return
+    if current.get("manual") or current.get("protected") or current.get("deleted"):
+        receipt["summary"] = "manual_preserved"
+        return
+    others = [entry for entry in row["latest"] if entry != event and not entry.get("deleted")]
+    if not card.stream and card.kind != "task":
+        visible = work_events(card.root, card.plan, card.kind, card.id, limit=1, offset=0)
+        others.extend(item for item in visible["items"] if not _matches(item, fact["text"], fact))
+    day = fact["date"]
+    dates = [d for source in current.get("sources", []) for d in evidence.date_spans(source["quote"]).values()]
+    if (any(item.get("date") and item["date"] > (day or "") for item in others)
+            or current.get("text") and (not day or not dates or max(dates) >= day or any(
+                not item.get("date") or item["date"] >= day for item in others))):
+        receipt["summary"] = "newer_preserved"
+        return
+    try:
+        updated = card.edit(row, fact, "brief", proposed)
+    except ValueError as error:
+        receipt.update(summary="needs_review", reason=str(error))
+        return
+    if not updated.get("brief") or not _matches(updated["brief"], proposed, fact):
+        raise _FailedCheck("Не удалось проверить сводку и её основание.")
+    receipt.update(summary="updated", revision=updated["revision"])
+
+
+def _visible(card: _Card, fact: dict[str, Any], text: str) -> bool:
+    """Also check a task written by a different batch or before this reconciliation."""
+    offset = 0
+    while True:
+        page = work_events(card.root, card.plan, card.kind, card.id, limit=100, offset=offset)
+        if any(_matches(entry, text, fact) for entry in page["items"]):
+            return True
+        if not page["truncated"]:
+            return False
+        offset += len(page["items"])
+
+
+def _sync(
+    root: Path, target: dict[str, Any], fact: dict[str, Any], rule: dict[str, Any],
+    routes: LinkedTargets, reflected: dict[str, str],
+) -> dict[str, Any]:
+    members = routes.resolve(target)
+    result = {**identity(target), "history": "existing", "summary": "unchanged"}
+    if target.get("closed"):
+        return {**result, "history": "closed"}
+    card = _Card(root, target)
+    origin = card.stream and card.id == routes.origin
+    allowed = rule["project_fields" if card.kind == "project" or target.get("project") else "direction_fields"]
+    if not origin and "event" not in allowed:
+        return {**result, "history": "not_permitted", "summary": "not_permitted"}
+    row = card.read()
+    result["revision"] = row["revision"]
+    text = fact["text"] if origin else target.get("text", fact["text"])
+    event = _locate(card, row, fact, text, origin=origin)
+    if origin and event:
+        # A normal Inbox step has already made its own summary decision. Only a
+        # reviewed correction may supply another summary for that exact event.
+        if fact.get("recovering") is True and target.get("summary") and event.get("field") == "event":
+            stale = target.get("revision") not in (None, row["revision"])
+            if stale and target["summary"] != (row.get("brief") or {}).get("text"):
+                result.update(summary="needs_review", reason="Карточка изменилась. Перечитайте её перед записью.")
+            else:
+                _summary(card, row, fact, target, event, allowed, result)
+        return {**result, "entry_id": _entry_id(event)}
+    linked = any(identifier in members and (text == shown or not target.get("text"))
+                 for identifier, shown in reflected.items())
+    if not event and not linked and members:
+        linked = _visible(card, fact, text)
+    additional = [source for source in fact["sources"] if event
+                  and not any(_same_source(previous, source) for previous in event["sources"])]
+    restore_date = bool(event and not event["date"] and fact["date"] and fact.get("recovering"))
+    if target.get("revision") not in (None, row["revision"]):
+        proposed = target.get("summary") or (fact.get("summary") if not routes.origin else None)
+        if not (event or linked) or restore_date or additional or proposed and (row.get("brief") or {}).get("text") != proposed:
+            raise storage.ConflictError("Карточка изменилась. Перечитайте её перед записью.")
+    if not event and linked:
+        result["history"] = "linked"
+    elif not event:
+        row = card.edit(row, fact, "latest", text)
+        event = _locate(card, row, fact, text)
+        if not event or event["date"] != fact["date"]:
+            raise _FailedCheck("Не удалось проверить новое событие и его дату.")
+        result.update(history="added")
+    elif additional or restore_date:
+        date = fact["date"] if restore_date else event.get("date")
+        row, event = card.corroborate(row, event, additional, date)
+        if restore_date:
+            result.update(date_restored=date)
+        result.update(sources_added=len(additional))
+    if event:
+        if _entry_id(event) and not event.get("manual") and not event.get("protected") and event.get("author") == "ai":
+            if card.markers().get(fact["fact_id"]) != _marker(event):
+                row = card.reserve(fact["fact_id"], event)
+                result.update(revision=row["revision"])
+        result["entry_id"] = _entry_id(event)
+    _summary(card, row, fact, target, event, allowed, result)
+    if card.kind == "task" and event:
+        reflected[card.id] = event["text"]
+        routes.tasks.add(card.id)
+        if target.get("project"):
+            routes.parents.add(target["project"])
+    return result
+
+
+def sync_fact(root: Path, fact: dict[str, Any]) -> dict[str, Any]:
+    """Apply one public fact on an isolated copy. Only the caller commits a validated batch."""
+    root = Path(root).resolve()
+    with storage.write_lock(root):
+        fact = _verified(root, fact)
+        directions = list(storage.record_headers(root, ("direction",), {fact["direction"]}))
+        if len(directions) != 1:
+            raise ValueError("Проверьте ID направления факта.")
+        rule = Routing(root).rule(directions[0])
+        if rule.get("error"):
+            raise ValueError(rule["error"])
+        routes = LinkedTargets(root, fact)
+        if routes.origin:
+            kind = "direction" if routes.origin == routes.direction else "project"
+            origin = {"kind": kind, "id": routes.origin}
+            routes.resolve(origin)
+            card = _Card(root, origin)
+            _locate(card, card.read(), fact, fact["text"], origin=True)
+        reflected: dict[str, str] = {}
+        items = []
+        for target in routes.ordered():
+            try:
+                items.append(_sync(root, target, fact, rule, routes, reflected))
+            except (ValueError, FileNotFoundError) as error:
+                items.append({**identity(target), "history": "needs_review", "summary": "unchanged", "reason": str(error)})
+        for inherited in routes.inherited(set(reflected)):
+            items.append({**inherited, "history": "linked", "summary": "unchanged"})
+        return {"fact_id": fact["fact_id"], "items": items}

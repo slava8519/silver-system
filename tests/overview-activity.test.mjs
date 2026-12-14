@@ -239,6 +239,22 @@ test("projectUpdatesPanel, projectEvents, projectArchiveControl, and briefEditor
   }
 });
 
+test("project bylines separate corrected AI wording, protected briefs, copies and service events", () => {
+  const {doc, cleanup} = installDOM();
+  try {
+    const project = {id:"p", type:"project", path:"Projects/P.md", vaultName:"V", projectUpdates:{
+      brief:{text:"Проверка.", author:"ai", protected:true, provenance:{corrected:true}},
+      desk:[{text:"Заказать.", author:"ai", provenance:{copiedFrom:{recordId:"d"}}}],
+      events:[{text:"Выделен проект.", author:"system"}], total:1
+    }};
+    const view = projectUpdatesPanel(makeUI(doc), project);
+    assert.ok(view.textAll().includes("Сводка ИИ · Авторство исправлено · Защищено от автоматической замены"));
+    assert.ok(view.textAll().includes("Запись ИИ · Копия из направления"));
+    assert.ok(view.textAll().includes("Служебное событие"));
+    assert.ok(!view.textAll().includes("Формулировка владельца"));
+  } finally { cleanup(); }
+});
+
 test("projectEvents appends non-archived events cleanly when revision matches", async () => {
   const {doc, cleanup} = installDOM();
   try {

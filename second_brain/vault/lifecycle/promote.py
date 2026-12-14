@@ -120,13 +120,35 @@ def _select_and_verify_entries(
     return prepared_desk, prepared_events, warnings
 
 
-def _can_use_ai(entry: dict[str, Any], verified_sources: list[dict[str, Any]]) -> bool:
-    if entry.get("manual") or not verified_sources:
-        return False
-    day = entry.get("date")
-    if day and evidence.dated_quote(day, verified_sources) is None:
-        return False
-    return True
+def _copy_origin(origin: dict[str, Any], entry: dict[str, Any]) -> dict[str, Any]:
+    parent = {"recordId": origin["directionId"], "entryId": entry.get("entryId"),
+              "line": entry["line"], "textDigest": project_updates.entry_digest(entry["text"])}
+    if entry.get("archiveId"):
+        parent["archiveId"] = entry["archiveId"]
+    return {**origin, "copiedFrom": parent, "protected": bool(entry.get("protected") or entry.get("manual"))}
+
+
+def _verified_inputs(
+    rows: list[tuple[dict[str, Any], list[dict[str, Any]]]], summary: str | None, author: str,
+) -> list[dict[str, Any]]:
+    sources: list[dict[str, Any]] = []
+    for item, refs in rows:
+        if item.get("author") == "system":
+            raise storage.ConflictError("Служебное событие выделения проекта нельзя переносить в другой проект.")
+        if len(refs) != len(item["sources"]):
+            raise storage.ConflictError("Проверьте отсутствующие основания записи перед выделением проекта.")
+        if item.get("author") == "ai":
+            if not refs or (
+                item.get("date") and evidence.dated_quote(item["date"], refs) is None
+            ):
+                raise storage.ConflictError("Проверьте основания записи ИИ перед выделением проекта.")
+        if summary and author == "ai":
+            for ref in refs:
+                if ref not in sources and len(sources) < 8:
+                    sources.append(ref)
+    if summary and author == "ai" and not sources:
+        raise storage.ConflictError("Для сводки ИИ выберите записи с подтверждёнными основаниями.")
+    return sources
 
 
 def _apply_promote_writes(
@@ -137,6 +159,8 @@ def _apply_promote_writes(
     title: str,
     *,
     summary: str | None,
+    summary_author: str,
+    summary_sources: list[dict[str, Any]],
     status: str | None,
     due: str | None,
     project_start: str | None,
@@ -156,19 +180,21 @@ def _apply_promote_writes(
     proj_id = proj_rec["id"]
     proj_state = project_updates.read_updates(root, proj_id)
     proj_rev = proj_state["revision"]
+    origin = {"operation": "promote_to_project", "directionId": direction_id, "projectId": proj_id,
+              "initiatedBy": "owner" if summary_author == "manual" else "ai", "executedBy": "system"}
 
     if summary is not None:
         proj_state = project_updates.write_update(
-            root, proj_id, field="brief", text=summary, actor="manual", revision=proj_rev,
+            root, proj_id, field="brief", text=summary, actor=summary_author, revision=proj_rev,
+            sources=summary_sources, promotion=origin,
         )
         proj_rev = proj_state["revision"]
 
     migrated_desk = 0
     for entry, verified_sources in prepared_desk:
-        use_ai = _can_use_ai(entry, verified_sources)
         proj_state = project_updates.write_update(
             root, proj_id, field="desk", text=entry["text"], date=entry.get("date"),
-            actor="ai" if use_ai else "manual",
+            actor=entry["author"], promotion=_copy_origin(origin, entry),
             sources=verified_sources,
             revision=proj_rev,
         )
@@ -177,10 +203,9 @@ def _apply_promote_writes(
 
     migrated_events = 0
     for entry, verified_sources in prepared_events:
-        use_ai = _can_use_ai(entry, verified_sources)
         proj_state = project_updates.write_update(
             root, proj_id, field="event", text=entry["text"], date=entry.get("date"),
-            actor="ai" if use_ai else "manual",
+            actor=entry["author"], promotion=_copy_origin(origin, entry),
             sources=verified_sources,
             revision=proj_rev,
         )
@@ -206,7 +231,7 @@ def _apply_promote_writes(
     dir_updated = project_updates.write_update(
         root, direction_id, field="event",
         text=f"Выделен проект {proj_link}.",
-        actor="manual", revision=dir_rev,
+        actor="system", revision=dir_rev, promotion=origin,
     )
     return {
         "action": "promote_to_project",
@@ -235,6 +260,7 @@ def promote_to_project(
     entry_ids: list[str] | None = None,
     desk_texts: list[str] | None = None,
     summary: str | None = None,
+    summary_author: str = "ai",
     status: str | None = None,
     due: str | None = None,
     project_start: str | None = None,
@@ -250,6 +276,8 @@ def promote_to_project(
     title = validate_title(title)
     validate_bool(close_desk_items, "close_desk_items")
     validate_bool(dry_run, "dry_run")
+    if summary_author not in ("manual", "ai"):
+        raise ValueError("Укажите автора сводки ai или manual.")
     summary = _validate_promote_args(entry_ids, desk_texts, summary, project_start, due, request_id)
 
     lock = storage.vault_lock(root, write=False) if dry_run else storage.write_lock(root)
@@ -271,12 +299,15 @@ def promote_to_project(
         prepared_desk, prepared_events, warnings = _select_and_verify_entries(
             root, dir_path, dir_record, entry_ids, desk_texts
         )
+        summary_sources = _verified_inputs([*prepared_desk, *reversed(prepared_events)], summary, summary_author)
         preview: dict[str, Any] = {
             "action": "promote_to_project",
             "dryRun": dry_run,
             "directionId": direction_id,
             "directionTitle": dir_record["title"],
             "title": title,
+            "summaryAuthor": summary_author if summary else None,
+            "summarySources": len(summary_sources),
             "selectedDesk": [
                 {"entryId": e.get("entryId"), "text": e["text"], "date": e.get("date"), "verifiedSources": len(srcs)}
                 for e, srcs in prepared_desk
@@ -298,6 +329,8 @@ def promote_to_project(
             dir_record,
             title,
             summary=summary,
+            summary_author=summary_author,
+            summary_sources=summary_sources,
             status=status,
             due=due,
             project_start=project_start,
