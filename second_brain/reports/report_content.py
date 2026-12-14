@@ -189,8 +189,7 @@ def issue_content(record: Row, *, root: Path | None = None) -> tuple[str, Source
     return (before + after).strip("\r\n"), saved
 
 
-def _source_rows(root: Path, sources: Sources, language: str) -> list[str]:
-    folder = storage.inside_vault(root, "Reports")
+def _source_rows(root: Path, sources: Sources, language: str, folder: Path) -> list[str]:
     lines = [_EVIDENCE_HEADING[language], ""] if sources else []
     line_label = "line" if language == "en" else "строка"
     quotes = ("“", "”") if language == "en" else ("«", "»")
@@ -202,11 +201,10 @@ def _source_rows(root: Path, sources: Sources, language: str) -> list[str]:
     return lines
 
 
-def render_issue(root: Path, body: str, template: Row, sources: Sources, language: str) -> str:
-    folder = storage.inside_vault(root, "Reports")
+def render_issue(root: Path, body: str, template: Row, sources: Sources, language: str, *, folder: Path) -> str:
     link = storage.markdown_link(template["title"] + f" · v{template['version']}", root / template["path"], folder)
     parts = [body, "", TEMPLATE_LINK[language] + link]
-    rows = _source_rows(root, sources, language)
+    rows = _source_rows(root, sources, language, folder)
     if rows:
         parts.extend(["", *rows])
     parts.append("")
@@ -214,6 +212,7 @@ def render_issue(root: Path, body: str, template: Row, sources: Sources, languag
 
 
 def edited_sources(root: Path, record: Row, requested: Sources, newline: str) -> tuple[str, Sources | None]:
+    folder = Path(record["_path"]).parent
     before, appendix, after, saved = issue_parts(record, root=root)
     if not isinstance(requested, list) or len(requested) > 60:
         raise ValueError("Укажите до 60 ссылок на строки источников.")
@@ -233,7 +232,7 @@ def edited_sources(root: Path, record: Row, requested: Sources, newline: str) ->
         return record["body"], None
     if not appendix:
         template, _ = template_record(root, record["template_id"], version_number(record["template_version"]))
-        rendered = render_issue(root, "", template, sources, storage.vault_language(root)).lstrip("\n").replace("\n", newline)
+        rendered = render_issue(root, "", template, sources, storage.vault_language(root), folder=folder).lstrip("\n").replace("\n", newline)
         return before.rstrip("\r\n") + newline * 2 + rendered, sources
     lines = appendix.splitlines(keepends=True)
     is_legacy = any(raw.rstrip("\r\n") in (FOOTER, END) for raw in lines)
@@ -241,7 +240,7 @@ def edited_sources(root: Path, record: Row, requested: Sources, newline: str) ->
     # exact link to the chosen template edition stay where the owner put them.
     language = "en" if any(line.startswith(TEMPLATE_LINK["en"] + "[") for line in lines) else "ru"
     if is_legacy:
-        visible_rows = _source_rows(root, saved, language)
+        visible_rows = _source_rows(root, saved, language, folder)
         expected = (
             [*visible_rows[:2], *[
                 line
@@ -254,7 +253,7 @@ def edited_sources(root: Path, record: Row, requested: Sources, newline: str) ->
         if [line.rstrip("\r\n") for line in lines[legacy_start:legacy_start+len(expected)]] != expected:
             raise storage.ConflictError("Раздел оснований изменён вручную. Сверьте его Markdown перед заменой источников.")
         # Upgrade legacy appendix to pure CommonMark cleanly when editing sources!
-        lines[legacy_start:legacy_start+len(expected)] = [line + newline for line in _source_rows(root, sources, language)]
+        lines[legacy_start:legacy_start+len(expected)] = [line + newline for line in _source_rows(root, sources, language, folder)]
         cleaned = []
         for raw in lines:
             if raw.rstrip("\r\n") in (FOOTER, END):
@@ -266,8 +265,8 @@ def edited_sources(root: Path, record: Row, requested: Sources, newline: str) ->
             cleaned.pop()
         return before + "".join(cleaned) + after, sources
 
-    expected = _source_rows(root, saved, language)
-    new_rows = _source_rows(root, sources, language)
+    expected = _source_rows(root, saved, language, folder)
+    new_rows = _source_rows(root, sources, language, folder)
     if not saved:
         if new_rows:
             if lines and not lines[-1].endswith(("\r", "\n")):
@@ -384,7 +383,8 @@ def review_evidence(root: Path, record: Row) -> EvidenceReview:
         language = "en" if appendix.startswith(TEMPLATE_LINK["en"]) else "ru"
         heading = _EVIDENCE_HEADING[language]
         listed = rows[rows.index(heading):] if heading in rows else []
-        if marker is not None and listed != _source_rows(root, sources, language):
+        folder = Path(record["_path"]).parent
+        if marker is not None and listed != _source_rows(root, sources, language, folder):
             warning = "Список оснований в Markdown расходится с файлом состояния. Сверьте обе версии."
         elif marker is None and bool(listed) != bool(sources):
             warning = "Не удалось подтвердить полный список оснований прежнего выпуска. Сверьте обе версии."

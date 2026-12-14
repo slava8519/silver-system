@@ -54,10 +54,13 @@ class WeeklyReports(unittest.TestCase):
         plan = self.closed("Ещё один план", tasks, 23)
         preview = self.cli(plan, "--limit", "1", "--gantt-url", "http://localhost:9876/")
         self.assertEqual((preview["total"], len(preview["items"]), preview["truncated"]), (2, 1, True))
+        self.assertEqual(Path(preview["path"]).parent.as_posix(), "Reports/Collections/WeeklyReviews")
+        self.assertFalse((self.root / "Reports/Collections").exists())
         self.assertFalse((self.root / preview["path"]).exists())
         self.assertEqual(self.cli(plan, "--offset", "1")["items"][0]["taskId"], tasks[1]["id"])
         saved = self.cli(plan, "--limit", "1", "--gantt-url", "http://localhost:9876/", "--save")
         path = self.root / saved["path"]
+        self.assertEqual(saved["path"], preview["path"])
         body = path.read_text()
         for t in tasks:
             self.assertIn(f"http://localhost:9876/#plan/{plan}?task={t['id']}", body)
@@ -120,7 +123,7 @@ class WeeklyReports(unittest.TestCase):
         self.format.write_text("---\ntitle: Другой заголовок\ngroup_by: direction\n---")
         retry = self.cli(self.first, "--save")
         self.assertTrue(retry["replayed"])
-        self.assertEqual(retry["path"], "Reports/Моя неделя.md")
+        self.assertEqual(retry["path"], "Reports/Collections/WeeklyReviews/Моя неделя.md")
         self.assertEqual(original, path.read_bytes())
         self.assertEqual(len(published_issues(self.root)), 1)
 

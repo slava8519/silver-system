@@ -24,7 +24,9 @@ _CADENCE_DAYS = {"daily": 1, "weekly": 7, "biweekly": 14}
 _CADENCE_MONTHS = {"monthly": 1, "quarterly": 3, "yearly": 12}
 TEMPLATE_FIELDS = ("version", "audience", "guidance", "parent_revision")
 ISSUE_FIELDS = storage.REPORT_ISSUE_FIELDS
-SERIES_FIELDS = ("template_id", "cadence", "period_start")
+_SCHEDULE_FIELDS = ("template_id", "cadence", "period_start")
+SERIES_FIELDS = (*_SCHEDULE_FIELDS, "collection")
+WEEKLY_COLLECTION = "WeeklyReviews"
 
 
 def checked_text(value: object, name: str, maximum: int, *, line: bool = False, required: bool = True) -> str:
@@ -294,11 +296,37 @@ def require_fields(row: Row, fields: Sequence[str]) -> None:
 
 
 def series_schedule(row: Row) -> tuple[date, str]:
-    require_fields(row, SERIES_FIELDS)
+    require_fields(row, _SCHEDULE_FIELDS)
     cadence = row["cadence"]
     if cadence not in (*_CADENCE_DAYS, *_CADENCE_MONTHS):
         raise ValueError(f"Проверьте периодичность серии в {row['path']}.")
     return day(row["period_start"]), cadence
+
+
+def series_collection(row: Row) -> str:
+    """Keep the default folder stable across title and template changes."""
+    if "collection" not in row.get("field_lines", {}):
+        return "Series-" + checked_id(row["id"])
+    name = row.get("collection")
+    if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,95}", name)
+            or name.casefold() == WEEKLY_COLLECTION.casefold()
+            or storage.safe_filename(name) != name):
+        raise ValueError(f"Проверьте имя папки collection в {row['path']}.")
+    return name
+
+
+def series_folder(root: Path, series: Row, records: Mapping[str, Row]) -> Path:
+    name = series_collection(series)
+    for other in records.values():
+        if other["id"] == series["id"]:
+            continue
+        try:
+            occupied = series_collection(other)
+        except ValueError:
+            continue  # An invalid collection cannot claim a valid folder.
+        if occupied.casefold() == name.casefold():
+            raise storage.ConflictError(f"У двух серий одна папка {name}. Проверьте поле collection.")
+    return storage.inside_vault(root, Path("Reports/Collections") / name)
 
 
 def _series_view(row: Row, issues: Mapping[str, Row]) -> Result:
@@ -308,6 +336,7 @@ def _series_view(row: Row, issues: Mapping[str, Row]) -> Result:
     while boundary(anchor, cadence, index).isoformat() in starts:
         index += 1
     return {"id": row["id"], "title": row["title"], "templateId": row["template_id"], "cadence": cadence,
+            "collection": series_collection(row),
             "start": row["period_start"], "nextStart": boundary(anchor, cadence, index).isoformat(),
             "nextEnd": (boundary(anchor, cadence, index + 1) - timedelta(days=1)).isoformat(), "path": row["path"]}
 
