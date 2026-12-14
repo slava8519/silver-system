@@ -503,6 +503,19 @@ def _run_vault_commands(root: Path, args: argparse.Namespace) -> tuple[bool, Any
     return False, None
 
 
+def _check_import_paths(root: Path, args: argparse.Namespace) -> None:
+    """Local file imports must not turn private vault state into ordinary content."""
+    for field in ("file", "body_file", "sources_file", "reviewed_links"):
+        raw = getattr(args, field, None)
+        if raw is None or raw == "-":
+            continue
+        path = Path(raw).expanduser().resolve()
+        if path.is_relative_to(root):
+            relative = path.relative_to(root)
+            if core.is_personalization_path(relative) or relative.as_posix().casefold() == core.PENDING_JOURNAL:
+                raise ValueError("Для импорта выберите обычный документ вне настроек персонализации и журнала записи.")
+
+
 def run(args: argparse.Namespace) -> Any:
     root = args.vault.expanduser().absolute().resolve()
     if args.command == "work":
@@ -532,6 +545,7 @@ def run(args: argparse.Namespace) -> Any:
         return None
     if not root.is_dir():
         raise FileNotFoundError(f"Хранилище не найдено: {root}")
+    _check_import_paths(root, args)
     for handler in (subcommands.run_subcommand, _run_analytics_cli, _run_vault_commands, _run_search_read):
         handled, outcome = handler(root, args)
         if handled:
@@ -579,6 +593,7 @@ def main() -> int:
             "unpackaged-activity",
             "period-events",
             "person-review",
+            "personalization",
             "read",
         )
         or (args.command == "list" and isinstance(result, dict))
@@ -586,4 +601,5 @@ def main() -> int:
         print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
     else:
         print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 1 if args.command == "check" and result["status"] != "ok" else 0
+    checking = args.command == "check" or (args.command == "personalization" and args.action == "check")
+    return 1 if checking and result["status"] != "ok" else 0

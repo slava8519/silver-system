@@ -221,7 +221,7 @@ async function renderBatchPage(helpers, view, vault, mode, params) {
   }
   for (const item of items) view.append(mode === "triage" ? triageCard(helpers, item) : ruleCard(helpers, item, offset));
   if (!items.length) {
-    const empty = section(offset ? uiText("Страница пуста") : mode === "triage" ? uiText("Открытых вопросов нет") : uiText("Пока нет направлений"));
+    const empty = section(offset ? uiText("Страница пуста") : mode === "triage" ? uiText("Нет открытых вопросов по материалам") : uiText("Пока нет направлений"));
     if (offset) empty.append(link(uiText("К началу списка"), queueURL(mode), "text-link"));
     else if (mode === "triage") empty.append(node("p", "muted", uiText("Здесь появятся фрагменты входящих, для которых Codex запросит уточнение.")));
     else empty.append(link(uiText("Создать направление"), "#new/direction", "text-link"));

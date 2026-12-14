@@ -106,6 +106,8 @@ def binding_current(db: sqlite3.Connection, vault: str) -> bool:
 def bound_manifest(db: sqlite3.Connection) -> dict[str, Any]:
     """Validate the live directory inside the same transaction as admission."""
     vault, _, manifest = profile(db)
+    if "local" in manifest and set(manifest["local"]["tools"]) != catalog.LOCAL_TOOLS:
+        raise ValueError("stale_profile")
     if not binding_current(db, vault):
         raise ValueError("stale_profile")
     return manifest
@@ -177,5 +179,5 @@ def profile(db: sqlite3.Connection) -> tuple[str, str, dict[str, Any]]:
     if row is None:
         raise ValueError("not_registered")
     manifest = json.loads(row["manifest"])
-    catalog.validate(manifest)
+    catalog.validate(manifest, stored=True)
     return row["vault"], row["revision"], manifest

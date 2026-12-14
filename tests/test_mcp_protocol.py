@@ -184,11 +184,13 @@ class MCPProtocolTests(MCPServerFixture):
             "okr_read",
             "report_read",
             "vault_inspect",
+            "personalization_read",
         ):
             self.assertTrue(tools[ro]["annotations"]["readOnlyHint"], ro)
             self.assertFalse(tools[ro]["annotations"]["destructiveHint"], ro)
             self.assertTrue(tools[ro]["annotations"]["idempotentHint"], ro)
         self.assertTrue(tools["open_web"]["annotations"]["readOnlyHint"])
+        self.assertFalse(tools["personalization_manage"]["annotations"]["readOnlyHint"])
         self.assertTrue(tools["record_lifecycle"]["annotations"]["destructiveHint"])
 
         dir_rec = storage.read_record(storage.create(self.root, "direction", "Ops", "Operations"))
@@ -470,7 +472,7 @@ class MCPProtocolTests(MCPServerFixture):
         try:
             init_res = sk_srv.call_tool("vault_check", {"action": "init", "language": "en", "with_skills": True})
             self.assertFalse(init_res["isError"], init_res)
-            self.assertEqual(init_res["structuredContent"]["skills"]["skillsCount"], 15)
+            self.assertEqual(init_res["structuredContent"]["skills"]["skillsCount"], 16)
             self.assertTrue((with_skills_vault / ".agents/skills/brain-start/SKILL.md").is_file())
             self.assertTrue((with_skills_vault / ".agents/skills/brain-environment/SKILL.md").is_file())
             self.assertTrue((with_skills_vault / ".agents/second-brain-manifest.json").is_file())

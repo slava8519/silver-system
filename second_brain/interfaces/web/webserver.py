@@ -13,7 +13,7 @@ import threading
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import intake_web, planning_web, teams_web, web_language, work_control, workspace_web
+from . import intake_web, personalization_web, planning_web, web_language, work_control, workspace_web
 from ..gateway_guard import GatewayBinding
 from ...core.api import ConflictError, vault_language
 from ...inbox.api import Capture, CaptureTooLarge, MAX_FILE_BYTES, MAX_TEXT_BYTES
@@ -34,6 +34,7 @@ class VaultHTTPServer(ThreadingHTTPServer):
     vault_binding: str
     language: str
     work_mode: bool
+    owner_panel: personalization_web.OwnerPanel
     work_control: str | None = None
     stop_proof: str = ""
     gateway: GatewayBinding | None = None
@@ -178,9 +179,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, {"stopping": True})
             self.server.shutdown()
             return
-        team_res = teams_web.team_request(self.server.vault.root, path, data, post=True)
-        if team_res is not None:
-            self._send(*team_res)
+        if path.startswith("/api/personalization/"):
+            endpoint = path.removeprefix("/api/personalization/")
+            self._send(*self.server.owner_panel.request(self.server.vault.root, endpoint, data))
             return
         plan_res = planning_web.planning_request(
             self.server.vault.root,
@@ -202,10 +203,6 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, {"error": "Страница не найдена."})
 
     def _dispatch_get(self, path: str, params: dict[str, str], query_lists: dict[str, list[str]]) -> None:
-        team_res = teams_web.team_request(self.server.vault.root, path, params, post=False)
-        if team_res is not None:
-            self._send(*team_res)
-            return
         intake_res = intake_web.intake_or_people_route(
             self.server.vault.root,
             self.server.people,
@@ -297,6 +294,13 @@ class Handler(BaseHTTPRequestHandler):
         binding = self.headers.get("X-Brain-Vault")
         if binding is not None and binding != self.server.vault_binding:
             raise ConflictError("На этом порту открыто другое хранилище. Обновите страницу.")
+        if path.startswith("/api/personalization/"):
+            if (not post or binding != self.server.vault_binding or url.query
+                    or self.headers.get_all("Origin") != [f"http://{host}"]
+                    or self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"
+                    or (self.server.gateway is not None and self.server.gateway.restricted)):
+                self._send(403, {"error": "Запрос разрешён только из локальной оболочки."})
+                return
         if post:
             self._dispatch_post(path, params, binding)
         else:
@@ -346,6 +350,7 @@ def server(root: str | Path, port: int = 8765, *, mode: str = "work", language: 
     httpd.people = people
     httpd.vault_binding = hashlib.sha256(str(vault.root).encode()).hexdigest()
     httpd.language = language or vault_language(vault.root)
+    httpd.owner_panel = personalization_web.OwnerPanel()
     httpd.work_mode = True
     httpd.work_control = None
     return httpd

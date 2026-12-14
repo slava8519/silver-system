@@ -73,7 +73,8 @@ class Workspace(CardReader):
         for current, directories, filenames in os.walk(self.root):
             parent = Path(current)
             directories[:] = [name for name in directories
-                              if not name.startswith(".") and not (parent / name).is_symlink()]
+                              if not name.startswith(".") and not (parent / name).is_symlink()
+                              and not storage.is_personalization_path((parent / name).relative_to(self.root))]
             for name in directories:
                 folder = parent / name
                 folders[folder] = {"path": folder.relative_to(self.root).as_posix(), "count": 0, "files": 0}

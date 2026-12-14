@@ -22,6 +22,8 @@ from .fs_ops import ConflictError as ConflictError
 from .fs_ops import UnmanagedMarkdown as UnmanagedMarkdown
 from .fs_ops import UnsupportedSchema as UnsupportedSchema
 from .fs_ops import inside_vault as inside_vault
+from .fs_ops import is_personalization_path as is_personalization_path
+from .fs_ops import PENDING_JOURNAL as PENDING_JOURNAL
 from .fs_ops import vault_lock as vault_lock
 from .markdown_sections import fenced_lines as fenced_lines
 from .markdown_sections import headings as headings
@@ -89,6 +91,7 @@ __all__ = [
     "note_role",
     "parse_note",
     "PERSON_STATUSES",
+    "PENDING_JOURNAL",
     "PlanRow",
     "PrivacyMode",
     "ProjectRecord",
@@ -113,6 +116,7 @@ __all__ = [
     "headings",
     "initialize",
     "inside_vault",
+    "is_personalization_path",
     "iter_markdown_paths",
     "iter_records",
     "named_card",

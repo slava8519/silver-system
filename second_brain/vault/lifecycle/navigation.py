@@ -50,7 +50,8 @@ def _public_path(path: str, *, target: bool = False) -> bool:
     folded = _key(path).strip("/")
     if path.startswith("/") or "\\" in path or "\x00" in path or ":" in path:
         return False
-    if folded in ("settings/owner", "settings/owner.md") or "people" in folded.split("/"):
+    if (folded in ("settings/owner", "settings/owner.md") or "people" in folded.split("/")
+            or storage.is_personalization_path(path)):
         return False
     if any(part in (".", "..") for part in path.split("/")):
         return False

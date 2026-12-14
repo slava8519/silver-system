@@ -7,9 +7,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import sys
 import unittest
+from unittest.mock import patch
 
-from second_brain.gateway import api
-from second_brain_gateway.bundle import Bundle, installed, prepare, read
+from second_brain.gateway import api, catalog
+from second_brain_gateway.bundle import Bundle, installed, prepare, read, write_new
 from second_brain_gateway.cli import execute, parser
 from second_brain_gateway.effects import reviewed_catalog
 from second_brain_gateway.policy import digest
@@ -34,7 +35,7 @@ class DailyInstallation(unittest.IsolatedAsyncioTestCase):
         initial = await self.command(*args)
         self.assertFalse(self.home.exists())
         self.assertEqual(initial["modes"], ["daily"])
-        self.assertEqual(len(initial["added"]), 21)
+        self.assertEqual(len(initial["added"]), 23)
         self.assertFalse(initial["externalAdded"])
         self.assertNotIn(str(self.vault), self.lock.read_text())
         activate = ["activate", "--vault", self.vault, "--lock", self.lock, "--revision", initial["revision"]]
@@ -77,11 +78,44 @@ class DailyInstallation(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(api.active_revision(self.home), lock.revision)
         self.assertEqual(digest(read(self.home / (lock.revision + ".json"))), lock.revision)
 
+    async def test_upgrade_the_21_tool_profile_without_granting_new_tools_to_the_old_session(self) -> None:
+        previous = prepare(self.vault, pair=["env", "metrics"])
+        data = deepcopy(previous.data)
+        data["local"]["build"]["contract"] = "3f1cd848a458604411618f52afb1cc33bd2fb7db4e5803a8584def3ab1f0913e"
+        old = digest(data)
+        manifest = previous.manifest()
+        manifest["revision"] = old
+        additions = {"personalization_read", "personalization_manage"}
+        legacy = catalog.LOCAL_TOOLS - additions
+        manifest["local"]["tools"] = sorted(legacy)
+        with patch.object(catalog, "LOCAL_TOOLS", legacy):
+            api.publish(self.home, self.vault, manifest, expected="")
+            write_new(self.home / (old + ".json"), data)
+            session = api.local_open(self.home, old, "daily")
+        with self.assertRaisesRegex(ValueError, "stale_profile"):
+            api.local_check(self.home, session, "personalization_read", "read")
+        with self.assertRaisesRegex(ValueError, "stale_profile"):
+            api.local_open(self.home, old, "daily")
+        with self.assertRaisesRegex(ValueError, "invalid_manifest"):
+            api.publish(self.home, self.vault, manifest, expected=old)
+        result = await self.command("prepare", "--vault", self.vault, "--out", self.lock,
+                                    "--investigation", "env", "metrics")
+        self.assertEqual(result["added"], sorted(additions))
+        self.assertEqual(result["previous"], old)
+        self.assertEqual(result["investigationTools"], ["record_get"])
+        self.assertFalse(result["removed"] or result["externalPolicyChanged"] or result["contextChanged"])
+        args = ["activate", "--vault", self.vault, "--lock", self.lock, "--revision", result["revision"]]
+        with self.assertRaisesRegex(ValueError, "stale_profile"):
+            await self.command(*args)
+        await self.command(*args, "--previous", old)
+        self.assertEqual(api.active_revision(self.home), result["revision"])
+
     def test_legacy_read_hint_cannot_broaden_investigation_scope(self) -> None:
-        for tool in ("open_web", "people_read", "record_get", "inbox_read"):
+        for tool in ("open_web", "people_read", "record_get", "inbox_read", "personalization_read"):
             entry = next(t for t in reviewed_catalog() if t["name"] == tool)
             values = {"open_web": {"view": ["overview"]}, "people_read": {"action": ["owner_context"]},
-                      "record_get": {"id": ["other"]}, "inbox_read": {"action": ["prepare_chunk"]}}
+                      "record_get": {"id": ["other"]}, "inbox_read": {"action": ["prepare_chunk"]},
+                      "personalization_read": {"action": ["resolve"], "operation": ["ask"], "audience": ["owner"]}}
             rule = dict(description="legacy", cost=1, target=tool, values=values[tool])
             config = dict(profile="legacy", groups={"g": dict(concurrency=1, perMinute=5, unitsPerMinute=5)},
                           sources={"brain": dict(group="g", server={"url": "https://example.test/mcp"},
@@ -92,3 +126,7 @@ class DailyInstallation(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(old.local)
             with self.assertRaisesRegex(ValueError, "scope"):
                 prepare(self.vault, pair=["env", "metrics"], external=old, scope="old")
+            if tool == "personalization_read":
+                entry["inputSchema"]["properties"]["operation"]["description"] = "another revision"
+                with self.assertRaisesRegex(ValueError, "scope"):
+                    prepare(self.vault, pair=["env", "metrics"], external=Bundle(data), scope="old")

@@ -109,6 +109,8 @@ def extract_line_links(root: Path, card_dir: Path, line: str) -> list[tuple[int,
 
 def read_card_id(root: Path, norm_rel: str, allowed_kinds: tuple[str, ...]) -> str | None:
     """Fast header-only ID lookup for a Markdown card path (respecting pending rollback)."""
+    if storage.is_personalization_path(norm_rel):
+        return None
     try:
         path = storage.inside_vault(root, norm_rel)
     except ValueError:

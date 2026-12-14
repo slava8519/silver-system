@@ -325,6 +325,10 @@ summary.folder-row:is(:hover,:focus-visible) { background: var(--surface-hover);
     .masthead nav { gap: 8px; }
     .palette-trigger-text { display: none; }
   }
+  @container (max-width: 81rem) {
+    .masthead nav a { font-size: 13px; }
+    .masthead nav, .masthead .masthead-utilities { gap: 6px; }
+  }
   @container (max-width: 86rem) {
     .masthead .brand-name, .palette-kbd { display: none; }
   }

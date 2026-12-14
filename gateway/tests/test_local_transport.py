@@ -221,7 +221,7 @@ class LocalTransportTests(unittest.IsolatedAsyncioTestCase):
         async with self.connection(restricted=True) as child:
             with self.assertRaisesRegex(ValueError, "scope"):
                 await child.extension(None, Mock())
-            for name in ("open_web", "read_lines", "unlisted", "record_get"):
+            for name in ("open_web", "read_lines", "unlisted", "record_get", "personalization_read", "personalization_manage"):
                 with self.assertRaisesRegex(ValueError, "scope"):
                     await child.call(name, {}, Mock())
             self.assertEqual(child.starts, 0)

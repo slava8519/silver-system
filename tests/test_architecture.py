@@ -37,6 +37,7 @@ DOMAIN_PACKAGES = frozenset({
     "vault",
     "inbox",
     "people",
+    "personalization",
     "projects",
     "planning",
     "okr",

@@ -51,7 +51,7 @@ class DailyDiagnostics(DailyHarness):
 
     async def test_declared_fields_and_types_for_all_daily_tools(self) -> None:
         catalog = reviewed_catalog()
-        self.assertEqual(len(catalog), 21)
+        self.assertEqual(len(catalog), 23)
         count = 0
         for tool in catalog:
             name, schema = tool["name"], tool["inputSchema"]

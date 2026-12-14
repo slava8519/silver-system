@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
 
-from . import report_web
+from . import report_web, teams_web
 from ...core import api as brief
 from ...gateway import api as gateway
 from ...inbox import api as extract_text
@@ -196,6 +196,9 @@ def post_workspace_route(
     *,
     language: str,
 ) -> tuple[int, dict[str, Any]] | None:
+    team = teams_web.team_request(vault.root, path, data, post=True)
+    if team is not None:
+        return team
     if path == "/api/gateway":
         if (data.keys() == {"operation", "revision"}
                 or (data.keys() == {"operation", "revision", "confirmation"} and type(data["confirmation"]) is str)):
@@ -244,6 +247,9 @@ def get_workspace_route(
     language: str,
 ) -> tuple[int, dict[str, Any]] | None:
     root = vault.root
+    team = teams_web.team_request(vault.root, path, params, post=False)
+    if team is not None:
+        return team
     if path == "/api/gateway":
         if params.get("inspect") == "1":
             return 200, gateway.project_checks(gateway.default_home(), root)

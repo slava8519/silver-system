@@ -42,6 +42,7 @@ BUCKETS = {
     "team": "teams",
     "owner": "owner",
     "receipt": "receipts",
+    "preference": "preferences",
 }
 ARCHIVE_BUCKETS = {
     "task": "tasks",
@@ -49,6 +50,7 @@ ARCHIVE_BUCKETS = {
 }
 REVISION_KINDS = frozenset((
     "plan", "key_result", "task", "objective", "gantt_group", "project", "direction", "person", "team", "owner", "report_issue",
+    "preference",
 ))
 BUCKET_TO_KIND = {bucket: kind for kind, bucket in BUCKETS.items()}
 
@@ -297,14 +299,18 @@ def apply_revision(root: str | Path | None, record: Record, *, state_bytes: Any 
 
 
 def iter_state_files(root: Path, kind: str | None = None) -> Iterator[tuple[str, Path]]:
-    """Yield (kind, path) for all JSON files under Settings/State/."""
+    """Scan ordinary state. Only an explicit preference scan may see the owner's settings.
+
+    In particular, link rewrites on rename must never rewrite an approved
+    snapshot or a receipt. The personalization domain checks its own pairs.
+    """
     base = storage.inside_vault(Path(root), STATE_DIR)
     if not base.is_dir() or base.is_symlink():
         return
     if kind is not None:
         buckets = [(_validate_kind(kind), BUCKETS[kind])]
     else:
-        buckets = list(BUCKETS.items())
+        buckets = [(k, bucket) for k, bucket in BUCKETS.items() if k != "preference"]
     for item_kind, bucket in buckets:
         folder = base / bucket
         if not folder.is_dir() or folder.is_symlink():

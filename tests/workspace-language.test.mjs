@@ -583,6 +583,7 @@ test("shared/messages/*.en.js partitions enMessages disjointly with 0 intra-file
     "gateway.en.js",
     "intake-people.en.js",
     "overview-map.en.js",
+    "personalization.en.js",
     "reports.en.js",
   ]);
   const seenGlobal = new Map();

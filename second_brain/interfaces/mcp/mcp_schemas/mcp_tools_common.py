@@ -110,6 +110,8 @@ TOOL_ANNOTATIONS: dict[str, dict[str, bool]] = {
     "okr_read": READ_ONLY_ANNOTATIONS,
     "report_read": READ_ONLY_ANNOTATIONS,
     "vault_inspect": READ_ONLY_ANNOTATIONS,
+    "personalization_read": READ_ONLY_ANNOTATIONS,
+    "personalization_manage": WRITE_ANNOTATIONS,
     "record_write": WRITE_ANNOTATIONS,
     "record_lifecycle": DESTRUCTIVE_ANNOTATIONS,
     "inbox_manage": WRITE_ANNOTATIONS,
@@ -137,6 +139,7 @@ WEB_VIEWS = (
     "person",
     "map",
     "gateway",
+    "personalization",
     "check",
 )
 

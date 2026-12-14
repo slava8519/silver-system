@@ -59,7 +59,7 @@ class SetupTest(unittest.TestCase):
         async with asyncio.timeout(30), stdio_client(params) as streams, ClientSession(*streams) as client:
             await client.initialize()
             catalog = await client.list_tools()
-            self.assertEqual(len(catalog.tools), 21)
+            self.assertEqual(len(catalog.tools), 23)
             if note is None:
                 saved = await client.call_tool("record_write", dict(
                     action="create", title="Пример", type="note", body="Сверить этот текст.", request_id="example",

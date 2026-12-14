@@ -81,7 +81,7 @@ second-brain --vault ~/Documents/MyVault check
 
 For a single client entry, [brain-gateway](../.agents/skills/brain-gateway/SKILL.md) can configure the vault for daily work and prepare a separate read-only investigation session.
 
-The Python package includes 15 skills. Use `init --with-skills` for a new vault or `install-skills` for an existing vault. Review any conflicts with local edits before retrying. For an older vault with `.runtime/` see the [ZIP installer](../README.md#install-from-zip). Preserve the whole vault, including `Settings/State/` and attachments, when backing up. You can rebuild the search index in `.second-brain/search.sqlite3`. [User guide](guide.en.md) · [Quick capture and local OCR](quick-capture.en.md)
+The Python package includes 16 skills. Use `init --with-skills` for a new vault or `install-skills` for an existing vault. Review any conflicts with local edits before retrying. For an older vault with `.runtime/` see the [ZIP installer](../README.md#install-from-zip). Preserve the whole vault, including `Settings/State/` and attachments, when backing up. You can rebuild the search index in `.second-brain/search.sqlite3`. [User guide](guide.en.md) · [Quick capture and local OCR](quick-capture.en.md)
 
 ## MCP configuration
 
@@ -115,7 +115,7 @@ python3 -IB "$EDITOR_SCRIPT" --client codex --project "$PROJECT" switch "$PRIVAT
 
 ### Direct MCP installation
 
-For standalone deployments without Gateway, Second Brain ships a zero-dependency stdio MCP server with 21 typed tools. The `open_web` tool opens an editable dashboard, so treat it as privileged. For any mixed read/write tool check its action and arguments before calling it.
+For standalone deployments without Gateway, Second Brain ships a zero-dependency stdio MCP server with 23 typed tools. For [personalization](guide.en.md#personalization-and-feedback), `personalization_read` selects owner settings and `personalization_manage` submits proposals. Upgrade the core and Gateway together and preview and activate the updated daily profile before restarting a client previously configured for 21 tools. The `open_web` tool opens an editable dashboard, so treat it as privileged. For any mixed read/write tool check its action and arguments before calling it.
 
 Verify the entrypoint directly in your terminal (press `Ctrl+D` to exit):
 

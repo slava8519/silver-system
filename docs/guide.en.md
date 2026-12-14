@@ -19,6 +19,7 @@ New vaults include instructions for filtering meeting records and checking OKR c
 
 | Ask in your own words | Skill or guide |
 |---|---|
+| “Remember that I start project reviews with risks” or “Why was that so brief?” | [Personalization](#personalization-and-feedback) · [Skill](../.agents/skills/brain-personalize/SKILL.md) |
 | “This is my first visit. Help me save a note and find it by asking a question.” | [Getting started](../.agents/skills/brain-start/SKILL.md) |
 | “What did we decide for Маяк and Орбита? Where was it recorded?” | [Questions and sources](../.agents/skills/brain-ask/SKILL.md) |
 | “Compare two booking confirmations” or “Investigate a spike using the panel and logs.” | [Compare several sources](#digital-environments-and-the-analyst) |
@@ -46,7 +47,21 @@ New vaults include instructions for filtering meeting records and checking OKR c
 | “Who on my team is responsible for testing Маяк?” or “Add someone to the team.” | [Owner card, teams and membership](../.agents/skills/brain-person/references/teams.md) |
 | “Import our company org structure,” “Show the department tree,” or “Who is this colleague’s manager?” | [Company org structure and `org_sync`](../.agents/skills/brain-person/references/org-structure.md) |
 
-Run `second-brain --vault "/path/to/MyVault" init --lang en --with-skills` to create a vault with 15 skills. To update an existing vault, back it up and run `second-brain --vault "/path/to/MyVault" install-skills`. Connect `.agents/skills/` in a client that supports Agent Skills or provide the path to the relevant `SKILL.md`. Configure MCP for the same vault or use its path after `--vault` in the CLI. [MCP setup](macos-setup.md) · [Agent Skills specification](https://agentskills.io/specification)
+Run `second-brain --vault "/path/to/MyVault" init --lang en --with-skills` to create a vault with 16 skills. To update an existing vault, back it up and run `second-brain --vault "/path/to/MyVault" install-skills`. Connect `.agents/skills/` in a client that supports Agent Skills or provide the path to the relevant `SKILL.md`. Configure MCP for the same vault or use its path after `--vault` in the CLI. [MCP setup](macos-setup.md) · [Agent Skills specification](https://agentskills.io/specification)
+
+## Personalization and feedback
+
+Open **Personalization → Add preference** in the local dashboard. Pick a task, scope, value and optional expiry in local time. For example, choose “Meetings first” for IT arrivals. Compare “Now” and “After”, then select **Enable and save**. The meeting date and receipt date remain separate. The same sources and coverage checks apply.
+
+All three switches start off. **Use preferences** lets the AI client receive matching settings for your answers. Values can stay in its history. **Chat suggestions** lets the assistant submit a request to remember a choice for review. **Track corrections** lets you mark changes yourself. Pausing personalization suspends selection and collection.
+
+- Use **Why this choice?** to check a project. A project setting overrides its area, then the vault. Ask for a detailed answer just this time to override the saved choice. Changes take effect on the next request. Preferences stay out of responses addressed to others.
+- In **Inbox**, review personalization suggestions. Preview an example, adjust the scope and save, or reject. The new material count stays unchanged. MCP cannot approve a preference.
+- Choose **I corrected an answer** and identify the same task or a different one. Two matching corrections on separate tasks within 30 days can trigger a suggestion. Conflicting corrections suspend it. Rejection suppresses that automatic suggestion for 30 days. Inspect or delete entries in **My corrections**. The vault does not collect chat transcripts.
+- **Add term** records a meaning for one area or project. Add alternate project names as aliases on the project itself. **Create workflow** orders read-only checks. Try naming one “Back from leave”, enabling search and source checks, then asking for that workflow by name on a second project in that area. The assistant must stop if a tool or required evidence is missing.
+- **Pause** can reveal a more general setting. **Revoke** retains history. Restoring creates a proposal. **Forget** previews the related versions and corrections and removes them after confirmation. Deleted request IDs block replay for 30 days. Backups, chat history, reports and technical gateway logs are separate.
+
+Cards live under `Settings/Preferences/`, `Settings/Glossary/` and `Settings/Workflows/`. Decisions live in `Settings/State/preferences/`. Changes in Obsidian require review. Compare the fields and version history. Run a vault check if a pair looks incomplete. The standalone command is `second-brain --vault "$VAULT" personalization check`. Keep the cards and state together when moving your vault. Upgrade the core, Gateway and skills together. [Connection guide](macos-setup.md)
 
 ## Connections and limits
 

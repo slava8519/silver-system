@@ -21,7 +21,7 @@ from .fs_ops import (BOM_UTF8, HELD_LOCKS, LINK_FALLBACK_ERRNOS, ConflictError, 
                      tx_allowed_path, tx_read_journal, previous_versions, replace_bytes, safe_filename,
                      frontmatter_start, header_newline, read_header, read_header_from, read_version,
                      visible_paths, visible_version, PreviousVersions)
-from .fs_ops import extract_comment, patch_header, markdown_newline
+from .fs_ops import extract_comment, patch_header, markdown_newline, is_personalization_path
 from .types import (Record, Resolution, RESOLUTIONS, GROUP_KINDS, PERSON_STATUSES, TEAM_STATUSES,
                     validate_resolution, validate_group_kind, validate_team_status, validate_person_status,
                     validate_contacts)
@@ -336,7 +336,7 @@ def iter_markdown_paths(root: str | Path, *, folders: Iterable[str] | None = Non
 def versioned_paths(root: Path, folders: Iterable[str], versions: PreviousVersions) -> Iterator[Path]:
     folders = tuple(folders)
     paths = iter_markdown_paths(root, folders=folders)
-    changes = {p: v for p, v in versions.items() if p.suffix.lower() == ".md"}
+    changes = {p: v for p, v in versions.items() if p.suffix.lower() == ".md" and not is_personalization_path(p.relative_to(root))}
     return visible_paths(paths, changes, (root / f for f in folders))
 
 

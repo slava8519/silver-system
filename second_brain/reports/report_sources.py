@@ -28,6 +28,8 @@ def relative_source_path(value: object) -> PurePosixPath:
     if (path.is_absolute() or PureWindowsPath(value).drive or path.as_posix() != value
             or any(part.startswith(".") or ":" in part for part in path.parts) or path.suffix.lower() != ".md"):
         raise ValueError("Укажите относительный путь к Markdown-файлу хранилища без скрытых папок.")
+    if storage.is_personalization_path(path):
+        raise ValueError("Настройки персонализации нельзя использовать как источник отчёта.")
     return path
 
 

@@ -35,7 +35,7 @@ async function renderRoute(ctx) {
   main.setAttribute("aria-busy", "true");
   const pageCtx = {api, go, render, refreshAfterEdit, getPageVersion};
   try {
-    if (page === "check" || page === "gateway") {
+    if (["check", "gateway", "personalization"].includes(page)) {
       const view = node("div");
       main.replaceChildren(view);
       await systemPage(view, page, params, {api, go,

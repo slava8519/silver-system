@@ -25,7 +25,8 @@ Second Brain is a local-first Markdown knowledge base, planning workspace, and M
 - **Local-first, zero dependencies:** Pure Python stdlib + SQLite FTS5 (`search.sqlite3`) and plain Markdown files with machine state isolated in `Settings/State/*.json`.
 - **Directions as live workspaces** use plain Markdown cards with a `## На столе` section for tracked items and manual Obsidian bullets, monthly rolling archives (`Archive/DirectionHistory/`), and one-step promotion to projects (`promote_to_project`).
 - **Dual Gantt & OKR planning:** Formal plan/OKR Gantt (`#plan/<id>`) paired with an automatic virtual **Off-plan Projects Gantt** (`#offplan-gantt`) for spontaneous projects outside main OKR reporting, plus proactive suggestions to promote work to projects or attach extra initiatives to existing Key Results (`work_suggestions`).
-- **21 MCP tools (`second-brain-mcp`):** Strict read-only (`inbox_read`, `people_read`, `plan_read`, `okr_read`, `report_read`, `vault_inspect`) and write tools, MCP resources and prompts, person privacy isolation (`personal=false` by default), and exact line-level citations.
+- **[Personalization and feedback](docs/guide.en.md#personalization-and-feedback).** Opt into a preferred level of detail, date order or retrospective structure for a vault, area or project. Review suggestions in Inbox, define local terms and reuse read-only workflows. Only the owner can approve changes in the dashboard.
+- **23 MCP tools (`second-brain-mcp`):** Strict read-only (`personalization_read`, `inbox_read`, `people_read`, `plan_read`, `okr_read`, `report_read`, `vault_inspect`) and write tools, MCP resources and prompts, person privacy isolation (`personal=false` by default), and exact line-level citations.
 - **Local-LLM Friendly Inbox triage:** Two-step windowed protocol (`inbox_read(action="prepare_chunk")` → `inbox_manage(action="apply_chunk")`) using compact `D/P/U/K` aliases and `line` + soft `anchor` coordinates (30–50 line windows with context overlap) so smaller/on-prem models process long transcripts without copying UUIDs, SHA-256 hashes, or verbatim quotes.
 - **macOS local OCR & quick capture:** Native Apple Vision + PDFKit text extraction for screenshots and PDFs with zero external Python packages.
 
@@ -43,7 +44,7 @@ uv tool install .   # or: pipx install .  /  pip install -e .
 
 ## Install skills into a vault
 
-For a **new vault**, initialize the folder with all 15 bundled skills under `.agents/skills/`, plus `AGENTS.md` and `CLAUDE.md`. Use `--lang ru` for Russian starter pages.
+For a **new vault**, initialize the folder with all 16 bundled skills under `.agents/skills/`, plus `AGENTS.md` and `CLAUDE.md`. Use `--lang ru` for Russian starter pages.
 
 ```sh
 second-brain --vault ~/Documents/MyVault init --lang en --with-skills

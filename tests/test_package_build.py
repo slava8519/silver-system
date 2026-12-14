@@ -33,7 +33,7 @@ class PackageBuildTests(unittest.TestCase):
                     subprocess.run([sys.executable, str(package / "install.py"), str(target), "--lang", language],
                                    cwd=root, check=True, capture_output=True)
                     vault = storage.initialize(root / ("core-" + language), language=language)
-                    self.assertEqual(install_skills(vault, language=language)["skillsCount"], 15)
+                    self.assertEqual(install_skills(vault, language=language)["skillsCount"], 16)
                     for name in ("AGENTS.md", "CLAUDE.md", install.BASE):
                         self.assertEqual((vault / name).read_bytes(), (target / name).read_bytes())
                     instructions = (vault / "AGENTS.md").read_text(encoding="utf-8")

@@ -15,6 +15,7 @@ from . import (
     mcp_vault_tools,
 )
 from .mcp_schemas import optional_bool, require_str
+from ...personalization import api as personalization
 
 
 def tool_vault_overview(
@@ -114,7 +115,7 @@ def build_tool_handlers(
     server_diagnostics: Callable[[], dict[str, Any]],
     open_web: Callable[[dict[str, Any]], dict[str, Any]],
 ) -> dict[str, Callable[[dict[str, Any]], Any]]:
-    return {
+    handlers: dict[str, Callable[[dict[str, Any]], Any]] = {
         "vault_overview": lambda args: tool_vault_overview(root, args, server_diagnostics=server_diagnostics),
         "vault_search": lambda args: mcp_vault_tools.tool_vault_search(root, args),
         "read_lines": lambda args: mcp_vault_tools.tool_read_lines(root, args, lang=effective_lang()),
@@ -146,4 +147,8 @@ def build_tool_handlers(
             effective_lang=effective_lang(),
         ),
         "open_web": open_web,
+        "personalization_read": lambda args: personalization.read(root, args, available_tools=available_tools),
+        "personalization_manage": lambda args: personalization.propose(root, args, channel="mcp"),
     }
+    available_tools = frozenset(handlers)
+    return handlers

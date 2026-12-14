@@ -157,7 +157,7 @@ class Route:
             if self.snapshot:
                 self.expected["initialize"] += 1
             catalog = (await client.request("tools/list", {}))["result"]["tools"]
-            ensure(len(catalog) == 21, "Unexpected tool count")
+            ensure(len(catalog) == 23, "Unexpected tool count")
             await self.call(client, "record_get", tests["record_get"], cold_start_ns=start)
             fingerprint = digest(catalog)
             ensure(not self.catalog or self.catalog == fingerprint, "Tool contract drift")
