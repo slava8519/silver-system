@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from datetime import date, datetime, timezone
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
 import json
 from pathlib import Path
@@ -13,8 +14,9 @@ import sys
 from typing import Any, Iterable, Iterator, TypedDict
 from urllib.parse import urlencode
 
-from . import inbox_core
+from . import arrival_view as views, inbox_core
 from ..core import brief, state_store, storage
+from ..core.originals import parse_cutoff, read_metadata, receipt_name, timestamp
 from .arrival_scope import ArrivalScope
 from .inbox_core import EXTENSIONS, ARCHIVE_SUFFIX, file_digest
 
@@ -44,6 +46,7 @@ class _Material(_Description, total=False):
     scopeLine: int
     meetingDate: str
     meetingDateLine: int
+    meetingDateQuote: str
     day: str | None
     dateSource: str
     dateBasis: str | None
@@ -110,15 +113,6 @@ def remember_inbox_date(root: Path, incoming: Path, digest: str) -> None:
         record_arrival(root, incoming.relative_to(root).as_posix(), digest, received_at=stamp, basis="folder")
 
 
-def read_metadata(path: Path) -> dict[str, str]:
-    values = {}
-    for row in storage.read_header(path).decode().splitlines()[1:-1]:
-        field, _, value = row.partition(":")
-        if field in {"type", "source_id", "inbox_path", "received_at", "date_basis"}:
-            values[field] = storage.parse_scalar(value)
-    return values
-
-
 def _same_arrival(receipt: Path, name: Path, stamp: datetime) -> bool:
     # An old review followed by a new copy, possibly under another name,
     # supplies no evidence for the intake date of the originally reviewed file.
@@ -139,12 +133,9 @@ def _headers(
             continue
         try:
             values = read_metadata(path)
-            if values.get("type") != kind or values.get("source_id") != path.stem:
-                continue
-            name = Path(values["inbox_path"])
-            if name.parts[:1] != ("Inbox",) or len(name.parts) < 2 or any(p.startswith(".") for p in name.parts):
-                continue
-            yield path.stem, name, values
+            name = receipt_name(values, path.stem, kind)
+            if name is not None:
+                yield path.stem, name, values
         except (KeyError, ValueError, TypeError, FileNotFoundError):
             continue
         except OSError:
@@ -199,7 +190,7 @@ def _content(source: Path | None, digest: str, *, verify: bool) -> bytes:
     return raw
 
 
-def _describe(name: Path, raw: bytes, *, scoped: bool) -> _Material:
+def _describe(name: Path, raw: bytes, *, scoped: bool, quote: bool) -> _Material:
     lines = raw[:4096].decode("utf-8-sig", errors="replace").splitlines()
     lines = [line.strip(" #*\t") for line in lines]
     heading = next((line for line in lines if line), "")[:300]
@@ -216,14 +207,23 @@ def _describe(name: Path, raw: bytes, *, scoped: bool) -> _Material:
                     details["meetingDate"] = date(int(match[3]), _MONTHS.index(match[2]) + 1, int(match[1])).isoformat()
                     if scoped:
                         details["meetingDateLine"] = number
+                    if quote:
+                        details["meetingDateQuote"] = line[match.start():match.end()]
                     break
                 except ValueError:
                     continue
     return details
 
 
+@dataclass
+class _Archive:
+    counts: dict[str, int]
+    unknown_kind_count: int = 0
+
+
 def _materials(
-    root: Path, kind: str | None, scope: ArrivalScope | None, archive: dict[str, int] | None = None,
+    root: Path, kind: str | None, scope: ArrivalScope | None, archive: _Archive | None = None,
+    *, quote: bool = False,
 ) -> Iterator[_Material]:
     root = inbox_core.ensure_inbox_folders(root)
     detailed = archive is not None
@@ -234,14 +234,8 @@ def _materials(
     arrivals = {}
     seen = scope.unresolved if scope else None
     for digest, name, fields in _headers(root, "Sources/Arrivals", "inbox_arrival", seen):
-        try:
-            stamp_text = fields["received_at"]
-            if (scope or detailed) and stamp_text.endswith("Z"):  # Python 3.9 expects an explicit UTC offset.
-                stamp_text = stamp_text[:-1] + "+00:00"
-            received = datetime.fromisoformat(stamp_text)
-            if received.utcoffset() is None:
-                continue
-        except (KeyError, ValueError, TypeError):
+        received = timestamp(fields.get("received_at"))
+        if received is None:
             continue
         arrivals[digest] = (received, fields.get("date_basis", "capture"))
         names[digest] = name
@@ -265,9 +259,9 @@ def _materials(
     if archive is not None:
         # Count content-addressed IDs directly under Sources/Originals, independent
         # of filters. No project, kind or timing can be inferred for a lost header.
-        archive.update(originalIds=len(archived_ids), withoutArrival=len(archived_ids - arrivals.keys()),
-                       withoutReview=len(archived_ids - reviewed.keys()),
-                       withoutEitherRecord=len(archived_ids - names.keys()))
+        archive.counts.update(originalIds=len(archived_ids), withoutArrival=len(archived_ids - arrivals.keys()),
+                              withoutReview=len(archived_ids - reviewed.keys()),
+                              withoutEitherRecord=len(archived_ids - names.keys()))
     if scope:
         scope.unresolved.update(reviews)
     active: dict[str, Path] = {}
@@ -296,6 +290,10 @@ def _materials(
             if detailed and not scope and original and _digest(original) != digest:
                 raise ValueError("Архивный оригинал изменился.")
             raw = _content(source, digest, verify=scope is not None and original is not None)
+            # Unscoped date excerpts need only a header and the streaming digest.
+            # Check its fingerprint again in case a file changed while reading.
+            if quote and not scope and source and _digest(source) != digest:
+                raise ValueError("Архивный оригинал изменился.")
         except (OSError, ValueError) as error:
             if scope:
                 scope.unresolved.add(digest)
@@ -308,11 +306,14 @@ def _materials(
             source, raw = None, b""
         if scope:
             scope.unresolved.discard(digest)
-        item = _describe(name, raw, scoped=scope is not None or detailed)
+        item = _describe(name, raw, scoped=scope is not None or detailed, quote=quote)
         if detailed:
             item["sourceId"] = digest
             item["sourceAvailable"] = source is not None
         if kind and item["kind"] != kind:
+            if archive is not None and source is None:
+                # The name alone cannot rule out a meeting when the original was lost.
+                archive.unknown_kind_count += 1
             continue
         if scope:
             line = scope.match_line(digest, original, reviewed.get(digest), raw)
@@ -375,21 +376,105 @@ def _summary(
     return result
 
 
-def _cutoff(value: str | None) -> datetime | None:
+def _in_range(value: str | None, start: str | None, end: str | None) -> bool | None:
+    if start is None and end is None:
+        return True
     if value is None:
         return None
-    if isinstance(value, str) and re.fullmatch(
-        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])", value,
-    ):
-        try:
-            return datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
-        except ValueError:
-            pass
-    raise ValueError("Укажите as_of с датой, временем и смещением UTC, например 2026-05-01T10:00:00+03:00.")
+    return (start is None or value >= start) and (end is None or value <= end)
+
+
+@dataclass(frozen=True)
+class _MaterialQuery:
+    kind: str | None
+    day: str | None
+    received_from: str | None
+    received_to: str | None
+    meeting_from: str | None
+    meeting_to: str | None
+    resume: bool
+    view: str | None
+
+    @property
+    def has_range(self) -> bool:
+        return any(v is not None for v in (
+            self.received_from, self.received_to, self.meeting_from, self.meeting_to,
+        ))
+
+    def validate(self, materials: bool) -> None:
+        if type(self.resume) is not bool:
+            raise ValueError("Параметр resume должен быть логическим.")
+        if self.view is not None:
+            if not materials or self.view not in ("boundary", "table"):
+                raise ValueError("Для arrival_view укажите table или boundary и materials=true.")
+            if self.view == "boundary" and (self.kind != "meeting" or self.day is not None or self.has_range):
+                raise ValueError("Для boundary укажите kind=meeting без day и диапазонов дат.")
+            if self.view == "table" and self.resume:
+                raise ValueError("Для table уберите resume. Для продолжения загрузки используйте boundary.")
+        if (self.has_range or self.resume) and not materials:
+            raise ValueError("Для диапазонов дат и resume укажите materials=true.")
+        if self.day is not None and (self.received_from is not None or self.received_to is not None):
+            raise ValueError("Укажите либо day, либо диапазон поступления received_from/received_to.")
+        if (self.meeting_from is not None or self.meeting_to is not None) and self.kind != "meeting":
+            raise ValueError("Для meeting_from/meeting_to укажите kind=meeting.")
+        if self.resume and self.kind not in (None, "meeting"):
+            raise ValueError("Для resume укажите kind=meeting или опустите kind.")
+        for start, end in ((self.received_from, self.received_to), (self.meeting_from, self.meeting_to)):
+            if any(v is not None and storage.iso_date(v) is None for v in (start, end)):
+                raise ValueError("Укажите границы диапазона в формате ГГГГ-ММ-ДД.")
+            if start and end and start > end:
+                raise ValueError("Начало диапазона не может быть позже его конца.")
+
+    def select(
+        self, rows: list[_Material], scope: ArrivalScope | None,
+    ) -> tuple[list[_Material], list[_Material], dict[str, Any]]:
+        # _materials already deduplicates by sourceId across the queue and archive.
+        selected = []
+        unknown = []
+        for row in rows:
+            receipt: bool | None
+            if self.day == _UNDATED:
+                receipt = row["day"] is None
+            else:
+                receipt = _in_range(row["day"], self.day or self.received_from, self.day or self.received_to)
+            meeting = _in_range(row.get("meetingDate"), self.meeting_from, self.meeting_to)
+            if receipt is False or meeting is False:
+                continue  # A known mismatch settles the result even if the other date is missing.
+            if receipt is None or meeting is None:
+                unknown.append(row)
+            else:
+                selected.append(row)
+        filters = {
+            "direction": scope.direction if scope else None, "project_id": scope.project_id if scope else None,
+            "kind": self.kind, "day": self.day, "received_from": self.received_from, "received_to": self.received_to,
+            "meeting_from": self.meeting_from, "meeting_to": self.meeting_to,
+        }
+        return selected, unknown, {
+            "filters": {k: v for k, v in filters.items() if v is not None},
+            "unit": "sourceId", "total": len(selected), "kinds": dict(Counter(r["kind"] for r in selected)),
+            "unknownCount": len(unknown),
+        }
+
+
+def _resume_hint(summary: dict[str, Any], *, unknown_kind: bool) -> dict[str, Any]:
+    """Conditional dates, never an assertion that the last meeting day is complete."""
+    latest = summary["latestMeeting"] or {}
+    anchor = storage.iso_date(latest.get("meetingDate"))
+    following = anchor + timedelta(days=1) if anchor and anchor < date.max else None
+    hint = {
+        "sourceId": latest.get("sourceId"), "meetingDateLine": latest.get("meetingDateLine"),
+        "dayComplete": None, "ifComplete": following.isoformat() if following else None,
+        "ifUnverified": latest.get("meetingDate"), "checkDuplicates": True,
+    }
+    coverage = summary["coverage"]
+    if (unknown_kind or summary.get("scope", {}).get("unknownCount") or coverage["meetingsWithoutDate"]
+            or coverage["unavailableCount"] or summary["undatedCount"] or summary["vaultArchive"]["withoutEitherRecord"]):
+        hint["earlierGapsPossible"] = True
+    return hint
 
 
 def _material_page(
-    rows: list[_Material], scope: ArrivalScope | None, archive: dict[str, int], day: str | None,
+    rows: list[_Material], scope: ArrivalScope | None, archive: _Archive, query: _MaterialQuery,
     offset: int, limit: int, cutoff: datetime | None,
 ) -> dict[str, Any]:
     """Summarise the selected population, then page by absolute receipt time."""
@@ -409,7 +494,7 @@ def _material_page(
         "unavailableCount": sum(not r["sourceAvailable"] for r in rows),
         "meetingsWithoutDate": sum(r["kind"] == "meeting" and "meetingDate" not in r for r in rows),
     }
-    result["vaultArchive"] = archive
+    result["vaultArchive"] = archive.counts
     result["limits"] = (
         "Registered Inbox materials only. Vault archive counts cover all direct content IDs before filters. "
         "Receipt does not establish authorship, a complete day, knowledge, or availability of derived versions."
@@ -418,7 +503,20 @@ def _material_page(
         result["asOf"] = cutoff.isoformat()
     earliest = datetime.min.replace(tzinfo=timezone.utc)
     rows.sort(key=lambda r: (r["sourceId"] in stamps, stamps.get(r["sourceId"], earliest)), reverse=True)
-    selected = [r for r in rows if not day or (r["day"] or _UNDATED) == day]
+    if query.view and archive.unknown_kind_count:
+        result["coverage"]["unclassifiedCount"] = archive.unknown_kind_count
+    if query.resume or query.view == "boundary":
+        result["resume"] = _resume_hint(result, unknown_kind=bool(archive.unknown_kind_count))
+    if query.view == "boundary":
+        return views.boundary_page(result, rows, stamps, offset, limit)
+    if query.view == "table" or query.has_range or (query.resume and query.day):
+        selected, unknown, result["selection"] = query.select(rows, scope)
+        if query.view == "table":
+            return views.table_page(result, selected, unknown, offset, limit)
+        if "latestTiesHint" in result:
+            result["latestTiesHint"] = "Keep scope and kind, remove all date filters and page from offset 0."
+    else:
+        selected = [r for r in rows if not query.day or (r["day"] or _UNDATED) == query.day]
     result.update(total=len(selected), offset=offset, items=[], truncated=False)
     # Reserve room for a cursor, never abbreviate a source path or identifier.
     size = len(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode())
@@ -437,32 +535,47 @@ def _material_page(
 def inbox_activity(
     root: Path | str, *, kind: str | None = None, day: str | None = None, limit: int | None = None, offset: int = 0,
     direction: str | None = None, project_id: str | None = None, materials: bool = False, as_of: str | None = None,
+    received_from: str | None = None, received_to: str | None = None,
+    meeting_from: str | None = None, meeting_to: str | None = None, resume: bool = False,
+    arrival_view: str | None = None, direction_title: str | None = None, project_title: str | None = None,
 ) -> dict[str, Any]:
     if type(materials) is not bool or (as_of is not None and not materials):
         raise ValueError("Параметр materials должен быть логическим. Для as_of укажите materials=true.")
-    cutoff = _cutoff(as_of)
+    cutoff = parse_cutoff(as_of)
     if limit is None:
-        limit = 10 if materials else 3
+        limit = 1 if resume else (10 if materials else 3)
+        if arrival_view:
+            limit = 20
     if kind and kind not in KINDS:
         raise ValueError("Неизвестный вид входящего.")
-    if day and day != _UNDATED:
-        try:
-            if date.fromisoformat(day).isoformat() != day:
-                raise ValueError
-        except ValueError:
-            raise ValueError("Укажите день в формате ГГГГ-ММ-ДД или undated.") from None
+    query = _MaterialQuery(kind, day, received_from, received_to, meeting_from, meeting_to, resume, arrival_view)
+    query.validate(materials)
+    title = None
+    if direction_title is not None or project_title is not None:
+        if not arrival_view:
+            raise ValueError("Для direction_title или project_title укажите arrival_view и materials=true.")
+        if direction is not None or project_id is not None or (direction_title is not None and project_title is not None):
+            raise ValueError("Укажите одно название направления или проекта без других параметров области.")
+        value = direction_title if direction_title is not None else project_title
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("Укажите непустое название направления или проекта.")
+        title = ("direction" if direction_title is not None else "project", value.strip().casefold())
+    if day and day != _UNDATED and storage.iso_date(day) is None:
+        raise ValueError("Укажите день в формате ГГГГ-ММ-ДД или undated.")
     if not 1 <= limit <= 100 or offset < 0:
         raise ValueError("Укажите от 1 до 100 результатов и неотрицательное смещение.")
     root = Path(root).resolve()
     with storage.vault_lock(root, write=False):
-        scope = ArrivalScope(root, direction, project_id) if direction is not None or project_id is not None else None
-        archive: dict[str, int] = {}
-        rows = list(_materials(root, kind, scope, archive if materials else None))
+        scope = None
+        if direction is not None or project_id is not None or title:
+            scope = ArrivalScope(root, direction, project_id, title=title)
+        archive = _Archive(counts={})
+        rows = list(_materials(root, kind, scope, archive if materials else None, quote=arrival_view is not None))
     # The first examples include the newest dated meeting, even in a bulk upload.
     rows.sort(key=lambda r: (r["title"].casefold(), r.get("sourceId", "")))
     rows.sort(key=lambda r: r.get("meetingDate", ""), reverse=True)
     if materials:
-        return _material_page(rows, scope, archive, day, offset, limit, cutoff)
+        return _material_page(rows, scope, archive, query, offset, limit, cutoff)
     summary = _summary(rows, scope) if scope else {}
     if day:
         return {**brief.page((r for r in rows if (r["day"] or _UNDATED) == day), limit, offset), **summary}

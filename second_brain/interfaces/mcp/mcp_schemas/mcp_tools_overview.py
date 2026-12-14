@@ -12,13 +12,11 @@ def tool_vault_overview() -> dict[str, Any]:
     return {
         "name": "vault_overview",
         "description": (
-            "Inspect vault card counts, direction states, inbox arrivals, folder inventory, "
-            "relation map, or actionable attention summary with MCP server status (mode='attention'). "
-            "For uploads and last meetings use mode='arrivals', materials=true for all days in one timeline. "
-            "Follow nextOffset. Scope by direction and/or project_id. "
-            "Check scope.complete and unknownCount. meetingDate is the event date. receivedAt and "
-            "dateBasis describe receipt, without uploader identity or proof of a complete day. "
-            "Confirm content at originalPath or path, never at dateSource."
+            "Vault counts, direction states, folders, map, attention with MCP status or inbox arrivals. "
+            "For mode='arrivals', materials=true, choose arrival_view and optionally one exact direction_title "
+            "or project_title instead of IDs. Cite verified meetingDateQuote and line directly. "
+            "Read originalPath or path for extra content only, never dateSource. Check scope.complete and "
+            "unknownCount. Receipt proves neither uploader nor day completeness."
         ),
         "inputSchema": {
             "type": "object",
@@ -30,6 +28,8 @@ def tool_vault_overview() -> dict[str, Any]:
                 },
                 "direction": {"type": "string", "description": "Filter brief, states or arrivals by direction ID."},
                 "project_id": {"type": "string", "minLength": 1, "description": "Arrivals only. Intersects direction by ID."},
+                "direction_title": {"type": "string", "minLength": 1, "description": "Unique direction title with arrival_view."},
+                "project_title": {"type": "string", "minLength": 1, "description": "Unique project title with arrival_view."},
                 "kind": {
                     "type": "string",
                     "enum": ["meeting", "report", "thread", "recipe", "image", "attachment", "other"],
@@ -38,8 +38,31 @@ def tool_vault_overview() -> dict[str, Any]:
                 "day": {"type": "string", "description": "Receipt day YYYY-MM-DD or 'undated'. Maxima span all receipt days."},
                 "materials": {
                     "type": "boolean",
-                    "description": "Arrivals only. Page individual sources by receipt instant, undated last. Default limit 10. "
-                                   "Coverage and maxima precede the day filter. Vault archive counts are global.",
+                    "description": "Arrivals only. Coverage precedes date filters. Archive counts are global.",
+                },
+                "arrival_view": {
+                    "type": "string", "enum": ["table", "boundary"],
+                    "description": "Requires materials=true. table lists distinct matches (selection.total) then "
+                                   "unknownItems with missing dates. Follow nextOffset with unchanged filters. "
+                                   "boundary requires kind=meeting without date filters and gives resume, tied "
+                                   "latestMeeting and latestArrival, calendar and missing dates. Default limit 20.",
+                },
+                "received_from": {
+                    "type": "string", "description": "First local receipt day inclusive (YYYY-MM-DD). Requires materials=true, excludes day.",
+                },
+                "received_to": {
+                    "type": "string", "description": "Last local receipt day inclusive (YYYY-MM-DD). Requires materials=true, excludes day.",
+                },
+                "meeting_from": {
+                    "type": "string", "description": "First meeting date inclusive (YYYY-MM-DD). Requires materials=true, kind='meeting'.",
+                },
+                "meeting_to": {
+                    "type": "string", "description": "Last meeting date inclusive (YYYY-MM-DD). Requires materials=true, kind='meeting'.",
+                },
+                "resume": {
+                    "type": "boolean",
+                    "description": "For materials without arrival_view, add intake guidance before filters. Default limit 1. "
+                                   "Repeat ifUnverified with deduplication. Use ifComplete only with separate proof of day completeness.",
                 },
                 "as_of": {
                     "type": "string",

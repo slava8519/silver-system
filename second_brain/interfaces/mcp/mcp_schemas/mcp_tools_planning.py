@@ -234,12 +234,17 @@ def tool_task_manage() -> dict[str, Any]:
     }
 
 
+def _progress_details() -> dict[str, Any]:
+    return {"type": "string", "enum": ["work", "criteria", "calculation"],
+            "description": "Progress only. calculation combines all levels. work or criteria returns one kind of KR link. Use offset=nextOffset."}
+
+
 def tool_okr_manage() -> dict[str, Any]:
     return {
         "name": "okr_manage",
         "description": (
             "Manage objectives, key results, initiatives, task/project links, wording, "
-            "criteria, measurements, weights, and weighted OKR progress."
+            "criteria, measurements, weights, and weighted OKR progress. For progress choose at most one of objective_id and result_id."
         ),
         "inputSchema": {
             "type": "object",
@@ -311,6 +316,7 @@ def tool_okr_manage() -> dict[str, Any]:
                 "revision": {"type": "string"},
                 "request_id": {"type": "string"},
                 "view": {"type": "string", "enum": ["objectives", "results", "tasks", "gaps"]},
+                "details": _progress_details(),
                 "section": {"type": "string", "enum": ["tasks", "history", "criteria", "projects"]},
                 "history": {"type": "string", "enum": ["measurements", "baselines", "targets", "resolutions"]},
                 "match": {"type": "string"},
@@ -338,7 +344,9 @@ def tool_plan_read() -> dict[str, Any]:
             "summary and view auto-select a sole active plan and intersect direction, project_id, objective_id and result_id. "
             "For view, itemsTotal counts all matches and pageSize counts this page. Follow nextOffset for tasks "
             "and nextObjectivesOffset via objectives_offset for goals. "
-            "Use task_history with task_id and field='due' for agreed date changes. scheduleHistory excludes due. "
+            "Use task_history with task_id and field='all' for separate due, forecast and completed histories. "
+            "Compare eventDate with recordedAt and sources[].evidenceAt. Neither timestamp dates owner confirmation. "
+            "Use field='due' for agreed date changes. scheduleHistory excludes due. "
             "Cite the task path and currentLine for its current date. JSON changes are identified by domain "
             "and revision in task_history. Do not call read_lines on Settings/State."
         ),
@@ -378,8 +386,15 @@ def tool_plan_read() -> dict[str, Any]:
                 },
                 "project_id": {"type": "string"},
                 "task_id": {"type": "string"},
-                "field": {"type": "string", "enum": ["due", "forecast", "completed"],
-                          "description": "task_history only. Defaults to due. Returns the selected date's changes, newest first."},
+                "field": {"type": "string", "enum": ["due", "forecast", "completed", "all"],
+                          "description": "task_history only. Default due. Newest first per field, limit per history."},
+                "as_of": {"type": "string", "description": "task_history field=all only. ISO timestamp with UTC offset. "
+                          "Labels edits and original receipts by cutoff. Current values are not a historical snapshot."},
+                "history_offsets": {
+                    "type": "object", "additionalProperties": False,
+                    "description": "task_history field=all only. Pass nextOffsets unchanged instead of offset.",
+                    "properties": {name: {"type": "integer", "minimum": 0} for name in ("due", "forecast", "completed")},
+                },
                 "objective_id": {"type": "string"},
                 "result_id": {"type": "string"},
                 "objectives_offset": {"type": "integer", "minimum": 0, "description": "View goals only, starting at nextObjectivesOffset. Task pages use offset independently."},
@@ -415,13 +430,12 @@ def tool_okr_read() -> dict[str, Any]:
     return {
         "name": "okr_read",
         "description": (
-            "Read-only inspection of OKR boards, objectives, key results (action='show' accepts either a KR ID or an Objective ID), "
-            "criteria, weighted OKR progress, unpackaged activity outside OKR key results (action='unpackaged_activity'; start/end optional), "
-            "and suggestions for off-plan projects or extra KR initiatives (action='work_suggestions'). "
-            "show with section='tasks' lists task IDs and their project IDs (project absent for standalone tasks). "
-            "Use plan_read(summary or view) with result_id and project_id to cross-check. "
-            "When plan_id/id is omitted on board/progress and exactly one active plan exists, it is selected automatically. "
-            "Responses default to compact=true (pass compact=false for full raw payloads)."
+            "Read OKRs. For calculations use action='progress', details='calculation', plan_id or match=exact plan title. "
+            "One view covers counts, weights, contributions, exclusions, criteria, evidence and unlinked tasks. "
+            "Use at most one of objective_id and result_id. Separate closed snapshots from live data, readiness from achievement. "
+            "Board/progress defaults to the sole active plan. Show takes a KR or objective ID, section='tasks' lists task "
+            "and optional project IDs. Use unpackaged_activity for work outside KRs (optional start/end), "
+            "work_suggestions for off-plan projects or extra initiatives."
         ),
         "inputSchema": {
             "type": "object",
@@ -439,10 +453,11 @@ def tool_okr_read() -> dict[str, Any]:
                 "start": {"type": "string"},
                 "end": {"type": "string"},
                 "view": {"type": "string", "enum": ["objectives", "results", "tasks", "gaps"]},
+                "details": _progress_details(),
                 "section": {"type": "string", "enum": ["tasks", "history", "criteria", "projects"]},
                 "history": {"type": "string", "enum": ["measurements", "baselines", "targets", "resolutions"]},
                 "compact": {"type": "boolean", "default": True, "description": "Return compact OKR board/show/analytics payloads (default true; false preserves full fields, filters and explicit limits. For suggestions and offplan use nextOffset across all lists)."},
-                "max_chars": {"type": "integer", "minimum": 1000, "maximum": 40000, "description": "UTF-8 byte budget for work_suggestions/unpackaged_activity (default ~8800 B)."},
+                "max_chars": {"type": "integer", "minimum": 1000, "maximum": 40000, "description": "UTF-8 byte budget for progress details/work_suggestions/unpackaged_activity (default ~8800 B)."},
                 "match": {"type": "string"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                 "offset": {"type": "integer", "minimum": 0},

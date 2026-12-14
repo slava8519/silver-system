@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {setTimeout as delay} from "node:timers/promises";
-import {connectPage} from "./chromium.mjs";
+import {assertViewportWidth, connectPage} from "./chromium.mjs";
 
 const [portFile, url] = process.argv.slice(2);
 const {command, diagnostics, close} = await connectPage(portFile);
@@ -24,8 +24,7 @@ async function click(selector) {
 }
 async function viewport(width, height) {
   await command("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor:1, mobile:false});
-  await until("document.documentElement.clientWidth === " + width);
-  assert.equal(await evaluate("document.documentElement.scrollWidth"), width);
+  await assertViewportWidth(command, width);
 }
 
 try {

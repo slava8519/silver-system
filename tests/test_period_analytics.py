@@ -473,3 +473,120 @@ class PeriodAnalyticsTests(Stage3AnalyticsFixture):
         )
         self.assertTrue(pkt_priv["personalIncluded"])
         self.assertTrue(any(f["visibility"] == "personal" for f in pkt_priv["facts"]))
+
+    def test_directory_only_followup_does_not_read_work_then_plan_is_available(self):
+        target, other = [
+            self._mcp("people_manage", {"action": "create", "name": name, "role": role})["id"]
+            for name, role in (("Илья Миронов", "Инженер"), ("Павел Миронов", "Редактор"))
+        ]
+        plans = planning.Planning(self.root)
+        plan = plans.create_plan("Проба")
+        task = plans.create_task("Павел Миронов — описание", direction=self.dir_perfume)
+        plans.add_task(plan["id"], task["id"])
+        with patch("second_brain.planning.api.Planning.entries", side_effect=AssertionError("outside directory")):
+            listed = self._mcp("people_read", {"action": "list", "match": "Миронов"})
+            self.assertEqual({row["id"] for row in listed["items"]}, {target, other})
+            card = self._mcp("people_read", {"action": "show", "id": target})
+            self.assertEqual((card["role"], card["availability"]), ("Инженер", "notChecked"))
+            self.assertFalse(card["personalIncluded"])
+            self.assertNotIn(task["id"], json.dumps(card))
+        view = self._mcp("plan_read", {"action": "view", "plan_id": plan["id"]})
+        self.assertIn(task["id"], json.dumps(view))
+        for compact in (True, False):
+            pkt = self._mcp("people_read", {"action": "review_packet", "id": target, "compact": compact})
+            self.assertEqual(pkt["tasks"][0]["matchKind"], "mention")
+            self.assertEqual(pkt["coverage"]["assignment"], "notChecked")
+            self.assertEqual(pkt["coverage"]["availability"], "notChecked")
+            self.assertEqual(pkt["coverage"]["undatedTasks"], 1)
+            self.assertEqual(pkt["summary"]["projectsTotal"], 0)
+
+    def test_review_aligned_offsets_keep_ids_limits_and_unknown_availability(self):
+        person = self._mcp("people_manage", {"action": "create", "name": "Марта Волина"})["id"]
+        request = {"action": "review_packet", "id": person}
+        empty = self._mcp("people_read", request)
+        self.assertEqual(empty["summary"]["tasksTotal"], 0)
+        self.assertEqual(empty["coverage"]["availability"], "notChecked")
+        self.assertFalse(empty["truncated"])
+        ids = set()
+        for d in (self.dir_it, self.dir_personal, self.dir_perfume):
+            for i in range(3):
+                task = planning.Planning(self.root).create_task(f"Марта — {i} " + "Ш" * 85, direction=d)
+                ids.add(task["id"])
+        for compact in (True, False):
+            seen = set()
+            offset = 0
+            while True:
+                page = self._mcp("people_read", dict(request, offset=offset, limit=8, compact=compact, max_chars=2100))
+                self.assertLessEqual(len(json.dumps(page, separators=(",", ":"), ensure_ascii=False).encode()), 2100)
+                self.assertEqual(page["summary"]["tasksTotal"], 9)
+                self.assertEqual(page["coverage"]["availability"], "notChecked")
+                self.assertEqual(page["offset"], len(seen))
+                self.assertTrue(page["tasks"])
+                self.assertEqual(page["scope"]["tasks"], "completionOrOpen")
+                seen.update(item["id"] for item in page["tasks"])
+                if not page["truncated"]:
+                    self.assertNotIn("nextOffset", page)
+                    break
+                self.assertTrue(page["budgetTruncated"])
+                self.assertEqual(page["nextOffset"], len(seen))
+                offset = page["nextOffset"]
+            self.assertEqual(seen, ids)
+        for args in ({"offset": -1}, {"offset": True}, {"max_chars": 999}, {"max_chars": 40001}):
+            self.assertTrue(self.mcp.call_tool("people_read", {**request, **args})["isError"])
+
+    def test_review_retains_conflicting_dates_and_unavailable_original_on_every_page(self):
+        raw = "2026-03-03 — участие в сверке.\nОбработка заявок.\n"
+        digest = hashlib.sha256(raw.encode()).hexdigest()
+        src = {"id": digest, "path": f"Sources/Originals/{digest}.md"}
+        (self.root / src["path"]).write_text(raw)
+        service = People(self.root)
+        with storage.write_lock(self.root):
+            person = service.resolve({"name": "Иван Щукин", "new": True}, digest)
+            service.apply(person, src, [
+                {"kind": "fact", "direction": self.dir_it, "visibility": "shared", "line": 1,
+                 "text": "2026-03-04 — участие в сверке."},
+                {"kind": "role", "direction": self.dir_personal, "visibility": "shared", "line": 2,
+                 "text": "Обработка заявок."},
+            ])
+        args = {"action": "review_packet", "id": person["id"], "limit": 1}
+        for compact in (True, False):
+            first = self._mcp("people_read", dict(args, compact=compact))
+            self.assertEqual(first["coverage"]["dateConflicts"], 1)
+            self.assertEqual(first["summary"]["undatedFactsTotal"], 2)
+            tail = self._mcp("people_read", dict(args, compact=compact, offset=first["nextOffset"]))
+            rows = first["undatedFacts"] + tail["undatedFacts"]
+            self.assertEqual([x["dateCandidates"] for x in rows if x.get("dateConflict")],
+                             [["2026-03-03", "2026-03-04"]])
+            self.assertTrue(all(x["sourceAvailable"] and x["date"] is None for x in rows))
+        (self.root / src["path"]).write_text("2025-01-01. Подмена.\n")
+        stale = self._mcp("people_read", args)
+        self.assertFalse(stale["undatedFacts"][0]["sourceAvailable"])
+        self.assertEqual(stale["coverage"]["unavailableFacts"], 2)
+        self.assertNotIn("2025-01-01", json.dumps(stale))
+
+    def test_period_summary_keeps_scope_event_time_and_cursor_when_compact(self):
+        note = storage.create(self.root, "note", "Сверка", "2026-10-10 — первый этап.\n2026-10-11 — второй этап.")
+        for n in (10, 11):
+            text = f"2026-10-{n}"
+            project_updates.write_update(
+                self.root, self.dir_it, field="event", text="Состоялась сверка", date=text,
+                sources=[self._source(note, text)], revision=project_updates.read_updates(self.root, self.dir_it)["revision"],
+            )
+        page = self._mcp("report_read", dict(action="period_events", start="2026-10-01", end="2026-10-31"))
+        cite, = page["groups"][0]["events"][0]["sources"]
+        self.assertEqual(cite["sourceId"], storage.read_record(note)["id"])
+        verified = self._mcp("vault_inspect", dict(action="verify_citations", citations=[cite]))
+        self.assertTrue(verified["allVerified"])
+        note.unlink()
+        for compact in (True, False):
+            args = dict(action="period_events", start="2026-10-01", end="2026-10-31", direction=self.dir_it,
+                        include_projects=False, compact=compact, limit=1)
+            p = self._mcp("report_read", args)
+            self.assertEqual(p["scope"]["dateBasis"], "event")
+            self.assertEqual(p["summary"]["totalEvents"], 2)
+            self.assertFalse(p["scope"]["projects"])
+            self.assertEqual(p["nextOffset"], 1)
+            ref, = p["groups"][0]["events"][0]["sources"]
+            self.assertEqual(ref["sourceId" if compact else "id"], cite["sourceId"])
+            self.assertFalse(ref["available"])
+            self.assertFalse(self._mcp("report_read", {**args, "offset": p["nextOffset"]})["truncated"])

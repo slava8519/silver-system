@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import {setTimeout as delay} from "node:timers/promises";
-import {connectPage} from "./chromium.mjs";
+import {assertViewportWidth, connectPage} from "./chromium.mjs";
 
 const [portFile, url] = process.argv.slice(2);
 const {command, diagnostics, close} = await connectPage(portFile);
@@ -26,8 +26,7 @@ async function click(selector) {
 }
 async function viewport(width, height) {
   await command("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor:1, mobile:false});
-  await until("document.documentElement.clientWidth === " + width);
-  assert.equal(await evaluate("document.documentElement.scrollWidth"), width);
+  await assertViewportWidth(command, width);
 }
 async function capture(file) {
   if (!process.env.SB_GATEWAY_TEST_SHOTS) return;
@@ -78,7 +77,7 @@ try {
   await click(".gateway-local details:nth-of-type(2) summary");
   assert.doesNotMatch(await evaluate("document.querySelector('.gateway-local').innerText"), /[а-яё]/i);
   assert.match(await evaluate("document.querySelector('.gateway-rules').innerText"), /task_manage/);
-  assert.equal(await evaluate("document.documentElement.scrollWidth"), 360);
+  await assertViewportWidth(command, 360);
   await capture("daily-en-mobile.png");
   assert.deepEqual(diagnostics, []);
 } finally {

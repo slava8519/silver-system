@@ -8,7 +8,8 @@ from codecs import BOM_UTF8
 
 from second_brain.core import storage
 from second_brain.__main__ import command_line, run
-from second_brain.okr.api import KeyResults
+from second_brain.mcp_server import SecondBrainMCPServer
+from second_brain.okr.api import KeyResults, progress_page
 from second_brain.planning.api import Cycles, Planning
 from second_brain.vault.api import check_vault
 
@@ -40,6 +41,91 @@ class CriteriaTests(unittest.TestCase):
     def observe(self, kr, index, value, date, proof, *, baseline=False):
         return self.service.observe_criterion(kr["id"], kr["criteria"][index]["id"], value=value, date=date,
                                               source=proof, revision=kr["revision"], baseline=baseline)
+
+    def test_closed_criterion_preserves_baseline_and_absence_of_measurement_across_interfaces(self) -> None:
+        initial = self.proof("2026-09-10. Измерено 11 кг.")
+        pid = self.plan["id"]
+        row = self.add(self.create(unit="кг", target=8), "Масса", "numeric", primary=True, operator="<=",
+                       baseline={"value": 11, "date": "2026-09-10", "source": initial})
+        cycle = Cycles(self.root)
+        cycle.close(pid, cycle.preview(pid)["revision"])
+        frozen = progress_page(self.service, pid, details="criteria")
+        combined = progress_page(self.service, pid, details="calculation")
+        self.assertEqual((combined["summary"]["links"], combined["summary"]["criteria"]), (0, 1))
+        combined_item, = [r for r in combined["items"] if r["rowType"] == "criterion"]
+        self.assertEqual(combined_item["baseline"], frozen["items"][0]["baseline"])
+        self.assertIsNone(combined_item["measurement"])
+        self.assertTrue(frozen["historical"])
+        pair, = frozen["items"]
+        self.assertEqual((pair["resultId"], pair["criterionId"]), (row["id"], row["criteria"][0]["id"]))
+        self.assertEqual((pair["target"], pair["operator"], pair["unit"]), ("8", "<=", "кг"))
+        self.assertEqual((pair["weight"], pair["effectiveWeight"]), (None, "1"))
+        self.assertEqual(pair["baseline"]["date"], "2026-09-10")
+        self.assertEqual(pair["baseline"]["source"]["line"], initial["line"])
+        self.assertEqual(pair["baseline"]["source"]["sourceId"], storage.read_record(self.root / initial["path"])["id"])
+        for field in ("measurement", "resolution", "met", "criteriaMet", "factualProgress", "contribution"):
+            self.assertIsNone(pair[field])
+        server = SecondBrainMCPServer(self.root)
+        self.addCleanup(server.close)
+        check = {"action": "verify_citations", "citations": [pair["baseline"]["source"]]}
+        self.assertTrue(server.call_tool("vault_inspect", check)["structuredContent"]["allVerified"])
+        live = self.observe(row, 0, 7, "2026-10-10", self.proof("Измерено 7 кг."))
+        self.assertTrue(live["criteriaMet"])
+        by_title = {"action": "progress", "details": "calculation", "match": combined["planTitle"]}
+        self.assertEqual(server.call_tool("okr_read", by_title)["structuredContent"], combined)
+        (self.root / initial["path"]).unlink()
+        self.assertFalse(server.call_tool("vault_inspect", check)["structuredContent"]["allVerified"])
+        compact = server.call_tool("okr_read", {"action": "board", "plan_id": pid})["structuredContent"]
+        original = compact["objectives"][0]["results"][0]["criteria"][0]
+        self.assertEqual(original["baseline"]["value"], "11")
+        self.assertNotIn("current", original)
+        args = {"action": "progress", "details": "criteria", "plan_id": pid}
+        refusal = server.call_tool("okr_read", dict(args, max_chars=1000))
+        self.assertTrue(refusal["isError"])
+        self.assertIn("max_chars", refusal["content"][0]["text"])
+        for tool in ("okr_read", "okr_manage"):
+            self.assertEqual(server.call_tool(tool, args)["structuredContent"], frozen)
+        parsed = command_line().parse_args(["--vault", str(self.root), "okr-progress", pid, "--details", "criteria"])
+        self.assertEqual(run(parsed), frozen)
+
+    def test_criterion_decision_evidence_and_unavailable_sources_on_a_different_page(self) -> None:
+        row = self.add(self.create(), "Покрытие", "numeric", unit="%", operator=">=", target=80, weight="0.4")
+        row = self.add(row, "Подпись", "boolean", weight="0.6")
+        row = self.observe(row, 0, 40, "2026-11-20", self.proof("Измерено 40%."))
+        proof = self.proof("Принято заказчиком.")
+        accepted = self.service.resolve_criterion(
+            row["id"], row["criteria"][0]["id"], resolution="accepted_by_stakeholder",
+            date="2026-11-21", reason="Согласовали досрочно", revision=row["revision"], source=proof,
+        )
+        self.service.resolve_criterion(
+            row["id"], row["criteria"][1]["id"], resolution="cancelled", date="2026-11-22",
+            reason="Подпись не требуется", revision=accepted["revision"],
+        )
+        first = progress_page(self.service, self.plan["id"], result_id=row["id"], details="criteria", limit=1)
+        pair, = first["items"]
+        self.assertEqual((pair["measurement"]["value"], pair["factualProgress"], pair["effectiveProgress"]),
+                         ("40", "50", "100"))
+        self.assertEqual((pair["weight"], pair["effectiveWeight"], pair["contribution"]), ("0.4", "1", "100"))
+        self.assertEqual(pair["resolution"]["date"], "2026-11-21")
+        self.assertEqual(pair["resolution"]["changedAt"], accepted["criteria"][0]["resolution"]["changedAt"])
+        self.assertEqual(pair["resolution"]["source"]["path"], proof["path"])
+        self.assertIsNone(pair["resultReadiness"])
+        (self.root / proof["path"]).unlink()
+        second = progress_page(self.service, self.plan["id"], result_id=row["id"], details="criteria",
+                               limit=1, offset=first["nextOffset"])
+        self.assertEqual(second["summary"]["unavailableSources"], 1)
+        self.assertEqual(second["summary"]["excluded"], 1)
+        other, = second["items"]
+        self.assertEqual((other["weight"], other["effectiveWeight"], other["excluded"]), ("0.6", "0", True))
+        self.assertEqual(other["resolution"]["status"], "cancelled")
+        updated = progress_page(self.service, self.plan["id"], details="criteria")
+        self.assertTrue(updated["items"][0]["resolution"]["source"]["unavailable"])
+        combined = progress_page(self.service, self.plan["id"], details="calculation", result_id=row["id"])
+        self.assertEqual(combined["summary"]["unavailableSources"], 1)
+        kr, accepted_item, cancelled = combined["items"]
+        self.assertEqual((kr["criteriaMet"], kr["progress"]["value"]), (True, None))
+        self.assertTrue(accepted_item["resolution"]["source"]["unavailable"])
+        self.assertEqual((accepted_item["contribution"], cancelled["excluded"]), ("100", True))
 
     def test_future_secondary_observation_and_baseline_stay_out_of_current_criterion(self):
         future = date.today() + timedelta(days=2)
@@ -202,17 +288,17 @@ class CriteriaTests(unittest.TestCase):
         self.assertEqual(existing["history"][0]["value"], "10")
         self.assertEqual(existing["criteria"][0]["measurement"]["value"], "10")
 
-    def test_numeric_source_case_date_baseline_chronology_and_evidence_loss(self):
+    def test_numeric_source_case_date_baseline_chronology_and_evidence_loss(self) -> None:
         kr = self.create()
         cond = self.add(kr, "Мощность", "numeric", unit="мВт", operator=">=", target=8)
         orig = (self.root / cond["path"]).read_bytes()
-        for value, date, source in [
+        for value, day, source in [
             (8, "2026-11-22", self.proof("Было 18 мВт.")),
             (8, "2026-11-22", self.proof("Было 8 МВт.")),
             (8, "2026-11-22", self.proof("2026-11-21. Было 8 мВт.")),
         ]:
             with self.assertRaises(ValueError):
-                self.observe(cond, 0, value, date, source)
+                self.observe(cond, 0, value, day, source)
         self.assertEqual((self.root / cond["path"]).read_bytes(), orig)
         base = self.observe(cond, 0, 6, "2026-11-22", self.proof("Базовая мощность 6 мВт."), baseline=True)
         old = self.observe(base, 0, 9, "2026-11-20", self.proof("До смены стенда было 9 мВт."))
@@ -250,7 +336,7 @@ class CriteriaTests(unittest.TestCase):
             kr = self.service.measure(kr["id"], value="47.2", date="2026-11-23",
                                       source={**current, "quote": "47,2%"}, revision=kr["revision"])
 
-    def test_qualitative_only_refusals_and_closed_snapshots(self):
+    def test_qualitative_only_refusals_and_closed_snapshots(self) -> None:
         kr = self.create()
         self.assertIsNone(kr["unit"])
         with self.assertRaises(ValueError):
@@ -259,9 +345,9 @@ class CriteriaTests(unittest.TestCase):
             self.service.measure(kr["id"], value=2, date="2026-11-22", source=self.proof("Было 2."), revision=kr["revision"])
         cond = self.add(kr, "Приёмка", "boolean")
         proof = self.proof("2026-11-22. Приёмка — нет.")
-        for value, date in [(True, "2026-11-22"), (False, "2026-11-23"), ("false", "2026-11-22")]:
+        for value, day in [(True, "2026-11-22"), (False, "2026-11-23"), ("false", "2026-11-22")]:
             with self.assertRaises(ValueError):
-                self.observe(cond, 0, value, date, proof)
+                self.observe(cond, 0, value, day, proof)
         false = self.observe(cond, 0, False, "2026-11-22", proof)
         cycles = Cycles(self.root)
         pid = self.plan["id"]

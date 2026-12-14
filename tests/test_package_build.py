@@ -36,7 +36,11 @@ class PackageBuildTests(unittest.TestCase):
                     self.assertEqual(install_skills(vault, language=language)["skillsCount"], 15)
                     for name in ("AGENTS.md", "CLAUDE.md", install.BASE):
                         self.assertEqual((vault / name).read_bytes(), (target / name).read_bytes())
-                    self.assertIn(b"second-brain-gateway", (vault / "AGENTS.md").read_bytes())
+                    instructions = (vault / "AGENTS.md").read_text(encoding="utf-8")
+                    for token in ("second-brain-gateway", "arrival_view='boundary'", "'table'",
+                                  "project_title", "direction_title", "details='calculation'", "inbox_read list",
+                                  "plan_read summary", "People/*.md", "Settings/Owner.md", "personal=false"):
+                        self.assertIn(token, instructions)
                     for skill in (vault / ".agents/skills").glob("*/SKILL.md"):
                         text = skill.read_text(encoding="utf-8")
                         self.assertIn("second-brain-gateway", text, skill)
@@ -48,6 +52,46 @@ class PackageBuildTests(unittest.TestCase):
                     self.assertEqual(install_skills(vault, language=language)["filesChanged"], 0)
                     for name in ("AGENTS.md", "CLAUDE.md"):
                         self.assertTrue((vault / name).read_bytes().endswith(b"Owner rule\n"))
+
+    def test_builtin_reads_preserve_scope_evidence_and_write_boundaries(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            for language, before_write in (("ru", "перед записью"), ("en", "before writes")):
+                with self.subTest(language=language):
+                    root = storage.initialize(Path(temporary) / language, language=language)
+                    install_skills(root, language=language)
+                    text = (root / "AGENTS.md").read_text(encoding="utf-8")
+                    self.assertLessEqual(len(text.encode("utf-8")), 4608)
+                    self.assertIn(before_write, text)
+                    source_rules = (("общей ссылки", "путь и строку", "полные ID") if language == "ru"
+                                    else ("one reference", "path and line", "full IDs"))
+                    for rule in source_rules:
+                        self.assertIn(rule, text)
+                    self.assertIn("SKILL.md", text)
+                    meetings, okrs = text.split("\n- OKR (brain-plan)")
+                    for token in ("brain-overview", "ifUnverified", "ifComplete", "meetingDateLine",
+                                  "meetingDateQuote", "unknownItems", "vaultArchive", "meeting_from",
+                                  "meeting_to", "received_from", "received_to", "selection.total"):
+                        self.assertIn(token, meetings)
+                    for token in ("plan_id", "match", "summary", "effectiveWeight", "source.line",
+                                  "read_lines", "nextOffset", "vault_inspect", "owner_context"):
+                        self.assertIn(token, okrs)
+
+    def test_routine_read_skills_keep_detailed_procedures_available_on_demand(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            vault = storage.initialize(Path(temporary) / "vault")
+            install_skills(vault)
+            for name, reference, fields in (
+                ("brain-overview", "overview.md", ("arrival_view", "direction_title", "project_title", "unknownItems")),
+                ("brain-plan", "plans.md", ("calculation", "effectiveWeight", "historical", "criteriaMet")),
+            ):
+                with self.subTest(skill=name):
+                    folder = vault / ".agents/skills" / name
+                    main = (folder / "SKILL.md").read_bytes()
+                    self.assertLessEqual(len(main), 6 * 1024)
+                    for field in fields:
+                        self.assertIn(field, main.decode())
+                    self.assertIn(f"(references/{reference}", main.decode())
+                    self.assertTrue((folder / "references" / reference).is_file())
 
     def test_distributed_skills_zip_matches_current_sources(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

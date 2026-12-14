@@ -11,16 +11,6 @@ from ..core.types import Record
 from . import inbox_core, receipts_api
 
 
-def _cards(root: Path) -> Iterator[tuple[Path, Record]]:
-    """Only headers are needed. An unrelated ambiguous ID must not hide valid links."""
-    for path in storage.iter_markdown_paths(root):
-        try:
-            record, _ = storage.parse_record(path, storage.read_header(path))
-        except ValueError:
-            continue
-        yield path, record
-
-
 @dataclass
 class _Match:
     line: int | None = None
@@ -31,11 +21,35 @@ class _Match:
 class ArrivalScope:
     """One view under the read lock, with each source classified at most once."""
 
-    def __init__(self, root: Path, direction: str | None, project_id: str | None) -> None:
+    def __init__(
+        self, root: Path, direction: str | None, project_id: str | None, *, title: tuple[str, str] | None = None,
+    ) -> None:
+        matches: list[str] = []
+
+        def headers() -> Iterator[tuple[Path, Record]]:
+            for path in storage.iter_markdown_paths(root):
+                try:
+                    record, _ = storage.parse_record(path, storage.read_header(path))
+                except ValueError:
+                    continue
+                # Match before partitioning. A conflicting ID must never hide a second exact title.
+                if title and record["type"] == title[0] and record["title"].strip().casefold() == title[1]:
+                    matches.append(record["id"])
+                yield path, record
+
+        unique, conflicts = storage.partition_records(headers(), lambda record: record["id"])
+        if title:
+            if not matches:
+                raise ValueError("Карточка выбранного типа с таким названием не найдена. Проверьте название или укажите ID.")
+            if len(matches) != 1 or matches[0] in conflicts:
+                raise ValueError("Название или ID карточки неоднозначны. Уточните область по уникальному ID.")
+            if title[0] == "direction":
+                direction = matches[0]
+            else:
+                project_id = matches[0]
         self.root = root
         self.direction = direction
         self.project_id = project_id
-        unique, _ = storage.partition_records(_cards(root), lambda record: record["id"])
         cards = [record for _, record in unique]
         self.directions = {r["id"] for r in cards if r["type"] == "direction"}
         self.projects = {r["id"]: r["direction"] for r in cards if r["type"] == "project"}

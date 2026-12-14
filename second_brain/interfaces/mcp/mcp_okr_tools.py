@@ -8,7 +8,7 @@ from typing import Any
 
 from . import mcp_budgets, mcp_compact, mcp_plan_budgets
 from ...core import api as core
-from ..cli import okr_cli, okr_progress_cli
+from ..cli import okr_cli
 from .mcp_planning_common import call_close_with_cascade, int_arg, resolve_plan_id
 from .mcp_schemas import int_param, optional_bool, optional_str, pick_id, request_id, require_bool, require_dict, require_str
 from ...okr import api as okr_api
@@ -273,9 +273,42 @@ def okr_activity_action(
     )
 
 
+def _progress(
+    service: okr_api.KeyResults, args: dict[str, Any], *,
+    limit: int, offset: int, compact: bool, max_chars: int | None,
+) -> dict[str, Any]:
+    objective, result = optional_str(args, "objective_id"), optional_str(args, "result_id")
+    okr_api.validate_progress_scope(objective, result)
+    for key in ("criterion_id", "direction", "project_id", "task_id", "task_ids"):
+        if key in args:
+            raise ValueError(f"Filter '{key}' is not supported for progress.")
+    plans = {require_str(args, key).strip() for key in ("id", "plan_id") if key in args}
+    if len(plans) > 1:
+        raise ValueError("For progress, specify a single plan_id.")
+    details = optional_str(args, "details")
+    match = require_str(args, "match") if "match" in args else None
+    plan_id = next(iter(plans), None) if match is not None else resolve_plan_id(service.root, args, "plan_id", "id")
+    page = okr_api.progress_page(
+        service, plan_id, match=match, objective_id=objective,
+        result_id=result, details=details, limit=limit, offset=offset,
+    )
+    if max_chars is None and (details is None or not compact):
+        return page
+    return mcp_plan_budgets.budget_rows(
+        {k: v for k, v in page.items() if k not in ("items", "nextOffset")}, page["items"],
+        total=page["total"], offset=offset, requested=len(page["items"]), operation="progress",
+        max_chars=max_chars or mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS,
+    )
+
+
 def tool_okr_manage(root: Path, args: dict[str, Any], *, default_compact: bool = False) -> dict[str, Any]:
     action = require_str(args, "action")
-    limit = int_arg(args, "limit", core.DEFAULT_LIMIT, minimum=1, maximum=100)
+    if "details" in args and action != "progress":
+        raise ValueError("Use details only for progress.")
+    if "match" in args and action not in ("list", "progress"):
+        raise ValueError("Use match only with list or progress details='calculation'.")
+    default_limit = 20 if "details" in args else core.DEFAULT_LIMIT
+    limit = int_arg(args, "limit", default_limit, minimum=1, maximum=100)
     offset = int_arg(args, "offset", 0, minimum=0)
     compact = optional_bool(args, "compact", default_compact)
     max_chars = int_param(
@@ -349,15 +382,7 @@ def tool_okr_manage(root: Path, args: dict[str, Any], *, default_compact: bool =
         )
         return weighted
     if action == "progress":
-        proxy = SimpleNamespace(
-            plan=resolve_plan_id(root, args, "plan_id", "id"),
-            objective=optional_str(args, "objective_id"),
-            result=optional_str(args, "result_id"),
-            limit=limit,
-            offset=offset,
-        )
-        prog_out: dict[str, Any] = okr_progress_cli.progress_page(okr_api.Progress(root), proxy)
-        return prog_out
+        return _progress(service, args, limit=limit, offset=offset, compact=compact, max_chars=max_chars)
     if action == "assign":
         assigned: dict[str, Any] = service.assign_objective(
             pick_id(args, "id", "result_id"),

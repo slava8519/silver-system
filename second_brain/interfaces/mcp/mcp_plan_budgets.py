@@ -386,11 +386,11 @@ def _compact_task_entry(entry: Mapping[str, Any]) -> dict[str, Any]:
     return row
 
 
-def budget_task_history(
+def budget_rows(
     header: Mapping[str, Any], rows: Iterable[dict[str, Any]], *,
-    total: int, offset: int, requested: int, max_chars: int,
+    total: int, offset: int, requested: int, max_chars: int, operation: str = "task_history",
 ) -> dict[str, Any]:
-    """Keep complete date changes with all their evidence, or give a retryable budget error."""
+    """Keep complete rows with all their evidence, or give a retryable budget error."""
     items: list[dict[str, Any]] = []
 
     def page(count: int) -> dict[str, Any]:
@@ -411,9 +411,10 @@ def budget_task_history(
         if needed > max_chars:
             if not items:
                 if needed > mcp_budgets.MAX_BUDGET_CHARS:
-                    raise ValueError(f"Task history at offset {offset} exceeds the max_chars limit "
+                    label = "Task history" if operation == "task_history" else operation
+                    raise ValueError(f"{label} at offset {offset} exceeds the max_chars limit "
                                      f"of {mcp_budgets.MAX_BUDGET_CHARS} UTF-8 bytes for a single entry.")
-                raise ValueError(f"One complete task_history entry at offset {offset} requires "
+                raise ValueError(f"One complete {operation} entry at offset {offset} requires "
                                  f"max_chars >= {needed} UTF-8 bytes.")
             break
         items.append(event)

@@ -53,7 +53,14 @@ def _add_core_commands(commands: argparse._SubParsersAction[argparse.ArgumentPar
     overview.add_argument("--states", action="store_true", help="показать сводки направлений и последние события с источниками")
     overview.add_argument("--arrivals", action="store_true", help="показать последние поступления в Inbox по дням")
     overview.add_argument("--materials", action="store_true", help="показать материалы --arrivals за все дни постранично")
+    overview.add_argument("--arrival-view", choices=("table", "boundary"),
+                          help="для --materials показать выборку с пропусками или границу выгрузки встреч")
     overview.add_argument("--as-of", help="для --materials отметить поступившее к моменту с часовым поясом ISO 8601")
+    overview.add_argument("--received-from", metavar="YYYY-MM-DD", help="первый день поступления включительно для --materials")
+    overview.add_argument("--received-to", metavar="YYYY-MM-DD", help="последний день поступления включительно для --materials")
+    overview.add_argument("--meeting-from", metavar="YYYY-MM-DD", help="первая дата встречи включительно для --materials --kind meeting")
+    overview.add_argument("--meeting-to", metavar="YYYY-MM-DD", help="последняя дата встречи включительно для --materials --kind meeting")
+    overview.add_argument("--resume", action="store_true", help="показать условные даты продолжения загрузки встреч для --materials")
     overview.add_argument(
         "--kind",
         choices=("meeting", "report", "thread", "recipe", "image", "attachment", "other"),
@@ -62,6 +69,10 @@ def _add_core_commands(commands: argparse._SubParsersAction[argparse.ArgumentPar
     overview.add_argument("--day", help="материалы за день поступления ГГГГ-ММ-ДД или undated")
     overview.add_argument("--direction", metavar="ID", help="выбрать направление для --brief, --states или --arrivals")
     overview.add_argument("--project", "--project-id", dest="project_id", metavar="ID", help="выбрать проект для --arrivals")
+    overview.add_argument("--direction-title", action="append", metavar="TITLE",
+                          help="для --arrival-view выбрать только по точному названию направления без ID")
+    overview.add_argument("--project-title", action="append", metavar="TITLE",
+                          help="для --arrival-view выбрать только по точному названию проекта без ID")
     overview.add_argument("--folders", action="store_true", help="показать пути папок и число карточек и файлов в каждой")
     overview.add_argument("--limit", type=core.result_limit, help="число результатов на странице (1–100)")
     overview.add_argument("--offset", type=core.offset, help="сколько результатов пропустить")
@@ -168,6 +179,7 @@ def _add_analytics_capture_commands(commands: argparse._SubParsersAction[argpars
     preview.add_argument("--end", metavar="YYYY-MM-DD")
     preview.add_argument("--personal", action="store_true", help="включить личные наблюдения (только по явному запросу)")
     preview.add_argument("--limit", type=core.result_limit, default=20)
+    preview.add_argument("--offset", type=core.offset, default=0)
     ocr_cmd = commands.add_parser("extract-text", help="извлечь текст из изображений, PDF, XLSX, DOCX, PPTX или Keynote (.key) в индексируемый Markdown")
     ocr_cmd.add_argument("path", help="относительный путь к файлу в Inbox/, Sources/Originals/ или Sources/Attachments/")
     ocr_cmd.add_argument("--force", action="store_true", help="перезаписать существующий .ocr.md")
@@ -289,12 +301,15 @@ def _run_analytics_cli(root: Path, args: argparse.Namespace) -> tuple[bool, Any]
         person_id = args.id or getattr(args, "id_flag", None)
         if not person_id:
             raise ValueError("Укажите ID человека (позиционно или через --id).")
-        return True, person_review_packet(root, person_id, start=args.start, end=args.end, personal=args.personal, limit=args.limit)
+        return True, person_review_packet(root, person_id, start=args.start, end=args.end, personal=args.personal,
+                                          limit=args.limit, offset=args.offset)
     return False, None
 
 
 def _run_overview(workspace: Any, root: Path, args: argparse.Namespace) -> dict[str, Any]:
-    if (args.materials or args.as_of is not None) and not args.arrivals:
+    filters = (args.as_of, args.received_from, args.received_to, args.meeting_from, args.meeting_to,
+               args.direction_title, args.project_title)
+    if (args.materials or args.arrival_view or args.resume or any(v is not None for v in filters)) and not args.arrivals:
         raise ValueError("Для списка материалов укажите --arrivals.")
     if args.project_id is not None and not args.arrivals:
         raise ValueError("Для отбора по проекту укажите --arrivals.")
@@ -307,11 +322,17 @@ def _run_overview(workspace: Any, root: Path, args: argparse.Namespace) -> dict[
     if args.arrivals:
         if args.brief or args.folders or args.states:
             raise ValueError("Для истории поступлений выберите только --arrivals.")
+        if len(args.direction_title or []) + len(args.project_title or []) > 1:
+            raise ValueError("Укажите одно название направления или проекта без других параметров области.")
         from ...inbox.api import inbox_activity
 
         return inbox_activity(
             root, kind=args.kind, day=args.day, limit=args.limit, offset=args.offset or 0,
             direction=args.direction, project_id=args.project_id, materials=args.materials, as_of=args.as_of,
+            direction_title=args.direction_title[0] if args.direction_title else None,
+            project_title=args.project_title[0] if args.project_title else None,
+            received_from=args.received_from, received_to=args.received_to, meeting_from=args.meeting_from,
+            meeting_to=args.meeting_to, resume=args.resume, arrival_view=args.arrival_view,
         )
     if args.kind or args.day:
         raise ValueError("Для вида и дня поступления укажите --arrivals.")

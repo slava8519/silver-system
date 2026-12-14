@@ -270,7 +270,7 @@ class OkrBoardTests(unittest.TestCase):
         with self.assertRaisesRegex(storage.ConflictError, "снимка"):
             self.kr.board(pid)
 
-    def test_preexisting_snapshot_has_no_inferred_goals_from_live_data(self):
+    def test_preexisting_snapshot_has_no_inferred_goals_from_live_data(self) -> None:
         pid = self.q4["id"]
         self.cycles.close(pid, self.cycles.preview(pid)["revision"])
         path, raw, record, header = self.plan.find("plan", pid)
@@ -294,6 +294,14 @@ class OkrBoardTests(unittest.TestCase):
                 filtered = server.call_tool("plan_read", {**query, key: "unknown"})
                 self.assertTrue(filtered["isError"])
                 self.assertIn(key, filtered["content"][0]["text"])
+        for details in ("work", "criteria", "calculation"):
+            query = {"action": "progress", "plan_id": pid, "details": details}
+            page = server.call_tool("okr_read", query)["structuredContent"]
+            self.assertFalse(page["hierarchyRecorded"])
+            self.assertTrue(page["historical"])
+            self.assertIsNone(page["summary"])
+            self.assertIsNone(page["progress"])
+            self.assertEqual(page["items"], [])
         self.assertEqual(path.read_bytes(), before)
 
     def test_cli_creation_assignment_and_bounded_board_sections(self):

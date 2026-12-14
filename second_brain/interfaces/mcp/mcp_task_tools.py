@@ -18,10 +18,12 @@ from ...planning.api import (
     Planning,
     Schedule,
     date_event,
+    dated_change,
     plan_readiness,
     read_history,
     resolved_history,
     schedule_history,
+    task_date_history,
     work_events as gantt_work_events,
 )
 from ...projects import api as cascade_close
@@ -50,8 +52,8 @@ def _date_field(args: dict[str, Any]) -> str:
     field = optional_str(args, "field")
     if field is None:
         return "due"
-    if field not in ("due", "forecast", "completed"):
-        raise ValueError("History field must be 'due', 'forecast', or 'completed'.")
+    if field not in ("due", "forecast", "completed", "all"):
+        raise ValueError("History field must be 'due', 'forecast', 'completed' or 'all'.")
     return field
 
 
@@ -60,10 +62,10 @@ def _task_state_path(root: Path, task_id: str) -> str:
 
 
 def task_history(root: Path, args: dict[str, Any]) -> dict[str, Any]:
-    """Read one date field, newest first. Only resolve evidence for the requested page."""
-    allowed = {"action", "task_id", "id", "field", "limit", "offset", "max_chars", "compact"}
+    """Read newest changes first within each field, resolving only paged evidence."""
+    allowed = {"action", "task_id", "id", "field", "limit", "offset", "max_chars", "compact", "history_offsets", "as_of"}
     if set(args) - allowed:
-        raise ValueError("task_history accepts only task_id, field, limit, offset, max_chars and compact.")
+        raise ValueError("Unexpected parameter for task_history.")
     optional_bool(args, "compact", True)  # Both modes preserve complete events within the byte budget.
     task_id = pick_id(args, "task_id", "id")
     if any(optional_str(args, key) not in (None, task_id) for key in ("task_id", "id")):
@@ -73,6 +75,13 @@ def task_history(root: Path, args: dict[str, Any]) -> dict[str, Any]:
     offset = int_arg(args, "offset", 0, minimum=0)
     budget = int_arg(args, "max_chars", mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS,
                      minimum=mcp_budgets.MIN_BUDGET_CHARS, maximum=mcp_budgets.MAX_BUDGET_CHARS)
+    if field == "all":
+        if "history_offsets" in args and not isinstance(args["history_offsets"], dict):
+            raise ValueError("Provide history_offsets as an object.")
+        return task_date_history(root, task_id, limit=limit, offset=offset, history_offsets=args.get("history_offsets"),
+                                 as_of=require_str(args, "as_of") if "as_of" in args else None, max_bytes=budget)
+    if "history_offsets" in args or "as_of" in args:
+        raise ValueError("Use field='all' for history_offsets and as_of.")
     planning = Planning(root)
     with core.vault_lock(planning.root, write=False):
         path, _, record, _ = planning.find("task", task_id)
@@ -93,7 +102,7 @@ def task_history(root: Path, args: dict[str, Any]) -> dict[str, Any]:
         }
         if field in record["field_lines"]:
             header["currentLine"] = record["field_lines"][field]
-        return mcp_plan_budgets.budget_task_history(
+        return mcp_plan_budgets.budget_rows(
             header, (date_event(entry, state) for entry in rows),
             total=len(events), offset=offset, requested=end - start, max_chars=budget,
         )
@@ -106,8 +115,8 @@ def _task_detail(root: Path, task_id: str, *, all_entries: bool, history_field: 
         detail = Gantt(deadlines.root).detail(task_id, all_entries=all_entries)
         due = deadlines.history(task_id)
         state = _task_state_path(deadlines.root, task_id)
-    detail["scheduleHistory"] = [date_event(event, state) for event in detail["scheduleHistory"]]
-    detail["dueHistory"] = [date_event(event, state) for event in reversed(due[-8:])]
+        detail["scheduleHistory"] = [dated_change(deadlines.root, event, state) for event in detail["scheduleHistory"]]
+        detail["dueHistory"] = [dated_change(deadlines.root, event, state) for event in reversed(due[-8:])]
     detail["dueHistoryTotal"] = len(due)
     detail["historyHint"] = {
         "tool": "plan_read",

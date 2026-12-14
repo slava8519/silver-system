@@ -14,7 +14,7 @@ from .policy import digest
 
 Json = dict[str, Any]
 # Hash of the complete direct tools/list, including field types, defaults and descriptions.
-CONTRACT = "f23eee9d11fb3077520dd9ace94541fbea6dfea86308d2b7ea4f93e1998b14d5"
+CONTRACT = "3f1cd848a458604411618f52afb1cc33bd2fb7db4e5803a8584def3ab1f0913e"
 _BASIC = {"vault_overview": "read", "vault_search": "read", "read_lines": "read",
           "record_get": "read", "open_web": "web"}
 _PEOPLE = "list show teams team_show org_tree org_chain evidence review_packet"

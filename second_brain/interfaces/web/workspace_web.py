@@ -268,18 +268,31 @@ def get_workspace_route(
             direction=params.get("direction"),
         )
     if path == "/api/inbox/arrivals":
-        if params.keys() - {"direction", "project_id", "kind", "day", "materials", "as_of", "limit", "offset", "lang"}:
-            raise ValueError("Unsupported arrivals parameter. Use 'direction' and 'project_id' for scope.")
+        allowed = {"direction", "project_id", "direction_title", "project_title",
+                   "kind", "day", "materials", "as_of", "limit", "offset", "lang",
+                   "received_from", "received_to", "meeting_from", "meeting_to", "resume", "arrival_view"}
+        if params.keys() - allowed:
+            raise ValueError("Unsupported arrivals parameter. Use direction/project_id or one exact title with arrival_view.")
         if params.get("materials", "0") not in {"0", "1", "true", "false"}:
             raise ValueError("Параметр materials должен быть логическим.")
+        if params.get("resume", "0") not in {"0", "1", "true", "false"}:
+            raise ValueError("Параметр resume должен быть логическим.")
         return 200, inbox_activity(
             root,
             direction=params.get("direction"),
             project_id=params.get("project_id"),
+            direction_title=params.get("direction_title"),
+            project_title=params.get("project_title"),
             kind=params.get("kind"),
             day=params.get("day"),
             materials=params.get("materials") in {"1", "true"},
+            arrival_view=params.get("arrival_view"),
             as_of=params.get("as_of"),
+            received_from=params.get("received_from"),
+            received_to=params.get("received_to"),
+            meeting_from=params.get("meeting_from"),
+            meeting_to=params.get("meeting_to"),
+            resume=params.get("resume") in {"1", "true"},
             limit=int(params["limit"]) if "limit" in params else None,
             offset=int(params.get("offset", 0)),
         )

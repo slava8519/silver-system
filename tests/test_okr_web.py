@@ -7,7 +7,7 @@ import unittest
 
 from second_brain.core import storage
 from second_brain.vault import api as history_archive
-from second_brain.okr.api import KeyResults
+from second_brain.okr.api import KeyResults, progress_page
 from second_brain.planning.api import Cycles, Planning
 from second_brain.interfaces.web.webserver import server
 
@@ -131,7 +131,7 @@ class KeyResultWebTests(unittest.TestCase):
         self.assertIn("Перечитайте текущую карточку", self.request(url, 409, data=old_tab)["error"])
         self.assertEqual(planning.task(task["id"])["revision"], saved["revision"])
 
-    def test_record_criteria_from_source_picker_and_view_weighted_work_in_closed_period(self):
+    def test_record_criteria_from_source_picker_and_view_weighted_work_in_closed_period(self) -> None:
         area = storage.read_record(storage.create(self.root, "direction", "Работа"))["id"]
         planning = Planning(self.root)
         plan = planning.create_plan("Период")["id"]
@@ -184,6 +184,16 @@ class KeyResultWebTests(unittest.TestCase):
         self.assertEqual(self.request("/api/plan/task?id=" + task["id"])["readiness"]["value"], "100")
         self.assertFalse(old["objectives"][0]["results"][0]["criteriaMet"])
         self.assertEqual(old["objectives"][0]["results"][0]["criteria"][0]["measurement"]["value"], "4")
+        snapshot = old["objectives"][0]["results"][0]
+        work, = progress_page(self.service, plan, details="work")["items"]
+        self.assertEqual(work["effectiveWeight"], snapshot["progress"]["effectiveWeights"][task["id"]])
+        self.assertEqual(work["contribution"], snapshot["progress"]["contributions"][task["id"]])
+        detail = progress_page(self.service, plan, details="criteria")
+        self.assertEqual(detail["progress"]["value"], old["progress"]["value"])
+        for row, original in zip(detail["items"], snapshot["criteria"]):
+            self.assertEqual(row["criterionId"], original["id"])
+            self.assertEqual(row["measurement"]["source"]["line"], original["measurement"]["source"]["line"])
+            self.assertEqual(row["criteriaMet"], snapshot["criteriaMet"])
 
     def test_browser_creates_quarter_and_its_gantt_includes_linked_work_across_projects(self):
         direction = storage.read_record(storage.create(self.root, "direction", "Работа"))["id"]

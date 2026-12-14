@@ -83,7 +83,9 @@ def tool_vault_overview(
     server_diagnostics: Callable[[], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     mode = optional_str(args, "mode") or "brief"
-    for field in ("project_id", "materials", "as_of"):
+    arrival_keys = ("project_id", "materials", "as_of", "received_from", "received_to", "meeting_from",
+                    "meeting_to", "resume", "arrival_view", "direction_title", "project_title")
+    for field in arrival_keys:
         if mode != "arrivals" and field in args:
             raise ValueError(f"Parameter '{field}' requires mode='arrivals'.")
     direction = optional_str(args, "direction")
@@ -116,17 +118,25 @@ def tool_vault_overview(
         )
         return states_out
     if mode == "arrivals":
-        allowed = {"mode", "direction", "project_id", "kind", "day", "materials", "as_of", "limit", "offset", "dry_run"}
+        allowed = {"mode", "direction", "kind", "day", "limit", "offset", "dry_run", *arrival_keys}
         if args.keys() - allowed:
-            raise ValueError("Unsupported arrivals parameter. Use 'direction' and 'project_id' for scope.")
+            raise ValueError("Unsupported arrivals parameter. Use direction/project_id or one exact title with arrival_view.")
         arrivals_out: dict[str, Any] = inbox_activity.inbox_activity(
             root,
             direction=require_str(args, "direction") if "direction" in args else None,
             project_id=require_str(args, "project_id") if "project_id" in args else None,
+            direction_title=require_str(args, "direction_title") if "direction_title" in args else None,
+            project_title=require_str(args, "project_title") if "project_title" in args else None,
             kind=kind,
             day=day,
             materials=require_bool(args, "materials") if "materials" in args else False,
+            arrival_view=require_str(args, "arrival_view") if "arrival_view" in args else None,
             as_of=require_str(args, "as_of") if "as_of" in args else None,
+            received_from=require_str(args, "received_from") if "received_from" in args else None,
+            received_to=require_str(args, "received_to") if "received_to" in args else None,
+            meeting_from=require_str(args, "meeting_from") if "meeting_from" in args else None,
+            meeting_to=require_str(args, "meeting_to") if "meeting_to" in args else None,
+            resume=require_bool(args, "resume") if "resume" in args else False,
             limit=limit,
             offset=offset,
         )

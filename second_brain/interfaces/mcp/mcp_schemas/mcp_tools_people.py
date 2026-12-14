@@ -84,6 +84,8 @@ def tool_people_manage() -> dict[str, Any]:
                 "compact": {"type": "boolean", "default": True, "description": "Return compact citations without raw quote bloat (default true; pass false for full payload)."},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                 "offset": {"type": "integer", "minimum": 0},
+                "max_chars": {"type": "integer", "minimum": 1000, "maximum": 40000,
+                              "description": "UTF-8 byte budget for review_packet."},
             },
             "required": ["action"],
         },
@@ -96,7 +98,9 @@ def tool_people_read() -> dict[str, Any]:
         "description": (
             "Read-only inspection of people directory (filterable by team/subtree/placement/status/leads_only), "
             "shared/personal facts, teams, org hierarchy tree (org_tree), reporting/escalation chain (org_chain), "
-            "fact evidence, owner/team context, and consolidated person review packets (review_packet)."
+            "fact evidence, owner/team context. Use list/show for directory-only questions on every turn. "
+            "review_packet also searches work and events for candidates, never proving assignment or availability. "
+            "Continue all sections with offset=nextOffset."
         ),
         "inputSchema": {
             "type": "object",
@@ -137,6 +141,8 @@ def tool_people_read() -> dict[str, Any]:
                 "compact": {"type": "boolean", "default": True, "description": "Return compact citations without raw quote bloat (default true; pass false for full payload)."},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                 "offset": {"type": "integer", "minimum": 0},
+                "max_chars": {"type": "integer", "minimum": 1000, "maximum": 40000,
+                              "description": "UTF-8 byte budget for review_packet."},
             },
             "required": ["action"],
         },

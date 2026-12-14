@@ -1,11 +1,17 @@
+from __future__ import annotations
+
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+import hashlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from second_brain.core import storage
-from second_brain.planning.api import Deadlines, Planning
+from second_brain.core import originals, state_store, storage
+from second_brain.inbox.api import record_arrival
+from second_brain.planning.api import Cycles, Deadlines, Planning, Schedule, task_date_history
+from second_brain.projects.api import close_with_cascade
 
 
 class DeadlineTests(unittest.TestCase):
@@ -21,6 +27,80 @@ class DeadlineTests(unittest.TestCase):
 
     def snapshot(self):
         return {p.relative_to(self.root): p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+
+    def test_completion_receipt_edit_and_manual_correction_are_independent(self) -> None:
+        body = "Передача завершена 2020-03-03.\n".encode()
+        digest = hashlib.sha256(body).hexdigest()
+        source = f"Sources/Originals/{digest}.md"
+        (self.root / source).write_bytes(body)
+        received = "2020-03-06T09:00:00+05:00"
+        record_arrival(self.root, "Inbox/Уведомление.md", digest, received_at=datetime.fromisoformat(received))
+        close_with_cascade(self.root, target_kind="task", target_id=self.task_id, date="2020-03-03",
+                           source={"path": source, "line": 1}, actor="manual", owner_confirmed=True)
+        plan = self.planning.create_plan("Закрытая неделя")["id"]
+        self.planning.add_task(plan, self.task_id)
+        cycles = Cycles(self.root)
+        cycles.close(plan, cycles.preview(plan)["revision"])
+        schedule = Schedule(self.root)
+        options = {"actor": "manual", "reason": "Ошибка в дате"}
+        revision = schedule.preview(self.task_id, "completed", None, **options)["revision"]
+        schedule.apply(self.task_id, "completed", None, revision, **options)
+        changes = state_store.read_state(self.root, "task", self.task_id)["scheduleHistory"]
+        changes[0]["updated"] = "2020-03-07T04:30:00Z"
+        changes[1].pop("updated")  # Historical records can lack an edit timestamp.
+        state_store.write_domain(self.root, "task", self.task_id, "scheduleHistory", changes)
+
+        def history(cutoff: str) -> dict:
+            return task_date_history(self.root, self.task_id, as_of=cutoff)["histories"]["completed"]
+
+        before = self.snapshot()
+        page = history("2020-03-04T23:59:59Z")
+        correction, original = page["items"]
+        self.assertIsNone(page["current"])
+        self.assertEqual(self.planning.view(plan)["items"][0]["completed"], "2020-03-03")
+        self.assertEqual((correction["before"], correction["after"], correction["revision"]), ("2020-03-03", None, revision))
+        self.assertIsNone(correction["eventDate"])
+        self.assertIsNone(correction["recordedAt"])
+        self.assertIsNone(correction["recordedByCutoff"])
+        self.assertEqual(correction["actor"], "manual")
+        self.assertEqual(original["eventDate"], "2020-03-03")
+        self.assertEqual(original["recordedAt"], "2020-03-07T04:30:00+00:00")
+        self.assertIs(original["recordedByCutoff"], False)
+        self.assertTrue(original["ownerConfirmed"])
+        self.assertNotIn("ownerConfirmedAt", original)
+        ref, = original["sources"]
+        self.assertEqual((ref["path"], ref["line"], ref["quote"]), (source, 1, body.decode().strip()))
+        self.assertEqual(ref["evidenceAt"], received)
+        self.assertIs(ref["receivedByCutoff"], False)
+        on_receipt = history("2020-03-06T04:00Z")["items"][1]
+        self.assertTrue(on_receipt["sources"][0]["receivedByCutoff"])
+        self.assertFalse(on_receipt["recordedByCutoff"])
+        self.assertTrue(history("2020-03-07T04:30Z")["items"][1]["recordedByCutoff"])
+        self.assertEqual(self.snapshot(), before)
+
+        # A receipt alone cannot establish what an unavailable original said.
+        (self.root / source).write_text("Другой текст.\n")
+        stale = history("2020-03-08T04:30Z")["items"][1]["sources"][0]
+        self.assertTrue(stale["unavailable"])
+        self.assertNotIn("href", stale)
+        self.assertEqual(stale["quote"], ref["quote"])
+        self.assertIsNone(stale["evidenceAt"])
+        self.assertIsNone(stale["receivedByCutoff"])
+
+    def test_receipt_requires_verified_identity_path_and_offset(self) -> None:
+        key = "a" * 64
+        stamp = "2020-06-15T11:10:00+05:30"
+        record_arrival(self.root, "Inbox/Подтверждение.md", key, received_at=datetime.fromisoformat(stamp))
+        receipt = self.root / f"Sources/Arrivals/{key}.md"
+        original = receipt.read_text()
+        self.assertEqual(originals.arrival_time(self.root, key), datetime.fromisoformat(stamp))
+        for value in (original.replace(key, "b" * 64), original.replace("Inbox/", "Notes/"),
+                      original.replace("inbox_arrival", "processed_source"), original.replace("+05:30", "")):
+            receipt.write_text(value)
+            self.assertIsNone(originals.arrival_time(self.root, key, allow_legacy=True))
+        receipt.write_text('---\nreceived_at: "' + stamp + '"\n---\n')
+        self.assertIsNone(originals.arrival_time(self.root, key))
+        self.assertEqual(originals.arrival_time(self.root, key, allow_legacy=True), datetime.fromisoformat(stamp))
 
     def test_preview_and_atomic_commit_keep_both_plans_as_references(self):
         ids = []

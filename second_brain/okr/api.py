@@ -34,6 +34,8 @@ from .okr_readiness import read_readings as read_readings
 from .okr_readiness import read_weights as read_weights
 from .okr_readiness import validate_resolution_state as validate_resolution_state
 from .okr_readiness import weighted_progress as weighted_progress
+from .progress_view import progress_page as progress_page
+from .progress_view import validate_progress_scope as validate_progress_scope
 
 __all__ = [
     "KR_FIELDS",
@@ -54,6 +56,7 @@ __all__ = [
     "measured_date",
     "parse_key_result",
     "plan_task_ids",
+    "progress_page",
     "read_criteria",
     "read_events",
     "read_ledger",
@@ -65,6 +68,7 @@ __all__ = [
     "require_line",
     "strip_legacy_project_markers",
     "valid_revision",
+    "validate_progress_scope",
     "validate_resolution_state",
     "weighted_progress",
     "wording_history",

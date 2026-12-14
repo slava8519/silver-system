@@ -73,7 +73,7 @@ def compact_search_hits(
 
 
 def compact_source(src: dict[str, Any]) -> dict[str, Any]:
-    """Shrink a resolved source citation to minimal verifiable coordinates {path, line}."""
+    """Keep path citations directly reusable with verify_citations."""
     if not isinstance(src, dict):
         return src
     out = {}
@@ -90,7 +90,7 @@ def compact_source(src: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def compact_sources(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def compact_sources(sources: list[dict[str, Any]], *, include_identity: bool = False) -> list[dict[str, Any]]:
     """Compact and deduplicate a list of source citations."""
     if not isinstance(sources, list):
         return sources
@@ -99,8 +99,13 @@ def compact_sources(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for src in sources:
         item = compact_source(src)
         if isinstance(item, dict):
-            key = (item.get("path"), item.get("line"))
-            if key != (None, None):
+            # id selects the mutually exclusive card + ref form in verify_citations.
+            if include_identity and src.get("id") is not None:
+                item["sourceId"] = src["id"]
+            # Equal coordinates can refer to distinct sources or a failed verification.
+            key = (item.get("path"), item.get("line"), item.get("sourceId"), item.get("available"),
+                   item.get("unavailable"), item.get("sectionState"))
+            if key[:2] != (None, None):
                 if key in seen:
                     continue
                 seen.add(key)
