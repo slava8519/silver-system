@@ -15,6 +15,8 @@ This guide covers cards, environments, Inbox, planning and reports. Run the inst
 
 Describe what you want to do and name the vault. The dashboard calls the Python operations over local HTTP. The assistant selects a task-specific skill and uses the permitted tools on `second-brain-gateway`. Installations without Gateway can use the direct `second-brain` MCP or the standalone CLI. For a question about decisions on two projects, for example, `vault_search` returns matching lines with file paths and line numbers, and `read_lines` verifies the exact passage. Open the full card when you need more context.
 
+New vaults include instructions for filtering meeting records and checking OKR calculations in `AGENTS.md`. The assistant can request the data directly. It opens the corresponding skill when it needs additional rules and before making changes. Updating skills preserves existing owner instructions.
+
 | Ask in your own words | Skill or guide |
 |---|---|
 | “This is my first visit. Help me save a note and find it by asking a question.” | [Getting started](../.agents/skills/brain-start/SKILL.md) |

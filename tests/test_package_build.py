@@ -53,6 +53,25 @@ class PackageBuildTests(unittest.TestCase):
                     for name in ("AGENTS.md", "CLAUDE.md"):
                         self.assertTrue((vault / name).read_bytes().endswith(b"Owner rule\n"))
 
+    def test_builtin_reads_preserve_scope_evidence_and_write_boundaries(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            for language, before_write in (("ru", "перед записью"), ("en", "before writes")):
+                with self.subTest(language=language):
+                    root = storage.initialize(Path(temporary) / language, language=language)
+                    install_skills(root, language=language)
+                    text = (root / "AGENTS.md").read_text(encoding="utf-8")
+                    self.assertLessEqual(len(text.encode("utf-8")), 4608)
+                    self.assertIn(before_write, text)
+                    self.assertIn("SKILL.md", text)
+                    meetings, okrs = text.split("\n- OKR (brain-plan)")
+                    for token in ("brain-overview", "ifUnverified", "ifComplete", "meetingDateLine",
+                                  "meetingDateQuote", "unknownItems", "vaultArchive", "meeting_from",
+                                  "meeting_to", "received_from", "received_to", "selection.total"):
+                        self.assertIn(token, meetings)
+                    for token in ("plan_id", "match", "summary", "effectiveWeight", "source.line",
+                                  "read_lines", "nextOffset", "vault_inspect", "owner_context"):
+                        self.assertIn(token, okrs)
+
     def test_routine_read_skills_keep_detailed_procedures_available_on_demand(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             vault = storage.initialize(Path(temporary) / "vault")
