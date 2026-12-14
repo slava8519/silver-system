@@ -12,7 +12,7 @@ const directionFields = {
   desk: uiText("Пункты «На столе»"), next_step: uiText("Следующий шаг")
 };
 const personScopes = {shared: uiText("Для общего поиска"), personal: uiText("Личные сведения")};
-const titles = {triage: uiText("Вопросы владельцу"), rules: uiText("Правила направлений")};
+const titles = {triage: uiText("Вопросы и технические проверки"), rules: uiText("Правила направлений")};
 const pageSize = 10;
 const queueURL = (mode, offset = 0) => "#inbox?view=" + mode + (offset ? "&offset=" + offset : "");
 
@@ -159,6 +159,13 @@ function triageCard(helpers, item) {
     card.append(node("p", "muted", uiText("Проверьте квитанцию разбора в Obsidian и обновите страницу.")), node("code", "record-path", item.receipt_path));
     return card;
   }
+  if (item.retryable && item.status === "open") {
+    card.append(node("strong", "", uiText("Техническая проверка ИИ")));
+    if (item.reasonCode) card.append(node("code", "record-path", item.reasonCode));
+    card.append(node("p", "muted", item.applying ? uiText("Повтор записи начат.")
+      : uiText("Попросите ИИ сверить фрагмент и повторить запись. Уточнение владельца не требуется.")));
+    return card;
+  }
   const answer = node("div", "batch-reply");
   card.append(answer);
 
@@ -216,7 +223,7 @@ async function renderBatchPage(helpers, view, vault, mode, params) {
   const offset = Number.isSafeInteger(raw) && raw >= 0 ? raw : 0;
   view.append(pageHead(vault + uiText(" · Входящие"), titles[mode], link(uiText("Ко входящим"), "#inbox", "button button-secondary")));
   const {items, total, truncated} = await api("inbox/" + mode + "?offset=" + offset + "&limit=" + pageSize);
-  if (mode === "triage" && items.length) {
+  if (mode === "triage" && items.some(item => !item.retryable && item.status !== "damaged")) {
     view.append(node("p", "batch-lede", uiText("Откройте исходную строку и добавьте недостающие сведения. Codex учтёт ваш ответ в следующий раз, когда вы попросите разобрать всё новое.")));
   }
   for (const item of items) view.append(mode === "triage" ? triageCard(helpers, item) : ruleCard(helpers, item, offset));

@@ -244,6 +244,7 @@ def tool_report_manage(root: Path, args: dict[str, Any], *, default_compact: boo
             include_directions=optional_bool(args, "include_directions", True),
             include_projects=optional_bool(args, "include_projects", True),
             include_desk=optional_bool(args, "include_desk", False),
+            date_field=optional_str(args, "date_field") or "event",
             limit=limit,
             offset=offset,
         )

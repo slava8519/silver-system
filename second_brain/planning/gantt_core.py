@@ -8,6 +8,7 @@ from typing import Any, Mapping, Sequence
 import uuid
 
 from ..core import entry_matcher, state_store, storage
+from ..core.event_calendar import remap_event_basis
 from ..core.evidence import require_event_date, verify_sources
 from .gantt_entries import (
     card_base_dir,
@@ -366,7 +367,9 @@ def _check_ai_event(
     sources = entry["sources"]
     if entry["date"]:
         if not (accepted and previous.get("date") == entry["date"]):
-            require_event_date(entry["date"], sources)
+            require_event_date(entry["date"], sources, entry.get("dateEvidence"), root=root)
+    if entry.get("reportedOn"):
+        require_event_date(entry["reportedOn"], sources, entry.get("reportedEvidence"), root=root)
     if entry_id is None:
         protected = {e["id"] for e, _, _ in entries if e["manual"]}
         live = {e["id"] for e, _, _ in entries}
@@ -375,6 +378,35 @@ def _check_ai_event(
                     and change["after"] == entry["text"] and change.get("date") == entry.get("date")
                     and source_keys(change.get("sources", [])) == source_keys(sources)):
                 raise storage.ConflictError("Владелец исправил или удалил это событие.")
+
+
+def _message_date(entry: dict[str, Any], data: Mapping[str, Any], previous: Mapping[str, Any]) -> None:
+    """Keep the original report's date separate from the event footer on edits."""
+    incoming = validate_due(data.get("reported_on"))
+    basis = data.get("reported_basis")
+    if incoming and entry["manual"]:
+        raise ValueError("Привязывайте дату сообщения при разборе входящих.")
+    if not incoming and basis is not None:
+        raise ValueError("Для основания сообщения нужна дата сообщения.")
+    if incoming and previous.get("reportedOn") not in (None, incoming):
+        raise storage.ConflictError("У сообщения уже есть другая дата.")
+    day = incoming or previous.get("reportedOn")
+    if not day:
+        return
+    if previous.get("reportedEvidence"):
+        try:
+            original = remap_event_basis(previous["reportedEvidence"], previous["sources"], entry["sources"])
+        except ValueError:
+            if entry["manual"]:
+                # When the owner replaces the sources, the old proof belongs to the revision log.
+                return
+            raise
+        if basis is not None and basis != original:
+            raise storage.ConflictError("Сохраните прежнее основание даты сообщения.")
+        basis = original
+    entry["reportedOn"] = day
+    if basis is not None:
+        entry["reportedEvidence"] = basis
 
 
 def _place_block(
@@ -431,9 +463,18 @@ def write_entry(
         is_managed_old = old is not None and (lines[old[1]].startswith(GANTT_OPEN) or (entry_id in gantt_state))
         existing_id = entry_id if (old is None or is_managed_old) else None
         entry.update(id=existing_id or str(uuid.uuid4()), date=validate_due(data.get("date", previous.get("date"))))
+        _message_date(entry, data, previous)
+
+        if actor == "ai" and data.get("date_basis") is not None:
+            if not entry["date"]:
+                raise ValueError("Укажите подтверждённую дату вместе с основанием.")
+            entry["dateEvidence"] = data["date_basis"]
+        elif actor == "ai" and previous.get("dateEvidence") and entry["date"] == previous.get("date"):
+            entry["dateEvidence"] = remap_event_basis(previous["dateEvidence"], previous["sources"], sources)
 
     def same_as(candidate: Mapping[str, Any]) -> bool:
         return (candidate["text"] == text and candidate["author"] == actor
+                and (not entry.get("reportedOn") or candidate.get("reportedOn") == entry["reportedOn"])
                 and candidate.get("date") == entry.get("date") and source_keys(candidate["sources"]) == source_keys(sources))
 
     candidates = [previous] if old or entry_id is not None else [e for e, _, _ in entries]
@@ -463,6 +504,11 @@ def write_entry(
         "beforeDate": previous.get("date"),
         "date": entry.get("date"),
     }
+    for key in ("reportedOn", "reportedEvidence"):
+        if key in previous:
+            change_out["before" + key[0].upper() + key[1:]] = previous[key]
+        if key in entry:
+            change_out[key] = entry[key]
     if accepted:
         change_out.update(acceptedByOwner=True, acceptedManualRevision=accepted_manual_revision)
     return change_out

@@ -246,16 +246,30 @@ class People:
         except FileNotFoundError:
             return {"id": mgr_id, "name": None, "path": None, "missing": True, **({"line": line_no} if line_no is not None else {})}
 
+    @staticmethod
+    def shared_summary(facts: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+        """Bounded excerpts in display order. Never summarize personal facts or obsolete versions."""
+        excerpts: list[dict[str, Any]] = []
+        for fact in facts:
+            if fact["visibility"] != "shared":
+                continue
+            text = fact["text"]
+            excerpts.append({"factId": fact["id"], "direction": fact["direction"], "kind": fact["kind"],
+                             "text": text if len(text) <= 120 else text[:119].rstrip() + "…"})
+            if len(excerpts) == 3:
+                break
+        return excerpts
+
     def _detail(self, path: Path, record: Record, personal: bool) -> dict[str, Any]:
+        facts = [f for f in parse_facts(record, root=self.root).values()
+                 if f["visibility"] == "shared" or personal is True]
         return {
             **self.summary(path, record),
             "aliases": record["aliases"],
             "manager": self._manager_info(path, record),
             "revision": record["revision"],
-            "facts": [
-                f for f in parse_facts(record, root=self.root).values()
-                if f["visibility"] == "shared" or personal is True
-            ],
+            "facts": facts,
+            "sharedSummary": self.shared_summary(facts),
         }
 
     def detail(self, person_id: str, personal: bool = False) -> dict[str, Any]:

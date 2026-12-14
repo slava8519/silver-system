@@ -122,6 +122,8 @@ def parse_gantt_comment_block(
             entry.update(manual=True, acceptedByOwner=True)
         if field == "latest":
             entry.update(id=meta["id"], date=validate_due(meta.get("date")))
+            if not modified:
+                entry.update({key: meta[key] for key in ("dateEvidence", "reportedOn", "reportedEvidence") if key in meta})
             if not isinstance(entry["id"], str) or not entry["id"]:
                 raise ValueError
         if references_edited:
@@ -297,6 +299,7 @@ def match_clean_latest_entries(
                 "date": validate_due(meta.get("date")),
                 "sources": [linked_source(s, allow_originals=True) for s in meta.get("sources", [])],
             }
+            row.update({key: meta[key] for key in ("dateEvidence", "reportedOn", "reportedEvidence") if key in meta})
             if author == "ai" and meta.get("acceptedByOwner") is True:
                 row.update(manual=True, acceptedByOwner=True)
         else:

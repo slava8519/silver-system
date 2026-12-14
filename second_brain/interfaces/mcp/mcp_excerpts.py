@@ -90,8 +90,10 @@ def compact_source(src: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def compact_sources(sources: list[dict[str, Any]], *, include_identity: bool = False) -> list[dict[str, Any]]:
-    """Compact and deduplicate a list of source citations."""
+def compact_sources(
+    sources: list[dict[str, Any]], *, include_identity: bool = False, preserve_indices: bool = False,
+) -> list[dict[str, Any]]:
+    """Deduplicate compact citations unless the caller references them by index."""
     if not isinstance(sources, list):
         return sources
     seen = set()
@@ -105,7 +107,7 @@ def compact_sources(sources: list[dict[str, Any]], *, include_identity: bool = F
             # Equal coordinates can refer to distinct sources or a failed verification.
             key = (item.get("path"), item.get("line"), item.get("sourceId"), item.get("available"),
                    item.get("unavailable"), item.get("sectionState"))
-            if key[:2] != (None, None):
+            if not preserve_indices and key[:2] != (None, None):
                 if key in seen:
                     continue
                 seen.add(key)

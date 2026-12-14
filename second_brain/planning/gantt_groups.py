@@ -71,7 +71,16 @@ class GanttGroups:
             raise storage.ConflictError("Цель изменилась. Перечитайте строку.")
         return path, data, record, header
 
-    def _active_entry(self, plan_entry: CardEntry, kind: str, identifier: str) -> GroupEntry:
+    def _plan(self, plan_id: str | None, kind: str) -> CardEntry | None:
+        if plan_id is not None:
+            return self.planning.find("plan", plan_id)
+        if kind != "key_result":
+            raise ValueError("Укажите план для выбранной строки.")
+        return None
+
+    def _active_entry(self, plan_entry: CardEntry | None, kind: str, identifier: str) -> GroupEntry:
+        if plan_entry is None:
+            return self.okr.standalone_entry(identifier)
         plan_id = plan_entry[2]["id"]
         if kind == "plan":
             if identifier == plan_id:
@@ -116,7 +125,11 @@ class GanttGroups:
                     continue
                 yield "group", identifier, entry
 
-    def _contents(self, plan_entry: CardEntry, kind: str, identifier: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    def _contents(self, plan_entry: CardEntry | None, kind: str, identifier: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        if plan_entry is None:
+            target, _, record, _ = self._active_entry(None, kind, identifier)
+            identity = _metadata(self.root, kind, identifier, None, target, record)
+            return {**identity, "readOnly": False, "stored": True}, _fields(record, root=self.root)
         path, _, plan, _ = plan_entry
         plan_id = plan["id"]
         closed = closed_metadata(plan)
@@ -148,23 +161,23 @@ class GanttGroups:
         return identity, saved or {"brief": empty_brief(), "latest": [], "history": [], "historyTotal": 0}
 
     def detail(
-        self, plan_id: str, kind: str, identifier: str, *, limit: int = 5, offset: int = 0, manual: bool = False,
+        self, plan_id: str | None, kind: str, identifier: str, *, limit: int = 5, offset: int = 0, manual: bool = False,
     ) -> dict[str, Any]:
         _arguments(kind, identifier, limit, offset)
         with storage.vault_lock(self.root, write=False):
-            entry = self.planning.find("plan", plan_id)
+            entry = self._plan(plan_id, kind)
             identity, fields = self._contents(entry, kind, identifier)
             return {**identity, **_display(fields, offset=offset, limit=limit, manual=manual)}
 
-    def history(self, plan_id: str, kind: str, identifier: str, *, limit: int = 5, offset: int = 0) -> dict[str, Any]:
+    def history(self, plan_id: str | None, kind: str, identifier: str, *, limit: int = 5, offset: int = 0) -> dict[str, Any]:
         _arguments(kind, identifier, limit, offset)
         with storage.vault_lock(self.root, write=False):
-            entry = self.planning.find("plan", plan_id)
+            entry = self._plan(plan_id, kind)
             identity, fields = self._contents(entry, kind, identifier)
             return {**identity, "updated": _updated(fields), **brief.page(fields["history"], limit, offset), "limit": limit, "offset": offset}
 
     def edit(
-        self, plan_id: str, kind: str, identifier: str, data: dict[str, Any], *,
+        self, plan_id: str | None, kind: str, identifier: str, data: dict[str, Any], *,
         accepted_manual_revision: str | None = None,
     ) -> dict[str, Any]:
         _arguments(kind, identifier, 5, 0)
@@ -175,8 +188,8 @@ class GanttGroups:
         if isinstance(data.get("text"), str) and re.search(r"<!--\s*/?(?:plan-|okr-|task-id:|task-readiness:)", data["text"]):
             raise ValueError("Текст строки не может содержать служебные метки плана или OKR.")
         with storage.write_lock(self.root):
-            plan = self.planning.find("plan", plan_id)
-            if closed_metadata(plan[2]) is not None:
+            plan = self._plan(plan_id, kind)
+            if plan is not None and closed_metadata(plan[2]) is not None:
                 raise storage.ConflictError("Закрытый план доступен только для чтения.")
             path, before, record, header = self._active_entry(plan, kind, identifier)
             if record["revision"] != data.get("revision"):
@@ -199,8 +212,8 @@ class GanttGroups:
                 )
                 after = header + "".join(lines).encode()
                 saved, _ = storage.parse_record(path, after, kinds=(record["type"],))
-                if path != plan[0]:
-                    if plan[0].read_bytes() != plan[1]:
+                if plan is None or path != plan[0]:
+                    if plan is not None and plan[0].read_bytes() != plan[1]:
                         raise storage.ConflictError("План изменился. Перечитайте строку перед сохранением.")
                     # Markdown editors can move an objective to another period, change a group’s membership
                     # or rename its file while this process holds the application lock.
@@ -285,7 +298,7 @@ class GanttGroups:
             if plan_id is None:
                 for entry in self.okr.entries():
                     record = entry[2]
-                    if not record.get("objective_id") and manual_wording(record, root=self.root):
+                    if not record.get("objective_id"):
                         row = self._pending_row("", "key_result", record["id"], entry)
                         if row:
                             rows.append(row)

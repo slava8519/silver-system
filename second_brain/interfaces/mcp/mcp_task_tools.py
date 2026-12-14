@@ -198,7 +198,7 @@ def task_show(
             )
         return manual_out
     if kind in ("plan", "objective", "key_result", "group"):
-        plan_id = require_str(args, "plan_id")
+        plan_id = optional_str(args, "plan_id") if kind == "key_result" else require_str(args, "plan_id")
         if sum(bool(flag) for flag in (manual, changes, work_events)) > 1:
             raise ValueError("Specify at most one of 'manual', 'changes', or 'work_events'.")
         if work_events:
@@ -368,7 +368,7 @@ def task_gantt_edit(root: Path, args: dict[str, Any]) -> dict[str, Any]:
         edited_task: dict[str, Any] = Gantt(root).edit(data, accepted_manual_revision=accepted)
         return edited_task
     edited_group: dict[str, Any] = GanttGroups(root).edit(
-        require_str(args, "plan_id"),
+        optional_str(args, "plan_id") if kind == "key_result" else require_str(args, "plan_id"),
         kind,
         row_id,
         data,

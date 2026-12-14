@@ -12,7 +12,8 @@ def tool_inbox_manage() -> dict[str, Any]:
             "Capture text or files into Inbox (optionally running text/OCR extraction via ocr=true), "
             "extract text from images, PDF, XLSX, DOCX, PPTX, or Keynote (.key) in Inbox/, Sources/Originals/, or Sources/Attachments/ (action='extract_text'), inspect pending items/originals/triage/rules, "
             "run compact windowed triage (action='prepare_chunk' -> action='apply_chunk' with D/P/U/K aliases and line+anchor), "
-            "process meetings or batch decisions, resolve questions, save direction rules, or archive processed items."
+            "Apply events with sources and targets, retry technical stops, resolve owner questions, save rules or archive. "
+            "For history_apply pass the reviewed actions, preview revision and request_id. For history_undo use receipt revision."
         ),
         "inputSchema": {
             "type": "object",
@@ -32,6 +33,12 @@ def tool_inbox_manage() -> dict[str, Any]:
                         "process",
                         "triage",
                         "resolve",
+                        "retry",
+                        "history_sources",
+                        "history_preview",
+                        "history_receipt",
+                        "history_apply",
+                        "history_undo",
                         "apply",
                         "archive",
                         "rules",
@@ -60,6 +67,7 @@ def tool_inbox_manage() -> dict[str, Any]:
                 "force": {"type": "boolean", "default": False},
                 "max_pages": {"type": "integer", "minimum": 1, "maximum": 200},
                 "id": {"type": "string"},
+                "request_id": {"type": "string"},
                 "source_id": {"type": "string"},
                 "clarification": {"type": "string"},
                 "clarification_revision": {"type": "string"},
@@ -102,19 +110,22 @@ def tool_inbox_read() -> dict[str, Any]:
         "name": "inbox_read",
         "description": (
             "Read-only inspection of Inbox items, pending queue, original excerpts, owner triage questions, "
-            "direction routing rules, and compact Local-LLM friendly windowed triage chunks (action='prepare_chunk')."
+            "history_sources (optional source_id), history_preview (actions), history_receipt (request_id), rules, and compact Local-LLM friendly windowed triage chunks (action='prepare_chunk')."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["list", "new", "read", "original", "triage", "rules", "prepare_chunk"],
+                    "enum": ["list", "new", "read", "original", "triage", "rules", "prepare_chunk",
+                             "history_sources", "history_preview", "history_receipt"],
                 },
                 "path": {"type": "string"},
+                "request_id": {"type": "string"},
                 "source_id": {"type": "string"},
                 "id": {"type": "string"},
                 "direction": {"type": "string"},
+                "actions": {"type": "array", "items": {"type": "object"}},
                 "remaining": {"type": "boolean", "default": False},
                 "start": {"type": "integer", "minimum": 1},
                 "start_line": {"type": "integer", "minimum": 1},

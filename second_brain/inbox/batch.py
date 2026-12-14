@@ -201,13 +201,14 @@ class Batch:
                 raise storage.ConflictError("Уточнение изменилось. Перечитайте ответ владельца.")
             if item.get("clarification") == clarification:
                 return item
-            event = {"op": "clarify", "id": identifier, "clarification": clarification}
+            event = {"op": "clarify", "id": identifier, "clarification": clarification, "author": "owner"}
             if item["status"] == "ready":
                 if revision is None:
                     raise storage.ConflictError("Уже сохранено другое уточнение. Для исправления укажите ревизию ответа.")
                 event.update(op="correct", previous=revision)
             self._append(path, digest, event, f'- Уточнение владельца к строке {item["line"]}: {storage.markdown_label(clarification)}')
-            return {**item, "status": "ready", "clarification": clarification, "corrected": event["op"] == "correct",
+            return {**item, "status": "ready", "author": "owner", "retryable": False,
+                    "clarification": clarification, "corrected": event["op"] == "correct",
                     "clarification_revision": inbox_core.bytes_digest(people.format_marker(BATCH_MARKER, event).encode())}
 
     @staticmethod
@@ -230,12 +231,21 @@ class Batch:
                 elif kind in ("project_event", "direction_event", "direction_desk"):
                     if kind == "direction_desk" and action.get("summary") is not None:
                         raise ValueError("Для пункта «На столе» сводка summary не указывается.")
-                    for field in ("text", "date", "summary"):
+                    for field in ("text", "date", "reported_on", "summary"):
                         if action.get(field) is not None and not people.is_single_line(action[field]):
                             raise ValueError("Текст события, его дата и сводка должны занимать по одной строке.")
                     target = action["project"] if kind == "project_event" else action["direction"]
-                    destination = (kind, target, action["line"], action["quote"])
-                    value = (action.get("text") or action["quote"], action.get("date"), action.get("summary"))
+                    if "fact_key" in action and (not people.is_single_line(action["fact_key"]) or len(action["fact_key"]) > 120):
+                        raise ValueError("Укажите непустой ключ факта до 120 символов в одной строке.")
+                    if "targets" in action and (not isinstance(action["targets"], list)
+                                                or not all(isinstance(t, dict) for t in action["targets"])):
+                        raise ValueError("Для targets укажите список объектов.")
+                    destination = (kind, target, action["line"], action["quote"], action.get("fact_key", ""))
+                    value = (action.get("text") or action["quote"], action.get("date"), action.get("summary"),
+                             json.dumps(action.get("sources") or [], sort_keys=True),
+                             json.dumps(action.get("date_basis"), sort_keys=True), action.get("reported_on"),
+                             json.dumps(action.get("reported_basis"), sort_keys=True),
+                             json.dumps(action.get("targets") or [], sort_keys=True))
                 else:
                     target = action["project"] if kind == "project" else action["direction"]
                     destination = (kind, target, action["field"])
@@ -317,8 +327,18 @@ class Batch:
                     raise storage.ConflictError("Эта строка уже разобрана или не входит в оставшиеся строки окна.")
             elif remaining is not None and number not in remaining:
                 raise storage.ConflictError("Эта строка не входит в оставшиеся для разбора. Перечитайте очередь.")
+            if "skip" in action and (type(action["skip"]) is not bool or action["kind"] != "context"):
+                raise ValueError("Явный пропуск skip доступен только для контекста.")
+            if "same_as" in action and (question or action["kind"] != "context" or action.get("skip")
+                                        or action.get("personal") or action.get("visibility", "shared") != "shared"):
+                raise ValueError("Для второго подтверждения укажите общую строку context без уточнений.")
+            if (action["kind"] not in ("direction_event", "direction_desk", "project_event")
+                    and (action.get("reported_on") is not None or action.get("reported_basis") is not None)):
+                raise ValueError("Укажите дату сообщения для отдельного события или пункта «На столе» без same_as.")
             if action["kind"] == "triage" and not people.is_single_line(action.get("reason")):
                 raise ValueError("Для вопроса владельцу нужна причина.")
+            if "citedExcerpts" in action:
+                raise ValueError("Укажите подтверждающие цитаты в sources события.")
             covered.add(number)
             normalized.append(action)
         reviewed = Batch._review_conflicts(normalized, digest)
@@ -329,6 +349,7 @@ class Batch:
         candidates = inbox.review_lines(lines, markdown=markdown) if remaining is None else remaining
         if window is not None:
             candidates = {n for n in candidates if window[0] <= n <= window[1]}
+        skipped: list[Action]
         if default_context:
             skipped = [{"kind": "context", "line": num, "quote": lines[num - 1].strip() or lines[num - 1]}
                        for num in sorted(candidates - covered)]
@@ -336,6 +357,19 @@ class Batch:
             skipped = [{"kind": "triage", "line": num, "quote": lines[num - 1],
                         "reason": "Для этой строки не указано подтверждённое действие."}
                        for num in sorted(candidates - covered)]
+            # A selected excerpt is evidence only. Keep the rest of the line in review.
+            citations: dict[int, list[str]] = {}
+            for item in reviewed:
+                if (item["kind"] not in ("direction_event", "project_event", "direction_desk")
+                        or not isinstance(item.get("sources"), list)):
+                    continue
+                for ref in item["sources"]:
+                    if (isinstance(ref, dict) and type(ref.get("line")) is int and "path" not in ref
+                            and ref.get("source_id", digest) == digest and isinstance(ref.get("quote"), str)):
+                        citations.setdefault(ref["line"], []).append(ref["quote"])
+            for row in skipped:
+                if row["line"] in citations:
+                    row["citedExcerpts"] = citations[row["line"]]
         return [*reviewed, *skipped]
 
     def _person(
@@ -373,7 +407,7 @@ class Batch:
                 detail = {"field": action["field"], "value": action["value"]}
             else:
                 saved = self.routing.apply_project_event_locked(effective, source)
-                detail = {"eventId": saved["eventId"], "summaryStatus": saved["summaryStatus"]}
+                detail = {"eventId": saved["eventId"], "summaryStatus": saved["summaryStatus"], **saved.get("dateInfo", {})}
             return {"project": project, "path": saved["path"], **detail, "revision": saved["revision"],
                     "chain_revision": saved["chain_revision"], "initial_revision": initial}
         if kind in DIRECTION_ACTIONS:
@@ -391,7 +425,7 @@ class Batch:
                 detail = {"field": action["field"], "value": action["value"]}
             else:
                 saved = self.routing.apply_direction_event_locked(effective, source)
-                detail = {"eventId": saved["eventId"], "summaryStatus": saved["summaryStatus"]}
+                detail = {"eventId": saved["eventId"], "summaryStatus": saved["summaryStatus"], **saved.get("dateInfo", {})}
             return {"direction": direction, "path": saved["path"], **detail, "revision": saved["revision"],
                     "chain_revision": saved["chain_revision"], "initial_revision": initial}
         if kind == "person":
@@ -401,10 +435,12 @@ class Batch:
     @staticmethod
     def _result(job: Mapping[str, Any], source: Mapping[str, str], receipt: str) -> dict[str, Any]:
         steps = list(job["steps"].values())
-        result = {"path": job["path"], "revision": source["id"], "source": source, "processedPath": receipt,
+        result = {"path": job["path"], "revision": source["id"], "source": source, "processedPath": receipt, "job": job["job"],
                 "applied": [s for s in steps if s["kind"] in DECISION_FIELDS],
                 "triage": [s for s in steps if s["kind"] == "triage"],
                 "context": sum(s["kind"] == "context" for s in steps)}
+        if any(a["kind"] == "context" and "same_as" in a for a in job["actions"]):
+            result["corroboration"] = True
         if "window" in job:
             rem = job.get("remaining") or []
             result.update(
@@ -416,13 +452,72 @@ class Batch:
         for step in steps:
             if step["kind"] == "transcript":
                 result["transcript"] = {"path": step["path"]}
+        if job.get("retry"):
+            result.update(retry=job["retry"], actor="ai")
         return result
 
+    def retry(self, identifier: str, actions: list[dict[str, Any]]) -> dict[str, Any]:
+        """Retry one failed technical action with its fresh evidence; no owner answer is recorded."""
+        digest = _identity(identifier)
+        plan = {"path": "", "revision": digest, "actions": actions, "triage_id": identifier}
+        return self._finish(self._apply(plan, retry=True))
+
     def apply(self, plan: Mapping[str, Any]) -> dict[str, Any]:
-        result = self._apply(plan)
+        return self._finish(self._apply(plan))
+
+    def _finish(self, result: Action) -> Action:
+        from .intake_history import sync_intake
+        if result.get("corroboration") or any("eventId" in step for step in result["applied"]):
+            result["sync"] = sync_intake(self.root, result)
         return {**result, **inbox_archive.finish_review(self.inbox, result["path"], result["revision"])}
 
-    def _apply(self, plan: Mapping[str, Any]) -> dict[str, Any]:
+    def _run_step(
+        self, action: Action, source: dict[str, str], incoming: Path, raw: bytes | None,
+        chained: RevisionChain, owner_answer: Mapping[str, Any] | None,
+    ) -> Action:
+        base = {"kind": action["kind"], "line": action["line"], "quote": action["quote"]}
+        try:
+            return {**base, **self._step(action, source, incoming, raw, chained, owner_answer)}
+        except (ValueError, FileNotFoundError) as error:
+            code = inbox_core.retry_code(action, str(error))
+            return {**base, "kind": "triage", "reason": str(error),
+                    **({"reasonCode": code, "retryable": True} if code else {})}
+
+    def _load_input(
+        self, plan: Mapping[str, Any], digest: str, name: str, jobs: Journal,
+        remainder: Mapping[str, Any] | None, window: tuple[int, int] | None,
+    ) -> tuple[Path, Path, bytes | None, bool]:
+        raw: bytes | None = None
+        if jobs or remainder:
+            first = (jobs.get(INITIAL_JOB) or next(iter(jobs.values()))) if jobs else (remainder or {})
+            incoming = self.root / first["path"]  # An archived review uses this only as its source label.
+            original = self.inbox.original_path(digest)
+        else:
+            if name != INITIAL_JOB and window is None:
+                raise FileNotFoundError("Разбор для этого вопроса не найден.")
+            incoming = self.inbox.incoming(plan["path"], attachments=True)
+            original = self.inbox.original_path(digest, incoming.suffix.lower())
+        attachment = incoming.suffix.lower() not in inbox.EXTENSIONS
+        if attachment:
+            if window is not None:
+                raise ValueError("Оконный разбор поддерживается только для текстовых материалов.")
+            if jobs:
+                if inbox_core.file_digest(original)[0] != digest:
+                    raise storage.ConflictError("Архивное вложение изменилось.")
+            else:
+                inbox_core.attachment_actions(plan["actions"], False)
+                original = self.inbox.archive_attachment(incoming, digest)
+        elif not jobs and not remainder:
+            raw = incoming.read_bytes()
+            if inbox_core.bytes_digest(raw) != digest:
+                raise storage.ConflictError("Входящий изменился. Перечитайте его и проверьте строки.")
+        if not attachment and original.exists():
+            raw = original.read_bytes()
+            if inbox_core.bytes_digest(raw) != digest:
+                raise storage.ConflictError("Архивный оригинал изменился.")
+        return incoming, original, raw, attachment
+
+    def _apply(self, plan: Mapping[str, Any], *, retry: bool = False) -> dict[str, Any]:
         allowed_keys = {"path", "revision", "actions", "triage_id", "clarification_revision", "window", "default_context"}
         if (not isinstance(plan, dict) or plan.keys() - allowed_keys
                 or not isinstance(plan.get("actions"), list) or not isinstance(plan.get("path"), str)):
@@ -452,37 +547,12 @@ class Batch:
             remainder = inbox.manual_remainder(previous, root=self.root, digest=digest)
             if previous and not jobs and not remainder:
                 raise storage.ConflictError("Этот источник уже разобран вручную.")
-            raw: bytes | None = None
-            if jobs or remainder:
-                first = (jobs.get(INITIAL_JOB) or next(iter(jobs.values()))) if jobs else (remainder or {})
-                incoming = self.root / first["path"]  # An archived review uses this only as its source label.
-                original = self.inbox.original_path(digest)
-            else:
-                if name != INITIAL_JOB and window is None:
-                    raise FileNotFoundError("Разбор для этого вопроса не найден.")
-                incoming = self.inbox.incoming(plan["path"], attachments=True)
-                original = self.inbox.original_path(digest, incoming.suffix.lower())
-            attachment = incoming.suffix.lower() not in inbox.EXTENSIONS
-            if attachment:
-                if window is not None:
-                    raise ValueError("Оконный разбор поддерживается только для текстовых материалов.")
-                if jobs:
-                    if inbox_core.file_digest(original)[0] != digest:
-                        raise storage.ConflictError("Архивное вложение изменилось.")
-                else:
-                    inbox_core.attachment_actions(plan["actions"], False)
-                    original = self.inbox.archive_attachment(incoming, digest)
-            elif not jobs and not remainder:
-                raw = incoming.read_bytes()
-                if inbox_core.bytes_digest(raw) != digest:
-                    raise storage.ConflictError("Входящий изменился. Перечитайте его и проверьте строки.")
-            if not attachment and original.exists():
-                raw = original.read_bytes()
-                if inbox_core.bytes_digest(raw) != digest:
-                    raise storage.ConflictError("Архивный оригинал изменился.")
+            incoming, original, raw, attachment = self._load_input(plan, digest, name, jobs, remainder, window)
             source = {"id": digest, "path": original.relative_to(self.root).as_posix()}
             result_path = receipt.relative_to(self.root).as_posix()
             job = jobs.get(name)
+            if retry and job and (not job.get("retry") or job["actions"] != plan["actions"]):
+                raise storage.ConflictError("Для этого шага уже сохранено другое решение.")
             if job and job["done"]:
                 return self._result(job, source, result_path)
             is_markdown = incoming.suffix.lower() == ".md"
@@ -499,9 +569,12 @@ class Batch:
                     available_remaining = inbox.review_lines(inbox_core.decode_lines(_source_bytes(raw)), markdown=is_markdown)
             if job is None:
                 question = questions.get(name)
-                if name != INITIAL_JOB and window is None and (not question or question["status"] != "ready"):
+                if retry and not question:
+                    raise FileNotFoundError("Открытый вопрос не найден.")
+                retry_reason = inbox_core.retry_target(jobs, question, plan["actions"]) if retry and question else None
+                if not retry and name != INITIAL_JOB and window is None and (not question or question["status"] != "ready"):
                     raise storage.ConflictError("Для повторного разбора дождитесь уточнения владельца.")
-                if question and ("clarification_revision" in plan or question["corrected"]):
+                if not retry and question and ("clarification_revision" in plan or question["corrected"]):
                     if plan.get("clarification_revision") != question["clarification_revision"]:
                         raise storage.ConflictError("Уточнение изменилось. Перечитайте ответ владельца перед разбором.")
                 actions = (inbox_core.attachment_actions(plan["actions"], bool(question)) if attachment
@@ -513,27 +586,28 @@ class Batch:
                 if not original.exists():
                     with storage.staged_write(original, _source_bytes(raw)) as staged:
                         os.link(staged, original)
-                event = {"op": "begin", "job": name, "path": incoming.relative_to(self.root).as_posix(),
+                event: Action = {"op": "begin", "job": name, "path": incoming.relative_to(self.root).as_posix(),
                          "source_path": source["path"], "actions": actions}
                 if window is not None:
                     event["window"] = [window[0], window[1]]
                 label = f"## Пакетный разбор (строки {window[0]}–{window[1]})" if window is not None else "## Пакетный разбор"
+                if retry_reason:
+                    event.update(retry=retry_reason, actor="ai")
+                    label = f"## Технический повтор ИИ · строка {actions[0]['line']} · {retry_reason}"
                 self._append(receipt, digest, event, label)
                 job = {**event, "steps": {}}
             chained: RevisionChain = {}
             for index, action in enumerate(job["actions"]):
                 result = job["steps"].get(index)
                 if result is None:
-                    base = {"kind": action["kind"], "line": action["line"], "quote": action["quote"]}
-                    try:
-                        result = {**base, **self._step(action, source, incoming, raw, chained, questions.get(name))}
-                    except (ValueError, FileNotFoundError) as error:
-                        result = {**base, "kind": "triage", "reason": str(error)}
+                    owner_answer = None if job.get("retry") else questions.get(name)
+                    result = self._run_step(action, source, incoming, raw, chained, owner_answer)
                     label = ""
                     if result["kind"] == "triage":
                         result.update(id=question_id(digest, name, index), path=job["path"],
                                       source_path=source["path"], revision=digest, status="open")
-                        label = (f'- Вопрос владельцу · строка {result["line"]} — {storage.markdown_label(result["quote"])}. '
+                        heading = "Техническая проверка" if result.get("retryable") else "Вопрос владельцу"
+                        label = (f'- {heading} · строка {result["line"]} — {storage.markdown_label(result["quote"])}. '
                                  f'{storage.markdown_label(result["reason"])}')
                     elif result["kind"] in PROJECT_ACTIONS:
                         link = storage.markdown_link("Проект", self.root / result["path"], receipt.parent)

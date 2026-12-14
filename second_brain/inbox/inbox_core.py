@@ -49,6 +49,55 @@ DECISION_FIELDS = {
 PROJECT_ACTIONS = ("project", "project_event")
 DIRECTION_ACTIONS = ("direction", "direction_event", "direction_desk")
 
+# Only failures of a verified write attempt can enter this lane. A user-supplied
+# triage reason, even if it quotes a diagnostic verbatim, is never a retry token.
+_TECHNICAL_FAILURES = {
+    "Проект изменился. Перечитайте карточку и сверьте решение.": "revision_conflict",
+    "Направление изменилось. Перечитайте карточку и сверьте решение.": "revision_conflict",
+    "Правила направления изменились. Сверьте фрагмент с текущими правилами.": "rule_conflict",
+    "Дата события должна быть подтверждена цитатой источника.": "unconfirmed_date",
+    "Укажите точную цитату из выбранной строки (до 600 символов).": "invalid_quote",
+    "Цитата события не совпадает со строкой оригинала.": "invalid_quote",
+}
+
+
+def retry_code(action: dict[str, Any], reason: str) -> str | None:
+    if action.get("kind") not in (*PROJECT_ACTIONS, *DIRECTION_ACTIONS):
+        return None
+    if reason.startswith("Проверьте основание даты события. "):
+        return "unconfirmed_date"
+    return _TECHNICAL_FAILURES.get(reason)
+
+
+def _destinations(action: dict[str, Any]) -> list[tuple[Any, ...]]:
+    targets = action.get("targets", [])
+    if not isinstance(targets, list) or not all(isinstance(t, dict) for t in targets):
+        raise ValueError("Для targets укажите список объектов.")
+    return [(t.get("kind"), t.get("id"), t.get("plan_id")) for t in targets]
+
+
+def retry_target(
+    jobs: dict[str, dict[str, Any]], question: dict[str, Any], actions: list[dict[str, Any]],
+) -> str:
+    """Bind the repair to the failed operation, never to a free-form owner question."""
+    for job in jobs.values():
+        for index, result in job["steps"].items():
+            if result.get("id") != question["id"] or result["kind"] != "triage":
+                continue
+            previous = job["actions"][index]
+            code = retry_code(previous, result["reason"])
+            if not code or question["status"] != "open" or not job["done"]:
+                raise storage.ConflictError("Для этого фрагмента нужен ответ владельца или завершение разбора.")
+            if len(actions) != 1 or not isinstance(actions[0], dict) or any(
+                previous.get(key) != actions[0].get(key)
+                for key in ("kind", "line", "direction", "project", "field", "value", "fact_key")
+            ):
+                raise ValueError("Повтор должен относиться к тому же действию, строке и карточке.")
+            if _destinations(previous) != _destinations(actions[0]):
+                raise ValueError("Технический повтор не меняет адресатов записи.")
+            return code
+    raise storage.ConflictError("Не найден исходный шаг технического повтора.")
+
 
 def file_digest(path: Path, destination: BinaryIO | None = None) -> tuple[str, int]:
     digest = hashlib.sha256()
@@ -202,6 +251,9 @@ def _replay_begin(event: dict[str, Any], digest: str, jobs: dict[str, dict[str, 
             raise ValueError()
     elif any(action["kind"] == "transcript" for action in event["actions"]):
         raise ValueError()
+    if "retry" in event and (event.get("actor") != "ai"
+                             or retry_target(jobs, questions[name], event["actions"]) != event["retry"]):
+        raise ValueError()
     jobs[name] = {**event, "steps": {}, "done": False}
 
 
@@ -220,7 +272,11 @@ def _replay_step(event: dict[str, Any], digest: str, jobs: dict[str, dict[str, A
                 or result["revision"] != digest or result["source_path"] != job["source_path"]
                 or not people.is_single_line(result["reason"])):
             raise ValueError()
-        questions[result["id"]] = {**result, "status": "open"}
+        question = {**result, "status": "open"}
+        code = retry_code(job["actions"][index], result["reason"])
+        if code:
+            question.update(reasonCode=code, retryable=True)
+        questions[result["id"]] = question
     if result["kind"] in PROJECT_ACTIONS and not all(isinstance(result[k], str) for k in
             ("project", "initial_revision", "chain_revision", "path", "revision")):
         raise ValueError()
@@ -265,12 +321,13 @@ def _replay_journal_events(
                 questions.pop(event["job"], None)
             elif op in ("clarify", "correct"):
                 item = questions[event["id"]]
-                if (item["id"] in jobs or not people.is_single_line(event["clarification"])
+                if (item["id"] in jobs or event.get("author", "owner") != "owner"
+                        or not people.is_single_line(event["clarification"])
                         or (op == "clarify" and item["status"] != "open")
                         or (op == "correct" and (item["status"] != "ready"
                             or event["previous"] != item["clarification_revision"]))):
                     raise ValueError()
-                item.update(status="ready", clarification=event["clarification"],
+                item.update(status="ready", author="owner", clarification=event["clarification"], retryable=False,
                             clarification_revision=bytes_digest(rev_bytes), corrected=op == "correct")
             else:
                 raise ValueError()
@@ -279,10 +336,10 @@ def _replay_journal_events(
     return jobs, questions
 
 
-def read_journal(
+def journal_rows(
     previous: bytes | None, digest: str, *, root: Path | None = None,
-) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
-    """Rebuild jobs and questions from legacy Markdown comments and/or Settings/State/receipts/."""
+) -> list[tuple[dict[str, Any], bytes]]:
+    """Merge old and new storage without recomputing a legacy answer's original bytes."""
     legacy_rows = []
     if previous and BATCH_MARKER.encode() in previous:
         try:
@@ -310,9 +367,14 @@ def read_journal(
             event_rows = [*legacy_rows, *state_rows]
     else:
         event_rows = [*legacy_rows, *state_rows]
-    if not event_rows:
-        return {}, {}
-    return _replay_journal_events(event_rows, digest)
+    return event_rows
+
+
+def read_journal(
+    previous: bytes | None, digest: str, *, root: Path | None = None,
+) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Rebuild jobs and questions from legacy Markdown comments and/or Settings/State/receipts/."""
+    return _replay_journal_events(journal_rows(previous, digest, root=root), digest)
 
 
 def _validate_remainder(state: object, *, has_batch: bool) -> dict[str, Any]:

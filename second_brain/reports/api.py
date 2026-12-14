@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .report_audit import affected_citations as affected_citations
 from .report_audit import ReportAudit as ReportAudit, coverage as report_coverage
 from .report_defaults import BUILTIN_TEMPLATES as BUILTIN_TEMPLATES
 from .report_defaults import BUILTIN_TEMPLATES_EN as BUILTIN_TEMPLATES_EN
@@ -33,6 +34,7 @@ from .weekly_report import weekly_review as weekly_review
 
 __all__ = [
     "ReportAudit",
+    "affected_citations",
     "report_coverage",
     "BUILTIN_TEMPLATES",
     "BUILTIN_TEMPLATES_EN",

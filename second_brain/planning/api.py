@@ -20,6 +20,9 @@ from .gantt_core import source_keys as source_keys
 from .gantt_feedback import GanttFeedback as GanttFeedback
 from .gantt_group_cards import GROUP_FIELDS as GROUP_FIELDS
 from .gantt_group_cards import GROUP_FOLDER as GROUP_FOLDER
+from .gantt_group_cards import board_tasks as board_tasks
+from .gantt_group_cards import group_card_id as group_card_id
+from .gantt_group_cards import row_tasks as row_tasks
 from .gantt_group_cards import work_events as work_events
 from .gantt_groups import GanttGroups as GanttGroups
 from .offplan_gantt import OffplanGantt as OffplanGantt
@@ -82,6 +85,7 @@ __all__ = [
     "TASK_SCALARS",
     "changes_for",
     "check_parents",
+    "board_tasks",
     "closed_metadata",
     "decisions",
     "date_event",
@@ -89,6 +93,7 @@ __all__ = [
     "dependency_history",
     "entry_to_state",
     "frozen_rows",
+    "group_card_id",
     "group_title",
     "last_decisions",
     "legacy_parent_links",
@@ -109,6 +114,7 @@ __all__ = [
     "resolve_active_plan_id",
     "resolved_history",
     "row_fields",
+    "row_tasks",
     "schedule_history",
     "set_parent",
     "set_scope",

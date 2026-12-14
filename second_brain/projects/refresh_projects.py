@@ -13,7 +13,7 @@ from urllib.parse import unquote, urlsplit
 
 from ..core import archive_reader, evidence, state_store, storage
 from . import project_updates as updates
-from ..inbox.api import Batch, Routing
+from ..inbox.api import Batch, Routing, receipt_routes
 from ..core.markdown_sections import fenced_lines, prose_lines, section_fingerprint, section_index
 
 
@@ -111,6 +111,11 @@ def _receipts(root: Path, issues: list[dict[str, str]]) -> defaultdict[str, list
         if any(q.get("status") == "damaged" for q in questions.values()):
             issues.append({"path": f"Sources/Processed/{digest}.md", "reason": "Повреждена квитанция разбора."})
             continue
+        try:
+            routes = receipt_routes(root, digest)
+        except (ValueError, OSError) as error:
+            issues.append({"path": f"Sources/Processed/{digest}.md", "reason": str(error)})
+            continue
         for job in jobs.values():
             if not job["done"]:
                 continue
@@ -124,8 +129,11 @@ def _receipts(root: Path, issues: list[dict[str, str]]) -> defaultdict[str, list
                     continue
                 source = {"id": digest, "path": job["source_path"], "line": action["line"], "quote": action["quote"]}
                 if kind == "project_event":
-                    key = _hash(json.dumps([digest, action["line"], action["quote"], result["project"]]))
-                    if result["eventId"] != key:
+                    identity = [digest, action["line"], action["quote"], result["project"]]
+                    if "fact_key" in action:
+                        identity.append(action["fact_key"])
+                    key = _hash(json.dumps(identity))
+                    if result["eventId"] != key or key in routes:
                         continue
                     item = {"source": source, "text": action.get("text") or action["quote"],
                             "date": action.get("date"), "inboxMarker": "# inbox-event " + key + " ",
@@ -400,7 +408,7 @@ def _apply_card(
     deleted = not current and updates.has_brief_history(
         root, record, lines=record["body"].splitlines(), hidden=hidden
     )
-    if deleted or (current and current["manual"]):
+    if deleted or (current and (current["manual"] or current.get("protected"))):
         counts["manualPreserved"] += 1
         return
     events = [e for e, _, _ in entries if e["field"] == "event" and e["sources"]]
@@ -421,8 +429,9 @@ def _apply_card(
         event = latest[0]
         sources = [updates.verify_source(root, s, resolve=True) for s in event["sources"]]
         summary_date = event["date"]
-        text = next((r["summary"] for r in reviewed if r.get("summary") and any(
-            all(r["source"][k] == s[k] for k in ("id", "line", "quote")) for s in sources)), event["text"])
+        # A header or corroborating quote can be shared by otherwise unrelated decisions.
+        text = next((r["summary"] for r in reviewed if r.get("summary") and r["text"] == event["text"]
+                     and all(r["source"][k] == sources[0][k] for k in ("id", "line", "quote"))), event["text"])
     body, status, brief_change, entries_state = updates.apply_changes(
         root, path, record, actor="ai", sources=sources, date=summary_date, summary=text
     )

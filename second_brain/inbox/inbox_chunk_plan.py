@@ -438,7 +438,8 @@ def _expand_context_lines(
         if not win_start <= n <= win_end:
             raise ValueError(f"Строка {n} в context.lines выходит за пределы окна [{win_start}, {win_end}].")
         if lines[n - 1].strip():
-            out.append({"kind": "context", "line": n, "quote": lines[n - 1].strip()})
+            out.append({"kind": "context", "line": n, "quote": lines[n - 1].strip(),
+                        **{k: raw_action[k] for k in ("skip", "personal", "visibility") if k in raw_action}})
     return out
 
 
@@ -454,6 +455,11 @@ def _expand_single_action(
     anchor_mismatches: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     kind = raw_action.get("kind")
+    if (kind not in ("direction_event", "direction_desk", "project_event")
+            and (raw_action.get("reported_on") is not None or raw_action.get("reported_basis") is not None)):
+        raise ValueError("Укажите дату сообщения для отдельного события или пункта «На столе» без same_as.")
+    if kind == "context" and "lines" in raw_action and "same_as" in raw_action:
+        raise ValueError("Для подтверждения решения нужна отдельная строка.")
     if kind == "context" and "lines" in raw_action:
         return _expand_context_lines(raw_action, lines, win_start, win_end)
 
@@ -464,8 +470,15 @@ def _expand_single_action(
         anchor_mismatches.append({"line": line_num, "kind": kind, "reason": mismatch})
         return [{"kind": "triage", "line": line_num, "quote": quote, "reason": f"{mismatch} Требуется проверка владельца."}]
 
+    if kind == "context" and "same_as" in raw_action:
+        if mismatch or raw_action.get("visibility", "shared") != "shared":
+            raise ValueError("Нужна проверенная общая цитата второго оригинала.")
+        _, direction = resolve_code(raw_action.get("direction"), dir_map, kind_label="направления (D)")
+        return [{**raw_action, "line": line_num, "quote": quote, "direction": direction["id"],
+                 "rule_revision": direction["rule_revision"]}]
     if kind == "context":
-        return [{"kind": "context", "line": line_num, "quote": quote}] if lines[line_num - 1].strip() else []
+        return [{"kind": "context", "line": line_num, "quote": quote,
+                 **{k: raw_action[k] for k in ("skip", "personal", "visibility") if k in raw_action}}] if lines[line_num - 1].strip() else []
     if kind == "triage":
         reason = raw_action.get("reason")
         if not isinstance(reason, str) or not reason.strip():
@@ -491,7 +504,8 @@ def _expand_single_action(
             act["field"] = raw_action.get("field") or "next_step"
             act["value"] = raw_action.get("value")
         else:
-            for opt in ("text", "date", "summary"):
+            for opt in ("text", "date", "date_basis", "reported_on", "reported_basis", "summary", "sources",
+                        "fact_key", "targets", "personal", "visibility"):
                 if raw_action.get(opt) is not None:
                     act[opt] = raw_action[opt]
         return [act]
@@ -518,7 +532,8 @@ def _expand_single_action(
             act["field"] = raw_action.get("field")
             act["value"] = raw_action.get("value")
         else:
-            for opt in ("text", "date", "summary"):
+            for opt in ("text", "date", "date_basis", "reported_on", "reported_basis", "summary", "sources",
+                        "fact_key", "targets", "personal", "visibility"):
                 if raw_action.get(opt) is not None:
                     act[opt] = raw_action[opt]
         return [act]

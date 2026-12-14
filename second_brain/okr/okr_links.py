@@ -79,6 +79,24 @@ def context_project_rows(
     return {}, None, False
 
 
+def has_project_context(root: Path, path: Path, record: Mapping[str, Any], project_id: str) -> bool:
+    """Require the registered project and a matching live link on this KR."""
+    rows, section, legacy = context_project_rows(root, record, card_path=path)
+    if project_id not in rows:
+        return False
+    if legacy:
+        return rows[project_id][0] >= 0
+    # Earlier plans keep their registered projects alongside directions in the
+    # Gantt context. Only verify the existing association, never discover a new
+    # one from that section or fall back from an explicitly empty current list.
+    heading = _PROJECTS_HEADING if section is not None else "## Контекст Ганта"
+    live, _ = link_sections.read_clean_bullet_links(
+        root, path, record["body"].splitlines(), heading,
+        allowed_kinds=("project",), target_prefixes=("Projects/",), location="карточке КР",
+    )
+    return project_id in live
+
+
 def context_projects(
     root: Path, record: Mapping[str, Any], cache: dict[str, dict[str, Any]] | None = None,
     *, catalog: storage.HeaderCatalog | None = None,

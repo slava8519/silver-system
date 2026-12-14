@@ -93,6 +93,7 @@ def _format_apply_response(
         "processedPath": batch_result["processedPath"],
         "window": [win_start, win_end],
         "appliedCount": len(batch_result["applied"]),
+        **({"sync": batch_result["sync"]} if "sync" in batch_result else {}),
         "triageCount": len(batch_result["triage"]),
         "contextCount": batch_result["context"],
         "applied": batch_result["applied"],

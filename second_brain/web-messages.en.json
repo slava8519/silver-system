@@ -1,4 +1,13 @@
 {
+  "Для поправки укажите предпросмотр, применение или отмену.": "Choose preview, apply or undo for the correction.",
+  "Доступно чтение списка источников или квитанции поправки.": "Read the source list or a correction receipt.",
+  "Проверьте параметры просмотра истории.": "Check the history view parameters.",
+  "Проверьте смещение и размер страницы 1–100.": "Check the offset and choose a page size between 1 and 100.",
+  "Квитанция поправки не найдена.": "Correction receipt not found.",
+  "Квитанция оригинала не найдена.": "Source receipt not found.",
+  "Укажите request_id длиной до 128 символов.": "Supply a request ID of up to 128 characters.",
+  "Проверьте версию квитанции поправки.": "Check the revision of the correction receipt.",
+  "Группа изменилась или содержит конфликт. Повторите предпросмотр.": "The batch changed or contains a conflict. Preview the corrections again.",
   "Нужен относительный путь внутри хранилища.": "Use a relative path inside the vault.",
   "Настройки персонализации нельзя использовать как источник отчёта.": "Personalization settings cannot be used as report sources.",
   "Проверьте настройки в разделе «Персонализация».": "Review your settings under Personalization.",

@@ -81,6 +81,8 @@ class ProjectEntrySources:
         return available
 
     def accepts(self, entry: Mapping[str, Any], title: str) -> bool:
+        if entry.get("author") == "system" and entry.get("provenance", {}).get("operation") == "promote_to_project":
+            return True
         if entry["manual"] or any(self._available(src) for src in entry["sources"]):
             return True
         self.warnings.add(f"«{title}» — основание автоматической записи требует сверки.")

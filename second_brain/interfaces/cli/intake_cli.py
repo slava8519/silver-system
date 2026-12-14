@@ -78,6 +78,8 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     triage = commands.add_parser("inbox-triage", help="показать вопросы владельцу со строками источников")
     for parser in (pending, rules, triage):
         _page_options(parser)
+    history = commands.add_parser("inbox-history", help="сверка, применение и отмена поправок из JSON на stdin")
+    retry = commands.add_parser("inbox-retry", help="техническое продолжение разбора по id и actions из JSON на stdin")
     apply = commands.add_parser("inbox-apply", help="применить разбор одного источника из JSON на stdin")
     resolve = commands.add_parser("inbox-resolve", help="вернуть один вопрос в работу с ответом владельца")
     resolve.add_argument("id")
@@ -85,7 +87,7 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     resolve.add_argument("--revision", help="прочитанная clarification_revision для исправления ответа")
     rule = commands.add_parser("inbox-rule", help="сохранить правило направления из JSON на stdin")
     for parser in (capture_text, capture_file, inbox, archive, preview, original, process, people, person, correct, evidence,
-                   pending, rules, triage, apply, resolve, rule):
+                   pending, rules, triage, apply, resolve, rule, history, retry):
         parser.set_defaults(intake=True)
 
 
@@ -119,7 +121,17 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
         archive_inbox,
     )
     from ...people.api import People, list_people
+    from ...vault.api import history_operation
 
+    if args.command in {"inbox-history", "inbox-retry"}:
+        data = json.load(sys.stdin)
+        if not isinstance(data, dict):
+            raise ValueError("Ожидался объект JSON на stdin.")
+        if args.command == "inbox-history":
+            return history_operation(root, data)
+        if not isinstance(data.get("actions"), list) or not all(isinstance(a, dict) for a in data["actions"]):
+            raise ValueError("Нужен список действий.")
+        return Batch(root).retry(data.get("id", ""), data["actions"])
     if args.command == "inbox-archive":
         return archive_inbox(root, apply=args.apply, limit=args.limit)
     if args.command == "inbox-text":
@@ -199,6 +211,7 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
     card = People(root).detail(person_id, personal=args.personal)
     selected_facts = (f for f in card["facts"] if not args.direction or f["direction"] == args.direction)
     page = brief.page(selected_facts, args.limit, args.offset)
+    card["sharedSummary"] = People.shared_summary(page["items"])
     displayed = []
     for fact in page["items"]:
         item = dict(fact)

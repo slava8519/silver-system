@@ -12,7 +12,7 @@ test("intakeViews composes inbox, people directory, and person views with shared
   const {doc, cleanup} = installDOM();
   try {
     const api = async endpoint => {
-      if (endpoint === "inbox") return {items: [], triageOpen: 2};
+      if (endpoint === "inbox") return {items: [], triageOpen: 2, technicalOpen: 1};
       if (endpoint.startsWith("people/context")) return {revision: "r1", owner: null, team: null};
       if (endpoint.startsWith("org/tree")) return {totalUnits: 0, roots: []};
       if (endpoint.startsWith("people?")) return {items: [{id: "p1", name: "Анна", path: "People/Anna.md"}], total: 1};
@@ -29,6 +29,7 @@ test("intakeViews composes inbox, people directory, and person views with shared
     await views.inbox(view, {params: new URLSearchParams(), vault: "V", binding: "b1", directions: []});
     assert.ok(view.querySelector(".inbox-capture"));
     assert.ok(view.textAll().includes("Вопросы владельцу · 2"));
+    assert.ok(view.textAll().includes("Технические проверки · 1"));
 
     view.replaceChildren();
     await views.people(view, {params: new URLSearchParams(), vault: "V", binding: "b1", directions: []});
@@ -175,6 +176,23 @@ test("openIntakeForm handles line selection, relink, revision mismatch, verbatim
   } finally {
     cleanup();
   }
+});
+
+test("technical Inbox retries show reason codes without soliciting owner answers", async () => {
+  const {doc, cleanup} = installDOM();
+  try {
+    const api = async () => ({
+      items: [{path:"Inbox/m.md", line:2, status:"open", revision:"r1", reason:"Карточка изменилась.",
+        retryable:true, reasonCode:"revision_conflict"}], total:1
+    });
+    const view = doc.createElement("div");
+    doc.body.append(view);
+    await batchViews(makeUI(doc, {api})).page(view, "V", "triage", new URLSearchParams());
+    assert.ok(view.textAll().includes("Техническая проверка ИИ"));
+    assert.ok(view.textAll().includes("revision_conflict"));
+    assert.equal(view.querySelector("form.batch-answer"), null);
+    assert.ok(!view.textAll().includes("добавьте недостающие сведения"));
+  } finally { cleanup(); }
 });
 
 test("batchViews handles rules coupled checkboxes, FormData submit, 409 conflict, and triage answers", async () => {

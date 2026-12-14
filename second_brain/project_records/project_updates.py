@@ -14,6 +14,7 @@ from ..core.project_layout import (
     SECTION_HEADINGS, HISTORY_MARKER, SECTION_END_MARKER, parse_layout,
     make_entry_row, scan_sections, projection, validate_entries,
 )
+from .event_coverage import EventCoverage
 from .project_render import StreamEdit
 
 
@@ -204,14 +205,16 @@ def read_record_updates(
         archives = [{"path": rel, "quarter": Path(rel).name[:7]} for rel in archive_reader.pointers(record, root=root)]
     if include_archived and archives:
         events.extend(archived_events(root, path, record, warnings=warnings, start=start, end=end))
-    if start or end:
-        events = [event for event in events if event["date"] and (not start or start <= event["date"])
-                  and (not end or event["date"] <= end)]
     if accept_entry is not None:
         if summary and not accept_entry(summary):
             summary = None
         desk_items = [item for item in desk_items if accept_entry(item)]
         events = [event for event in events if accept_entry(event)]
+    coverage = EventCoverage(limit, offset, include_archived)
+    coverage.collect(events, record["id"], path.relative_to(root).as_posix(), start, end)
+    if start or end:
+        events = [event for event in events if not event.get("splitParts") and event["date"] and (not start or start <= event["date"])
+                  and (not end or event["date"] <= end)]
     # New entries are inserted at the start of the section. A stable sort keeps
     # entry order for two events on the same date, including two undated events.
     events.sort(key=lambda event: event["date"] or "", reverse=True)
@@ -230,6 +233,7 @@ def read_record_updates(
 
     state_store.apply_revision(root, record)
     result = {
+        **coverage.result(int(bool(warnings))),
         **({"archives": archives} if archives else {}),
         "id": record["id"], "type": record["type"],
         "path": path.relative_to(root).as_posix(), "revision": record["revision"],
@@ -298,6 +302,15 @@ def _same(
         return False
 
 
+def _already_saved(edit: StreamEdit, entries: Sequence[dict[str, Any]], text: str) -> bool:
+    for entry in entries:
+        if _same(edit.root, entry, text, edit.actor, edit.date, edit.sources):
+            if edit.reported_on and entry.get("reportedOn") != edit.reported_on:
+                raise storage.ConflictError("Для сохранённого события уточните дату сообщения через историю.")
+            return True
+    return False
+
+
 def _check_independent_sources(
     root: Path, path: Path, record: Mapping[str, Any], sources: Sequence[Mapping[str, Any]],
     entries: Sequence[tuple[dict[str, Any], int, int]], hidden: set[int],
@@ -319,7 +332,7 @@ def _summary_status(
     edit: StreamEdit, record: Mapping[str, Any], summary: str, current: dict[str, Any] | None,
     events: Sequence[dict[str, Any]], *, ambiguous: bool, hidden: set[int], inbox: bool,
 ) -> str:
-    protected = (current["manual"] if current else
+    protected = ((current["manual"] or current.get("protected")) if current else
                  has_brief_history(edit.root, record, lines=record["body"].splitlines(), hidden=hidden))
     if edit.accepted and not protected:
         raise storage.ConflictError("У этой сводки нет ручной правки для согласования.")
@@ -335,17 +348,51 @@ def _summary_status(
     return "updated"
 
 
+def _validate_promotion(
+    root: Path, path: Path, record: Mapping[str, Any], promotion: Mapping[str, Any], actor: str, text: str | None,
+) -> None:
+    if promotion.get("operation") != "promote_to_project" or promotion.get("executedBy") != "system":
+        raise ValueError("Укажите основание выделения проекта.")
+    if actor != "system":
+        if (record["type"] != "project" or promotion.get("projectId") != record["id"]
+                or promotion.get("directionId") != record.get("direction")):
+            raise ValueError("Сверьте направление и проект для переноса записи.")
+        return
+    if (record["type"] != "direction" or promotion.get("directionId") != record["id"]
+            or not isinstance(promotion.get("projectId"), str) or promotion.get("copiedFrom")):
+        raise ValueError("Служебное событие должно относиться к направлению выделенного проекта.")
+    project_path = storage.find_record(root, promotion["projectId"])
+    project = storage.read_record(project_path)
+    if (project["type"] != "project" or project.get("direction") != record["id"]
+            or text != "Выделен проект " + storage.markdown_link(project["title"], project_path, path.parent) + "."):
+        raise ValueError("Служебное событие не соответствует выделенному проекту.")
+
+
 def apply_changes(
     root: Path, path: Path, record: Mapping[str, Any], *, actor: str, sources: Sequence[Mapping[str, Any]],
     date: str | None = None, text: str | None = None, summary: str | None = None,
     desk: str | None = None, inbox: bool = False, accepted: bool = False,
+    promotion: Mapping[str, Any] | None = None,
+    date_basis: Mapping[str, Any] | None = None,
+    reported_on: str | None = None, reported_basis: Mapping[str, Any] | None = None,
 ) -> tuple[str, str, dict[str, Any] | None, dict[str, Any] | None]:
-    if actor not in ("ai", "manual") or (text is None and summary is None and desk is None):
+    system_event = (actor == "system" and promotion is not None and text is not None
+                    and not sources and date is None and summary is None and desk is None)
+    if (actor not in ("ai", "manual") and not system_event) or (text is None and summary is None and desk is None):
         raise ValueError("Укажите событие, пункт «На столе» или сводку и автора записи.")
+    if promotion is not None:
+        _validate_promotion(root, path, record, promotion, actor, text)
     sources = _sources(root, sources, actor)
     date = validate_due(date)
     if date and actor == "ai":
-        evidence.require_event_date(date, sources)
+        evidence.require_event_date(date, sources, date_basis, root=root)
+    reported_on = validate_due(reported_on)
+    if reported_on:
+        if text is None and desk is None:
+            raise ValueError("Укажите запись, к которой относится дата сообщения.")
+        evidence.require_event_date(reported_on, sources, reported_basis, root=root)
+    elif reported_basis is not None:
+        raise ValueError("Для основания сообщения нужна дата сообщения.")
     entries_state = load_entries_state(root, record)
     sections, entries, hidden = parse_layout(record, strict=True, root=root, state_entries=entries_state)
     _check_independent_sources(root, path, record, sources, entries, hidden)
@@ -357,7 +404,8 @@ def apply_changes(
     events.extend(archived_events(root, path, record))
     status = "unchanged"
     stamp = datetime.now(timezone.utc).isoformat()
-    edit = StreamEdit(root, path, actor, date, sources, accepted, stamp, newline)
+    edit = StreamEdit(root, path, actor, date, sources, accepted, stamp, newline, promotion, date_basis,
+                      reported_on, reported_basis)
     changes = {}
     if summary is not None:
         summary = validate_entry_text(summary)
@@ -369,13 +417,13 @@ def apply_changes(
         desk = validate_entry_text(desk)
         if "desk" in sections and sections["desk"] is None:
             raise storage.ConflictError("В карточке несколько разделов «На столе». Уточните заголовки в Markdown.")
-        if not any(_same(root, entry, desk, actor, date, sources) for entry in desk_entries):
+        if promotion or not _already_saved(edit, desk_entries, desk):
             changes["desk"] = desk
     if text is not None:
         text = validate_entry_text(text)
         if "event" in sections and sections["event"] is None:
             raise storage.ConflictError("В карточке несколько разделов «Последнее». Уточните заголовки в Markdown.")
-        if not any(_same(root, entry, text, actor, date, sources) for entry in events):
+        if promotion or not _already_saved(edit, events, text):
             changes["event"] = text
     if not changes:
         return body, status, None, None
@@ -383,8 +431,12 @@ def apply_changes(
     body, next_entries = edit.render(record, changes, sections, entries, entries_state)
     brief_change: dict[str, Any] | None = None
     if "brief" in changes:
-        previous = None if not current else {k: current[k] for k in ("text", "author", "sources", "date")}
+        previous = None if not current else {k: current[k] for k in (
+            "text", "author", "sources", "date", "protected", "provenance", "acceptedByOwner", "dateEvidence"
+        ) if k in current}
         brief_change = {"before": previous, "after": summary, "actor": actor, "updated": stamp}
+        if promotion:
+            brief_change.update(provenance=dict(promotion), protected=True)
         if accepted:
             brief_change.update(acceptedByOwner=True, acceptedManualRevision=record["revision"])
     return body, status, brief_change, next_entries
@@ -403,10 +455,13 @@ def _apply(
 def prepare_inbox_update(
     root: Path, path: Path, record: Mapping[str, Any], *, source: Mapping[str, Any], date: str | None = None,
     text: str | None = None, summary: str | None = None, desk: str | None = None,
+    additional_sources: Sequence[Mapping[str, Any]] = (), date_basis: Mapping[str, Any] | None = None,
+    reported_on: str | None = None, reported_basis: Mapping[str, Any] | None = None,
 ) -> tuple[str, str, dict[str, Any] | None, dict[str, Any] | None]:
     """Prepare body changes and structured state updates under the importer's lock."""
-    return apply_changes(root, path, record, actor="ai", sources=[source], date=date, text=text,
-                          summary=summary, desk=desk, inbox=True)
+    return apply_changes(root, path, record, actor="ai", sources=[source, *additional_sources], date=date, text=text,
+                         summary=summary, desk=desk, inbox=True, date_basis=date_basis,
+                         reported_on=reported_on, reported_basis=reported_basis)
 
 
 def inbox_update(
@@ -448,7 +503,9 @@ def _publish_stream_write(
 def write_update(
     root: Path | str, card_id: str, *, field: str, text: str, revision: str, actor: str = "ai",
     sources: list[dict[str, Any]] | None = None, date: str | None = None,
-    accepted_manual_revision: str | None = None,
+    accepted_manual_revision: str | None = None, promotion: Mapping[str, Any] | None = None,
+    date_basis: Mapping[str, Any] | None = None,
+    reported_on: str | None = None, reported_basis: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     if field not in SECTION_HEADINGS or (field == "brief" and date is not None):
         raise ValueError("Выберите brief, desk или event. Дата указывается для события или пункта «На столе».")
@@ -462,7 +519,8 @@ def write_update(
         body, _, brief_change, entries_state = apply_changes(
             root, path, record, actor=actor, sources=[] if sources is None else sources,
             date=date, accepted=accepted, summary=text if field == "brief" else None,
-            desk=text if field == "desk" else None, text=text if field == "event" else None,
+            desk=text if field == "desk" else None, text=text if field == "event" else None, promotion=promotion,
+            date_basis=date_basis, reported_on=reported_on, reported_basis=reported_basis,
         )
         if body == record["body"] and brief_change is None and entries_state is None:
             return read_record_updates(root, path, record)

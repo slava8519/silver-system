@@ -40,6 +40,7 @@ def people_person_action(root: Path, action: str, args: dict[str, Any]) -> dict[
         card = people_api.People(root).detail(require_str(args, "id"), personal=personal)
         facts = (f for f in card["facts"] if not direction or f["direction"] == direction)
         page = brief.page(facts, limit, offset)
+        card["sharedSummary"] = people_api.People.shared_summary(page["items"])
         displayed: list[dict[str, Any]] = []
         for fact in page["items"]:
             item = dict(fact)

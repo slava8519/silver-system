@@ -22,6 +22,7 @@ description: Задачи, планы, Гант, OKR. Готовность, ве
 - [Состав, статусы, проекты, поиск и создание](references/plans.md). Число задач даёт `plan_read(action="summary")`.
 - [Сроки и история](references/schedule.md), [зависимости](references/dependencies.md), [Гант и ручные правки](references/gantt.md), [закрытие и каскад](references/cycles.md).
 - [Оценка готовности](references/readiness-estimates.md), [цели и КР](references/okr.md), [изменение весов, условий и участия](references/okr-progress.md).
+- [История и сводка самостоятельного КР](references/gantt.md#кр-вне-плана) по его ID без `plan_id`. Для задачи в нескольких планах используй одну карточку работы.
 - [Моя команда](../brain-person/references/teams.md) через `people_read(action="owner_context")`, [все сводки и истории](../brain-vault/SKILL.md#обнови-все-сводки-и-истории).
 
 Перед записью сверь правила операции и ревизию. При неясном результате сверь запись без повтора. Для изменения дат и каскада обязателен предпросмотр. Поля `actor` и `owner_confirmed` сами по себе не подтверждают согласие владельца.

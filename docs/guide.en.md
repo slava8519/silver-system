@@ -1,7 +1,7 @@
 ---
 type: doc
 schema_version: 1
-updated: 2026-12-14
+updated: 2026-12-15
 status: active
 ---
 
@@ -349,6 +349,14 @@ Ask Codex, **“In local/OKRLab, what database recovery time did Маяк achiev
 ## Add material to Inbox
 
 Open **Inbox**, paste your text, optionally enter a title, then choose **Save text**. Use **Choose files** or drag documents and images into the form. Paste a screenshot with `⌘V` or `Ctrl+V`. The receipt gives its exact vault path. [Open Inbox](http://127.0.0.1:8766/#inbox)
+
+Ask your assistant to review related tasks, projects, key results and plans when processing Inbox. It checks which cards a decision affects and proposes a summary for each that needs one. Review updates the history of linked work automatically. A meeting heading dated `2026-12-14` can establish the date of a decision made in that meeting. An earlier incident discussed there needs its own evidence. Check the undated count alongside any weekly results.
+
+Ask **“What happened this week?”** and **“What did we hear about this week?”** separately. An event in December may first be reported in January. Each date needs its own evidence. Ask the assistant to split a combined entry into individual facts. The original stays in the full history and only the individual facts count in period results. For a missed phrase on a previously reviewed line, ask the assistant to check the exact excerpt against existing facts before adding anything.
+
+If a speaker says “we agreed on the volume yesterday” at a meeting on 1 January 2027, the assistant can verify the decision date as `2026-12-31`. Ask to see both the statement and the dated heading. A key result in another direction can receive a history entry and a summary update when its context links to the source project and both directions allow the change.
+
+Open **Inbox → Inbox history** to inspect processed sources. Ask “Preview which dates, authors and links can be recovered from processed material. Leave the records unchanged.” Check the [preview and exceptions](../.agents/skills/brain-intake/references/queue.md#восстановление-разобранного). After applying a correction, keep its request ID and receipt revision to undo it. A later edit to an affected card will trigger a conflict.
 
 Text is saved as Markdown. Files retain their original format. A different file with the same name receives a numbered filename. If previously processed content is uploaded again, the receipt identifies its saved original. The dashboard accepts up to 1 MiB per pasted text and 32 MiB per file. Items wait for **process all new items** in Codex. You can also ask Codex to capture the material using `inbox-text` (stdin, optional `--title`) or `inbox-file "path to file"`.
 

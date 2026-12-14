@@ -29,13 +29,35 @@ class ContractTest(unittest.IsolatedAsyncioTestCase):
                 handlers = build_tool_handlers(vault, default_lang=None, effective_lang=lambda: "ru",
                                                server_diagnostics=dict, open_web=dict)
                 self.assertEqual(set(handlers), {t["name"] for t in live})
-                self.assertEqual((len(handlers), len(ACTIONS), sum(map(len, ACTIONS.values()))), (23, 18, 169))
+                self.assertEqual((len(handlers), len(ACTIONS), sum(map(len, ACTIONS.values()))), (23, 18, 178))
                 for name, actions in ACTIONS.items():
                     for action in actions:
                         self.assertIn(classify(name, {"action": action}), ("read", "write"))
                 self.assertEqual(len((await client.list_resources()).resources), 4)
                 self.assertEqual(len((await client.list_resource_templates()).resourceTemplates), 5)
                 self.assertEqual(len((await client.list_prompts()).prompts), 6)
+
+    def test_period_selection_is_read_only_for_both_report_tools(self) -> None:
+        schemas = {row["name"]: row["inputSchema"] for row in reviewed_catalog()}
+        for name in ("report_read", "report_manage"):
+            field = schemas[name]["properties"]["date_field"]
+            self.assertEqual(field["default"], "event")
+            self.assertEqual(field["enum"], ["event", "reported"])
+            for clock in field["enum"]:
+                self.assertEqual(classify(name, {"action": "period_events", "date_field": clock}), "read")
+
+    def test_inbox_recovery_effects_do_not_depend_on_arguments(self) -> None:
+        for action in ("history_sources", "history_preview", "history_receipt"):
+            for name in ("inbox_read", "inbox_manage"):
+                with self.subTest(name=name, action=action):
+                    self.assertEqual(classify(name, {"action": action, "revision": "r", "apply": True}), "read")
+        for action in ("history_apply", "history_undo", "retry"):
+            with self.subTest(action=action):
+                self.assertEqual(classify("inbox_manage", {"action": action, "apply": False}), "write")
+                with self.assertRaises(ValueError):
+                    classify("inbox_read", {"action": action})
+                with self.assertRaises(ValueError):
+                    classify("inbox_manage", {"action": action, "dry_run": True})
 
     def test_new_fields_or_unclassified_actions_fail_closed(self) -> None:
         for addition in ("action", "field"):
