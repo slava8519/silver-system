@@ -12,6 +12,7 @@ from ..core import evidence, state_store, storage
 from ..core.text_utils import require_line
 from ..planning.api import Gantt, GanttGroups, group_card_id, validate_due, work_events
 from ..project_records import api as streams
+from .event_sources import confirmed_message_basis
 from .linked_targets import STREAMS, LinkedTargets, identity
 from .routing import Routing
 
@@ -41,6 +42,8 @@ def _marker(event: dict[str, Any]) -> dict[str, Any]:
     data = [event["text"], event.get("date"), event.get("author"), refs]
     if event.get("dateEvidence"):
         data.append(event["dateEvidence"])
+    if event.get("reportedOn"):
+        data.extend((event["reportedOn"], event.get("reportedEvidence")))
     return {"entry": _entry_id(event), "digest": hashlib.sha256(json.dumps(data).encode()).hexdigest()}
 
 
@@ -59,6 +62,12 @@ def _verified(root: Path, fact: dict[str, Any]) -> dict[str, Any]:
     result["date"] = validate_due(fact.get("date"))
     if result["date"]:
         evidence.require_event_date(result["date"], result["sources"], result.get("date_basis"), root=root)
+    if result.get("reported_on") is not None:
+        day = validate_due(result["reported_on"])
+        if day:
+            result["reported_basis"] = confirmed_message_basis(root, day, result["sources"], result.get("reported_basis"))
+    elif result.get("reported_basis") is not None:
+        raise ValueError("Для основания сообщения нужна дата сообщения.")
     return result
 
 
@@ -101,6 +110,8 @@ class _Card:
             data["date"] = fact["date"]
             if fact.get("date_basis"):
                 data["date_basis"] = fact["date_basis"]
+            if fact.get("reported_on"):
+                data.update(reported_on=fact["reported_on"], reported_basis=fact.get("reported_basis"))
         if entry_id:
             data["entryId"] = entry_id
         if self.stream:
@@ -150,23 +161,33 @@ class _Card:
         if len(event["sources"]) + len(additional) > 8:
             raise ValueError("У события уже исчерпан лимит в восемь источников.")
         basis = event.get("dateEvidence")
+        combined = [*event["sources"], *additional]
         if date and fact.get("date_basis") and not basis:
-            basis = remap_event_basis(fact["date_basis"], fact["sources"], [*event["sources"], *additional])
+            basis = remap_event_basis(fact["date_basis"], fact["sources"], combined)
+        reported_on = event.get("reportedOn") or fact.get("reported_on")
+        reported_basis = event.get("reportedEvidence")
+        if not event.get("reportedOn") and fact.get("reported_basis"):
+            reported_basis = remap_event_basis(fact["reported_basis"], fact["sources"], combined)
         if self.stream:
             path, before, record, header = streams.load_stream_card(self.root, self.id)
             entries = streams.load_entries_state(self.root, record)
             if identifier not in entries or record["revision"] != row["revision"]:
                 raise storage.ConflictError("Событие отсутствует в рабочей версии карточки.")
             sources = [*entries[identifier]["sources"], *(streams.verify_source(self.root, ref) for ref in additional)]
-            body, state = streams.redate_event(self.root, path, record, entries, identifier, date, sources, date_basis=basis)
+            body, state = streams.redate_event(
+                self.root, path, record, entries, identifier, date, sources, date_basis=basis,
+                reported_on=reported_on, reported_basis=reported_basis,
+            )
             target, old, updated = state_store.prepare_domains(self.root, self.kind, self.id, {"entries": state})
             storage.publish_transaction(self.root, [(path, before, header + body.encode()), (target, old, updated, path)])
             row = self.read()
         else:
-            merged = {"date": date, "date_basis": basis, "sources": [*event["sources"], *additional]}
+            merged = {"date": date, "date_basis": basis, "sources": combined,
+                      "reported_on": reported_on, "reported_basis": reported_basis}
             row = self.edit(row, merged, "latest", event["text"], entry_id=identifier)
         saved = [e for e in row["latest"] if _entry_id(e) == identifier]
         if (len(saved) != 1 or saved[0]["text"] != event["text"] or saved[0]["date"] != date
+                or saved[0].get("reportedOn") != reported_on or saved[0].get("reportedEvidence") != reported_basis
                 or not all(any(_same_source(s, ref) for s in saved[0]["sources"])
                            for ref in (*event["sources"], *additional))):
             raise _FailedCheck("Не удалось подтвердить исходное событие со всеми основаниями.")
@@ -188,6 +209,8 @@ def _locate(
     if len(matches) != 1:
         raise storage.ConflictError("У события нет однозначного совпадения по тексту и источнику.")
     event = matches[0]
+    if event.get("splitParts"):
+        raise storage.ConflictError("Событие разделено. Обновляйте его отдельные части.")
     if reserved and (event.get("manual") or event.get("deleted") or _marker(event) != reserved
                      or fact.get("same_as") is not True and not _matches(event, text, fact)):
         raise storage.ConflictError("Сохранённое событие изменено. Проверьте историю.")
@@ -198,7 +221,19 @@ def _locate(
             evidence.resolve_source(card.root, source, allow_originals=True, bind_section=card.stream)
     if event.get("date") and fact["date"] and event["date"] != fact["date"]:
         raise storage.ConflictError("У события уже указана другая дата.")
+    if event.get("reportedOn") and fact.get("reported_on") and event["reportedOn"] != fact["reported_on"]:
+        raise storage.ConflictError("У сообщения уже указана другая дата.")
     return event
+
+
+def _summary_dates(current: dict[str, Any], entries: list[dict[str, Any]]) -> list[str]:
+    """A message header shared with the summary is not the day of the underlying fact."""
+    refs = current.get("sources", [])
+    for entry in entries:
+        if (entry.get("reportedOn") and refs and len(refs) == len(entry["sources"])
+                and all(_same_source(old, ref) for old, ref in zip(entry["sources"], refs))):
+            return [entry["date"]] if entry.get("date") else []
+    return [day for ref in refs for day in evidence.date_spans(ref["quote"]).values()]
 
 
 def _summary(
@@ -222,7 +257,7 @@ def _summary(
         visible = work_events(card.root, card.plan, card.kind, card.id, limit=1, offset=0)
         others.extend(item for item in visible["items"] if not _matches(item, fact["text"], fact))
     day = fact["date"]
-    dates = [d for source in current.get("sources", []) for d in evidence.date_spans(source["quote"]).values()]
+    dates = _summary_dates(current, row["latest"])
     if (any(item.get("date") and item["date"] > (day or "") for item in others)
             or current.get("text") and (not day or not dates or max(dates) >= day or any(
                 not item.get("date") or item["date"] >= day for item in others))):
@@ -302,23 +337,28 @@ def _sync(
     additional = [source for source in fact["sources"] if event
                   and not any(_same_source(previous, source) for previous in event["sources"])]
     restore_date = bool(event and not event["date"] and fact["date"] and fact.get("recovering"))
+    restore_report = bool(event and not event.get("reportedOn") and fact.get("reported_on"))
     if target.get("revision") not in (None, row["revision"]):
         proposed = target.get("summary") or (fact.get("summary") if not routes.origin else None)
-        if not (event or linked) or restore_date or additional or proposed and (row.get("brief") or {}).get("text") != proposed:
+        if (not (event or linked) or restore_date or restore_report or additional
+                or proposed and (row.get("brief") or {}).get("text") != proposed):
             raise storage.ConflictError("Карточка изменилась. Перечитайте её перед записью.")
     if not event and linked:
         result["history"] = "linked"
     elif not event:
         row = card.edit(row, fact, "latest", text)
         event = _locate(card, row, fact, text)
-        if not event or event["date"] != fact["date"]:
+        if (not event or event["date"] != fact["date"] or event.get("reportedOn") != fact.get("reported_on")
+                or event.get("reportedEvidence") != fact.get("reported_basis")):
             raise _FailedCheck("Не удалось проверить новое событие и его дату.")
         result.update(history="added")
-    elif additional or restore_date:
+    elif additional or restore_date or restore_report:
         date = fact["date"] if restore_date else event.get("date")
         row, event = card.corroborate(row, event, additional, date, fact)
         if restore_date:
             result.update(date_restored=date)
+        if restore_report:
+            result.update(reported_on_restored=event["reportedOn"])
         result.update(sources_added=len(additional))
     if event:
         if _entry_id(event) and not event.get("manual") and not event.get("protected") and event.get("author") == "ai":

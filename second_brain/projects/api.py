@@ -12,6 +12,7 @@ from .direction_overview import direction_overview as direction_overview
 from .direction_overview import is_closed_project_status as is_closed_project_status
 from .direction_overview import project_status_group as project_status_group
 from .event_dates import set_event_date as set_event_date
+from .event_split import split_event as split_event
 from .project_activity import ProjectActivity as ProjectActivity
 from .project_feedback import ProjectFeedback as ProjectFeedback
 from .project_gantt import ProjectGantt as ProjectGantt
@@ -58,6 +59,7 @@ __all__ = [
     "refresh_projects",
     "resolve_item",
     "set_event_date",
+    "split_event",
     "unpackaged_activity",
     "validate_entry_text",
     "verify_source",

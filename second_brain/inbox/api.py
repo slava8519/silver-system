@@ -12,6 +12,13 @@ from .capture import Capture as Capture
 from .capture import CaptureTooLarge as CaptureTooLarge
 from .capture import MAX_FILE_BYTES as MAX_FILE_BYTES
 from .capture import MAX_TEXT_BYTES as MAX_TEXT_BYTES
+from .event_sources import event_sources as event_sources
+from .event_sources import confirmed_message_basis as confirmed_message_basis
+from .fragments import register_fragment_refs as register_fragment_refs
+from .fragments import fragment_rows as fragment_rows, recover_fragment as recover_fragment
+from .intake_history import journal as journal, validated_targets as validated_targets
+from .event_sources import fragment_log as fragment_log, quotes_overlap as quotes_overlap
+from .linked_history import sync_fact as sync_fact
 from .event_sources import confirmed_date_basis as confirmed_date_basis
 from .event_sources import calendar_witnesses as calendar_witnesses
 from .event_sources import additional_event_source as additional_event_source
@@ -56,7 +63,8 @@ __all__ = [
     "Routing",
     "additional_event_source",
     "calendar_witnesses",
-    "confirmed_date_basis",
+    "confirmed_date_basis", "confirmed_message_basis", "fragment_rows", "recover_fragment", "register_fragment_refs",
+    "event_sources", "journal", "sync_fact", "validated_targets", "fragment_log", "quotes_overlap",
     "apply_chunk",
     "archive_copy_enabled",
     "archive_inbox",

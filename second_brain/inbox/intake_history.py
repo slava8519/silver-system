@@ -12,7 +12,7 @@ from .inbox import Inbox
 from .routing import Routing
 from .receipt_authors import clarification_authors
 from .receipt_routes import receipt_routes
-from .event_sources import event_sources, verify_event_visibility
+from .event_sources import event_sources, fragment_log, quotes_overlap, verify_event_visibility
 from .inbox_core import read_journal
 from ..project_records.api import load_entries_state, load_stream_card, verify_source
 from .recovery_store import Row, digest, encode, snapshot, changes, paired_cards, paired_rows
@@ -43,11 +43,11 @@ def completed_steps(jobs: dict[str, Row]) -> Iterator[tuple[Row, Row]]:
                 yield job["actions"][index], result
 
 
-def _fact_id(source: str, action: Row) -> str:
+def intake_fact_id(source: str, action: Row) -> str:
     return digest(encode([source, action["line"], action["quote"], action.get("fact_key")]))
 
 
-def _targets(action: Row) -> list[Row]:
+def validated_targets(action: Row) -> list[Row]:
     targets = action.get("targets", [])
     if not isinstance(targets, list) or len(targets) > 50:
         raise ValueError("Укажите до 50 адресатов факта.")
@@ -80,7 +80,8 @@ def _evidence_location(root: Path, source: str, action: Row, cache: dict[str, li
         if len(matches) == 1 and matches[0].get("entryId"):
             row = matches[0]
             return {"entryId": row["entryId"], "date": row["date"], "author": row["author"],
-                    **({"dateEvidence": row["dateEvidence"]} if row.get("dateEvidence") else {}),
+                    **{k: row[k] for k in ("dateEvidence", "reportedOn", "reportedEvidence",
+                                           "splitParts", "splitFrom", "splitKey") if k in row},
                     "protected": bool(row.get("protected") or row["manual"])}
     except (ValueError, FileNotFoundError):
         pass
@@ -102,9 +103,10 @@ def evidence_rows(root: Path, source: str) -> Iterator[Row]:
                 route = routes.get(step["eventId"])
                 if route:
                     action = {**action, "project": route["cardId"], "direction": route["direction"]}
-                yield {"kind": kind, "eventId": step["eventId"], "factId": _fact_id(source, action),
+                yield {"kind": kind, "eventId": step["eventId"], "factId": intake_fact_id(source, action),
                        "cardId": action.get("project") or action["direction"], "line": step["line"],
                        "initialDate": action.get("date"), "direction": action["direction"],
+                       **({"initialReportedOn": action["reported_on"]} if action.get("reported_on") else {}),
                        **_evidence_location(root, source, action, cache),
                        **({"previousCardId": route["previousCardId"]} if route else {})}
             elif kind in ("context", "triage"):
@@ -114,7 +116,7 @@ def evidence_rows(root: Path, source: str) -> Iterator[Row]:
         yield {"kind": "clarification", **row}
 
 
-def _sync(root: Path, fact: Row) -> Row:
+def project_fact(root: Path, fact: Row) -> Row:
     from .linked_history import sync_fact
 
     result = sync_fact(root, fact)
@@ -143,17 +145,20 @@ def _saved_fact(root: Path, source: str, action: Row, options: Row) -> Row:
     if len(matches) != 1:
         raise storage.ConflictError("Нет однозначной действующей записи. Сверьте архив, перенос и ручные правки.")
     entry_id, entry = matches[0]
+    if entry.get("splitParts"):
+        raise storage.ConflictError("Событие разделено. Укажите отдельный факт вместо исходной записи.")
     refs = [dict(verify_source(root, ref)) for ref in entry["sources"]]
     verify_event_visibility(root, refs)
-    return {"fact_id": _fact_id(source, action), "text": text, "date": entry.get("date"),
-            "date_basis": entry.get("dateEvidence"), "sources": refs, "targets": _targets(options),
+    return {"fact_id": intake_fact_id(source, action), "text": text, "date": entry.get("date"),
+            "date_basis": entry.get("dateEvidence"), "sources": refs, "targets": validated_targets(options),
+            "reported_on": entry.get("reportedOn"), "reported_basis": entry.get("reportedEvidence"),
             "origin_id": origin, "origin_entry_id": entry_id, "direction": action["direction"]}
 
 
 def project_step(root: Path, source: str, action: Row, step: Row, override: Row | None = None) -> Row:
     fact = _saved_fact(root, source, action, override if override is not None else action)
     fact["recovering"] = override is not None
-    result = _sync(root, fact)
+    result = project_fact(root, fact)
     for card in result["items"]:
         if card["id"] == fact["origin_id"] and override is None:
             card["summary"] = step.get("summaryStatus", card["summary"])
@@ -169,6 +174,8 @@ def _current_destination(root: Path, source: str, event: str, recorded: Row) -> 
 
 def _corroborate(root: Path, source: str, options: Row) -> Row:
     reference = options["same_as"]
+    if options.get("reported_on") is not None or options.get("reported_basis") is not None:
+        raise ValueError("Для даты отдельного сообщения нужна собственная запись без same_as.")
     if not isinstance(reference, dict) or set(reference) != {"source_id", "event_id"}:
         raise ValueError("Для same_as укажите source_id и event_id предыдущего решения.")
     prior, event = required(reference, "source_id"), required(reference, "event_id")
@@ -199,7 +206,7 @@ def _corroborate(root: Path, source: str, options: Row) -> Row:
     if options.get("date") and options["date"] != fact["date"]:
         raise storage.ConflictError("Даты не совпадают. Сначала уточните дату прежней записи.")
     # Verify the original entry before allowing attribution to any other card.
-    _sync(root, {**fact, "targets": []})
+    project_fact(root, {**fact, "targets": []})
     origin = fact.pop("origin_id")
     if kind == "project":
         fact["corroborating_project_id"] = origin
@@ -211,7 +218,7 @@ def _corroborate(root: Path, source: str, options: Row) -> Row:
     for ref in refs:
         if not any(all(s[k] == ref[k] for k in ("id", "line", "quote")) for s in fact["sources"]):
             fact["sources"].append(ref)
-    return {**_sync(root, fact), "eventId": event, "line": options["line"], "sameAs": reference}
+    return {**project_fact(root, fact), "eventId": event, "line": options["line"], "sameAs": reference}
 
 
 def sync_intake(root: Path, result: Row) -> Row:
@@ -250,7 +257,7 @@ def _project_job(stage: Path, source: str, saved: Row) -> Row:
             item = (_corroborate(stage, source, action) if corroborate
                     else project_step(stage, source, action, step))
         except (ValueError, FileNotFoundError) as error:
-            item = {"eventId": step.get("eventId"), "line": action["line"], "factId": _fact_id(source, action),
+            item = {"eventId": step.get("eventId"), "line": action["line"], "factId": intake_fact_id(source, action),
                     "status": "needs_review", "reason": str(error)}
         items.append(item)
     review = sum(1 for item in items if item.get("status") == "needs_review"
@@ -276,6 +283,9 @@ def _context(root: Path, source: str, jobs: dict[str, Row], options: Row) -> Row
     if any(line == s["line"] for name, job in jobs.items() if ":" in name and not name.startswith("window:")
            for s in job["steps"].values()):
         raise storage.ConflictError("Нельзя менять фрагмент, ранее рассмотренный владельцем.")
+    for used in fragment_log(root, source).values():
+        if used["line"] == line and quotes_overlap(Inbox(root).evidence(source, line)["text"], quote, used["quote"]):
+            raise storage.ConflictError("Цитата уже использована при повторной сверке. Проверьте связанные записи.")
     if "same_as" in options:
         return _corroborate(root, source, options)
     if any("same_as" in a for a, s in completed_steps(jobs) if s["line"] == line):
@@ -285,12 +295,13 @@ def _context(root: Path, source: str, jobs: dict[str, Row], options: Row) -> Row
     rule = next((r for r in Routing(root).rules() if r["direction"] == direction), None)
     if not rule or not any("event" in rule[k] for k in ("project_fields", "direction_fields")):
         raise ValueError("Правило не разрешает добавлять события.")
-    targets = _targets(options)
+    targets = validated_targets(options)
     if not targets:
         raise ValueError("Укажите подтверждённые карточки для пропущенного факта.")
     refs, info = event_sources(root, {"id": source}, options)
-    return _sync(root, {"fact_id": _fact_id(source, options), "text": options.get("text") or quote,
+    return project_fact(root, {"fact_id": intake_fact_id(source, options), "text": options.get("text") or quote,
                         "date": options.get("date"), "date_basis": info.get("dateEvidence"),
+                        "reported_on": info.get("reportedOn"), "reported_basis": info.get("reportedEvidence"),
                         "sources": refs, "direction": direction, "targets": targets})
 
 

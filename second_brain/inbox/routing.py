@@ -43,6 +43,19 @@ _POSSIBLE_STATUS = re.compile(
     r"может\s+стать|if|unless|would|will|provided\s+that)\b", re.I)
 
 
+def _event_signature(fields: list[Any], refs: list[dict[str, Any]], date_info: dict[str, Any]) -> str:
+    """Keep earlier receipts replayable when there is no separate message date."""
+    sign_fields = fields.copy()
+    if len(refs) > 1:
+        sign_fields.append(refs[1:])
+    if "dateEvidence" in date_info:
+        sign_fields.append(json.dumps(date_info["dateEvidence"], sort_keys=True))
+    if date_info.get("reportedOn"):
+        sign_fields.append(json.dumps({"reportedOn": date_info["reportedOn"],
+                                       "reportedEvidence": date_info.get("reportedEvidence")}, sort_keys=True))
+    return bytes_digest(json.dumps(sign_fields).encode())
+
+
 def _check_field_excerpt(value: str, quote: str, line: str, field: str) -> bool:
     """Check every selected occurrence against the full sentence that contains it."""
     term = value.strip()
@@ -267,11 +280,7 @@ class Routing:
         event_key = bytes_digest(json.dumps(identity).encode())
         prefix = f"# inbox-event {event_key} ".encode()
         sign_fields = [action["direction"], date, text, summary]
-        if len(refs) > 1:
-            sign_fields.append(refs[1:])
-        if "dateEvidence" in date_info:
-            sign_fields.append(json.dumps(date_info["dateEvidence"], sort_keys=True))
-        signature = bytes_digest(json.dumps(sign_fields).encode())
+        signature = _event_signature(sign_fields, refs, date_info)
         result = {"eventId": event_key, "path": path.relative_to(self.root).as_posix(), "dateInfo": date_info}
         expected = action["expected_revision"]
         replay = replayed(self.root, record, before, header, "event", event_key, prefix, signature, expected, event=True)
@@ -288,6 +297,7 @@ class Routing:
         body, state, brief_change, entries_state = prepare_inbox_update(
             self.root, path, record, source=refs[0], additional_sources=refs[1:], date=date,
             date_basis=date_info.get("dateEvidence"), text=text,
+            reported_on=date_info.get("reportedOn"), reported_basis=date_info.get("reportedEvidence"),
             summary=summary if allow_summary else None,
         )
         if summary and not allow_summary:
@@ -328,11 +338,7 @@ class Routing:
         event_key = bytes_digest(json.dumps(identity).encode())
         prefix = f"# inbox-event {event_key} ".encode()
         sign_fields = [direction_id, kind, date, text, summary]
-        if len(refs) > 1:
-            sign_fields.append(refs[1:])
-        if "dateEvidence" in date_info:
-            sign_fields.append(json.dumps(date_info["dateEvidence"], sort_keys=True))
-        signature = bytes_digest(json.dumps(sign_fields).encode())
+        signature = _event_signature(sign_fields, refs, date_info)
         result = {"eventId": event_key, "path": path.relative_to(self.root).as_posix(), "dateInfo": date_info}
         expected = action["expected_revision"]
         replay = replayed(self.root, record, before, header, "event", event_key, prefix, signature, expected, event=True)
@@ -349,12 +355,14 @@ class Routing:
         if is_desk:
             body, state, brief_change, entries_state = prepare_inbox_update(
                 self.root, path, record, source=refs[0], additional_sources=refs[1:], date=date,
+                reported_on=date_info.get("reportedOn"), reported_basis=date_info.get("reportedEvidence"),
                 date_basis=date_info.get("dateEvidence"), desk=text,
             )
         else:
             allow_summary = "summary" in rule["direction_fields"]
             body, state, brief_change, entries_state = prepare_inbox_update(
                 self.root, path, record, source=refs[0], additional_sources=refs[1:], date=date,
+                reported_on=date_info.get("reportedOn"), reported_basis=date_info.get("reportedEvidence"),
                 date_basis=date_info.get("dateEvidence"), text=text,
                 summary=summary if allow_summary else None,
             )

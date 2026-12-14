@@ -167,6 +167,7 @@ def _add_analytics_capture_commands(commands: argparse._SubParsersAction[argpars
     pevents.add_argument("--start", required=True, metavar="YYYY-MM-DD")
     pevents.add_argument("--end", required=True, metavar="YYYY-MM-DD")
     pevents.add_argument("--direction", metavar="ID")
+    pevents.add_argument("--date-field", choices=("event", "reported"), default="event")
     pevents.add_argument("--no-directions", action="store_true", help="исключить события карточек направлений")
     pevents.add_argument("--no-projects", action="store_true", help="исключить события проектов")
     pevents.add_argument("--include-desk", action="store_true", help="добавить открытые пункты «На столе»")
@@ -292,6 +293,7 @@ def _run_analytics_cli(root: Path, args: argparse.Namespace) -> tuple[bool, Any]
             include_directions=not args.no_directions,
             include_projects=not args.no_projects,
             include_desk=args.include_desk,
+            date_field=args.date_field,
             limit=args.limit,
             offset=args.offset,
         )

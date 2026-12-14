@@ -12,13 +12,14 @@ from .mcp_excerpts import (
 )
 
 
-_ATTRIBUTION = ("author", "manual", "protected", "provenance", "acceptedByOwner", "dateEvidence")
+_ATTRIBUTION = ("author", "manual", "protected", "provenance", "acceptedByOwner", "dateEvidence",
+                "reportedOn", "reportedEvidence", "splitParts", "splitFrom", "splitKey")
 
 
 def compact_entry_sources(entry: Mapping[str, Any], *, include_identity: bool = False) -> list[dict[str, Any]]:
     """Two excerpts on one line may be the expression and anchor of a single date."""
     return compact_sources(entry.get("sources", []), include_identity=include_identity,
-                           preserve_indices=entry.get("dateEvidence") is not None)
+                           preserve_indices=bool(entry.get("dateEvidence") or entry.get("reportedEvidence")))
 
 
 def _compact_update_entry(entry: dict[str, Any] | None, *, text_len: int = 360) -> dict[str, Any] | None:
@@ -61,6 +62,7 @@ def compact_period_events(payload: Mapping[str, Any]) -> dict[str, Any]:
                 for k in ("recordId", "recordType", "recordTitle", "date", "path", "line", "entryId", "archiveId", *_ATTRIBUTION)
                 if k in ev and ev[k] is not None
             }
+            row["date"] = ev.get("date")
             row["text"] = clip_text(ev.get("text"), 300)
             if ev.get("sources"):
                 row["sources"] = compact_entry_sources(ev, include_identity=True)

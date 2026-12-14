@@ -231,7 +231,7 @@ class Batch:
                 elif kind in ("project_event", "direction_event", "direction_desk"):
                     if kind == "direction_desk" and action.get("summary") is not None:
                         raise ValueError("Для пункта «На столе» сводка summary не указывается.")
-                    for field in ("text", "date", "summary"):
+                    for field in ("text", "date", "reported_on", "summary"):
                         if action.get(field) is not None and not people.is_single_line(action[field]):
                             raise ValueError("Текст события, его дата и сводка должны занимать по одной строке.")
                     target = action["project"] if kind == "project_event" else action["direction"]
@@ -243,7 +243,8 @@ class Batch:
                     destination = (kind, target, action["line"], action["quote"], action.get("fact_key", ""))
                     value = (action.get("text") or action["quote"], action.get("date"), action.get("summary"),
                              json.dumps(action.get("sources") or [], sort_keys=True),
-                             json.dumps(action.get("date_basis"), sort_keys=True),
+                             json.dumps(action.get("date_basis"), sort_keys=True), action.get("reported_on"),
+                             json.dumps(action.get("reported_basis"), sort_keys=True),
                              json.dumps(action.get("targets") or [], sort_keys=True))
                 else:
                     target = action["project"] if kind == "project" else action["direction"]
@@ -331,6 +332,9 @@ class Batch:
             if "same_as" in action and (question or action["kind"] != "context" or action.get("skip")
                                         or action.get("personal") or action.get("visibility", "shared") != "shared"):
                 raise ValueError("Для второго подтверждения укажите общую строку context без уточнений.")
+            if (action["kind"] not in ("direction_event", "direction_desk", "project_event")
+                    and (action.get("reported_on") is not None or action.get("reported_basis") is not None)):
+                raise ValueError("Укажите дату сообщения для отдельного события или пункта «На столе» без same_as.")
             if action["kind"] == "triage" and not people.is_single_line(action.get("reason")):
                 raise ValueError("Для вопроса владельцу нужна причина.")
             if "citedExcerpts" in action:

@@ -455,6 +455,9 @@ def _expand_single_action(
     anchor_mismatches: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     kind = raw_action.get("kind")
+    if (kind not in ("direction_event", "direction_desk", "project_event")
+            and (raw_action.get("reported_on") is not None or raw_action.get("reported_basis") is not None)):
+        raise ValueError("Укажите дату сообщения для отдельного события или пункта «На столе» без same_as.")
     if kind == "context" and "lines" in raw_action and "same_as" in raw_action:
         raise ValueError("Для подтверждения решения нужна отдельная строка.")
     if kind == "context" and "lines" in raw_action:
@@ -501,7 +504,8 @@ def _expand_single_action(
             act["field"] = raw_action.get("field") or "next_step"
             act["value"] = raw_action.get("value")
         else:
-            for opt in ("text", "date", "date_basis", "summary", "sources", "fact_key", "targets", "personal", "visibility"):
+            for opt in ("text", "date", "date_basis", "reported_on", "reported_basis", "summary", "sources",
+                        "fact_key", "targets", "personal", "visibility"):
                 if raw_action.get(opt) is not None:
                     act[opt] = raw_action[opt]
         return [act]
@@ -528,7 +532,8 @@ def _expand_single_action(
             act["field"] = raw_action.get("field")
             act["value"] = raw_action.get("value")
         else:
-            for opt in ("text", "date", "date_basis", "summary", "sources", "fact_key", "targets", "personal", "visibility"):
+            for opt in ("text", "date", "date_basis", "reported_on", "reported_basis", "summary", "sources",
+                        "fact_key", "targets", "personal", "visibility"):
                 if raw_action.get(opt) is not None:
                     act[opt] = raw_action[opt]
         return [act]

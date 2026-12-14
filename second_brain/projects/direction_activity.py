@@ -77,6 +77,7 @@ def all_stream_events(
     end: str | None = None,
     unreadable: list[str] | None = None,
     coverage: EventCoverage | None = None,
+    date_field: str = "event",
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Return (desk_items, events) for one project or direction card, including matching archive parts."""
     warnings: list[str] | None = [] if coverage is not None else None
@@ -97,7 +98,11 @@ def all_stream_events(
         for entry, _, _ in entries
         if entry["field"] == "event" and entry["text"]
     ]
-    events.extend(project_updates.archived_events(root, path, record, start=start, end=end, warnings=warnings))
+    key = "reportedOn" if date_field == "reported" else "date"
+    # Archive names describe event periods. A later message can refer to an older volume.
+    dates = {} if date_field == "reported" else {"start": start, "end": end}
+    events.extend(project_updates.archived_events(root, path, record, warnings=warnings, **dates))
+    events = [row for row in events if not row.get("splitParts")]
     if warnings and unreadable is not None:
         unreadable.append(record["id"])
     if coverage is not None:
@@ -105,9 +110,9 @@ def all_stream_events(
     if start or end:
         events = [
             ev for ev in events
-            if ev.get("date") and (not start or start <= ev["date"]) and (not end or ev["date"] <= end)
+            if ev.get(key) and (not start or start <= ev[key]) and (not end or ev[key] <= end)
         ]
-    events.sort(key=lambda ev: str(ev.get("date") or ""), reverse=True)
+    events.sort(key=lambda ev: str(ev.get(key) or ""), reverse=True)
     return desk, events
 
 
@@ -120,11 +125,14 @@ def period_events(
     include_directions: bool = True,
     include_projects: bool = True,
     include_desk: bool = False,
+    date_field: str = "event",
     limit: int = 20,
     offset: int = 0,
 ) -> dict[str, Any]:
     """Collect confirmed events from Directions/ (+ DirectionHistory) and Projects/ (+ ProjectHistory) in [start, end]."""
     start_val, end_val = validate_range(start, end, required=True)
+    if date_field not in ("event", "reported"):
+        raise ValueError("Выберите дату события (event) или сообщения (reported).")
     if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
         raise ValueError("Укажите размер страницы от 1 до 100 и неотрицательное смещение.")
     if not include_directions and not include_projects:
@@ -145,12 +153,12 @@ def period_events(
             raise ValueError("Указанное направление не найдено.")
 
         unreadable: list[str] = []
-        coverage = EventCoverage(limit, offset)
+        coverage = EventCoverage(limit, offset, date_basis=date_field)
         all_events: list[dict[str, Any]] = []
         desk_by_direction: dict[str | None, list[dict[str, Any]]] = defaultdict(list)
         for path, record, dir_id in cards:
             desk, events = all_stream_events(resolved_root, path, record, start=start_val, end=end_val,
-                                              unreadable=unreadable, coverage=coverage)
+                                              unreadable=unreadable, coverage=coverage, date_field=date_field)
             if include_desk and record["type"] == "direction":
                 for item in desk:
                     row: dict[str, Any] = {
@@ -162,7 +170,8 @@ def period_events(
                         "manual": bool(item.get("manual")),
                         "sources": resolve_sources(resolved_root, item.get("sources")),
                     }
-                    for key in ("author", "provenance", "protected", "acceptedByOwner", "dateEvidence"):
+                    for key in ("author", "provenance", "protected", "acceptedByOwner", "dateEvidence",
+                            "reportedOn", "reportedEvidence", "splitFrom", "splitKey"):
                         if key in item:
                             row[key] = item[key]
                     brief.clip_fields(row, ("text",))
@@ -182,7 +191,8 @@ def period_events(
                     "manual": bool(ev.get("manual")),
                     "sources": resolve_sources(resolved_root, ev.get("sources")),
                 }
-                for key in ("entryId", "author", "provenance", "protected", "acceptedByOwner", "dateEvidence"):
+                for key in ("entryId", "author", "provenance", "protected", "acceptedByOwner", "dateEvidence",
+                            "reportedOn", "reportedEvidence", "splitFrom", "splitKey"):
                     if key in ev:
                         ev_row[key] = ev[key]
                 if ev.get("archiveId"):
@@ -192,7 +202,7 @@ def period_events(
 
         all_events.sort(
             key=lambda item: (
-                item["date"],
+                item["reportedOn" if date_field == "reported" else "date"],
                 item["recordType"] == "direction",
                 str(item["directionTitle"] or "").casefold(),
             ),
@@ -231,7 +241,7 @@ def period_events(
             "end": end_val,
             "direction": direction,
             "scope": {"directions": include_directions, "projects": include_projects, "desk": include_desk,
-                      "unit": "event", "dateBasis": "event"},
+                      "unit": "event", "dateBasis": date_field},
             **coverage.result(len(unreadable), deskTruncated=any(len(v) > 10 for v in desk_by_direction.values())),
             "offset": offset,
             **({"nextOffset": offset + len(page["items"])} if page["truncated"] else {}),

@@ -37,6 +37,15 @@ class ContractTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len((await client.list_resource_templates()).resourceTemplates), 5)
                 self.assertEqual(len((await client.list_prompts()).prompts), 6)
 
+    def test_period_selection_is_read_only_for_both_report_tools(self) -> None:
+        schemas = {row["name"]: row["inputSchema"] for row in reviewed_catalog()}
+        for name in ("report_read", "report_manage"):
+            field = schemas[name]["properties"]["date_field"]
+            self.assertEqual(field["default"], "event")
+            self.assertEqual(field["enum"], ["event", "reported"])
+            for clock in field["enum"]:
+                self.assertEqual(classify(name, {"action": "period_events", "date_field": clock}), "read")
+
     def test_inbox_recovery_effects_do_not_depend_on_arguments(self) -> None:
         for action in ("history_sources", "history_preview", "history_receipt"):
             for name in ("inbox_read", "inbox_manage"):

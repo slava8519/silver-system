@@ -62,6 +62,8 @@ def _select_and_verify_entries(
     seen_keys: set[tuple[Any, ...]] = set()
 
     def _register(entry: dict[str, Any], *, from_live: bool) -> None:
+        if entry.get("splitParts"):
+            raise storage.ConflictError("Выберите отдельные части разделённого события для переноса в проект.")
         key: tuple[Any, ...] = (
             ("id", entry["entryId"])
             if entry.get("entryId")
@@ -143,6 +145,8 @@ def _verified_inputs(
                     raise ValueError("Нет подтверждающих цитат.")
                 if item.get("date"):
                     evidence.require_event_date(item["date"], refs, item.get("dateEvidence"), root=root)
+                if item.get("reportedOn"):
+                    evidence.require_event_date(item["reportedOn"], refs, item.get("reportedEvidence"), root=root)
             except ValueError as error:
                 raise storage.ConflictError("Проверьте основания записи ИИ перед выделением проекта.") from error
         if summary and author == "ai":
@@ -198,6 +202,7 @@ def _apply_promote_writes(
         proj_state = project_updates.write_update(
             root, proj_id, field="desk", text=entry["text"], date=entry.get("date"),
             actor=entry["author"], promotion=_copy_origin(origin, entry), date_basis=entry.get("dateEvidence"),
+            reported_on=entry.get("reportedOn"), reported_basis=entry.get("reportedEvidence"),
             sources=verified_sources,
             revision=proj_rev,
         )
@@ -209,6 +214,7 @@ def _apply_promote_writes(
         proj_state = project_updates.write_update(
             root, proj_id, field="event", text=entry["text"], date=entry.get("date"),
             actor=entry["author"], promotion=_copy_origin(origin, entry), date_basis=entry.get("dateEvidence"),
+            reported_on=entry.get("reportedOn"), reported_basis=entry.get("reportedEvidence"),
             sources=verified_sources,
             revision=proj_rev,
         )

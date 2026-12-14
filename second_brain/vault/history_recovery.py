@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from itertools import chain
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Iterator
@@ -9,9 +10,10 @@ from typing import Any, Iterator
 from ..core import brief, storage
 from ..reports.api import affected_citations
 from ..project_records.api import load_entries_state, load_stream_card
-from ..projects.api import set_event_date
+from ..projects.api import set_event_date, split_event
 from ..inbox.api import (
-    Batch, correct_clarification_author, HISTORY_EVENTS, completed_steps, evidence_rows, recover_fact, history_field as required, recovery_store as store,
+    Batch, correct_clarification_author, HISTORY_EVENTS, completed_steps, evidence_rows, fragment_rows,
+    recover_fact, recover_fragment, register_fragment_refs, history_field as required, recovery_store as store,
 )
 
 Row = dict[str, Any]
@@ -38,11 +40,16 @@ def _date(root: Path, action: Row) -> Row:
     sources = action.get("sources", [])
     if not isinstance(sources, list) or not all(isinstance(s, dict) for s in sources):
         raise ValueError("Укажите список проверяемых оснований даты.")
-    date = required(action, "date")
-    result = set_event_date(root, card_id, entry_id, date, sources, card["revision"], date_basis=action.get("date_basis"))
-    return {"id": card_id, "entryId": entry_id, "before": entry.get("date"), "after": date,
+    result = set_event_date(
+        root, card_id, entry_id, action.get("date"), sources, card["revision"],
+        date_basis=action.get("date_basis"), reported_on=action.get("reported_on"),
+        reported_basis=action.get("reported_basis"),
+    )
+    register_fragment_refs(root, card, sources, entry_id)
+    return {"id": card_id, "entryId": entry_id, "before": entry.get("date"), "after": result["date"],
             "changed": result["changed"], "path": result["path"], "sources": sources,
-            **({"dateEvidence": result["dateEvidence"]} if "dateEvidence" in result else {})}
+            **({"beforeReportedOn": entry.get("reportedOn")} if "reportedOn" in result else {}),
+            **{k: result[k] for k in ("dateEvidence", "reportedOn", "reportedEvidence") if k in result}}
 
 
 def _execute(root: Path, action: Row) -> Row:
@@ -52,6 +59,10 @@ def _execute(root: Path, action: Row) -> Row:
         raise ValueError("Укажите основание одной строкой до 600 символов.")
     if kind == "date":
         return _date(root, action)
+    if kind == "split":
+        return split_event(root, action)
+    if kind == "fragment":
+        return recover_fragment(root, action)
     if kind == "clarification":
         return correct_clarification_author(root, required(action, "id"),
                                             required(action, "clarification_revision"), reason=reason)
@@ -67,7 +78,7 @@ def _execute(root: Path, action: Row) -> Row:
                                    required(action, "card_id"), required(action, "entry_id"), reason=reason)
     if kind in ("fact", "context"):
         return recover_fact(root, action)
-    raise ValueError("Укажите date, clarification, promotion, copy, route, fact или context.")
+    raise ValueError("Укажите date, clarification, promotion, copy, route, fact, context, fragment или split.")
 
 
 def _citations(root: Path, stage: Path, names: set[str]) -> Row:
@@ -158,7 +169,10 @@ def history_operation(root: str | Path, data: Row) -> Row:
     with storage.write_lock(root) if action in WRITES else storage.vault_lock(root, write=False):
         if action == "history_sources":
             source = required(data, "source_id") if "source_id" in data else None
-            result: Row = {"items": evidence_rows(root, source) if source else _source_rows(root)}
+            if source:
+                result: Row = {"items": chain(evidence_rows(root, source), fragment_rows(root, source))}
+            else:
+                result = {"items": _source_rows(root)}
         elif action == "history_receipt":
             result = store.receipt(root, required(data, "request_id"))
         elif action == "history_undo":

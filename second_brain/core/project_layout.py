@@ -47,6 +47,18 @@ def validate_entry_meta(entry_id: Any, meta: Any) -> dict[str, Any]:
             or not isinstance(meta.get("digest"), str) or not meta["digest"]):
         raise ValueError("Проверьте метаданные записи в структурированном состоянии.")
     validate_due(meta.get("date"))
+    validate_due(meta.get("reportedOn"))
+    if "reportedEvidence" in meta and (not meta.get("reportedOn") or not isinstance(meta["reportedEvidence"], dict)):
+        raise ValueError("Проверьте основание даты сообщения.")
+    if "splitParts" in meta:
+        children = meta["splitParts"]
+        if (meta["field"] != "event" or not isinstance(children, list) or len(children) < 2
+                or any(not isinstance(child, str) or not _COMPACT_ID.fullmatch(child) for child in children)
+                or len(children) != len(set(children)) or entry_id in children):
+            raise ValueError("Проверьте список частей исходного события.")
+    if "splitFrom" in meta and (meta["field"] != "event" or not isinstance(meta["splitFrom"], str)
+                               or not _COMPACT_ID.fullmatch(meta["splitFrom"]) or meta["splitFrom"] == entry_id):
+        raise ValueError("Проверьте ссылку части на исходное событие.")
     if "acceptedByOwner" in meta and type(meta["acceptedByOwner"]) is not bool:
         raise ValueError("Проверьте отметку согласия владельца в метаданных записи.")
     if "protected" in meta and type(meta["protected"]) is not bool:
@@ -79,7 +91,9 @@ def validate_entries(entries: Any) -> dict[str, dict[str, Any]]:
 
 
 def _origin(meta: Mapping[str, Any]) -> dict[str, Any]:
-    return {key: meta[key] for key in ("protected", "provenance", "dateEvidence") if key in meta}
+    keys = ("protected", "provenance", "dateEvidence", "reportedOn", "reportedEvidence",
+            "splitParts", "splitFrom", "splitKey")
+    return {key: meta[key] for key in keys if key in meta}
 
 
 def _resolve_state_entries(

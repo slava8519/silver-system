@@ -11,6 +11,7 @@ class EventCoverage:
     limit: int
     offset: int
     include_archived: bool = True
+    date_basis: str = "event"
     undated: int = 0
     dated: int = 0
     items: list[dict[str, Any]] = field(default_factory=list)
@@ -20,14 +21,16 @@ class EventCoverage:
         start: str | None, end: str | None,
     ) -> None:
         for event in events:
-            day = event.get("date")
+            if event.get("splitParts"):
+                continue
+            day = event.get("reportedOn" if self.date_basis == "reported" else "date")
             if day:
                 if (not start or start <= day) and (not end or day <= end):
                     self.dated += 1
                 continue
             if self.undated >= self.offset and len(self.items) < min(self.limit, 5):
                 row = {"recordId": record_id, "path": event.get("path", relative), "line": event["line"]}
-                for key in ("entryId", "archiveId"):
+                for key in ("entryId", "archiveId", "reportedOn", "splitFrom"):
                     if event.get(key):
                         row[key] = event[key]
                 self.items.append(row)
@@ -35,7 +38,7 @@ class EventCoverage:
 
     def result(self, unreadable: int, **extra: Any) -> dict[str, Any]:
         coverage = {
-            "dateBasis": "event",
+            "dateBasis": self.date_basis,
             "datedMatches": self.dated,
             "undatedEvents": self.undated if not unreadable else None,
             "undatedScope": "liveAndSelectedArchives" if self.include_archived else "live",
