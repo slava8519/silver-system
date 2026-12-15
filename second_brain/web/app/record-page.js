@@ -1,7 +1,7 @@
 import {uiText} from "../shared/i18n.js";
 import {button, counted, labelled, link, node, notice, pageHead, recordURL, section} from "../shared/dom.js";
-import {obsidianOpenUrl} from "../shared/obsidian.js";
-import {recordFacts, showRecordText} from "./record-reading.js";
+import {icon} from "../shared/icons.js";
+import {recordActions, recordFacts, showRecordText} from "./record-reading.js";
 import {editorDialogOpen} from "../shared/editor-dialog.js";
 import {displayRole, showEnvironment, streamEnvironments, visibleAliases} from "../environments/view.js";
 import {projectArchiveControl, projectEvents, projectUpdatesPanel} from "../overview/project-updates.js";
@@ -38,7 +38,10 @@ async function loadRecordRelations(main, ctx, record, id, version, areaLine) {
   for (const group of context.groups) {
     for (const child of group.items) {
       if (!child.missing && !record.environments?.some(row => row.id === child.id) && (child.type === "project" || child.type === "note")) {
-        links.append(link(child.title, recordURL(child.id), "list-row record-row text-link"));
+        const row = link(child.title, recordURL(child.id), "list-row record-row related-card");
+        row.prepend(icon(child.type, 17));
+        row.append(icon("chevron-right", 16));
+        links.append(row);
       }
     }
   }
@@ -66,7 +69,6 @@ export async function recordPage(main, ctx, recordId, params, version, openEdito
     history.replaceState(history.state, "", destination + encodeURIComponent(id));
     return render();
   }
-  const actions = [];
   const edit = button(uiText("Редактировать"), "button button-secondary", () => openCardEditor());
   edit.dataset.editDocument = "";
   async function openCardEditor() {
@@ -76,19 +78,11 @@ export async function recordPage(main, ctx, recordId, params, version, openEdito
     catch (error) { if (edit.isConnected) edit.after(notice(error.message)); }
     finally { edit.disabled = false; }
   }
-  if (record.root && record.path) {
-    const obsidianHref = obsidianOpenUrl({root: record.root, path: record.path});
-    const obsidianLink = link(uiText("Открыть в Obsidian ↗"), obsidianHref, "button button-secondary obsidian-open-link");
-    obsidianLink.title = record.path;
-    actions.push(obsidianLink);
-  }
-  if (record.type !== "markdown") actions.push(link(uiText("Показать связи"), "#map?" + new URLSearchParams({id}), "text-link"), edit);
-  if (record.type === "markdown" && record.project_id) actions.push(link(uiText("К проекту"), recordURL(record.project_id), "text-link"));
-  else if (record.type === "markdown" && record.direction) actions.push(link(uiText("К направлению"), recordURL(record.direction), "text-link"));
-  if (record.type === "project") actions.unshift(link(uiText("Гант проекта"), "#project-gantt/" + encodeURIComponent(id), "button button-primary"));
+  const actions = recordActions(record, edit);
   const header = pageHead((displayRole(record) || typeNames[record.type] || "Markdown") + " · " + record.vaultName, record.title, ...actions);
   if (ctx.nested) header.firstElementChild.replaceChildren(node("h2", "work-title", record.title));
   else if (record.environment || record.analysis) ctx.syncNav?.("environments");
+  if (!ctx.nested) header.querySelector(".work-vault").prepend(icon(record.type, 16));
   header.classList.add("record-head");
   main.replaceChildren(header);
   const panel = node("section", "work-panel record-panel");

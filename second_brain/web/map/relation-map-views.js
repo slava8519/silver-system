@@ -1,3 +1,4 @@
+import {icon} from "../shared/icons.js";
 import {uiText} from "../shared/i18n.js";
 import {renderPager} from "../shared/pager.js";
 import {
@@ -59,11 +60,27 @@ export function cardAnnotation(card) {
   return values.filter(Boolean).join(" · ");
 }
 
+function marker(node, type) {
+  const box = node("span", "rm-marker");
+  const kind = {task:"check", plan:"calendar", note:"note", direction:"direction", project:"folder", root:"database"}[type] || "file";
+  box.dataset.type = type;
+  box.append(icon(kind, 18));
+  return box;
+}
+
+function tree(node, content, heading) {
+  const graph = node("div", "rm-tree");
+  const branches = node("div", "rm-branches");
+  graph.append(heading, branches);
+  content.append(graph);
+  return branches;
+}
+
 export function renderMapRow(ui, card, caption, evidence = false, showPath = false, onDraw) {
   const {node, link} = ui;
   const li = node("li", "list-row rm-row");
   const item = card.missing ? node("span", "rm-item rm-missing") : link("", mapURL({id: card.id}), "rm-item");
-  item.append(node("strong", "", card.title || card.id));
+  item.append(marker(node, card.type), node("strong", "", card.title || card.id));
   if (caption) item.append(node("small", "rm-caption", caption));
   if (showPath) item.append(node("small", "record-path", card.path));
   li.append(item);
@@ -169,8 +186,8 @@ export function renderFocusPage(ctx, result) {
   const href = relationCardURL(card, result.root);
   const markdown = href.startsWith("obsidian:");
   const open = link(markdown ? uiText("Открыть карточку в Obsidian ↗") : uiText("Открыть карточку"), href, "text-link rm-open");
-  heading.append(text, open);
-  content.append(heading);
+  heading.append(marker(node, card.type), text, open);
+  const branches = tree(node, content, heading);
   if (!result.groups.length && card.status !== "unavailable") content.append(node("p", "muted",
     result.warningTotal ? uiText("В прочитанных записях прямых связей этой карточки не найдено.")
       : uiText("У этой карточки пока нет прямых связей на карте.")));
@@ -187,7 +204,7 @@ export function renderFocusPage(ctx, result) {
     body.setAttribute("aria-label", relationCaption(group.label));
     trigger.setAttribute("aria-controls", body.id);
     box.append(title, body);
-    content.append(box);
+    branches.append(box);
     function expand(isOpen) {
       trigger.setAttribute("aria-expanded", String(isOpen));
       body.hidden = !isOpen;
@@ -226,9 +243,9 @@ export function renderFocusPage(ctx, result) {
 export function renderDirectoryPage(ctx, result) {
   const {ui, content, changePage, draw} = ctx;
   const {node, link, counted} = ui;
-  content.append(node("h2", "work-heading", uiText("Направления")));
-  const entries = node("div");
-  content.append(entries);
+  const heading = node("header", "rm-focus");
+  heading.append(marker(node, "root"), node("small", "rm-kind", result.name), node("h2", "work-heading", uiText("Направления")));
+  const entries = tree(node, content, heading);
   renderMapPage(ui, entries, result, card => {
     const counts = Object.entries(card.counts).filter(([key, n]) => countForms[key] && n)
       .map(([key, n]) => counted(n, countForms[key]));
@@ -239,5 +256,6 @@ export function renderDirectoryPage(ctx, result) {
   for (const [key, title] of [["unassigned", uiText("Без направления")], ["broken", uiText("Направление не найдено")]]) {
     if (result[key]) tools.append(link(title + " · " + relationNumber.format(result[key]), mapURL({group: key}), "text-link"));
   }
+  if (!result.total) tools.append(link(uiText("Создать направление"), "#new/direction", "button button-primary"));
   if (tools.childElementCount) content.append(tools);
 }

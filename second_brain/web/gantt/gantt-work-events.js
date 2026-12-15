@@ -2,7 +2,7 @@ import {uiText} from "../shared/i18n.js";
 import {dateText} from "./gantt-axis.js";
 import {inspectorText} from "./gantt-detail-text.js";
 
-export function eventCard(ui, item, {path, markdownLink, evidence, authorText, selectMember, onEditEvent}) {
+export function eventCard(ui, item, {path, markdownLink, evidence, authorText, selectMember = null, onEditEvent = null}) {
   const {node, button} = ui;
   const card = node("article", "gantt-event");
   const heading = node("div", "gantt-event-head");

@@ -7,6 +7,7 @@ import {
 import {appendScheduleMarks, buildTimelineLane, renderProgressBand, renderTimeAxisHeader} from "./gantt-board.js";
 import {buildGanttLegend} from "./gantt-links.js";
 import {attachColResizer} from "./gantt-present.js";
+import {modeSwitch} from "./gantt-layers.js";
 import {buildTimeGroup} from "./gantt-toolbar.js";
 
 export function offplanFitWindow(data, today) {
@@ -115,24 +116,19 @@ export function buildOffplanToolbar(ctx) {
   const mainTools = node("div", "gantt-toolbar-main");
 
   const activeTab = tab === "suggestions" ? "suggestions" : mode;
-  const switcher = node("div", "gantt-mode-switch");
-  switcher.setAttribute("role", "group");
-  switcher.setAttribute("aria-label", uiText("Представление внеплановых работ"));
-  for (const [key, label, count] of [["chart", uiText("Гант"), 0], ["list", uiText("Таблица"), 0], ["suggestions", uiText("Предложения"), suggestionsCount]]) {
-    const btn = button("", "", () => onSwitchView?.(key));
-    btn.dataset.control = key;
-    btn.setAttribute("aria-pressed", String(activeTab === key));
-    btn.append(node("span", "", label));
-    if (count > 0) btn.append(" ", node("span", "gantt-tab-count", String(count)));
-    switcher.append(btn);
-  }
-  mainTools.append(switcher);
+  mainTools.append(modeSwitch(ui, {
+    label: uiText("Представление внеплановых работ"),
+    selected: activeTab,
+    suggestions: suggestionsCount,
+    onSelect: key => onSwitchView?.(key),
+  }));
 
   const dirSelect = node("select", "offplan-dir-filter");
   dirSelect.setAttribute("aria-label", uiText("Направление"));
   dirSelect.append(option("", uiText("Все направления")));
   for (const dir of data.directions || []) dirSelect.append(option(dir.id, dir.title));
   dirSelect.value = state.selectedDirection;
+  dirSelect.title = dirSelect.selectedOptions?.[0]?.textContent || uiText("Направление");
   dirSelect.addEventListener("change", () => { state.selectedDirection = dirSelect.value; onChangeFilter?.(toolbar); });
   mainTools.append(dirSelect);
 

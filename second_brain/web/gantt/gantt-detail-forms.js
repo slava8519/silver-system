@@ -16,6 +16,7 @@ export function refreshInspector(ctx, message) {
   return ctx.settings.refresh(message);
 }
 
+/** @param {"compact" | "full"} [size] */
 export function formActions(ctx, form, label, trigger, initialFocus, size = "compact") {
   const {ui, task, session} = ctx;
   const {node, button} = ui;

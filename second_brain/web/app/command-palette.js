@@ -1,3 +1,4 @@
+import {icon} from "../shared/icons.js";
 import {catalogSearchText, uiText} from "../shared/i18n.js";
 import {editorDialogOpen} from "../shared/editor-dialog.js";
 import {originalURL} from "../shared/note-links.js";
@@ -68,7 +69,8 @@ export function searchResultRoute(item) {
   return {href: "#overview", external: false, kindLabel};
 }
 
-export function quickCommands({go, onToggleTheme} = {}) {
+/** @param {{go: (hash: string) => void, onToggleTheme?: () => void}} actions */
+export function quickCommands({go, onToggleTheme}) {
   const list = [
     {id: "nav-overview", title: uiText("Обзор"), keywords: "overview home главная сводка", group: uiText("Разделы"), run: () => go("#overview")},
     {id: "nav-inbox", title: uiText("Входящие"), keywords: "inbox capture добавить файл текст", group: uiText("Разделы"), run: () => go("#inbox")},
@@ -110,14 +112,14 @@ export function filterQuickCommands(commands, query) {
 function createPaletteElements(container, node, button, onOpen, onClose) {
   const doc = container?.ownerDocument || globalThis.document;
   const isMac = /Mac|iPhone|iPad/i.test(globalThis.navigator?.platform || globalThis.navigator?.userAgent || "");
-  const shortcutText = isMac ? "⌘K" : "Ctrl+K";
+  const shortcutText = isMac ? "⌘ K" : "Ctrl+K";
 
   const trigger = button("", "palette-trigger", () => onOpen());
   trigger.dataset.control = "command-palette";
   trigger.setAttribute("aria-label", uiText("Быстрый поиск (") + shortcutText + ")");
   trigger.title = uiText("Быстрый поиск (") + shortcutText + ")";
   trigger.append(
-    node("span", "palette-trigger-icon", "⌕"),
+    icon("search", 17, doc),
     node("span", "palette-trigger-text", uiText("Поиск")),
     node("kbd", "palette-kbd", shortcutText)
   );
@@ -135,7 +137,7 @@ function createPaletteElements(container, node, button, onOpen, onClose) {
   input.setAttribute("aria-label", uiText("Поисковый запрос"));
   const closeBtn = button("Esc", "palette-esc", () => onClose());
   closeBtn.setAttribute("aria-label", uiText("Закрыть поиск"));
-  head.append(node("span", "palette-search-icon", "⌕"), input, closeBtn);
+  head.append(icon("search", 21, doc), input, closeBtn);
 
   const list = node("div", "palette-results");
   list.id = "palette-results";

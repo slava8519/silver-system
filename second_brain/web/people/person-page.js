@@ -2,6 +2,7 @@ import {uiText} from "../shared/i18n.js";
 import {isConflictError} from "../shared/conflict.js";
 import {readSessionJson, writeSessionJson} from "../shared/storage.js";
 import {checkSummary, issueLocation} from "../overview/vault-check.js";
+import {icon} from "../shared/icons.js";
 
 const kinds = {role: uiText("Роль"), fact: uiText("Факт"), observation: uiText("Наблюдение")};
 const access = {personal: uiText("Личное"), shared: uiText("Для общего поиска")};
@@ -10,10 +11,17 @@ const paramsFor = data => new URLSearchParams(data).toString();
 
 export function personRow(helpers, person, direction) {
   const {node, link} = helpers;
-  const row = link("", personURL(person.id) + (direction ? "?" + paramsFor({direction}) : ""), "list-row record-row");
+  const row = link("", personURL(person.id) + (direction ? "?" + paramsFor({direction}) : ""), "list-row record-row directory-row");
   const copy = node("div", "record-main");
-  copy.append(node("strong", "row-title", person.name), node("span", "record-path", person.path));
-  row.append(node("span", "type-icon", person.name.slice(0, 1)), copy);
+  const initials = person.name.trim().split(/\s+/).slice(0, 2).map(part => Array.from(part)[0]).join("");
+  const avatar = node("span", "directory-avatar", initials.toUpperCase());
+  avatar.setAttribute("aria-hidden", "true");
+  avatar.dataset.tint = String(Array.from(person.id).reduce((sum, char) => sum + char.codePointAt(0), 0) % 4);
+  copy.append(node("strong", "row-title", person.name));
+  const details = [person.role, person.focus].filter(Boolean).join(" · ");
+  if (details) copy.append(node("span", "directory-role", details));
+  copy.append(node("span", "record-path", person.path));
+  row.append(avatar, copy, icon("chevron-right", 16));
   return row;
 }
 
@@ -159,12 +167,16 @@ export async function openPersonPage(helpers, state, personTeams, view, {id, par
   const listURL = "#people" + (direction ? "?" + paramsFor(scope) : "");
   const changeScope = personal ? scope : {...scope, personal: 1};
   const toggle = link(personal ? uiText("Скрыть личные сведения") : uiText("Показать личные сведения"), personURL(id) + (Object.keys(changeScope).length ? "?" + paramsFor(changeScope) : ""), "button button-secondary");
+  toggle.prepend(icon("lock", 16));
+  if (personal) toggle.classList.add("personal-mark");
   const caption = direction ? directions.find(d => d.id === direction)?.title || uiText("Направление") : vault;
   view.append(pageHead(caption + uiText(" · Люди"), current.name, toggle, link(uiText("К списку"), listURL, "text-link")));
   const panel = section(uiText("Сведения о человеке"));
   panel.append(node("p", "record-path", current.path));
   if (personal) panel.append(node("p", "muted", uiText("Открыты общие и личные сведения.")));
-  view.append(panel);
+  const layout = node("div", "profile-layout");
+  layout.append(panel);
+  view.append(layout);
   const list = node("div", "person-facts");
   panel.append(list);
   renderLastSaveBanner(helpers, panel, id, personal, state.getLastSave(), () => state.setLastSave(null));
@@ -174,5 +186,5 @@ export async function openPersonPage(helpers, state, personTeams, view, {id, par
     setCurrent: next => { current = next; },
     getDraft: () => draft
   });
-  await personTeams(view, current);
+  await personTeams(layout, current);
 }

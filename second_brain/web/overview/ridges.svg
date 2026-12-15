@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="210" viewBox="0 0 900 210">
+  <defs>
+    <linearGradient id="distance" x2="0" y2="1">
+      <stop stop-color="#bdb6a9"/><stop offset="1" stop-color="#f9f6ed"/>
+    </linearGradient>
+    <linearGradient id="middle" x2=".14" y2=".97">
+      <stop stop-color="#8f9289"/><stop offset="1" stop-color="#e2dfd3"/>
+    </linearGradient>
+    <linearGradient id="hill" x2=".18" y2=".96">
+      <stop stop-color="#4f5c57"/><stop offset=".97" stop-color="#bebfb3"/>
+    </linearGradient>
+    <linearGradient id="pine" x2="0" y2="1">
+      <stop stop-color="#263832"/><stop offset="1" stop-color="#717870"/>
+    </linearGradient>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#ff7035"/><stop offset="1" stop-color="#f69b56"/>
+    </linearGradient>
+    <filter id="ripple" x="-4%" y="-15%" width="108%" height="130%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency=".051 .125" numOctaves="5" seed="65" result="cloud"/>
+      <feDisplacementMap in="SourceGraphic" in2="cloud" scale="11" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+    <filter id="paper" color-interpolation-filters="sRGB">
+      <feTurbulence baseFrequency=".58" numOctaves="3" type="fractalNoise" seed="24"/>
+      <feColorMatrix type="saturate" values="0"/>
+      <feComponentTransfer><feFuncR type="linear" slope="2" intercept="-.5"/><feFuncG type="linear" slope="2" intercept="-.5"/><feFuncB type="linear" slope="2" intercept="-.5"/></feComponentTransfer>
+    </filter>
+    <path id="fir" d="M0 0l-2 10 1-1-3 9 2-1-4 9 3-2-4 9 4-2-6 10 5-2-6 11 5-2-6 11 7-2-7 11 9-3v7h4v-7l10 3-7-11 7 3-7-12 5 1-6-10 5 2-5-10 4 2-5-9 3 2-4-10 2 2-3-9 1 1z"/>
+    <g id="copse">
+      <use href="#fir" transform="translate(0 34) scale(.5 .6)"/>
+      <use href="#fir" transform="translate(7 25) scale(.6 .74)"/>
+      <use href="#fir" transform="translate(16 38) scale(.7 .58)"/>
+      <use href="#fir" transform="translate(26 10) scale(.85 .97)"/>
+      <use href="#fir" transform="translate(35 34) scale(.61 .63)"/>
+      <use href="#fir" transform="translate(39 14) scale(.68 .95)"/>
+      <use href="#fir" transform="translate(48 25) scale(.68 .85)"/>
+      <use href="#fir" transform="translate(55 3) scale(.66 1.15)"/>
+      <use href="#fir" transform="translate(63 32) scale(.74 .68)"/>
+      <use href="#fir" transform="translate(72 22) scale(.68 .85)"/>
+      <use href="#fir" transform="translate(82 31) scale(.75 .65)"/>
+    </g>
+    <g id="wood">
+      <use href="#copse" transform="translate(0 30) scale(.58)"/>
+      <use href="#copse" transform="translate(115 14) scale(-.84 .74)"/>
+      <use href="#copse" transform="translate(113 -4) scale(.88 .91)"/>
+      <use href="#copse" transform="translate(181 4) scale(.72 .78)"/>
+    </g>
+    <path id="bird" d="M0 0Q6 0 10 4Q13-1 22-2Q14 1 10 7Q5 2 0 0"/>
+  </defs>
+  <circle cx="613" cy="93" r="63" fill="url(#sun)"/>
+  <g filter="url(#ripple)">
+    <path fill="url(#distance)" d="M-12 131l87-10 41 9 52-9 12-6 32 6 24-9 39-5 41-18 25-2 8-7 18 2 36 21 9-4 38 14 67-22 33 12 27-4 22 10 56-3 57-26 38-4 35-24 18 4 17-11 12 5 48-20 19 3 45-27 21 5v215H-12Z"/>
+    <path fill="url(#middle)" d="M-15 162L64 136 163 145 256 124 290 129 331 113 346 115 366 106 388 111 427 101 474 114 486 113 521 130 580 120 612 124 667 99 680 100 709 87 727 88 790 62 818 67 844 59 886 41 929 43V225H-15Z"/>
+    <path fill="url(#hill)" d="M232 208L373 154 448 134 471 124 489 129 505 127 570 149 609 147 651 128 678 127 708 115 756 108 771 101 785 101 808 88 837 84 852 72 882 66 918 49V233H232Z"/>
+    <path fill="url(#middle)" d="M-12 169L42 157 68 159 88 152 140 156 185 144 211 148 246 141 259 144 288 131 321 126 349 130 366 138 381 137 420 150 491 163 548 166 601 182 685 194V232H-12Z"/>
+  </g>
+  <g fill="#616c64">
+    <use href="#wood" transform="translate(533 166) rotate(-12) scale(.22 .24)"/>
+    <use href="#wood" transform="translate(585 153) rotate(-7) scale(.33 .27)"/>
+    <use href="#wood" transform="translate(661 143) rotate(-13) scale(.41 .34)"/>
+    <use href="#wood" transform="translate(754 120) rotate(-16) scale(.5 .43)"/>
+    <use href="#wood" transform="translate(863 83) rotate(-8) scale(.45 .58)"/>
+    <path fill="url(#pine)" filter="url(#ripple)" d="M407 222L509 186 587 168 626 164 672 155 712 149 743 135 776 133 814 117 838 121 867 104 926 87V229Z"/>
+  </g>
+  <g fill="#747e72">
+    <use href="#wood" transform="translate(259 142) rotate(5) scale(.48 .38)"/>
+    <use href="#wood" transform="translate(366 162) rotate(8) scale(.5 .3)"/>
+    <path fill="url(#hill)" d="M-2 197L123 173 156 174 197 159 213 161 250 162 269 167 321 168 410 183 485 193 544 198 677 213H-2Z"/>
+  </g>
+  <g fill="#34453e">
+    <use href="#wood" transform="translate(587 173) rotate(-8) scale(.52 .56)"/>
+    <use href="#wood" transform="translate(703 152) rotate(-8) scale(.66 .58)"/>
+    <use href="#wood" transform="translate(851 132) rotate(-5) scale(.78 .81)"/>
+    <path d="M542 220L612 210 734 187 812 176 849 162 915 157V226Z"/>
+  </g>
+  <g fill="#202f2b">
+    <use href="#copse" transform="translate(741 176) scale(.78 .62)"/>
+    <use href="#copse" transform="translate(803 120) scale(1.38 1.55)"/>
+    <use href="#fir" transform="translate(861 72) scale(1.6 2.15)"/>
+    <use href="#fir" transform="translate(891 43) scale(2.1 2.65)"/>
+    <path d="M682 214L763 203 830 193 925 171V215Z"/>
+  </g>
+  <g fill="#3d433d">
+    <use href="#bird" transform="translate(426 48) rotate(-9) scale(.9)"/>
+    <use href="#bird" transform="translate(466 31) rotate(11) scale(.66)"/>
+    <use href="#bird" transform="translate(496 52) rotate(5) scale(.55)"/>
+    <use href="#bird" transform="translate(393 60) rotate(-4) scale(.46)"/>
+    <use href="#bird" transform="translate(477 64) rotate(-14) scale(.38)"/>
+  </g>
+  <path filter="url(#paper)" opacity=".18" style="mix-blend-mode:overlay" d="M0 0h900v210H0z"/>
+</svg>

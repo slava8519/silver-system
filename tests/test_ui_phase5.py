@@ -96,7 +96,12 @@ class UIPhase5Tests(unittest.TestCase):
         self.assertEqual(att_after["lastCheck"]["snapshot"], checked["snapshot"])
         self.assertEqual(att_after["lastCheck"]["status"], "ok")
 
-        for asset in ("/tokens.css", "/base.css", "/theme-init.js", "/shared/theme.js", "/shared/toast.js", "/app/command-palette.js", "/overview/overview-attention.js"):
+        for asset in (
+            "/tokens.css", "/base.css", "/theme-init.js", "/shared/theme.js", "/shared/toast.js",
+            "/app/command-palette.js", "/overview/overview-attention.js", "/app/sidebar.js", "/app/chrome.css",
+            "/app/records.css", "/shared/icons.js", "/shared/mark.svg", "/overview/ridges.svg",
+            "/overview/quick-entry.js", "/gateway/gateway.css",
+        ):
             body = self.get(asset)
             self.assertGreater(len(body), 50, asset)
 
@@ -149,6 +154,7 @@ class UIPhase5Tests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
                     report = json.loads(result.stdout)
                     self.assertTrue(report["ok"])
+                    self.assertEqual(self.get("/api/overview/attention")["inboxNew"], 2)
                 finally:
                     try:
                         browser.wait(timeout=5)

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {setTimeout as delay} from "node:timers/promises";
+import {verifyWorkspace} from "./workspace-design.mjs";
 import {connectPage} from "./chromium.mjs";
 
 const [portFile, url] = process.argv.slice(2);
@@ -94,6 +95,8 @@ try {
   assert.equal(overviewState.commandsFolded, true);
   assert.equal(overviewState.hasPaletteBtn, true);
   assert.equal(overviewState.hasThemeBtn, true);
+
+  await verifyWorkspace(command, evalValue, waitFor);
 
   // 2. Switch theme auto -> light -> dark and verify dark forest palette (#141916 = rgb(20, 25, 22))
   const themeAfter = await evalValue(`(() => {

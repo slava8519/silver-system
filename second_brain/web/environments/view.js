@@ -4,6 +4,7 @@ import {environmentNav, environmentsURL, newEnvironmentURL, environmentKeys, ref
 import {recordDocument} from "../shared/record-document.js";
 import {openPrompt} from "./question.js";
 import {contextStates, sourceProse} from "./source-context.js";
+import {icon} from "../shared/icons.js";
 
 export function displayRole(record) {
   if (record.environment) return uiText("Окружение");
@@ -21,6 +22,7 @@ function askButton(record, mode = "ask") {
   const control = button(title, "button button-" + (mode === "ask" ? "primary" : "secondary"),
     () => openPrompt({record, root:record.root}, control, mode));
   control.dataset.prompt = mode;
+  if (mode === "ask") control.prepend(icon("message-square", 16));
   return control;
 }
 
@@ -149,7 +151,6 @@ function renderAnalysis(view, record) {
 function savedView(record, api) {
   const view = node("div", "env-tab-content");
   const rows = record.environment.analyses;
-  const save = link(uiText("Записать разбор"), "#new/analysis?" + new URLSearchParams({environment:record.id}), "button button-secondary");
   if (!rows.length) {
     view.append(node("p", "muted", uiText("Здесь появятся только сохранённые вами разборы. Ответы из чата автоматически не записываются.")));
   }
@@ -180,7 +181,6 @@ function savedView(record, api) {
     });
     fold.open = rows.length === 1;
   }
-  view.append(save);
   return view;
 }
 
@@ -236,7 +236,9 @@ export function showEnvironment(record, {api, nested}, params, header, panel, me
     return true;
   }
   const ask = askButton(record);
-  actions.append(ask);
+  const save = link(uiText("Записать разбор"), "#new/analysis?" + new URLSearchParams({environment:record.id}), "button button-secondary");
+  save.prepend(icon("plus", 16));
+  actions.append(save, ask);
   const scope = info.sections.scope;
   if (scope) header.firstElementChild.append(node("p", "env-scope", scope));
   tabs(record, panel, api, params.get("tab"));

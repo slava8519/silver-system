@@ -1,11 +1,13 @@
 import {uiText} from "../shared/i18n.js";
 import {formatUtcDateRange} from "../shared/date-format.js";
 import {cardLinks} from "../gantt/gantt-detail.js";
-import {copyControls} from "../shared/report-document.js";
+import {icon} from "../shared/icons.js";
 import {recordDocument} from "../shared/record-document.js";
-import {renderAiPromptCard} from "../shared/ai-prompt-card.js";
+import {reportPrompt, reportRequestText} from "./report-prompt.js";
 import {renderShowMore} from "../shared/pager.js";
 import {showToast} from "../shared/toast.js";
+
+export {reportRequestText};
 
 const primary = "button button-primary", secondary = "button button-secondary";
 export const cadenceNames = {daily: uiText("Ежедневно"), weekly: uiText("Еженедельно"), biweekly: uiText("Раз в две недели"), monthly: uiText("Ежемесячно"), quarterly: uiText("Ежеквартально"), yearly: uiText("Ежегодно")};
@@ -20,6 +22,15 @@ export function publicationLabel(issue) {
   return issueStatusNames[issue.editorialStatus];
 }
 
+export function editionBadge(ui, item) {
+  const legacy = item.approvalState === "legacy";
+  const text = legacy ? uiText("Готовый выпуск · редакция не сверена") : publicationLabel(item);
+  const badge = ui.node("span", "report-edition", text);
+  const uncertain = legacy || ["unknown", "changed"].includes(item.publicationState);
+  badge.dataset.status = uncertain ? "review" : item.editorialStatus;
+  return badge;
+}
+
 export function period(start, end) {
   return formatUtcDateRange(start, end);
 }
@@ -27,27 +38,6 @@ export function period(start, end) {
 export function route(name, args = {}) {
   const query = new URLSearchParams(Object.entries(args).filter(([, v]) => v !== null && v !== undefined && v !== ""));
   return "#reports" + (name === "issues" ? "" : "/" + name) + (query.size ? "?" + query : "");
-}
-
-export function reportRequestText(vault, {template, series, start, end, title, asOf, body, sources = []}, scope = "") {
-  const lines = [uiText("Подготовь черновик отчёта по записям этого хранилища.")];
-  if (title) lines.push(uiText("Название выпуска: ") + title);
-  if (template) lines.push(uiText("Шаблон «") + template.title + uiText("», ID ") + template.id + uiText(", версия ") + template.version + ".");
-  if (series) lines.push(uiText("Серия «") + series.title + uiText("», ID ") + series.id + ".");
-  if (scope.trim()) lines.push(uiText("Тема, направление или участник: ") + scope.trim());
-  if (start || end) lines.push(uiText("Период: ") + [start, end].filter(Boolean).join(" — ") + ".");
-  if (asOf) lines.push(uiText("Данные на ") + asOf + ".");
-  if (body?.trim() && body.trim() !== template?.body?.trim()) lines.push("", uiText("Текст владельца"), body);
-  if (sources.length) {
-    lines.push("", uiText("Выбранные основания"));
-    sources.forEach(source => {
-      lines.push(source.path + uiText(" · строка ") + source.line);
-      if (source.quote) lines.push(uiText("Цитата: ") + source.quote);
-      if (source.claim) lines.push(uiText("Тезис: ") + source.claim);
-    });
-  }
-  lines.push(uiText("Сверь факты и даты с источниками. Сохрани текст и основания в хранилище командой report-save с флагом --draft. Дай ссылку на черновик, чтобы я мог проверить и финализировать его в разделе «Отчёты»."), "", uiText("Путь к хранилищу"), vault.root);
-  return lines.join("\n");
 }
 
 function getReport(ui, name, args = {}) {
@@ -67,6 +57,7 @@ async function allReports(ui, name) {
 
 function reportBar(ui, view, active, vault, action, reader = false) {
   const {node, link, pageHead} = ui;
+  if (action) action.prepend(icon("plus", 17));
   if (reader) view.append(node("p", "work-vault report-reader-vault", vault.name));
   else view.append(pageHead(vault.name, uiText("Отчёты"), ...(action ? [action] : [])));
   const nav = node("nav", "report-nav");
@@ -80,7 +71,9 @@ function reportBar(ui, view, active, vault, action, reader = false) {
 }
 
 function reportCrumb(ui, view, section, label) {
-  view.append(ui.link("← " + label, route(section), "report-back"));
+  const back = ui.link(label, route(section), "report-back");
+  back.prepend(icon("arrow-left", 16));
+  view.append(back);
 }
 
 function titledNotice(ui, title, text) {
@@ -107,7 +100,10 @@ function templateCard(ui, item) {
   const heading = node("h3");
   heading.append(a);
   const version = (item.origin === "builtin" && item.version > 1 ? uiText("Своя редакция · версия ") : uiText("Версия ")) + item.version;
-  card.append(node("span", "report-version", version), heading);
+  const intro = node("div", "report-template-intro");
+  intro.append(icon("file-text", 20, card.ownerDocument), node("span", "report-version", version));
+  card.dataset.origin = item.origin;
+  card.append(intro, heading);
   if (item.audience) card.append(node("p", "", item.audience));
   const compose = link(uiText("Подготовить отчёт →"), route("new", {template: item.id}), "text-link");
   compose.setAttribute("aria-label", uiText("Подготовить отчёт по шаблону «") + item.title + uiText("»"));
@@ -117,24 +113,26 @@ function templateCard(ui, item) {
 
 function issueRow(ui, item) {
   const {node, link} = ui;
-  const row = link("", route("issue", {id: item.id}), "list-row report-row");
+  const row = link("", route("issue", {id: item.id}), "report-row");
   let kind = item.seriesTitle || (item.seriesId ? uiText("Выпуск серии") : uiText("Разовый отчёт"));
   if (item.kind === "weekly_review") kind = uiText("Недельный обзор плана");
   const details = node("div");
-  const status = item.approvalState === "legacy" ? uiText("Готовый выпуск · редакция не сверена") : publicationLabel(item);
-  details.append(node("h3", "", item.title), node("small", "", [status, kind].filter(Boolean).join(" · ")));
-  row.append(details, node("span", "report-period", period(item.start, item.end)), node("span", "report-arrow", "→"));
-  row.lastElementChild.setAttribute("aria-hidden", "true");
+  details.append(node("h3", "", item.title), node("small", "", kind));
+  row.append(icon("file-text", 19, row.ownerDocument), details);
+  if (item.start) row.append(node("span", "report-period", period(item.start, item.end)));
+  if (item.editorialStatus || item.approvalState === "legacy") row.append(editionBadge(ui, item));
+  row.append(icon("chevron-right", 16, row.ownerDocument));
   return row;
 }
 
 function seriesRow(ui, item) {
   const {node, link} = ui;
-  const row = link("", route("series-detail", {id: item.id}), "list-row report-row");
+  const row = link("", route("series-detail", {id: item.id}), "report-row");
   const title = node("div");
   title.append(node("h3", "", item.title), node("small", "", cadenceNames[item.cadence]));
-  row.append(title, node("span", "report-period", uiText("Следующий период · ") + period(item.nextStart, item.nextEnd)), node("span", "report-arrow", "→"));
-  row.lastElementChild.setAttribute("aria-hidden", "true");
+  row.append(icon("calendar", 19, row.ownerDocument), title);
+  if (item.nextStart) row.append(node("span", "report-period", uiText("Следующий период · ") + period(item.nextStart, item.nextEnd)));
+  row.append(icon("chevron-right", 16, row.ownerDocument));
   return row;
 }
 
@@ -207,7 +205,7 @@ async function reportList(ui, box, name, args = {}, onTotal) {
   }
 }
 
-async function renderTemplateGroups(ui, box, {origin, match} = {}) {
+async function renderTemplateGroups(ui, box, {origin = "", match = ""} = {}) {
   const {node} = ui;
   const groups = Object.entries(templateOrigins).filter(([key]) => !origin || key === origin);
   const panels = groups.map(([key, label]) => {
@@ -237,21 +235,6 @@ function reportProse(ui, vault, body, path, legacySnapshotLinks) {
   return doc;
 }
 
-function reportPrompt(ui, vault, values = () => ({}), scope = ui.node("input")) {
-  const make = () => reportRequestText(vault, values(), scope.value);
-  return renderAiPromptCard({
-    tag: "aside",
-    title: uiText("Подготовить в Codex"),
-    description: uiText("Скопируйте запрос в чат. Codex сохранит черновик с источниками. Вы сможете проверить и финализировать его в разделе «Выпуски»."),
-    className: "ai-prompt-card report-prompt",
-    headingTag: "h3",
-    headingClass: "",
-    body: [ui.labelled(uiText("Тема, направление или участник (по желанию)"), scope)],
-    actions: [copyControls(ui, [{label: uiText("Скопировать запрос для Codex"), text: make, success: uiText("Запрос скопирован.")}])],
-    nodeFn: ui.node
-  });
-}
-
 async function reportCatalog(ui, view, screen, vault, params) {
   const {node, link} = ui;
   const actions = {
@@ -274,7 +257,9 @@ async function reportCatalog(ui, view, screen, vault, params) {
   search.setAttribute("role", "search");
   const input = node("input");
   input.type = "search"; input.name = "match"; input.value = match; input.maxLength = 180;
-  search.append(ui.labelled(screen === "issues" ? uiText("Поиск по названию выпуска") : uiText("Поиск по названию или адресату"), input));
+  const keyword = ui.labelled(screen === "issues" ? uiText("Поиск по названию выпуска") : uiText("Поиск по названию или адресату"), input, "work-field report-keyword");
+  keyword.append(icon("search", 17));
+  search.append(keyword);
   const filter = node("select");
   filter.name = filterName;
   filter.append(ui.option("", isTemplate ? uiText("Все шаблоны") : uiText("Все выпуски")));

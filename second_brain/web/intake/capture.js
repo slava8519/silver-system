@@ -1,8 +1,37 @@
 import {uiText} from "../shared/i18n.js";
 import {showToast} from "../shared/toast.js";
+import {icon} from "../shared/icons.js";
 
-const OCR_EXT = /\.(?:png|jpe?g|webp|heic|heif|tiff?|bmp|gif|pdf)$/i;
+export const supportsOcr = path => /\.(?:png|jpe?g|webp|heic|heif|tiff?|bmp|gif|pdf)$/i.test(path);
 const boundPasteDocs = new WeakSet();
+
+/** @param {{path: string, alreadyProcessed?: boolean, revision?: string}} saved */
+export function captureURL(saved) {
+  const text = /\.(?:md|txt)$/i.test(saved.path);
+  if (saved.alreadyProcessed) {
+    if (!saved.revision) return "";
+    return (text ? "/original/" : "/attachment/") + encodeURIComponent(saved.revision);
+  }
+  return text ? "#inbox?" + new URLSearchParams({path: saved.path}) : "";
+}
+
+/** @param {HTMLFormElement} form @param {HTMLButtonElement} save */
+export function bindCaptureShortcut(form, save) {
+  save.setAttribute("aria-keyshortcuts", "Control+Enter Meta+Enter");
+  save.title = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform || "") ? "⌘ Enter" : "Ctrl + Enter";
+  form.addEventListener("keydown", event => {
+    if (event.key !== "Enter" || event.isComposing || !(event.metaKey || event.ctrlKey)) return;
+    event.preventDefault();
+    if (!save.disabled && !event.repeat) form.requestSubmit(save);
+  });
+}
+
+/** @param {Function} api @param {string} text @param {string} [title] */
+export async function saveInboxText(api, text, title = "") {
+  if (!text.trim()) throw new Error(uiText("Введите текст для сохранения."));
+  if (new Blob([text]).size > 1024 * 1024) throw new Error(uiText("Текст больше 1 МиБ. Выберите его как файл."));
+  return api("inbox/text", {text, ...(title.trim() ? {title: title.trim()} : {})});
+}
 
 function bindPasteListener(doc) {
   if (!doc || boundPasteDocs.has(doc) || typeof doc.addEventListener !== "function") return;
@@ -11,6 +40,8 @@ function bindPasteListener(doc) {
   doc.addEventListener("paste", event => {
     const composer = doc.querySelector?.(".inbox-capture");
     if (!composer || !event.clipboardData) return;
+    // Pasting into search or an open dialog must never start a file upload.
+    if (!composer.contains(event.target) && event.target?.closest?.("input,textarea,[contenteditable=true],dialog")) return;
     const data = event.clipboardData;
     const plain = data.getData("text/plain");
     const editable = event.target?.closest?.("input:not([type=file]),textarea,[contenteditable=true]");
@@ -32,30 +63,48 @@ function bindPasteListener(doc) {
   });
 }
 
-export function capturePanel({node, button, section, labelled, notice, api}, onSaved) {
-  const grid = node("div", "inbox-capture");
-  bindPasteListener(grid.ownerDocument || globalThis.document);
-  const textPanel = section(uiText("Записать текст"));
+function captureForm(node) {
   const form = node("form", "capture-form");
+  form.setAttribute("aria-label", uiText("Записать текст"));
   const title = node("input");
   title.name = "title";
-  title.placeholder = uiText("Например, встреча с командой");
+  title.placeholder = uiText("Название (необязательно)");
+  title.setAttribute("aria-label", title.placeholder);
   const text = node("textarea");
   text.name = "text";
-  text.rows = 4;
+  text.rows = 3;
   text.required = true;
+  text.setAttribute("aria-label", uiText("Текст"));
   text.placeholder = uiText("Вставьте заметку или фрагмент переписки…");
   const feedback = node("div", "capture-feedback");
   feedback.setAttribute("aria-live", "polite");
   const save = node("button", "button button-primary", uiText("Сохранить текст"));
   save.type = "submit";
-  form.append(labelled(uiText("Название (необязательно)"), title), labelled(uiText("Текст"), text), save, feedback);
-  textPanel.append(form);
+  bindCaptureShortcut(form, save);
+  const actions = node("div", "capture-actions");
+  actions.append(save, node("kbd", "", save.title));
+  form.append(title, text, actions, feedback);
+  return {form, title, text, feedback, save};
+}
+
+export function capturePanel({node, link, button, notice, api}, onSaved) {
+  const grid = node("div", "work-panel inbox-capture");
+  bindPasteListener(grid.ownerDocument || globalThis.document);
+  const {form, title, text, feedback, save} = captureForm(node);
+  form.addEventListener("input", () => feedback.replaceChildren());
 
   function receipt(saved) {
     const line = node("p", "capture-receipt");
-    line.append(saved.alreadyProcessed ? uiText("Уже разобрано · ") : uiText("Сохранено · "), node("code", "", saved.path));
-    if (saved.path && OCR_EXT.test(saved.path)) {
+    line.append(saved.alreadyProcessed ? uiText("Уже разобрано · ") : uiText("Сохранено · "));
+    const path = node("code", "", saved.path);
+    const href = captureURL(saved);
+    if (href) {
+      const source = link("", href, "text-link");
+      if (href.startsWith("/attachment/")) source.download = "";
+      source.append(path);
+      line.append(source);
+    } else line.append(path);
+    if (!saved.alreadyProcessed && supportsOcr(saved.path)) {
       const ocrBtn = button(uiText("Распознать текст (OCR)"), "intake-action", async () => {
         if (ocrBtn.disabled) return;
         ocrBtn.disabled = true;
@@ -80,39 +129,39 @@ export function capturePanel({node, button, section, labelled, notice, api}, onS
     event.preventDefault();
     if (save.disabled) return;
     feedback.replaceChildren();
-    if (!text.value.trim() || new Blob([text.value]).size > 1024 * 1024) {
-      feedback.append(notice(text.value.trim() ? uiText("Текст больше 1 МиБ. Выберите его как файл.") : uiText("Введите текст для сохранения.")));
-      text.focus();
-      return;
-    }
     save.disabled = text.readOnly = title.readOnly = true;
     save.textContent = uiText("Сохраняем…");
     try {
-      const saved = await api("inbox/text", {text: text.value, ...(title.value.trim() ? {title: title.value.trim()} : {})});
+      const saved = await saveInboxText(api, text.value, title.value);
       form.reset();
       feedback.append(receipt(saved));
       if (grid.isConnected) await onSaved();
     } catch (error) {
       feedback.append(notice(error.message));
+      text.focus();
     } finally {
       save.disabled = text.readOnly = title.readOnly = false;
       save.textContent = uiText("Сохранить текст");
     }
   });
 
-  const filesPanel = section(uiText("Файлы и скриншоты"), "work-panel capture-files");
+  const filesPanel = node("section", "capture-files");
+  filesPanel.setAttribute("aria-label", uiText("Файлы и скриншоты"));
   const picker = node("input");
   picker.type = "file";
   picker.multiple = true;
   picker.hidden = true;
   const zone = button("", "capture-drop", () => picker.click());
-  const icon = node("span", "capture-icon", "↑");
-  icon.setAttribute("aria-hidden", "true");
-  zone.append(icon, node("strong", "", uiText("Выбрать файлы")), node("span", "capture-drop-hint", uiText("или перетащите их сюда")));
-  const hint = node("p", "capture-help", uiText("Скриншот из буфера можно вставить прямо на этой вкладке. До 32 МиБ на файл."));
+  const badge = node("span", "capture-icon");
+  badge.append(icon("upload", 20));
+  const label = node("span");
+  label.append(node("strong", "", uiText("Выбрать файлы")), " ", uiText("или перетащите их сюда"));
+  zone.append(badge, label);
+  const hint = node("span", "capture-help", uiText("Скриншот можно вставить из буфера. До 32 МиБ на файл."));
+  zone.append(hint);
   const uploads = node("ul", "capture-uploads");
   uploads.setAttribute("aria-live", "polite");
-  filesPanel.append(zone, picker, hint, uploads);
+  filesPanel.append(zone, picker);
 
   async function upload(file, row) {
     row.replaceChildren(node("span", "capture-help", uiText("Сохраняем ") + file.name + "…"));
@@ -165,6 +214,6 @@ export function capturePanel({node, button, section, labelled, notice, api}, onS
     event.preventDefault();
     addFiles(files);
   });
-  grid.append(textPanel, filesPanel);
+  grid.append(form, filesPanel, uploads);
   return grid;
 }

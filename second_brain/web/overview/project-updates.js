@@ -193,7 +193,7 @@ export function projectEvents(ui, project, {includeArchived = false, compact = f
       more.disabled = true;
       messages.replaceChildren();
       try {
-        const params = new URLSearchParams({id:project.id, offset:events.children.length, limit:5});
+        const params = new URLSearchParams({id: project.id, offset: String(events.children.length), limit: "5"});
         if (!includeArchived) params.set("includeArchived", "0");
         const page = await api("project-updates?" + params);
         if (!more.isConnected) return;
@@ -321,7 +321,7 @@ function briefEditor(ui, project, trigger, afterSave) {
       messages.append(notice(error.message));
       if (isConflictError(error)) {
         try {
-          const fresh = await api("project-updates?" + new URLSearchParams({id:project.id, limit:1}));
+          const fresh = await api("project-updates?" + new URLSearchParams({id: project.id, limit: "1"}));
           messages.append(node("p", "", uiText("Текущая сводка: ") + (fresh.brief?.text || uiText("пока не записана"))));
           revision = fresh.revision;
           save.textContent = uiText("Сохранить после сверки");

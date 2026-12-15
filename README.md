@@ -14,7 +14,7 @@ Second Brain is a local-first Markdown knowledge base, planning workspace, and M
 
 [Install the package](#install-the-package) · [Key capabilities](#key-capabilities) · [Install skills into a vault](#install-skills-into-a-vault) · [Save your first note](#save-a-note-and-find-it-again) · [Update a vault](#update-an-existing-vault) · [License](#license)
 
-**Before you start.** You need Python 3.9 or later with SQLite FTS5. The web dashboard and user guide are available in English and Russian. Choose **English** or **Русский** in the header to switch. Your notes and source quotations stay in their original language. [macOS & MCP setup](docs/macos-setup.md) · [English user guide](docs/guide.en.md) · [Русский справочник](docs/guide.md)
+**Before you start.** You need Python 3.9 or later with SQLite FTS5. The dashboard and user guide are available in English and Russian. Switch languages with **EN** or **RU** in the dashboard header. On a phone, open the menu at the top left and scroll to the bottom. Your notes and source quotations stay in their original language. [macOS & MCP setup](docs/macos-setup.md) · [English user guide](docs/guide.en.md) · [Русский справочник](docs/guide.md)
 
 ## Key capabilities
 
@@ -103,7 +103,11 @@ Look for `Home.md` and `.agents/skills/brain-start/SKILL.md` in `MyVault`, and `
 ## Open your vault in Obsidian or a browser
 
 - **Obsidian Desktop.** Choose **Open folder as vault** and select `MyVault`. Start at `Home.md`. Every card, task, plan, and report is ordinary Markdown — edit freely in Obsidian and follow `obsidian://` links from the web dashboard back to the source file.
-- **Browser.** Run `second-brain --vault "/path/to/MyVault" work --port 0` (or ask your AI assistant via `open_web`) and open the URL it prints. Use **Inbox** to capture text, files, or screenshots, **Cards** to read and edit records, and **Projects and Gantt** for plans, OKRs, and presentation mode. Choose **About → User guide** to read the handbook offline. Press **Ctrl+C** in the terminal to stop the server.
+- **Browser.** Run `second-brain --vault "/path/to/MyVault" work --port 0` or ask your AI assistant to use `open_web`. Open the URL it returns. Press **Ctrl+C** in the terminal to stop a server you started there.
+
+Start in [Overview](docs/guide.en.md#open-a-working-vault). Use **Quick capture** to send text to Inbox, follow a deadline to its task, or select a count to browse the corresponding records. Press `Ctrl+K` or `⌘K` outside the editor to search for a card, a passage or a command.
+
+Use the sidebar to open **Inbox** for files and screenshots, **Cards** to edit records, the [Relationship map](docs/guide.en.md#relationship-map) to trace a link to its source, or **Projects and Gantt** for plans and OKRs. Choose **About → User guide** for the offline handbook.
 
 The vault stores only your Markdown records, attachments, `Settings/`, agent skills under `.agents/skills/`, and the rebuildable `.second-brain/` SQLite search index.
 

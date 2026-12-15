@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="#f06431">
+  <defs>
+    <path id="ray" d="M17 3.2Q17 1 19.2 1h1.6Q23 1 23 3.2L21.5 15h-3z"/>
+    <g id="quarter"><use href="#ray"/><use href="#ray" transform="rotate(30 20 20)"/><use href="#ray" transform="rotate(60 20 20)"/></g>
+  </defs>
+  <use href="#quarter"/><use href="#quarter" transform="rotate(90 20 20)"/>
+  <use href="#quarter" transform="rotate(180 20 20)"/><use href="#quarter" transform="rotate(270 20 20)"/>
+</svg>

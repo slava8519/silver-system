@@ -112,11 +112,13 @@ export function rowInspector(ui, settings) {
   close.setAttribute("aria-label", uiText("Снять выделение"));
   const headActions = node("div", "gantt-pane-actions");
   const markdownLink = cardLinks(ui, root);
-  if (root && task.path && task.stored !== false) {
+  const hasCard = task.path && task.stored !== false;
+  if (hasCard && !readOnly) {
+    const action = uiText("Открыть карточку в Obsidian ↗");
     const quickObsidian = markdownLink("Obsidian ↗", task.path);
     quickObsidian.className = "gantt-obsidian-chip";
-    quickObsidian.title = uiText("Открыть в Obsidian · ") + task.path;
-    quickObsidian.setAttribute("aria-label", uiText("Открыть в Obsidian · ") + task.title);
+    quickObsidian.title = action + " · " + task.path;
+    quickObsidian.setAttribute("aria-label", action + " · " + task.title);
     headActions.append(quickObsidian);
   }
   headActions.append(close);
@@ -130,11 +132,10 @@ export function rowInspector(ui, settings) {
   if (milestone || scope) facts.append(node("p", "gantt-context", [milestone ? uiText("Веха") : "", scope].filter(Boolean).join(" · ")));
   const prose = (text, style) => inspectorText(ui, style, text, task.textPath || task.path, markdownLink);
   const cardActions = node("div", "work-tools");
-  if (task.path && task.stored !== false) cardActions.append(markdownLink(readOnly ? uiText("Открыть снимок в Obsidian ↗") : uiText("Открыть карточку в Obsidian ↗"), task.path));
+  if (hasCard && readOnly) cardActions.append(markdownLink(uiText("Открыть снимок в Obsidian ↗"), task.path));
   if (!readOnly && group?.kind !== "group") cardActions.append(link(uiText("Показать связи"), "#map?" + new URLSearchParams({id: task.id}), "text-link"));
 
   let editDate = null, editReadiness = null;
-  let selectPane = () => {};
   const formCtx = {
     ui, task, group, journal, prose, settings, milestone,
     session: {dialog: null},
@@ -143,7 +144,7 @@ export function rowInspector(ui, settings) {
     getEditReadiness: () => editReadiness,
   };
   const openForm = formTitle => openInspectorForm(ui, formTitle);
-  const actions = (form, label, trigger, initialFocus, size = "compact") => formActions(formCtx, form, label, trigger, initialFocus, size);
+  const actions = formActions.bind(null, formCtx);
   const refresh = message => refreshInspector(formCtx, message);
 
   if (group) {
@@ -170,8 +171,7 @@ export function rowInspector(ui, settings) {
     onAddEvent: trigger => textForm(formCtx, "latest", null, trigger),
     onEditEvent: (item, trigger) => textForm(formCtx, "latest", item, trigger),
   });
-  let sections;
-  ({sections, selectPane} = createPaneTabs(ui, {panel, task, group, facts, brief, latest, initialPane: settings.pane}));
+  const {sections, selectPane} = createPaneTabs(ui, {panel, task, group, facts, brief, latest, initialPane: settings.pane});
   sectionHeader.append(sections);
   panel.append(identity, brief, latest);
   if (!group) panel.append(dependencySection(ui, {...settings, markdownLink, openForm, actions, refresh}));

@@ -252,7 +252,7 @@ function attachDateDrag(ctx, event, grip, lane, row, field) {
   grip.addEventListener("pointercancel", finish);
 }
 
-function renderGroupRow(ctx, body, {key, label, depth, caption, meta = "", span = null, expandable = true, value, estimated, selection = key, exclusion}) {
+function renderGroupRow(ctx, body, {key, label, depth, caption, meta = "", span = null, expandable = true, value, estimated, selection = key, exclusion = null}) {
   const {ui, plan, rootKey, mode, period, today, cursorLabel, cursorVisible, onActivateRow, onChoose} = ctx;
   const {node, button} = ui;
   const tr = body.insertRow();
@@ -376,7 +376,7 @@ function renderTaskRow(ctx, body, row, entry) {
   tr.addEventListener("click", event => { if (!event.target.closest("button,.gantt-grip")) onChoose(row.id, null, false, occurrence); });
 }
 
-export function appendScheduleMarks(ui, lane, row, period, value, {standaloneStartLayer = "range", onDrag} = {}) {
+export function appendScheduleMarks(ui, lane, row, period, value, {standaloneStartLayer = "range", onDrag = null} = {}) {
   const {node} = ui;
   const signs = {
     earlier: uiText("← Раньше"), later: uiText("Позже →"), outside: uiText("За пределами окна"),

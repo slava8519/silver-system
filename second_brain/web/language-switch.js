@@ -4,6 +4,7 @@ function readingSection() {
   const bar = document.querySelector(".handbook > header, .about-masthead");
   if (!bar) return null;
   const visibleTop = Math.max(0, bar.getBoundingClientRect().bottom) + 32;
+  /** @type {NodeListOf<HTMLElement>} */
   const sections = document.querySelectorAll(".handbook article :is(h1,h2,h3,h4)[id], .system-map[id], .about-article > section[id]");
   let current = null;
   for (const section of sections) {
@@ -14,6 +15,7 @@ function readingSection() {
 }
 
 function syncLanguageLink(event) {
+  /** @type {HTMLAnchorElement | null} */
   const link = document.querySelector("[data-language-switch]");
   if (!link) return;
   const target = new URL(location.href);

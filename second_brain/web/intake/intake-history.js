@@ -1,9 +1,11 @@
 import {uiLocale, uiText} from "../shared/i18n.js";
 import {renderPager} from "../shared/pager.js";
+import {icon} from "../shared/icons.js";
+import {inboxNavigation} from "./inbox-nav.js";
 
 const pageSize = 10;
 const historyURL = (scope = {}, offset = 0) => "#inbox?" + new URLSearchParams({
-  view: "history", ...scope, ...(offset ? {offset} : {})
+  view: "history", ...scope, ...(offset ? {offset: String(offset)} : {})
 });
 
 const kinds = {
@@ -51,7 +53,9 @@ function sourceRow({node, link}, item) {
   const counts = [uiText("Событий · ") + item.events, uiText("Строк контекста · ") + item.context,
     uiText("Вопросов · ") + item.questions];
   copy.append(node("strong", "row-title", title), node("span", "record-path", counts.join("   ")));
-  row.append(node("span", "type-icon type-note", "↳"), copy, node("span", "record-side", state));
+  const badge = node("span", "type-icon type-note");
+  badge.append(icon("file"));
+  row.append(badge, copy, node("span", "record-side", state));
   row.title = item.sourceId;
   return row;
 }
@@ -122,11 +126,17 @@ export async function showIntakeHistory(helpers, view, vault, binding, params) {
   const raw = Number(params.get("offset"));
   const offset = Number.isSafeInteger(raw) && raw >= 0 ? raw : 0;
   const detail = request || source;
-  const back = detail ? link(uiText("К списку источников"), historyURL(), "button button-secondary")
-    : link(uiText("Ко входящим"), "#inbox", "button button-secondary");
-  view.append(pageHead(vault + uiText(" · Входящие"), uiText("История разбора"), back));
-  if (!source) view.append(receiptLookup(helpers, request));
-  const query = new URLSearchParams({action: request ? "history_receipt" : "history_sources", ...scope, offset, limit: pageSize});
+  const actions = detail ? [link(uiText("К списку источников"), historyURL(), "button button-secondary")] : [];
+  view.append(pageHead(vault + uiText(" · Входящие"), uiText("История разбора"), ...actions), inboxNavigation(helpers, "history"));
+  if (!source) {
+    const lookup = node("details", "history-lookup-panel");
+    lookup.open = Boolean(request);
+    lookup.append(node("summary", "text-link", uiText("Найти квитанцию по ID")), receiptLookup(helpers, request));
+    view.append(lookup);
+  }
+  const query = new URLSearchParams({
+    action: request ? "history_receipt" : "history_sources", ...scope, offset: String(offset), limit: String(pageSize)
+  });
   let data;
   try {
     data = await api("inbox/history?" + query, undefined, binding);

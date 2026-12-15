@@ -85,7 +85,7 @@ function redrawChart(ctx) {
   if (pickerOpen && layerController.layerPanel.isConnected && !layerController.layerPanel.matches(":popover-open")) {
     layerController.layerPanel.showPopover();
   }
-  if (pickerFocus?.isConnected) pickerFocus.focus({preventScroll: true});
+  if (pickerFocus?.isConnected && pickerFocus instanceof HTMLElement) pickerFocus.focus({preventScroll: true});
   layerController.applyLayers();
   boardResult.board.scrollTop = scrollTop;
   boardResult.board.scrollLeft = scrollLeft;
@@ -307,13 +307,13 @@ function scheduleMidnight(ctx, life) {
       if (!ctx.view.isConnected) return;
       updateCalendarDay(ctx);
       arm();
-    }, midnight - now);
+    }, midnight.getTime() - now.getTime());
   };
   arm();
   life.signal.addEventListener("abort", () => clearTimeout(timer), {once: true});
 }
 
-export async function openGanttChart(ui, view, id, selectedId, page, layers, {okrLink, setDispose} = {}) {
+export async function openGanttChart(ui, view, id, selectedId, page, layers, {okrLink = null, setDispose = null} = {}) {
   const {node, api} = ui;
   const projectView = page === "project-gantt";
   const planId = projectView ? null : id;
@@ -331,7 +331,7 @@ export async function openGanttChart(ui, view, id, selectedId, page, layers, {ok
   view.classList.add("gantt-workspace");
   const {name: vault, root} = catalog || initial;
   const query = new URLSearchParams(location.hash.split("?")[1] || "");
-  const clock = resolvePlanClock(initial, projectView, todayDay);
+  const {closed, archive, today, hasStatusDay, cursorLabel} = resolvePlanClock(initial, projectView, todayDay);
   const defaultGrouping = projectView ? "none" : (initial.objectives?.length || initial.items.some(row => row.parentId)) ? "tree" : "direction";
   const stage = node("section", "gantt-stage");
   const detailPlace = node("div", "gantt-detail-place");
@@ -347,7 +347,7 @@ export async function openGanttChart(ui, view, id, selectedId, page, layers, {ok
 
   const ctx = {
     ui, view, id, planId, projectView, source, vault, root, layers, stage, detailPlace, feedback, liveStatus, shareManual, dispose,
-    ...clock,
+    closed, archive, today, hasStatusDay, cursorLabel,
     plan: initial,
     selected: selectedId || query.get("row"),
     detail: null,

@@ -30,14 +30,19 @@ export function progressText(value) {
   return text + "%";
 }
 
-// The chart describes stored dates relative to the selected snapshot. A
-// readiness estimate (even 100%) does not establish completion.
+/** @param {string[]} values @param {string} group @returns {[string, string][]} */
+function statusEntries(values, group) {
+  return values.map(value => [value, group]);
+}
+
 const terminalStatuses = new Map([
-  ...["done", "completed", "complete", "finished", "завершено", "завершен", "завершена", "выполнено", "выполнен", "выполнена"].map(value => [value, "finished"]),
-  ...["closed", "закрыто", "закрыт", "закрыта"].map(value => [value, "closed"]),
-  ...["canceled", "cancelled", "отмена", "отменено", "отменен", "отменена"].map(value => [value, "cancelled"])
+  ...statusEntries(["done", "completed", "complete", "finished", "завершено", "завершен", "завершена", "выполнено", "выполнен", "выполнена"], "finished"),
+  ...statusEntries(["closed", "закрыто", "закрыт", "закрыта"], "closed"),
+  ...statusEntries(["canceled", "cancelled", "отмена", "отменено", "отменен", "отменена"], "cancelled")
 ]);
 
+// The chart describes stored dates relative to the selected snapshot. A
+// readiness estimate (even 100%) does not establish completion.
 export function scheduleState(row, asOf) {
   if (dayOf(row.completed) !== null) return {kind:"completion", text:"Завершение подтверждено"};
   const raw = typeof row.status === "string" ? row.status.trim() : "";

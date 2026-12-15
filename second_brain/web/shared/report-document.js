@@ -214,7 +214,7 @@ export function markdownLines(markdown) {
   return headings(lines);
 }
 
-export function reportDocument(markdown, linkFor, {wikiLink, omitTitle} = {}) {
+export function reportDocument(markdown, linkFor, {wikiLink = null, omitTitle = null} = {}) {
   const doc = document.createElement("div");
   doc.className = "report-prose";
   const inline = (el, value) => appendInline(el, value, linkFor, wikiLink);
@@ -265,7 +265,7 @@ export function reportDocument(markdown, linkFor, {wikiLink, omitTitle} = {}) {
       if (lists.length && lists[lists.length - 1].indent === indent && lists[lists.length - 1].tag !== tag) lists.pop();
       if (!lists.length || lists[lists.length - 1].indent < indent) {
         const list = document.createElement(tag);
-        if (tag === "ol") list.start = parseInt(item[2], 10);
+        if (tag === "ol") list.setAttribute("start", String(parseInt(item[2], 10)));
         (lists.length ? lists[lists.length - 1].node.lastElementChild : doc).append(list);
         lists.push({indent, tag, node: list});
       }
@@ -290,7 +290,7 @@ export function reportDocument(markdown, linkFor, {wikiLink, omitTitle} = {}) {
       inline(paragraph, line.trimStart());
       continue;
     }
-    paragraph = paragraph?.tagName === "P" ? paragraph : null;
+    if (paragraph && paragraph.tagName !== "P") paragraph = null;
     if (!line.trim()) { paragraph = null; continue; }
     lists.length = 0;
     if (/^ {0,3}>/.test(line)) {

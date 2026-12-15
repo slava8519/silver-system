@@ -129,6 +129,7 @@ export const reportsMessages = {
   "Скопируйте запрос в чат. Codex сохранит черновик с источниками. Вы сможете проверить и финализировать его в разделе «Выпуски».": "Copy the prompt into chat. Codex will save a draft with its sources. You can review and finalize it under Reports.",
   "Тема, направление или участник (по желанию)": "Topic, area or participant (optional)",
   "Скопировать запрос для Codex": "Copy Codex prompt",
+  "Предпросмотр запроса": "Preview prompt",
   "Запрос скопирован.": "Prompt copied.",
   "Поиск по названию выпуска": "Search by report title",
   "Поиск по названию или адресату": "Search by title or audience",

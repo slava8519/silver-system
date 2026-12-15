@@ -23,7 +23,7 @@ export async function showVaultCheck(view, params, {node, link, button, section,
   view.append(status);
   let result;
   try {
-    result = await api("check?" + new URLSearchParams({snapshot, limit:pageSize, offset}));
+    result = await api("check?" + new URLSearchParams({snapshot, limit: String(pageSize), offset: String(offset)}));
   } catch (error) {
     status.textContent = error.message;
     return;
@@ -31,7 +31,7 @@ export async function showVaultCheck(view, params, {node, link, button, section,
   function pageURL(index) {
     const query = new URLSearchParams();
     if (result.snapshot) query.set("snapshot", result.snapshot);
-    if (index) query.set("offset", index);
+    if (index) query.set("offset", String(index));
     return result.snapshot || index ? "#check?" + query : "#check";
   }
   if (snapshot === "new" && result.snapshot) pin(pageURL(offset));

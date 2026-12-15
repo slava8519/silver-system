@@ -9,7 +9,7 @@ body:has(.editor-dialog[open]) { overflow: hidden; }
   flex: none; min-width: 0;
   padding: 12px clamp(16px,4vw,58px); border-bottom: 1px solid var(--work-stroke); background: var(--card);
 }
-.editor-dialog-head h2 { margin: 0; font: 500 clamp(22px,2.5vw,32px)/1.2 var(--sans); overflow-wrap: anywhere; letter-spacing: -.025em; }
+.editor-dialog-head h2 { margin: 0; font: 660 clamp(21px,2vw,27px)/1.2 var(--sans); overflow-wrap: anywhere; letter-spacing: -.025em; }
 .editor-dialog-head p { margin: 3px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 14px; }
 .editor-dialog-scroll { flex: 1; overflow: auto; overscroll-behavior: contain; min-height: 0; padding: 18px clamp(12px,4vw,52px) 0; }
 .editor-dialog--compact {
@@ -46,7 +46,7 @@ body:has(.editor-dialog[open]) { overflow: hidden; }
 .markdown-modes { padding: 2px; background: var(--surface-subtle); border-radius: 7px; }
 .markdown-mode,.markdown-format-button,.markdown-format-toggle {
   border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--forest);
-  font: 550 13px/1.3 var(--sans); min-height: 34px; padding: 5px 10px;
+  font: 520 13px/1.3 var(--sans); min-height: 32px; padding: 5px 10px;
 }
 .markdown-mode[aria-pressed="true"] { background: var(--card); color: var(--ink); box-shadow: var(--shadow-sm); }
 .markdown-format-button { display: inline-grid; place-items: center; width: 35px; padding: 0; font: bold 18px/1 Georgia,serif; }
@@ -83,7 +83,7 @@ body:has(.editor-dialog[open]) { overflow: hidden; }
   border: 1px solid var(--border-strong); border-radius: 0 0 8px 8px; padding: 15px clamp(12px,2vw,25px);
 }
 .markdown-editor .markdown-source { font: 400 15px/1.65 var(--mono); resize: vertical; tab-size: 4; }
-.markdown-source:focus-visible,.markdown-preview:focus-visible { outline: 2px solid var(--work-moss); outline-offset: -2px; }
+.markdown-source:focus-visible,.markdown-preview:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .editor-dialog .markdown-source,.editor-dialog .markdown-preview { min-height: clamp(10rem,48vh,38rem); }
 .markdown-preview { overflow-wrap: anywhere; overflow: auto; }
 .markdown-preview > :first-child,.markdown-preview > div > :first-child { margin-top: 0; }
@@ -109,4 +109,27 @@ body:has(.editor-dialog[open]) { overflow: hidden; }
   .markdown-palette { grid-template-columns: 1fr; gap: 12px; padding: 10px; }
   .markdown-format-choices { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 2px 6px; }
   .markdown-format-choice { flex-direction: column; align-items: flex-start; gap: 2px; padding: 5px 6px; }
+}
+
+.card-aliases { font-size: 13px; color: var(--muted); }
+.card-aliases summary { padding-block: 4px; width: fit-content; }
+.card-aliases[open] summary { margin-bottom: 6px; }
+.work-editor .card-properties > label:first-child input {
+  font-size: 18px; font-weight: 560; line-height: 1.4; letter-spacing: -.015em;
+}
+.work-editor .editor-metadata { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
+.work-editor .editor-metadata .work-field:last-of-type { grid-column: 1/-1; }
+@media (min-width: 901px) {
+  .work-editor .editor-metadata { grid-template-columns: repeat(3,minmax(0,1fr)); }
+}
+main > .work-editor > .editor-actions {
+  position: sticky; bottom: 0; z-index: 1; background: var(--card); padding-block: 12px;
+  margin-bottom: -10px; border-top: 1px solid var(--line);
+}
+.editor-dialog-head > :is(h2,p) { max-width: 1080px; margin-inline: auto; }
+@media (min-width: 681px) {
+  .work-editor .card-properties { grid-template-columns: minmax(0, .8fr) minmax(0, 1fr); gap: 14px 18px; }
+  .card-properties > :is(label:first-child, .card-aliases, .editor-metadata, label:has(textarea)) { grid-column: 1/-1; }
+  main > .work-editor { padding: clamp(20px,2.6vw,36px); }
+  main > .work-editor > .editor-actions { margin-bottom: -14px; }
 }

@@ -1,3 +1,4 @@
+import {todayLocalIso} from "../shared/date-format.js";
 import {uiText} from "../shared/i18n.js";
 import {dateText} from "../gantt/gantt-axis.js";
 
@@ -50,6 +51,7 @@ export function buildAttentionModel(data) {
       href: data.lastCheck.snapshot ? "#check?snapshot=" + encodeURIComponent(data.lastCheck.snapshot) : "#check"
     });
   }
+  const today = todayLocalIso();
   const upcoming = (data.upcoming || []).map(item => ({
     ...item,
     href: item.planId
@@ -60,7 +62,7 @@ export function buildAttentionModel(data) {
     external: !item.planId && !item.projectId,
     badge: item.state === "overdue" ? uiText("Просрочено")
       : item.state === "delay" ? uiText("Сдвиг")
-      : item.kind === "milestone" ? uiText("Веха") : uiText("Скоро"),
+      : item.kind === "milestone" ? uiText("Веха") : item.due === today ? uiText("Сегодня") : uiText("Скоро"),
     dateLabel: item.state === "delay" && item.forecast
       ? dateText(item.due) + " → " + dateText(item.forecast)
       : item.due ? dateText(item.due) : ""
@@ -76,12 +78,15 @@ export function buildAttentionModel(data) {
   return {signals, upcoming, calm, partial};
 }
 
-export function renderOverviewAttention({node, link}, api) {
+const signalIcons = {inbox: "inbox", questions: "message-circle", feedback: "chart", direction_archive: "folder", check: "check"};
+
+export function renderOverviewAttention({node, link, icon}, api) {
   const panel = node("section", "work-panel overview-attention");
   const head = node("div", "attention-head");
   const heading = node("h2", "work-heading", uiText("Требует внимания"));
   heading.id = "overview-attention-heading";
   panel.setAttribute("aria-labelledby", heading.id);
+  if (icon) heading.prepend(icon("bell", 20));
   head.append(heading);
   const body = node("div", "attention-body");
   body.append(node("p", "loading-state attention-loading", uiText("Проверяем активные дела…")));
@@ -103,10 +108,12 @@ export function renderOverviewAttention({node, link}, api) {
         const grid = node("div", "attention-signals");
         for (const sig of model.signals) {
           const item = link("", sig.href, "attention-signal is-" + sig.tone);
+          if (icon) item.append(icon(signalIcons[sig.kind], 17));
           item.append(
             node("span", "attention-signal-label", sig.label),
             node("strong", "attention-signal-value", sig.valueText ?? String(sig.count))
           );
+          if (icon) item.append(icon("chevron-right", 16));
           grid.append(item);
         }
         body.append(grid);
@@ -124,12 +131,12 @@ export function renderOverviewAttention({node, link}, api) {
           }
           const top = node("div", "attention-link-top");
           top.append(
-            node("span", "attention-badge is-" + task.state, task.badge),
             node("span", "attention-task-title", task.title)
           );
-          row.append(top);
-          const meta = [task.dateLabel, task.planTitle].filter(Boolean).join(" · ");
-          if (meta) row.append(node("span", "attention-task-meta", meta));
+          if (task.planTitle) top.append(node("span", "attention-task-meta", task.planTitle));
+          const date = node("span", "attention-date", task.dateLabel);
+          date.prepend(node("span", "attention-badge is-" + task.state, task.badge));
+          row.append(top, date);
           li.append(row);
           list.append(li);
         }
@@ -137,14 +144,16 @@ export function renderOverviewAttention({node, link}, api) {
         body.append(sub);
       }
       if (model.calm) {
-        body.append(node("p", "empty-state attention-calm", uiText("Срочных задач и неразобранных входящих сейчас нет.")));
+        const calm = node("p", "empty-state attention-calm", uiText("Срочных задач и неразобранных входящих сейчас нет."));
+        if (icon) calm.prepend(icon("check"));
+        body.append(calm);
       }
       const actions = node("div", "attention-footer");
       if (data?.primaryPlanId) {
         actions.append(link(uiText("Открыть активный Гант →"), "#plan/" + encodeURIComponent(data.primaryPlanId), "text-link"));
       }
-      if (!data?.lastCheck && !model.partial) {
-        actions.append(link(uiText("Запустить проверку"), "#check", "text-link"));
+      if (!model.partial) {
+        actions.append(link(data?.lastCheck ? uiText("Проверить хранилище") : uiText("Запустить проверку"), "#check", "text-link"));
       }
       if (actions.childElementCount) body.append(actions);
     })

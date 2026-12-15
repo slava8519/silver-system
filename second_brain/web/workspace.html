@@ -5,10 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f8f8f3">
   <title>Рабочее хранилище · Второй мозг</title>
-  <link rel="icon" href="data:,">
+  <link rel="icon" href="/shared/mark.svg">
   <script src="/theme-init.js"></script>
   <link rel="stylesheet" href="/tokens.css">
   <link rel="stylesheet" href="/base.css">
+  <link rel="stylesheet" href="/app/chrome.css">
+  <link rel="stylesheet" href="/app/records.css">
   <link rel="stylesheet" href="/intake/intake-people.css">
   <link rel="stylesheet" href="/overview/overview.css">
   <link rel="stylesheet" href="/gantt/gantt.css">
@@ -18,33 +20,45 @@
   <link rel="stylesheet" href="/reports/reports.css">
   <link rel="stylesheet" href="/shared/editor.css">
   <link rel="stylesheet" href="/environments/environments.css">
+  <link rel="stylesheet" href="/gateway/gateway.css">
   <link rel="stylesheet" href="/personalization/panel.css">
   <script type="module" src="/workspace.js"></script>
 </head>
-<body>
+<body class="workspace">
   <a class="skip-link" href="#content">Перейти к содержимому</a>
   <header class="masthead">
     <div class="masthead-inner">
-      <a id="workspace-back" class="workspace-back" href="#overview" hidden><span aria-hidden="true">←</span> Назад</a>
-      <a class="wordmark" href="#overview" aria-label="Второй мозг — обзор хранилища"><span class="brand-symbol" aria-hidden="true"><i></i><b></b></span><span class="brand-name">Второй мозг</span></a>
       <div class="workspace-sections">
-        <button class="section-picker" type="button" aria-expanded="false" aria-controls="workspace-nav"><span class="sr-only">Разделы · </span><span class="section-name">Обзор</span></button>
+        <button class="section-picker" type="button" aria-expanded="false" aria-controls="workspace-nav">
+          <span class="sr-only">Разделы · </span><span class="section-name">Обзор</span>
+        </button>
         <nav id="workspace-nav" aria-label="Рабочее хранилище">
-          <a href="#overview" data-page="overview">Обзор</a>
-          <a href="#inbox" data-page="inbox">Входящие</a>
-          <a href="#activity" data-page="activity">Проекты и Гант</a>
-          <a href="#reports" data-page="reports">Отчёты</a>
-          <a href="#records" data-page="records">Карточки</a>
-          <a href="#environments" data-page="environments">Окружения</a>
-          <a href="#people" data-page="people">Люди</a>
-          <a href="#map" data-page="map">Карта связей</a>
-          <a href="#personalization" data-page="personalization">Персонализация</a>
+          <div class="brand-row">
+            <a class="wordmark" href="#overview" aria-label="Второй мозг — обзор хранилища"><span class="brand-symbol" aria-hidden="true"></span>Второй мозг</a>
+          </div>
+          <div class="primary-pages">
+            <a href="#overview" data-page="overview">Обзор</a>
+            <a href="#inbox" data-page="inbox">Входящие</a>
+            <a href="#records" data-page="records">Карточки</a>
+            <a href="#activity" data-page="activity">Проекты и Гант</a>
+            <a href="#reports" data-page="reports">Отчёты</a>
+            <a href="#people" data-page="people">Люди</a>
+            <a href="#map" data-page="map">Карта связей</a>
+            <a href="#environments" data-page="environments">Окружения</a>
+          </div>
+          <div class="rail-areas"></div>
+          <div class="rail-controls">
+            <a href="#personalization" data-page="personalization">Персонализация</a>
+            <a class="about-link" href="/about.html">О системе</a>
+          </div>
         </nav>
       </div>
-      <div class="masthead-utilities">
-        <span class="local-status"><i aria-hidden="true"></i>Рабочее хранилище</span>
-        <a class="about-link" href="/about.html"><span class="about-icon" aria-hidden="true">i</span>О системе</a>
+      <a id="workspace-back" class="workspace-back" href="#overview" hidden>Назад</a>
+      <div class="vault-crumbs">
+        <a class="vault-name" href="#overview">Хранилище</a>
+        <span class="current-section"></span>
       </div>
+      <div class="masthead-utilities"></div>
     </div>
   </header>
   <main id="content" tabindex="-1" aria-busy="true"><p>Открываем хранилище…</p></main>

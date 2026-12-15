@@ -2,6 +2,7 @@ import {uiText} from "../shared/i18n.js";
 import {renderConflictAction} from "../shared/conflict.js";
 import {renderPager} from "../shared/pager.js";
 import {renderOrgBreadcrumbs} from "./org-tree.js";
+import {icon} from "../shared/icons.js";
 
 export const teamURL = id => "#people?" + new URLSearchParams({team: id});
 export const personURL = id => "#person/" + encodeURIComponent(id);
@@ -69,8 +70,10 @@ export function teamNamedForm(ui, caption, label, submit, initial, save) {
 }
 
 // Searches and page turns share the same request counter so a late reply cannot replace newer choices.
-export async function teamPages(ui, host, {load, row, empty, searchLabel, first, itemsKey = "items", directoryParams}) {
-  const {node, button, labelled, notice, go} = ui;
+export async function teamPages(ui, host, {
+  load, row, empty, searchLabel = "", first = null, itemsKey = "items", directoryParams = null
+}) {
+  const {node, button, notice, go} = ui;
   const list = node("div", "team-list");
   list.setAttribute("aria-live", "polite");
   let sequence = 0, match = directoryParams?.get("match") || "";
@@ -78,16 +81,27 @@ export async function teamPages(ui, host, {load, row, empty, searchLabel, first,
     if (!directoryParams) return show(offset);
     const next = new URLSearchParams(directoryParams);
     if (match) next.set("match", match); else next.delete("match");
-    if (offset) next.set("offset", offset); else next.delete("offset");
+    if (offset) next.set("offset", String(offset)); else next.delete("offset");
     go("#people" + (next.size ? "?" + next : ""));
   }
   if (searchLabel) {
     const form = node("form", "people-search");
+    form.setAttribute("role", "search");
     const input = node("input");
     input.type = "search";
     input.value = match;
     const find = node("button", "button button-secondary", uiText("Найти"));
-    form.append(labelled(searchLabel, input), find);
+    input.placeholder = searchLabel;
+    input.setAttribute("aria-label", searchLabel);
+    const label = node("label", "directory-search");
+    label.append(icon("search", 16), input);
+    form.append(label, find);
+    if (match) {
+      form.append(button(uiText("Сбросить"), "intake-action", () => {
+        input.value = match = "";
+        selectPage(0);
+      }));
+    }
     form.addEventListener("submit", event => {
       event.preventDefault(); match = input.value.trim(); selectPage(0);
     });
@@ -112,7 +126,6 @@ export async function teamPages(ui, host, {load, row, empty, searchLabel, first,
         hasNext: offset + items.length < page.total,
         navClass: "pager intake-pager",
         buttonClass: "intake-action",
-        rangeText: "",
         onPrev: () => selectPage(Math.max(0, offset - pageSize)),
         onNext: () => selectPage(offset + items.length),
         nodeFn: node,
@@ -129,7 +142,9 @@ export function teamPicker(ui, searchFor, caption, choose) {
   const {node} = ui;
   const team = searchFor === "team";
   const details = node("details", "team-picker");
-  details.append(node("summary", "text-link", caption));
+  const toggle = node("summary", "text-link");
+  toggle.append(icon("chevron-right", 14), caption);
+  details.append(toggle);
   const host = node("div");
   details.append(host);
   details.addEventListener("toggle", () => {
@@ -164,7 +179,7 @@ export function renderContextPanel(ui, context) {
     box.append(notice(context.error), button(uiText("Перечитать профиль"), "intake-action", () => go(location.hash)));
     return box;
   }
-  if (context.orgPath?.length) {
+  if (context.orgPath?.length && (context.orgPath.length > 1 || context.orgPath[0].id !== context.team?.id)) {
     box.append(renderOrgBreadcrumbs(context.orgPath, ui));
   }
   if (context.manager && !context.manager.missing) {
@@ -178,7 +193,9 @@ export function renderContextPanel(ui, context) {
     const group = node("div");
     const value = context[field], isTeam = field === "team";
     const kind = isTeam ? "team" : "person";
-    group.append(node("h3", "", title), value ? teamIdentity(ui, value, kind) : node("p", "muted", isTeam ? uiText("Команда не выбрана.") : uiText("Карточка не выбрана.")));
+    const heading = node("h3");
+    heading.append(icon(isTeam ? "users" : "user", 16), title);
+    group.append(heading, value ? teamIdentity(ui, value, kind) : node("p", "muted", isTeam ? uiText("Команда не выбрана.") : uiText("Карточка не выбрана.")));
     if (isTeam && value && !value.missing) {
       group.append(node("small", "muted", counted(context.total, [uiText("участник"), uiText("участника"), uiText("участников")])));
     }

@@ -16,6 +16,15 @@ function action(text, primary, run) {
   return button(text, "button button-" + (primary ? "primary" : "secondary"), run);
 }
 
+function restoreFocus(element) {
+  if (element?.isConnected && typeof element.focus === "function") element.focus({preventScroll: true});
+}
+
+/**
+ * @param {{title: string, context?: string, content: HTMLElement, trigger?: Element | null,
+ *   initialFocus?: HTMLElement | (() => HTMLElement | null), isDirty?: () => boolean,
+ *   isBusy?: () => boolean, onClose?: () => void, size?: "full" | "compact"}} options
+ */
 export function openEditorDialog({title, context, content, trigger = document.activeElement,
   initialFocus, isDirty, isBusy = () => false, onClose, size = "full"}) {
   if (active) throw Error(uiText("Редактор уже открыт."));
@@ -34,7 +43,7 @@ export function openEditorDialog({title, context, content, trigger = document.ac
   const session = guardEditor({content, container:dialog, isDirty, isBusy, onClose() {
     dialog.close();
     dialog.remove();
-    if (trigger?.isConnected) trigger.focus({preventScroll:true});
+    restoreFocus(trigger);
     onClose?.();
   }});
   dialog.addEventListener("keydown", event => {
@@ -55,7 +64,7 @@ export function openEditorDialog({title, context, content, trigger = document.ac
 }
 
 // Page editors and modal editors share the same navigation and unload protection.
-export function guardEditor({content, container = content, isDirty, isBusy, onClose}) {
+export function guardEditor({content, container = content, isDirty = null, isBusy = () => false, onClose = null}) {
   if (active) throw Error(uiText("Редактор уже открыт."));
   let confirmation = null;
   const tracked = new Map();
@@ -98,7 +107,7 @@ export function guardEditor({content, container = content, isDirty, isBusy, onCl
       confirmation.close();
       confirmation.remove();
       confirmation = null;
-      if (previousFocus?.isConnected) previousFocus.focus({preventScroll:true});
+      restoreFocus(previousFocus);
     };
     const keep = action(uiText("Вернуться к правке"), true, resume);
     const actions = node("div", "work-tools");

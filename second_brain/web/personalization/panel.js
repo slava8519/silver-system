@@ -1,5 +1,6 @@
 import {uiText} from "../shared/i18n.js";
-import {node, el, labelled, button, link, notice, pageHead, svgIcon} from "../shared/dom.js";
+import {node, el, labelled, button, link, notice, pageHead} from "../shared/dom.js";
+import {icon} from "../shared/icons.js";
 import {obsidianOpenUrl} from "../shared/obsidian.js";
 import {actions, aspects, dateTime, describeError, operations, origins, scopeLabel, states, valueLabel} from "./labels.js";
 import {scopeCode, scopeFields, scopePicker, selectField} from "./controls.js";
@@ -20,20 +21,18 @@ export function tabFor(item) {
 }
 
 function modePanel(ctx) {
-  const panel = el("section", {className:"pref-modes", "aria-label":uiText("Режимы работы")});
+  const panel = el("section", {className:"pref-modes", "aria-label":uiText("Режимы работы")},
+    node("h2", "work-heading", uiText("Режимы работы")));
   const settings = {enabled:ctx.enabled, proposals:ctx.proposals, learning:ctx.learning};
   const rows = [
     ["enabled", uiText("Применять настройки"),
-      uiText("Только в ответах для вас. Пауза останавливает и пополнение."),
-      ["M2 4h12M2 12h12M5 2v4M11 10v4"]],
+      uiText("Только в ответах для вас. Пауза останавливает и пополнение.")],
     ["proposals", uiText("Предложения из чата"),
-      uiText("Просьбы запомнить попадут во Входящие и ждут вашего решения."),
-      ["M2 2h12v9H8l-4 3v-3H2zM5 5h6M5 8h3"]],
+      uiText("Просьбы запомнить попадут во Входящие и ждут вашего решения.")],
     ["learning", uiText("Учитывать правки"),
-      uiText("Только отмеченные вами. Две задачи за 30 дней дают повод предложить правило."),
-      ["M2 4l2 2 3-4M2 11l2 2 3-4M9 5h5M9 12h5"]]
+      uiText("Только отмеченные вами. Две задачи за 30 дней дают повод предложить правило.")]
   ];
-  for (const [key, title, description, paths] of rows) {
+  for (const [key, title, description] of rows) {
     const next = !ctx[key];
     const question = {
       enabled: next ? uiText("Включить персонализацию?") : uiText("Приостановить персонализацию?"),
@@ -50,9 +49,12 @@ function modePanel(ctx) {
     toggle.setAttribute("aria-checked", String(ctx[key]));
     toggle.disabled = key !== "enabled" && !ctx.enabled;
     const state = toggle.disabled && ctx[key] ? uiText("На паузе") : ctx[key] ? uiText("Вкл") : uiText("Выкл");
+    const help = node("p", "", description);
+    help.id = "pref-mode-" + key;
+    toggle.setAttribute("aria-describedby", help.id);
     toggle.append(node("span", "", state), el("i", {"aria-hidden":"true"}));
     panel.append(el("div", {className:"pref-mode"}, el("div", {className:"pref-line"},
-      svgIcon(paths, 18, "pref-icon"), node("strong", "", title), toggle), node("p", "", description)));
+      node("strong", "", title), toggle), help));
   }
   return panel;
 }
@@ -129,6 +131,7 @@ function ruleCard(ctx, item) {
   const status = !ctx.enabled && item.status === "active" ? states.paused : states[item.status];
   const title = [operations[item.operation], aspects[item.key]].join(" · ");
   const card = el("article", {className:"pref-card", dataset:{status:item.status, id:item.id}});
+  if (!ctx.enabled && item.status === "active") card.classList.add("pref-paused");
   card.append(el("div", {className:"pref-labels"}, node("span", "pref-tag", status), node("strong", "", scopeLabel(ctx, item)),
     node("span", "muted", title)), node("h3", "", valueLabel(item)));
   const origin = origins[item.origin] + (item.signal_count ? " · " + item.signal_count : "");
@@ -158,16 +161,16 @@ function emptyView(ctx, tab, filters) {
     node("h2", "work-heading", uiText("Как вам удобнее читать ответы?")),
     node("p", "", uiText("Начните с одного выбора. Например, попросите короткие ответы только для рабочего проекта.")));
   const cards = node("div", "pref-starters");
-  for (const [operation, caption, paths] of [
-    ["ask", uiText("Выбрать подробность"), ["M2 3h12M2 8h8M2 13h5"]],
-    ["arrivals", uiText("Упорядочить даты"), ["M2 4h12v10H2zM5 2v4M11 2v4M3 8h10"]],
-    ["retrospective", uiText("Начать с рисков"), ["M2 13l6-11 6 11zM8 6v3M8 11v.1"]]
+  for (const [operation, caption, symbol] of [
+    ["ask", uiText("Выбрать подробность"), "message-square"],
+    ["arrivals", uiText("Упорядочить даты"), "calendar"],
+    ["retrospective", uiText("Начать с рисков"), "history"]
   ]) {
     const preset = operation === "retrospective" ? {operation, key:"retrospective.order", value:"risks_first"} : {operation};
     const control = button("", "pref-starter", () => review(ctx, "save", preset));
     control.disabled = !ctx.enabled && ctx.items.length > 0;
     control.dataset.preset = operation;
-    control.append(svgIcon(paths, 22, "pref-icon"), node("strong", "", caption), node("span", "muted", operations[operation]));
+    control.append(icon(symbol, 21), node("strong", "", caption), node("span", "muted", operations[operation]), icon("chevron-right", 17));
     cards.append(control);
   }
   panel.append(cards);
@@ -181,19 +184,27 @@ function renderList(ctx, host, filter) {
   tasks.value = filter.operation;
   const navbar = el("nav", {className:"pref-tabs", "aria-label":uiText("Настройки")});
   const list = el("div", {className:"pref-list"});
+  const reset = button(uiText("Сбросить фильтры"), "text-link", () => {
+    scopes.value = "";
+    tasks.value = "";
+    update();
+    scopes.focus();
+  });
   function update() {
     filter.scope = scopes.value;
     filter.operation = tasks.value;
+    reset.hidden = !filter.scope && !filter.operation;
     const matches = ctx.items.filter(item => (!filter.scope || filter.scope === scopeCode(item)) &&
       (!filter.operation || filter.operation === item.operation));
     navbar.replaceChildren();
     for (const [tab, title] of Object.entries(tabTitles)) {
       const n = matches.filter(item => tabFor(item) === tab).length;
-      const control = button(title + " · " + n, "", () => {
+      const control = button(title, "", () => {
         filter.tab = tab;
         update();
         navbar.querySelector("[aria-current]")?.focus({preventScroll:true});
       });
+      control.append(node("span", "pref-count", n));
       control.dataset.tab = tab;
       if (filter.tab === tab) control.setAttribute("aria-current", "page");
       navbar.append(control);
@@ -216,8 +227,9 @@ function renderList(ctx, host, filter) {
   ctx.selected = () => ({...scopeFields(scopes.value), operation:tasks.value || "ask"});
   scopes.addEventListener("change", update);
   tasks.addEventListener("change", update);
-  const filters = el("div", {className:"pref-filters"}, labelled(uiText("Область"), scopes), labelled(uiText("Задача"), tasks));
-  host.append(el("div", {className:"pref-bar"}, navbar, filters), list);
+  const filters = el("div", {className:"pref-filters"}, labelled(uiText("Область"), scopes), labelled(uiText("Задача"), tasks), reset);
+  filters.hidden = !ctx.items.length;
+  host.append(navbar, filters, list);
   update();
 }
 
@@ -244,32 +256,43 @@ export async function personalizationPage(view, params, api) {
       const ctx = {...data, vault:name, root, request, refresh};
       const why = button(uiText("Почему так?"), secondary, () => review(ctx, "resolve", ctx.selected()));
       const add = button(uiText("Добавить настройку"), primary, () => review(ctx, "save", ctx.selected()));
-      add.prepend(svgIcon(["M2 8h12M8 2v12"], 16, "pref-icon"));
+      add.prepend(icon("plus", 17));
       add.dataset.action = "new";
       why.dataset.action = "resolve";
       const head = pageHead(name, uiText("Персонализация"), why, add);
       head.classList.add("pref-head");
-      view.replaceChildren(head, modePanel(ctx));
+      view.replaceChildren(head);
       const paused = !ctx.enabled && ctx.items.length > 0;
+      const modes = modePanel(ctx);
       add.disabled = paused;
-      if (paused) view.append(node("p", "pref-caution", uiText("Персонализация на паузе. Чтобы создавать и принимать настройки, включите их применение.")));
+      if (paused) {
+        const resume = button(uiText("Режимы работы"), "text-link pref-jump", () => {
+          modes.querySelector("[data-mode=enabled]").focus();
+          modes.scrollIntoView({block:"start"});
+        });
+        view.append(el("p", {className:"pref-caution"},
+          uiText("Персонализация на паузе. Чтобы создавать и принимать настройки, включите их применение."), " ", resume));
+      }
       if (ctx.issues.length) view.append(el("p", {className:"pref-caution"}, uiText("Есть записи, требующие сверки. "), link(uiText("Проверить хранилище"), "#check", "text-link")));
-      if (ctx.learning || ctx.signals.length) view.append(correctionGroup(ctx));
-      const host = node("section", "work-panel pref-library");
+      const host = node("section", "pref-library");
       renderList(ctx, host, filter);
-      view.append(host);
+      const aside = el("aside", {className:"pref-sidebar"}, modes);
+      const layout = el("div", {className:"pref-layout"}, host, aside);
+      view.append(layout);
       const extras = el("div", {className:"pref-extras"}, node("strong", "", uiText("Для направления или проекта")));
       for (const [operation, label] of [["glossary", uiText("Добавить термин")], ["workflow", uiText("Создать сценарий")]]) {
-        const create = button(label, "pager-action", () => review(ctx, "save", {...ctx.selected(), operation}));
+        const create = button(label, secondary, () => review(ctx, "save", {...ctx.selected(), operation}));
+        create.prepend(icon(operation === "glossary" ? "file-text" : "layers", 16));
         create.dataset.action = operation;
         create.disabled = paused;
         extras.append(create);
       }
-      view.append(extras);
+      if (ctx.learning || ctx.signals.length) aside.append(correctionGroup(ctx));
+      aside.append(extras);
       if (result) {
         const saved = el("span", {role:"status", className:"pref-saved"});
-        head.querySelector(".work-vault").append(saved);
-        saved.textContent = " · " + savedMessage(result);
+        head.firstElementChild.append(saved);
+        saved.textContent = savedMessage(result);
         const row = updated && [...view.querySelectorAll(".pref-card")].find(card => card.dataset.id === updated.id);
         const target = row || (action === "configure" ? view.querySelector("[data-mode=enabled]") : host);
         if (target === row || target === host) target.tabIndex = -1;

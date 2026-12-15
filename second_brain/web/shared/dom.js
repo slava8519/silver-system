@@ -41,7 +41,11 @@ export function el(tag, options = null, ...children) {
       }
     }
   }
-  const flat = children.flat(Infinity).filter(child => child !== null && child !== undefined && child !== false);
+  const flat = [];
+  for (const child of children.flat(Infinity)) {
+    if (child == null || child === false) continue;
+    flat.push(typeof child === "number" ? String(child) : child);
+  }
   if (flat.length) element.append(...flat);
   return element;
 }
@@ -55,7 +59,7 @@ export function el(tag, options = null, ...children) {
 export function node(tag, className = "", text) {
   const element = document.createElement(tag);
   if (className) element.className = className;
-  if (text !== undefined) element.textContent = text;
+  if (text != null) element.textContent = String(text);
   return element;
 }
 

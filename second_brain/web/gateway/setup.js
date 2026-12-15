@@ -1,6 +1,8 @@
 import {uiText} from "../shared/i18n.js";
 import {node, button, labelled, notice} from "../shared/dom.js";
 import {editorDialogOpen, openEditorDialog} from "../shared/editor-dialog.js";
+import {icon} from "../shared/icons.js";
+import {preparePlan} from "./actions.js";
 import {copyText} from "../shared/clipboard.js";
 
 const labels = new Map([
@@ -59,4 +61,34 @@ export function checkButton(context, primary = false) {
     primary ? "button button-primary" : "button button-secondary", () => setup(action, context));
   action.dataset.action = "check-gateway";
   return action;
+}
+
+export function setupButton(context) {
+  const add = button(uiText("Добавить источник"), "button button-primary", () => preparePlan(add, context));
+  add.prepend(icon("plus", 17));
+  return add;
+}
+
+export function firstRun(setup, context, bindingRequired) {
+  const panel = node("section", "work-panel gateway-empty");
+  const guide = node("div");
+  const actions = node("div", "work-tools");
+  setup.className = "button button-secondary";
+  actions.append(checkButton(context, true), setup);
+  guide.append(icon("plug", 26), node("h2", "work-heading", uiText("Один вход для всех MCP")),
+    node("p", "", bindingRequired
+      ? uiText("Привязка потеряна. Проверьте путь к исходному хранилищу и повторно активируйте проверенную ревизию.")
+      : uiText("Начните с локальных заметок, планов и веба. Внешние источники и карточка окружения необязательны.")), actions);
+  const steps = node("ol", "gateway-steps");
+  for (const [title, body] of [
+    [uiText("Проверить установку"), uiText("Сверьте версии обеих программ и настройки проекта.")],
+    [uiText("Посмотреть изменения"), uiText("Убедитесь, что план отключает прямой сервер и сохраняет остальные подключения. Сохраните квитанцию для отката.")],
+    [uiText("Подключите Gateway"), uiText("Согласуйте профиль в чате. Оставьте в клиенте один шлюз, затем обновите этот экран.")],
+  ]) {
+    const row = node("li");
+    row.append(node("strong", "", title), node("p", "muted", body));
+    steps.append(row);
+  }
+  panel.append(guide, steps);
+  return panel;
 }

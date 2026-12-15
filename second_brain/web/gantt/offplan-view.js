@@ -278,7 +278,7 @@ function setupOffplanListeners(ctx, life) {
   }, {signal: life.signal});
 }
 
-export async function offplanGanttView(ui, view, layers = new Set(["range", "now", "due"]), {okrLink, setDispose} = {}) {
+export async function offplanGanttView(ui, view, layers = new Set(["range", "now", "due"]), {okrLink = null, setDispose = null} = {}) {
   const {api, node, notice} = ui;
   const params = new URLSearchParams(location.hash.split("?")[1] || "");
   const life = new AbortController();

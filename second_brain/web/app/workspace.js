@@ -40,7 +40,7 @@ async function renderRoute(ctx) {
   chrome.syncNav(workspaceSection(page, recordId, isPlan));
   main.classList.toggle("planning-main", isPlan);
   main.setAttribute("aria-busy", "true");
-  const pageCtx = {api, go, render, refreshAfterEdit, getPageVersion, syncNav:chrome.syncNav};
+  const pageCtx = {api, go, render, refreshAfterEdit, getPageVersion, syncNav: chrome.syncNav, refreshAreas: chrome.refreshAreas};
   try {
     if (["check", "gateway", "personalization"].includes(page)) {
       const view = node("div");
@@ -75,6 +75,7 @@ async function renderRoute(ctx) {
         ? await api("planning-vault")
         : await api("workspace/context" + (withDirections ? "?directions=1" : ""));
       if (version !== getPageVersion()) return;
+      chrome.context(context);
       const view = node("div", "intake-view");
       main.replaceChildren(view);
       await intake[page](view, {params, id: decodeURIComponent(recordId || ""), vault: context.name, binding: context.binding,
@@ -84,6 +85,7 @@ async function renderRoute(ctx) {
       if (version !== getPageVersion()) return;
       const byId = new Map(data.records.map(r => [r.id, r]));
       const directions = data.records.filter(r => r.type === "direction");
+      chrome.context({name: data.name, directions});
       main.replaceChildren();
       if (page === "environments") {
         const openRecord = (host, id) => recordPage(host, {...pageCtx, nested:true}, id, new URLSearchParams(), version);
@@ -94,6 +96,7 @@ async function renderRoute(ctx) {
       } else await overviewPage(main, {data, directions, api, render});
     }
     if (version !== getPageVersion()) return;
+    chrome.labelPage();
     const title = page === "gateway" ? uiText("Подключения") : main.querySelector(".record-head .work-title")?.textContent
       || main.querySelector("h1")?.textContent || uiText("Хранилище");
     document.title = title + uiText(" · Второй мозг");

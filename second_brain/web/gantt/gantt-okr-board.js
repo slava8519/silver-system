@@ -1,3 +1,4 @@
+import {icon} from "../shared/icons.js";
 import {uiText} from "../shared/i18n.js";
 import {planScopeButton, planScopeLabel} from "./gantt-scope.js";
 import {archiveStamp, timestampDateText} from "./gantt-cycle.js";
@@ -48,6 +49,27 @@ function renderEditActions(ui, {plan, row, kind, onRefresh}) {
     }));
 }
 
+function rowTools(ui, ctx, row, kind) {
+  const {historical, plan, planURL, refresh} = ctx;
+  const tools = ui.node("div", "okr-row-tools");
+  const chart = ui.link(uiText("Гант"), planURL(plan.id, null, row.id), "okr-branch");
+  chart.prepend(icon("chart", 14));
+  chart.title = uiText("Перейти к Ганту") + " · " + row.title;
+  chart.setAttribute("aria-label", chart.title);
+  tools.append(chart);
+  if (!historical) tools.append(renderEditActions(ui, {plan, row, kind, onRefresh: refresh}));
+  return tools;
+}
+
+function readinessMeter(node, progress) {
+  const meter = node("span", "okr-readiness-meter");
+  const fill = node("span");
+  fill.style.width = Number(progress.value) + "%";
+  meter.append(fill);
+  meter.setAttribute("aria-hidden", "true");
+  return meter;
+}
+
 function renderResultRow(ui, ctx) {
   const {node, link, counted} = ui;
   const {
@@ -75,7 +97,7 @@ function renderResultRow(ui, ctx) {
     name.classList.add("okr-excluded");
     name.append(node("small", "okr-scope-note", planScopeLabel(result.exclusion)));
   }
-  if (!historical) name.append(renderEditActions(ui, {plan, row: result, kind: "key_result", onRefresh: refresh}));
+  name.append(rowTools(ui, ctx, result, "key_result"));
   const cell = (colIndex, value) => {
     const td = node("td", "", value); td.dataset.label = labels[colIndex]; row.append(td); return td;
   };
@@ -107,10 +129,8 @@ function renderResultRow(ui, ctx) {
   toggle.setAttribute("aria-controls", panelId);
   work.append(toggle);
   if (result.progress?.value != null) {
-    const meter = node("span", "okr-readiness-meter");
-    const fill = node("span"); fill.style.width = Number(result.progress.value) + "%";
-    meter.append(fill); meter.setAttribute("aria-hidden", "true");
-    work.append(meter, node("small", "okr-sub", readiness(result.progress) + (result.progress.hasEstimates ? uiText(" с оценками") : "")));
+    work.append(readinessMeter(node, result.progress),
+      node("small", "okr-sub", readiness(result.progress) + (result.progress.hasEstimates ? uiText(" с оценками") : "")));
   }
   function showPanel() {
     const open = expanded.has(result.id);
@@ -135,7 +155,7 @@ function renderResultRow(ui, ctx) {
 
 function renderObjectivesTable(ui, ctx) {
   const {node} = ui;
-  const {data, plan, historical, refresh, targetNodes} = ctx;
+  const {data, targetNodes} = ctx;
   const table = node("table", "okr-table");
   const caption = node("caption", "okr-sr", uiText("Цели периода, ключевые результаты, факты, условия и готовность инициатив"));
   const labels = [uiText("Цель"), uiText("Ключевой результат"), uiText("Проверка КР"), uiText("Порог"), uiText("Инициативы")];
@@ -157,12 +177,16 @@ function renderObjectivesTable(ui, ctx) {
       goalSummary.append(line);
     }
     if (objective.directionTitle) goalSummary.append(node("small", "okr-sub", objective.directionTitle));
-    if (objective.progress?.value != null) goalSummary.append(node("small", "okr-sub", uiText("Готовность ") + aggregateReadiness(objective.progress)));
+    if (objective.progress?.value != null) {
+      goalSummary.append(readinessMeter(node, objective.progress),
+        node("small", "okr-sub", uiText("Готовность ") + aggregateReadiness(objective.progress)
+          + (objective.progress.hasEstimates ? uiText(" с оценками") : "")));
+    }
     if (objective.exclusion) {
       goal.classList.add("okr-excluded");
       goalSummary.append(node("small", "okr-scope-note", planScopeLabel(objective.exclusion)));
     }
-    if (!historical) goalSummary.append(renderEditActions(ui, {plan, row: objective, kind: "objective", onRefresh: refresh}));
+    goalSummary.append(rowTools(ui, ctx, objective, "objective"));
     for (const [index, result] of (objective.results.length ? objective.results : [null]).entries()) {
       renderResultRow(ui, {...ctx, body, objective, result, index, goal, labels, resultWeights});
     }
@@ -197,8 +221,9 @@ function drawBoard(ctx, data, message = "", focusId) {
   for (const entry of options.plans) chooser.append(option(entry.id, planName(entry)));
   chooser.value = plan.id;
   chooser.addEventListener("change", () => ui.go(boardURL(chooser.value)));
-  const head = pageHead(catalogTitle, plan.title, labelled(uiText("План или период"), chooser),
-    link(uiText("Общий Гант плана"), planURL(plan.id), "button button-secondary"));
+  const chart = link(uiText("Общий Гант плана"), planURL(plan.id), "button button-primary");
+  chart.prepend(icon("chart", 16));
+  const head = pageHead(catalogTitle, plan.title, labelled(uiText("План или период"), chooser), chart);
   head.classList.add("okr-period-head");
   const status = node("p", "gantt-status", message); status.setAttribute("role", "status");
   const content = node("section", "okr-directory");
@@ -207,14 +232,33 @@ function drawBoard(ctx, data, message = "", focusId) {
   const initiatives = new Set(all.flatMap(row => row.taskIds));
   const bar = node("div", "okr-directory-bar");
   const totals = node("p", "okr-totals");
-  for (const value of [counted(objectives.length, [uiText("цель"), uiText("цели"), uiText("целей")]),
-    counted(all.length, [uiText("ключевой результат"), uiText("ключевых результата"), uiText("ключевых результатов")]),
-    counted(initiatives.size, [uiText("инициатива"), uiText("инициативы"), uiText("инициатив")])]) totals.append(node("span", "", value));
+  for (const [image, value] of [
+    ["target", counted(objectives.length, [uiText("цель"), uiText("цели"), uiText("целей")])],
+    ["layers", counted(all.length, [uiText("ключевой результат"), uiText("ключевых результата"), uiText("ключевых результатов")])],
+    ["list", counted(initiatives.size, [uiText("инициатива"), uiText("инициативы"), uiText("инициатив")])],
+  ]) {
+    const stat = node("span", "", value);
+    stat.prepend(icon(image, 16));
+    totals.append(stat);
+  }
   bar.append(totals);
   if (data.progress?.value != null) bar.append(node("span", "okr-period-progress",
     uiText("Готовность инициатив · ") + aggregateReadiness(data.progress) + (data.progress.hasEstimates ? uiText(" с оценками") : "")));
   content.append(bar);
   const taskRows = new Map(data.items.map(row => [row.id, row]));
+  if (!historical) {
+    const manage = node("div", "okr-manage");
+    const created = (saved, text) => refresh(text, saved.id);
+    if (options.directions.length) manage.append(objectiveEditor(ui, plan.id, options.directions, saved => created(saved, uiText("Цель создана."))));
+    else {
+      const empty = node("p", "gantt-context", uiText("Для первой цели нужно направление. "));
+      empty.append(link(uiText("Создать направление"), "#new/direction", "text-link"));
+      manage.append(empty);
+    }
+    if (objectives.length) manage.append(resultEditor(ui, objectives, options.tasks, saved => created(saved, uiText("Ключевой результат создан."))));
+    for (const summary of manage.querySelectorAll(".okr-editor > summary")) summary.prepend(icon("plus", 16));
+    bar.append(manage);
+  }
   const needsReview = data.gaps.unavailableReadinessTaskIds || [];
   if (needsReview.length) content.append(renderNeedsReview(ui, {needsReview, taskRows, all, plan, planURL}));
   if (historical) content.append(node("p", "cycle-stamp", archiveStamp(plan)?.text || uiText("Снимок на момент закрытия") + (plan.closedAt ? " · " + timestampDateText(plan.closedAt) : "")));
@@ -227,18 +271,6 @@ function drawBoard(ctx, data, message = "", focusId) {
     }));
   } else content.append(node("p", "empty-state gantt-empty", historical && data.hierarchyRecorded === false ?
     uiText("В снимке этого цикла цели и результаты не были зафиксированы.") : uiText("В этом плане пока нет целей.")));
-  if (!historical) {
-    const manage = node("div", "okr-manage");
-    const created = (saved, text) => refresh(text, saved.id);
-    if (options.directions.length) manage.append(objectiveEditor(ui, plan.id, options.directions, saved => created(saved, uiText("Цель создана."))));
-    else {
-      const empty = node("p", "gantt-context", uiText("Для первой цели нужно направление. "));
-      empty.append(link(uiText("Создать направление"), "#new/direction", "text-link"));
-      manage.append(empty);
-    }
-    if (objectives.length) manage.append(resultEditor(ui, objectives, options.tasks, saved => created(saved, uiText("Ключевой результат создан."))));
-    content.append(manage);
-  }
   if (data.gaps.unlinkedTaskIds.length && data.hierarchyRecorded !== false) {
     content.append(renderUnlinkedTasks(ui, {data, plan, planURL}));
   }

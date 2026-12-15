@@ -2,6 +2,7 @@ import {uiText} from "../shared/i18n.js";
 import {isConflictError} from "../shared/conflict.js";
 import {renderPager} from "../shared/pager.js";
 import {showToast} from "../shared/toast.js";
+import {inboxNavigation} from "./inbox-nav.js";
 
 const projectFields = {
   status: uiText("Статус"), due: uiText("Срок"), next_step: uiText("Следующий шаг"),
@@ -221,7 +222,7 @@ async function renderBatchPage(helpers, view, vault, mode, params) {
   const {node, link, section, api, pageHead} = helpers;
   const raw = Number(params.get("offset"));
   const offset = Number.isSafeInteger(raw) && raw >= 0 ? raw : 0;
-  view.append(pageHead(vault + uiText(" · Входящие"), titles[mode], link(uiText("Ко входящим"), "#inbox", "button button-secondary")));
+  view.append(pageHead(vault + uiText(" · Входящие"), titles[mode]), inboxNavigation(helpers, mode));
   const {items, total, truncated} = await api("inbox/" + mode + "?offset=" + offset + "&limit=" + pageSize);
   if (mode === "triage" && items.some(item => !item.retryable && item.status !== "damaged")) {
     view.append(node("p", "batch-lede", uiText("Откройте исходную строку и добавьте недостающие сведения. Codex учтёт ваш ответ в следующий раз, когда вы попросите разобрать всё новое.")));

@@ -32,7 +32,6 @@ export async function editPage(main, ctx, id, kind, params, version, trigger) {
   type.value = note ? "note" : record?.type || kind || "note";
   if (!type.value) type.value = "note";
   type.disabled = Boolean(id);
-  if (!note) properties.append(labelled(uiText("Тип карточки"), type));
   const controls = {};
   function input(key, caption, tag = "input", parent = properties) {
     const field = node(tag);
@@ -43,12 +42,25 @@ export async function editPage(main, ctx, id, kind, params, version, trigger) {
   }
   const title = input("title", uiText("Название"));
   title.required = true;
+  if (!note) {
+    properties.classList.add("card-properties");
+    properties.append(labelled(uiText("Тип карточки"), type));
+  }
   const area = input("direction", uiText("Направление"), "select");
   area.append(option("", uiText("Без направления")), ...context.directions.map(r => option(r.id, r.title)));
   const initialDir = record ? record.direction : note?.direction || params.get("direction");
   if (initialDir && !context.directions.some(r => r.id === initialDir)) area.append(option(initialDir, uiText("Направление не найдено · ") + initialDir));
   const aliases = input("aliases", uiText("Другие названия (по одному в строке)"), "textarea");
   aliases.rows = 2;
+  if (!note && !record) {
+    const more = node("details", "card-aliases");
+    const field = aliases.parentElement;
+    const caption = field.firstElementChild;
+    const summary = node("summary", "", caption.textContent);
+    caption.className = "sr-only";
+    more.append(summary, field);
+    properties.append(more);
+  }
   const meta = node("div", "editor-metadata");
   const statusList = node("datalist");
   statusList.id = "project-status-list";
@@ -113,6 +125,9 @@ export async function editPage(main, ctx, id, kind, params, version, trigger) {
       sentSignature = signature;
       return api("records/create", {...payload, requestId});
     },
-    onSaved: saved => record ? refreshAfterEdit(saved) : go(recordURL(saved.id))
+    onSaved(saved) {
+      if (type.value === "direction") ctx.refreshAreas?.();
+      return record ? refreshAfterEdit(saved) : go(recordURL(saved.id));
+    }
   });
 }

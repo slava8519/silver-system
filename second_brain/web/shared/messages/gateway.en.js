@@ -160,6 +160,8 @@ export const gatewayMessages = {
   "Запрос отменён": "Request cancelled",
   "Ответ из кеша": "Cached result",
   "Журнал источника": "Source log",
+  "Результат операции": "Operation outcome",
+  "Все события": "All events",
   "События среди последних 30 за сутки. Время местное. Параметры и ответы скрыты.": "Matching entries among the last 30 events in 24 hours. Times are local. Arguments and results are hidden.",
   "Событий в этой выборке нет.": "No matching events in this sample.",
   "Успех": "Success",

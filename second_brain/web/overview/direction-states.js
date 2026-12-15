@@ -112,7 +112,7 @@ export async function mountDirectionStates(panel, ui) {
     feedback.replaceChildren();
     if (!offset) feedback.append(node("p", "loading-state direction-empty", uiText("Загружаем направления…")));
     try {
-      const page = await api("direction-states?" + new URLSearchParams({offset, limit: 5}));
+      const page = await api("direction-states?" + new URLSearchParams({offset: String(offset), limit: "5"}));
       if (!panel.isConnected) return;
       const cards = page.items.map(area => directionCard(ui, area));
       list.append(...cards);

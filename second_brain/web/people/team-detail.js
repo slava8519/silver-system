@@ -29,7 +29,8 @@ export async function renderTeamCard(ui, view, id, vault) {
   if (!view.isConnected) return;
   const mine = context.team?.id === id;
   view.append(pageHead(vault + uiText(" · Команды"), team.name, link(uiText("Все команды"), teamsURL, "button button-secondary")));
-  const settings = node("section", "work-panel team-settings");
+  const layout = node("div", "profile-layout");
+  const settings = section(uiText("О команде"), "work-panel team-settings");
   if (chain?.orgPath?.length > 1) {
     settings.append(renderOrgBreadcrumbs(chain.orgPath, ui));
   }
@@ -44,17 +45,18 @@ export async function renderTeamCard(ui, view, id, vault) {
     });
     settings.append(leadLine);
   }
-  const info = node("div", "work-tools"), feedback = node("div", "editor-feedback");
-  if (mine) info.append(node("strong", "", uiText("Моя команда")));
+  const info = node("div", "team-choices"), feedback = node("div", "editor-feedback");
+  if (mine) info.append(node("strong", "profile-selected", uiText("Моя команда")));
   if (context.error) info.append(notice(context.error));
   else info.append(teamAction(ui, mine ? uiText("Снять выбор моей команды") : uiText("Указать как мою команду"), "intake-action", feedback,
     () => setTeamContext(ui, context, "team", mine ? null : id)));
   settings.append(info, feedback, teamNamedForm(ui, uiText("Переименовать команду"), uiText("Название команды"), uiText("Сохранить название"), team.name,
     name => api("teams/rename", {id, name, revision: team.revision})));
-  view.append(settings);
   const members = section(uiText("Участники"));
+  members.querySelector(".work-heading").append(node("span", "directory-total", team.total));
   members.append(teamPicker(ui, "person", uiText("Добавить участника"), item => changeMember(ui, id, item.id, true, team.revision)));
-  view.append(members);
+  layout.append(members, settings);
+  view.append(layout);
   await teamPages(ui, members, {
     load, first: team, itemsKey: "members", empty: uiText("В команде пока нет участников."),
     row: (item, page) => {
@@ -74,7 +76,7 @@ export async function renderPersonTeams(ui, view, person) {
   ]);
   if (!view.isConnected) return;
   const mine = context.owner?.id === person.id;
-  const box = section(uiText("Оргструктура и команды"));
+  const box = section(uiText("Оргструктура и команды"), "work-panel person-teams");
   if (person.role || person.focus) {
     const meta = node("p", "org-profile-meta");
     if (person.role) meta.append(node("strong", "", person.role));
@@ -97,13 +99,13 @@ export async function renderPersonTeams(ui, view, person) {
     box.append(chainWrap);
   }
   const tools = node("div", "team-choices"), feedback = node("div", "editor-feedback");
-  if (mine) tools.append(node("strong", "", uiText("Моя карточка")));
+  if (mine) tools.append(node("strong", "profile-selected", uiText("Моя карточка")));
   if (context.error) tools.append(notice(context.error));
   else tools.append(teamAction(ui, mine ? uiText("Снять отметку «Я»") : uiText("Это я"), "intake-action", feedback,
     () => setTeamContext(ui, context, "owner", mine ? null : person.id)));
   tools.append(teamPicker(ui, "team", uiText("Добавить в команду"), team => changeMember(ui, team.id, person.id, true, team.revision)));
   box.append(tools, feedback);
-  view.querySelector(".work-head").after(box);
+  view.append(box);
   await teamPages(ui, box, {
     load: ({limit, offset}) => api(endpoint("person/teams", {id: person.id, limit, offset})),
     empty: uiText("Человек пока не входит в команды."),

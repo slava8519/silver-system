@@ -1,3 +1,4 @@
+import {mountSidebar} from "./sidebar.js";
 import {uiText} from "../shared/i18n.js";
 import {button, node} from "../shared/dom.js";
 import {workspaceBack} from "./workspace-navigation.js";
@@ -14,6 +15,8 @@ export function syncActiveNav(sectionPicker, navigation, nav) {
     else a.removeAttribute("aria-current");
   }
   sectionPicker.querySelector(".section-name").textContent = currentLink.textContent;
+  const section = navigation.ownerDocument?.querySelector(".current-section");
+  if (section) section.textContent = currentLink.textContent;
 }
 
 export function notifySaved(main, saved) {
@@ -82,14 +85,16 @@ function bindNavigationListeners(main, render) {
 function adaptMobileNavigation(utilities, navigation) {
   const narrow = window.matchMedia?.("(max-width: 680px)");
   if (!narrow) return;
-  const tools = [...utilities.querySelectorAll(".about-link, .theme-switch, .language-switch")];
+  const tools = [...utilities.querySelectorAll(".theme-switch, .language-switch")];
   const mobile = node("div", "workspace-mobile-tools");
   function adapt() {
     if (narrow.matches) {
       mobile.append(...tools);
       navigation.append(mobile);
     } else if (mobile.isConnected) {
-      utilities.append(...tools);
+      const create = utilities.querySelector(".create-menu");
+      if (create) create.before(...tools);
+      else utilities.append(...tools);
       mobile.remove();
     }
   }
@@ -100,26 +105,10 @@ function adaptMobileNavigation(utilities, navigation) {
 export function mountWorkspaceChrome(main, {api, go, render}) {
   const sectionPicker = document.querySelector(".section-picker");
   const navigation = document.getElementById("workspace-nav");
-  const closeNavigation = () => sectionPicker.setAttribute("aria-expanded", "false");
-  sectionPicker.addEventListener("click", () => {
-    const open = sectionPicker.getAttribute("aria-expanded") === "true";
-    sectionPicker.setAttribute("aria-expanded", String(!open));
-  });
-  document.addEventListener("click", event => {
-    if (!sectionPicker.contains(event.target)) closeNavigation();
-  });
-  sectionPicker.parentElement.addEventListener("focusout", event => {
-    if (!event.currentTarget.contains(event.relatedTarget)) closeNavigation();
-  });
-  document.addEventListener("keydown", event => {
-    if (event.key === "Escape" && sectionPicker.getAttribute("aria-expanded") === "true") {
-      closeNavigation();
-      sectionPicker.focus();
-    }
-  });
   const updateBack = workspaceBack(document.getElementById("workspace-back"));
   const utilities = document.querySelector(".masthead-utilities");
   const themeControl = utilities ? mountThemeSwitch(utilities, {node, button}) : null;
+  const sidebar = mountSidebar(sectionPicker, navigation, utilities, api);
   if (utilities) {
     adaptMobileNavigation(utilities, navigation);
     mountCommandPalette(utilities, {
@@ -132,7 +121,10 @@ export function mountWorkspaceChrome(main, {api, go, render}) {
   }
   bindNavigationListeners(main, render);
   return {
-    closeNavigation,
+    closeNavigation: sidebar.close,
+    context: sidebar.context,
+    refreshAreas: sidebar.refreshAreas,
+    labelPage: sidebar.labelPage,
     updateBack,
     syncNav(nav) {
       syncActiveNav(sectionPicker, navigation, nav);

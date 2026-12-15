@@ -1,9 +1,34 @@
+import {obsidianOpenUrl} from "../shared/obsidian.js";
+import {icon} from "../shared/icons.js";
 import {uiText} from "../shared/i18n.js";
 import {node, link, notice, recordURL} from "../shared/dom.js";
 import {renderSourceLines, sourceTextLines} from "../shared/source-lines.js";
 import {recordDocument, recordSection} from "../shared/record-document.js";
 
 const fields = {status: uiText("Статус"), projectStart: uiText("Согласованное начало"), due: uiText("Срок"), nextStep: uiText("Следующий шаг")};
+
+export function recordActions(record, edit) {
+  const {id, root, path, type} = record;
+  const actions = [];
+  if (type === "project") {
+    const gantt = link(uiText("Гант проекта"), "#project-gantt/" + encodeURIComponent(id), "button button-primary");
+    gantt.prepend(icon("chart", 16));
+    actions.push(gantt);
+  }
+  if (type !== "markdown") {
+    edit.prepend(icon("edit", 16));
+    const map = link(uiText("Показать связи"), "#map?" + new URLSearchParams({id}), "button button-secondary");
+    map.prepend(icon("map", 16));
+    actions.push(edit, map);
+  } else if (record.project_id) actions.push(link(uiText("К проекту"), recordURL(record.project_id), "text-link"));
+  else if (record.direction) actions.push(link(uiText("К направлению"), recordURL(record.direction), "text-link"));
+  if (root && path) {
+    const obsidian = link(uiText("Открыть в Obsidian ↗"), obsidianOpenUrl({root, path}), "button button-secondary obsidian-open-link");
+    obsidian.title = path;
+    actions.push(obsidian);
+  }
+  return actions;
+}
 
 function fieldValue(record, key) {
   const value = record[key];

@@ -79,6 +79,10 @@ function limitFields() {
   return {panel, inputs};
 }
 
+/**
+ * @param {HTMLElement} trigger
+ * @param {{source?: {id: string}, suggestedKey?: string, environmentId?: string, profile?: string}} [options]
+ */
 export function preparePlan(trigger, {source, suggestedKey, environmentId, profile} = {}) {
   if (editorDialogOpen()) return;
   const content = node("div", "dialog-form gateway-dialog");

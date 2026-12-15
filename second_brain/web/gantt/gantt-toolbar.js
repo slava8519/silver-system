@@ -2,7 +2,7 @@ import {uiText} from "../shared/i18n.js";
 import {readStorage, writeStorage} from "../shared/storage.js";
 import {dayOf, zoomPeriod} from "./gantt-axis.js";
 import {kindPrefix} from "./gantt-tree.js";
-import {iconSvg, isDefaultLayers, layerPicker, positionPicker} from "./gantt-layers.js";
+import {iconSvg, isDefaultLayers, layerPicker, modeSwitch, positionPicker} from "./gantt-layers.js";
 import {newWorkForm} from "./gantt-dependencies.js";
 import {archiveStamp, closedDay, closedStamp, cyclePreview} from "./gantt-cycle.js";
 import {planProjects} from "./project-participation.js";
@@ -167,9 +167,17 @@ export function createGanttIntro(ctx) {
   if (projectView) {
     onRenderProjectFacts(projectFacts, projectUpdates);
     const card = link(uiText("Карточка проекта"), "#record/" + encodeURIComponent(id), "text-link");
-    navigation.append(link(uiText("← Проекты и Гант"), "#activity", "back-link"), card);
+    card.classList.add("gantt-related-page");
+    headActions.prepend(card);
+    navigation.append(link(uiText("← Проекты и Гант"), "#activity", "back-link"));
   } else {
-    navigation.append(link(uiText("← Все планы"), "#activity?view=plans", "back-link"), okrLink(ui, planId));
+    const goals = okrLink(ui, planId);
+    goals.classList.add("gantt-related-page");
+    goals.title = goals.textContent;
+    goals.textContent = "OKR";
+    goals.setAttribute("aria-label", "OKR · " + goals.title);
+    headActions.prepend(goals);
+    navigation.append(link(uiText("← Все планы"), "#activity?view=plans", "back-link"));
   }
   navigation.append(link(uiText("Показать связи"), "#map?" + new URLSearchParams({id}), "text-link"));
   context.append(node("span", "gantt-vault-name", vault), actions, navigation);
@@ -230,6 +238,7 @@ function buildScopeSelect(ctx) {
   filter.append(option("unlinked", uiText("Работы без связи с КР")));
   filter.value = getScope();
   if (filter.selectedIndex < 0) { setScope(""); filter.value = ""; }
+  filter.title = filter.selectedOptions?.[0]?.textContent || filter.getAttribute("aria-label");
   const activeScope = getScope();
   if (activeScope === "unlinked") scopeRows = plan.items.filter(row => !linked.has(row.id));
   else if (included) scopeRows = plan.items.filter(row => included.has(row.id));
@@ -285,7 +294,11 @@ export function buildTimeGroup(ctx) {
   zoom.addEventListener("change", () => onUpdateChart(() => setPeriod(zoomPeriod(zoom.value, period, fit, today)), "window"));
   const travel = (title, label, id, fn) => {
     const b = button(title, "", () => onUpdateChart(fn, id));
-    b.setAttribute("aria-label", label); b.title = label; b.dataset.control = id; return b;
+    b.setAttribute("aria-label", label);
+    b.title = id === "today" ? label + " · T" : label;
+    if (id === "today") b.setAttribute("aria-keyshortcuts", "T");
+    b.dataset.control = id;
+    return b;
   };
   timeGroup.append(zoom,
     travel("‹", uiText("Предыдущее окно"), "prev", () => setPeriod(zoomPeriod("prev", period, fit, today))),
@@ -302,15 +315,11 @@ export function buildGanttToolbar(ctx) {
   const {node, button} = ui;
   const controls = node("div", "gantt-toolbar");
   const mainTools = node("div", "gantt-toolbar-main");
-  const views = node("div", "gantt-mode-switch");
-  views.setAttribute("role", "group");
-  views.setAttribute("aria-label", projectView ? uiText("Представление проекта") : uiText("Представление плана"));
-  for (const [value, title] of [["chart", uiText("Гант")], ["list", uiText("Таблица")]]) {
-    const b = button(title, "", () => onUpdateChart(() => { setMode(value); }, value));
-    b.dataset.control = value; b.setAttribute("aria-pressed", String(mode === value));
-    views.append(b);
-  }
-  mainTools.append(views);
+  mainTools.append(modeSwitch(ui, {
+    label: projectView ? uiText("Представление проекта") : uiText("Представление плана"),
+    selected: mode,
+    onSelect: value => onUpdateChart(() => { setMode(value); }, value),
+  }));
 
   const {filter, scopeRows} = buildScopeSelect(ctx);
   if (filter) mainTools.append(filter);

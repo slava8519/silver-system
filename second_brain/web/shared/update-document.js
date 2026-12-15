@@ -104,7 +104,7 @@ function omitRepeatedDate(paragraph, date) {
   if (date === recorded) first.textContent = first.textContent.slice(prefix.length);
 }
 
-export function updateDocument(record, text, ui, {nativeLink, journalEntry, eventDate} = {}) {
+export function updateDocument(record, text, ui, {nativeLink = null, journalEntry = false, eventDate = ""} = {}) {
   const doc = recordDocument(record, text, ui, {nativeLink});
   const first = doc.firstElementChild;
   if (eventDate && first?.tagName === "P") omitRepeatedDate(first, eventDate);

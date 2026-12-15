@@ -1,5 +1,15 @@
 // Product interface copy (overview-map). Keys are fixed Russian UI messages.
 export const overviewMapMessages = {
+  "Хранилище изменилось. Скопируйте текст и обновите страницу.": "The vault has changed. Copy your text and refresh the page.",
+  "С чего начать": "Getting started",
+  "Область жизни, которой вы занимаетесь постоянно. Например, работа или увлечения.": "An ongoing part of your life, like work or a hobby.",
+  "Дело с конкретным результатом. Например, переезд в новый дом.": "Something with a specific outcome, like moving to a new home.",
+  "Запишите идею, решение или список. Направление можно выбрать позже.": "Write down an idea, decision or list. You can choose an area later.",
+  "Быстрая запись": "Quick capture",
+  "Запишите мысль или вставьте текст…": "Jot down an idea or paste text…",
+  "Текст для входящих": "Inbox text",
+  "Во входящие": "Send to Inbox",
+  "Сохранено во входящих": "Saved to Inbox",
   "Источник · ": "Source · ",
   "проект": "project",
   "проекта": "projects",
