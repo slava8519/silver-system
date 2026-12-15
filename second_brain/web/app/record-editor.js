@@ -4,7 +4,6 @@ import {button, labelled, link, node, notice, option, pageHead, recordURL} from 
 import {documentForm} from "../shared/document-form.js";
 import {markdownEditor} from "../shared/markdown-editor.js";
 import {canonicalProjectStatuses} from "../shared/project-status.js";
-import {recordDocument} from "../shared/record-document.js";
 import {noteEditor} from "../environments/editor.js";
 
 const typeNames = {direction: uiText("Направление"), project: uiText("Проект"), note: uiText("Заметка")};
@@ -89,9 +88,6 @@ export async function editPage(main, ctx, id, kind, params, version, trigger) {
   const body = node("textarea");
   body.name = "body";
   controls.body = body;
-  const editor = markdownEditor({node, button}, body, {label: uiText("Текст карточки"), render: text =>
-    recordDocument(record || note || {}, text, {link})});
-  if (!note) form.append(editor);
   function valuesOf(item) {
     const names = note ? note.aliases(item) : item.aliases;
     return Object.fromEntries(Object.keys(controls).map(key => {
@@ -101,7 +97,9 @@ export async function editPage(main, ctx, id, kind, params, version, trigger) {
   }
   const initial = valuesOf(record || {direction: initialDir, body: note?.body});
   for (const [key, field] of Object.entries(controls)) field.value = initial[key];
-  note?.mount(form, editor, controls);
+  const editor = markdownEditor({node, button}, body, {label: uiText("Текст карточки")});
+  if (note) note.mount(form, editor, controls);
+  else form.append(editor);
   let requestId = randomRequestId(), sentSignature;
   documentForm({node, button, notice}, {form, fields: controls, original: record, valuesOf,
     read: record && read,

@@ -1,6 +1,7 @@
 import {uiText} from "./i18n.js";
-import {formatMarkdown} from "./markdown-format.js";
-import {reportDocument} from "./report-document.js";
+import {markdownLive} from "./markdown-live.js";
+import {keepCaretVisible} from "./markdown-live-selection.js";
+import {icon} from "./icons.js";
 
 let sequence = 0;
 
@@ -33,8 +34,7 @@ const groups = [
 const quickSymbols = {bold:"B", italic:"I", highlight:uiText("А"), link:"", task:""};
 const shortcuts = {bold:"B", italic:"I", link:"K"};
 
-// Keep the original textarea, its selection, undo stack and form bindings in both modes.
-export function markdownEditor(ui, field, {label, render = reportDocument, inlineOnly = false, minHeading = 1}) {
+export function markdownEditor(ui, field, {label, inlineOnly = false, minHeading = 1}) {
   const {node, button} = ui;
   const editor = node("div", "markdown-editor");
   field.id ||= "markdown-source-" + ++sequence;
@@ -43,21 +43,12 @@ export function markdownEditor(ui, field, {label, render = reportDocument, inlin
   caption.htmlFor = field.id;
 
   const bar = node("div", "markdown-bar");
-  const modes = node("div", "markdown-modes");
-  modes.setAttribute("role", "group");
-  modes.setAttribute("aria-label", uiText("Режим редактирования"));
-  const source = button("Markdown", "markdown-mode", () => { show(false); field.focus(); });
-  const preview = button(uiText("Предпросмотр"), "markdown-mode", () => { show(true); output.focus(); });
-  modes.append(source, preview);
-  const output = node("div", "markdown-preview");
-  output.tabIndex = 0;
-  output.setAttribute("role", "region");
-  output.setAttribute("aria-label", uiText("Предпросмотр текста"));
-
+  const tools = node("div", "markdown-tools");
   const formatting = node("div", "markdown-format");
   formatting.setAttribute("role", "group");
   formatting.setAttribute("aria-label", uiText("Форматирование Markdown"));
   const toggle = button(uiText("Форматирование"), "markdown-format-toggle", () => setPalette(palette.hidden));
+  toggle.setAttribute("aria-label", uiText("Форматирование"));
   const palette = node("div", "markdown-palette");
   palette.id = field.id + "-formats";
   palette.setAttribute("role", "group");
@@ -69,27 +60,24 @@ export function markdownEditor(ui, field, {label, render = reportDocument, inlin
   function setPalette(open) {
     palette.hidden = !open;
     toggle.setAttribute("aria-expanded", String(open));
-  }
-
-  function apply(id) {
-    const edit = formatMarkdown(id, field.value, field.selectionStart, field.selectionEnd);
-    field.focus({preventScroll:true});
-    if (!edit) return;
-    const {from, to, replacement, selectionStart, selectionEnd} = edit;
-    if (field.maxLength >= 0 && field.value.length - (to - from) + replacement.length > field.maxLength) {
-      feedback.textContent = uiText("Для этого формата не хватает места. Лимит поля — ") + field.maxLength + uiText(" символов.");
-      return;
-    }
-    field.setSelectionRange(from, to);
-    // insertText makes the entire command one native Undo step in Chromium and Obsidian.
-    if (!document.execCommand?.("insertText", false, replacement)) {
-      field.setRangeText(replacement, from, to, "end");
-      field.dispatchEvent(new Event("input", {bubbles:true}));
-    }
-    field.setSelectionRange(selectionStart, selectionEnd);
+    if (document.activeElement === live.root) keepCaretVisible(live.root);
   }
 
   const modifier = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
+  function historyAction(name, symbol, shortcut, forward) {
+    const action = button("", "markdown-history", () => live.undo(forward));
+    action.title = name + " (" + modifier + shortcut + ")";
+    action.setAttribute("aria-label", name);
+    action.append(icon(symbol));
+    return action;
+  }
+  const undo = historyAction(uiText("Отменить действие"), "undo", "Z", false);
+  const redo = historyAction(uiText("Повторить действие"), "redo", "Shift+Z", true);
+  const live = markdownLive(field, caption, feedback, inlineOnly, (noUndo, noRedo) => {
+    undo.disabled = noUndo;
+    redo.disabled = noRedo;
+  });
+  const apply = live.format;
   for (const [title, inlineGroup, formats] of groups) {
     const section = node("div", "markdown-format-section");
     const heading = node("h3", "", title);
@@ -122,12 +110,12 @@ export function markdownEditor(ui, field, {label, render = reportDocument, inlin
     }
   }
   formatting.append(toggle);
-  // Keep the textarea's native selection visible while using a command with the mouse.
+  // Keep the live selection in place while using the mouse.
   editor.addEventListener("pointerdown", event => {
-    if (event.pointerType === "mouse" && event.button === 0 && document.activeElement === field &&
-        event.target.closest("button[data-format], .markdown-format-toggle")) event.preventDefault();
+    if (event.pointerType === "mouse" && event.button === 0 && document.activeElement === live.root &&
+        event.target.closest("button")) event.preventDefault();
   });
-  field.addEventListener("keydown", event => {
+  live.root.addEventListener("keydown", event => {
     if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.isComposing) return;
     // Physical keys keep the same shortcuts available with a Cyrillic keyboard layout.
     const letter = /^[a-z]$/i.test(event.key) ? event.key.toUpperCase() : event.code?.replace(/^Key/, "");
@@ -143,23 +131,11 @@ export function markdownEditor(ui, field, {label, render = reportDocument, inlin
     setPalette(false);
     toggle.focus();
   });
-  function drawPreview() {
-    if (!output.hidden) output.replaceChildren(field.value.trim() ? render(field.value) : node("p", "muted", uiText("Текст пока пуст.")));
-  }
-  function show(read) {
-    if (read) setPalette(false);
-    field.hidden = read;
-    formatting.hidden = read;
-    output.hidden = !read;
-    source.setAttribute("aria-pressed", String(!read));
-    preview.setAttribute("aria-pressed", String(read));
-    drawPreview();
-  }
-  field.addEventListener("invalid", () => show(false));
-  field.addEventListener("input", () => { feedback.textContent = ""; drawPreview(); });
-  bar.append(modes, formatting);
-  editor.append(caption, bar, palette, field, output, feedback);
+  const history = node("div", "markdown-history-actions");
+  history.append(undo, redo);
+  bar.append(history, formatting);
+  tools.append(bar, palette);
+  editor.append(caption, tools, field, live.root, feedback);
   setPalette(false);
-  show(false);
   return editor;
 }

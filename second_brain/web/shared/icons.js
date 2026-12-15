@@ -1,5 +1,7 @@
 // One coordinate system and stroke weight, including at the smaller toolbar sizes.
 const paths = {
+  undo: "M9 5 3 11l6 6M3 11h11a6 6 0 0 1 6 6v2",
+  redo: "M15 5l6 6-6 6m6-6H10a6 6 0 0 0-6 6v2",
   overview: "M4 3h5q1 0 1 1v5q0 1-1 1H4q-1 0-1-1V4q0-1 1-1Zm11 0h5q1 0 1 1v5q0 1-1 1h-5q-1 0-1-1V4q0-1 1-1ZM4 14h5q1 0 1 1v5q0 1-1 1H4q-1 0-1-1v-5q0-1 1-1Zm11 0h5q1 0 1 1v5q0 1-1 1h-5q-1 0-1-1v-5q0-1 1-1Z",
   inbox: "M2 13l3.6-8a2 2 0 0 1 1.8-1.1h9.2A2 2 0 0 1 18.4 5L22 13v5q0 2-2 2H4q-2 0-2-2zM2 13h6l1.8 3h4.4l1.8-3h6",
   chart: "M3 3v16q0 2 2 2h16M7 6h7M11 11h10M7 16h10",

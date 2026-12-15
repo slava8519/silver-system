@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {readFile, writeFile} from "node:fs/promises";
 import {setTimeout as delay} from "node:timers/promises";
+import {checkLiveEditing} from "./markdown-live.mjs";
 import {connectPage} from "./chromium.mjs";
 
 const [portFile, base, fixture] = process.argv.slice(2);
@@ -8,6 +9,7 @@ const {card, project, issue, template, plan, task, predecessor, closed, issuePat
 const {command, diagnostics, close} = await connectPage(portFile);
 const dialog = 'document.querySelector("dialog.editor-dialog[open]")';
 const textarea = `${dialog}?.querySelector('textarea[name="body"], textarea[name="text"], .markdown-editor textarea')`;
+const live = `${dialog}?.querySelector(".markdown-live[contenteditable]")`;
 const quote = JSON.stringify;
 
 async function evaluate(expression) {
@@ -46,7 +48,7 @@ async function clickElement(button) {
 }
 
 async function key(name, code, modifiers = 0) {
-  const keyCode = {Escape:27, Enter:13, Tab:9, KeyI:73, KeyK:75, KeyS:83}[code];
+  const keyCode = {Escape:27, Enter:13, Tab:9, KeyI:73, KeyK:75, KeyS:83, KeyZ:90, KeyA:65, Backspace:8, ArrowLeft:37, ArrowRight:39}[code];
   for (const type of [code === "Enter" ? "keyDown" : "rawKeyDown", "keyUp"]) {
     await command("Input.dispatchKeyEvent", {type, key:name, code, modifiers, windowsVirtualKeyCode:keyCode,
       ...(type === "keyDown" ? {text:"\r"} : {})});
@@ -62,32 +64,56 @@ async function openFormats() {
   await until(paletteOpen);
 }
 
+// Run in Chromium. Each block contains a source line, including hidden delimiters.
+function editorRange(editor, text) {
+  const lines = [...editor.children];
+  const start = lines.map(line => line.textContent).join("\n").indexOf(text);
+  if (start < 0) throw Error("Missing editor text: " + text);
+  function point(offset) {
+    for (const line of lines) {
+      if (offset > line.textContent.length) {
+        offset -= line.textContent.length + 1;
+        continue;
+      }
+      const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        if (offset <= node.length) return [node, offset];
+        offset -= node.length;
+      }
+      return [line, 0];
+    }
+    throw Error("Selection outside editor");
+  }
+  const range = document.createRange();
+  range.setStart(...point(start));
+  range.setEnd(...point(start + text.length));
+  return range;
+}
+
 async function selectText(text) {
-  const start = await evaluate(`${textarea}.value.indexOf(${quote(text)})`);
-  assert.notEqual(start, -1);
-  await evaluate(`${textarea}.focus(); ${textarea}.setSelectionRange(${start}, ${start + text.length})`);
+  await evaluate(`(() => {
+    const field = ${live};
+    field.focus();
+    const range = (${editorRange})(field, ${quote(text)});
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+  })()`);
 }
 
 function selectedText() {
-  return evaluate(`${textarea}.value.slice(${textarea}.selectionStart, ${textarea}.selectionEnd)`);
+  return evaluate("getSelection().toString()");
 }
 
-// Hit the two caret positions in a short, unwrapped first line. Chromium performs
-// the selection and focus change exactly as it does for a physical mouse drag.
+// Measure the rendered text, allowing for variable-width fonts and hidden syntax.
 async function dragSelectWord(word) {
-  const points = await evaluate(`(() => {
-    const field = ${textarea};
-    field.scrollIntoView({block:"center"});
-    const style = getComputedStyle(field);
-    const box = field.getBoundingClientRect();
-    const ruler = document.createElement("canvas").getContext("2d");
-    ruler.font = style.fontSize + " " + style.fontFamily;
-    const start = field.value.indexOf(${quote(word)});
-    if (start < 0) throw Error("Нет слова для выделения");
-    const x = offset => box.left + field.clientLeft + parseFloat(style.paddingLeft)
-      + ruler.measureText(field.value.slice(0, offset)).width - field.scrollLeft;
-    const y = box.top + field.clientTop + parseFloat(style.paddingTop) + parseFloat(style.lineHeight) / 2;
-    return {from:x(start), to:x(start + ${word.length}), y};
+  const points = await evaluate(`(async () => {
+    const field = ${live};
+    getSelection().collapse(field.lastElementChild, field.lastElementChild.childNodes.length);
+    field.firstElementChild.scrollIntoView({block:"center"});
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const rect = (${editorRange})(field, ${quote(word)}).getBoundingClientRect();
+    return {from:rect.left + 1, to:rect.right - 1, y:rect.top + rect.height/2};
   })()`);
   await command("Input.dispatchMouseEvent", {type:"mousePressed", x:points.from, y:points.y, button:"left", buttons:1, clickCount:1});
   await command("Input.dispatchMouseEvent", {type:"mouseMoved", x:points.to, y:points.y, button:"left", buttons:1});
@@ -98,7 +124,7 @@ async function dragSelectWord(word) {
 async function useFormat(format, scope = palette) {
   const selector = quote(`[data-format="${format}"]`);
   await clickElement(`[...(${scope}?.querySelectorAll(${selector}) || [])].find(el => el.checkVisibility())`);
-  await until(`document.activeElement === ${textarea}`);
+  await until(`document.activeElement === ${live}`);
 }
 
 function availableFormats() {
@@ -107,10 +133,14 @@ function availableFormats() {
 }
 
 async function writeText(value) {
-  await until(`${textarea}?.checkVisibility()`);
-  await evaluate(`${textarea}.focus(); ${textarea}.select()`);
+  await until(`${live}?.checkVisibility() && ${live}.isContentEditable`);
+  assert.equal(await evaluate(`${textarea}.checkVisibility()`), false);
+  assert.equal(await evaluate(`${dialog}.querySelector(".markdown-preview, .markdown-editor .markdown-mode")`), null);
+  assert.ok(await evaluate(`[...${dialog}.querySelectorAll(".markdown-editor button")].every(el => el.textContent.trim() !== "Предпросмотр")`));
+  await evaluate(`${live}.focus(); getSelection().selectAllChildren(${live})`);
   await command("Input.insertText", {text:value});
   assert.equal(await evaluate(`${textarea}.value`), value);
+  assert.equal(await evaluate(`[...${live}.children].map(line => line.textContent).join("\\n")`), value);
 }
 
 async function viewport(width, height) {
@@ -166,7 +196,7 @@ try {
   await until("document.querySelector('input[name=title]')");
   await evaluate("document.querySelector('input[name=title]').focus()");
   await command("Input.insertText", {text:"Черновик пробы"});
-  await evaluate("document.querySelector('textarea[name=body]').focus()");
+  await evaluate("document.querySelector('.markdown-live').focus()");
   await command("Input.insertText", {text:"Кедр и ветивер."});
   await evaluate("history.back()");
   await click("Вернуться к правке");
@@ -220,6 +250,7 @@ try {
   await visit("#record/" + card, ".record-head");
   await click("Редактировать");
   await checkDialog();
+  await until(`${live}?.innerText.includes("Стенд доступен.")`);
   await key("Tab", "Tab");
   assert.ok(await evaluate(`${dialog}.contains(document.activeElement)`));
   await key("Escape", "Escape");
@@ -227,22 +258,31 @@ try {
   assert.equal(await evaluate("document.activeElement.textContent.trim()"), "Редактировать");
 
   await click("Редактировать");
+  await checkLiveEditing({evaluate, command, key, writeText, selectText, clickElement, live, textarea});
   const plain = "## Стенд\n\nДиски заменены.\n\nПроверка\n\nПервый диск\nВторой диск\n\n" +
     "| Узел | Статус |\n| --- | --- |\n| Система | Готова |";
   await writeText(plain);
   await selectText("Диски заменены.");
   await key("i", "KeyI", 2);
   assert.ok((await evaluate(`${textarea}.value`)).includes("*Диски заменены.*"));
-  assert.ok(await evaluate('document.execCommand("undo")'));
+  assert.equal(await evaluate(`${live}.querySelector("em").innerText`), "Диски заменены.");
+  await key("z", "KeyZ", 2);
   assert.equal(await evaluate(`${textarea}.value`), plain);
   await selectText("Диски заменены.");
   await useFormat("bold", `${dialog}.querySelector(".markdown-format")`);
   assert.equal(await selectedText(), "Диски заменены.");
+  assert.equal(await evaluate(`${live}.querySelector("strong").innerText`), "Диски заменены.");
 
   await selectText("Проверка");
+  await until(`!${live}.innerText.includes("**")`);
+  await clickElement(`${live}.querySelector("strong")`);
+  await until(`${live}.innerText.includes("**Диски заменены.**")`);
+  await selectText("Проверка");
+  await until(`!${live}.innerText.includes("**")`);
   await key("k", "KeyK", 4);
   assert.equal(await selectedText(), "https://");
-  assert.ok(await evaluate('document.execCommand("undo")'));
+  await key("z", "KeyZ", 2);
+  assert.equal(await evaluate(`${textarea}.value`), plain.replace("Диски заменены.", "**Диски заменены.**"));
   await selectText("Проверка");
   await openFormats();
   await useFormat("highlight");
@@ -251,12 +291,11 @@ try {
   await useFormat("task");
   const cardText = await evaluate(`${textarea}.value`);
   assert.ok(cardText.includes("- [ ] Первый диск\n- [ ] Второй диск"));
-  await click("Предпросмотр", dialog);
-  await until(`${dialog}?.querySelector("table")?.innerText.includes("Готова")`);
+  assert.ok(await evaluate(`[...${live}.querySelectorAll(".md-cell")].some(cell => cell.checkVisibility() && cell.innerText.trim() === "Готова")`));
+  assert.equal(await evaluate(`${live}.querySelector("mark").innerText`), "Проверка");
+  assert.equal(await evaluate(`${live}.querySelectorAll('input[type="checkbox"]').length`), 2);
+  await key("Escape", "Escape");
   assert.equal(await evaluate(`${palette}.checkVisibility()`), false);
-  assert.equal(await evaluate(`${dialog}.querySelector(".markdown-preview mark").textContent`), "Проверка");
-  assert.equal(await evaluate(`${dialog}.querySelectorAll('.markdown-preview input[type="checkbox"]').length`), 2);
-  await click("Markdown", dialog);
   assert.equal(await evaluate(`${textarea}.value`), cardText);
   for (let attempt = 0; attempt < 2; attempt++) {
     await key("Escape", "Escape");
@@ -297,6 +336,13 @@ try {
   assert.equal(await evaluate("document.activeElement.dataset.format"), "bold");
   await key("Escape", "Escape");
   assert.ok(await evaluate(`document.activeElement === ${disclosure}`));
+  await writeText("A");
+  await command("Input.insertText", {text:"Б".repeat(2400)});
+  assert.equal(await evaluate(textarea + ".value"), "A");
+  await key("a", "KeyA", 4);
+  await key("Backspace", "Backspace");
+  await click("Сохранить", dialog);
+  assert.ok(await evaluate(`document.activeElement === ${live} && ${live}.getAttribute('aria-invalid') === 'true'`));
   await writeText("См. Замена диска");
   await selectText("Замена диска");
   await openFormats();
@@ -334,10 +380,10 @@ try {
   assert.ok(fitsMobile, "Formatting controls must fit the mobile editor");
   await useFormat("strike");
   assert.equal(await selectedText(), "Вокзал");
-  assert.ok(await evaluate('document.execCommand("undo")'));
+  assert.equal(await evaluate(`${live}.querySelector("del").innerText`), "Вокзал");
+  await key("z", "KeyZ", 2);
   assert.equal(await evaluate(`${textarea}.value`), issueText);
-  await click("Предпросмотр", dialog);
-  await until(`${dialog}.innerText.includes("Вокзал подтверждён.")`);
+  await until(`${live}.innerText.includes("Вокзал подтверждён.")`);
   await click("Сохранить", dialog);
   await until(`!${dialog} && document.querySelector(".report-paper .report-prose")?.innerText.includes("Вокзал подтверждён.")`);
 
@@ -358,8 +404,7 @@ try {
   await click("Редактировать шаблон");
   await checkDialog();
   await writeText("## Проверка маршрута\n\n**Место уточнено.**");
-  await click("Предпросмотр", dialog);
-  await until(`${dialog}?.querySelector(".markdown-preview strong")?.textContent === "Место уточнено."`);
+  await until(`${live}?.querySelector("strong")?.innerText === "Место уточнено."`);
   // A second editor changes only the audience while the first is revising the structure.
   const endpoint = base + "api/reports/template";
   const original = await (await fetch(endpoint + "?id=" + template)).json();
@@ -426,7 +471,7 @@ try {
     ["согласовано", "italic", "==Сравнение== *согласовано*."],
   ]) {
     await dragSelectWord(word);
-    assert.ok(await evaluate(paletteOpen), "Selecting in the textarea should keep formatting open");
+    assert.ok(await evaluate(paletteOpen), "Selecting in the editor should keep formatting open");
     await useFormat(format);
     assert.equal(await evaluate(`${textarea}.value`), expected);
     assert.equal(await selectedText(), word);
@@ -434,8 +479,7 @@ try {
   }
   await key("Escape", "Escape");
   assert.ok(await evaluate(`${dialog}?.open && !${palette}.checkVisibility() && document.activeElement === ${disclosure}`));
-  await click("Предпросмотр", dialog);
-  assert.deepEqual(await evaluate(`[...${dialog}.querySelectorAll(".markdown-preview mark, .markdown-preview em")].map(el => el.textContent)`),
+  assert.deepEqual(await evaluate(`[...${live}.querySelectorAll("mark, em")].map(el => el.innerText)`),
     ["Сравнение", "согласовано"]);
   await click("Сохранить", dialog);
   await until(`!${dialog} && document.querySelector('.gantt-inspector[data-pane="history"] .gantt-history')?.innerText.includes("Сравнение согласовано.")`);

@@ -59,7 +59,6 @@ export const environmentEditorMessages = {
   "Другие связи и результаты проверки": "Other links and verification results",
   "Другие названия": "Aliases",
   "Поля": "Fields",
-  "Markdown и предпросмотр": "Markdown and preview",
   "У заметки своя структура. Отредактируйте её в Markdown, сохраняя исходные разделы.": "This note has a custom structure. Edit the Markdown directly to keep the original sections.",
   "Сохраните только разрешённый итог. Не вставляйте секреты, полные журналы или код.": "Only save the approved findings. Omit secrets, full logs and code.",
   "Одно поле изменено с обеих сторон. В редакторе ваш черновик. Перенесите нужные изменения из файла перед сохранением.": "Both versions changed the same field. Your draft is in the editor. Merge any changes you want to keep from the file before saving.",

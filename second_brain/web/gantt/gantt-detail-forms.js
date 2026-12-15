@@ -99,7 +99,7 @@ export function readinessForm(ctx, trigger = ctx.getEditReadiness?.()) {
 }
 
 export function textForm(ctx, field, entry, trigger) {
-  const {ui, task, journal, prose} = ctx;
+  const {ui, task, journal} = ctx;
   const {node, labelled} = ui;
   const form = openInspectorForm(ui, field === "brief" ? uiText("Редактировать сводку") : entry ? uiText("Исправить событие") : uiText("Новое событие"));
   const text = node("textarea");
@@ -109,7 +109,6 @@ export function textForm(ctx, field, entry, trigger) {
   form.append(markdownEditor(ui, text, {
     label: field === "brief" ? uiText("Коротко") : uiText("Текст события"),
     minHeading: 3,
-    render: value => prose(value, field === "brief" ? "gantt-summary-text" : "gantt-event-text"),
   }));
   const date = node("input");
   if (field === "latest") {

@@ -59,7 +59,8 @@ export function openEditorDialog({title, context, content, trigger = document.ac
   });
   dialog.showModal();
   const focus = typeof initialFocus === "function" ? initialFocus() : initialFocus;
-  (focus || name).focus({preventScroll:true});
+  const editor = focus?.closest?.(".markdown-editor")?.querySelector(".markdown-live");
+  (editor || focus || name).focus({preventScroll:true});
   return session;
 }
 

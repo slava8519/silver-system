@@ -193,7 +193,6 @@
 .report-form-title,.report-form .report-meta { margin: 0; }
 .report-period-form .report-fields-row { grid-template-columns: repeat(auto-fit,minmax(min(190px,100%),1fr)); }
 .report-form textarea { line-height: 1.55; }
-.report-form textarea[name=body] { font: 15px/1.6 var(--mono); }
 .report-fields-row { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; }
 .report-period-form summary,.report-instructions summary,.report-preview summary,.report-sources summary { color: var(--forest); font-weight: 600; padding-block: 6px; }
 .report-instructions,.report-preview { padding: 8px 14px; background: var(--surface-tint); border: 1px solid var(--work-stroke); border-radius: 6px; }

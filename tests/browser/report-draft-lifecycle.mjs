@@ -37,7 +37,12 @@ async function navigate(hash) {
 
 async function enter(title, body) {
   for (const [name, text] of Object.entries({title, body})) {
-    await read(n => { const field = document.querySelector('.report-form [name='+ n +']'); field.focus(); field.select(); }, name);
+    await read(n => {
+      const field = document.querySelector(n === "body" ? ".report-form .markdown-live" : ".report-form [name=title]");
+      field.focus();
+      if (field.isContentEditable) getSelection().selectAllChildren(field);
+      else field.select();
+    }, name);
     await command("Input.insertText", {text});
   }
   assert.deepEqual(await read(values), [title, body]);

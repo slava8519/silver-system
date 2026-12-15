@@ -46,7 +46,7 @@ Focus a row title and press **Enter** or **Space** to move to its detail heading
 
 Project, plan and off-plan Gantts use the same formatting for summaries and history. For example, `Ready to test. • Done: restored the database; checked access • Next: rerun the test` shows the outcome followed by two completed items and a next step. Labels with a dash such as “Next — …” work too. The editor opens the original wording.
 
-Each history entry shows its recorded date, author and evidence. When the body starts with the same date as the header, the panel shows it once. Expand a reference to read the quotation and source line. **Edit**, **Add**, **Correct** and **Edit dates** open a full-workspace dialog identifying the selected item. Preview shows the Markdown formatting for summaries and events. Saving or cancelling returns to the selected row. In the underlying Markdown, task events are stored under the heading `Последнее`.
+Each history entry shows its recorded date, author and evidence. When the body starts with the same date as the header, the panel shows it once. Expand a reference to read the quotation and source line. **Edit**, **Add**, **Correct** and **Edit dates** open a full-workspace dialog identifying the selected item. Formatting appears as you type in summaries and events. Place the cursor in formatted text to edit its Markdown syntax. Saving or cancelling returns to the selected row. In the underlying Markdown, task events are stored under the heading `Последнее`.
 
 ### Summaries and history for an objective or KR
 

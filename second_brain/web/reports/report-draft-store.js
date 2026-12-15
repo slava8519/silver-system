@@ -30,7 +30,7 @@ export function createReportEditor(ui, view, vault, heading, key) {
     if (tag === "textarea") input.rows = 4;
     input.value = draft?.fields[name] ?? value;
     fields[name] = input;
-    if (name === "body") return {input, label: markdownEditor(ui, input, {label, render: text => ui.prose(vault, text)})};
+    if (name === "body") return {input, label: markdownEditor(ui, input, {label})};
     return {input, label: labelled(label, input)};
   }
   let requestId = draft?.requestId || randomRequestId();

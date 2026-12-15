@@ -65,7 +65,7 @@ function mountNoteEditor(form, editor, {body, aliases}, settings) {
   const controls = node("div", "env-editor-modes");
   let writing = false;
   const structured = button(uiText("Поля"), "markdown-mode", () => { if (fields.hidden) show(false); });
-  const raw = button(uiText("Markdown и предпросмотр"), "markdown-mode", () => {
+  const raw = button("Markdown", "markdown-mode", () => {
     if (!fields.querySelector("input:invalid, select:invalid")) show(true);
     else form.reportValidity();
   });

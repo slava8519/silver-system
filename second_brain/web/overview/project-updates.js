@@ -303,7 +303,7 @@ function briefEditor(ui, project, trigger, afterSave) {
   const isDir = project.type === "direction";
   form.append(markdownEditor(ui, input, {
     label: isDir ? uiText("Коротко о направлении · одна строка до 2400 символов") : uiText("Коротко о проекте · одна строка до 2400 символов"),
-    inlineOnly:true, render:value => updateDocument(project, value, ui)}),
+    inlineOnly:true}),
     actions, messages);
   const dialog = openEditorDialog({
     title: isDir ? uiText("Редактировать сводку направления") : uiText("Редактировать сводку проекта"),

@@ -9,14 +9,14 @@ import {editionBadge, issueStatusNames, period, route} from "./reports-catalog.j
 
 const primary = "button button-primary", secondary = "button button-secondary";
 
-function openIssueEdit(ui, catalog, vault, issue, id, trigger, focusSources = false) {
+function openIssueEdit(ui, catalog, issue, id, trigger, focusSources = false) {
   const {node, api} = ui;
   const form = node("form");
   const body = node("textarea");
   body.name = "body";
   body.value = issue.body;
   body.required = true;
-  form.append(markdownEditor(ui, body, {label: uiText("Текст выпуска"), render: text => catalog.prose(vault, text, issue.path)}));
+  form.append(markdownEditor(ui, body, {label: uiText("Текст выпуска")}));
   const fields = {body};
   let getSources;
   const canEditSources = issue.kind === "report_issue" && issue.editorialStatus !== "posted";
@@ -151,7 +151,7 @@ export async function readIssue(ui, catalog, view, id, vault) {
   const documentView = catalog.prose(vault, issue.body, issue.path, issue.legacySnapshotLinks);
   const first = documentView.firstElementChild;
   if (first?.tagName === "H2" && first.textContent === issue.title) first.remove();
-  const openEdit = (trigger, focusSources = false) => openIssueEdit(ui, catalog, vault, issue, id, trigger, focusSources);
+  const openEdit = (trigger, focusSources = false) => openIssueEdit(ui, catalog, issue, id, trigger, focusSources);
   const edit = button(uiText("Редактировать текст"), secondary, () => openEdit(edit));
   edit.dataset.editDocument = "";
   edit.disabled = Boolean(issue.evidenceWarning);

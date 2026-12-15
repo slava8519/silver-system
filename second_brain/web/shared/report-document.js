@@ -1,4 +1,3 @@
-import {uiText} from "./i18n.js";
 export {copyControls} from "./clipboard.js";
 // Vault Markdown is rendered with text nodes and a fixed set of elements.
 // A code span ends at a backtick run exactly as long as its opening run.
@@ -16,7 +15,7 @@ const inlineTags = {"*":"em", "_":"em", "**":"strong", "__":"strong", "~~":"del"
 
 // Keep open markers as literal text until a closing run can wrap their contents.
 // Links and code have already become single nodes, so their punctuation is literal.
-function formatRun(parts, open, marks, before, after) {
+function formatRun(parts, open, marks, before, after, wrap) {
   const char = marks[0], punctuation = /[\p{P}\p{S}]/u;
   const left = /\S/.test(after) && (!punctuation.test(after) || /\s/.test(before) || punctuation.test(before));
   const right = /\S/.test(before) && (!punctuation.test(before) || /\s/.test(after) || punctuation.test(after));
@@ -26,7 +25,8 @@ function formatRun(parts, open, marks, before, after) {
       const start = open[char].at(-1);
       if (start.index === parts.length - 1) break;
       const width = Math.min(2, start.count, remaining);
-      const element = document.createElement(inlineTags[char.repeat(width)]);
+      const marker = char.repeat(width);
+      const element = document.createElement(inlineTags[marker]);
       for (const child of parts.splice(start.index + 1)) element.append(child);
       // An unmatched marker inside a completed span stays literal inside it.
       for (const stack of Object.values(open)) {
@@ -36,7 +36,7 @@ function formatRun(parts, open, marks, before, after) {
       remaining -= width;
       if (start.count) parts[start.index] = char.repeat(start.count);
       else { parts.pop(); open[char].pop(); }
-      parts.push(element);
+      parts.push(wrap(element, marker, marker));
     }
   }
   if (!remaining) return;
@@ -44,48 +44,73 @@ function formatRun(parts, open, marks, before, after) {
   parts.push(char.repeat(remaining));
 }
 
-function appendInline(parent, value, linkFor, wikiLink) {
+// The reader resolves names and entities. The editor keeps the source around
+// the same semantic nodes so selection offsets always refer to the Markdown.
+export function renderMarkdownInline(parent, value, handlers) {
+  const {plain, escape, wrap, link, wikiLink, blockIds} = handlers;
   const parts = [], open = {"*":[], "_":[], "~":[], "=":[]};
   let end = 0;
   for (const match of value.matchAll(inlineTokens)) {
-    if (match.index > end) parts.push(decodeEntities(value.slice(end, match.index)));
+    if (match.index > end) parts.push(plain(value.slice(end, match.index)));
     end = match.index + match[0].length;
-    const {escaped, code, wiki, label, target, marks} = match.groups;
-    if (marks) formatRun(parts, open, marks, value[match.index - 1] || " ", value[end] || " ");
-    else if (escaped) parts.push(escaped);
+    const {escaped, code, ticks, wiki, label, target, marks} = match.groups;
+    if (marks) formatRun(parts, open, marks, value[match.index - 1] || " ", value[end] || " ", wrap);
+    else if (escaped) parts.push(escape(escaped));
     else if (code) {
       const element = document.createElement("code");
-      element.textContent = code.startsWith(" ") && code.endsWith(" ") && code.trim() ? code.slice(1, -1) : code;
-      parts.push(element);
-    } else if (wiki) {
+      const pad = code.startsWith(" ") && code.endsWith(" ") && code.trim() ? " " : "";
+      element.textContent = pad ? code.slice(1, -1) : code;
+      parts.push(wrap(element, ticks + pad, pad + ticks));
+    } else if (wiki) parts.push(wikiLink(wiki));
+    else if (label) parts.push(link(label, target));
+  }
+  const tail = value.slice(end);
+  const block = blockIds && /(?:^|\s)\^([A-Za-z0-9-]+)\s*$/.exec(tail);
+  if (block) parent.id = "md-block-" + block[1];
+  for (const part of parts) parent.append(part);
+  const rest = block ? tail.slice(0, block.index) : tail;
+  if (rest) parent.append(plain(rest));
+}
+
+function appendInline(parent, value, linkFor, resolveWiki) {
+  renderMarkdownInline(parent, value, {
+    plain:decodeEntities,
+    escape:char => char,
+    wrap:element => element,
+    blockIds:Boolean(resolveWiki),
+    wikiLink(wiki) {
+      if (!resolveWiki) return "[[" + wiki + "]]";
       const [dest, ...alias] = wiki.replace(/\\\|/g, "|").split("|");
       const [path, ...heading] = dest.split("#");
       const filename = path.split("/").pop().replace(/\.md$/i, "");
       const name = alias.join("|").trim() || [filename, heading.join("#")].filter(Boolean).join(" › ") || dest;
-      parts.push(wikiLink ? wikiLink(name, dest.trim()) : match[0]);
-    } else if (label) {
+      return resolveWiki(name, dest.trim());
+    },
+    link(label, target) {
       const name = decodeEntities(label.replace(/\\([\\\[\]*_`])/g, "$1"));
-      parts.push(linkFor?.(name, target.replace(/^<|>$/g, "")) || name);
-    }
-  }
-  const tail = value.slice(end);
-  const block = wikiLink && /(?:^|\s)\^([A-Za-z0-9-]+)\s*$/.exec(tail);
-  if (block) parent.id = "md-block-" + block[1];
-  for (const part of parts) parent.append(part);
-  parent.append(decodeEntities(block ? tail.slice(0, block.index) : tail));
+      return linkFor?.(name, target.replace(/^<|>$/g, "")) || name;
+    },
+  });
 }
 
 function decodeEntities(value) {
   return value.replace(/&(amp|lt|gt|quot);/g, (_, name) => ({amp: "&", lt: "<", gt: ">", quot: '"'}[name]));
 }
 
-function tableCells(line) {
+// Preserve whitespace and optional outer pipes for source-offset based editing.
+export function splitTableRow(line) {
   const cells = [""];
-  for (const [token] of line.trim().replace(/^\||(?<!\\)\|$/g, "").matchAll(tableTokens)) {
+  for (const [token] of line.matchAll(tableTokens)) {
     if (token === "|") cells.push("");
     else cells[cells.length - 1] += token;
   }
-  return cells.map(text => text.trim());
+  const before = cells.length > 1 && !cells[0].trim() ? cells.shift() + "|" : "";
+  const after = cells.length > 1 && !cells.at(-1).trim() ? "|" + cells.pop() : "";
+  return {before, cells, after};
+}
+
+function tableCells(line) {
+  return splitTableRow(line).cells.map(text => text.trim());
 }
 
 const listItem = /^(\s*)([-+*]|\d+[.)])\s+(.*)$/;
@@ -102,7 +127,7 @@ function tableHeader(lines, index) {
 
 // Resolve underlines against complete paragraphs before rendering or copying them.
 // A table row, list continuation or fenced example cannot become a section title.
-function headings(lines) {
+function headings(lines, source) {
   const output = [];
   let paragraphStart = null, inList = false;
   for (let index = 0; index < lines.length; index++) {
@@ -110,16 +135,27 @@ function headings(lines) {
     const header = row.kind === "text" && tableHeader(lines, index);
     if (header) {
       output.push({...row, header}, lines[++index]);
+      const start = output.length - 2;
       while (lines[index + 1]?.kind === "text" && lines[index + 1].text.includes("|")) output.push(lines[++index]);
+      if (source) {
+        output[start + 1].kind = "separator";
+        for (let i = start; i < output.length; i++) output[i].columns = header.length;
+      }
       paragraphStart = null;
       inList = false;
       continue;
     }
     const mark = row.kind === "text" && underline.exec(line);
     if (mark && paragraphStart !== null) {
-      const title = output.slice(paragraphStart).map(item => item.text.trim()).join(" ");
-      output.length = paragraphStart;
-      output.push({kind:"heading", level:mark[1][0] === "=" ? 1 : 2, text:title});
+      const level = mark[1][0] === "=" ? 1 : 2;
+      if (source) {
+        for (let i = paragraphStart; i < output.length; i++) output[i].level = level;
+        output.push({kind:"underline", text:line});
+      } else {
+        const title = output.slice(paragraphStart).map(item => item.text.trim()).join(" ");
+        output.length = paragraphStart;
+        output.push({kind:"heading", level, text:title});
+      }
       paragraphStart = null;
       inList = false;
       continue;
@@ -128,8 +164,8 @@ function headings(lines) {
     const heading = row.kind === "text" && atx.exec(line);
     if (heading) {
       output.push({kind:"heading", level:heading[1].length,
-        text:(heading[2] || "").replace(/(?:^|[ \t]+)#+[ \t]*$/, "").trim()});
-    } else if (row.kind !== "comment") output.push(row);
+        text:source ? line : (heading[2] || "").replace(/(?:^|[ \t]+)#+[ \t]*$/, "").trim()});
+    } else if (source || row.kind !== "comment") output.push(row);
     inList = row.kind === "text" && !heading && (listItem.test(line) || listContinuation || (inList && !line));
     if (row.kind !== "text" || !line.trim() || mark || heading || inList ||
         /^(?: {4}| {0,3}(?:\t|>|<|\^[A-Za-z0-9-]+\s*$|\[[^\]]+\]:|(?:\*[ \t]*){3,}$|(?:_[ \t]*){3,}$))/.test(line)) {
@@ -164,10 +200,11 @@ function markdownTable(header, rows, inline) {
 }
 
 // Keep comment and fence handling identical in the reader and in plain-text copies.
-export function markdownLines(markdown) {
+export function markdownLines(markdown, source = false) {
   const lines = [];
   let fence = "", comment = false;
-  for (let line of markdown.replace(/\r\n?/g, "\n").split("\n")) {
+  const raw = markdown.replace(/\r\n?/g, "\n").split("\n");
+  for (let line of raw) {
     const delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
     if (fence) {
       const closing = delimiter?.[1].startsWith(fence) && !delimiter[2].trim();
@@ -211,7 +248,11 @@ export function markdownLines(markdown) {
     }
     lines.push(visible.trim() ? {kind:"text", text:visible} : {kind:"comment", text:""});
   }
-  return headings(lines);
+  const result = headings(lines, source);
+  if (source) result.forEach((row, i) => {
+    if (row.text !== raw[i]) result[i] = {kind:"comment", text:raw[i]};
+  });
+  return result;
 }
 
 export function reportDocument(markdown, linkFor, {wikiLink = null, omitTitle = null} = {}) {
