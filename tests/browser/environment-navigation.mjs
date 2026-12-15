@@ -56,7 +56,15 @@ try {
   await command("Page.navigate", {url});
   await ready(".filter-row");
   await resize(1440);
-  await click('.work-head a[href*="view=environments"]');
+  assert.equal(await read(() => Boolean(document.querySelector('#workspace-nav [href="#gateway"]'))), false);
+  await click('#workspace-nav a[href="#environments"]');
+  await ready(".environment-picker");
+  assert.equal(await read(() => document.querySelector("#workspace-nav [aria-current]").textContent), "Окружения");
+  await click('.environment-nav [href="#gateway"]');
+  await ready(".gateway-empty");
+  assert.equal(await read(() => document.querySelector("#workspace-nav [aria-current]").textContent), "Окружения");
+  assert.equal(await read(() => document.querySelector(".environment-nav [aria-current]").textContent), "Подключения");
+  await click('.environment-nav [href="#environments"]');
   await ready(".environment-picker");
   await click(".environment-picker .pager button:last-child");
   const pagedURL = await read(() => location.hash);
@@ -87,15 +95,18 @@ try {
   await input(".environment-picker input", "поиск без совпадений");
   assert.equal(await read(() => Boolean(document.querySelector(".env-sheet"))), false);
   assert.doesNotMatch(await read(() => location.hash), /&id=/);
-  await read(hash => { location.hash = hash; }, selectedURL);
+  await read(hash => { location.hash = hash.replace("#environments?", "#records?type=note&view=environments&"); }, selectedURL);
   await ready(".env-sheet");
+  assert.equal(await read(() => location.hash), selectedURL);
+  assert.equal(await read(() => document.querySelector("#workspace-nav [aria-current]").textContent), "Окружения");
+  assert.equal(await read(() => document.querySelectorAll(".environment-nav").length), 1);
   for (const width of [901, 680, 390, 320]) {
     await resize(width);
     await verifyWidth(width);
     assert.equal(await read(() => document.querySelector(".environment-switch").checkVisibility()), width <= 900);
   }
   await click(".environment-switch");
-  await ready(".environment-intro");
+  await ready(".environment-picker");
   assert.equal(await read(() => location.hash), filtered);
   await verifyWidth(320);
   await click(".section-picker");
@@ -110,6 +121,8 @@ try {
   assert.equal(await read(() => location.hash), filtered);
   await verifyWidth(320);
 
+  assert.equal(await read(() => document.querySelector(".section-name").textContent), "Environments");
+  assert.equal(await read(() => document.querySelector(".environment-nav [aria-current]").textContent), "All environments");
   await search("Сверка");
   const candidates = await read(() => [...document.querySelectorAll(".palette-option")].map(el => el.innerText));
   assert.equal(candidates.length, 2);
@@ -122,6 +135,8 @@ try {
   await key("Enter");
   await ready(".env-sheet");
   assert.match(await read(() => location.hash), /^#record\/[^?]+$/);
+  assert.equal(await read(() => document.querySelector(".section-name").textContent), "Environments");
+  assert.equal(await read(() => document.querySelector('.environment-nav [href="#gateway"]').textContent), "Connections");
   await verifyWidth(320);
 
   await search("Учебный магазин");

@@ -2,9 +2,28 @@ import {uiText} from "../shared/i18n.js";
 import {dateText} from "./gantt-axis.js";
 import {inspectorText} from "./gantt-detail-text.js";
 
+export function eventCard(ui, item, {path, markdownLink, evidence, authorText, selectMember, onEditEvent}) {
+  const {node, button} = ui;
+  const card = node("article", "gantt-event");
+  const heading = node("div", "gantt-event-head");
+  const operation = /^(сводка|прогноз|готовность|заметка|старт|план|риск(?: снят)?|зависимость) · /i.exec(item.text);
+  if (operation) heading.append(node("strong", "gantt-event-kind", operation[1]));
+  const date = node(item.date ? "time" : "span", "gantt-event-date", dateText(item.date));
+  if (item.date) date.dateTime = item.date;
+  heading.append(date);
+  if (selectMember) heading.append(button(item.taskTitle, "gantt-action", () => selectMember(item.taskId)));
+  const author = authorText(item);
+  if (author) heading.append(node("span", "gantt-byline", author));
+  if (onEditEvent) heading.append(button(uiText("Исправить"), "gantt-action", event => onEditEvent(item, event.currentTarget)));
+  const body = inspectorText(ui, "gantt-event-text", item.text.slice(operation?.[0].length || 0),
+    path, markdownLink, {journalEntry: !!operation, eventDate: item.date});
+  card.append(heading, body, evidence(item));
+  return card;
+}
+
 export function workEvents(ui, settings) {
   const {node, button, notice} = ui;
-  const {load, selectMember, evidence, markdownLink, authorText} = settings;
+  const {load} = settings;
   const section = node("details", "gantt-work-events");
   section.append(node("summary", "", uiText("События вложенных работ")));
   const events = node("div");
@@ -28,15 +47,7 @@ export function workEvents(ui, settings) {
       const page = await load(offset);
       if (!section.isConnected) return;
       for (const item of page.items) {
-        const card = node("article", "gantt-event");
-        const heading = node("div", "gantt-event-head");
-        const date = node(item.date ? "time" : "span", "gantt-event-date", dateText(item.date));
-        if (item.date) date.dateTime = item.date;
-        heading.append(date, button(item.taskTitle, "gantt-action", () => selectMember(item.taskId)));
-        const author = authorText(item);
-        if (author) heading.append(node("span", "gantt-byline", author));
-        card.append(heading, inspectorText(ui, "gantt-event-text", item.text, item.taskPath, markdownLink, true), evidence(item));
-        events.append(card);
+        events.append(eventCard(ui, item, {...settings, path: item.taskPath}));
       }
       offset += page.items.length;
       loaded = true;

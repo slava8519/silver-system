@@ -38,7 +38,7 @@ export async function overviewPage(main, {data, directions, api, render}) {
   const sidebar = node("div", "overview-sidebar");
   const commandsFold = node("details", "work-panel overview-commands-fold");
   const analysis = node("div", "work-tools");
-  analysis.append(link(uiText("Окружения"), "#records?type=note&view=environments", "text-link"),
+  analysis.append(link(uiText("Окружения"), "#environments", "text-link"),
     link(uiText("Сравнить записи"), "#records?view=compare", "text-link"));
   commandsFold.append(node("summary", "", uiText("Запросы для чата")), analysis, renderOverviewCommands({node, button}, data.root));
   sidebar.append(renderOverviewAttention({node, link}, api), commandsFold, renderOverviewFolders({node, counted}, data.folders));

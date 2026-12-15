@@ -131,17 +131,20 @@ class LocalTransportTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(McpError, "gateway_denied"):
                 await client.list_prompts()
 
-    async def test_one_child_web_between_calls_and_busy_port(self) -> None:
+    async def test_guest_reuses_web_without_restarting_or_closing_owner(self) -> None:
         async with self.connection(lang="en") as other:
             self.assertEqual(other.starts, 0)
             first = (await other.call("open_web", {}, Mock()))["structuredContent"]
             async with self.connection(web_port=first["port"]) as child:
                 web = (await child.call("open_web", {"view": "gateway", "lang": "ru"}, Mock()))["structuredContent"]
-                self.assertTrue(web["portFallback"])
+                self.assertTrue(web["reused"])
+                self.assertNotIn("portFallback", web)
                 self.assertIn("?lang=ru#gateway", web["url"])
-                self.assertEqual(web["requestedPort"], first["port"])
+                self.assertEqual(web["origin"], first["origin"])
                 url = web["origin"] + "/api/gateway"
                 self.assertEqual(get(url)["profile"], "sample")
+                info = await child.call("vault_overview", {"mode": "attention"}, Mock())
+                self.assertEqual(info["structuredContent"]["server"]["webPort"], first["port"])
                 for _ in range(20):
                     result = await child.call("vault_overview", {"mode": "brief"}, Mock())
                     self.assertFalse(result["isError"])
@@ -149,12 +152,64 @@ class LocalTransportTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(again["port"], web["port"])
                 self.assertEqual(get(url)["profile"], "sample")
                 self.assertEqual((child.starts, child.catalog_reads, child.protocol), (1, 1, "2025-03-26"))
-                restart = (await child.call("open_web", {"restart": True}, Mock()))["structuredContent"]
-                self.assertTrue(restart["restarted"])
-                self.assertTrue(restart["portFallback"])
-            await stopped(restart["origin"] + "/api/gateway")
-            self.assertEqual(get(first["origin"] + "/api/gateway")["profile"], "sample")
-        await stopped(first["origin"] + "/api/gateway")
+                restart = await child.call("open_web", {"restart": True}, Mock())
+                self.assertTrue(restart["isError"])
+            self.assertEqual(get(url)["profile"], "sample")
+        await stopped(url)
+
+    async def test_concurrent_gateways_share_fallback_and_reopen_after_owner_exit(self) -> None:
+        state = self.base / "shared"
+        with socket.socket() as blocker:
+            blocker.bind(("127.0.0.1", 0))
+            blocker.listen()
+            busy = blocker.getsockname()[1]
+            snapshot = prepare(self.vault, web_port=busy)
+            snapshot.install(state, self.vault, "")
+            clients = [Stdio(), Stdio()]
+            for client in clients:
+                await client.start(self.vault, state, snapshot)
+                self.addAsyncCleanup(client.close)
+            replies = await asyncio.gather(*(client.invoke("open_web", {}) for client in clients))
+            self.assertFalse(any(reply["isError"] for reply in replies), replies)
+            panels = [reply["structuredContent"] for reply in replies]
+            owner = 0 if panels[0].get("portFallback") else 1
+            guest = 1 - owner
+            self.assertTrue(panels[owner]["portFallback"])
+            self.assertEqual(panels[owner]["requestedPort"], busy)
+            self.assertNotEqual(panels[owner]["port"], busy)
+            self.assertTrue(panels[guest]["reused"])
+            self.assertNotIn("portFallback", panels[guest])
+            self.assertEqual(panels[guest]["origin"], panels[owner]["origin"])
+            url = panels[owner]["origin"] + "/api/gateway"
+            self.assertTrue(get(url)["configured"])
+            await clients[owner].close()
+            await stopped(url)
+            reopened = (await clients[guest].invoke("open_web", {}))["structuredContent"]
+            self.assertTrue(reopened["portFallback"])
+            self.assertTrue(get(reopened["origin"] + "/api/gateway")["configured"])
+            restart = (await clients[guest].invoke("open_web", {"restart": True}))["structuredContent"]
+            self.assertTrue(restart["restarted"])
+            self.assertTrue(restart["portFallback"])
+
+    async def test_same_vault_keeps_standalone_and_different_gateway_homes_separate(self) -> None:
+        home = self.base / "other"
+        api.publish(home, self.vault, self.manifest)
+        session = api.local_open(home, self.revision, "daily")
+        self.addCleanup(api.local_close, home, session)
+        direct = Stdio()
+        await direct.start(self.vault, self.home)
+        self.addAsyncCleanup(direct.close)
+        standalone = (await direct.invoke("open_web", {}))["structuredContent"]
+        async with self.connection(web_port=standalone["port"]) as first:
+            web = (await first.call("open_web", {}, Mock()))["structuredContent"]
+            self.assertTrue(web["portFallback"])
+            async with local.LocalSession(home, self.vault, self.revision, self.tools,
+                                          session=session, web_port=web["port"]) as second:
+                isolated = (await second.call("open_web", {}, Mock()))["structuredContent"]
+                self.assertTrue(isolated["portFallback"])
+                self.assertEqual(len({standalone["origin"], web["origin"], isolated["origin"]}), 3)
+            await stopped(isolated["origin"] + "/api/gateway")
+            self.assertTrue(get(web["origin"] + "/api/gateway")["configured"])
 
     async def test_http_guard_even_before_next_watchdog_tick(self) -> None:
         async with self.connection() as child:

@@ -1,19 +1,11 @@
-import {uiLocale, uiText} from "../shared/i18n.js";
+import {uiText} from "../shared/i18n.js";
 import {obsidianOpenUrl} from "../shared/obsidian.js";
 import {originalURL} from "../shared/note-links.js";
 import {resultURL} from "./gantt-okr-values.js";
 import {recordedSpan} from "./gantt-rows.js";
 import {progressText, dateLabels, dateText, dayOf} from "./gantt-axis.js";
-import {readinessText} from "./gantt-detail-text.js";
+import {byline, readinessText} from "./gantt-detail-text.js";
 import {planScopeLabel} from "./gantt-scope.js";
-
-export function authorText(entry) {
-  if (!entry) return "";
-  if (entry.acceptedByOwner) return uiText("ИИ · принято владельцем");
-  if (entry.author === "ai") return uiText("ИИ");
-  if (entry.manual || entry.author === "manual") return uiText("Вручную");
-  return "";
-}
 
 export function cardLinks(ui, root) {
   return function markdownLink(name, path, source, line, subpath) {
@@ -41,15 +33,6 @@ export function evidenceLink(ui, root, source, label) {
   a.target = "_blank";
   a.rel = "noopener";
   return a;
-}
-
-export function byline(entry) {
-  const parts = [authorText(entry)];
-  if (entry.updated) {
-    const stamp = new Date(entry.updated);
-    if (!Number.isNaN(stamp.valueOf())) parts.push(stamp.toLocaleDateString(uiLocale, {day: "numeric", month: "short", year: "numeric"}));
-  }
-  return parts.filter(Boolean).join(" · ");
 }
 
 export function evidence(ui, root, entry) {

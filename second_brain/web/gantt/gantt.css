@@ -77,7 +77,7 @@
   background: var(--surface-subtle); border-bottom: 1px solid var(--work-stroke);
   overflow-x: auto; scrollbar-width: thin;
 }
-.gantt-toolbar-main { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; }
+.gantt-toolbar-main { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; }
 .gantt-toolbar-main > * { flex: none; }
 .gantt-toolbar-main > .gantt-okr-filter { flex: 0 1 auto; }
 .gantt-mode-switch { display: inline-flex; padding: 2px; background: var(--surface-tint); border-radius: 7px; }
@@ -172,7 +172,7 @@ body.gantt-present .gantt-task, body.gantt-present .gantt-fold { min-height: 30p
 .gantt-board table thead th { position: sticky; top: 0; z-index: 3; font: 600 12px/1.3 var(--sans); color: var(--muted); background: var(--surface-subtle); padding: 6px 13px; }
 .gantt-board table thead th:first-child { z-index: 4; }
 .gantt-board th, .gantt-board td { border-bottom: 1px solid var(--work-stroke); }
-.gantt-board table tr:last-child td { border-bottom: 0; }
+.gantt-board tbody tr:last-child td { border-bottom-color: var(--border-strong); }
 .gantt-grid :is(th,td):first-child { border-right: 1px solid var(--work-stroke); }
 .gantt-grid td { height: 26px; padding: 0; }
 .gantt-grid .gantt-cell-track { position: relative; }
@@ -208,6 +208,7 @@ body.gantt-present .gantt-task, body.gantt-present .gantt-fold { min-height: 30p
 .gantt-task:focus-visible, .gantt-fold:focus-visible { outline-offset: -3px; }
 .gantt-lane { position: relative; min-height: 30px; height: 100%; isolation: isolate; background: linear-gradient(90deg,var(--gantt-grid-line-color) 1px, transparent 1px) repeat-x; }
 .gantt-now { position: absolute; z-index: 1; inset-block: 0 -1px; border-left: 1.5px solid var(--danger); pointer-events: none; }
+.gantt-grid tbody tr:last-child .gantt-now { bottom: 0; }
 .gantt-mark { display: block; position: absolute; top: 50%; transform: translateY(-50%); }
 .gantt-range.cut-start { border-left: 0; border-radius: 0 5px 5px 0; }
 .gantt-range.cut-end { border-right: 0; border-radius: 5px 0 0 5px; }
@@ -292,6 +293,27 @@ body.gantt-present .gantt-task, body.gantt-present .gantt-fold { min-height: 30p
 .gantt-related { margin-left: auto; color: var(--muted); }
 .gantt-chart-sheet { position: relative; min-width: 685px; }
 .gantt-chart-sheet svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; fill: none; stroke: var(--gantt-dependency); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+@media screen {
+  /* Carry the last lane's exact grid into free space without adding rows or scroll range. */
+  .gantt-chart-sheet:only-child { min-height: 100%; overflow-y: clip; }
+  .gantt-chart-sheet:only-child tbody tr:last-child :is(.gantt-lane, .gantt-now, .gantt-project-deadline)::after {
+    content: ""; position: absolute; top: calc(100% + 1px); right: 0; height: 100dvh;
+    pointer-events: none;
+  }
+  .gantt-chart-sheet tbody tr:last-child .gantt-lane::after {
+    left: 0; background-image: var(--gantt-grid-lines); opacity: .55;
+  }
+  .gantt-chart-sheet tbody tr:last-child :is(.gantt-now, .gantt-project-deadline)::after {
+    border-left: inherit; opacity: .3;
+  }
+}
+@media screen and (min-width: 681px) {
+  .gantt-chart-sheet:only-child tbody tr:last-child > :first-child::after {
+    content: ""; position: absolute; inset: calc(100% + 1px) -1px auto 0; height: 100dvh;
+    pointer-events: none; background: var(--card); border-right: inherit; opacity: .55;
+  }
+  .gantt-chart-sheet tbody tr:last-child .gantt-lane::after { box-shadow: -1px 0 var(--work-stroke); }
+}
 @media (max-width: 900px) { .gantt-toolbar-end { gap: 3px; } }
 @media (max-width: 900px), (max-height: 590px) {
   .gantt-toolbar { padding: 4px 9px; }
@@ -302,7 +324,9 @@ body.gantt-present .gantt-task, body.gantt-present .gantt-fold { min-height: 30p
   .gantt-fit .gantt-grid, .gantt-fit .gantt-chart-sheet { min-width: 100%; }
   .gantt-fit .gantt-grid tr > :first-child { width: 42%; }
   .gantt-fit .gantt-ticks span, .gantt-fit .gantt-axis-title { font-size: 10px; }
-  .gantt-toolbar { padding: 4px 9px; gap: 6px; }
+  .gantt-toolbar { padding: 4px 9px; gap: 4px 6px; flex-wrap: wrap; }
+  .gantt-toolbar-main { flex-wrap: wrap; }
+  .gantt-time-group > select { max-width: min(36vw, 9rem); }
   .gantt-heading { flex-wrap: wrap; }
   .gantt-list-grid td, .gantt-board table thead th { padding-inline: 6px; }
   .gantt-task { padding-left: 12px; font-size: 13px; }

@@ -4,20 +4,14 @@ import {openEditorDialog} from "../shared/editor-dialog.js";
 import {markdownEditor} from "../shared/markdown-editor.js";
 import {dateText} from "../gantt/gantt-axis.js";
 import {recordDocument} from "../shared/record-document.js";
+import {updateByline, updateDocument} from "../shared/update-document.js";
 
-function addByline(node, container, item, summary = false) {
-  const labels = [];
-  if (item.acceptedByOwner) labels.push(uiText("ИИ · принято владельцем"));
-  else if (item.author === "manual") labels.push(uiText("Формулировка владельца"));
-  else if (item.author === "system") labels.push(uiText("Служебное событие"));
-  else if (item.author === "ai") labels.push(summary ? uiText("Сводка ИИ") : uiText("Запись ИИ"));
-  if (item.provenance?.copiedFrom) labels.push(uiText("Копия из направления"));
-  else if (item.provenance?.corrected) labels.push(uiText("Авторство исправлено"));
-  if (summary && item.protected) labels.push(uiText("Защищено от автоматической замены"));
-  if (labels.length) container.append(node("small", "muted", labels.join(" · ")));
+function addByline(node, container, item, options) {
+  const text = updateByline(item, options);
+  if (text) container.append(node("small", "muted", text));
 }
 
-export function projectUpdatesPanel(ui, project, afterSave) {
+export function projectUpdatesPanel(ui, project, afterSave, {compact = false} = {}) {
   const {node, button, notice} = ui;
   const isDir = project.type === "direction";
   const panel = node("section", "project-updates");
@@ -26,7 +20,10 @@ export function projectUpdatesPanel(ui, project, afterSave) {
   for (const warning of current.warnings || []) panel.append(notice(warning));
   const brief = node("section", "project-brief");
   const header = node("div", "project-updates-heading");
-  header.append(node("h2", "work-heading", uiText("Коротко")));
+  const title = node("div", "project-update-meta");
+  title.append(node("h2", "work-heading", uiText("Коротко")));
+  if (current.brief?.text) addByline(node, title, current.brief, {summary:true, compact});
+  header.append(title);
   if (afterSave) {
     const edit = button(uiText("Изменить"), "text-link", () => briefEditor(ui, project, edit, afterSave));
     header.append(edit);
@@ -36,15 +33,14 @@ export function projectUpdatesPanel(ui, project, afterSave) {
     ? uiText("Сводка недоступна.")
     : isDir ? uiText("Сводка направления пока не записана.") : uiText("Сводка проекта пока не записана.")));
   else {
-    brief.append(recordDocument(project, current.brief.text, ui));
-    addByline(node, brief, current.brief, true);
+    brief.append(updateDocument(project, current.brief.text, ui));
     appendSources(ui, brief, current.brief);
   }
   panel.append(brief);
   if (isDir || current.desk?.length) {
     panel.append(streamDeskPanel(ui, project, afterSave));
   }
-  panel.append(projectEvents(ui, project));
+  panel.append(projectEvents(ui, project, {compact}));
   return panel;
 }
 
@@ -137,12 +133,16 @@ function streamDeskPanel(ui, card, afterSave) {
 }
 
 function appendSources({node, link}, parent, entry) {
-  for (const source of entry.sources || []) {
+  if (!entry.sources?.length) return;
+  const sources = node("div", "project-sources");
+  for (const source of entry.sources) {
     const evidence = node("details", "project-source");
     const title = source.path.split("/").pop();
     const archived = source.path.startsWith("Sources/Originals/");
-    const label = archived ? uiText("Оригинал") : title;
-    evidence.append(node("summary", "", label + uiText(" · строка ") + source.line));
+    const label = archived ? uiText("Оригинал") : title.replace(/\.md$/i, "");
+    const summary = node("summary", "", label + uiText(" · строка ") + source.line);
+    summary.title = source.path;
+    evidence.append(summary);
     if (source.quote) evidence.append(node("blockquote", "", source.quote));
     if (source.sectionState === "legacy") evidence.append(node("small", "", uiText("Строка совпала. Исходный раздел в прежней ссылке не записан.")));
     if (source.available === false) {
@@ -154,15 +154,16 @@ function appendSources({node, link}, parent, entry) {
     } else if (/^\/(?:original|source)\//.test(source.href || "")) {
       evidence.append(link(archived ? uiText("Открыть полный оригинал") : uiText("Открыть источник"), source.href, "text-link"));
     }
-    parent.append(evidence);
+    sources.append(evidence);
   }
+  parent.append(sources);
 }
 
-export function projectEvents(ui, project, includeArchived = false) {
+export function projectEvents(ui, project, {includeArchived = false, compact = false} = {}) {
   const {node, button, link, notice, api} = ui;
   const current = project.projectUpdates;
   const history = node("section", "project-history");
-  history.append(node("h2", "work-heading", uiText("История событий")));
+  history.append(node("h2", "work-heading", compact ? uiText("История") : uiText("История событий")));
   const events = node("ol", "project-event-list");
   function appendEvents(rows) {
     for (const row of rows) {
@@ -170,8 +171,10 @@ export function projectEvents(ui, project, includeArchived = false) {
       const stamp = node(row.date ? "time" : "small", "project-event-date", dateText(row.date));
       if (row.date) stamp.dateTime = row.date;
       const location = row.archiveId ? {type:"markdown", path:row.path, vaultName:project.vaultName} : project;
-      li.append(stamp, recordDocument(location, row.text, ui));
-      addByline(node, li, row);
+      const meta = node("div", "project-update-meta");
+      meta.append(stamp);
+      addByline(node, meta, row, {compact});
+      li.append(meta, updateDocument(location, row.text, ui, {eventDate: row.date}));
       appendSources(ui, li, row);
       if (row.archiveId) {
         const label = uiText("Архив · строка ") + row.line;
@@ -286,6 +289,7 @@ function briefEditor(ui, project, trigger, afterSave) {
   const input = node("textarea");
   input.maxLength = 2400;
   input.required = true;
+  input.placeholder = uiText("Итог. • Сделано: … • Дальше: …");
   input.value = project.projectUpdates.brief?.text || "";
   const messages = node("div");
   const save = node("button", "button button-primary", uiText("Сохранить"));
@@ -294,8 +298,8 @@ function briefEditor(ui, project, trigger, afterSave) {
   actions.append(save, button(uiText("Отменить"), "button button-secondary", () => dialog.requestClose()));
   const isDir = project.type === "direction";
   form.append(markdownEditor(ui, input, {
-    label: isDir ? uiText("Коротко о направлении · одна фраза до 2400 символов") : uiText("Коротко о проекте · одна фраза до 2400 символов"),
-    inlineOnly:true, render:value => recordDocument(project, value, ui)}),
+    label: isDir ? uiText("Коротко о направлении · одна строка до 2400 символов") : uiText("Коротко о проекте · одна строка до 2400 символов"),
+    inlineOnly:true, render:value => updateDocument(project, value, ui)}),
     actions, messages);
   const dialog = openEditorDialog({
     title: isDir ? uiText("Редактировать сводку направления") : uiText("Редактировать сводку проекта"),

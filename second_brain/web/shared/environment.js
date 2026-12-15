@@ -1,4 +1,6 @@
 import {markdownLines} from "./report-document.js";
+import {link, node} from "./dom.js";
+import {uiText} from "./i18n.js";
 
 // A reserved alias is meaningful only on a note with one unambiguous role.
 export const ENVIRONMENT_MARKER = "environment/v1";
@@ -104,10 +106,22 @@ export function userAliases(record) {
   return aliases.filter(alias => alias !== ENVIRONMENT_MARKER && alias !== ANALYSIS_MARKER);
 }
 
-export function environmentsURL(direction = "") {
-  const params = new URLSearchParams({type: "note", view: "environments"});
-  if (direction) params.set("direction", direction);
-  return "#records?" + params;
+export function environmentsURL(direction = "", {q, page, id} = {}) {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries({direction, q, page, id})) {
+    if (value) params.set(key, value);
+  }
+  return "#environments" + (params.size ? "?" + params : "");
+}
+
+export function environmentNav(current) {
+  const nav = node("nav", "env-tabs environment-nav");
+  nav.setAttribute("aria-label", uiText("Окружения"));
+  const catalog = link(uiText("Все окружения"), environmentsURL(), "env-tab");
+  const connections = link(uiText("Подключения"), "#gateway", "env-tab");
+  (current === "gateway" ? connections : catalog).setAttribute("aria-current", "page");
+  nav.append(catalog, connections);
+  return nav;
 }
 
 export function newEnvironmentURL(direction = "", project = "") {

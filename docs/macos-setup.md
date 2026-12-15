@@ -1,7 +1,7 @@
 ---
 type: doc
 schema_version: 1
-updated: 2026-12-12
+updated: 2026-12-15
 status: active
 ---
 
@@ -170,7 +170,11 @@ Or add to `~/.claude.json`:
 ### Options (`--lang` and `--web-port`)
 
 - `--lang en` / `--lang ru`: Sets the default language for MCP error diagnostics and the Web UI launched by `open_web` (defaults to the vault's `Settings/interface-language.txt`, or `ru` when unset).
-- `--web-port 8777` (default `0`): Fixes the local HTTP port used when `open_web` starts the background Web UI server, giving you stable bookmarkable URLs like `http://127.0.0.1:8777/#plan/...?present=1` across restarts. Omit `--web-port` (or keep `0`) to pick a free ephemeral port automatically, or assign a distinct port per vault if you run multiple vaults simultaneously.
+- `--web-port 8777` requests port 8777 when starting a dashboard. If the port is busy, the server picks a free one. The default `--web-port 0` picks a free port from the start.
+
+Chats using the same vault and active Gateway profile share one dashboard. When another chat calls `open_web`, it gets `reused=true` and the existing server address, even with `--web-port 0` or a fallback port. The browser may still open a new tab. Standalone MCP, Gateway and the CLI `work` command use separate servers.
+
+Only the session that started the server can restart it with `open_web(restart=true)`. When that session ends, the server stops. The next `open_web` call starts a new one.
 
 ## How MCP and skills work together
 

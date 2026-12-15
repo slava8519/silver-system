@@ -7,8 +7,6 @@ import {
   appendGroupFacts,
   appendParticipationScope,
   appendTaskFacts,
-  authorText,
-  byline,
   evidence,
   evidenceLink,
 } from "../second_brain/web/gantt/gantt-detail-facts.js";
@@ -20,7 +18,7 @@ import {
   textForm,
 } from "../second_brain/web/gantt/gantt-detail-forms.js";
 import {rowInspector} from "../second_brain/web/gantt/gantt-detail-panel.js";
-import {inspectorText, readinessText} from "../second_brain/web/gantt/gantt-detail-text.js";
+import {authorText, byline, inspectorText, readinessText} from "../second_brain/web/gantt/gantt-detail-text.js";
 import {planScopeButton, planScopeLabel} from "../second_brain/web/gantt/gantt-scope.js";
 import {workEvents} from "../second_brain/web/gantt/gantt-work-events.js";
 import {snapshotInspector} from "../second_brain/web/gantt/gantt-snapshot.js";
@@ -44,7 +42,7 @@ test("gantt-detail-text and gantt-detail-facts format prose, semicolons, evidenc
     assert.ok(readinessText({value: 75, kind: "fact", actor: "ai", ownerConfirmed: true, date: "2026-12-01"}).includes("75%"));
 
     // inspectorText splits named brief blocks and plain semicolons while keeping inline code/links intact
-    const prose = inspectorText(ui, "gantt-summary-text", "Сделано: [ссылка](https://example.com/?a=1;b=2); ещё пункт", "Projects/P.md", (n, h) => ui.link(n, h), false);
+    const prose = inspectorText(ui, "gantt-summary-text", "Сделано: [ссылка](https://example.com/?a=1;b=2); ещё пункт", "Projects/P.md", (n, h) => ui.link(n, h));
     assert.ok(prose.querySelector("dl.gantt-reading-fields"));
     assert.equal(prose.querySelectorAll("ul.gantt-reading-items > li").length, 2);
 

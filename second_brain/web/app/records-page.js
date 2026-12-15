@@ -1,7 +1,7 @@
 import {catalogSearchText, uiText} from "../shared/i18n.js";
 import {button, labelled, link, node, notice, option, pageHead, recordURL} from "../shared/dom.js";
 import {renderPager} from "../shared/pager.js";
-import {environmentsURL, isAnalysis, isEnvironment, newEnvironmentURL, userAliases} from "../shared/environment.js";
+import {environmentNav, environmentsURL, isAnalysis, isEnvironment, newEnvironmentURL, userAliases} from "../shared/environment.js";
 import {renderComparison} from "../environments/compare.js";
 
 export const typeNames = {direction: uiText("Направление"), project: uiText("Проект"), note: uiText("Заметка")};
@@ -66,12 +66,10 @@ function filterMatches(record, area, term) {
 
 export function recordsPage(main, context, params) {
   if (params.get("view") === "compare") return renderComparison(main, context, params);
-  if (params.get("view") === "environments") return environmentCatalog(main, context, params);
   const {data, byId, directions} = context;
   const create = newLink();
-  const environments = link(uiText("Окружения"), environmentsURL(), "button button-secondary");
   const compare = link(uiText("Сравнить записи"), "#records?view=compare", "text-link");
-  main.append(pageHead(data.name, recordsTitle, compare, environments, create));
+  main.append(pageHead(data.name, recordsTitle, compare, create));
   showCatalogWarnings(main, data);
   const sectionNode = node("section", "work-panel");
   const filters = node("div", "filter-row");
@@ -86,7 +84,6 @@ export function recordsPage(main, context, params) {
   let page = Number(params.get("page")) || 1;
   function filter() {
     create.href = newRecordURL(type.value || "note", type.value === "direction" || area.value === "none" ? "" : area.value);
-    environments.href = environmentsURL(area.value);
     const term = catalogSearchText(keyword.value.trim());
     const matches = data.records.filter(r => (!type.value || r.type === type.value) && filterMatches(r, area.value, term));
     const last = Math.max(1, Math.ceil(matches.length / pageSize));
@@ -124,7 +121,7 @@ export function recordsPage(main, context, params) {
   main.append(sectionNode);
 }
 
-function environmentRows(matches, rows, byId, url, selected) {
+function environmentRows(matches, rows, byId, href, selected) {
   const identities = new Map();
   const identity = record => catalogSearchText(record.title) + "\n" + catalogSearchText(scopeName(byId, record));
   for (const record of matches) {
@@ -132,7 +129,7 @@ function environmentRows(matches, rows, byId, url, selected) {
     identities.set(key, (identities.get(key) || 0) + 1);
   }
   return rows.map(record => {
-    const row = link("", url + "&id=" + encodeURIComponent(record.id), "list-row record-row environment-row");
+    const row = link("", href(record.id), "list-row record-row environment-row");
     row.dataset.recordId = record.id;
     if (record.id === selected) row.setAttribute("aria-current", "page");
     row.append(node("span", "row-title", record.title), node("span", "catalog-scope", scopeName(byId, record)));
@@ -141,31 +138,44 @@ function environmentRows(matches, rows, byId, url, selected) {
   });
 }
 
-function environmentIntro(hasEnvironments, hasMatches) {
+function environmentIntro(create, compare) {
   const panel = node("section", "work-panel environment-intro");
-  panel.append(node("h1", "work-heading", hasMatches ? uiText("Выберите окружение") : uiText("Окружения")));
-  const copy = !hasEnvironments ? uiText("Соберите источники для повторяющегося вопроса.")
-    : hasMatches ? uiText("Сверьте название и направление в списке.") : uiText("По этому фильтру карточек не найдено.");
-  panel.append(node("p", "muted", copy), link(uiText("Сравнить записи"), "#records?view=compare", "text-link"));
+  const actions = node("div", "work-tools");
+  actions.append(create, compare);
+  panel.append(node("h2", "work-heading", uiText("Окружений пока нет")),
+    node("p", "", uiText("Соберите в окружении документы и проекты, к которым часто возвращаетесь. Например, для проверки заказа добавьте описание сервиса и журналы ошибок.")),
+    node("p", "muted", uiText("Для начала достаточно заметок хранилища. Настройки внешних источников находятся на вкладке «Подключения».")), actions);
   return panel;
 }
 
-async function environmentCatalog(main, {data, byId, directions, openRecord}, params) {
+export async function environmentCatalog(main, {data, byId, directions, openRecord}, params) {
   const environments = data.records.filter(isEnvironment);
   const {keyword, area} = catalogFilters(directions, params);
+  const create = link(uiText("Создать окружение"), "", "button button-primary");
+  const compare = link(uiText("Сравнить записи"), "#records?view=compare", "text-link");
+  const title = uiText("Окружения");
+  main.append(pageHead(data.name, title, ...(environments.length ? [compare, create] : [])), environmentNav("environments"));
+  showCatalogWarnings(main, data);
+  const direction = () => directions.some(row => row.id === area.value) ? area.value : "";
+  if (!environments.length) {
+    create.href = newEnvironmentURL(direction());
+    main.append(environmentIntro(create, compare));
+    const hash = environmentsURL(direction());
+    if (location.hash !== hash) history.replaceState(history.state, "", hash);
+    return;
+  }
   keyword.placeholder = uiText("Имя или алиас");
   const layout = node("div", "environment-catalog");
-  const sidebar = node("aside", "work-panel environment-picker");
+  const sidebar = node("section", "work-panel environment-picker");
   const detail = node("div", "environment-detail");
   const choose = link(uiText("Выбрать окружение"), "", "text-link environment-switch");
   const region = node("div", "environment-region");
   region.append(choose, detail);
-  const all = link(uiText("Все карточки"), "#records", "text-link");
-  const create = link(uiText("Создать окружение"), "", "button button-primary");
-  const title = node("h2", "work-heading", uiText("Окружения"));
-  const count = node("span", "environment-count");
+  const filters = node("div", "environment-filters");
+  filters.append(labelled(uiText("Поиск"), keyword), labelled(uiText("Направление"), area));
+  const status = node("div", "work-tools");
+  const count = node("span", "muted");
   count.setAttribute("role", "status");
-  title.append(count);
   const reset = button(uiText("Сбросить фильтры"), "text-link", () => {
     keyword.value = "";
     area.value = "";
@@ -174,11 +184,9 @@ async function environmentCatalog(main, {data, byId, directions, openRecord}, pa
   });
   const list = node("div", "record-list");
   const controls = node("div");
-  sidebar.append(all, title, labelled(uiText("Поиск"), keyword),
-    labelled(uiText("Направление"), area), reset, list, controls, create,
-    link(uiText("Подключения"), "#gateway", "text-link"));
+  status.append(count, reset);
+  sidebar.append(filters, status, list, controls);
   layout.append(sidebar, region);
-  showCatalogWarnings(main, data);
   main.append(layout);
 
   const pageSize = 20;
@@ -196,20 +204,16 @@ async function environmentCatalog(main, {data, byId, directions, openRecord}, pa
     const offset = (page - 1) * pageSize;
     const rows = matches.slice(offset, offset + pageSize);
     if (!rows.some(record => record.id === selected)) selected = null;
-    const suffix = new URLSearchParams();
-    if (keyword.value) suffix.set("q", keyword.value);
-    if (page > 1) suffix.set("page", String(page));
-    const url = environmentsURL(area.value) + (suffix.size ? "&" + suffix : "");
-    const hash = url + (selected ? "&id=" + encodeURIComponent(selected) : "");
+    const href = id => environmentsURL(area.value, {q:keyword.value, page:page > 1 ? page : null, id});
+    const hash = href(selected);
     if (location.hash !== hash) history.replaceState(history.state, "", hash);
-    choose.href = url;
-    create.href = newEnvironmentURL(directions.some(row => row.id === area.value) ? area.value : "");
+    choose.href = href();
+    create.href = newEnvironmentURL(direction());
     reset.hidden = !keyword.value && !area.value;
-    count.textContent = String(matches.length);
-    list.replaceChildren(...environmentRows(matches, rows, byId, url, selected));
-    if (environments.length && !matches.length) list.append(node("p", "empty-state", uiText("Совпадений нет.")));
+    count.textContent = matches.length ? uiText("Найдено · ") + matches.length : uiText("Совпадений нет.");
+    list.replaceChildren(...environmentRows(matches, rows, byId, href, selected));
     layout.classList.toggle("has-selection", Boolean(selected));
-    if (!selected) detail.replaceChildren(environmentIntro(environments.length, matches.length));
+    if (!selected) detail.replaceChildren();
     function turn(delta) {
       page += delta;
       filter();

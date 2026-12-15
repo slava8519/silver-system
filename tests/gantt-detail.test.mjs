@@ -5,6 +5,8 @@ import {taskInspector} from "../second_brain/web/gantt/gantt-detail.js";
 import {snapshotInspector} from "../second_brain/web/gantt/gantt-cycle.js";
 import {evidence} from "../second_brain/web/gantt/gantt-okr-source.js";
 import {planSourceLink} from "../second_brain/web/shared/note-links.js";
+import {updateDocument} from "../second_brain/web/shared/update-document.js";
+import {projectUpdatesPanel} from "../second_brain/web/overview/project-updates.js";
 import {createDocument, makeElement, makeUI} from "./helpers/dom-fake.mjs";
 
 const node = (tag, cls, text) => makeElement(tag, cls, text);
@@ -60,6 +62,52 @@ test("named fields and journal operations remain readable with Markdown and evid
   assert.equal(journal.lastElementChild.textContent, "Запись");
   assert.equal(journal.lastElementChild.lastElementChild.tag, "a");
   assert.ok(panel.textContent.includes("Скорость · точность."));
+});
+
+test("the same brief and dated event render the same fields on tasks, KRs, projects and directions", () => {
+  globalThis.document = createDocument();
+  const text = "Стенд готов. • Сделано — проверили доступ; записали `p50; p99` " +
+    "• Дальше – открыть [отчёт • Срок: сегодня](https://example.org) • Срок - в пятницу";
+  const entry = {date:"2026-12-14", text:"14.12.26. " + text, author:"ai"};
+  const task = {...row, brief:{text}, latest:[entry], latestTotal:1};
+  const group = {kind:"key_result", id:"ready", label:"КР", rows:[]};
+  const panels = [
+    render(task),
+    taskInspector(ui, {group, task:{...task, readOnly:true}, plan, root}).element,
+    ...["project", "direction"].map(type => projectUpdatesPanel(ui, {
+      type, projectUpdates:{brief:task.brief, events:[entry], total:1},
+    }, undefined, {compact:true})),
+  ];
+  for (const panel of panels) {
+    assert.equal(panel.querySelector(".project-history h2")?.textContent ?? panel.querySelector(".gantt-history h3").textContent, "История");
+    assert.equal(panel.querySelector(".project-event-list small")?.textContent ?? panel.querySelector(".gantt-event-head .gantt-byline").textContent, "ИИ");
+    const fields = panel.querySelectorAll(".gantt-reading-fields");
+    assert.equal(fields.length, 2);
+    for (const list of fields) {
+      assert.deepEqual([...list.querySelectorAll("dt")].map(n => n.textContent), ["Сделано", "Дальше", "Срок"]);
+      assert.deepEqual([...list.querySelectorAll("li")].map(n => n.textContent), ["проверили доступ", "записали p50; p99"]);
+      assert.equal(list.querySelector("a").textContent, "отчёт • Срок: сегодня");
+      assert.equal(list.querySelector("code").textContent, "p50; p99");
+    }
+    assert.equal(panel.querySelector("time").dateTime, entry.date);
+    assert.ok(!panel.textContent.includes("14.12.26."));
+  }
+  assert.equal(entry.text, "14.12.26. " + text);
+});
+
+test("history only suppresses an exact duplicate stamp and leaves other dates and literal Markdown alone", () => {
+  globalThis.document = createDocument();
+  const body = (text, eventDate) => updateDocument({path}, text, ui, {eventDate});
+  const date = "2026-12-14";
+  assert.equal(body("2026-12-14. Done — checked", date).querySelector("dt").textContent, "Done");
+  assert.equal(body("14.12.2026. **Подтвердили**", date).querySelector("strong").textContent, "Подтвердили");
+  assert.equal(body("14.12.26. Запись без даты").textContent, "14.12.26. Запись без даты");
+  assert.equal(body("13.12.26. Другой день.", date).textContent, "13.12.26. Другой день.");
+  assert.equal(body("14.12.26.01 — версия", date).textContent, "14.12.26.01 — версия");
+  assert.equal(body("`14.12.26. Дата в коде.`", date).querySelector("code").textContent, "14.12.26. Дата в коде.");
+  const fields = body("Итог.\nДальше — проверить **метки • Риск — текст**\nРешение: принято", date);
+  assert.deepEqual([...fields.querySelectorAll("dt")].map(n => n.textContent), ["Дальше", "Решение"]);
+  assert.equal(fields.querySelector("strong").textContent, "метки • Риск — текст");
 });
 
 test("compact sections start on the brief and the selected work can switch to history or dates", () => {

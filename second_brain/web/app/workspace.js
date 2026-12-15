@@ -3,13 +3,21 @@ import {api} from "../shared/api.js";
 import {button, counted, labelled, link, node, notice, option, pageHead, recordURL, section} from "../shared/dom.js";
 import {mountWorkspaceChrome, notifySaved} from "./workspace-chrome.js";
 import {overviewPage} from "./overview-page.js";
-import {recordsPage} from "./records-page.js";
+import {environmentCatalog, recordsPage} from "./records-page.js";
 import {editPage, recordPage} from "./record-page.js";
 import {intakeViews} from "../intake/intake.js";
 import {planningView} from "../gantt/gantt.js";
 import {reportsView} from "../reports/reports.js";
 import {mountRelationMap} from "../map/relation-map.js";
 import {systemPage} from "./system-pages.js";
+
+function workspaceSection(page, id, isPlan) {
+  if (isPlan) return "activity";
+  if (page === "check") return "overview";
+  if (page === "person") return "people";
+  if (page === "gateway" || (page === "new" && ["environment", "analysis"].includes(id))) return "environments";
+  return ["new", "edit", "record"].includes(page) ? "records" : page;
+}
 
 async function renderRoute(ctx) {
   const {main, chrome, intake, planning, reports, go, render, refreshAfterEdit, nextVersion, getPageVersion} = ctx;
@@ -24,16 +32,15 @@ async function renderRoute(ctx) {
   const split = raw.indexOf("?");
   const route = split < 0 ? raw : raw.slice(0, split);
   const params = new URLSearchParams(split < 0 ? "" : raw.slice(split + 1));
-  const [page, recordId] = route.split("/");
-  chrome.updateBack();
+  const [sectionName, recordId] = route.split("/");
+  const page = sectionName === "records" && params.get("view") === "environments" ? "environments" : sectionName;
   const isPlan = ["activity", "okr", "project-gantt", "offplan-gantt", "plan"].includes(page);
   document.body.classList.toggle("gantt-screen", (Boolean(recordId) && (page === "plan" || page === "project-gantt")) || page === "offplan-gantt");
-  const nav = page === "check" ? "overview" : isPlan ? "activity" : page === "person" ? "people" : ["new", "edit", "record"].includes(page) ? "records" : page;
   chrome.closeNavigation();
-  chrome.syncNav(nav);
+  chrome.syncNav(workspaceSection(page, recordId, isPlan));
   main.classList.toggle("planning-main", isPlan);
   main.setAttribute("aria-busy", "true");
-  const pageCtx = {api, go, render, refreshAfterEdit, getPageVersion};
+  const pageCtx = {api, go, render, refreshAfterEdit, getPageVersion, syncNav:chrome.syncNav};
   try {
     if (["check", "gateway", "personalization"].includes(page)) {
       const view = node("div");
@@ -78,13 +85,18 @@ async function renderRoute(ctx) {
       const byId = new Map(data.records.map(r => [r.id, r]));
       const directions = data.records.filter(r => r.type === "direction");
       main.replaceChildren();
-      if (page === "records") {
-        const openRecord = (host, id) => recordPage(host, pageCtx, id, new URLSearchParams(), version);
-        await recordsPage(main, {data, byId, directions, openRecord}, params);
+      if (page === "environments") {
+        const openRecord = (host, id) => recordPage(host, {...pageCtx, nested:true}, id, new URLSearchParams(), version);
+        await environmentCatalog(main, {data, byId, directions, openRecord}, params);
+        if (version === getPageVersion()) chrome.updateBack();
+      } else if (page === "records") {
+        await recordsPage(main, {data, byId, directions}, params);
       } else await overviewPage(main, {data, directions, api, render});
     }
     if (version !== getPageVersion()) return;
-    document.title = (main.querySelector("h1")?.textContent || uiText("Хранилище")) + uiText(" · Второй мозг");
+    const title = page === "gateway" ? uiText("Подключения") : main.querySelector(".record-head .work-title")?.textContent
+      || main.querySelector("h1")?.textContent || uiText("Хранилище");
+    document.title = title + uiText(" · Второй мозг");
   } catch (error) {
     if (version === getPageVersion()) {
       main.replaceChildren(notice(error.message), button(uiText("Повторить"), "button button-secondary", render));

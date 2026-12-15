@@ -2,20 +2,22 @@ import {boardURL} from "../gantt/gantt-okr-values.js";
 import {environmentsURL} from "../shared/environment.js";
 
 // A bookmark has no in-app predecessor. Return to the nearest enclosing view.
-export function parentView(hash) {
+export function parentView(hash, section) {
   const [route, query] = hash.slice(1).split("?");
   const [page, id] = route.split("/");
   const params = new URLSearchParams(query);
   switch (page) {
     case "record":
-      return id && query ? "#record/" + id : "#records";
+      if (id && query) return "#record/" + id;
+      return section === "environments" ? environmentsURL() : "#records";
     case "edit": return "#record/" + id;
-    case "new": return id === "environment" ? environmentsURL(params.get("direction")) : "#records";
+    case "new":
+      if (id === "analysis" && params.get("environment")) return "#record/" + encodeURIComponent(params.get("environment"));
+      return id === "environment" ? environmentsURL(params.get("direction")) : "#records";
+    case "environments":
+      if (params.has("id")) return environmentsURL(params.get("direction"), {q:params.get("q"), page:params.get("page")});
+      return query ? environmentsURL() : "#overview";
     case "records":
-      if (params.get("view") === "environments" && params.has("id")) {
-        params.delete("id");
-        return "#records?" + params;
-      }
       return params.has("view") ? "#records" : "#overview";
     case "person": return "#people";
     case "people":
@@ -36,7 +38,7 @@ export function parentView(hash) {
       if (["series-detail", "new-series"].includes(id)) return "#reports/series";
       return id || query ? "#reports" : "#overview";
     case "personalization": return query ? "#personalization" : "#overview";
-    case "gateway": return query ? "#gateway" : "#overview";
+    case "gateway": return query ? "#gateway" : environmentsURL();
     case "map": return query ? "#map" : "#overview";
     case "activity": return "#overview";
     case "overview": case "": return null;
@@ -55,8 +57,8 @@ export function workspaceBack(anchor) {
     if (previous.origin !== location.origin || previous.pathname !== location.pathname || previous.search !== location.search) return null;
     return previous.hash || "#overview";
   }
-  function update() {
-    const target = previousView() || parentView(location.hash);
+  function update(section) {
+    const target = previousView() || parentView(location.hash, section);
     anchor.hidden = !target;
     if (target) anchor.setAttribute("href", target);
   }
@@ -79,6 +81,6 @@ export function workspaceBack(anchor) {
   });
   visit();
   window.addEventListener("hashchange", visit);
-  window.navigation?.addEventListener("currententrychange", update);
+  window.navigation?.addEventListener("currententrychange", () => update());
   return update;
 }

@@ -87,6 +87,8 @@ export async function recordPage(main, ctx, recordId, params, version, openEdito
   else if (record.type === "markdown" && record.direction) actions.push(link(uiText("К направлению"), recordURL(record.direction), "text-link"));
   if (record.type === "project") actions.unshift(link(uiText("Гант проекта"), "#project-gantt/" + encodeURIComponent(id), "button button-primary"));
   const header = pageHead((displayRole(record) || typeNames[record.type] || "Markdown") + " · " + record.vaultName, record.title, ...actions);
+  if (ctx.nested) header.firstElementChild.replaceChildren(node("h2", "work-title", record.title));
+  else if (record.environment || record.analysis) ctx.syncNav?.("environments");
   header.classList.add("record-head");
   main.replaceChildren(header);
   const panel = node("section", "work-panel record-panel");
@@ -111,7 +113,7 @@ export async function recordPage(main, ctx, recordId, params, version, openEdito
       for (const warning of record.projectUpdates.warnings || []) panel.append(notice(warning));
       const history = node("details", "project-full-history");
       history.append(node("summary", "text-link", uiText("Хронология событий · ") + record.projectUpdates.total),
-        projectEvents(ui, record, true));
+        projectEvents(ui, record, {includeArchived:true}));
       panel.append(history, projectArchiveControl(ui, record, render));
     }
     if (record.type === "project" || record.nextStep) panel.append(recordFacts(record));

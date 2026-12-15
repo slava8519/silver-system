@@ -95,7 +95,8 @@ export const overviewMapMessages = {
   "записей": "records",
   "Останутся в карточке из-за ссылок или якорей — ": "Entries kept on the card because of links or anchors — ",
   "Проверьте актуальный предпросмотр.": "Review the latest preview.",
-  "Коротко о проекте · одна фраза до 2400 символов": "Project summary · one sentence, up to 2,400 characters",
+  "Коротко о проекте · одна строка до 2400 символов": "Project summary · one line, up to 2,400 characters",
+  "Итог. • Сделано: … • Дальше: …": "Outcome. • Done: … • Next: …",
   "Редактировать сводку проекта": "Edit project summary",
   "Текущая сводка: ": "Current summary: ",
   "пока не записана": "not yet recorded",
@@ -202,7 +203,7 @@ export const overviewMapMessages = {
   "Добавить пункт «На столе»…": "Add an item to desk…",
   "Новый пункт «На столе»": "New desk item",
   "Архив по месяцам": "Archive by month",
-  "Коротко о направлении · одна фраза до 2400 символов": "Area summary · one sentence, up to 2,400 characters",
+  "Коротко о направлении · одна строка до 2400 символов": "Area summary · one line, up to 2,400 characters",
   "Редактировать сводку направления": "Edit area summary",
   " на столе": " on desk",
   "История направлений к архивации": "Area history ready to archive"

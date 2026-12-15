@@ -65,7 +65,7 @@ Cards live under `Settings/Preferences/`, `Settings/Glossary/` and `Settings/Wor
 
 ## Connections and limits
 
-Open **Connections** in the dashboard. Ask [brain-gateway](../.agents/skills/brain-gateway/SKILL.md) to check your installation and preview a connection for this vault. The `daily` profile supports reading, writing and opening the dashboard without external sources or an environment card.
+Open **Environments → Connections** in the dashboard. Ask [brain-gateway](../.agents/skills/brain-gateway/SKILL.md) to check your installation and preview a connection for this vault. The `daily` profile supports reading, writing and opening the dashboard without external sources or an environment card.
 
 Follow the [setup and rollback steps](macos-setup.md#one-gateway-for-the-vault) on a copy first. Check paths, project and user settings, and plugin connections. Keep the receipt after applying the plan. Start a fresh session and verify a single active `second-brain-gateway` route to this vault. Ask the assistant to read a line and open the dashboard. If a write has an unknown outcome, check its operation number, record ID and revision before considering a retry. The assistant must stop on refusal and avoid bypassing Gateway through direct MCP or CLI access.
 
@@ -106,7 +106,7 @@ The investigation ends with a reply in chat. You can separately request that the
 
 ### Source context
 
-Open **Cards → Environments**, edit the card and choose or add the MCP source key under **Sources**. Choose **Add hint**. Use **Example format** to see placeholders for Grafana, Prometheus, logs, traces, Git, Second Brain or a custom source. Enter the instance, resource and when to use it. Add a row for each resource. Two Grafana installations with the same `dashboard:delivery-flow` UID need different instance or organization names.
+Open **Environments**, edit the card and choose or add the MCP source key under **Sources**. Choose **Add hint**. Use **Example format** to see placeholders for Grafana, Prometheus, logs, traces, Git, Second Brain or a custom source. Enter the instance, resource and when to use it. Add a row for each resource. Two Grafana installations with the same `dashboard:delivery-flow` UID need different instance or organization names.
 
 Start with **Needs review**. A **Current** hint requires a verification date. Use **Retired** for superseded resources. Changing a key, instance or resource in the form clears the old verification. The card groups hints by source and links back to their Markdown lines. A chat prompt asks the assistant to check the selected context without copying its contents. Editing a hint does not grant access or change [Gateway limits](../gateway/README.md#стартовая-политика).
 
@@ -114,7 +114,7 @@ For custom notes, use Markdown or ask [brain-environment](../.agents/skills/brai
 
 ### Environments in the dashboard
 
-Open **Cards → Environments** or search for “Environments” in the command palette. For a one-off check, choose **Cards → Compare notes**. Select two or more notes and prepare a question. Review the vault path before sending it to your trusted AI client.
+Choose **Environments** next to **Cards** in the main menu or search for it in the command palette. Use **All environments** to find or create an environment. The [Connections](#connections-and-limits) tab is available even when the list is empty. For a one-off check, choose **Cards → Compare notes**. Select two or more notes and prepare a question. Review the vault path before sending it to your trusted AI client.
 
 1. Create an environment from the catalog, a project or an area. Describe its purpose, scope and objects. Select documents, link projects and add logical keys for external sources. Keep test and production in separate cards. Use the area and path to distinguish similar names.
 2. Read **Sources** and **Rules**. To show **External connections**, add a source key using the editor or include a line such as `- mcp: metrics-lab — request duration` under Sources. Prepare a check or a plan to add, replace, detach or disable a connection. Actual access is verified in the client. Keep credentials, commands and configuration outside the note.
