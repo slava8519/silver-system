@@ -6,7 +6,8 @@ const [portFile, url] = process.argv.slice(2);
 const {command, diagnostics, close} = await connectPage(portFile);
 const origin = new URL(url).origin;
 const back = 'document.querySelector("#workspace-back").click()';
-const field = '.people-search input[type=search]';
+// Inbox also renders a people picker while the directory route is loading.
+const field = 'main:not([aria-busy]) .directory-content form[role=search] input[type=search]';
 const results = [];
 async function evaluate(expression) {
   const {result, exceptionDetails} = await command("Runtime.evaluate", {expression, returnByValue:true});
@@ -24,6 +25,10 @@ async function until(condition) {
 async function page(hash) {
   await command("Page.navigate", {url:origin + "/" + hash});
   await until('location.hash === ' + JSON.stringify(hash) + ' && document.querySelector("main:not([aria-busy]) h1")');
+}
+async function openDirectory() {
+  await page("#people");
+  await until('document.querySelector(' + JSON.stringify(field) + ')');
 }
 async function submitSearch(value) {
   await evaluate("var searchInput = document.querySelector(" + JSON.stringify(field) + "); searchInput.value = "
@@ -61,14 +66,12 @@ try {
     await page("#inbox?" + new URLSearchParams({path:material}));
     await until('document.querySelector(".intake-pick")');
     await evaluate('document.querySelector(".intake-pick").click(); document.querySelector(".intake-entry textarea").value = "время встречи"');
-    await page("#people");
-    await until('document.querySelector(".people-search")');
+    await openDirectory();
     await evaluate(back);
     await until('document.querySelector(".intake-entry textarea")');
     assert.equal(await evaluate('document.querySelector(".intake-entry textarea").value'), "время встречи");
 
-    await page("#people");
-    await until('document.querySelector(' + JSON.stringify(field) + ')');
+    await openDirectory();
     for (const [match, count, pageTwo] of [["Тестовый участник 24", 1, false], ["Тестовый участник", 20, true]]) {
       await submitSearch(match);
       await directoryCount(count);
