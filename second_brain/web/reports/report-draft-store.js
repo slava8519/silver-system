@@ -18,7 +18,8 @@ export function createReportEditor(ui, view, vault, heading, key) {
   if (heading) form.append(node("h2", "report-form-title", heading));
   const feedback = node("div", "report-feedback");
   view.append(form);
-  const cacheKey = "second-brain:report-form:" + JSON.stringify([vault.root, key]);
+  // The same folder can be replaced while this tab and its session storage survive.
+  const cacheKey = "second-brain:report-form:" + JSON.stringify([vault.root, vault.binding, key]);
   let draft = null;
   try {
     draft = drafts.has(cacheKey) ? JSON.parse(drafts.get(cacheKey)) : readSessionJson(cacheKey, null);

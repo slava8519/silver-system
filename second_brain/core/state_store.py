@@ -137,8 +137,10 @@ def _read_bytes(root: str | Path, kind: str, entity_id: str) -> bytes | None:
         return None
     try:
         path = state_path(root, kind, entity_id)
-    except ValueError:
-        return None
+    except ValueError as error:
+        # A redirected path cannot be treated as an absent state file. That
+        # would silently downgrade a composite revision to Markdown alone.
+        raise storage.ConflictError("Проверьте путь к файлу структурированного состояния.") from error
     if not path.exists():
         return pending_version(Path(root), path, None)
     if path.is_symlink() or not path.is_file():
@@ -227,6 +229,23 @@ def prepare_domains(root: Path, kind: str, entity_id: str, updates: Mapping[str,
     return path, before, after
 
 
+def create_record(
+    root: Path, fields: Mapping[str, Any], body: str, *, kinds: Mapping[str, str],
+    state: Mapping[str, object] | None = None,
+) -> Path:
+    """Create a card and initial links under the caller's lock, without inheriting orphaned state."""
+    kind, identifier = fields["type"], fields["id"]
+    if has_state(root, kind, identifier):
+        raise storage.ConflictError("Состояние карточки уже существует. Проверьте её ID.")
+    if not state:
+        return storage.publish_record(root, fields, body, kinds=kinds)
+    path, data = storage.prepare_record_bytes(root, fields, body, kinds=kinds)
+    target = state_path(root, kind, identifier)
+    payload = serialize(kind, identifier, state)
+    storage.publish_transaction(root, [(path, None, data), (target, None, payload, path)])
+    return path
+
+
 def write_domains(root: Path, kind: str, entity_id: str, updates: Mapping[str, Any]) -> tuple[Path, bytes]:
     """Atomically write one or more domain keys to Settings/State/<bucket>/<id>.json."""
     path, before, after = prepare_domains(root, kind, entity_id, updates)
@@ -246,6 +265,7 @@ def delete_state(root: Path, kind: str, entity_id: str) -> bool:
     path = state_path(root, kind, entity_id)
     if not path.exists():
         return False
+    parse_state(root, path, path.read_bytes(), expected_kind=kind, expected_id=entity_id)
     path.unlink()
     return True
 
@@ -270,6 +290,7 @@ def archive_state(root: Path, kind: str, entity_id: str) -> Path | None:
     if not src.is_file() or src.is_symlink():
         return None
     raw = src.read_bytes()
+    parse_state(root, src, raw, expected_kind=kind, expected_id=entity_id)
     dst = archive_destination(root, kind, entity_id)
     storage.publish_transaction(root, [(dst, None, raw), (src, raw, None)])
     return dst
@@ -334,8 +355,8 @@ def read_archive_state(root: Path, bucket_kind: str, entity_id: str) -> StateDoc
         return None
     try:
         path = archive_state_path(root, bucket_kind, entity_id)
-    except ValueError:
-        return None
+    except ValueError as error:
+        raise storage.ConflictError("Проверьте путь к архивному файлу состояния.") from error
     raw = None
     if path.exists():
         if path.is_symlink() or not path.is_file():

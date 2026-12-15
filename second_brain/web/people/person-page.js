@@ -63,18 +63,22 @@ function createCorrectionForm(helpers, ctx, fact, cancel) {
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (save.disabled) return;
-    save.disabled = true;
+    form.inert = save.disabled = true;
+    saveDraft();
+    const submitted = ctx.getDraft();
     feedback.replaceChildren();
     try {
       await api("person/correct", {id: ctx.id, factId: fact.id, revision, text: input.value.trim(), personal: ctx.personal}, ctx.binding);
-      ctx.remember(null);
-      ctx.setCurrent(await api(ctx.endpoint));
+      ctx.clearSubmitted(submitted);
+      if (!form.isConnected) return;
+      ctx.setCurrent(await api(ctx.endpoint, undefined, ctx.binding));
       renderPersonFacts(helpers, ctx);
     } catch (error) {
+      if (!form.isConnected) return;
       feedback.append(notice(error.message));
       if (!isConflictError(error)) { save.disabled = false; return; }
       try {
-        const latest = await api(ctx.endpoint);
+        const latest = await api(ctx.endpoint, undefined, ctx.binding);
         const updated = latest.facts.find(f => f.id === fact.id);
         if (!updated) { feedback.append(node("p", "muted", uiText("Сведение больше не доступно в этой области."))); return; }
         feedback.append(node("strong", "", uiText("Текущая формулировка в файле")), node("blockquote", "intake-quote", updated.text),
@@ -89,6 +93,8 @@ function createCorrectionForm(helpers, ctx, fact, cancel) {
         feedback.append(notice(latestError.message));
         save.disabled = false;
       }
+    } finally {
+      form.inert = false;
     }
   });
   return form;
@@ -154,7 +160,7 @@ export async function openPersonPage(helpers, state, personTeams, view, {id, par
   const scope = direction ? {direction} : {};
   const args = {id, ...scope, ...(personal ? {personal: 1} : {})};
   const endpoint = "person?" + paramsFor(args);
-  let current = await api(endpoint);
+  let current = await api(endpoint, undefined, binding);
   const draftKey = "second-brain:person-correction:" + JSON.stringify([binding, id, personal, direction]);
   let draft = state.correctionDrafts.get(draftKey);
   if (!draft) draft = readSessionJson(draftKey, null);
@@ -182,6 +188,10 @@ export async function openPersonPage(helpers, state, personTeams, view, {id, par
   renderLastSaveBanner(helpers, panel, id, personal, state.getLastSave(), () => state.setLastSave(null));
   renderPersonFacts(helpers, {
     id, personal, endpoint, binding, directions, list, remember,
+    clearSubmitted(submitted) {
+      // The card can be reopened and edited again before the POST finishes.
+      if (state.correctionDrafts.get(draftKey) === submitted) remember(null);
+    },
     getCurrent: () => current,
     setCurrent: next => { current = next; },
     getDraft: () => draft

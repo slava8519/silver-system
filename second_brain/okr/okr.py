@@ -116,7 +116,7 @@ class KeyResults:
                     "План — " + storage.markdown_link(plan["title"], plan_path, folder), '',
                     "Направление — " + storage.markdown_link(area["title"], area_path, folder), '']
             folder.mkdir(parents=True, exist_ok=True)
-            storage.publish_record(self.root, fields, "\n".join(body), kinds=OBJECTIVE_KINDS)
+            state_store.create_record(self.root, fields, "\n".join(body), kinds=OBJECTIVE_KINDS)
             result = self.objective(identifier)
             result.pop("creation_hash")
             return result
@@ -385,10 +385,10 @@ class KeyResults:
                     "## Связанные работы", '',
                     *(line for line, _ in task_links), '']
             folder.mkdir(parents=True, exist_ok=True)
-            storage.publish_record(self.root, fields, "\n".join(body), kinds=KR_KINDS)
-            if ids:
-                members_state = [{"id": tid, "path": tpath} for tid, (_, tpath) in zip(ids, task_links)]
-                state_store.write_domain(self.root, "key_result", identifier, "members", members_state)
+            members = [{"id": tid, "path": tpath} for tid, (_, tpath) in zip(ids, task_links)]
+            state_store.create_record(
+                self.root, fields, "\n".join(body), kinds=KR_KINDS, state={"members": members} if members else None,
+            )
             return self.show(identifier)
 
     def _insert(self, entry: CardEntry, position: int, line: str) -> dict[str, Any]:

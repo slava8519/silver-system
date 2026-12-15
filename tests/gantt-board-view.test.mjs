@@ -39,7 +39,7 @@ import {
   urlFor,
   writeTitleColWidth,
 } from "../second_brain/web/gantt/gantt-present.js";
-import {editorDialogOpen, leaveEditor} from "../second_brain/web/shared/editor-dialog.js";
+import {editorDialogOpen, leaveEditor, openEditorDialog} from "../second_brain/web/shared/editor-dialog.js";
 
 test("gantt-present directly handles title col width, urlFor, announceStatus, and attachColResizer keyboard/dblclick", () => {
   const storage = createMemoryStorage();
@@ -203,13 +203,19 @@ test("gantt-inspector-host and openGanttChart handle selection, inspector render
     const planPayload = {
       id: "pl1", title: "План Q4", scope: "plan", status: "open", revision: "pr-1",
       name: "V", root: "/vault",
-      items: [{id: "t1", title: "Задача 1", direction: "d1", directionTitle: "ИТ", due: "2026-12-10", revision: "tr-1"}],
+      items: [{id: "t1", title: "Задача 1", direction: "d1", directionTitle: "ИТ", due: "2026-12-10", revision: "tr-1"},
+        {id: "t2", title: "Задача 2", direction: "d1", directionTitle: "ИТ", due: "2026-12-11", revision: "tr-2"}],
       objectives: [],
       tree: [],
     };
+    let finishSelection;
     const api = async url => {
       if (url === "plans") return {name: "V", root: "/vault", items: [{id: "pl1", title: "План Q4"}]};
       if (url.startsWith("plan?id=")) return planPayload;
+      if (url === "plan/task?id=t2") {
+        await new Promise(resolve => { finishSelection = resolve; });
+        return {...planPayload.items[1], brief: {text: "", sources: []}, latest: [], latestTotal: 0};
+      }
       if (url.startsWith("plan/task?id=")) return {...planPayload.items[0], brief: {text: "Кратко", sources: []}, latest: [], latestTotal: 0};
       if (url.startsWith("plan/dependencies?id=")) return {predecessors: [], successors: []};
       return {};
@@ -250,6 +256,15 @@ test("gantt-inspector-host and openGanttChart handle selection, inspector render
     });
     assert.ok(view.querySelector(".gantt-inspector"));
     assert.equal(view.classList.contains("has-detail"), true);
+
+    // A delayed second row must not replace the first row underneath its editor.
+    const initialHash = loc.hash;
+    view.querySelector('[data-selection="t2"]').click();
+    const session = openEditorDialog({title: "Уточнить", content: ui.node("form")});
+    finishSelection();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(loc.hash, initialHash);
+    session.close();
 
     // Direct drawInspector for overview fold
     const dp = doc.createElement("div");

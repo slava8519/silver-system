@@ -21,16 +21,16 @@ DEPENDENCIES = {
     "catalog": {"core"},
     "work": {"catalog", "core"},
     "people": {"catalog", "core"},
-    "project_records": {"core", "work"},
+    "project_records": {"core", "people", "work"},
     "okr": {"core", "people", "work"},
-    "planning": {"core", "okr", "project_records", "work"},
+    "planning": {"core", "people", "okr", "project_records", "work"},
     "inbox": {"core", "okr", "people", "planning", "project_records"},
     "projects": {"core", "inbox", "okr", "people", "planning", "project_records", "work"},
     "search": {"catalog", "core", "inbox", "people", "planning", "project_records"},
     "reports": {"core", "planning", "project_records", "search"},
     "vault": {"core", "personalization", "inbox", "okr", "people", "planning", "project_records", "projects", "reports", "search"},
 }
-NARROW_FACADES = {"inbox.receipts_api", "okr.readiness_api", "people.index_api", "planning.work_api", "projects.card_api"}
+NARROW_FACADES = {"inbox.receipts_api", "okr.readiness_api", "people.index_api", "people.visibility_api", "planning.work_api", "projects.card_api"}
 
 
 def domain_graph(edges):
@@ -45,12 +45,20 @@ def domain_graph(edges):
             if package == domain:
                 continue
             dependencies[domain].add(package)
-            if package != "core" and target != package + ".api" and target not in NARROW_FACADES:
+            # Shared writers may ask for a visibility decision, never the underlying person cards.
+            if domain in {"planning", "project_records"} and package == "people" and target != "people.visibility_api":
+                bypasses.append((source, target))
+            elif package != "core" and target != package + ".api" and target not in NARROW_FACADES:
                 bypasses.append((source, target))
     return dependencies, sorted(bypasses)
 
 
 class DomainBoundaries(unittest.TestCase):
+    def test_shared_writers_only_receive_the_visibility_guard(self):
+        for name in ("planning.writer", "project_records.writer"):
+            _, bypasses = domain_graph({name: {"people.api", "people.visibility_api", "people.index_api"}})
+            self.assertEqual(bypasses, [(name, "people.api"), (name, "people.index_api")])
+
     def test_graph_detects_package_cycles_between_unrelated_files(self):
         edges = {"work.reader": {"okr.api"}, "okr.writer": {"work.internal"}, "core.util": {"people.api"}}
         graph, bypasses = domain_graph(edges)

@@ -3,6 +3,14 @@ import {randomRequestId} from "../shared/api.js";
 import {showToast} from "../shared/toast.js";
 import {openEditorDialog} from "../shared/editor-dialog.js";
 
+async function refreshSaved(onSaved, result = undefined) {
+  try {
+    await onSaved?.(result);
+  } catch (error) {
+    showToast(uiText("Сохранено. Не удалось обновить страницу. ") + error.message, {kind:"error"});
+  }
+}
+
 export function openPromoteDialog(ui, candidate, trigger, onSaved) {
   const {api, node, button, labelled, notice} = ui;
   const form = node("form", "gantt-form dialog-form");
@@ -47,10 +55,11 @@ export function openPromoteDialog(ui, candidate, trigger, onSaved) {
     errorBox,
   );
   titleInput.focus({preventScroll: true});
+  const requestId = randomRequestId("promote");
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (saving) return;
-    saving = submit.disabled = cancel.disabled = true;
+    form.inert = saving = submit.disabled = cancel.disabled = true;
     errorBox.replaceChildren();
     try {
       const payload = {
@@ -58,7 +67,7 @@ export function openPromoteDialog(ui, candidate, trigger, onSaved) {
         revision: candidate.directionRevision,
         title: titleInput.value.trim(),
         closeDeskItems: closeDesk.checked,
-        requestId: randomRequestId("promote"),
+        requestId,
       };
       if (candidate.entryIds?.length) payload.entryIds = candidate.entryIds;
       if (candidate.deskTexts?.length) payload.deskTexts = candidate.deskTexts;
@@ -67,11 +76,11 @@ export function openPromoteDialog(ui, candidate, trigger, onSaved) {
       const result = await api("lifecycle/promote-to-project", payload);
       dialog.close();
       showToast(uiText("Проект создан вне планов."), {kind: "ok"});
-      await onSaved?.(result);
+      await refreshSaved(onSaved, result);
     } catch (error) {
       errorBox.replaceChildren(notice(error.message));
     } finally {
-      saving = submit.disabled = cancel.disabled = false;
+      form.inert = saving = submit.disabled = cancel.disabled = false;
     }
   });
 }
@@ -101,25 +110,26 @@ export function openCreateKrTaskDialog(ui, candidate, trigger, onSaved) {
   controls.append(submit, cancel);
   form.append(labelled(uiText("Название задачи"), titleInput), hint, controls, errorBox);
   titleInput.focus({preventScroll: true});
+  const requestId = randomRequestId("okr-init");
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (saving) return;
-    saving = submit.disabled = cancel.disabled = true;
+    form.inert = saving = submit.disabled = cancel.disabled = true;
     errorBox.replaceChildren();
     try {
       await api("plan/okr/initiative", {
         id: candidate.krId,
         title: titleInput.value.trim(),
         revision: candidate.krRevision,
-        requestId: randomRequestId("okr-init"),
+        requestId,
       });
       dialog.close();
       showToast(uiText("Задача добавлена в КР и Гант плана."), {kind: "ok"});
-      await onSaved?.();
+      await refreshSaved(onSaved);
     } catch (error) {
       errorBox.replaceChildren(notice(error.message));
     } finally {
-      saving = submit.disabled = cancel.disabled = false;
+      form.inert = saving = submit.disabled = cancel.disabled = false;
     }
   });
 }
@@ -174,7 +184,7 @@ export function openIncludeProjectDialog(ui, project, data, trigger, onSaved) {
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (saving) return;
-    saving = submit.disabled = cancel.disabled = true;
+    form.inert = saving = submit.disabled = cancel.disabled = true;
     errorBox.replaceChildren();
     try {
       const selectedPlan = activePlans.find(p => p.id === planSelect.value);
@@ -189,11 +199,11 @@ export function openIncludeProjectDialog(ui, project, data, trigger, onSaved) {
       });
       dialog.close();
       showToast(uiText("Проект перенесён в выбранный план."), {kind: "ok"});
-      await onSaved?.();
+      await refreshSaved(onSaved);
     } catch (error) {
       errorBox.replaceChildren(notice(error.message));
     } finally {
-      saving = submit.disabled = cancel.disabled = false;
+      form.inert = saving = submit.disabled = cancel.disabled = false;
     }
   });
 }
@@ -233,18 +243,18 @@ export function openLinkTaskDialog(ui, task, data, trigger, onSaved) {
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (saving) return;
-    saving = submit.disabled = cancel.disabled = true;
+    form.inert = saving = submit.disabled = cancel.disabled = true;
     errorBox.replaceChildren();
     try {
       const selectedKr = activeKrs.find(k => k.id === krSelect.value);
       await api("plan/okr/link", {id: selectedKr.id, taskId: task.id, revision: selectedKr.revision});
       dialog.close();
       showToast(uiText("Задача привязана к КР."), {kind: "ok"});
-      await onSaved?.();
+      await refreshSaved(onSaved);
     } catch (error) {
       errorBox.replaceChildren(notice(error.message));
     } finally {
-      saving = submit.disabled = cancel.disabled = false;
+      form.inert = saving = submit.disabled = cancel.disabled = false;
     }
   });
 }

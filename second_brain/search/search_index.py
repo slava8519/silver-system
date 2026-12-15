@@ -13,6 +13,8 @@ from typing import Any, Iterator, Literal, overload
 from urllib.parse import unquote
 
 from . import org_index, snapshot_filter
+from .source_visibility import original_matches
+from ..people.visibility_api import indexed_private_refs
 from ..catalog import api as catalog
 from ..catalog.api import (
     Manifest, StateStamps, catalogue_paths as catalogue_paths, combined_stamp,
@@ -21,6 +23,7 @@ from ..catalog.api import (
 from .index_sources import ArchiveOwners, MAX_PLAIN_BYTES as MAX_PLAIN_BYTES, index_lines, load_record
 from ..core import archive_reader, state_store, storage
 from ..core.text_utils import normalize, word_stems
+from ..inbox.api import private_receipt_lines
 from ..people.index_api import link_dependents
 
 
@@ -63,13 +66,6 @@ CREATE VIRTUAL TABLE fragments USING fts5(
     content='fragment_terms', content_rowid='rowid', tokenize='unicode61');
 """
 
-def _load_private_refs(db: sqlite3.Connection) -> dict[str, set[int]]:
-    """Load current personal source line map directly from SQLite private_source_refs."""
-    masked: dict[str, set[int]] = {}
-    for row in db.execute("SELECT source_id, line FROM private_source_refs"):
-        masked.setdefault(row["source_id"], set()).add(row["line"])
-    return masked
-
 
 def _index_file(
     db: sqlite3.Connection, root: Path, relative: str, stamp: str, archive_owners: ArchiveOwners,
@@ -79,7 +75,8 @@ def _index_file(
     md_stamp = stamp.split("|", 1)[0]
     skipped: list[Path] = []
     record, facts = load_record(db, root, path, relative, archive_owners, skipped)
-    stored_stamp = combined_stamp(stamp, state_map, record["type"], record["id"], arc_map) if record is not None else stamp
+    stored_stamp = stamp if record is None else combined_stamp(
+        stamp, state_map, record["type"], record["id"], arc_map, revision=record["revision"])
     row = db.execute("INSERT INTO documents(path,stamp,person_warning) VALUES (?,?,?)", (relative, stored_stamp, bool(skipped)))
     if record is not None:
         key = row.lastrowid
@@ -123,8 +120,16 @@ def _index_file(
                     pers_rows,
                 )
         masked_lines = None
-        if record["type"] in ("inbox", "original") and private_sources is not None:
-            masked_lines = private_sources.get(record["revision"])
+        if record["type"] in ("inbox", "original"):
+            try:
+                if not original_matches(relative, record["revision"]):
+                    raise ValueError("Архивный оригинал изменился.")
+                masked_lines = private_receipt_lines(root, record["revision"])
+            except (OSError, ValueError):
+                # Keep the digest and stamps, but no searchable content until repaired.
+                record["text"] = ""
+            if private_sources is not None and masked_lines is not None:
+                masked_lines.update(private_sources.get(record["revision"], ()))
         db.executemany("""INSERT INTO lines(document,line,text,heading,terms_suffix,brief,fact_id,kind,direction,history)
                           VALUES (?,?,?,?,?,?,?,?,?,?)""",
                        ((key, *line) for line in index_lines(path, record, facts, private_lines=masked_lines, root=root)))
@@ -155,7 +160,7 @@ def _update_documents(
     for relative, stamp in files.items():
         if relative in changed:
             if private_sources is None and relative.startswith(("Inbox/", "Sources/Originals/", "Sources/Extracted/")):
-                private_sources = _load_private_refs(db)
+                private_sources = indexed_private_refs(db)
             with state_store.read_snapshot():
                 _index_file(db, root, relative, stamp, archive_owners, state_map, arc_map, private_sources)
     db.execute("""INSERT INTO fragments(rowid,title_terms,alias_terms,heading_terms,body_terms)
@@ -178,7 +183,7 @@ def _sync(db: sqlite3.Connection, root: Path, snapshot: Manifest) -> None:
             changed.add(name)
             continue
         prev = previous[name]
-        cur = combined_stamp(files[name], state_map, prev["type"], prev["id"], arc_map)
+        cur = combined_stamp(files[name], state_map, prev["type"], prev["id"], arc_map, revision=prev["revision"])
         if cur != prev["stamp"]:
             changed.add(name)
     archives = {name for name in names if name.startswith(("Archive/ProjectHistory/", "Archive/DirectionHistory/"))}
@@ -214,7 +219,7 @@ def _sync(db: sqlite3.Connection, root: Path, snapshot: Manifest) -> None:
                 prev_person_keys,
             ).fetchone() is not None
 
-    old_private = _load_private_refs(db) if people_changed else {}
+    old_private = indexed_private_refs(db) if people_changed else {}
     owners_before = _owner_states(db) if archives else {}
 
     if people_changed:
@@ -224,7 +229,7 @@ def _sync(db: sqlite3.Connection, root: Path, snapshot: Manifest) -> None:
     private_sources = None
     changed_sids: set[str] = set()
     if people_changed:
-        new_private = _load_private_refs(db)
+        new_private = indexed_private_refs(db)
         changed_sids = {
             sid for sid in (old_private.keys() | new_private.keys())
             if old_private.get(sid) != new_private.get(sid)
@@ -257,7 +262,9 @@ def _sync(db: sqlite3.Connection, root: Path, snapshot: Manifest) -> None:
         _update_documents(db, root, files, previous, changed_archives, state_map, arc_map=arc_map)
     if db.execute("""SELECT 1 FROM documents WHERE type='person' GROUP BY id HAVING count(*)>1""").fetchone():
         raise ValueError("Один ID человека найден в нескольких карточках.")
-    if had_person_facts_deleted or changed_sids:
+    if had_person_facts_deleted or changed_sids or any(
+        previous[name]["type"] in ("original", "inbox") for name in other_changed & previous.keys()
+    ):
         # An owner can make a previously shared fact private. Merge FTS tombstones
         # while secure_delete is on so the old terms leave the on-disk cache too.
         db.execute("INSERT INTO fragments(fragments) VALUES ('optimize')")

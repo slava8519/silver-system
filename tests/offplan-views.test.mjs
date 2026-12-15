@@ -85,6 +85,40 @@ test("offplan-dialogs open compact modals, filter KRs by direction/plan, and han
   }
 });
 
+test("off-plan create retries retain the request id and distinguish a lost response from a failed refresh", async () => {
+  const {doc, cleanup} = installDOM({trackTimers:true});
+  try {
+    const ids = [];
+    const ui = makeUI(doc, {api: async (route, payload) => {
+      ids.push(payload.requestId);
+      if (ids.length % 2) throw Error("Response lost");
+      return {id:"new"};
+    }});
+    const trigger = ui.button("Open");
+    doc.body.append(trigger);
+    for (const [open, record] of [
+      [openPromoteDialog, {directionId:"d", directionRevision:"rev", suggestedTitle:"Project"}],
+      [openCreateKrTaskDialog, {krId:"kr", krRevision:"rev", suggestedTaskTitle:"Task"}],
+    ]) {
+      open(ui, record, trigger, async () => { throw Error("Reload failed"); });
+      const form = doc.body.querySelector(".editor-dialog form");
+      const first = form.trigger("submit");
+      assert.equal(form.inert, true);
+      await first;
+      assert.equal(form.inert, false);
+      assert.match(form.textAll(), /Response lost/);
+      await form.trigger("submit");
+      assert.equal(ids.at(-1), ids.at(-2));
+      assert.equal(editorDialogOpen(), false);
+      assert.match(doc.body.textAll(), /Reload failed/);
+    }
+    assert.notEqual(ids[0], ids[2]);
+  } finally {
+    if (editorDialogOpen()) leaveEditor(() => {});
+    cleanup();
+  }
+});
+
 test("offplan-suggestions mounts board candidates, handles atomic project link, and renders empty state", async () => {
   const {doc, cleanup} = installDOM();
   try {
@@ -233,6 +267,7 @@ test("offplan-inspector resolves selections, renders hover previews, overview fo
 test("offplan-timeline and offplanGanttView handle windowing, list mode, filters, URL sync, and graceful suggestion failure", async () => {
   const {doc, replaced, cleanup} = installDOM({initialHref: "http://127.0.0.1:8765/#offplan-gantt?standalone=1"});
   try {
+    let finishSelection;
     const ui = makeUI(doc, {
       api: async endpoint => {
         if (endpoint.startsWith("plan/offplan-gantt")) {
@@ -255,6 +290,12 @@ test("offplan-timeline and offplanGanttView handle windowing, list mode, filters
           };
         }
         if (endpoint.startsWith("plan/suggestions")) throw new Error("Sug down");
+        if (endpoint.startsWith("plan/task?id=")) {
+          const id = endpoint.split("=")[1];
+          if (id === "t2") await new Promise(resolve => { finishSelection = resolve; });
+          return {id, title: id, brief: {text: "", sources: []}, latest: [], latestTotal: 0};
+        }
+        if (endpoint.startsWith("plan/dependencies?id=")) return {predecessors: [], successors: []};
         return {};
       },
       go: () => {},
@@ -277,6 +318,16 @@ test("offplan-timeline and offplanGanttView handle windowing, list mode, filters
     assert.ok(view.querySelector(".offplan-task-row.has-overdue .gantt-due"));
     assert.ok(view.querySelector(".gantt-legend"));
     assert.ok(view.textAll().includes("Самостоятельные задачи вне планов"));
+
+    // Reselecting the current task supersedes a pending detail request for another row.
+    view.querySelector('[data-selection="task/t1"]').click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(replaced.at(-1), /selected=task%2Ft1/);
+    view.querySelector('[data-selection="task/t2"]').click();
+    view.querySelector('[data-selection="task/t1"]').click();
+    finishSelection();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(replaced.at(-1), /selected=task%2Ft1/);
 
     // Window zoom selector updates period via shared time group
     const winSel = view.querySelector(".gantt-time-group select[data-control='window']");

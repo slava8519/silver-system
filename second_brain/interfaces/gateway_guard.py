@@ -1,4 +1,4 @@
-"""Revalidate a Gateway-owned MCP child's vault at the request boundary."""
+"""Revalidate the selected vault for long-lived MCP and web sessions."""
 
 from __future__ import annotations
 
@@ -9,6 +9,11 @@ from pathlib import Path
 import sqlite3
 
 from ..gateway import api
+
+
+def directory_binding(root: Path) -> str:
+    """Use the same path and directory identity as Gateway and dashboard discovery."""
+    return api.vault_key(root)
 
 
 @dataclass(frozen=True)

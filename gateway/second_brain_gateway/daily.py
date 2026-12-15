@@ -226,7 +226,7 @@ class Daily:
                 # The previous worker cannot serve a replacement grant. A new
                 # child repeats the binding, installation and catalog checks.
                 await self._connect()
-            reply = await self.channel.call(name, args, send, cascade_revision=revision)
+            reply = await self.channel.call(name, args, send, cascade_revision=revision, approval=approval)
         except (Exception, asyncio.CancelledError) as exc:
             cancelled = isinstance(exc, asyncio.CancelledError)
             raw = str(exc) if isinstance(exc, ValueError) else ""

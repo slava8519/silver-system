@@ -61,6 +61,8 @@ def _source_digest(target: Path) -> str:
             p = parent / name
             if p.is_symlink() or not p.is_file():
                 continue
+            if p.stat().st_size > capture.MAX_FILE_BYTES - total:
+                raise ValueError("Файл превышает допустимый размер 32 МиБ.")
             data = p.read_bytes()
             total += len(data)
             if total > capture.MAX_FILE_BYTES:
@@ -112,11 +114,12 @@ def _find_existing_sidecar(root: Path, source_sha256: str) -> Path | None:
                 if candidate.is_symlink() or not candidate.is_file():
                     continue
                 try:
-                    head = candidate.read_bytes()[:1024].decode("utf-8", errors="ignore")
-                except OSError:
+                    head = storage.read_header(candidate).decode("utf-8-sig")
+                except (OSError, UnicodeDecodeError):
                     continue
-                match = _SOURCE_SHA_RE.search(head)
-                if match and match.group(1) == source_sha256:
+                if (_SOURCE_SHA_RE.findall(head) == [source_sha256]
+                        and all(f"\n{key}:" in head for key in ("source_attachment", "extractor", "extracted_at"))
+                        and head.splitlines()[-1] in ("---", "...")):
                     return candidate
     return None
 
@@ -125,14 +128,35 @@ def _sidecar_path(root: Path, source_rel: str, source_sha256: str) -> Path:
     rel = Path(source_rel)
     if rel.parts[0] == "Inbox":
         folder = storage.inside_vault(root, rel.parent)
-        stem = rel.stem
+        stem = storage.safe_filename(rel.stem)
         candidate = folder / f"{stem}{_OCR_SUFFIX}"
-        if not candidate.exists():
+        if not candidate.exists() and not candidate.is_symlink():
             return candidate
-        return folder / f"{stem}-{source_sha256[:8]}{_OCR_SUFFIX}"
-    folder = storage.inside_vault(root, Path("Sources") / "Extracted")
-    safe_stem = re.sub(r"[^\w.\- ]+", "_", rel.stem, flags=re.UNICODE).strip(" ._")[:60] or source_sha256[:12]
-    return folder / f"{safe_stem}-{source_sha256[:8]}{_EXTRACTED_SUFFIX}"
+        suffix = _OCR_SUFFIX
+    else:
+        folder = storage.inside_vault(root, Path("Sources") / "Extracted")
+        stem = re.sub(r"[^\w.\- ]+", "_", rel.stem, flags=re.UNICODE).strip(" ._")[:60] or source_sha256[:12]
+        stem = storage.safe_filename(stem)
+        suffix = _EXTRACTED_SUFFIX
+    version = 1
+    while True:
+        label = "" if version == 1 else f" ({version})"
+        candidate = folder / f"{stem}-{source_sha256[:8]}{label}{suffix}"
+        if not candidate.exists() and not candidate.is_symlink():
+            return candidate
+        version += 1
+
+
+def _reused(vault: Path, existing: Path, source_rel: str, source_sha: str) -> dict[str, Any]:
+    text = existing.read_text(encoding="utf-8")
+    return {
+        "path": existing.relative_to(vault).as_posix(),
+        "sourcePath": source_rel,
+        "sourceSha256": source_sha,
+        "reused": True,
+        "characters": len(text),
+        "lines": len(text.splitlines()),
+    }
 
 
 def _render_sidecar(
@@ -213,33 +237,34 @@ def extract_inbox_text(
     if language not in (None, "ru", "en"):
         raise ValueError("Choose English (en) or Russian (ru).")
 
-    source_path, source_rel = _resolve_attachment(vault, relative_path)
-    source_sha = _source_digest(source_path)
     locale = language or storage.vault_language(vault)
 
     with storage.write_lock(vault):
+        source_path, source_rel = _resolve_attachment(vault, relative_path)
+        source_sha = _source_digest(source_path)
         existing = _find_existing_sidecar(vault, source_sha)
         if existing is not None and not force:
-            text = existing.read_text(encoding="utf-8")
-            return {
-                "path": existing.relative_to(vault).as_posix(),
-                "sourcePath": source_rel,
-                "sourceSha256": source_sha,
-                "reused": True,
-                "characters": len(text),
-                "lines": len(text.splitlines()),
-            }
+            return _reused(vault, existing, source_rel, source_sha)
+        before = existing.read_bytes() if existing is not None else None
 
     runner = extractor_fn or run_extractor
     extracted = runner(source_path, max_pages=max_pages)
 
     with storage.write_lock(vault):
-        target = existing if (existing is not None and force) else _sidecar_path(vault, source_rel, source_sha)
-        before = target.read_bytes() if target.is_file() else None
+        current, _ = _resolve_attachment(vault, source_rel)
+        if _source_digest(current) != source_sha:
+            raise storage.ConflictError("Файл изменился. Перечитайте его.")
+        published = _find_existing_sidecar(vault, source_sha)
+        if existing is None and published is not None and not force:
+            return _reused(vault, published, source_rel, source_sha)
+        if published != existing:
+            raise storage.ConflictError("Файл изменился. Перечитайте его.")
+        target = existing or _sidecar_path(vault, source_rel, source_sha)
+        if before is not None and target.read_bytes() != before:
+            raise storage.ConflictError("Файл изменился. Перечитайте его.")
         rendered = _render_sidecar(source_rel, source_path, target, source_sha, extracted, locale)
         target.parent.mkdir(parents=True, exist_ok=True)
         storage.replace_bytes(target, before, rendered.encode("utf-8"))
-        # Also record arrival for the new Markdown sidecar so arrivals timeline stays consistent.
         all_text = "\n".join(str(p.get("text") or "").strip() for p in (extracted.get("pages") or []) if str(p.get("text") or "").strip())
         return {
             "path": target.relative_to(vault).as_posix(),

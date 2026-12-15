@@ -128,6 +128,19 @@ test("readIssue, readTemplate, and readSeries render details, lazy published tex
     pubDetails.dispatch("toggle");
     assert.ok(pubDetails.textAll().includes("Опубликовано"));
 
+    // A source not yet attached to the issue can contain a typed claim.
+    view.querySelector(".report-side button.button-secondary").click();
+    doc.body.querySelector(".report-source-head button").click();
+    const claim = doc.body.querySelectorAll(".report-source-fields input").at(-1);
+    claim.value = "Проверить срок";
+    leaveEditor(() => {});
+    assert.ok(doc.body.querySelector(".editor-discard"));
+    doc.body.querySelector(".editor-discard .button-primary").click();
+    assert.equal(claim.isConnected, true);
+    assert.equal(claim.value, "Проверить срок");
+    leaveEditor(() => {});
+    doc.body.querySelector(".editor-discard .button-secondary").click();
+
     // Finalize 409 conflict displays reload action; clicking it navigates to issue reload
     const finBtn = view.querySelector(".report-side button.button-primary");
     await finBtn.trigger("click");
@@ -277,11 +290,33 @@ test("report-draft-store, report-source-list, templateForm, seriesForm, and issu
   }
 });
 
+test("replacing a vault at the same path does not expose a report draft", () => {
+  const session = createMemoryStorage();
+  const {doc, cleanup} = installDOM({sessionStorage:session});
+  try {
+    const root = "/v-replaced";
+    const key = ["issue", ""];
+    session.setItem("second-brain:report-form:" + JSON.stringify([root, key]),
+      JSON.stringify({fields:{title:"Previous client"}}));
+    const ui = makeUI(doc);
+    const mount = binding => createReportEditor(ui, doc.body, {root, binding}, "", key);
+    const first = mount("first");
+    assert.equal(first.draft, null);
+    const title = first.field("title", "Title");
+    first.form.append(title.label);
+    first.watchDraft();
+    title.input.value = "Private draft";
+    title.input.dispatch("input");
+    assert.equal(mount("second").draft, null);
+    assert.equal(mount("first").draft.fields.title, title.input.value);
+  } finally { cleanup(); }
+});
+
 test("issueForm warns on template revision drift from restored draft and updates revision on confirmation", async () => {
   const session = createMemoryStorage();
   const {doc, cleanup} = installDOM({sessionStorage: session, trackTimers: true});
   try {
-    const cacheKey = "second-brain:report-form:" + JSON.stringify(["/v-drift", ["issue", ""]]);
+    const cacheKey = "second-brain:report-form:" + JSON.stringify(["/v-drift", "d1", ["issue", ""]]);
     session.setItem(cacheKey, JSON.stringify({
       fields: {seriesId: "", templateId: "t1", title: "Черновик", body: "## Мой текст", start: "", end: "", asOf: ""},
       selection: {templateId: "t1", version: 2, revision: "tr-old"},
@@ -309,7 +344,7 @@ test("issueForm warns on template revision drift from restored draft and updates
     const view = doc.createElement("div");
     doc.body.append(view);
 
-    await issueForm(view, formUI, {name: "V", root: "/v-drift"}, new URLSearchParams());
+    await issueForm(view, formUI, {name: "V", root: "/v-drift", binding: "d1"}, new URLSearchParams());
     const instructions = view.querySelector("details.report-instructions");
     assert.equal(instructions.open, true);
     const driftNotice = instructions.querySelector(".field-error");

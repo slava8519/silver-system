@@ -43,6 +43,26 @@ async function chooseKr() {
 try {
   await command("Page.navigate", {url});
   await until(() => document.querySelectorAll(".offplan-project-select").length === 2);
+  const contrast = await read(() => {
+    const root = document.documentElement;
+    const original = root.dataset.resolvedTheme;
+    const action = document.querySelector(".gantt-head-actions .gantt-tool-accent");
+    const luminance = color => color.match(/\d+/g).slice(0, 3).map(n => Number(n) / 255)
+      .map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+      .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+    action.style.transition = "none";
+    const ratios = ["light", "dark"].map(theme => {
+      root.dataset.resolvedTheme = theme;
+      const style = getComputedStyle(action);
+      const a = luminance(style.color);
+      const b = luminance(style.backgroundColor);
+      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    });
+    root.dataset.resolvedTheme = original;
+    action.style.removeProperty("transition");
+    return ratios;
+  });
+  assert.ok(contrast.every(value => value >= 4.5), "New project link contrast: " + contrast);
   await read(() => {
     const row = [...document.querySelectorAll(".offplan-project-select")].find(el => el.textContent.includes("Маяк"));
     row.click();

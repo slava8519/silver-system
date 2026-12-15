@@ -12,6 +12,18 @@ async function exercise() {
     throw Error("Не найдено " + selector + " " + text + "\n" + document.body.innerText);
   }
   const toggle = await find('.okr-expand[aria-expanded="false"]');
+  (await find(".okr-manage .okr-editor")).click();
+  const draft = await find(".okr-form input[name=title]");
+  draft.value = "Черновик цели";
+  const dialog = draft.closest("dialog");
+  if (!dialog.matches(":modal") || dialog.querySelector(".editor-dialog-scroll").scrollWidth > dialog.clientWidth) {
+    throw Error("Недоступен редактор на узком экране");
+  }
+  location.hash = "#activity";
+  (await find(".editor-discard .button-primary")).click();
+  if (!dialog.open || draft.value !== "Черновик цели") throw Error("Потеряна правка при переходе из OKR");
+  draft.form.querySelector(".work-tools .button-secondary").click();
+  (await find(".editor-discard .button-secondary")).click();
   toggle.click();
   (await find(".okr-inline-panel .okr-add-initiative")).click();
   const title = await find("dialog[open] input[name=title]");

@@ -14,6 +14,7 @@ from ..projects.api import set_event_date, split_event
 from ..inbox.api import (
     Batch, correct_clarification_author, HISTORY_EVENTS, completed_steps, evidence_rows, fragment_rows,
     recover_fact, recover_fragment, register_fragment_refs, history_field as required, recovery_store as store,
+    window_remaining,
 )
 
 Row = dict[str, Any]
@@ -27,7 +28,7 @@ def _source_rows(root: Path) -> Iterator[Row]:
         path = next((job.get("path") for job in jobs.values() if job.get("path")), None)
         yield {"sourceId": source, "path": path, "events": sum(s["kind"] in HISTORY_EVENTS for s in steps),
                "context": sum(s["kind"] == "context" for s in steps), "questions": len(questions),
-               "remaining": bool(remainder or any(not j["done"] for j in jobs.values())),
+               "remaining": bool(remainder or window_remaining(jobs) or any(not j["done"] for j in jobs.values())),
                "damaged": any(q.get("status") == "damaged" for q in questions.values())}
 
 

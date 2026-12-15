@@ -155,7 +155,10 @@ test("openIntakeForm handles line selection, relink, revision mismatch, verbatim
 
     // Restore verbatim fragment and submit
     excerpt.value = "отвечает за выпуск";
-    await form.trigger("submit");
+    const processing = form.trigger("submit");
+    assert.equal(view.querySelector(".intake-layout").inert, true);
+    await processing;
+    assert.equal(view.querySelector(".intake-layout").inert, false);
     const proc = apiCalls.find(c => c.endpoint === "inbox/process");
     assert.equal(proc.payload.person.name, "Борис");
     assert.equal(proc.payload.person.new, true);
@@ -261,7 +264,10 @@ test("batchViews handles rules coupled checkboxes, FormData submit, 409 conflict
     assert.equal(dirEventChk.checked, true);
 
     // 409 triggers reload & review button; accepting allows retry with new revision and FormData fields
-    await form.trigger("submit");
+    const saving = form.trigger("submit");
+    assert.equal(form.inert, true);
+    await saving;
+    assert.equal(form.inert, false);
     assert.ok(form.querySelector(".editor-feedback").textAll().includes("Текущие правила в файле"));
     form.querySelector(".editor-feedback button").click();
     await form.trigger("submit");
@@ -295,7 +301,9 @@ test("batchViews handles rules coupled checkboxes, FormData submit, 409 conflict
     await triageForm.trigger("submit");
     assert.ok(triageForm.querySelector(".field-error").textContent.includes("Введите уточнение"));
     clarifyInput.value = "Иван Петров";
-    await triageForm.trigger("submit");
+    const resolving = triageForm.trigger("submit");
+    assert.equal(clarifyInput.readOnly, true);
+    await resolving;
     assert.ok(view.querySelector(".batch-reply").textAll().includes("Иван Петров"));
   } finally {
     cleanup();

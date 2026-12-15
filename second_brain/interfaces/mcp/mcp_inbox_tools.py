@@ -215,7 +215,7 @@ def tool_inbox_manage(
         start = int_arg(args, "start", 1, minimum=1)
         column = int_arg(args, "column", 1, minimum=1)
         page = Inbox(root).preview(require_str(args, "path"), start, limit)
-        read_out: dict[str, Any] = intake_cli.excerpt_page(page, column)
+        read_out: dict[str, Any] = intake_cli.excerpt_page(root, page, column)
         budget = max_chars if max_chars is not None else mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS
         return mcp_plan_budgets.budget_inbox_excerpt(read_out, max_chars=budget)
     if action == "original":
@@ -225,7 +225,7 @@ def tool_inbox_manage(
         remaining_only = optional_bool(args, "remaining", False)
         svc = Inbox(root)
         page = svc.remaining(source_id, start, limit) if remaining_only else svc.original(source_id, start, limit)
-        orig_out: dict[str, Any] = intake_cli.excerpt_page(page, column)
+        orig_out: dict[str, Any] = intake_cli.excerpt_page(root, page, column)
         budget = max_chars if max_chars is not None else mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS
         return mcp_plan_budgets.budget_inbox_excerpt(orig_out, max_chars=budget)
     if action in ("prepare_chunk", "apply_chunk"):

@@ -1,5 +1,4 @@
 from datetime import date
-import hashlib
 import http.client
 import json
 from pathlib import Path
@@ -12,6 +11,7 @@ import unittest
 
 from examples.gantt_vault import generate
 from second_brain.core import storage
+from second_brain.gateway.api import vault_key
 from second_brain.planning.api import Gantt, GanttFeedback, Planning
 from second_brain.interfaces.web.webserver import server
 
@@ -207,7 +207,7 @@ class GanttInterfaces(unittest.TestCase):
 
     def test_vault_binding_frame_protection_and_mutation_guards(self):
         identity = self.request("/api/planning-vault")[1]
-        token = hashlib.sha256(str(self.root.resolve()).encode()).hexdigest()
+        token = vault_key(self.root)
         self.assertEqual(identity["binding"], token)
         self.assertNotIn("workspaceEmbed", identity)
         self.assertEqual(self.request("/")[2].get("X-Frame-Options"), "DENY")

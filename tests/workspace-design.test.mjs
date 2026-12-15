@@ -40,14 +40,15 @@ test("a fresh vault offers real starting actions without suppressing incoming ma
 
 test("in-memory text follows the same vault only and is never written to Web Storage", t => {
   const {main, storage} = workspace(t);
-  const mount = root => {
-    main.replaceChildren(overviewComposer(main, root, assert.fail, assert.fail));
+  const mount = (root, binding = "v1") => {
+    main.replaceChildren(overviewComposer(main, root, assert.fail, assert.fail, binding));
     return main.querySelector("textarea");
   };
   const text = mount("/a");
   text.value = "Черновик";
   text.dispatch("input");
   assert.equal(mount("/a").value, text.value);
+  assert.equal(mount("/a", "v2").value, "");
   assert.equal(mount("/b").value, "");
   assert.equal(storage.map.size, 0);
 });
@@ -81,14 +82,14 @@ test("a quick capture binds the write, ignores repeat submission and refreshes t
 
 test("validation and a different server leave the draft intact, processed receipts open the original", async t => {
   const {main} = workspace(t);
-  let current = "/b";
+  let current = "/b", binding = "a1";
   const calls = [];
   const api = async path => {
     calls.push(path);
-    if (path === "planning-vault") return {root: current, binding: "a1"};
+    if (path === "planning-vault") return {root: current, binding};
     return {path: "Inbox/Processed/a.md", alreadyProcessed: true, revision: "x/y"};
   };
-  main.append(overviewComposer(main, "/a", api, () => {}));
+  main.append(overviewComposer(main, "/a", api, () => {}, "a1"));
   const input = main.querySelector("textarea");
   const submit = () => main.querySelector("form").trigger("submit");
   input.value = "   ";
@@ -101,6 +102,11 @@ test("validation and a different server leave the draft intact, processed receip
   assert.equal(input.value, "Идея");
   assert.equal(input.readOnly, false);
   current = "/a";
+  binding = "b1";
+  await submit();
+  assert.deepEqual(calls, ["planning-vault", "planning-vault"]);
+  assert.equal(input.value, "Идея");
+  binding = "a1";
   await submit();
   assert.equal(main.querySelector(".quick-feedback a").href, "/original/x%2Fy");
   assert.equal(input.value, "");

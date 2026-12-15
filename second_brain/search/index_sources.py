@@ -191,6 +191,11 @@ def index_lines(
     if kind_type in ("unmanaged", "inbox", "original"):
         raw_lines = record["text"].splitlines()
         body_start = _yaml_frontmatter_end(raw_lines) if record.get("is_markdown") else 0
+        # A heading contributes terms to the following public lines as well.
+        if private_lines:
+            for number in private_lines:
+                if 1 <= number <= len(raw_lines):
+                    raw_lines[number - 1] = ""
         hmap = (_heading_context(raw_lines[body_start:], body_start + 1, doc_title=record.get("title"))
                 if record.get("is_markdown") else {})
         for number, text, kind in _plain_lines(record):

@@ -23,6 +23,9 @@ from ...core.types import Record
 MANAGED_FOLDERS: tuple[str, ...] = (*storage.KINDS.values(), "Tasks")
 MANAGED_KINDS: dict[str, str] = {**storage.KINDS, "task": "Tasks"}
 ALL_CARD_FOLDERS: tuple[str, ...] = (*MANAGED_FOLDERS, "Plans", "People")
+EDITABLE_NAVIGATION = ("Settings/Intake", "Settings/Formats", "Home.md", "Start-Here.md")
+# Versioned report templates are reference sources, but their saved contents are immutable.
+NAVIGATION_SOURCES = (*EDITABLE_NAVIGATION, "Settings/Templates")
 LINK_REWRITE_FOLDERS: tuple[str, ...] = (
     "Plans",
     "Tasks",
@@ -30,10 +33,8 @@ LINK_REWRITE_FOLDERS: tuple[str, ...] = (
     "Notes",
     "Directions",
     "People",
-    "Settings/Intake",
-    "Settings/Formats",
     "Settings/Owner.md",
-    "Home.md",
+    *EDITABLE_NAVIGATION,
 )
 ALL_TYPES: dict[str, tuple[str, ...]] = {
     **dict.fromkeys(storage.KINDS, ()),
@@ -217,7 +218,14 @@ def locate_managed_card(root: Path, record_id: str) -> tuple[Path, bytes, Record
         except storage.UnmanagedMarkdown:
             continue
         if record["id"] == record_id:
-            state_store.apply_revision(root, record)
+            # A matching revision alone does not establish that the JSON at
+            # this path belongs to the card we are about to rename or remove.
+            kind = record["type"]
+            raw_state = state_store.read_bytes(root, kind, record_id)
+            if raw_state is not None:
+                state_store.parse_state(root, state_store.state_path(root, kind, record_id), raw_state,
+                                        expected_kind=kind, expected_id=record_id)
+            state_store.apply_revision(root, record, state_bytes=raw_state)
             matches.append((path, data, record, parsed_header))
     if len(matches) > 1:
         raise storage.ConflictError(storage.duplicate_message([p.relative_to(root) for p, _, _, _ in matches]))
@@ -253,7 +261,7 @@ def resolve_relative_link(root: Path, src_parent: Path, raw_url: str) -> tuple[s
         decoded = unquote(parsed.path, errors="strict")
     except (ValueError, UnicodeDecodeError):
         return None
-    if not decoded or "\\" in decoded or "\0" in decoded:
+    if not decoded or decoded.startswith("/") or "\\" in decoded or "\0" in decoded:
         return None
     src_rel = src_parent.relative_to(root).as_posix()
     joined = decoded if src_rel == "." else posixpath.join(src_rel, decoded)
@@ -277,9 +285,15 @@ def points_to(root: Path, norm: str, target_rel: str, target_path: Path | None) 
 
 
 class WikiTarget(NamedTuple):
+    path: str
     local: bool
     has_suffix: bool
     tail: str
+
+    def matches(self, root: Path, target_rel: str) -> bool:
+        if self.has_suffix:
+            return self.path == target_rel
+        return self.path + ".md" == target_rel and _can_omit_md(root / target_rel)
 
 
 def _can_omit_md(path: Path) -> bool:
@@ -288,24 +302,26 @@ def _can_omit_md(path: Path) -> bool:
     return not (stem.name.lower().endswith(".md") or stem.is_symlink() or stem.is_file())
 
 
-def match_wiki_target(root: Path, src_parent: Path, wiki: str, target_rel: str) -> WikiTarget | None:
-    """Match only explicit vault paths or ./ and ../ paths. Never infer a card from its title."""
+def _resolve_wiki(root: Path, src_parent: Path, wiki: str) -> WikiTarget | None:
     raw = wiki.lstrip()
     # A table cell may escape the alias separator. Preserve the entire suffix verbatim.
     path = re.split(r"\\?\||[#?]", raw, maxsplit=1)[0].rstrip()
-    if "/" not in path or path.startswith("/"):
+    # Navigation resolves encoded separators before choosing a base directory.
+    decoded = unquote(path)
+    if "/" not in decoded or decoded.startswith("/"):
         return None
-    local = path.startswith(("./", "../"))
+    local = decoded.startswith(("./", "../"))
     resolved = resolve_relative_link(root, src_parent if local else root, path)
     if resolved is None:
         return None
     norm = resolved[0]
-    has_suffix = norm.lower().endswith(".md")
-    if (norm if has_suffix else norm + ".md") != target_rel:
-        return None
-    if not has_suffix and not _can_omit_md(root / target_rel):
-        return None
-    return WikiTarget(local, has_suffix, raw[len(path):])
+    return WikiTarget(norm, local, norm.lower().endswith(".md"), raw[len(path):])
+
+
+def match_wiki_target(root: Path, src_parent: Path, wiki: str, target_rel: str) -> WikiTarget | None:
+    """Match only explicit vault paths or ./ and ../ paths. Never infer a card from its title."""
+    target = _resolve_wiki(root, src_parent, wiki)
+    return target if target and target.matches(root, target_rel) else None
 
 
 def protected_body_lines(
@@ -381,17 +397,21 @@ def rewrite_links_in_text(
             if match.group("ticks") is not None:
                 return match.group(0)
             if match["wiki"]:
-                if not old_target_rel or not new_target_path:
-                    return match[0]
-                wiki = match_wiki_target(root, old_src_dir, match["wiki"], old_target_rel)
+                wiki = _resolve_wiki(root, old_src_dir, match["wiki"])
                 if wiki is None:
                     return match[0]
-                updated = Path(os.path.relpath(new_target_path, new_src_dir if wiki.local else root)).as_posix()
-                if not wiki.has_suffix and _can_omit_md(new_target_path):
-                    updated = updated[:-3]
+                if old_target_rel and new_target_path and wiki.matches(root, old_target_rel):
+                    dest = new_target_path
+                    if not wiki.has_suffix and _can_omit_md(dest):
+                        dest = dest.with_suffix("")
+                elif rewrite_all_relative and wiki.local:
+                    dest = root / wiki.path
+                else:
+                    return match[0]
+                updated = Path(os.path.relpath(dest, new_src_dir if wiki.local else root)).as_posix()
                 if wiki.local and not updated.startswith("../"):
                     updated = "./" + updated
-                updated = re.sub(r"[%#\[\]]", lambda part: quote(part[0]), updated)
+                updated = re.sub(r"[%#?|\[\]]", lambda part: quote(part[0]), updated)
                 changed = True
                 return f"[[{updated}{wiki.tail}]]"
             label_bracket = match.group("label")

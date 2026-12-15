@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import hashlib
+import json
 from pathlib import Path
 import re
 from typing import Any, Mapping
@@ -48,6 +49,17 @@ from .team_links import validate_page as validate_page
 from .team_links import validate_summary as validate_summary
 
 
+def _creation_hash(fields: Mapping[str, Any], *links: Any) -> str:
+    payload = json.dumps([fields, *links], ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def _check_replay(entry: Mapping[str, Any], name: str, fingerprint: str) -> None:
+    # Older cards only recorded the name. Preserve their original replay semantics.
+    if entry.get("creation_hash") not in (fingerprint, hashlib.sha256(name.encode()).hexdigest()):
+        raise storage.ConflictError("Ключ запроса уже использован с другими данными.")
+
+
 class Teams(TeamDirectory):
     """Apply edits under the vault lock using the directory's resolution and visibility rules."""
 
@@ -83,8 +95,7 @@ class Teams(TeamDirectory):
         if manager is not None:
             require_text(manager, "ID руководителя")
         identifier = str(uuid.uuid5(uuid.NAMESPACE_URL, f"second-brain/direct/person/{key}"))
-        fingerprint = hashlib.sha256(name.encode()).hexdigest()
-        fields = {"type": "person", "schema_version": 1, "id": identifier, "title": name, "creation_hash": fingerprint}
+        fields: dict[str, Any] = {"type": "person", "schema_version": 1, "id": identifier, "title": name}
         if aliases:
             fields["aliases"] = aliases
         if role is not None:
@@ -99,6 +110,7 @@ class Teams(TeamDirectory):
             fields["external_id"] = external_id.strip()
         target_dir = people.DIRECTORY_FOLDER if placement == "directory" else "People"
         kinds = {"person": target_dir}
+        fields["creation_hash"] = _creation_hash(fields, placement, manager)
         with storage.write_lock(self.root):
             try:
                 entry = self.people.locate(identifier)
@@ -114,16 +126,10 @@ class Teams(TeamDirectory):
                 if mgr_row is not None:
                     mgr_link = self.member_link(mgr_row, folder)
                     body += f"\n{people.MANAGER_HEADING}\n\n- {mgr_link}\n"
-                created_path = storage.publish_record(self.root, fields, body, kinds=kinds)
-                if mgr_row is not None:
-                    state_store.write_domain(
-                        self.root, "person", identifier, "manager",
-                        {"id": mgr_row["id"], "path": mgr_row["path"]},
-                    )
-                _ = created_path
+                state = {"manager": {"id": mgr_row["id"], "path": mgr_row["path"]}} if mgr_row is not None else {}
+                state_store.create_record(self.root, fields, body, kinds=kinds, state=state)
             else:
-                if entry[2].get("creation_hash") != fingerprint:
-                    raise storage.ConflictError("Ключ запроса уже использован с другим именем.")
+                _check_replay(entry[2], name, fields["creation_hash"])
             return self.person_summary(identifier)
 
     def create(
@@ -160,8 +166,7 @@ class Teams(TeamDirectory):
                 raise ValueError("Укажите список ID руководителей подразделения.")
             lead_ids = list(dict.fromkeys(leads))
         identifier = str(uuid.uuid5(uuid.NAMESPACE_URL, f"second-brain/direct/team/{key}"))
-        fingerprint = hashlib.sha256(name.encode()).hexdigest()
-        fields = {"type": "team", "schema_version": 1, "id": identifier, "title": name, "creation_hash": fingerprint}
+        fields: dict[str, Any] = {"type": "team", "schema_version": 1, "id": identifier, "title": name}
         if aliases:
             fields["aliases"] = aliases
         if validated_kind is not None:
@@ -170,6 +175,7 @@ class Teams(TeamDirectory):
             fields["status"] = validated_status
         if external_id is not None:
             fields["external_id"] = external_id
+        fields["creation_hash"] = _creation_hash(fields, parent, lead_ids, validated_summary)
         with storage.write_lock(self.root):
             try:
                 entry = self.group_record(identifier)
@@ -193,7 +199,6 @@ class Teams(TeamDirectory):
                     parts.append(f"{LEADS_HEADING}\n\n{lead_lines}")
                 parts.append(ROSTER_HEADING)
                 body = "\n\n".join(parts) + "\n"
-                storage.publish_record(self.root, fields, body, kinds=TEAM_KINDS)
                 state_payload: dict[str, object] = {}
                 if parent_row is not None:
                     state_payload["parent"] = {"id": parent_row["id"], "path": parent_row["path"]}
@@ -207,11 +212,9 @@ class Teams(TeamDirectory):
                     state_payload["status"] = validated_status
                 if external_id is not None:
                     state_payload["externalId"] = external_id
-                if state_payload:
-                    state_store.write_domains(self.root, "team", identifier, state_payload)
+                state_store.create_record(self.root, fields, body, kinds=TEAM_KINDS, state=state_payload)
             else:
-                if entry[2].get("creation_hash") != fingerprint:
-                    raise storage.ConflictError("Ключ запроса уже использован с другим именем.")
+                _check_replay(entry[2], name, fields["creation_hash"])
             return self.show(identifier)
 
     def _group_history(self, group_id: str) -> list[dict[str, Any]]:

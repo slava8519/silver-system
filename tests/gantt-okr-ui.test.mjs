@@ -85,6 +85,45 @@ test("okrLink and openOKR route to catalog, boardPage, and cardPage", async () =
   }
 });
 
+test("a delayed board refresh cannot revert a later saved objective", async () => {
+  const {doc, cleanup} = installDOM();
+  try {
+    let revision = 0, release;
+    const api = async endpoint => {
+      if (endpoint === "plan/objective/create") return {id: "o" + ++revision};
+      if (endpoint === "plan/okr-options") {
+        return {plans: [{id: "p", title: "Q4"}], directions: [{id: "d", title: "IT"}], tasks: []};
+      }
+      if (endpoint.startsWith("plan/okr-board")) {
+        const data = {plan: {id: "p", title: "Q4"}, items: [], gaps: {unlinkedTaskIds: []},
+          objectives: Array.from({length: revision}, (_, i) => ({id: "o" + (i + 1), title: "Цель " + (i + 1), results: []}))};
+        if (revision === 1) await new Promise(resolve => { release = resolve; });
+        return data;
+      }
+      return {items: []};
+    };
+    const view = doc.createElement("div");
+    doc.body.append(view);
+    await boardPage(makeUI(doc, {api}), view, "p", id => "#plan/" + id, "OKR");
+    function addGoal(title) {
+      const form = openEditor(doc, view.querySelector(".okr-manage .okr-editor"));
+      assert.equal(doc.body.querySelector(".editor-dialog-head p").textContent, "Q4");
+      form.querySelector('input[name="title"]').value = title;
+      return form.trigger("submit");
+    }
+    const first = addGoal("Цель 1");
+    await new Promise(resolve => setImmediate(resolve));
+    await addGoal("Цель 2");
+    assert.equal(view.querySelectorAll(".okr-goal").length, 2);
+    release();
+    await first;
+    assert.equal(view.querySelectorAll(".okr-goal").length, 2);
+  } finally {
+    if (editorDialogOpen()) discardEditor(doc);
+    cleanup();
+  }
+});
+
 test("boardPage and cardPage handle historical snapshots and missing KR notice", async () => {
   const {doc, cleanup} = installDOM();
   try {
@@ -117,6 +156,19 @@ test("boardPage and cardPage handle historical snapshots and missing KR notice",
   }
 });
 
+function openEditor(doc, trigger) {
+  trigger.click();
+  const form = doc.body.querySelector("dialog.editor-dialog form.okr-form");
+  assert.ok(form, "An OKR draft is guarded by the shared dialog");
+  return form;
+}
+
+function discardEditor(doc) {
+  leaveEditor(() => {});
+  doc.body.querySelector(".editor-discard .button-secondary")?.click();
+  assert.equal(editorDialogOpen(), false);
+}
+
 test("gantt-okr-forms editors build lazily, filter taskPicker, handle 409 conflict, and wordingButton collapses newlines", async () => {
   const {doc, cleanup} = installDOM();
   try {
@@ -133,20 +185,24 @@ test("gantt-okr-forms editors build lazily, filter taskPicker, handle 409 confli
       return {id: "new-1", planId: "pl1", ...(payload || {})};
     };
     const navigated = [];
-    const ui = makeUI(doc, {api, go: h => navigated.push(h)});
+    const ui = makeUI(doc, {api, go: h => { assert.equal(editorDialogOpen(), false); navigated.push(h); }});
 
     // planEditor lazy build + 409 conflict + cancel
     const pe = planEditor(ui, () => {});
     doc.body.append(pe);
     assert.equal(pe.querySelector("form"), null);
-    pe.open = true;
-    pe.dispatch("toggle");
-    const peForm = pe.querySelector("form");
+    const peForm = openEditor(doc, pe);
     peForm.querySelector('input[name="title"]').value = "План 2027";
-    await peForm.trigger("submit");
+    const saving = peForm.trigger("submit");
+    assert.equal(peForm.inert, true);
+    await saving;
+    assert.equal(peForm.inert, false);
     assert.ok(peForm.textAll().includes("Перечитать данные"));
-    peForm.querySelector("button.button-secondary").click();
-    assert.equal(pe.open, false);
+    peForm.querySelector(".work-tools .button-secondary").click();
+    assert.ok(doc.body.querySelector(".editor-discard"));
+    doc.body.querySelector(".editor-discard .button-primary").click();
+    assert.equal(peForm.querySelector('input[name="title"]').value, "План 2027");
+    discardEditor(doc);
 
     // objectiveEditor, resultEditor, linkEditor, assignmentEditor
     const oe = objectiveEditor(ui, "pl1", [{id: "d1", title: "ИТ"}], () => {});
@@ -160,22 +216,35 @@ test("gantt-okr-forms editors build lazily, filter taskPicker, handle 409 confli
     });
     doc.body.append(oe, re, le, aeEmpty, ae);
 
-    for (const box of [oe, re, le, ae]) {
-      box.open = true;
-      box.dispatch("toggle");
-    }
     assert.ok(aeEmpty.textAll().includes("создайте цель"));
-    re.querySelector('input[type="search"]').value = "Задача 15";
-    re.querySelector('input[type="search"]').dispatch("input");
-    assert.equal(re.querySelectorAll("input.okr-choice, .okr-choice input").length, 1);
+    const objective = openEditor(doc, oe);
+    assert.equal(objective.querySelector("select").value, "d1");
+    discardEditor(doc);
+    const result = openEditor(doc, re);
+    result.querySelector('input[type="search"]').value = "Задача 15";
+    result.querySelector('input[type="search"]').dispatch("input");
+    assert.equal(result.querySelectorAll("input.okr-choice, .okr-choice input").length, 1);
+    const selected = result.querySelector(".okr-choice input");
+    selected.checked = true;
+    selected.dispatch("change");
+    result.querySelector('input[type="search"]').value = "";
+    result.querySelector('input[type="search"]').dispatch("input");
+    assert.equal(selected.isConnected, false);
+    leaveEditor(() => {});
+    assert.ok(doc.body.querySelector(".editor-discard"), "the selection outside this page is still a draft");
+    doc.body.querySelector(".editor-discard .button-secondary").click();
 
     // linkEditor throws if no task selected
-    await le.querySelector("form").trigger("submit");
-    assert.ok(le.textAll().includes("Выберите задачу"));
+    const linkForm = openEditor(doc, le);
+    await linkForm.trigger("submit");
+    assert.ok(linkForm.textAll().includes("Выберите задачу"));
+    discardEditor(doc);
 
-    // assignmentEditor navigates on assign
-    ae.querySelector("select").value = "o1";
-    await ae.querySelector("form").trigger("submit");
+    // assignmentEditor navigates only after closing the dialog
+    const assignment = openEditor(doc, ae);
+    assignment.querySelector("select").value = "o1";
+    await assignment.trigger("submit");
+    assert.equal(editorDialogOpen(), false);
     assert.equal(navigated.at(-1), "#okr?plan=pl1");
 
     // wordingButton opens modal and collapses newlines
@@ -222,21 +291,16 @@ test("gantt-okr-tracking editors and sourcePicker handle primary lock, boolean t
     const doneCalls = [];
     const done = (msg, sec) => doneCalls.push({msg, sec});
 
-    const ce = criterionEditor(ui, {id: "kr1", revision: "r1", unit: "шт", target: 10, criteria: []}, done);
-    const oe = observationEditor(ui, result, done);
-    const te = thresholdEditor(ui, result, done);
-    const we = weightEditor(ui, result, rows, done);
-    const re = readinessEditor(ui, rows, done, "kr1", "pl1");
-    const rel = relationsEditor(ui, result, rows, {projects: [{id: "pr2", title: "Proj 2"}]}, done);
-    doc.body.append(ce, oe, te, we, re, rel);
-
-    for (const ed of [ce, oe, te, we, re, rel]) {
-      ed.open = true;
-      ed.dispatch("toggle");
-    }
-    await new Promise(r => setTimeout(r, 20));
+    const criterion = criterionEditor(ui, {id: "kr1", revision: "r1", unit: "шт", target: 10, criteria: []}, done);
+    const observation = observationEditor(ui, result, done);
+    const threshold = thresholdEditor(ui, result, done);
+    const weight = weightEditor(ui, result, rows, done);
+    const readiness = readinessEditor(ui, rows, done, "kr1", "pl1");
+    const relations = relationsEditor(ui, result, rows, {projects: [{id: "pr2", title: "Proj 2"}]}, done);
+    doc.body.append(criterion, observation, threshold, weight, readiness, relations);
 
     // criterionEditor primary checkbox locks unit.readOnly
+    const ce = openEditor(doc, criterion);
     const primaryChk = ce.querySelector('input[name="primary"]');
     primaryChk.checked = true;
     primaryChk.dispatch("change");
@@ -244,6 +308,8 @@ test("gantt-okr-tracking editors and sourcePicker handle primary lock, boolean t
     assert.equal(ce.querySelector('input[name="unit"]').value, "шт");
 
     // observationEditor switching to boolean toggles verdict/value visibility
+    discardEditor(doc);
+    const oe = openEditor(doc, observation);
     const critSel = oe.querySelector('select[name="criterionId"]');
     critSel.value = "c2";
     critSel.dispatch("change");
@@ -251,6 +317,8 @@ test("gantt-okr-tracking editors and sourcePicker handle primary lock, boolean t
     assert.equal(oe.querySelector('select[name="verdict"]').disabled, false);
 
     // readinessEditor withSource + partial counter throws validation error
+    discardEditor(doc);
+    const re = openEditor(doc, readiness);
     const withSource = re.querySelector('input[name="withSource"]');
     withSource.checked = true;
     withSource.dispatch("change");
@@ -267,12 +335,12 @@ test("gantt-okr-tracking editors and sourcePicker handle primary lock, boolean t
     await new Promise(r => setTimeout(r, 20));
     lineSel.value = "0";
     lineSel.dispatch("change");
-    await re.querySelector("form").trigger("submit");
+    await re.trigger("submit");
     assert.ok(re.textAll().includes("Для счётчика укажите оба числа."));
 
     // Complete counter & submit successfully
     re.querySelector('input[name="totalCount"]').value = "4";
-    await re.querySelector("form").trigger("submit");
+    await re.trigger("submit");
     assert.ok(calls.some(c => c.endpoint === "plan/okr/readiness" && Array.isArray(c.payload.count)));
 
     // sourcePicker direct standalone quote validation
@@ -282,25 +350,29 @@ test("gantt-okr-tracking editors and sourcePicker handle primary lock, boolean t
     assert.throws(() => getSrc(), /Выберите запись и точную строку/);
 
     // weightEditor clear checkbox + relationsEditor unlink hint
+    const we = openEditor(doc, weight);
     const clr = we.querySelector('input[name="clear"]');
     clr.checked = true;
     clr.dispatch("change");
     assert.equal(we.querySelector('input[name="weight"]').disabled, true);
 
+    discardEditor(doc);
+    const rel = openEditor(doc, relations);
     const relAct = rel.querySelector('select[name="action"]');
     relAct.value = "unlink";
     relAct.dispatch("change");
     assert.ok(rel.querySelector(".gantt-context").textContent.includes("Снимаются связь"));
     const relRec = rel.querySelector('select[name="record"]');
     relRec.value = "t1";
-    await rel.querySelector("form").trigger("submit");
+    await rel.trigger("submit");
     assert.ok(calls.some(c => c.endpoint === "plan/okr/unlink" && c.payload.taskId === "t1"));
 
     // thresholdEditor submit
-    await te.querySelector("form").trigger("submit");
+    await openEditor(doc, threshold).trigger("submit");
     assert.ok(calls.some(c => c.endpoint === "plan/okr/criterion-target"));
     assert.ok(doneCalls.length >= 2);
   } finally {
+    if (editorDialogOpen()) discardEditor(doc);
     cleanup();
   }
 });

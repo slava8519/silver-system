@@ -211,8 +211,8 @@ function handleHover(ctx, key) {
 async function chooseSelection(ctx, key, proposal = null, keepFocus = false) {
   const {view, stage, detailPlace, data} = ctx;
   if (!view.isConnected || editorDialogOpen()) return;
+  const seq = ++ctx.selectSeq;
   if (!key) {
-    ++ctx.selectSeq;
     const previous = ctx.selected;
     ctx.selected = null;
     ctx.detail = null;
@@ -228,10 +228,10 @@ async function chooseSelection(ctx, key, proposal = null, keepFocus = false) {
   const selection = findOffplanSelection(data, key);
   if (!selection) return;
   if (selection.key === ctx.selected && ctx.detail && !proposal) return;
-  const seq = ++ctx.selectSeq;
+  const current = () => view.isConnected && seq === ctx.selectSeq && !editorDialogOpen();
   try {
     const detail = await readOffplanDetail(ctx.ui.api, selection);
-    if (!view.isConnected || seq !== ctx.selectSeq) return;
+    if (!current()) return;
     ctx.selected = selection.key;
     ctx.detail = detail;
     ctx.hovered = null;
@@ -243,7 +243,7 @@ async function chooseSelection(ctx, key, proposal = null, keepFocus = false) {
     if (proposal?.field === "readiness") ctx.inspector?.readinessForm?.(proposal.trigger);
     else if (keepFocus) detailPlace.querySelector("h2")?.focus({preventScroll: true});
   } catch (error) {
-    if (view.isConnected && seq === ctx.selectSeq) ctx.feedback.replaceChildren(ctx.ui.notice(error.message));
+    if (current()) ctx.feedback.replaceChildren(ctx.ui.notice(error.message));
   }
 }
 

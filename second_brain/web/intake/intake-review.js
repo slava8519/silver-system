@@ -254,7 +254,8 @@ export async function openIntakeForm(helpers, draftStore, view, vault, direction
     const person = picker.selector.value === "+" ? {name: picker.name.value.trim(), new: true} : {id: picker.selector.value};
     if (person.new && picker.key.value.trim()) person.key = picker.key.value.trim();
     const facts = state.entries.map(e => ({line: e.line, text: e.text.value.trim(), direction: e.direction.value, visibility: e.visibility.value, kind: e.kind.value}));
-    state.saving = true;
+    // Both the source picker and the form can change the submitted facts.
+    layout.inert = state.saving = true;
     updateSubmit();
     feedback.replaceChildren();
     try {
@@ -269,7 +270,7 @@ export async function openIntakeForm(helpers, draftStore, view, vault, direction
       feedback.append(notice(error.message));
       if (error.status === 409) await sourcePanel.showSource(1);
     } finally {
-      state.saving = false;
+      layout.inert = state.saving = false;
       updateSubmit();
     }
   });

@@ -328,11 +328,11 @@ class SearchMcpOptimizationTests(unittest.TestCase):
             },
         )
 
-        # Verify DB upgraded to v20.
+        # Verify DB upgraded to the visibility-aware index.
         orig_hits = self._mcp("vault_search", {"query": "уникальныйтокенквазар", "scopes": ["original"], "limit": 20})
         with closing(sqlite3.connect(self.root / ".second-brain" / "search.sqlite3")) as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], search_index._VERSION)
-            self.assertEqual(search_index._VERSION, 20)
+            self.assertEqual(search_index._VERSION, 21)
 
         orig_paths = {it["path"] for it in orig_hits["items"]}
         # All 3 migration snapshots (Sync, Digest Import, Digest Root twin) are excluded by default!

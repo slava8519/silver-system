@@ -109,7 +109,7 @@ function ruleCard(helpers, rule, pageOffset, saved = false) {
     event.preventDefault();
     if (save.disabled) return;
     const data = new FormData(form);
-    save.disabled = true;
+    form.inert = save.disabled = true;
     feedback.replaceChildren();
     try {
       const result = await api("inbox/rule", {direction: rule.direction, instructions: instructions.value.trim(),
@@ -136,7 +136,7 @@ function ruleCard(helpers, rule, pageOffset, saved = false) {
             instructions.focus();
           }));
       } catch (readError) { feedback.append(notice(readError.message)); save.disabled = false; }
-    }
+    } finally { form.inert = false; }
   });
   return card;
 }
@@ -198,7 +198,7 @@ function triageCard(helpers, item) {
       if (save.disabled) return;
       const clarification = input.value.trim();
       if (!clarification) { feedback.replaceChildren(notice(uiText("Введите уточнение."))); input.focus(); return; }
-      save.disabled = true;
+      input.readOnly = save.disabled = true;
       if (cancel) cancel.disabled = true;
       feedback.replaceChildren();
       try {
@@ -206,7 +206,7 @@ function triageCard(helpers, item) {
         show(result, true);
       } catch (error) {
         feedback.append(notice(error.message));
-        save.disabled = false;
+        input.readOnly = save.disabled = false;
         if (cancel) cancel.disabled = false;
       }
     });

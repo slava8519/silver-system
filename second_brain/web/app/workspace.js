@@ -1,5 +1,5 @@
 import {uiText} from "../shared/i18n.js";
-import {api} from "../shared/api.js";
+import {api as request} from "../shared/api.js";
 import {button, counted, labelled, link, node, notice, option, pageHead, recordURL, section} from "../shared/dom.js";
 import {mountWorkspaceChrome, notifySaved} from "./workspace-chrome.js";
 import {overviewPage} from "./overview-page.js";
@@ -20,7 +20,7 @@ function workspaceSection(page, id, isPlan) {
 }
 
 async function renderRoute(ctx) {
-  const {main, chrome, intake, planning, reports, go, render, refreshAfterEdit, nextVersion, getPageVersion} = ctx;
+  const {main, api, binding, chrome, intake, planning, reports, go, render, refreshAfterEdit, nextVersion, getPageVersion} = ctx;
   const version = nextVersion();
   if (/^#plans(?:$|\?)/.test(location.hash)) {
     const filters = new URLSearchParams(location.hash.split("?")[1]);
@@ -78,7 +78,7 @@ async function renderRoute(ctx) {
       chrome.context(context);
       const view = node("div", "intake-view");
       main.replaceChildren(view);
-      await intake[page](view, {params, id: decodeURIComponent(recordId || ""), vault: context.name, binding: context.binding,
+      await intake[page](view, {params, id: decodeURIComponent(recordId || ""), vault: context.name, binding,
         directions: context.directions || []});
     } else {
       const data = await api("workspace");
@@ -93,7 +93,7 @@ async function renderRoute(ctx) {
         if (version === getPageVersion()) chrome.updateBack();
       } else if (page === "records") {
         await recordsPage(main, {data, byId, directions}, params);
-      } else await overviewPage(main, {data, directions, api, render});
+      } else await overviewPage(main, {data, directions, api, render, binding});
     }
     if (version !== getPageVersion()) return;
     chrome.labelPage();
@@ -110,8 +110,29 @@ async function renderRoute(ctx) {
   }
 }
 
-export function mountWorkspace() {
+export async function mountWorkspace() {
   const main = document.getElementById("content");
+  // A tab can outlive its server. Pin the vault before any page data or drafts
+  // are loaded, including sidebar requests and bookmarks into a person card.
+  const changed = uiText("Хранилище изменилось. Скопируйте текст и обновите страницу.");
+  let binding;
+  try {
+    const identity = await request("planning-vault");
+    if (typeof identity?.binding !== "string" || !identity.binding) throw new Error(changed);
+    binding = identity.binding;
+  } catch (error) {
+    const retry = button(uiText("Повторить"), "button button-secondary", () => {
+      retry.disabled = true;
+      return mountWorkspace();
+    });
+    main.replaceChildren(notice(error.message), retry);
+    main.removeAttribute("aria-busy");
+    return;
+  }
+  async function api(path, payload = undefined, expected = binding) {
+    if (expected !== binding) throw new Error(changed);
+    return request(path, payload, binding);
+  }
   let pageVersion = 0;
   function go(hash) {
     if (location.hash === hash) render();
@@ -128,7 +149,7 @@ export function mountWorkspace() {
   const planning = planningView({node, link, button, option, labelled, notice, api, go, counted, pageHead});
   const reports = reportsView({node, link, button, option, labelled, notice, api, go, counted, pageHead, refreshAfterEdit});
   const ctx = {
-    main, chrome, intake, planning, reports, go, render, refreshAfterEdit,
+    main, api, binding, chrome, intake, planning, reports, go, render, refreshAfterEdit,
     nextVersion: () => ++pageVersion,
     getPageVersion: () => pageVersion
   };

@@ -169,6 +169,63 @@ test("workspace.js is safe to import in Node without DOM and mountWorkspace rout
   }
 });
 
+test("the router scopes correction drafts and every API call to the original vault even when a port is reused", async () => {
+  const session = createMemoryStorage();
+  const {doc, cleanup} = installDOM({
+    initialHref: "http://127.0.0.1:8765/#person/p1", sessionStorage: session
+  });
+  const {main} = setupWorkspaceShell(doc);
+  const draftKey = binding => "second-brain:person-correction:" + JSON.stringify([binding, "p1", false, null]);
+  // The actual workspace/context endpoint does not include a binding. Never
+  // adopt a draft left by an older client under an ambiguous key.
+  session.setItem(draftKey(null), JSON.stringify({factId:"f1", revision:"r1", text:"Unscoped"}));
+  session.setItem(draftKey("other"), JSON.stringify({factId:"f1", revision:"r1", text:"Other vault"}));
+  let binding = "first";
+  const net = mockFetchRoutes((route, init) => {
+    const header = init.headers["X-Brain-Vault"];
+    if (header && header !== binding) return {status:409, error:"Vault changed"};
+    if (route === "planning-vault") return {name:"Test", binding};
+    if (route.startsWith("workspace/context")) return {name:"Test", directions:[]};
+    if (route.startsWith("person?")) return {
+      id:"p1", name:"Test", revision:"r1",
+      facts:[{id:"f1", kind:"fact", text:"Initial", visibility:"shared", line:5}]
+    };
+    if (route.startsWith("person/teams")) return {items:[], total:0};
+    if (route.startsWith("org/chain")) return new Error("No chain");
+    return {};
+  });
+  try {
+    await mountWorkspace();
+    assert.equal(main.querySelector(".fact-correction textarea")?.value, undefined);
+    main.querySelector(".edit-person-fact").click();
+    const form = main.querySelector(".fact-correction");
+    const input = form.querySelector("textarea");
+    input.value = "Local draft";
+    input.dispatch("input");
+    assert.equal(JSON.parse(session.getItem(draftKey("first"))).text, input.value);
+    binding = "other";
+    await form.trigger("submit");
+    assert.equal(net.calls[0].url, "/api/planning-vault");
+    assert.ok(net.calls.some(c => c.url === "/api/person/correct"));
+    for (const {init} of net.calls.slice(1)) assert.equal(init.headers["X-Brain-Vault"], "first");
+    assert.match(form.textAll(), /Vault changed/);
+    assert.equal(JSON.parse(session.getItem(draftKey("first"))).text, input.value);
+    assert.equal(JSON.parse(session.getItem(draftKey("other"))).text, "Other vault");
+  } finally { net.restore(); cleanup(); }
+});
+
+test("missing vault identity prevents startup and offers a retry before any page requests", async () => {
+  const {doc, cleanup} = installDOM({initialHref:"http://127.0.0.1:8765/#overview"});
+  const {main} = setupWorkspaceShell(doc);
+  const net = mockFetchRoutes(() => ({}));
+  try {
+    await mountWorkspace();
+    assert.deepEqual(net.calls.map(c => c.url), ["/api/planning-vault"]);
+    assert.ok(main.querySelector(".field-error"));
+    assert.ok(main.querySelector("button"));
+  } finally { net.restore(); cleanup(); }
+});
+
 test("workspace-chrome handles syncActiveNav fallback, notifySaved, section picker interactions, and hashchange dirty-guard", async () => {
   const {doc, win, loc, hist, cleanup} = installDOM({
     initialHref: "http://127.0.0.1:8765/#overview",

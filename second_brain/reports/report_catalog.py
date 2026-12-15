@@ -9,7 +9,7 @@ from typing import Any
 import unicodedata
 from urllib.parse import quote
 
-from ..core import evidence, state_store, storage
+from ..core import state_store, storage
 from . import report_sources
 from .report_formats import (ISSUE_FIELDS, Row, Result, Sources, catalog_records, checked_id, checked_text,
                              content_hash, page_of, require_fields, template_path, version_number)
@@ -51,12 +51,7 @@ def _publication_copy(root: Path, row: Row, body: str, sources: Sources, *, deta
                 return unknown
             relative = paths.pop()
         path = report_sources.relative_source_path(relative)
-        if path.parts[:2] != ("Sources", "Originals"):
-            return unknown
-        if evidence.is_original_path(relative):
-            data = "\n".join(evidence.original_lines(root, path)).encode()
-        else:
-            data = storage.inside_vault(root, path).read_bytes()
+        data = "\n".join(report_sources.publication_lines(root, path)).encode()
         header = storage.read_header_from(BytesIO(data))
         if not row.get("published_source") and not storage.header_has(header, b"publication_status:", "posted"):
             return unknown

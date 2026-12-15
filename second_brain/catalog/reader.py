@@ -13,7 +13,7 @@ from ..core.text_utils import normalize
 from .manifest import Manifest, manifest
 
 
-SCHEMA_VERSION = 20  # Includes classification of original snapshots.
+SCHEMA_VERSION = 21  # Rebuild old postings and heading context with receipt visibility.
 
 
 def database_path(root: Path, filename: str = "search.sqlite3") -> Path:

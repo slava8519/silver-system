@@ -26,14 +26,22 @@ async function exercise() {
   link.click();
   const heading = await find("h2", "Критерии и измерения");
   if (document.activeElement !== heading) throw Error("Фокус вне раздела критериев");
-  (await find(".okr-editor summary", "Записать замер или проверку")).click();
+  (await find("button.okr-editor", "Записать замер или проверку")).click();
   const value = await find(".okr-form input[name=value]");
   value.value = "0";
+  const dialog = value.closest("dialog[open]");
+  if (!dialog?.matches(":modal")) throw Error("Нет защиты черновика");
+  dialog.querySelector(".work-tools .button-secondary").click();
+  (await find(".editor-discard .button-primary")).click();
+  if (!dialog.open || value.value !== "0") throw Error("Потерян черновик замера");
   value.form.elements.date.value = "2026-11-23";
   await selectSource("Журнал проб");
   await selectSource("Стойкость 0 ч");
   const quote = await find(".okr-proof-picker textarea");
   if (!quote.value.includes("Стойкость 0 ч.")) throw Error("В поле нет исходной строки");
+  if (dialog.scrollWidth > dialog.clientWidth || dialog.querySelector(".editor-dialog-scroll").scrollWidth > dialog.clientWidth) {
+    throw Error("Форма выходит за границы диалога");
+  }
   quote.value = "Стойкость 0 ч.";
   value.form.requestSubmit();
   await find(".okr-criteria-table td[data-label='Последняя проверка'] strong", "0 ч");

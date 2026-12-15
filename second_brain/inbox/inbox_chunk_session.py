@@ -10,6 +10,8 @@ import time
 from typing import Any, Mapping, Sequence
 
 from . import batch, inbox, inbox_core, routing
+from .receipt_visibility import private_excerpts
+from ..people.visibility_api import private_fact_lines
 from ..core import project_layout, state_store, storage
 from ..planning import api as planning
 from ..planning.api import closed_metadata
@@ -174,6 +176,8 @@ def select_target(root: Path, path: str | None) -> dict[str, Any]:
     previous = inbox_svc.receipt_bytes(receipt_path, digest)
     jobs, questions = inbox_core.read_journal(previous, digest, root=root)
     remainder = inbox_core.manual_remainder(previous, root=root, digest=digest)
+    if inbox_core.unfinished_window(jobs):
+        return {"status": "resume", "path": rel_path, "revision": digest, "openQuestions": len(questions)}
     if inbox_core.INITIAL_JOB in jobs:
         return {
             "status": "complete" if jobs[inbox_core.INITIAL_JOB]["done"] and not questions else "resume",
@@ -189,6 +193,12 @@ def select_target(root: Path, path: str | None) -> dict[str, Any]:
         changed_incoming_msg="Входящий файл изменился. Перечитайте очередь.",
     )
     is_markdown = Path(rel_path).suffix.lower() == ".md"
+    # Keep line coordinates intact without replaying personal selections in
+    # contextBefore, in gaps of a manual queue or in the alias ranking.
+    protected = set(private_excerpts(previous, jobs)) | private_fact_lines(root, digest)
+    for number in protected:
+        if 1 <= number <= len(lines):
+            lines[number - 1] = ""
     win_rem = inbox_core.window_remaining(jobs)
     if win_rem is not None:
         remaining_lines = list(win_rem)

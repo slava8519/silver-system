@@ -10,8 +10,10 @@ import re
 from typing import Any, Iterator, Mapping, Sequence
 
 from . import inbox_archive, inbox_core
+from .receipt_visibility import private_excerpts, require_public_quote
 from ..core import state_store, storage
 from ..people import api as people
+from ..people.visibility_api import protect_fact_excerpts
 from ..core.originals import original_line
 from .inbox_core import (
     EXTENSIONS,
@@ -270,6 +272,16 @@ class Inbox:
             raise storage.ConflictError("Содержимое сохранённого оригинала изменилось.")
         receipt = self.receipt(digest)
         previous = self.receipt_bytes(receipt, digest)
+        jobs, _ = inbox_core.read_journal(previous, digest, root=self.root)
+        protected = private_excerpts(previous, jobs)
+        if any(f["visibility"] == "shared" for f in facts):
+            protect_fact_excerpts(self.root, digest, protected)
+        for fact in facts:
+            if fact["visibility"] == "personal":
+                protected.setdefault(fact["line"], []).append(_label(fact["text"]))
+        for fact in facts:
+            if fact["visibility"] == "shared":
+                require_public_quote(protected, fact["line"], fact["text"], lines[fact["line"] - 1])
         old_queue = manual_remainder(previous, root=self.root, digest=digest)
         new_queue = old_queue
         if remaining == "finish":

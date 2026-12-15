@@ -9,8 +9,10 @@ from ..core import evidence, state_store, storage
 from ..core.event_calendar import short_date_basis
 from ..core.entry_dates import validate_due
 from ..project_records.api import verify_source
+from ..people.visibility_api import require_shared_sources
 from . import inbox_core
 from .inbox import Inbox
+from .receipt_visibility import private_excerpts, quotes_overlap as quotes_overlap, require_public_quote
 from .recovery_store import digest as checksum, encode
 
 
@@ -18,21 +20,6 @@ _RESTRICTED = "Личную, явно пропущенную или ожидаю
 _STREAM_ACTIONS = ("project_event", "direction_event", "direction_desk")
 _OCCUPIED = "Сверьте границы цитаты. Этот фрагмент уже использован для другого решения."
 FragmentSet = set[tuple[str, int, str]]
-
-
-def quotes_overlap(text: str, quote: str, restricted: str) -> bool:
-    """Only unambiguously disjoint excerpts on a mixed line may be shared."""
-    first, second = text.find(quote), text.find(restricted)
-    if not restricted or first < 0 or second < 0:
-        return True
-    while first >= 0 and second >= 0:
-        if first + len(quote) <= second:
-            first = text.find(quote, first + 1)
-        elif second + len(restricted) <= first:
-            second = text.find(restricted, second + 1)
-        else:
-            return True
-    return False
 
 
 def _reviewed_jobs(
@@ -44,12 +31,7 @@ def _reviewed_jobs(
     windows = [job["window"] for job in jobs.values() if "window" in job]
     if windows and not any(first <= line <= last for first, last in windows):
         raise storage.ConflictError("Для этой строки сначала проверьте видимость в её окне разбора.")
-    # Older standalone person imports record their visibility in the shared receipt only.
-    marker = f" · {inbox_core.VISIBILITY['personal']} · строка {line} — "
-    for row in (previous or b"").decode("utf-8").splitlines():
-        if marker in row and (primary_text is None or quotes_overlap(
-                storage.markdown_label(primary_text), storage.markdown_label(quote), row.partition(marker)[2])):
-            raise storage.ConflictError(_RESTRICTED)
+    require_public_quote(private_excerpts(previous, jobs), line, quote, primary_text)
     for job in jobs.values():
         for index, action in enumerate(job["actions"]):
             if action["line"] != line:
@@ -72,6 +54,7 @@ def _reviewed_jobs(
 
 def verify_event_visibility(root: Path, refs: Sequence[Mapping[str, Any]]) -> None:
     """Recheck existing original citations before reusing them on another card or correcting a date."""
+    require_shared_sources(root, refs)
     for ref in refs:
         if not evidence.is_original_path(ref["path"]) or len(Path(ref["path"]).parts) != 3:
             continue

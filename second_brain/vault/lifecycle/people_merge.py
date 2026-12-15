@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 from ...core import entry_matcher, link_sections, plan_transaction, state_store, storage
 from ...people import api as people
+from .archive_delete import prepare_removal
 from .common import (
     archive_target,
     rewrite_links_in_text,
@@ -254,6 +255,9 @@ def merge_people(
 
         if os.path.lexists(archive_path):
             raise storage.ConflictError(f"Целевой файл уже существует: {archive_path.name}")
+        removals, _ = prepare_removal(
+            root, merge_path, merge_before, merge_record, destination=(archive_path, merge_archived_bytes),
+        )
         tx_ops = [
             (keep_path, keep_before, keep_after),
             *keep_state_ops,
@@ -261,9 +265,7 @@ def merge_people(
             *manager_updates,
             *owner_updates,
             *receipt_updates,
-            (archive_path, None, merge_archived_bytes),
-            (merge_path, merge_before, None),
+            *removals,
         ]
         plan_transaction.publish(root, tx_ops)
-        state_store.archive_state(root, "person", merge_id)
         return result

@@ -350,6 +350,18 @@ try {
   await click("Сохранить", dialog);
   await until(`!${dialog} && document.querySelector(".project-brief .record-prose a")?.textContent === "Замена диска"`);
 
+  await click("ИТ-проекты", 'document.querySelector(".record-meta")');
+  const deskInput = 'document.querySelector(".stream-desk-form input")';
+  await clickElement(deskInput);
+  await command("Input.insertText", {text:"Запросить протокол"});
+  await click("Добавить", 'document.querySelector(".stream-desk-form")');
+  await until('document.querySelector(".stream-desk-item")?.innerText.includes("Запросить протокол")');
+  await clickElement(deskInput);
+  await command("Input.insertText", {text:"Сверить новую дату"});
+  await click("Закрыть", 'document.querySelector(".stream-desk-actions")');
+  await until(`${deskInput} && !document.querySelector(".stream-desk-item")`);
+  assert.equal(await evaluate(`${deskInput}.value`), "Сверить новую дату");
+
   await viewport(390, 844);
   await visit("#reports/issue?id=" + issue);
   await click("Редактировать текст");
@@ -361,6 +373,17 @@ try {
   await until(`!${dialog}`);
   assert.equal(await evaluate("document.activeElement.textContent.trim()"), "Редактировать текст");
   assert.equal(await readFile(issuePath, "utf8"), originalIssue);
+  await click("Изменить источники");
+  await click("Добавить источник", dialog);
+  const claim = `[...${dialog}.querySelectorAll(".report-source-fields input")].at(-1)`;
+  await clickElement(claim);
+  await command("Input.insertText", {text:"Перепроверить маршрут"});
+  await click("Отменить", dialog);
+  await click("Вернуться к правке", dialog);
+  assert.equal(await evaluate(`${claim}.value`), "Перепроверить маршрут");
+  await click("Отменить", dialog);
+  await click("Закрыть без сохранения", dialog);
+  await until(`!${dialog}`);
   await viewport(390, 844);
   await click("Редактировать текст");
   const issueText = "## Маршрут\n\nВокзал подтверждён.";

@@ -204,8 +204,8 @@ def okr_criterion_action(service: Any, action: str, args: dict[str, Any]) -> dic
             date=require_str(args, "date"),
             source=source,
             reason=optional_str(args, "reason"),
-            actor=optional_str(args, "actor") or "manual",
-            owner_confirmed=optional_bool(args, "owner_confirmed", True),
+            actor=optional_str(args, "actor") or "ai",
+            owner_confirmed=optional_bool(args, "owner_confirmed", False),
             revision=require_str(args, "revision"),
         )
         return resolved

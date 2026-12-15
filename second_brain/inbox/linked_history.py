@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from ..people.visibility_api import require_shared_sources
 from ..core.event_calendar import remap_event_basis
 from ..core import evidence, state_store, storage
 from ..core.text_utils import require_line
@@ -57,6 +58,7 @@ def _verified(root: Path, fact: dict[str, Any]) -> dict[str, Any]:
         if fact.get(key) is not None:
             result[key] = require_line(fact[key], key)
     result["sources"] = evidence.verify_sources(root, fact.get("sources"), allow_originals=True)
+    require_shared_sources(root, result["sources"])
     if not result["sources"]:
         raise ValueError("Укажите строку источника для факта.")
     result["date"] = validate_due(fact.get("date"))

@@ -13,7 +13,7 @@ export function documentForm(ui, {form, fields, original, read, valuesOf, save, 
   // An older template version can be chosen as the starting draft. Its intentional
   // differences from the current file must survive a later conflict.
   let mergeBase = original ? valuesOf(original) : base;
-  const dirty = () => entries.some(([key, field]) => field.value !== base[key]);
+  const dirty = () => entries.some(([key, field]) => field.value !== base[key]) || Boolean(dialog?.isDirty?.());
   const feedback = node("div", "editor-feedback");
   const submit = node("button", "button button-primary", saveLabel);
   submit.type = "submit";

@@ -8,7 +8,9 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from ..core import storage
+from ..core.originals import bytes_digest
 from ..core.storage import KINDS
+from .source_visibility import PRIVATE_MARKER, original_matches, private_source_lines
 
 _READ_MD_FOLDERS = frozenset({*KINDS.values(), "Tasks", "Plans", "Reports"})
 _READ_TEXT_EXTENSIONS = frozenset({".md", ".txt"})
@@ -59,7 +61,7 @@ def validate_read_path(path: Any) -> tuple[str, str]:
     )
 
 
-def _read_regular_text(target: Path, relative_posix: str) -> str:
+def _read_regular_text(target: Path, relative_posix: str) -> tuple[str, bytes]:
     if not target.exists() and not target.is_symlink():
         raise FileNotFoundError(f"Файл не найден: {relative_posix}")
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
@@ -88,7 +90,7 @@ def _read_regular_text(target: Path, relative_posix: str) -> str:
         raise ValueError("Файл не является корректным текстом UTF-8.") from error
     if "\0" in text:
         raise ValueError("Двоичный файл нельзя читать построчно.")
-    return text
+    return text, data
 
 
 def read_lines(root: Path, path: str, start: int, end: int, *, numbered: bool = False) -> dict[str, Any]:
@@ -107,7 +109,7 @@ def read_lines(root: Path, path: str, start: int, end: int, *, numbered: bool = 
         raise FileNotFoundError(f"Хранилище не найдено: {resolved_root}")
     relative_posix, category = validate_read_path(path)
     target = storage.inside_vault(resolved_root, relative_posix)
-    text = _read_regular_text(target, relative_posix)
+    text, data = _read_regular_text(target, relative_posix)
     if category == "archive":
         from ..core import archive_reader
         lines = archive_reader.read_path(resolved_root, relative_posix)["raw"].splitlines()
@@ -134,6 +136,16 @@ def read_lines(root: Path, path: str, start: int, end: int, *, numbered: bool = 
         raise ValueError("Укажите одну подтверждённую общую строку карточки человека.")
     actual_end = min(end, total)
     slice_lines = lines[start - 1 : actual_end]
+    if relative_posix.startswith(("Inbox/", "Sources/Originals/", "Sources/Extracted/")):
+        digest = bytes_digest(data)
+        if not original_matches(relative_posix, digest):
+            raise storage.ConflictError("Архивный оригинал изменился.")
+        protected = private_source_lines(resolved_root, digest)
+        for number in range(start, actual_end + 1):
+            if number in protected:
+                if start == actual_end:
+                    raise ValueError("Личная строка недоступна для общего чтения.")
+                slice_lines[number - start] = PRIVATE_MARKER
     rendered = (
         "\n".join(f"{num}: {line}" for num, line in enumerate(slice_lines, start))
         if numbered

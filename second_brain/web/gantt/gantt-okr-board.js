@@ -249,14 +249,14 @@ function drawBoard(ctx, data, message = "", focusId) {
   if (!historical) {
     const manage = node("div", "okr-manage");
     const created = (saved, text) => refresh(text, saved.id);
-    if (options.directions.length) manage.append(objectiveEditor(ui, plan.id, options.directions, saved => created(saved, uiText("Цель создана."))));
+    if (options.directions.length) manage.append(objectiveEditor(ui, plan.id, options.directions, saved => created(saved, uiText("Цель создана.")), plan.title));
     else {
       const empty = node("p", "gantt-context", uiText("Для первой цели нужно направление. "));
       empty.append(link(uiText("Создать направление"), "#new/direction", "text-link"));
       manage.append(empty);
     }
-    if (objectives.length) manage.append(resultEditor(ui, objectives, options.tasks, saved => created(saved, uiText("Ключевой результат создан."))));
-    for (const summary of manage.querySelectorAll(".okr-editor > summary")) summary.prepend(icon("plus", 16));
+    if (objectives.length) manage.append(resultEditor(ui, objectives, options.tasks, saved => created(saved, uiText("Ключевой результат создан.")), plan.title));
+    for (const button of manage.querySelectorAll(".okr-editor")) button.prepend(icon("plus", 16));
     bar.append(manage);
   }
   const needsReview = data.gaps.unavailableReadinessTaskIds || [];
@@ -291,11 +291,14 @@ export async function boardPage(ui, view, planId, planURL, catalogTitle) {
   const remember = () => {
     history.replaceState({...history.state, okrBoard: {planId, expanded: [...expanded]}}, "");
   };
+  let refreshVersion = 0;
   const ctx = {
     ui, view, catalogTitle, expanded, remember, planURL,
     getOptions: () => options,
     refresh: async (message, focusId) => {
+      const version = ++refreshVersion;
       const [fresh, choices] = await Promise.all([api("plan/okr-board?id=" + encodeURIComponent(planId)), api("plan/okr-options")]);
+      if (version !== refreshVersion || !view.isConnected) return;
       options = choices;
       drawBoard(ctx, fresh, message, focusId);
     },

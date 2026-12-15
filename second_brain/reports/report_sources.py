@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Iterable, Mapping
 import re
@@ -13,7 +14,7 @@ from ..core.markdown_sections import (
     section_at as _section_at,
     section_index as _section_index,
 )
-from ..search.api import ProjectEntrySources
+from ..search.api import PRIVATE_MARKER, ProjectEntrySources, private_source_lines
 
 
 _PROJECT_FIELD_PREFIXES = tuple(key + ":" for key in storage.PROJECT_EVIDENCE_FIELDS)
@@ -50,18 +51,66 @@ def _private(path: PurePosixPath) -> bool:
     return any(part.casefold() == "people" for part in path.parts) or path.as_posix().casefold() == "settings/owner.md"
 
 
-def _read(root: Path, relative: object, *, originals: dict[Path, Any] | None = None) -> list[str]:
+class _PrivateEvidence(ValueError):
+    """Do not echo a formerly shared quote if it is now marked personal."""
+
+
+def _protected_lines(root: Path, digest: str, originals: dict[Path, Any] | None) -> set[int]:
+    key = root / (digest + "\0privacy")
+    protected = originals.get(key) if originals is not None else None
+    if protected is None:
+        try:
+            protected = private_source_lines(root, digest, cache=originals)
+        except (ValueError, OSError) as exc:
+            raise _PrivateEvidence("Не удалось проверить видимость источника выпуска.") from exc
+        if originals is not None:
+            originals[key] = protected
+    return protected
+
+
+def _shared_lines(
+    root: Path, relative: PurePosixPath, digest: str, lines: list[str], number: int | None,
+    originals: dict[Path, Any] | None,
+) -> list[str]:
+    # Keep the evidence cache intact. It contains the exact original for integrity checks.
+    if originals is not None:
+        originals[root / (relative.as_posix() + "\0sourceDigest")] = digest
+    protected = _protected_lines(root, digest, originals)
+    if not protected:
+        return lines
+    if number is None or type(number) is not int or number in protected:
+        raise _PrivateEvidence("Личная строка не может быть основанием общего выпуска.")
+    return ["" if n in protected else text for n, text in enumerate(lines, 1)]
+
+
+def _read(
+    root: Path, relative: object, *, number: int | None = None, originals: dict[Path, Any] | None = None,
+) -> list[str]:
     relative = relative_source_path(relative)
+    if _private(relative):
+        raise _PrivateEvidence("Для личных карточек используйте профильный просмотр.")
+    if re.fullmatch(r"Sources/Processed/[a-f0-9]{64}\.md", relative.as_posix(), re.I):
+        raise _PrivateEvidence("Выберите цитату из оригинала вместо квитанции разбора.")
     if archive_reader.archive_path(relative):
         return str(archive_reader.read_path(root, relative)["raw"]).splitlines()
     if evidence.is_original_path(relative.as_posix()):
-        return evidence.original_lines(root, relative, cache=originals)
+        digest, lines = evidence.original_identity_lines(root, relative, cache=originals)
+        return _shared_lines(root, relative, digest, lines, number, originals)
     path = storage.inside_vault(root, relative)
-    if _private(relative):
-        raise ValueError("Для личных карточек используйте профильный просмотр.")
     if not path.is_file():
         raise FileNotFoundError(f"Источник недоступен: {relative}")
+    folded = tuple(part.casefold() for part in relative.parts)
+    if folded[0] == "inbox" or folded[:2] in (("archive", "inbox"), ("sources", "originals"), ("sources", "extracted")):
+        raw = path.read_bytes()
+        return _shared_lines(root, relative, sha256(raw).hexdigest(), raw.decode("utf-8-sig").splitlines(), number, originals)
     return path.read_text(encoding="utf-8-sig").splitlines()
+
+
+def publication_lines(root: Path, path: PurePosixPath) -> list[str]:
+    """Only a wholly public original can serve as the full published edition."""
+    if path.parts[:2] != ("Sources", "Originals"):
+        raise ValueError("Укажите сохранённый текст в Sources/Originals/ или Sources/Extracted/.")
+    return _read(root, path.as_posix())
 
 
 def _project_field_refs(root: Path, relative: str, lines: list[str]) -> dict[int, str] | None:
@@ -127,6 +176,8 @@ def validate_saved(item: object) -> None:
             or not isinstance(item.get("quote"), str) or not 0 < len(item["quote"]) <= 600
             or "claim" in item and not isinstance(item["claim"], str)
             or "id" in item and not isinstance(item["id"], str)
+            or "sourceDigest" in item and not (isinstance(item["sourceDigest"], str)
+                                                and re.fullmatch("[0-9a-f]{64}", item["sourceDigest"]))
             or "scope" in item and item["scope"] not in ("field", "text")
             or "sectionRef" in item and not (isinstance(item["sectionRef"], str) and re.fullmatch("[0-9a-f]{64}", item["sectionRef"]))
             or "sectionTitle" in item and not isinstance(item["sectionTitle"], str)
@@ -147,7 +198,7 @@ def verify(root: Path, provided: object) -> list[dict[str, Any]]:
             raise ValueError("Для основания укажите путь и номер строки.")
         relative = relative_source_path(item.get("path")).as_posix()
         try:
-            lines = _read(root, relative, originals=originals)
+            lines = _read(root, relative, number=item.get("line"), originals=originals)
         except FileNotFoundError as error:
             raise ValueError(f"Не удалось найти источник «{relative}». Проверьте путь от корня хранилища.") from error
         number = item.get("line")
@@ -163,7 +214,7 @@ def verify(root: Path, provided: object) -> list[dict[str, Any]]:
                 relative, number = checked["path"], checked["line"]
                 if archive_reader.archive_path(relative):
                     item = {**item, "id": archive_reader.read_path(root, relative)["id"]}
-                lines = _read(root, relative, originals=originals)
+                lines = _read(root, relative, number=number, originals=originals)
         if type(number) is not int or not 1 <= number <= len(lines):
             raise ValueError(f"Строка источника не найдена: {relative}.")
         text = lines[number - 1]
@@ -198,6 +249,9 @@ def verify(root: Path, provided: object) -> list[dict[str, Any]]:
         if item.get("ref", ref) not in (ref, line_ref) or item.get("scope", scope) != scope:
             raise storage.ConflictError("Строка источника изменилась. Перечитайте основание.")
         source = {"path": relative, "line": number, "quote": quote, "ref": ref}
+        digest = originals.get(root / (relative + "\0sourceDigest"))
+        if digest and digest != identity:
+            source["sourceDigest"] = digest
         if identity and scope != "field" and _is_stream_card(root, relative, lines):
             stream_card = storage.read_record(root / relative)
             if number >= stream_card["body_start"]:
@@ -238,13 +292,13 @@ def _locate(root: Path, saved: Mapping[str, Any], originals: dict[Path, Any] | N
             lines[number-1] = original
         return saved["path"], lines
     if evidence.is_original_path(saved["path"]):
-        lines = evidence.original_lines(root, relative, cache=originals)
+        lines = _read(root, saved["path"], number=saved["line"], originals=originals)
         # Earlier Markdown reports used the original's embedded card ID, if present.
         if saved.get("id") and saved["id"] != relative.stem and saved["id"] != _identity(lines):
             raise storage.ConflictError("ID источника не соответствует сохранённому оригиналу.")
         return saved["path"], lines
     try:
-        lines = _read(root, relative.as_posix())
+        lines = _read(root, relative.as_posix(), number=saved["line"], originals=originals)
         if not saved.get("id") or _identity(lines) == saved["id"]:
             return relative.as_posix(), lines
     except FileNotFoundError:
@@ -271,7 +325,7 @@ def _locate(root: Path, saved: Mapping[str, Any], originals: dict[Path, Any] | N
     if len(matches) != 1:
         raise FileNotFoundError(relative)
     path = matches[0]
-    lines = _read(root, path)
+    lines = _read(root, path, number=saved["line"], originals=originals)
     if _identity(lines) != saved["id"]:
         raise FileNotFoundError(relative)
     return path, lines
@@ -284,6 +338,18 @@ def resolve(root: Path, saved: Mapping[str, Any], href: str, *, context: bool = 
     if context:
         result["lines"] = []
     try:
+        if originals is None:
+            originals = {}
+        # A receipt survives the deletion or replacement of its original. Respect
+        # its current visibility even when only the report's stored excerpt remains.
+        address = re.fullmatch(r"Sources/Originals/([0-9a-f]{64})\.(?:md|txt)", saved["path"], re.I)
+        digest = address[1].lower() if address else saved.get("sourceDigest")
+        if digest:
+            protected = _protected_lines(root, digest, originals)
+            if saved["line"] in protected:
+                raise _PrivateEvidence("Личная строка не может быть основанием общего выпуска.")
+            if protected:
+                result.pop("sectionTitle", None)
         path, lines = _locate(root, saved, originals)
         scope = saved.get("scope")
         fields = _project_field_refs(root, path, lines)
@@ -354,6 +420,10 @@ def resolve(root: Path, saved: Mapping[str, Any], href: str, *, context: bool = 
         if context:
             result["lines"] = [{"n": i + 1, "text": lines[i]}
                                for i in range(max(0, number - 3), min(len(lines), number + 2))]
+    except _PrivateEvidence:
+        result.update(quote=PRIVATE_MARKER)
+        for field in ("claim", "sectionTitle"):
+            result.pop(field, None)
     except (ValueError, TypeError, OSError):
         pass
     return result

@@ -1,6 +1,5 @@
 .okr-editor { margin: 10px 0 0; }
-.okr-editor > summary { cursor: pointer; width: fit-content; max-width: 100%; padding: 5px 0; }
-.okr-form { display: grid; gap: 12px; margin-top: 9px; max-width: 640px; padding: clamp(12px,2vw,18px); border: 1px solid var(--work-stroke); border-radius: 9px; background: var(--surface-tint); }
+.okr-form { grid-template-columns: minmax(0, 1fr); }
 .okr-form > :empty { display: none; }
 .okr-metric-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
 .okr-picker { min-width: 0; padding: 10px 12px; margin: 0; border: 1px solid var(--work-stroke); border-radius: 7px; }
@@ -60,9 +59,7 @@
 .okr-empty-cell { color: var(--muted); font-size: 13px; }
 .okr-manage { display: flex; flex-wrap: wrap; align-items: start; gap: 8px; min-width: 0; margin-top: 12px; }
 .okr-directory-bar > .okr-manage { margin: 0 0 0 auto; }
-.okr-directory-bar > .okr-manage:has([open]) { flex-basis: 100%; }
 .okr-manage > .okr-editor { margin: 0; min-width: 0; }
-.okr-manage > .okr-editor[open] { flex-basis: 100%; }
 .okr-row-tools { display: flex; flex-wrap: wrap; gap: 3px 12px; align-items: center; margin-top: 6px; }
 .okr-row-tools .okr-row-actions { margin-top: 0; }
 .okr-branch {
@@ -110,16 +107,12 @@
 .activity-heading { align-items: center; margin: 0; }
 .activity-heading .work-vault { display: none; }
 .activity-heading .okr-editor { margin: 0; min-width: 0; }
-.activity-heading .okr-editor > summary, .okr-manage > .okr-editor > summary {
+.activity-heading .okr-editor, .okr-manage > .okr-editor {
   display: inline-flex; align-items: center; gap: 7px; list-style: none;
   padding: 7px 12px; min-height: 36px; border: 1px solid var(--work-stroke); border-radius: var(--radius-md);
   color: var(--ink); background: var(--card); font: 550 13px/1.35 var(--sans); text-decoration: none;
 }
-.activity-heading .okr-editor > summary::-webkit-details-marker, .okr-manage > .okr-editor > summary::-webkit-details-marker { display: none; }
-.activity-heading .okr-editor > summary:hover, .okr-manage > .okr-editor > summary:hover { background: var(--surface-hover); }
-.activity-heading:has(.okr-editor[open]) { display: grid; gap: 12px; grid-template-columns: minmax(0,1fr); }
-.activity-heading .work-tools:has(.okr-editor[open]) { align-items: start; }
-.activity-heading .okr-editor[open] { width: min(100%, 520px); }
+.activity-heading .okr-editor:hover, .okr-manage > .okr-editor:hover { background: var(--surface-hover); }
 .activity-description { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-block: 8px 18px; }
 .activity-description .section-hint { margin: 0; font-size: 13px; }
 .activity-help-link { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; text-decoration: none; }
@@ -342,14 +335,14 @@
 @media (max-width: 480px) {
   .activity-heading, .okr-directory { container-type: inline-size; }
   .activity-heading .work-tools { gap: 6px; }
-  .activity-heading .okr-editor > summary, .activity-heading .button { padding-inline: 8px; font-size: 12px; gap: 5px; }
+  .activity-heading .okr-editor, .activity-heading .button { padding-inline: 8px; font-size: 12px; gap: 5px; }
   .okr-directory-bar > .okr-manage { gap: 6px; }
-  .okr-manage > .okr-editor > summary { padding-inline: 8px; font-size: 12px; gap: 5px; }
+  .okr-manage > .okr-editor { padding-inline: 8px; font-size: 12px; gap: 5px; }
   .okr-totals { gap: 6px 12px; }
   .okr-totals span { font-size: 12px; }
   .okr-period-head { margin: 4px 0 12px; }
   .okr-directory-bar { padding-block: 10px; }
-  .okr-directory-bar .okr-manage > .okr-editor:not([open]) > summary svg { display: none; }
+  .okr-directory-bar .okr-manage > .okr-editor svg { display: none; }
   .okr-table .okr-expanded-row tbody :is(th,td) { min-width: 0; }
 }
 @container (max-width: 330px) {

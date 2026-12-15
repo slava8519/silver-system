@@ -1,4 +1,6 @@
 {
+  "Папка хранилища заменена. Перезапустите сервер для выбранного хранилища.": "The vault folder was replaced. Restart the server for the selected vault.",
+  "Личная строка недоступна для общего чтения.": "This private line is unavailable for shared reading.",
   "Для поправки укажите предпросмотр, применение или отмену.": "Choose preview, apply or undo for the correction.",
   "Доступно чтение списка источников или квитанции поправки.": "Read the source list or a correction receipt.",
   "Проверьте параметры просмотра истории.": "Check the history view parameters.",
@@ -949,5 +951,13 @@
   "Не удалось подтвердить полный список оснований прежнего выпуска. Сверьте обе версии.": "Could not verify the full evidence list for this older issue. Compare both versions.",
   "Основания выпуска изменились. Перечитайте выпуск.": "The report evidence has changed. Reload the issue.",
   "Для личных карточек используйте профильный просмотр.": "Open personal cards through the dedicated profile view.",
+  "Личную цитату нельзя использовать в общей записи.": "A shared record cannot include a private quote.",
+  "Для личного факта укажите личную видимость.": "Mark private facts as personal.",
+  "Продолжите разбор этого источника по окнам.": "Continue reviewing this source in chunks.",
+  "Сначала завершите прерванное окно разбора.": "Finish reviewing the interrupted chunk first.",
+  "Укажите логическое значение default_context.": "Use a boolean value for default_context.",
+  "Не удалось проверить видимость источника выпуска.": "Could not verify the visibility of the report source.",
+  "Личная строка не может быть основанием общего выпуска.": "A private line cannot be cited in a shared report.",
+  "Выберите цитату из оригинала вместо квитанции разбора.": "Choose a quote from the original source instead of its review receipt.",
   "Состояние карточки изменилось. Перечитайте запись.": "The card state changed. Reload the record."
 }

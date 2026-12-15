@@ -149,6 +149,45 @@ test("mountDirectionStates renders direction cards, cross-record briefs, paginat
   }
 });
 
+test("desk input survives closing the last item and remounts during an outstanding save in this workspace only", async () => {
+  const {doc, cleanup} = installDOM();
+  try {
+    let release, saves = 0;
+    const api = async (_path, payload) => {
+      if (payload.action === "add") await new Promise(resolve => { release = resolve; });
+    };
+    const project = {id: "p", type: "project", revision: "r1", projectUpdates: {
+      desk: [{entryId: "e", text: "Сделано"}], events: [], total: 0,
+    }};
+    const mount = (card = project, request = api) => {
+      const panel = projectUpdatesPanel(makeUI(doc, {api: request}), card, () => { saves++; });
+      doc.body.replaceChildren(panel);
+      return panel;
+    };
+    const initial = mount();
+    const text = initial.querySelector(".stream-desk-form input");
+    text.value = "Сверить дату и приложить протокол";
+    text.dispatch("input");
+    await initial.querySelector(".stream-desk-actions button").trigger("click");
+    assert.equal(saves, 1);
+    assert.equal(mount({...project, id: "another"}).querySelector(".stream-desk-form input").value, "");
+    assert.equal(mount(project, async () => {}).querySelector(".stream-desk-form input").value, "");
+    project.projectUpdates.desk = [];
+    const form = mount().querySelector(".stream-desk-form");
+    assert.equal(form?.querySelector("input").value, text.value);
+    const pending = form.trigger("submit");
+    assert.equal(form.querySelector("input").readOnly, true);
+    const next = mount().querySelector(".stream-desk-form");
+    assert.equal(next.querySelector("input").readOnly, true);
+    release();
+    await pending;
+    assert.equal(saves, 2);
+    assert.equal(next.querySelector("input").value, "");
+    assert.equal(next.querySelector("input").readOnly, false);
+    assert.equal(mount().querySelector(".stream-desk-form"), null);
+  } finally { cleanup(); }
+});
+
 test("projectUpdatesPanel, projectEvents, projectArchiveControl, and briefEditor handle desk actions, pagination, archive apply, and 409 brief conflict", async () => {
   const {doc, cleanup} = installDOM();
   try {

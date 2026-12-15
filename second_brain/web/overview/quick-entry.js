@@ -5,10 +5,10 @@ import {bindCaptureShortcut, captureURL, saveInboxText} from "../intake/capture.
 
 // A stale tab may outlive the local server. Validate the root before handing over
 // text and bind the POST too, in case the server changes between the requests.
-async function saveDraft(api, root, text) {
+async function saveDraft(api, {root, binding, text}) {
   return saveInboxText(async (path, payload) => {
     const vault = await api("planning-vault");
-    if (!vault.binding || !root || vault.root !== root) {
+    if (!vault.binding || !root || vault.root !== root || (binding && binding !== vault.binding)) {
       throw new Error(uiText("Хранилище изменилось. Скопируйте текст и обновите страницу."));
     }
     return api(path, payload, vault.binding);
@@ -67,7 +67,7 @@ export function quickEntry(api, draft, onSaved) {
     draft.saved = draft.error = "";
     sync();
     try {
-      const result = await saveDraft(api, draft.root, draft.text);
+      const result = await saveDraft(api, draft);
       draft.text = "";
       draft.saved = result;
     } catch (error) {

@@ -9,6 +9,7 @@ import json
 from typing import Any
 
 from .contracts import CardEntry, ResultService
+from ..people.visibility_api import require_shared_sources
 from ..core.types import Record
 from ..core import evidence, plan_transaction, state_store, storage
 from .okr_core import (check_revision, measured_date, observation_replayed, parse_key_result,
@@ -235,6 +236,7 @@ def resolve_criterion(
         checked_source = None
         if source is not None:
             checked_source, _ = evidence.verify_source_line(service.root, source, allow_originals=True)
+            require_shared_sources(service.root, [checked_source])
         hist = c.get("resolutionHistory", [])
         if hist:
             last = hist[-1]

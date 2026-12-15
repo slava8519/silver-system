@@ -172,7 +172,7 @@ export function initiativesPanel(ui, card, rows, plan, historical, options, plan
     const tasks = options.tasks || [];
     const linkTask = linkEditor(ui,card,tasks,() => done(uiText("Инициатива привязана."),"initiatives"));
     addControls(ui, box, linkTask, (card.objectiveId || rows.length) && weightEditor(ui,card,rows,done),
-      !inline && readinessEditor(ui,rows,done,card.id,plan?.id), !inline && relationsEditor(ui,card,rows,options,done));
+      !inline && readinessEditor(ui,rows,done,card.id,plan?.id,card.title), !inline && relationsEditor(ui,card,rows,options,done));
   }
   return box;
 }

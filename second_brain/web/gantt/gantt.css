@@ -39,7 +39,7 @@
   background: var(--accent-soft); color: var(--accent-text); font-size: 12px; text-decoration: none;
 }
 .gantt-head-actions .gantt-related-page:hover { text-decoration: underline; }
-.gantt-head-actions .gantt-tool { color: var(--work-moss); }
+.gantt-head-actions .gantt-tool:not(.gantt-tool-accent) { color: var(--work-moss); }
 .gantt-icon { flex: none; display: block; }
 .gantt-context-toggle { flex: none; }
 .gantt-context-toggle::after { content: ""; display: inline-block; margin-inline-start: .2em; border-inline: 3px solid transparent; border-top: 4px solid currentColor; vertical-align: .08em; }

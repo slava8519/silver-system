@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -15,7 +14,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import intake_web, personalization_web, planning_web, web_language, work_control, workspace_web
 from .work_control import Endpoint
-from ..gateway_guard import GatewayBinding
+from ..gateway_guard import GatewayBinding, directory_binding
 from ...core.api import ConflictError, vault_language
 from ...inbox.api import Capture, CaptureTooLarge, MAX_FILE_BYTES, MAX_TEXT_BYTES
 from ...people.api import People
@@ -130,12 +129,16 @@ class Handler(BaseHTTPRequestHandler):
         if len(body) != length:
             raise ValueError("Передача прервалась до получения всех данных.")
         # A slow upload may span a directory swap or a profile revocation.
-        self._check_gateway()
+        self._check_vault()
         return body
 
-    def _check_gateway(self) -> None:
+    def _check_vault(self) -> None:
         if self.server.gateway is not None and (self.server.draining or not self.server.gateway.current()):
             raise ConflictError("Сеанс Gateway устарел. Откройте панель в новом сеансе.")
+        if self.api_path == "/api/work/stop" and self.server.work_control:
+            return  # The authenticated stop action doesn't access the vault.
+        if directory_binding(self.server.vault.root) != self.server.vault_binding:
+            raise ConflictError("Папка хранилища заменена. Перезапустите сервер для выбранного хранилища.")
 
     def _dispatch_post(self, path: str, params: dict[str, str], binding: str | None) -> None:
         capture_text = path == "/api/inbox/text"
@@ -299,7 +302,7 @@ class Handler(BaseHTTPRequestHandler):
         params = {key: values[0] for key, values in query.items()}
         document = path in ("/", "/about.html", "/guide") or path.startswith(("/source/", "/evidence/", "/original/", "/report-source/"))
         self.language = web_language.request_language(self.headers, params, self.server.vault_binding, self.server.language)
-        self._check_gateway()
+        self._check_vault()
         self.save_language = not post and document and params.get("lang") in web_language.LANGUAGES
         binding = self.headers.get("X-Brain-Vault")
         if binding is not None and binding != self.server.vault_binding:
@@ -326,7 +329,10 @@ class Handler(BaseHTTPRequestHandler):
         except ConflictError as error:
             self._send(409, {"error": str(error)})
         except FileNotFoundError:
-            self._send(404, {"error": "Карточка или хранилище больше не доступны."})
+            if not self.server.vault.root.is_dir():
+                self._send(404, {"error": "Хранилище недоступно. Проверьте, на месте ли его папка."})
+            else:
+                self._send(404, {"error": "Карточка или хранилище больше не доступны."})
         except (ValueError, UnicodeError) as error:
             self._send(400, {"error": str(error)})
         except (OSError, sqlite3.Error):
@@ -352,13 +358,14 @@ def server(root: str | Path, port: int = 8765, *, mode: str = "work", language: 
     if mode != "work":
         raise ValueError("Неизвестный режим оболочки.")
     vault = Workspace(root)
+    identity = directory_binding(vault.root)
     reader = WorkspaceQuery(root)
     people = People(root)
     httpd = VaultHTTPServer(("127.0.0.1", port), WorkHandler)
     httpd.daemon_threads = False  # server_close waits for accepted writes to finish.
     httpd.vault, httpd.reader = vault, reader
     httpd.people = people
-    httpd.vault_binding = hashlib.sha256(str(vault.root).encode()).hexdigest()
+    httpd.vault_binding = identity
     httpd.language = language or vault_language(vault.root)
     httpd.owner_panel = personalization_web.OwnerPanel()
     httpd.work_mode = True

@@ -206,6 +206,8 @@ class DailyPlanningTests(DailyHarness):
         metric = await self.call("okr_manage", action="criterion_resolve", **ids, date=_DATE, resolution="cancelled",
                                  reason="Сравнить в другой серии", revision=metric["revision"])
         self.assertEqual(metric["criteria"][0]["resolution"]["status"], "cancelled")
+        self.assertEqual(metric["criteria"][0]["resolution"]["actor"], "ai")
+        self.assertTrue(metric["criteria"][0]["resolution"]["ownerConfirmed"])
         for tool in ("okr_read", "okr_manage"):
             detail = await self.call(tool, action="criterion_show", **ids, history="measurements")
             self.assertEqual(detail["criterion"]["measurement"]["value"], "12")

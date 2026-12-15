@@ -20,8 +20,9 @@ from .common import (
 from .references import find_references
 
 
-def _remove_card(root: Path, path: Path, data: bytes, record: Record, *,
-                 destination: tuple[Path, bytes] | None = None) -> Path | None:
+def prepare_removal(
+    root: Path, path: Path, data: bytes, record: Record, *, destination: tuple[Path, bytes] | None = None,
+) -> tuple[list[tuple[Any, ...]], Path | None]:
     """Stage both archive copies before unlinking the originals under one journal."""
     kind, identifier = record["type"], record["id"]
     changes: list[tuple[Any, ...]] = []
@@ -37,9 +38,10 @@ def _remove_card(root: Path, path: Path, data: bytes, record: Record, *,
         changes.append((archived, None, state))
     changes.append((path, data, None))
     if state is not None:
-        changes.append((state_store.state_path(root, kind, identifier), state, None, path))
-    storage.publish_transaction(root, changes)
-    return archived
+        state_path = state_store.state_path(root, kind, identifier)
+        state_store.parse_state(root, state_path, state, expected_kind=kind, expected_id=identifier)
+        changes.append((state_path, state, None, path))
+    return changes, archived
 
 
 def archive_record(
@@ -93,7 +95,10 @@ def archive_record(
             new_target_path=target_path,
             rewrite_all_relative=True,
         )
-        archived_state = _remove_card(root, old_path, old_bytes, record, destination=(target_path, updated_bytes))
+        changes, archived_state = prepare_removal(
+            root, old_path, old_bytes, record, destination=(target_path, updated_bytes),
+        )
+        storage.publish_transaction(root, changes)
         if archived_state is not None:
             result["archivedState"] = archived_state.relative_to(root).as_posix()
         return result
@@ -136,5 +141,6 @@ def delete_record(
         if dry_run:
             result["blocked"] = bool(references and not force)
             return result
-        _remove_card(root, old_path, old_bytes, record)
+        changes, _ = prepare_removal(root, old_path, old_bytes, record)
+        storage.publish_transaction(root, changes)
         return result

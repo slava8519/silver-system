@@ -161,12 +161,13 @@ async function chooseSelection(ctx, id, proposal, keepFocus = false, entryKey = 
   const {view, stage, detailPlace} = ctx;
   if (ctx.savedRefresh) await ctx.savedRefresh;
   if (!view.isConnected || editorDialogOpen()) return;
+  const sequence = ++ctx.refreshVersion;
   if (id === ctx.selected && entryKey === ctx.selectedEntryKey && (ctx.detail || ctx.closed) && !proposal) return;
   const previous = ctx.selected;
-  const sequence = ++ctx.refreshVersion;
+  const current = () => view.isConnected && sequence === ctx.refreshVersion && !editorDialogOpen();
   try {
     const next = id ? await readDetail(ctx.ui.api, {id, data: ctx.plan, projectView: ctx.projectView, closed: ctx.closed, planId: ctx.planId}) : null;
-    if (!view.isConnected || sequence !== ctx.refreshVersion) return;
+    if (!current()) return;
     setSelected(ctx, id);
     if (id) ctx.inspectorTrigger = null;
     ctx.selectedEntryKey = entryKey;
@@ -193,7 +194,7 @@ async function chooseSelection(ctx, id, proposal, keepFocus = false, entryKey = 
     } else if (id && !keepFocus && window.matchMedia("(max-width: 600px)").matches) {
       detailPlace.querySelector("h2")?.focus({preventScroll: true});
     }
-  } catch (error) { reportError(ctx, error); }
+  } catch (error) { if (current()) reportError(ctx, error); }
 }
 
 async function activateRow(ctx, event, id, entryKey = null) {

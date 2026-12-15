@@ -6,6 +6,7 @@ from decimal import Decimal, localcontext
 from pathlib import Path
 from typing import Any, Sequence
 
+from ..people.visibility_api import require_shared_sources
 from ..core import brief, evidence, state_store, storage
 from ..work import api as plan_core
 from ..work.api import closed_metadata
@@ -60,10 +61,9 @@ def enrich_card(root: Path, card: dict[str, Any]) -> None:
             plan = service.planning.find("plan", card["planId"])[2]
         except FileNotFoundError:
             plan = None  # An independently opened result can outlive its period card.
-        active = plan is not None and closed_metadata(plan) is None
-        if active:
-            card["effectiveWeight"] = card.get("weight")
-        if plan is not None and active and plan_core.decisions(plan, root=root):
+        # A cancelled sibling can change the selected KR's effective weight
+        # even when there are no explicit exclusions on the plan.
+        if plan is not None and closed_metadata(plan) is None:
             board = service.board(plan["id"])
             parent = next((g for g in board["objectives"] if g["id"] == card["objectiveId"]), None)
             selected = next((kr for kr in parent["results"] if kr["id"] == card["id"]), None) if parent else None
@@ -77,6 +77,9 @@ def enrich_card(root: Path, card: dict[str, Any]) -> None:
             for task in card["tasks"]:
                 row = rows[task["id"]]
                 task.update(readiness=row["readiness"], revision=row["revision"])
+                for key in ("resolution", "excludedFromCalculation"):
+                    if key in row:
+                        task[key] = row[key]
                 exclusion = row.get("exclusion") or selected.get("exclusion")
                 if exclusion:
                     task["exclusion"] = exclusion
@@ -120,13 +123,10 @@ class Progress:
                 if task_id not in ids:
                     raise ValueError("Сначала свяжите эту задачу с ключевым результатом.")
                 key = ("task", task_id)
-                cancelled_ids = set()
-                for tid in ids:
-                    if tid == task_id:
-                        continue
-                    present_res, raw_res = state_store.get_domain(self.root, "task", tid, "resolution")
-                    if present_res and isinstance(raw_res, dict) and raw_res.get("status") == "cancelled":
-                        cancelled_ids.add(tid)
+                cancelled_ids = {
+                    task["id"] for _, _, task, _ in self.planning.entries("task", set(ids) - {task_id})
+                    if storage.validate_resolution(task.get("resolution")) == "cancelled"
+                }
                 other_weights = [
                     weights[("task", i)][1] for i in ids
                     if i != task_id and i not in cancelled_ids and ("task", i) in weights
@@ -193,6 +193,7 @@ class Progress:
             path, original, record, header = self.planning.find("task", task_id)
             if source is not None:
                 source, full_line = evidence.verify_source_line(self.root, source, allow_originals=True)
+                require_shared_sources(self.root, [source])
                 if kind == "fact" and (count is not None or not (manual and reason)):
                     check_readiness_fact(value, date, source["quote"], count=count, full_line=full_line)
             decision = {"value": value, "date": date, "kind": kind, "actor": actor, "ownerConfirmed": owner_confirmed,

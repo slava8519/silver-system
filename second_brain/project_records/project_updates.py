@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Collection, Iterable, Iterator, Mapping, Sequence
 
+from ..people.visibility_api import require_shared_sources
 from ..core.types import EvidenceRef, Record
 from ..core import archive_reader, evidence, state_store, storage
 from ..core.markdown_sections import FENCE, fenced_lines
@@ -84,7 +85,9 @@ def verify_source(root: Path, item: object, *, resolve: bool = False) -> Evidenc
         return evidence.resolve_source(root, item, allow_originals=True, bind_section=True)
     if not isinstance(item.get("quote"), str) or not item["quote"].strip():
         raise ValueError("Укажите точную цитату источника.")
-    return evidence.verify_source_line(root, item, allow_originals=True, bind_section=True)[0]
+    source, _ = evidence.verify_source_line(root, item, allow_originals=True, bind_section=True)
+    require_shared_sources(root, [source])
+    return source
 
 
 def _sources(root: Path, values: object, actor: str) -> list[EvidenceRef]:

@@ -373,6 +373,7 @@ def close_with_cascade(
             source=source,
             actor=actor,
             owner_confirmed=owner_confirmed,
+            dry_run=dry_run,
         )
         plan = cascade_close_plan.build_cascade_plan(
             root,

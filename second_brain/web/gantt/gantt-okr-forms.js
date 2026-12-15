@@ -3,49 +3,18 @@ import {randomRequestId} from "../shared/api.js";
 import {renderConflictAction} from "../shared/conflict.js";
 import {openEditorDialog} from "../shared/editor-dialog.js";
 
-// Each editor is built on demand so a board with many results keeps its reading view light.
-export function editor(ui, caption, submitText, build) {
-  const {node, button, notice} = ui;
-  const box = node("details", "okr-editor");
-  const summary = node("summary", "text-link", caption);
-  box.append(summary);
-  box.addEventListener("toggle", () => {
-    if (!box.open || box.querySelector("form")) return;
-    const form = node("form", "okr-form");
-    const save = build(form);
-    const status = node("div");
-    const submit = node("button", "button button-primary", submitText);
-    submit.type = "submit";
-    const cancel = button(uiText("Отмена"), "button button-secondary", () => {
-      box.open = false;
-      form.remove();
-      summary.focus();
-    });
-    const controls = node("div", "work-tools");
-    controls.append(submit, cancel);
-    form.append(controls, status);
-    box.append(form);
-    form.addEventListener("submit", async event => {
-      event.preventDefault();
-      if (submit.disabled) return;
-      submit.disabled = cancel.disabled = true;
-      status.replaceChildren();
-      try {
-        await save();
-      } catch (error) {
-        renderConflictAction(status, error, {
-          reloadLabel: uiText("Перечитать данные"),
-          buttonClass: "button button-secondary",
-          onReload: () => ui.go(location.hash),
-          noticeFn: notice,
-          buttonFn: button
-        });
-      } finally {
-        submit.disabled = cancel.disabled = false;
-      }
-    });
+// Keep unsaved inputs out of the board's replaceable DOM. The shared
+// editor guards navigation and closes only once the write is acknowledged.
+export function editor(ui, caption, submitText, build, done, context = "") {
+  const trigger = ui.button(caption, "okr-editor button button-secondary", () => {
+    actionDialog(ui, caption, context, trigger, submitText, form => {
+      form.classList.add("okr-form");
+      const save = build(form);
+      return {focus:form.querySelector("input,select,textarea"), save};
+    }, done, uiText("Перечитать данные"));
   });
-  return box;
+  trigger.setAttribute("aria-haspopup", "dialog");
+  return trigger;
 }
 
 export function field(ui, form, title, name, type = "text") {
@@ -61,11 +30,11 @@ export function planEditor(ui, done) {
   return editor(ui, uiText("Создать план периода"), uiText("Создать план"), form => {
     const title = field(ui, form, uiText("Название плана или периода"), "title");
     const requestId = randomRequestId();
-    return async () => done(await ui.api("plan/create", {title: title.value.trim(), requestId}));
-  });
+    return () => ui.api("plan/create", {title: title.value.trim(), requestId});
+  }, done);
 }
 
-export function objectiveEditor(ui, planId, directions, done) {
+export function objectiveEditor(ui, planId, directions, done, planTitle) {
   return editor(ui, uiText("Добавить цель"), uiText("Создать цель"), form => {
     const title = field(ui, form, uiText("Формулировка цели"), "title");
     const direction = ui.node("select");
@@ -76,10 +45,10 @@ export function objectiveEditor(ui, planId, directions, done) {
     if (directions.length === 1) direction.value = directions[0].id;
     form.append(ui.labelled(uiText("Направление цели"), direction));
     const requestId = randomRequestId();
-    return async () => done(await ui.api("plan/objective/create", {
+    return () => ui.api("plan/objective/create", {
       planId, title: title.value.trim(), direction: direction.value, requestId
-    }));
-  });
+    });
+  }, done, planTitle);
 }
 
 export const taskScope = row => row.projectTitle || row.directionTitle || row.project || row.direction || "";
@@ -98,10 +67,16 @@ function taskPicker(ui, form, rows, multiple) {
   picked.setAttribute("aria-live", "polite");
   group.append(list, pages, picked);
   form.append(group);
+  // Filtering replaces the checkbox nodes. Keep the actual selection in
+  // the dialog's dirty check even when every selected row is off screen.
+  const selection = node("input");
+  selection.type = "hidden";
+  group.append(selection);
   const selected = new Set();
   let offset = 0;
   const size = 15;
   function tally() {
+    selection.value = [...selected].join("\n");
     picked.textContent = selected.size ? uiText("Выбрано: ") + counted(selected.size, [uiText("задача"),uiText("задачи"),uiText("задач")]) : "";
   }
   function draw() {
@@ -142,7 +117,7 @@ function taskPicker(ui, form, rows, multiple) {
   return selected;
 }
 
-export function resultEditor(ui, objectives, tasks, done) {
+export function resultEditor(ui, objectives, tasks, done, planTitle) {
   return editor(ui, uiText("Добавить ключевой результат"), uiText("Создать результат"), form => {
     const objective = ui.node("select");
     objective.name = "objectiveId";
@@ -161,11 +136,11 @@ export function resultEditor(ui, objectives, tasks, done) {
     form.append(metrics);
     const selected = taskPicker(ui, form, tasks, true);
     const requestId = randomRequestId();
-    return async () => done(await ui.api("plan/okr/create", {
+    return () => ui.api("plan/okr/create", {
       objectiveId: objective.value, title: title.value.trim(), ...(unit.value.trim() ? {unit: unit.value.trim()} : {}), ...(target.value.trim() ? {target: target.value.trim()} : {}),
       taskIds: [...selected], requestId
-    }));
-  });
+    });
+  }, done, planTitle);
 }
 
 export function linkEditor(ui, result, tasks, done) {
@@ -174,9 +149,9 @@ export function linkEditor(ui, result, tasks, done) {
     return async () => {
       const [taskId] = selected;
       if (!taskId) throw new Error(uiText("Выберите задачу для этого результата."));
-      await done(await ui.api("plan/okr/link", {id: result.id, taskId, revision: result.revision}));
+      return ui.api("plan/okr/link", {id: result.id, taskId, revision: result.revision});
     };
-  });
+  }, done, result.title);
 }
 
 export function assignmentEditor(ui, card, options) {
@@ -197,12 +172,12 @@ export function assignmentEditor(ui, card, options) {
     return async () => {
       const objective = objectives.find(row => row.id === select.value);
       await ui.api("plan/okr/assign", {id: card.id, objectiveId: objective.id, revision: card.revision});
-      ui.go("#okr?" + new URLSearchParams({plan: objective.planId}));
+      return objective.planId;
     };
-  });
+  }, plan => ui.go("#okr?" + new URLSearchParams({plan})), card.title);
 }
 
-function actionDialog(ui, caption, context, trigger, submitLabel, build, done) {
+function actionDialog(ui, caption, context, trigger, submitLabel, build, done, reloadLabel = uiText("Перечитать карточку")) {
   const form = ui.node("form", "gantt-form dialog-form");
   const {focus, save} = build(form);
   const submit = ui.node("button", "button button-primary", submitLabel);
@@ -216,7 +191,7 @@ function actionDialog(ui, caption, context, trigger, submitLabel, build, done) {
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (submit.disabled) return;
-    submit.disabled = true;
+    form.inert = submit.disabled = true;
     errors.replaceChildren();
     try {
       const saved = await save();
@@ -228,13 +203,14 @@ function actionDialog(ui, caption, context, trigger, submitLabel, build, done) {
       }
     } catch (error) {
       renderConflictAction(errors, error, {
-        reloadLabel: uiText("Перечитать карточку"),
+        reloadLabel,
         buttonClass: "text-link",
         onReload: () => dialog.requestClose(() => ui.go(location.hash)),
         noticeFn: ui.notice,
         buttonFn: ui.button
       });
-    } finally { submit.disabled = false; }
+      errors.scrollIntoView({block: "nearest"});
+    } finally { form.inert = submit.disabled = false; }
   });
 }
 

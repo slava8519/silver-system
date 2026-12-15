@@ -11,7 +11,7 @@ from ..core import state_store, storage
 from ..core.originals import bytes_digest
 from ..core.types import Record
 from .inbox import Inbox, KINDS, VISIBILITY
-from .event_sources import event_sources
+from .event_sources import event_sources, verify_event_visibility
 from .inbox_markers import (
     legacy_applied_inbox_events as legacy_applied_inbox_events,
     replayed, save_marked_state, validate_applied_inbox_events as validate_applied_inbox_events,
@@ -249,6 +249,8 @@ class Routing:
 
     def validate_person(self, action: Mapping[str, Any]) -> None:
         rule = self._policy(action)
+        if action.get("personal") and action.get("visibility") != "personal":
+            raise ValueError("Для личного факта укажите личную видимость.")
         if action.get("visibility") not in rule["person_visibilities"]:
             raise ValueError("Правило направления не разрешает такой доступ к факту о человеке.")
         fact_kind = action.get("fact_kind")
@@ -384,7 +386,7 @@ class Routing:
     ) -> dict[str, Any]:
         """Update next_step on a direction card under the vault write lock."""
         field = action.get("field")
-        if field != "next_step" or action.get("visibility", "shared") != "shared":
+        if field != "next_step" or action.get("personal") or action.get("visibility", "shared") != "shared":
             raise ValueError("Для направления из Inbox можно обновлять только общедоступное поле next_step.")
         direction_id, value = action.get("direction"), action.get("value")
         quote, line = action.get("quote"), action.get("line")
@@ -397,6 +399,7 @@ class Routing:
         evidence = Inbox(self.root).evidence(source_id, line)
         if quote not in evidence["text"]:
             raise ValueError("Цитата не совпадает со строкой оригинала.")
+        verify_event_visibility(self.root, [{"path": evidence["path"], "id": source_id, "line": line, "quote": quote}])
         path = storage.find_record(self.root, direction_id)
         before = path.read_bytes()
         record, header = storage.parse_record(path, before)
@@ -446,7 +449,7 @@ class Routing:
     ) -> dict[str, Any]:
         """Caller holds the vault write lock, including while checking the rule revision."""
         field = action.get("field")
-        if field not in storage.STATE_FIELDS or action.get("visibility", "shared") != "shared":
+        if field not in storage.STATE_FIELDS or action.get("personal") or action.get("visibility", "shared") != "shared":
             raise ValueError("Укажите общедоступное поле проекта.")
         project_id, value = action.get("project"), action.get("value")
         quote, line = action.get("quote"), action.get("line")
@@ -459,6 +462,7 @@ class Routing:
         evidence = Inbox(self.root).evidence(source_id, line)
         if quote not in evidence["text"]:
             raise ValueError("Цитата не совпадает со строкой оригинала.")
+        verify_event_visibility(self.root, [{"path": evidence["path"], "id": source_id, "line": line, "quote": quote}])
         path = storage.find_record(self.root, project_id)
         before = path.read_bytes()
         record, header = storage.parse_record(path, before)

@@ -7,6 +7,7 @@ import re
 from typing import Any, Mapping, Sequence
 import uuid
 
+from ..people.visibility_api import require_shared_sources
 from ..core import entry_matcher, state_store, storage
 from ..core.event_calendar import remap_event_basis
 from ..core.evidence import require_event_date, verify_sources
@@ -354,6 +355,7 @@ def _entry_sources(
         sources: list[dict[str, Any]] = [{k: v for k, v in src.items() if k != "href"} for src in previous["sources"]]
     else:
         sources = [dict(src) for src in verify_sources(root, data.get("sources", []), allow_originals=True)]
+        require_shared_sources(root, sources)
     if actor == "ai" and not sources:
         raise ValueError("Для записи ИИ требуется ссылка на строку источника.")
     return sources

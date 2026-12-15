@@ -468,7 +468,8 @@ def _expand_single_action(
         anchor_adjustments.append({"requested": raw_action.get("line") or raw_action.get("line_start"), "resolved": line_num, "kind": kind})
     if mismatch is not None and kind not in ("context", "triage"):
         anchor_mismatches.append({"line": line_num, "kind": kind, "reason": mismatch})
-        return [{"kind": "triage", "line": line_num, "quote": quote, "reason": f"{mismatch} Требуется проверка владельца."}]
+        return [{"kind": "triage", "line": line_num, "quote": quote, "reason": f"{mismatch} Требуется проверка владельца.",
+                 **{k: raw_action[k] for k in ("personal", "visibility") if k in raw_action}}]
 
     if kind == "context" and "same_as" in raw_action:
         if mismatch or raw_action.get("visibility", "shared") != "shared":
@@ -483,7 +484,8 @@ def _expand_single_action(
         reason = raw_action.get("reason")
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("Для triage укажите причину (reason).")
-        return [{"kind": "triage", "line": line_num, "quote": quote, "reason": reason.strip()}]
+        return [{"kind": "triage", "line": line_num, "quote": quote, "reason": reason.strip(),
+                 **{k: raw_action[k] for k in ("personal", "visibility") if k in raw_action}}]
 
     if kind == "project_event":
         raw_target = raw_action.get("target") or raw_action.get("project")
@@ -503,6 +505,7 @@ def _expand_single_action(
         if kind == "direction":
             act["field"] = raw_action.get("field") or "next_step"
             act["value"] = raw_action.get("value")
+            act.update({k: raw_action[k] for k in ("personal", "visibility") if k in raw_action})
         else:
             for opt in ("text", "date", "date_basis", "reported_on", "reported_basis", "summary", "sources",
                         "fact_key", "targets", "personal", "visibility"):
@@ -531,6 +534,7 @@ def _expand_single_action(
         if kind == "project":
             act["field"] = raw_action.get("field")
             act["value"] = raw_action.get("value")
+            act.update({k: raw_action[k] for k in ("personal", "visibility") if k in raw_action})
         else:
             for opt in ("text", "date", "date_basis", "reported_on", "reported_basis", "summary", "sources",
                         "fact_key", "targets", "personal", "visibility"):
@@ -554,7 +558,7 @@ def _expand_single_action(
             "rule_revision": d_info["rule_revision"],
             "person": person_choice,
             "fact_kind": raw_action.get("fact_kind") or "fact",
-            "visibility": raw_action.get("visibility") or "shared",
+            "visibility": "personal" if raw_action.get("personal") else raw_action.get("visibility", "shared"),
             "line": line_num,
             "quote": quote,
         }]

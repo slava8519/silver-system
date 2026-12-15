@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import re
-from typing import Any, Mapping, Sequence, cast
+from typing import Any, Mapping, Sequence
 import uuid
 
 from ..core import entry_matcher, link_sections, state_store, storage
 from ..core.markdown_sections import fenced_lines
+from ..core.markers import format_marker as format_marker, parse_markup as parse_markup
 
 
 FACT_KINDS: dict[str, str] = {"role": "Роль", "fact": "Факт", "observation": "Наблюдение"}
@@ -60,24 +61,6 @@ def fact_id(person_id: str, source_id: str, fact: Mapping[str, Any]) -> str:
         "second-brain/fact", person_id, source_id, fact["kind"], fact["direction"],
         fact["line"], fact["quote"] if "quote" in fact else fact["text"],
     ])
-
-
-def format_marker(prefix: str, fields: Mapping[str, Any]) -> str:
-    content = json.dumps(fields, ensure_ascii=False, separators=(",", ":"))
-    # The source text is allowed to contain literal HTML comment delimiters.
-    return prefix + content.replace("<", "\\u003c").replace(">", "\\u003e") + " -->"
-
-
-def parse_markup(line: str, prefix: str) -> dict[str, Any]:
-    if not line.endswith(" -->"):
-        raise ValueError("Повреждена служебная строка в карточке человека.")
-    try:
-        fields = json.loads(line[len(prefix):-4])
-    except ValueError:
-        fields = None
-    if not isinstance(fields, dict):
-        raise ValueError("Не удалось прочитать служебную строку в карточке человека.")
-    return cast("dict[str, Any]", fields)
 
 
 def _infer_root_and_dir(record: Mapping[str, Any] | None, root: Path | str | None = None) -> tuple[Path | None, str]:

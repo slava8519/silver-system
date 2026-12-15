@@ -49,9 +49,9 @@ export function criterionEditor(ui, result, done) {
     return async () => {
       const payload = {id: result.id, revision: result.revision, requestId, title: title.value.trim(), kind: kind.value};
       if (kind.value === "numeric") Object.assign(payload, {unit: unit.value.trim(), operator: operator.value, target: target.value.trim(), primary: Boolean(primary?.checked)});
-      await ui.api("plan/okr/criterion", payload); await done(uiText("Критерий добавлен."), "criteria");
+      await ui.api("plan/okr/criterion", payload);
     };
-  });
+  }, () => done(uiText("Критерий добавлен."), "criteria"), result.title);
 }
 
 export function observationEditor(ui, result, done) {
@@ -84,9 +84,8 @@ export function observationEditor(ui, result, done) {
         date: date.value, source: selectedSource(), revision: result.revision};
       if (!legacy) Object.assign(payload, {criterionId: criterion.value, baseline: !baseline.disabled && baseline.checked});
       await ui.api(legacy ? "plan/okr/measure" : "plan/okr/observe", payload);
-      await done(uiText("Проверка сохранена."), "criteria");
     };
-  });
+  }, () => done(uiText("Проверка сохранена."), "criteria"), result.title);
 }
 
 export function thresholdEditor(ui, result, done) {
@@ -103,9 +102,8 @@ export function thresholdEditor(ui, result, done) {
     criterion.addEventListener("change", fill); fill();
     return async () => {
       await ui.api("plan/okr/criterion-target", {id: result.id, criterionId: criterion.value, revision: result.revision, operator: operator.value, target: target.value.trim()});
-      await done(uiText("Порог сохранён."), "criteria");
     };
-  });
+  }, () => done(uiText("Порог сохранён."), "criteria"), result.title);
 }
 
 export function weightEditor(ui, result, rows, done) {
@@ -121,12 +119,12 @@ export function weightEditor(ui, result, rows, done) {
     return async () => {
       const data = {id: result.id, weight: remove.checked ? null : weight.value.trim(), revision: result.revision};
       if (item.value !== "kr") data.taskId = item.value;
-      await ui.api("plan/okr/weight", data); await done(uiText("Вес сохранён."), "initiatives");
+      await ui.api("plan/okr/weight", data);
     };
-  });
+  }, () => done(uiText("Вес сохранён."), "initiatives"), result.title);
 }
 
-export function readinessEditor(ui, rows, done, resultId, planId) {
+export function readinessEditor(ui, rows, done, resultId, planId, resultTitle) {
   const available = rows.filter(row => !row.missing && row.revision);
   if (!available.length) return null;
   return editor(ui, uiText("Обновить готовность"), uiText("Сохранить готовность"), form => {
@@ -167,9 +165,9 @@ export function readinessEditor(ui, rows, done, resultId, planId) {
         if (!completed.value || !total.value) throw new Error(uiText("Для счётчика укажите оба числа."));
         data.count = [Number(completed.value), Number(total.value)];
       }
-      await ui.api("plan/okr/readiness", data); await done(uiText("Готовность обновлена."), "initiatives");
+      await ui.api("plan/okr/readiness", data);
     };
-  });
+  }, () => done(uiText("Готовность обновлена."), "initiatives"), resultTitle);
 }
 
 export function relationsEditor(ui, result, rows, options, done) {
@@ -196,7 +194,6 @@ export function relationsEditor(ui, result, rows, options, done) {
     return async () => {
       if (action.value === "unlink") await ui.api("plan/okr/unlink", {id:result.id,taskId:record.value,revision:result.revision});
       else await ui.api("plan/okr/context", {id:result.id,projectId:record.value,present:action.value === "add",revision:result.revision});
-      await done(uiText("Связи обновлены."),"initiatives");
     };
-  });
+  }, () => done(uiText("Связи обновлены."), "initiatives"), result.title);
 }

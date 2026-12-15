@@ -8,6 +8,7 @@ import time
 from typing import Any, Mapping
 
 from . import batch, inbox, inbox_chunk_budget, inbox_chunk_plan, inbox_chunk_session, inbox_core
+from .receipt_visibility import response_mask
 from ..core import storage
 
 
@@ -406,4 +407,8 @@ def apply_chunk(
         "default_context": default_context,
         "actions": expanded["expanded_actions"],
     })
+    if expanded["resolved_suggestions"] or expanded["anchor_mismatches"]:
+        protected = response_mask(root, digest)
+        for key in ("resolved_suggestions", "anchor_mismatches"):
+            expanded[key] = [item for item in expanded[key] if protected is not None and item["line"] not in protected]
     return _format_apply_response(chunk_id, win_start, win_end, batch_result, expanded)

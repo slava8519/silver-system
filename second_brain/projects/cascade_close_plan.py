@@ -7,6 +7,7 @@ from datetime import date as date_cls
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from ..people.visibility_api import require_shared_sources
 from ..core import (
     evidence,
     state_store,
@@ -38,6 +39,7 @@ def prepare_resolution_request(
     source: Mapping[str, Any] | None,
     actor: str,
     owner_confirmed: bool,
+    dry_run: bool = False,
 ) -> tuple[str, str, str | None, EvidenceRef | None]:
     status = storage.validate_resolution(resolution)
     if status is None:
@@ -51,11 +53,12 @@ def prepare_resolution_request(
             raise ValueError("Для приёмки заказчиком (accepted_by_stakeholder) нужна ссылка на источник решения.")
         if not clean_reason:
             raise ValueError("Для приёмки заказчиком (accepted_by_stakeholder) укажите краткое основание решения.")
-    elif source is None and not (clean_reason and (actor == "manual" or owner_confirmed)):
+    elif source is None and not (clean_reason and (dry_run or actor == "manual" or owner_confirmed)):
         raise ValueError("Укажите источник решения или пояснение с подтверждением владельца.")
     checked_source: EvidenceRef | None = None
     if source is not None:
         checked_source, _ = evidence.verify_source_line(root, dict(source), allow_originals=True)
+        require_shared_sources(root, [checked_source])
     return status, res_date, clean_reason, checked_source
 
 
@@ -105,12 +108,18 @@ def _load_snapshot(
             tasks_by_project[str(t_rec["project"])].append(tid)
 
     all_projects: dict[str, ProjectEntry] = {}
-    for p_path in storage.iter_markdown_paths(root, folders=(storage.KINDS["project"],)):
-        p_raw = p_path.read_bytes()
+    pending = storage.previous_versions(root)
+    for p_path in storage.versioned_paths(root, storage.KINDS.values(), pending):
+        if p_path not in pending and not storage.header_has(storage.read_header(p_path), b"type:", "project"):
+            continue
+        p_raw = storage.read_version(p_path, pending)
         try:
             p_rec, p_hdr = storage.parse_record(p_path, p_raw, kinds=("project",))
         except storage.UnmanagedMarkdown:
             continue
+        if p_rec["id"] in all_projects:
+            original = all_projects[p_rec["id"]][0]
+            raise storage.ConflictError(storage.duplicate_message([original.relative_to(root), p_path.relative_to(root)]))
         state_store.apply_revision(root, p_rec)
         all_projects[p_rec["id"]] = (p_path, p_raw, p_rec, p_hdr)
     return all_tasks, tasks_by_project, all_projects
@@ -170,6 +179,8 @@ def _resolve_kr_target(
 ) -> dict[str, Any]:
     kr_entry = kr_svc.find(target_id)
     kr_path, _, kr_rec, _ = kr_entry
+    if kr_rec.get("objective_id"):
+        kr_svc.active_plan(kr_svc.objective(kr_rec["objective_id"])["planId"])
     if revision is not None and kr_rec["revision"] != revision:
         raise storage.ConflictError("Ключевой результат изменился. Перечитайте его перед закрытием.")
     target_summary = {

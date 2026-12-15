@@ -391,8 +391,8 @@ def task_set_resolution(root: Path, args: dict[str, Any]) -> dict[str, Any]:
         date=optional_str(args, "date"),
         reason=optional_str(args, "reason"),
         source=source,
-        actor=optional_str(args, "actor") or "manual",
-        owner_confirmed=optional_bool(args, "owner_confirmed", True),
+        actor=optional_str(args, "actor") or "ai",
+        owner_confirmed=optional_bool(args, "owner_confirmed", False),
         revision=optional_str(args, "revision"),
     )
 

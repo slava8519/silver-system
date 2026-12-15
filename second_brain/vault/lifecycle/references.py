@@ -22,6 +22,7 @@ from ...core.api import note_references
 from .common import (
     ALL_CARD_FOLDERS,
     LINKS_WITH_WIKI,
+    NAVIGATION_SOURCES,
     extract_heading,
     iter_md_files,
     locate_card_in_vault,
@@ -346,7 +347,7 @@ def _scan_file_references(
 
 
 def find_references(root: Path, record_id: str) -> list[dict[str, Any]]:
-    """Scan managed vault folders and Settings/Owner.md for incoming references to record_id."""
+    """Scan cards, reports, navigation pages, settings, templates and the owner profile."""
     root = vault_root(root)
     record_id = validate_single_line(record_id, "ID записи")
     with storage.vault_lock(root, write=False):
@@ -357,7 +358,7 @@ def find_references(root: Path, record_id: str) -> list[dict[str, Any]]:
         target_rel = target_path.relative_to(root).as_posix() if target_path is not None else None
 
         references: list[dict[str, Any]] = []
-        for src_path in iter_md_files(root, (*ALL_CARD_FOLDERS, "Reports")):
+        for src_path in iter_md_files(root, (*ALL_CARD_FOLDERS, "Reports", *NAVIGATION_SOURCES)):
             if target_path is not None and (src_path == target_path or os.path.samefile(src_path, target_path)):
                 continue
             item = _scan_file_references(root, src_path, record_id, target_rel, target_path)

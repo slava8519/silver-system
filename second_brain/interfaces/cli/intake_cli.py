@@ -96,11 +96,17 @@ def _page_options(parser: ArgumentParser) -> None:
     parser.add_argument("--offset", type=brief.offset, default=0)
 
 
-def excerpt_page(page: dict[str, Any], column: int) -> dict[str, Any]:
+def excerpt_page(root: Path, page: dict[str, Any], column: int) -> dict[str, Any]:
+    from ...search.api import PRIVATE_MARKER, private_source_lines
+
     if column < 1:
         raise ValueError("Нумерация символов начинается с 1.")
     offset = column - 1
+    protected = private_source_lines(root, page["revision"])
     for line in page["lines"]:
+        if line["n"] in protected:
+            line.update(text=PRIVATE_MARKER, redacted=True)
+            continue
         text = line["text"]
         line["text"] = text[offset:offset + brief.EXCERPT_LENGTH]
         if offset:
@@ -166,11 +172,11 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
     if args.command == "inbox":
         return brief.page(Inbox(root).list_items(), args.limit, args.offset)
     if args.command == "inbox-read":
-        return excerpt_page(Inbox(root).preview(args.path, args.start, args.limit), args.column)
+        return excerpt_page(root, Inbox(root).preview(args.path, args.start, args.limit), args.column)
     if args.command == "original":
         inbox = Inbox(root)
         read = inbox.remaining if args.remaining else inbox.original
-        return excerpt_page(read(args.source_id, args.start, args.limit), args.column)
+        return excerpt_page(root, read(args.source_id, args.start, args.limit), args.column)
     if args.command == "inbox-process":
         person = {"id": args.person} if args.person else {"name": args.new_person, "new": True}
         if args.person_key or args.person_alias:

@@ -162,6 +162,44 @@ test("team-context handles renderPager integration, teamAction 409 conflict, tea
   }
 });
 
+test("a late person correction response cannot erase newer changes from a reopened card", async () => {
+  const session = createMemoryStorage();
+  const {doc, cleanup} = installDOM({sessionStorage:session});
+  try {
+    let resolve;
+    const api = async route => {
+      if (route === "person/correct") return new Promise(done => { resolve = done; });
+      return {id:"p", name:"Test", revision:"v1", facts:[{id:"f", kind:"fact", visibility:"shared", text:"Before", line:2}]};
+    };
+    const ui = makeUI(doc, {api});
+    const state = {correctionDrafts:new Map(), getLastSave:() => null};
+    const view = doc.createElement("div");
+    doc.body.append(view);
+    async function open() {
+      view.replaceChildren();
+      await openPersonPage(ui, state, () => {}, view, {
+        id:"p", params:new URLSearchParams(), vault:"V", binding:"b", directions:[]
+      });
+    }
+    await open();
+    view.querySelector(".edit-person-fact").click();
+    const form = view.querySelector("form.fact-correction");
+    form.querySelector("textarea").value = "Submitted";
+    form.querySelector("textarea").dispatch("input");
+    const saving = form.trigger("submit");
+    await open();
+    const input = view.querySelector("textarea");
+    input.value = "More recent";
+    input.dispatch("input");
+    resolve({});
+    await saving;
+    await open();
+    assert.equal(view.querySelector("textarea")?.value, "More recent");
+    const key = "second-brain:person-correction:" + JSON.stringify(["b", "p", false, null]);
+    assert.equal(JSON.parse(session.getItem(key)).text, "More recent");
+  } finally { cleanup(); }
+});
+
 test("openPersonPage and renderPersonTeams restore sessionStorage draft, handle 409 conflict, and render lastSave banner", async () => {
   const session = createMemoryStorage();
   const {doc, cleanup} = installDOM({sessionStorage: session});
@@ -234,7 +272,10 @@ test("openPersonPage and renderPersonTeams restore sessionStorage draft, handle 
     assert.equal(corrForm.querySelector("textarea").value, "Черновик правки");
 
     // 409 conflict displays server text + resume button; retrying clears draft
-    await corrForm.trigger("submit");
+    const save = corrForm.trigger("submit");
+    assert.equal(corrForm.inert, true);
+    await save;
+    assert.equal(corrForm.inert, false);
     assert.ok(corrForm.querySelector("blockquote").textContent.includes("Обновлённый текст"));
     corrForm.querySelector(".editor-feedback button").click();
     await corrForm.trigger("submit");

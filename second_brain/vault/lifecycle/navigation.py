@@ -13,12 +13,11 @@ from urllib.parse import unquote, urlsplit
 from ...core import state_store, storage
 from ...core.markdown_sections import prose_lines
 from ...planning import api as planning
-from .common import LINKS_WITH_WIKI, iter_md_files, parse_any_card, split_frontmatter
+from .common import LINKS_WITH_WIKI, NAVIGATION_SOURCES, iter_md_files, parse_any_card, split_frontmatter
 
 
 _PUBLIC = (*storage.KINDS.values(), "Tasks", "Plans", "Reports")
-_SCOPE = (*_PUBLIC, *(f"Archive/{name}" for name in _PUBLIC), "Settings/Templates",
-          "Settings/Intake", "Settings/Formats", "Home.md", "Start-Here.md",
+_SCOPE = (*_PUBLIC, *(f"Archive/{name}" for name in _PUBLIC), *NAVIGATION_SOURCES,
           "Sources/Processed", "Archive/Migration/Catalog")
 _FIELD = re.compile(r'^\s*(?:path|link|file|target):\s*(.+?)\s*$', re.IGNORECASE)
 _EXAMPLE = re.compile(r"\{[^{}]+\}|<%.*?%>|<[^<>]+>|\$\{.+?\}")

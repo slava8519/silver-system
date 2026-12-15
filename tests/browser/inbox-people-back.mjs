@@ -84,6 +84,9 @@ try {
       if (names[0] === "Тестовый участник 24") {
         await evaluate('document.querySelector(".edit-person-fact").click()');
         await evaluate('var editor=document.querySelector(".fact-correction textarea"); editor.value="Сверяет обложки."; editor.dispatchEvent(new Event("input"))');
+        const vault = await (await fetch(origin + "/api/planning-vault")).json();
+        const key = await evaluate('Object.keys(sessionStorage).find(key=>key.startsWith("second-brain:person-correction:"))');
+        assert.equal(JSON.parse(key.slice("second-brain:person-correction:".length))[0], vault.binding);
         await evaluate('document.querySelector(".person-fact a[href^=\'/evidence/\']").click()');
         await until('location.pathname.startsWith("/evidence/")');
         await evaluate('history.back()');

@@ -172,12 +172,7 @@ def vault_lock(root: str | Path, *, write: bool) -> Iterator[None]:
     # A separate lock inode survives replacement of the record; the OS releases
     # the lock on process exit, even if the process is killed.
     lock = inside_vault(root, ".second-brain.lock")
-    held = getattr(HELD_LOCKS, "paths", {})
-    if lock in held:
-        if write and not held[lock]:
-            raise RuntimeError("Нельзя изменять карточку во время чтения.")
-        yield
-        return
+    held = getattr(HELD_LOCKS, "files", {})
     mode = os.O_CREAT | os.O_RDWR if write else os.O_RDONLY
     try:
         fd = os.open(lock, mode | getattr(os, "O_NOFOLLOW", 0), 0o600)
@@ -189,16 +184,25 @@ def vault_lock(root: str | Path, *, write: bool) -> Iterator[None]:
         return
     locked_nt = False
     try:
+        # A relative path, symlink to the vault or different spelling on APFS
+        # can address a lock we already hold. Locking it twice can deadlock.
+        info = os.fstat(fd)
+        key = (info.st_dev, info.st_ino) if info.st_ino else lock.resolve()
+        if key in held:
+            if write and not held[key]:
+                raise RuntimeError("Нельзя изменять карточку во время чтения.")
+            yield
+            return
         if os.name == "nt":
             _win_lock(fd, write=write)
             locked_nt = True
         else:
             import fcntl
             fcntl.flock(fd, fcntl.LOCK_EX if write else fcntl.LOCK_SH)
-        HELD_LOCKS.paths = {**held, lock: write}
+        HELD_LOCKS.files = {**held, key: write}
         yield
     finally:
-        HELD_LOCKS.paths = held
+        HELD_LOCKS.files = held
         if locked_nt:
             with suppress(OSError):
                 _win_unlock(fd)
@@ -208,6 +212,8 @@ def vault_lock(root: str | Path, *, write: bool) -> Iterator[None]:
 def replace_bytes(path: Path, before: bytes | None, after: bytes) -> None:
     """Atomically publish a new file or replace a known, unchanged version."""
     if before == after:
+        if path.is_symlink() or not path.is_file() or path.read_bytes() != before:
+            raise ConflictError("Файл изменился. Перечитайте его.")
         return
     with staged_write(path, after) as staged:
         if before is None:
@@ -353,7 +359,7 @@ def tx_allowed_path(rel: Path) -> bool:
         return True
     if rel.suffix.lower() != ".md":
         return False
-    if rel.parts[0] in _TX_CARD_ROOTS or rel.parts[0] == "Settings" or rel.as_posix() == "Home.md":
+    if rel.parts[0] in _TX_CARD_ROOTS or rel.parts[0] == "Settings" or rel.as_posix() in ("Home.md", "Start-Here.md"):
         return True
     if rel.parts[:2] in (("Archive", "Tasks"), ("Archive", "ProjectHistory"), ("Archive", "DirectionHistory")):
         return True
@@ -409,11 +415,15 @@ def previous_versions(root: str | Path) -> dict[Path, tuple[bytes | None, str | 
     return tx_read_journal(root)[0]
 
 
-def recover_files(root: str | Path, replace_bytes: ReplaceBytes) -> None:
+def recover_files(
+    root: str | Path, replace_bytes: ReplaceBytes, *, untouched: set[Path] | None = None,
+) -> None:
     """Restore only our published bytes. Leave an external editor's version intact."""
     versions, paired = tx_read_journal(root)
     if not versions:
         return
+    if untouched:
+        versions = {path: version for path, version in versions.items() if path not in untouched}
     external = []
     external_paths = set()
 
@@ -454,8 +464,9 @@ def recover_files(root: str | Path, replace_bytes: ReplaceBytes) -> None:
     for path, (before, after_hash) in versions.items():
         if path in paired:
             # If the paired Markdown card kept our new version plus an owner's external edit,
-            # keep its matching structured state on the same generation too.
-            if paired[path] in external_paths:
+            # keep its matching structured state too. A deleted state has no new
+            # generation: restore its history even if an editor recreated the card.
+            if after_hash is not None and paired[path] in external_paths:
                 continue
             _restore_one(path, before, after_hash)
     tx_journal(root).unlink()
@@ -483,6 +494,15 @@ def publish_files(root: str | Path, changes: Sequence[tuple[Any, ...]], replace_
             raise ValueError(f"Недопустимый путь для транзакционной записи: {rel.as_posix()}")
         if before is None and after is None:
             continue
+        # A journal is also used after a crash. Only describe a verified starting
+        # generation, otherwise rollback can mistake another writer's identical
+        # file for our own creation, update or deletion.
+        inside_vault(root, rel)
+        if before is None:
+            if path.exists():
+                raise ConflictError("Файл уже создан. Перечитайте его.")
+        elif not path.is_file() or path.read_bytes() != before:
+            raise ConflictError("Файл изменился. Перечитайте его.")
         if path in paths:
             raise ValueError(f"Файл указан в транзакции дважды: {rel}")
         paths.add(path)
@@ -504,18 +524,30 @@ def publish_files(root: str | Path, changes: Sequence[tuple[Any, ...]], replace_
     if not entries:
         return
     replace_bytes(journal, None, json.dumps(entries, ensure_ascii=False).encode())
+    untouched = paths
     try:
         for path, before, after in normalized:
             if after is None:
                 if path.is_symlink() or not path.is_file() or path.read_bytes() != before:
                     raise ConflictError("Файл изменился. Перечитайте его.")
-                path.unlink()
+                untouched.remove(path)
+                try:
+                    path.unlink()
+                except FileNotFoundError:
+                    untouched.add(path)
+                    raise
             else:
                 path.parent.mkdir(parents=True, exist_ok=True)
-                replace_bytes(path, before, after)
+                untouched.remove(path)
+                try:
+                    replace_bytes(path, before, after)
+                except ConflictError:
+                    # The conditional replacement did not publish anything.
+                    untouched.add(path)
+                    raise
         journal.unlink()
     except BaseException:
-        recover_files(root, replace_bytes)
+        recover_files(root, replace_bytes, untouched=untouched)
         raise
 
 

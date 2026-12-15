@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
-from typing import Any, BinaryIO, Iterable, Iterator, Sequence
+from typing import Any, BinaryIO, Iterable, Iterator, Mapping, Sequence
 
 import hashlib
-import io
 import os
 from pathlib import Path
 import re
 import stat
 
-from ..core import state_store, storage
+from ..core import storage
+from ..core.receipts import (
+    BATCH_MARKER as BATCH_MARKER, VISIBILITY as VISIBILITY, journal_rows as journal_rows,
+    load_receipt_state as load_receipt_state, receipt_path as receipt_path, receipt_bytes as receipt_bytes,
+)
 from ..core.originals import (
     ARCHIVE_SUFFIX as ARCHIVE_SUFFIX, EXTENSIONS as EXTENSIONS,
     bytes_digest as bytes_digest, decode_lines as decode_lines,
@@ -33,9 +36,6 @@ SECTION_LABELS = {
 TRANSCRIPT_HEADING_RE = re.compile(
     r"# Расшифровка \[исходного вложения\]\(\.\./\.\./Sources/Originals/([0-9a-f]{64})\.[a-z0-9]{1,16}\)")
 KINDS = {"role": "Роль", "fact": "Факт", "observation": "Наблюдение"}
-VISIBILITY = {"shared": "Общее", "personal": "Личное"}
-
-BATCH_MARKER = "<!-- inbox-batch: "
 INITIAL_JOB = "initial"
 _WINDOW_JOB = re.compile(r"^window:(\d+)-(\d+)$")
 DECISION_FIELDS = {
@@ -217,15 +217,34 @@ def window_remaining(jobs: dict[str, dict[str, Any]]) -> list[int] | None:
     return latest
 
 
-def load_receipt_state(root: Path | None, digest: str | None) -> dict[str, Any] | None:
-    if root is None or not digest:
-        return None
-    data = state_store.read_state(Path(root), "receipt", digest)
-    if data is None:
-        return None
-    if not isinstance(data, dict):
-        raise storage.ConflictError("Повреждён файл состояния разбора.")
-    return dict(data)
+def unfinished_window(jobs: Mapping[str, dict[str, Any]]) -> str | None:
+    return next((name for name, job in jobs.items() if not job["done"] and parse_window_job(name)), None)
+
+
+def review_job(
+    plan: Mapping[str, Any], jobs: Mapping[str, dict[str, Any]],
+) -> tuple[str, tuple[int, int] | None]:
+    """Keep resume requests on their interrupted window even without a cached chunk ID."""
+    window = plan.get("window")
+    pending = unfinished_window(jobs)
+    if window is None:
+        if "triage_id" in plan:
+            return plan["triage_id"], None
+        if pending and not plan["actions"]:
+            return pending, parse_window_job(pending)
+        if INITIAL_JOB not in jobs and any(parse_window_job(job) for job in jobs):
+            raise storage.ConflictError("Продолжите разбор этого источника по окнам.")
+        return INITIAL_JOB, None
+    if (not isinstance(window, (list, tuple)) or len(window) != 2
+            or type(window[0]) is not int or type(window[1]) is not int
+            or not 1 <= window[0] <= window[1]):
+        raise ValueError("Для оконного разбора укажите window: [start_line, end_line].")
+    if "triage_id" in plan:
+        raise ValueError("Нельзя одновременно указывать window и triage_id.")
+    name = window_job_name(*window)
+    if pending and name != pending and name not in jobs:
+        raise storage.ConflictError("Сначала завершите прерванное окно разбора.")
+    return name, (window[0], window[1])
 
 
 def _replay_begin(event: dict[str, Any], digest: str, jobs: dict[str, dict[str, Any]],
@@ -246,6 +265,8 @@ def _replay_begin(event: dict[str, Any], digest: str, jobs: dict[str, dict[str, 
         win = event.get("window")
         if win != [window_bounds[0], window_bounds[1]]:
             raise ValueError()
+        if "manualLines" in event:
+            _validate_remainder({"path": path, "lines": event["manualLines"]}, has_batch=False)
     if Path(path).suffix.lower() not in EXTENSIONS:
         if window_bounds is not None or not event["actions"] or attachment_actions(event["actions"], name != INITIAL_JOB) != event["actions"]:
             raise ValueError()
@@ -336,40 +357,6 @@ def _replay_journal_events(
     return jobs, questions
 
 
-def journal_rows(
-    previous: bytes | None, digest: str, *, root: Path | None = None,
-) -> list[tuple[dict[str, Any], bytes]]:
-    """Merge old and new storage without recomputing a legacy answer's original bytes."""
-    legacy_rows = []
-    if previous and BATCH_MARKER.encode() in previous:
-        try:
-            for row in previous.splitlines():
-                if not row.startswith(BATCH_MARKER.encode()):
-                    continue
-                event = people.parse_markup(row.decode("utf-8"), BATCH_MARKER)
-                legacy_rows.append((event, row))
-        except (ValueError, UnicodeDecodeError) as error:
-            raise storage.ConflictError("Повреждены служебные строки разбора. Сверьте файл разбора в Obsidian.") from error
-    state_rows = []
-    state_data = load_receipt_state(root, digest)
-    if state_data is not None and "events" in state_data:
-        raw_events = state_data["events"]
-        if not isinstance(raw_events, list):
-            raise storage.ConflictError("Повреждены служебные строки разбора. Сверьте файл разбора в Obsidian.")
-        for event in raw_events:
-            if not isinstance(event, dict):
-                raise storage.ConflictError("Повреждены служебные строки разбора. Сверьте файл разбора в Obsidian.")
-            state_rows.append((event, people.format_marker(BATCH_MARKER, event).encode("utf-8")))
-    if legacy_rows and state_rows and len(state_rows) >= len(legacy_rows):
-        if [ev for ev, _ in state_rows[:len(legacy_rows)]] == [ev for ev, _ in legacy_rows]:
-            event_rows = state_rows
-        else:
-            event_rows = [*legacy_rows, *state_rows]
-    else:
-        event_rows = [*legacy_rows, *state_rows]
-    return event_rows
-
-
 def read_journal(
     previous: bytes | None, digest: str, *, root: Path | None = None,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
@@ -447,31 +434,6 @@ def incoming_path(root: Path, name: str, *, attachments: bool = False, missing_o
     if not file.is_file() and not (missing_ok and not file.exists()):
         raise FileNotFoundError("Входящий файл не найден.")
     return file
-
-
-def receipt_path(root: Path, source_id: str) -> Path:
-    return storage.inside_vault(root, Path("Sources/Processed") / (source_id + ".md"))
-
-
-def receipt_bytes(path: Path, source_id: str) -> bytes | None:
-    if not path.exists():
-        return None
-    data = path.read_bytes()
-    with io.BytesIO(data) as stream:
-        if not storage.frontmatter_start(stream.readline()):
-            raise storage.ConflictError("У существующего разбора изменилась шапка.")
-        ids = []
-        for raw in stream:
-            line = raw.rstrip(b"\r\n")
-            if line == b"---":
-                break
-            if line.startswith(b"source_id:"):
-                ids.append(storage.parse_scalar(line.partition(b":")[2].decode("utf-8")))
-        else:
-            raise storage.ConflictError("У существующего разбора изменилась шапка.")
-    if ids != [source_id]:
-        raise storage.ConflictError("Существующий разбор указывает на другой источник.")
-    return data
 
 
 def list_inbox_files(root: Path) -> Iterator[Path]:

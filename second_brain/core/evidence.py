@@ -10,7 +10,7 @@ from typing import Any, Iterator, Mapping, Sequence, cast
 from urllib.parse import quote
 
 from . import archive_reader, citations, storage
-from . import originals
+from . import originals, receipts
 from .event_calendar import check_expression_line, validate_event_basis
 from .markdown_sections import same_section
 from .types import EvidenceRef
@@ -130,6 +130,17 @@ def original_lines(root: Path, relative: str | PurePosixPath | Path, *, cache: d
     raise ValueError("Укажите сохранённый текст в Sources/Originals/ или Sources/Extracted/.")
 
 
+def original_identity_lines(
+    root: Path, relative: PurePosixPath, *, cache: dict[Path, Any] | None = None,
+) -> tuple[str, list[str]]:
+    """Bind decoded source lines to the digest of the same original, before newline or BOM normalization."""
+    if _ORIGINAL.fullmatch(relative.as_posix()) is not None:
+        return relative.stem, original_lines(root, relative, cache=cache)
+    if _is_nested_original(relative.as_posix()):
+        return _read_nested_original(root, relative, cache=cache)
+    raise ValueError("Укажите сохранённый текст в Sources/Originals/ или Sources/Extracted/.")
+
+
 def date_spans(line: str) -> dict[tuple[int, int], str]:
     dates = {}
     for pattern in _DATE_PATTERNS:
@@ -189,15 +200,13 @@ def verify_source_line(
     if type(number) is not int or number < 1:
         raise ValueError("Укажите положительный номер строки источника.")
     if relative.parts[0] == "Sources":
-        if _ORIGINAL.fullmatch(relative.as_posix()) is not None:
-            lines = original_lines(root, relative, cache=records)
-            identifier = relative.stem
-        else:
-            identifier, lines = _read_nested_original(root, relative, cache=records)
+        identifier, lines = original_identity_lines(root, relative, cache=records)
         if number > len(lines):
             raise ValueError("Укажите существующую строку оригинала.")
         line_text = lines[number - 1]
-        return _verified(item, identifier, citations.line_ref(line_text), line_text)
+        source, _ = _verified(item, identifier, citations.line_ref(line_text), line_text)
+        receipts.require_shared_original(root, identifier, number, source["quote"], line_text, cache=records)
+        return source, line_text
     record: Mapping[str, Any]
     if records is not None and path in records:
         record = records[path]

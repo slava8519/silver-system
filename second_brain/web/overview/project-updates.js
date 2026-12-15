@@ -6,6 +6,10 @@ import {dateText} from "../gantt/gantt-axis.js";
 import {recordDocument} from "../shared/record-document.js";
 import {updateByline, updateDocument} from "../shared/update-document.js";
 
+// Each mounted workspace has its own vault-bound API. A desk can be
+// redrawn by a sibling action or a Gantt refresh while the owner types.
+const deskDrafts = new WeakMap();
+
 function addByline(node, container, item, options) {
   const text = updateByline(item, options);
   if (text) container.append(node("small", "muted", text));
@@ -44,7 +48,8 @@ export function projectUpdateSections(ui, project, afterSave, {compact = false} 
     brief.append(updateDocument(project, current.brief.text, ui));
     appendSources(ui, brief, current.brief);
   }
-  const desk = isDir || current.desk?.length ? streamDeskPanel(ui, project, afterSave) : null;
+  const hasDraft = afterSave && deskDrafts.get(ui.api)?.has(project.id);
+  const desk = isDir || current.desk?.length || hasDraft ? streamDeskPanel(ui, project, afterSave) : null;
   return {warnings, brief, desk, history: projectEvents(ui, project, {compact})};
 }
 
@@ -74,8 +79,9 @@ function streamDeskPanel(ui, card, afterSave) {
       row.append(content);
       if (afterSave) {
         const tools = node("div", "stream-desk-actions");
-        const runClose = async (recordEvent, trigger) => {
-          trigger.disabled = true;
+        const runClose = async recordEvent => {
+          if (section.inert) return;
+          section.inert = true;
           messages.replaceChildren();
           try {
             const payload = {action: "close", id: card.id, revision: card.revision, recordEvent};
@@ -84,15 +90,12 @@ function streamDeskPanel(ui, card, afterSave) {
             await api("stream/desk", payload);
             if (section.isConnected) await afterSave();
           } catch (error) {
-            if (section.isConnected) {
-              messages.append(notice(error.message));
-              trigger.disabled = false;
-            }
-          }
+            if (section.isConnected) messages.append(notice(error.message));
+          } finally { section.inert = false; }
         };
-        const done = button(uiText("Закрыть"), "text-link", () => runClose(true, done));
+        const done = button(uiText("Закрыть"), "text-link", () => runClose(true));
         done.title = uiText("Убрать со стола и записать в события");
-        const drop = button(uiText("Убрать"), "text-link", () => runClose(false, drop));
+        const drop = button(uiText("Убрать"), "text-link", () => runClose(false));
         drop.title = uiText("Убрать со стола без записи в события");
         tools.append(done, drop);
         row.append(tools);
@@ -103,37 +106,63 @@ function streamDeskPanel(ui, card, afterSave) {
     }
     section.append(list);
   }
-  if (afterSave) {
-    const form = node("form", "stream-desk-form");
-    const input = node("input");
-    input.type = "text";
-    input.maxLength = 2400;
-    input.required = true;
-    input.placeholder = uiText("Добавить пункт «На столе»…");
-    input.setAttribute("aria-label", uiText("Новый пункт «На столе»"));
-    const submit = node("button", "button button-secondary", uiText("Добавить"));
-    submit.type = "submit";
-    form.append(input, submit);
-    form.addEventListener("submit", async event => {
-      event.preventDefault();
-      const text = input.value.trim();
-      if (!text || submit.disabled) return;
-      submit.disabled = true;
-      messages.replaceChildren();
-      try {
-        await api("stream/desk", {action: "add", id: card.id, revision: card.revision, text});
-        if (section.isConnected) await afterSave();
-      } catch (error) {
-        if (section.isConnected) {
-          messages.append(notice(error.message));
-          submit.disabled = false;
-        }
-      }
-    });
-    section.append(form);
-  }
+  if (afterSave) mountDeskEntry(ui, card, section, messages, afterSave);
   section.append(messages);
   return section;
+}
+
+function mountDeskEntry({node, api, notice}, card, section, messages, afterSave) {
+  const drafts = deskDrafts.get(api) || new Map();
+  deskDrafts.set(api, drafts);
+  const draft = drafts.get(card.id) || {text: ""};
+  const form = node("form", "stream-desk-form");
+  const input = node("input");
+  input.type = "text";
+  input.maxLength = 2400;
+  input.required = true;
+  input.placeholder = uiText("Добавить пункт «На столе»…");
+  input.setAttribute("aria-label", uiText("Новый пункт «На столе»"));
+  const submit = node("button", "button button-secondary", uiText("Добавить"));
+  submit.type = "submit";
+  form.append(input, submit);
+  section.append(form);
+  function remember() {
+    draft.text = input.value;
+    if (draft.text) drafts.set(card.id, draft);
+    else drafts.delete(card.id);
+  }
+  function sync() {
+    input.value = draft.text;
+    section.inert = input.readOnly = submit.disabled = Boolean(draft.pending);
+  }
+  // Only keep a reference to the current panel during a write.
+  const target = {section, messages, sync, afterSave};
+  if (draft.pending) draft.pending = target;
+  sync();
+  input.addEventListener("input", remember);
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    const text = input.value.trim();
+    if (!text || section.inert || draft.pending) return;
+    remember();
+    draft.pending = target;
+    sync();
+    messages.replaceChildren();
+    try {
+      await api("stream/desk", {action: "add", id: card.id, revision: card.revision, text});
+      drafts.delete(card.id);
+      draft.text = "";
+      if (draft.pending.section.isConnected) await draft.pending.afterSave();
+    } catch (error) {
+      const current = draft.pending;
+      if (current.section.isConnected) current.messages.append(notice(
+        (draft.text ? "" : uiText("Сохранено. Не удалось обновить страницу. ")) + error.message));
+    } finally {
+      const current = draft.pending;
+      delete draft.pending;
+      current.sync();
+    }
+  });
 }
 
 function appendSources({node, link}, parent, entry) {

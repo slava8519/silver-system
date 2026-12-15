@@ -177,7 +177,7 @@ export async function activityCatalog(ui, view, defaultScope = "all") {
   const helpHref = english ? "/guide?page=guide&lang=en#project-activity" : "/guide?page=guide&lang=ru#проектная-деятельность";
   const help = link(uiText("О разделе"), helpHref, "text-link activity-help-link");
   help.prepend(icon("help", 15));
-  createPlan.querySelector("summary").prepend(icon("calendar", 16));
+  createPlan.prepend(icon("calendar", 16));
   const heading = ui.pageHead(data.name, uiText("Проекты и Гант"), createPlan, createProject);
   heading.classList.add("activity-heading");
   const hint = node("p", "muted section-hint", uiText("Проекты объединяют работы ради результата, планы собирают работы и OKR на период."));

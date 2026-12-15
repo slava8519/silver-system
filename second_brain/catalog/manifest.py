@@ -78,9 +78,8 @@ def _states(root: Path, base: str, buckets: dict[str, str]) -> StateStamps:
     if not directory.is_dir():
         return result
     for kind, bucket in buckets.items():
-        # Owner profile, preferences and receipts are not searchable records. A shared
-        # catalogue must still notice all other changes regardless of query scope.
-        if kind in {"owner", "receipt", "preference"}:
+        # Receipts are not indexed, but determine the visibility of source lines.
+        if kind in {"owner", "preference"}:
             continue
         folder = directory / bucket
         if folder.is_symlink() or not folder.is_dir():
@@ -90,13 +89,26 @@ def _states(root: Path, base: str, buckets: dict[str, str]) -> StateStamps:
                 if entry.name.startswith(".") or not entry.name.lower().endswith(".json"):
                     continue
                 info = entry.stat(follow_symlinks=False)
-                if stat.S_ISREG(info.st_mode):
+                if stat.S_ISREG(info.st_mode) or kind == "receipt":
                     result[(kind, entry.name)] = stamp(info)
     return result
 
 
+def _receipt_stamps(root: Path, states: StateStamps) -> None:
+    directory = storage.inside_vault(root, "Sources/Processed")
+    if directory.is_dir():
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if entry.name.endswith(".md") and len(entry.name) == 67:
+                    states["processed", entry.name] = stamp(entry.stat(follow_symlinks=False))
+
+
 def combined_stamp(base: str, states: StateStamps, doc_type: str | None, doc_id: str | None,
-                   archived: StateStamps) -> str:
+                   archived: StateStamps, *, revision: str | None = None) -> str:
+    if doc_type in ("inbox", "original") and revision:
+        journal = states.get(("receipt", revision + ".json"), "")
+        receipt = states.get(("processed", revision + ".md"), "")
+        return f"{base}|{journal}|{receipt}" if journal or receipt else base
     if not doc_id or not doc_type:
         return base
     try:
@@ -111,6 +123,7 @@ def manifest(root: Path) -> Manifest:
     """Return file stamps and one deterministic signature for a complete catalogue."""
     digest = hashlib.sha256()
     states = _states(root, state_store.STATE_DIR, state_store.BUCKETS)
+    _receipt_stamps(root, states)
     archived = _states(root, state_store.ARCHIVE_STATE_DIR, state_store.ARCHIVE_BUCKETS)
     files: dict[str, str] = {}
     for path, current in _vault_files(root):

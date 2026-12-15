@@ -30,10 +30,11 @@ function openIssueEdit(ui, catalog, issue, id, trigger, focusSources = false) {
     fields.sources = model;
     form.append(holder, model);
     const render = () => {
+      const pending = getSources?.pending();
       holder.replaceChildren();
       getSources = sourceList(ui, holder, JSON.parse(model.value), () => {
         model.value = JSON.stringify(getSources(false));
-      });
+      }, pending);
     };
     model.addEventListener("input", render);
     render();
@@ -50,6 +51,7 @@ function openIssueEdit(ui, catalog, issue, id, trigger, focusSources = false) {
     },
     onSaved: ui.refreshAfterEdit,
     dialog: {title: uiText("Редактировать отчёт"), context: issue.title, trigger, size: "full",
+      isDirty: () => Boolean(getSources?.pending()),
       initialFocus: focusSources ? form.querySelector(".report-source-head button") : body}
   });
 }

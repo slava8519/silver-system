@@ -377,10 +377,6 @@ class PeriodAnalyticsTests(Stage3AnalyticsFixture):
                 {"kind": "role", "direction": self.dir_it, "visibility": "shared", "line": 1,
                  "text": "Наставник для новых инженеров качества"},
             ])
-            people_svc.apply(person, src_secret, [
-                {"kind": "observation", "direction": self.dir_it, "visibility": "personal", "line": 1,
-                 "text": "Личный риск перегорания (конфиденциально)"},
-            ])
 
         # Project with matching event & task linked to KR mentioning alias "Лена"
         proj_path = storage.create(self.root, "project", "Стабильность платежей", direction=self.dir_it)
@@ -436,6 +432,20 @@ class PeriodAnalyticsTests(Stage3AnalyticsFixture):
             sources=[{"path": src_secret["path"], "line": 1, "quote": "2026-10-07 — секретная личная заметка про перегорание."}],
             revision=d_rev,
         )
+
+        # Existing history can predate a private observation. Once that fact has been
+        # recorded, a new citation of the same private passage must also be refused.
+        with storage.write_lock(self.root):
+            people_svc.apply(person, src_secret, [
+                {"kind": "observation", "direction": self.dir_it, "visibility": "personal", "line": 1,
+                 "text": "Личный риск перегорания (конфиденциально)"},
+            ])
+        with self.assertRaisesRegex(storage.ConflictError, "Личн"):
+            project_updates.write_update(
+                self.root, self.dir_it, field="event", text="Новая запись по той же строке.",
+                date="2026-10-07", sources=[{"path": src_secret["path"], "line": 1, "quote": secret_text.strip()}],
+                revision=project_updates.read_updates(self.root, self.dir_it)["revision"],
+            )
 
         # Default personal=False via MCP people_read(action="review_packet")
         pkt = self._mcp(

@@ -8,9 +8,10 @@ import {renderOverviewFolders} from "./overview-folders.js";
 
 const drafts = new WeakMap();
 
-export function overviewComposer(main, root, api, onSaved) {
-  if (drafts.get(main)?.root !== root || !drafts.has(main)) {
-    drafts.set(main, {root, text: "", saving: false});
+export function overviewComposer(main, root, api, onSaved, binding) {
+  const previous = drafts.get(main);
+  if (!previous || previous.root !== root || previous.binding !== binding) {
+    drafts.set(main, {root, binding, text: "", saving: false});
   }
   return quickEntry(api, drafts.get(main), onSaved);
 }

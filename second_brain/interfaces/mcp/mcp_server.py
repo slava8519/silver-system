@@ -20,7 +20,7 @@ import webbrowser
 from . import mcp_extensions, tool_registry
 from .mcp_arguments import validate_dry_run
 from .mcp_planning_common import CascadeArguments
-from ..gateway_guard import gateway_binding
+from ..gateway_guard import directory_binding, gateway_binding
 from ..web import web_language, webserver, work_control
 from ...core.api import ConflictError, vault_language
 from ...people.api import build_server_instructions
@@ -55,6 +55,7 @@ class SecondBrainMCPServer:
     def __init__(self, vault_root: str | Path, *, lang: str | None = None, web_port: int = 0) -> None:
         self.root = Path(vault_root).expanduser().absolute().resolve()
         self.binding = gateway_binding(self.root)
+        self._directory = directory_binding(self.root) if self.root.is_dir() else None
         if lang is not None and lang not in web_language.LANGUAGES:
             raise ValueError("Choose English (en) or Russian (ru).")
         if type(web_port) is not int or not 0 <= web_port <= 65535:
@@ -265,7 +266,22 @@ class SecondBrainMCPServer:
             reply["_meta"] = {"second-brain/error": category}
         return reply
 
+    def _current_directory(self) -> bool:
+        try:
+            if self._directory is None:
+                return not self.root.exists()  # A new vault can be created with vault_check(init).
+            return directory_binding(self.root) == self._directory
+        except (OSError, ValueError, RuntimeError):
+            return False
+
+    def _directory_error(self) -> str:
+        if self.lang == "en":
+            return "Vault folder replaced or unavailable. Restart the server for the selected vault."
+        return "Папка хранилища заменена или недоступна. Перезапустите сервер для выбранного хранилища."
+
     def call_tool(self, name: str, arguments: Any, *, meta: Any = None) -> dict[str, Any]:
+        if not self._current_directory():
+            return self._tool_error(self._directory_error())
         if self.binding is not None and self.binding.restricted and name != "record_get":
             return self._tool_error("Method not found")
         handlers = tool_registry.build_tool_handlers(
@@ -281,10 +297,17 @@ class SecondBrainMCPServer:
         try:
             args = require_dict(arguments)
             validate_dry_run(name, args)
+            if (self.binding and isinstance(meta, dict) and meta.get("second-brain/approved") is True
+                    and args.get("action") in ("close_with_cascade", "set_resolution", "criterion_resolve")):
+                # Only a bound Gateway worker receives a verified approval. Keep
+                # explicit flags and the actual writer's identity independent.
+                args = {"owner_confirmed": True, **args}
             if self.binding and args.get("action") == "close_with_cascade":
                 args = CascadeArguments(args, meta)
             with redirect_stdout(sys.stderr):
                 result = handler(args)
+            if self._directory is None and name == "vault_check" and args.get("action") == "init":
+                self._directory = directory_binding(self.root)
             if not isinstance(result, dict):
                 result = {"result": result}
             revision = result.pop("cascadeRevision", None) if isinstance(args, CascadeArguments) else None
@@ -321,6 +344,9 @@ class SecondBrainMCPServer:
             return None
         if not has_id:
             return None
+
+        if method != "tools/call" and not self._current_directory():
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32002, "message": self._directory_error()}}
 
         restricted = self.binding is not None and self.binding.restricted
         if method == "initialize":

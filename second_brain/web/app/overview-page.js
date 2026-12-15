@@ -55,7 +55,7 @@ function areaSummaries(directions, api) {
   return states;
 }
 
-export async function overviewPage(main, {data, directions, api, render}) {
+export async function overviewPage(main, {data, directions, api, render, binding}) {
   main.append(intro(render));
   showCatalogWarnings(main, data);
   const layout = node("div", "overview-layout");
@@ -76,7 +76,7 @@ export async function overviewPage(main, {data, directions, api, render}) {
   else main.append(inventory(data));
   primary.append(alerts, arrivals);
   if (directions.length) primary.append(areaSummaries(directions, api));
-  sidebar.append(overviewComposer(main, data.root, api, refreshFeed));
+  sidebar.append(overviewComposer(main, data.root, api, refreshFeed, binding));
   if (!empty) sidebar.append(projectShortcuts(data, directions));
   sidebar.append(overviewTools(data));
   layout.append(primary, sidebar);

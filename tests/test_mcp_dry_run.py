@@ -6,7 +6,7 @@ import json
 from unittest.mock import patch
 
 from second_brain import mcp_server
-from second_brain.core import storage
+from second_brain.core import state_store, storage
 
 if __package__:
     from .mcp_server_fixture import MCPServerFixture
@@ -182,5 +182,29 @@ class MCPDryRunTests(MCPServerFixture):
                 preview = self.call(tool, {**args, "dry_run": True})
                 self.assertTrue(preview["dryRun"])
                 self.assertEqual([row["id"] for row in preview["tasks"]], [task["id"]])
+                refusal = self.server.call_tool(tool, {**args, "dry_run": False},
+                                                meta={"second-brain/approved": True})
+                self.assertTrue(refusal["isError"])
                 self.assertEqual(self.snapshot(), before)
-        self.assertFalse(self.call("task_manage", {**args, "dry_run": False})["dryRun"])
+        granted = self.call("task_manage", {**args, "dry_run": False, "owner_confirmed": True})
+        self.assertFalse(granted["dryRun"])
+        decision = state_store.read_state(self.root, "task", task["id"])["resolution"]
+        self.assertEqual(decision["actor"], "ai")
+        self.assertTrue(decision["ownerConfirmed"])
+
+    def test_sourced_resolutions_never_infer_manual_authorship_or_confirmation(self) -> None:
+        note = storage.create(self.root, "note", "Review", "The trial was cancelled.")
+        source = {"path": note.relative_to(self.root).as_posix(), "line": storage.read_record(note)["body_start"]}
+        for tool, action in (("task_manage", "set_resolution"), ("task_manage", "close_with_cascade"),
+                             ("plan_gantt", "close_with_cascade"), ("okr_manage", "close_with_cascade")):
+            with self.subTest(tool=tool, action=action):
+                task = self.call("task_manage", {"action": "create", "title": f"Trial {tool} {action}"})
+                args = {"action": action, "id": task["id"], "resolution": "cancelled",
+                        "reason": "No longer needed", "date": "2020-04-01"}
+                if action == "close_with_cascade":
+                    args["target_kind"] = "task"
+                self.call(tool, args, expect_error=True)
+                self.call(tool, {**args, "source": source, "revision": task["revision"]})
+                decision = state_store.read_state(self.root, "task", task["id"])["resolution"]
+                self.assertEqual(decision["actor"], "ai")
+                self.assertFalse(decision["ownerConfirmed"])

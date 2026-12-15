@@ -130,6 +130,8 @@ class Wave1ResolutionAndCascadeTests(unittest.TestCase):
         self.assertEqual(c1["measurement"]["value"], "2")
         self.assertEqual(c1["factualProgress"], "50")
         self.assertEqual(c1["resolution"]["status"], "accepted_by_stakeholder")
+        self.assertEqual(c1["resolution"]["actor"], "ai")
+        self.assertFalse(c1["resolution"]["ownerConfirmed"])
         # Still False overall while c2 is active and unmet
         self.assertIs(card["criteriaMet"], False)
 
@@ -157,6 +159,95 @@ class Wave1ResolutionAndCascadeTests(unittest.TestCase):
         self.assertEqual(card["criteriaSummary"]["cancelledCount"], 1)
         self.assertEqual(card["criteriaSummary"]["acceptedCount"], 1)
         self.assertEqual(vault_check.check_vault(self.root)["issues"]["total"], 0)
+
+    def test_duplicate_project_id_cannot_select_an_arbitrary_cascade_target(self):
+        project = storage.create(self.root, "project", "Alpha", direction=self.dir_it)
+        original = project.read_bytes()
+        identifier = storage.read_record(project)["id"]
+        copy = self.root / "Notes" / "Second.md"
+        copy.write_bytes(original)
+        args = dict(target_kind="project", target_id=identifier, reason="Review", resolution="cancelled")
+        for preview in (True, False):
+            with self.assertRaisesRegex(storage.ConflictError, "Один ID"):
+                cascade_close.close_with_cascade(self.root, **args, dry_run=preview)
+        self.assertEqual(project.read_bytes(), original)
+        self.assertEqual(copy.read_bytes(), original)
+        project.unlink()
+        updated = cascade_close.close_with_cascade(self.root, **args)
+        self.assertEqual(updated["projectsUpdated"][0]["path"], "Notes/Second.md")
+
+    def test_cancellation_reweights_other_cards_and_manual_changes_do_not_reuse_evidence(self):
+        plans = planning.Planning(self.root)
+        results = okr.KeyResults(self.root)
+        progress = okr_progress.Progress(self.root)
+        plan = plans.create_plan("Season")["id"]
+        goal = results.create_objective("Launch", plan_id=plan, direction=self.dir_it)
+        first, second = [plans.create_task(title, direction=self.dir_it) for title in ("Trial", "Report")]
+        results_by_task = {}
+        for task in (first, second):
+            kr = results.create(task["title"], objective_id=goal["id"], task_ids=[task["id"]])
+            results_by_task[task["id"]] = kr["id"]
+            change = progress.set_weight(kr["id"], task_id=task["id"], weight=1, revision=kr["revision"])
+            progress.set_weight(kr["id"], weight="0.5", revision=change["revision"])
+            progress.set_readiness(task["id"], kind="fact", value=40, date="2020-03-01", reason="Review",
+                                   actor="manual", revision=task["revision"])
+        note = storage.create(self.root, "note", "Review", "Trial cancelled")
+        cascade_close.resolve_item(
+            self.root, kind="task", item_id=first["id"], resolution="cancelled", date="2020-03-02",
+            reason="Cancelled", actor="ai", owner_confirmed=False, source=self._source(note, "Trial cancelled"),
+        )
+        board = results.board(plan)
+        parent = board["objectives"][0]
+        for row in parent["results"]:
+            card = results.show(row["id"])
+            okr_progress.enrich_card(self.root, card)
+            self.assertEqual(card["progress"], row["progress"])
+            self.assertEqual(card["effectiveWeight"], parent["progress"]["effectiveWeights"][row["id"]])
+            self.assertEqual(card.get("exclusion"), row.get("exclusion"))
+            if row["id"] == results_by_task[first["id"]]:
+                self.assertEqual(card["tasks"][0]["resolution"]["source"]["quote"], "Trial cancelled")
+                self.assertTrue(card["tasks"][0]["excludedFromCalculation"])
+                self.assertEqual(card["effectiveWeight"], "0")
+            else:
+                self.assertEqual(card["effectiveWeight"], "1")
+        path = self.root / first["path"]
+        before = path.read_text()
+        path.write_text(before.replace('resolution: "cancelled"', 'resolution: "accepted_by_stakeholder"'))
+        updated = next(t for t in results.board(plan)["items"] if t["id"] == first["id"])
+        self.assertEqual(updated["resolution"]["status"], "accepted_by_stakeholder")
+        self.assertFalse(updated["resolution"]["ownerConfirmed"])
+        for field in ("source", "date", "reason", "actor"):
+            self.assertIsNone(updated["resolution"][field])
+        path.write_text(before.replace('resolution: "cancelled"\n', ''))
+        restored = next(t for t in results.board(plan)["items"] if t["id"] == first["id"])
+        self.assertNotIn("resolution", restored)
+        self.assertNotIn("excludedFromCalculation", restored)
+        self.assertEqual(restored["readiness"]["value"], "40")
+
+    def test_closed_plans_cannot_cancel_active_work_through_a_frozen_key_result(self):
+        plans = planning.Planning(self.root)
+        cycles = planning.Cycles(self.root)
+        results = okr.KeyResults(self.root)
+        for area in (self.dir_it, self.dir_personal, self.dir_perfume):
+            with self.subTest(area=area):
+                task = plans.create_task("Trial", direction=area)
+                previous = plans.create_plan("Previous")["id"]
+                current = plans.create_plan("Current")["id"]
+                plans.add_task(current, task["id"])
+                goal = results.create_objective("Launch", plan_id=previous, direction=area)
+                kr = results.create("Confirm", objective_id=goal["id"], task_ids=[task["id"]])
+                kr = results.add_criterion(kr["id"], title="Accept", kind="boolean",
+                                           revision=kr["revision"], request_id="trial")
+                cycles.close(previous, cycles.preview(previous)["revision"])
+                before = plans.view(current)
+                for preview in (True, False):
+                    with self.assertRaisesRegex(storage.ConflictError, "План закрыт"):
+                        cascade_close.close_with_cascade(
+                            self.root, target_kind="key_result", target_id=kr["id"], dry_run=preview,
+                            resolution="cancelled", reason="Rejected", revision=kr["revision"],
+                        )
+                self.assertEqual(results.show(kr["id"])["revision"], kr["revision"])
+                self.assertEqual(plans.view(current), before)
 
     def test_task_acceptance_cancellation_weight_renormalization_and_cascade_close(self):
         plan_svc = planning.Planning(self.root)

@@ -289,31 +289,26 @@ def current_resolution(
     root: Path, record: Mapping[str, Any], *, kind: str = "task", sources: dict[Path, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Read and resolve current resolution metadata for a task or project card."""
-    yaml_res = record.get("resolution")
-    if yaml_res is not None:
-        storage.validate_resolution(yaml_res)
+    yaml_res = storage.validate_resolution(record.get("resolution"))
+    if yaml_res is None:
+        return None
     if root is not None and record.get("id"):
         present, raw = state_store.get_domain(root, kind, record["id"], "resolution")
         if present and raw is not None:
             entry = validate_resolution_state(raw, state_store.relative_path(root, kind, record["id"]))
-            if yaml_res is not None and yaml_res != entry["status"]:
-                entry = {**entry, "status": yaml_res}
-            if entry["source"] is not None:
-                try:
-                    entry["source"] = evidence.resolve_source(root, entry["source"], records=sources, allow_originals=True)
-                except (ValueError, OSError):
-                    entry["source"] = {**entry["source"], "unavailable": True}
-            return entry
-    if yaml_res is not None:
-        return {
-            "status": yaml_res,
-            "date": record.get("completed"),
-            "reason": None,
-            "actor": "manual",
-            "ownerConfirmed": True,
-            "source": None,
-        }
-    return None
+            if entry["status"] == yaml_res:
+                if entry["source"] is not None:
+                    try:
+                        entry["source"] = evidence.resolve_source(root, entry["source"], records=sources, allow_originals=True)
+                    except (ValueError, OSError):
+                        entry["source"] = {**entry["source"], "unavailable": True}
+                return entry
+    # A directly edited header can supersede the last tracked decision. Its
+    # author, date and evidence cannot be inferred from that earlier decision.
+    return {
+        "status": yaml_res, "date": None, "reason": None, "actor": None,
+        "ownerConfirmed": False, "source": None, "line": record.get("field_lines", {}).get("resolution"),
+    }
 
 
 def progress_result(
