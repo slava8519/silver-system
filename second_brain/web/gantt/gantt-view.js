@@ -1,6 +1,6 @@
 import {uiText} from "../shared/i18n.js";
 import {editorDialogOpen} from "../shared/editor-dialog.js";
-import {calendarYear, fitWindow, todayDay} from "./gantt-axis.js";
+import {fitWindow, todayDay, zoomPeriod} from "./gantt-axis.js";
 import {
   announceStatus, createShareControls, ganttHash, hasPresentationParam, isTypingTarget,
   readTitleColWidth, renderPresentSummary, syncPresentationButton, urlFor,
@@ -229,9 +229,7 @@ function setPresentingMode(ctx, next, {focus = false} = {}) {
 function jumpToToday(ctx) {
   if (ctx.mode !== "chart") return;
   updateChart(ctx, () => {
-    if (ctx.period.zoom === "year") { ctx.period = calendarYear(ctx.today); return; }
-    const size = ctx.period.zoom ? ctx.period.size : 14;
-    ctx.period = {start: ctx.today - Math.floor(size / 2), size, zoom: String(size)};
+    ctx.period = zoomPeriod("today", ctx.period, ctx.fit, ctx.today);
   }, "today");
 }
 

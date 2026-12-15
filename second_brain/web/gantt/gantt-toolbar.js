@@ -286,7 +286,7 @@ export function buildTimeGroup(ctx) {
     ["fit", fitLabel || (projectView ? uiText("Весь проект") : uiText("Весь план"))],
     ["14", uiText("Две недели")],
     ["42", uiText("Шесть недель")],
-    ["91", uiText("Квартал")],
+    ["quarter", uiText("Квартал")],
     ["year", uiText("Год")],
   ]) zoom.append(option(value, title));
   zoom.dataset.control = "window"; zoom.setAttribute("aria-label", uiText("Окно шкалы"));

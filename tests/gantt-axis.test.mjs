@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {calendarYear, dateRangeText, dateText, dayOf, fitWindow, intervalEnd, isoDay, monthBands, plot, progressText, progressValue, scheduleMarks, scheduleState, tickAlignments, ticks, visibleFill} from "../second_brain/web/gantt/gantt-axis.js";
+import {
+  calendarQuarter, calendarYear, dateRangeText, dateText, dayOf, fitWindow, intervalEnd,
+  isoDay, monthBands, plot, progressText, progressValue, scheduleMarks, scheduleState,
+  tickAlignments, ticks, visibleFill, zoomPeriod,
+} from "../second_brain/web/gantt/gantt-axis.js";
 
 test("a single recorded day is displayed once in group date ranges", () => {
   const start = "2026-12-01", end = "2026-12-14";
@@ -18,7 +22,38 @@ test("annual scale follows calendar months when stepping into and out of a leap 
   assert.equal(isoDay(leap.start + leap.size - 1), "2028-12-31");
   assert.equal(calendarYear(leap.start, -1).size, 365);
 });
-test("quarterly headers clip calendar months at the edges and date ticks start on a Monday", () => {
+test("the quarter containing the reference date includes exactly three calendar months", () => {
+  for (const [first, last, size] of [
+    ["2026-01-01", "2026-03-31", 90],
+    ["2026-04-01", "2026-06-30", 91],
+    ["2026-07-01", "2026-09-30", 92],
+    ["2026-10-01", "2026-12-31", 92],
+    ["2028-01-01", "2028-03-31", 91],
+  ]) {
+    const period = calendarQuarter(dayOf(first));
+    assert.deepEqual(period, {start: dayOf(first), size, zoom: "quarter"});
+    assert.equal(isoDay(period.start + size - 1), last);
+    assert.deepEqual(calendarQuarter(dayOf(last)), period);
+    assert.equal(monthBands(period).length, 3);
+    assert.ok(ticks(period).every(tick => tick.day >= period.start && tick.day <= dayOf(last)));
+  }
+});
+
+test("quarter selection and Today use the chart clock, and arrows cross years without drift", () => {
+  const today = dayOf("2026-12-15");
+  const fit = () => fitWindow([{start: "2026-11-02", forecast: "2027-04-01"}], today);
+  const step = (action, period) => zoomPeriod(action, period, fit, today);
+  const q4 = step("quarter", fit());
+  assert.deepEqual(monthBands(q4).map(band => isoDay(band.day)), ["2026-10-01", "2026-11-01", "2026-12-01"]);
+  const q1 = step("next", q4);
+  assert.deepEqual(q1, {start: dayOf("2027-01-01"), size: 90, zoom: "quarter"});
+  assert.deepEqual(step("prev", q1), q4);
+  assert.deepEqual(step("today", q1), q4);
+  assert.deepEqual(step("prev", q4), {start: dayOf("2026-07-01"), size: 92, zoom: "quarter"});
+  assert.deepEqual(step("fit", q4), fit());
+});
+
+test("arbitrary windows clip calendar months at the edges and date ticks start on a Monday", () => {
   const period = {start: dayOf("2027-12-29"), size: 91};
   const bands = monthBands(period);
   assert.deepEqual(bands.map(m => isoDay(m.day)), ["2027-12-29", "2028-01-01", "2028-02-01", "2028-03-01"]);

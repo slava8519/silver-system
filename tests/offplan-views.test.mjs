@@ -280,9 +280,10 @@ test("offplan-timeline and offplanGanttView handle windowing, list mode, filters
 
     // Window zoom selector updates period via shared time group
     const winSel = view.querySelector(".gantt-time-group select[data-control='window']");
-    winSel.value = "91";
+    winSel.value = "quarter";
     winSel.dispatch("change");
-    assert.equal(view.querySelector(".gantt-time-group select[data-control='window']").value, "91");
+    assert.equal(view.querySelector(".gantt-time-group select[data-control='window']").value, "quarter");
+    assert.equal(view.querySelectorAll(".gantt-axis-month").length, 3);
 
     // Switch to Table mode -> renders gantt-list-grid and syncs mode=list
     view.querySelector('button[data-control="list"]').click();

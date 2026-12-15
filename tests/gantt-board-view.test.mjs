@@ -265,6 +265,18 @@ test("gantt-inspector-host and openGanttChart handle selection, inspector render
     win.dispatchEvent({type: "keydown", key: "t", code: "KeyT", defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }});
     assert.ok(view.querySelector('select[data-control="window"]').value !== "fit");
 
+    const zoom = view.querySelector('select[data-control="window"]');
+    zoom.value = "quarter";
+    zoom.dispatch("change");
+    const months = () => [...view.querySelectorAll(".gantt-axis-month")].map(cell => cell.title);
+    const currentQuarter = months();
+    assert.equal(currentQuarter.length, 3);
+    view.querySelector('[data-control="next"]').click();
+    assert.notDeepEqual(months(), currentQuarter);
+    win.dispatchEvent({type: "keydown", key: "t", code: "KeyT", preventDefault() {}});
+    assert.deepEqual(months(), currentQuarter);
+    assert.equal(view.querySelector('select[data-control="window"]').value, "quarter");
+
     win.dispatchEvent({type: "keydown", key: "Escape", defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }});
     await new Promise(r => setTimeout(r, 10));
     assert.equal(loc.hash, "#plan/pl1");

@@ -56,6 +56,8 @@ Plans and plan-specific groups can also have their own summaries and events. Ask
 
 ### Choose what to display
 
+**Quarter** shows the current calendar quarter. For example, on 15 December the timeline runs from 1 October through 31 December. The arrows move by whole quarters. Select **Today** or press **T** to return to the current quarter. Closed plans use the snapshot or closing date as their reference.
+
 Initially the scale shows progress bars, agreed dates and **Today**. A task or milestone with only a due date has a diamond. Under **View**, toggle due dates, start, baseline, forecast, completion, labels, dependency lines for the selection and the legend. A project Gantt can show the project’s own boundaries. On a closed plan the marker is the snapshot date. The browser remembers these preferences for this dashboard address. Open a row to see every recorded date for the selected item.
 
 | Interface choice | How it helps |

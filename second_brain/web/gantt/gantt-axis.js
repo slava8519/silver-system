@@ -109,14 +109,28 @@ export function calendarYear(day, offset = 0) {
   return {start, size: Date.UTC(year + 1, 0, 1) / dayMs - start, zoom: "year"};
 }
 
+export function calendarQuarter(day, offset = 0) {
+  const date = new Date(day * dayMs);
+  const year = date.getUTCFullYear();
+  const month = (Math.floor(date.getUTCMonth() / 3) + offset) * 3;
+  const start = Date.UTC(year, month, 1) / dayMs;
+  const end = Date.UTC(year, month + 3, 1) / dayMs;
+  return {start, size: end - start, zoom: "quarter"};
+}
+
 export function zoomPeriod(action, period, fitFn, today) {
   if (action === "fit") return fitFn();
+  if (action === "quarter" || (action === "today" && period?.zoom === "quarter")) {
+    // Use the live or snapshot date even when the work spans several quarters.
+    return calendarQuarter(today ?? period.start + Math.floor(period.size / 2));
+  }
   if (action === "year") {
     const base = period ? period.start + Math.floor(period.size / 2) : today;
     return calendarYear(base);
   }
   if (action === "prev" || action === "next") {
     const direction = action === "prev" ? -1 : 1;
+    if (period?.zoom === "quarter") return calendarQuarter(period.start, direction);
     if (period?.zoom === "year") return calendarYear(period.start, direction);
     const size = period?.zoom ? period.size : 14;
     return {start: period.start + direction * size, size, zoom: String(size)};
