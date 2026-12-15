@@ -11,6 +11,7 @@ from second_brain.interfaces.web import webserver
 from second_brain.core import storage
 from second_brain.vault import api as vault_check
 from second_brain.okr import okr, okr_links
+from second_brain.okr.api import Progress
 from second_brain.planning import api as cycles
 from second_brain.planning import api as offplan_gantt
 from second_brain.planning import api as planning
@@ -51,6 +52,153 @@ class OffplanGanttAndSuggestionsTests(unittest.TestCase):
         raw = resp.read().decode("utf-8")
         conn.close()
         return resp.status, json.loads(raw)
+
+    def test_independent_results_reuse_visible_tasks_and_filter_project_context(self) -> None:
+        projects = [
+            storage.read_record(storage.create(self.root, "project", title, direction=direction, status=status))["id"]
+            for title, direction, status in (
+                ("Пилот", self.dir_it, "Активен"), ("Коллекция", self.dir_perfume, "Активен"),
+                ("Поездка", self.dir_personal, "Завершён"),
+            )
+        ]
+        pilot, collection, trip = projects
+        work = planning.Planning(self.root)
+        task = work.create_task("Демонстрация", project=pilot, direction=self.dir_it, due="2026-10-10")
+        svc = okr.KeyResults(self.root)
+        free = svc.create("Принять демонстрацию", direction=self.dir_personal, objective="Запуск",
+                          task_ids=[task["id"], task["id"]])
+        done = svc.create("Оплачен перелёт", direction=self.dir_personal, objective="Отпуск")
+        for result, project in ((free, pilot), (free, collection), (done, trip)):
+            okr_links.set_connection(svc, result["id"], project, kind="project", present=True,
+                                     revision=svc.show(result["id"])["revision"])
+
+        gantt = offplan_gantt.OffplanGantt(self.root)
+        view = gantt.view()
+        self.assertEqual(view["summary"]["standaloneResultCount"], 1)
+        row, = view["standaloneResults"]
+        self.assertEqual(row["taskIds"], [task["id"]])
+        self.assertEqual(row["projectIds"], sorted([pilot, collection]))
+        self.assertEqual(row["revision"], svc.show(free["id"])["revision"])
+        self.assertEqual(row["path"], free["path"])
+        self.assertEqual(row["objective"], "Запуск")
+        self.assertIsNone(row["progress"]["value"])
+        self.assertNotIn("tasks", row)
+        self.assertEqual([item["id"] for item in view["items"]], [task["id"]])
+        for area in (self.dir_it, self.dir_personal, self.dir_perfume):
+            filtered, = gantt.view(direction=area)["standaloneResults"]
+            self.assertEqual(filtered["id"], free["id"])
+        with_done = {row["id"]: row for row in gantt.view(include_completed=True)["standaloneResults"]}
+        self.assertEqual(set(with_done), {free["id"], done["id"]})
+        self.assertEqual(with_done[done["id"]]["taskIds"], [])
+        self.assertIsNone(with_done[done["id"]]["start"])
+        self.assertIsNone(with_done[done["id"]]["end"])
+        self.assertIsNone(with_done[done["id"]]["progress"]["value"])
+        compact = self._mcp("plan_read", {"action": "offplan_gantt"})
+        self.assertEqual(compact["standaloneResults"][0]["taskIds"], [task["id"]])
+
+        mixed = svc.create("Показ на выезде", direction=self.dir_it, objective="Демонстрация", task_ids=[task["id"]])
+        svc.context_project(mixed["id"], trip, present=True, revision=mixed["revision"])
+        personal = gantt.view(direction=self.dir_personal)
+        self.assertEqual([r["id"] for r in personal["standaloneResults"]], [free["id"]])
+        all_personal = gantt.view(direction=self.dir_personal, include_completed=True)
+        self.assertIn(mixed["id"], {r["id"] for r in all_personal["standaloneResults"]})
+        active = gantt.view(direction=self.dir_it)
+        self.assertIn(mixed["id"], {r["id"] for r in active["standaloneResults"]})
+
+    def test_independent_result_preserves_progress_and_initiatives_outside_visible_rows(self) -> None:
+        work = planning.Planning(self.root)
+        first = work.create_task("Подготовить состав", direction=self.dir_perfume, due="2026-10-10")
+        second = work.create_task("Протестировать", direction=self.dir_it, due="2026-10-15")
+        plan = work.create_plan("План запуска")
+        work.add_task(plan["id"], second["id"])
+        svc = okr.KeyResults(self.root)
+        result = svc.create("Выпустить партию", direction=self.dir_perfume, objective="Коллекция",
+                            task_ids=[first["id"], second["id"]])
+        progress = Progress(self.root)
+        for task, value in ((first, 0), (second, 80)):
+            progress.set_readiness(task["id"], value=value, date="2026-10-09", kind="estimate", actor="manual",
+                                   reason="Проверено", revision=work.task(task["id"])["revision"])
+        weighted = progress.set_weight(result["id"], task_id=second["id"], weight="0.75", revision=result["revision"])
+        gantt = offplan_gantt.OffplanGantt(self.root)
+        self.assertIsNone(gantt.view()["standaloneResults"][0]["progress"]["value"])
+        progress.set_weight(result["id"], task_id=first["id"], weight="0.25", revision=weighted["revision"])
+        row, = gantt.view(include_standalone=True)["standaloneResults"]
+        self.assertEqual(row["progress"], {"value": "60", "hasEstimates": True})
+        self.assertEqual((row["start"], row["end"]), ("2026-10-10", "2026-10-15"))
+        self.assertEqual(row["missingTaskCount"], 0)
+        self.assertEqual(row["taskIds"], [first["id"], second["id"]])
+        other, = row["tasks"]
+        self.assertEqual(other["id"], second["id"])
+        self.assertEqual(other["title"], second["title"])
+        self.assertNotIn("brief", other)
+        self.assertEqual(gantt.view(direction=self.dir_personal)["standaloneResults"], [])
+        filtered, = gantt.view(direction=self.dir_it)["standaloneResults"]
+        self.assertEqual(filtered["progress"], row["progress"])
+        self.assertEqual(filtered["taskIds"], row["taskIds"])
+
+        (self.root / first["path"]).unlink()
+        missing, = gantt.view()["standaloneResults"]
+        self.assertEqual(missing["taskIds"], row["taskIds"])
+        self.assertEqual(missing["missingTaskCount"], 1)
+        self.assertIsNone(missing["progress"]["value"])
+        self.assertEqual([item["id"] for item in missing["tasks"]], [second["id"]])
+
+    def test_independent_result_journal_http_uses_null_plan_and_rechecks_membership(self) -> None:
+        work = planning.Planning(self.root)
+        task = work.create_task("Проверить расчёт", direction=self.dir_it)
+        planning.Gantt(self.root).edit(dict(id=task["id"], revision=work.task(task["id"])["revision"],
+                                            actor="manual", field="latest", text="Расчёт проверен.", date="2026-11-09"))
+        svc = okr.KeyResults(self.root)
+        result = svc.create("Расчёт согласован", objective="Запуск", direction=self.dir_it)
+        server, _thread = webserver.start_background(self.root, port=0)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        query = "?kind=key_result&id=" + result["id"]
+        status, card = self._http(server, "GET", "/api/plan/okr?id=" + result["id"])
+        self.assertEqual(status, 200)
+        self.assertIsNone(card["planId"])
+        status, linked = self._http(server, "POST", "/api/plan/okr/link", {
+            "id": result["id"], "taskId": task["id"], "revision": card["revision"],
+        })
+        self.assertEqual(status, 200, linked)
+        status, view = self._http(server, "GET", "/api/plan/offplan-gantt")
+        self.assertEqual(status, 200)
+        row, = view["standaloneResults"]
+        self.assertEqual(row["taskIds"], [task["id"]])
+        status, detail = self._http(server, "GET", "/api/plan/row" + query)
+        self.assertEqual(status, 200)
+        self.assertIsNone(detail["planId"])
+        self.assertEqual(detail["revision"], row["revision"])
+        self.assertFalse(detail["readOnly"])
+        edit = dict(id=result["id"], planId=None, kind="key_result", field="brief",
+                    revision=detail["revision"], text="На согласовании.")
+        status, saved = self._http(server, "POST", "/api/plan/row/edit", edit)
+        self.assertEqual(status, 200, saved)
+        self.assertEqual(saved["brief"]["text"], edit["text"])
+        self.assertEqual(self._http(server, "POST", "/api/plan/row/edit", edit)[0], 409)
+        edit.update(revision=saved["revision"], field="latest", text="Согласовали.", date="2026-11-10")
+        status, saved = self._http(server, "POST", "/api/plan/row/edit", edit)
+        self.assertEqual(status, 200, saved)
+        status, journal = self._http(server, "GET", "/api/plan/row/events" + query)
+        self.assertEqual(status, 200)
+        self.assertEqual(journal["latest"][0]["text"], edit["text"])
+        status, events = self._http(server, "GET", "/api/plan/row/work-events" + query)
+        self.assertEqual(status, 200)
+        self.assertEqual(events["items"][0]["taskId"], task["id"])
+        self.assertEqual(events["items"][0]["text"], "Расчёт проверен.")
+        self.assertEqual(self._http(server, "GET", "/api/plan/row?kind=plan&id=test")[0], 400)
+
+        plan = work.create_plan("Декабрь")
+        goal = svc.create_objective("Запуск", plan_id=plan["id"], direction=self.dir_it)
+        assigned = svc.assign_objective(result["id"], goal["id"], saved["revision"])
+        self.assertEqual(self._http(server, "GET", "/api/plan/row" + query + "&planId=" + plan["id"])[0], 200)
+        for suffix in ("", "/events", "/work-events"):
+            self.assertEqual(self._http(server, "GET", "/api/plan/row" + suffix + query)[0], 409)
+        edit.update(revision=assigned["revision"])
+        self.assertEqual(self._http(server, "POST", "/api/plan/row/edit", edit)[0], 409)
+        (self.root / goal["path"]).unlink()
+        self.assertEqual(offplan_gantt.OffplanGantt(self.root).view()["standaloneResults"], [])
+        self.assertEqual(self._http(server, "GET", "/api/plan/row" + query)[0], 409)
 
     def test_offplan_gantt_excludes_planned_projects_and_toggles_standalone_and_completed(self):
         plan_svc = planning.Planning(self.root)

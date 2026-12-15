@@ -47,8 +47,39 @@ function fieldValue(ui, content) {
   return value;
 }
 
-// Both briefs and journal entries may contain fields. Only split text nodes
-// after rendering Markdown so links, emphasis and code remain intact.
+const field = /(Сделано|Дальше|Мешает|Блокеры?|Риски?|Решени[ея]|Сроки?|Следующий шаг|Outcome|Done|Next|Blockers?|Risks?|Decisions?|Due dates?|Next step)(?::|[ \t\u00a0]+[—–-])[ \t\u00a0]+/;
+const fieldStart = new RegExp("^" + field.source, "i");
+const markers = new RegExp(String.raw`(?:^[ \t]*|\s+[•·]\s+)${field.source}|\s+·\s+`, "gim");
+
+function plainEmphasis(node) {
+  return (node?.tagName === "STRONG" || node?.tagName === "EM") && !node.firstElementChild;
+}
+
+// Only an entire, explicitly delimited label can join the surrounding text.
+// Keep other emphasis, links and code as indivisible Markdown elements.
+function readingParts(paragraph) {
+  const nodes = [...paragraph.childNodes], parts = [];
+  let text = "";
+  for (const [index, node] of nodes.entries()) {
+    if (node.nodeType === 3) { text += node.textContent; continue; }
+    const next = nodes[index + 1];
+    if (plainEmphasis(node) && next?.nodeType === 3 &&
+        ((!parts.length && /^[ \t]*$/.test(text)) || /(?:\n[ \t]*|\s+[•·]\s+)$/.test(text))) {
+      const label = node.textContent;
+      const match = fieldStart.exec(label + next.textContent);
+      if (match && label.length >= match[1].length && label.length <= match[0].length) {
+        text += label;
+        continue;
+      }
+    }
+    if (text) parts.push(text);
+    parts.push(node);
+    text = "";
+  }
+  if (text) parts.push(text);
+  return parts;
+}
+
 function readingBlocks(ui, paragraph, journalEntry) {
   const blocks = [];
   let fields = null, content = [], label = null;
@@ -67,11 +98,9 @@ function readingBlocks(ui, paragraph, journalEntry) {
     }
     content = [];
   }
-  const markers = /(?:^[ \t]*|\s+[•·]\s+)(Сделано|Дальше|Мешает|Блокеры?|Риски?|Решени[ея]|Сроки?|Следующий шаг|Outcome|Done|Next|Blockers?|Risks?|Decisions?|Due dates?|Next step)(?::|[ \t\u00a0]+[—–-])[ \t\u00a0]+|\s+·\s+/gi;
   let split = false, atStart = true;
-  for (const child of [...paragraph.childNodes]) {
-    if (child.nodeType !== 3) { content.push(child); atStart = false; continue; }
-    const text = child.textContent;
+  for (const text of readingParts(paragraph)) {
+    if (typeof text !== "string") { content.push(text); atStart = false; continue; }
     let from = 0;
     for (const marker of text.matchAll(markers)) {
       if (!marker[1] && !journalEntry) continue;
@@ -96,15 +125,21 @@ function readingBlocks(ui, paragraph, journalEntry) {
 // differing dates (e.g. report vs. event), quotations and undated text.
 function omitRepeatedDate(paragraph, date) {
   const first = paragraph.firstChild;
-  if (first?.nodeType !== 3) return;
-  const stamp = /^(?:(\d{4}-\d{2}-\d{2})|(\d{2})\.(\d{2})\.(\d{4}|\d{2}))[.:][ \t\u00a0]+/.exec(first.textContent);
+  const emphasis = plainEmphasis(first);
+  const text = emphasis ? paragraph.childNodes[1] : first;
+  if (text?.nodeType !== 3) return;
+  const label = emphasis ? first.textContent : "";
+  const stamp = /^((\d{4}-\d{2}-\d{2})|(\d{2})\.(\d{2})\.(\d{4}|\d{2}))(?:[.:]|[ \t\u00a0]+[—–-])[ \t\u00a0]+/.exec(label + text.textContent);
   if (!stamp || !paragraph.textContent.slice(stamp[0].length).trim()) return;
-  const [prefix, iso, day, month, year] = stamp;
+  const [prefix, formatted, iso, day, month, year] = stamp;
+  if (emphasis && (label.length < formatted.length || label.length > prefix.length)) return;
   const recorded = iso || [year.length === 2 ? "20" + year : year, month, day].join("-");
-  if (date === recorded) first.textContent = first.textContent.slice(prefix.length);
+  if (date !== recorded) return;
+  if (emphasis) first.remove();
+  paragraph.firstChild.textContent = text.textContent.slice(prefix.length - label.length);
 }
 
-export function updateDocument(record, text, ui, {nativeLink, journalEntry, eventDate} = {}) {
+export function updateDocument(record, text, ui, {nativeLink = null, journalEntry = false, eventDate = ""} = {}) {
   const doc = recordDocument(record, text, ui, {nativeLink});
   const first = doc.firstElementChild;
   if (eventDate && first?.tagName === "P") omitRepeatedDate(first, eventDate);

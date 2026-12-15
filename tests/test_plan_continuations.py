@@ -176,12 +176,14 @@ class PlanContinuations(unittest.TestCase):
                 with self.subTest(budget=budget):
                     self.walk_columns("work_suggestions", budget, candidates, limit=5, plan_id="p")
 
-    def test_offplan_single_large_project_reassembles_with_standalone_tasks(self):
+    def test_offplan_single_large_project_reassembles_with_standalone_tasks(self) -> None:
         members = [task(i, project="project") for i in range(24)]
         standalone = [task(i) for i in range(24, 30)]
         columns = {
             "projects": [{"id": "project", "title": "Большой проект", "brief": LONG, "tasks": members}],
             "standaloneTasks": standalone, "items": [*members, *standalone],
+            "standaloneResults": [{"id": f"free{i}", "title": LONG, "taskIds": [f"t{j}" for j in range(500)]}
+                                  for i in range(4)],
             "activeKeyResults": [{"id": f"kr{i}", "title": LONG} for i in range(7)],
             "directions": [{"id": d, "title": d} for d in DIRECTIONS],
             "activePlans": [{"id": "plan", "title": "Общий план"}],
@@ -191,12 +193,12 @@ class PlanContinuations(unittest.TestCase):
                 with self.subTest(budget=budget):
                     self.walk_columns("offplan_gantt", budget, columns, limit=9, include_standalone=True)
 
-    def test_explicit_limit_on_small_offplan_is_shared_across_columns(self):
+    def test_explicit_limit_on_small_offplan_is_shared_across_columns(self) -> None:
         direction = storage.read_record(storage.create(self.root, "direction", "ИТ"))["id"]
         project = storage.read_record(storage.create(self.root, "project", "Альфа", direction=direction))["id"]
         Planning(self.root).create_task("Обновить", project=project, direction=direction)
         raw = OffplanGantt(self.root).view()
-        keys = ("projects", "standaloneTasks", "items", "activeKeyResults", "directions", "activePlans")
+        keys = ("projects", "standaloneTasks", "items", "activeKeyResults", "directions", "activePlans", "standaloneResults")
         self.walk_columns("offplan_gantt", 40000, {key: raw[key] for key in keys}, limit=1)
 
     def test_three_directions_no_goals_and_no_synthetic_outside_branch(self):

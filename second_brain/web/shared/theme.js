@@ -1,3 +1,4 @@
+import {icon} from "./icons.js";
 import {uiText} from "./i18n.js";
 import {readStorage, writeStorage} from "./storage.js";
 
@@ -55,13 +56,6 @@ export function themeLabel(mode) {
   return uiText("Авто");
 }
 
-function themeIcon(mode) {
-  const normalized = normalizeTheme(mode);
-  if (normalized === "light") return "☀";
-  if (normalized === "dark") return "☾";
-  return "◐";
-}
-
 export function mountThemeSwitch(container, {node, button}) {
   let mode = readThemePreference();
   applyTheme(mode);
@@ -71,7 +65,7 @@ export function mountThemeSwitch(container, {node, button}) {
   function sync() {
     const label = themeLabel(mode);
     control.replaceChildren(
-      node("span", "theme-switch-icon", themeIcon(mode)),
+      icon(mode, 18),
       node("span", "theme-switch-label", label)
     );
     const title = uiText("Тема оформления: ") + label;

@@ -34,6 +34,7 @@ from .okr_readiness import enrich_board as enrich_board
 from .okr_readiness import read_readings as read_readings
 from .okr_readiness import read_weights as read_weights
 from .okr_readiness import validate_resolution_state as validate_resolution_state
+from .okr_readiness import weight_fields as weight_fields
 from .okr_readiness import weighted_progress as weighted_progress
 from .progress_view import progress_page as progress_page
 from .progress_view import validate_progress_scope as validate_progress_scope
@@ -72,6 +73,7 @@ __all__ = [
     "valid_revision",
     "validate_progress_scope",
     "validate_resolution_state",
+    "weight_fields",
     "weighted_progress",
     "wording_history",
 ]

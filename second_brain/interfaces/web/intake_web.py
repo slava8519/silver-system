@@ -58,7 +58,7 @@ def source_document_html(
         f"""<!doctype html>
 <html lang="{language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#f8f8f3">
-<title>{escape(title)} · {brand}</title><link rel="icon" href="data:,"><script src="/theme-init.js"></script>
+<title>{escape(title)} · {brand}</title><link rel="icon" href="/shared/mark.svg"><script src="/theme-init.js"></script>
 <link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/base.css">
 <script type="module" src="/language-switch.js"></script></head>
 <body><main><p><a class="back-link" href="{escape(back, quote=True)}">← {escape(label)}</a> · {switch}</p>

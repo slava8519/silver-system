@@ -213,6 +213,14 @@ def compact_offplan_gantt(payload: Mapping[str, Any]) -> dict[str, Any]:
     out["projects"] = projects
     for key in ("standaloneTasks", "items"):
         out[key] = [_compact_task_row(item) for item in payload.get(key, ())]
+    out["standaloneResults"] = [
+        {
+            k: (clip_text(kr[k], 90) if k == "title" else kr[k])
+            for k in ("id", "title", "direction", "projectIds", "taskIds", "missingTaskCount", "start", "end", "progress")
+            if k in kr and kr[k] is not None
+        }
+        for kr in payload.get("standaloneResults", ())
+    ]
     if "activeKeyResults" in payload:
         out["activeKeyResults"] = [
             {

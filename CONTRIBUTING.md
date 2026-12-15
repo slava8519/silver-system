@@ -43,6 +43,9 @@ PATH="/opt/homebrew/bin:$PATH" python3 -m unittest discover -s tests -v
 # Node.js Web UI, Gantt, Markdown editor, and bilingual copy tests
 PATH="/opt/homebrew/bin:$PATH" node --test tests/*.mjs
 
+# Optional JavaScript type check with TypeScript 6 and its browser API definitions
+npm exec --package=typescript@6.0.3 -- tsc --noEmit
+
 # Static checks with the development version of mypy specified in CI
 python3 -m mypy second_brain
 

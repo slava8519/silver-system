@@ -1,6 +1,6 @@
 import {uiText} from "../shared/i18n.js";
 import {editorDialogOpen} from "../shared/editor-dialog.js";
-import {calendarYear, fitWindow, todayDay} from "./gantt-axis.js";
+import {fitWindow, todayDay, zoomPeriod} from "./gantt-axis.js";
 import {
   announceStatus, createShareControls, ganttHash, hasPresentationParam, isTypingTarget,
   readTitleColWidth, renderPresentSummary, syncPresentationButton, urlFor,
@@ -85,7 +85,7 @@ function redrawChart(ctx) {
   if (pickerOpen && layerController.layerPanel.isConnected && !layerController.layerPanel.matches(":popover-open")) {
     layerController.layerPanel.showPopover();
   }
-  if (pickerFocus?.isConnected) pickerFocus.focus({preventScroll: true});
+  if (pickerFocus?.isConnected && pickerFocus instanceof HTMLElement) pickerFocus.focus({preventScroll: true});
   layerController.applyLayers();
   boardResult.board.scrollTop = scrollTop;
   boardResult.board.scrollLeft = scrollLeft;
@@ -138,7 +138,7 @@ async function refreshChartData(ctx, message = "") {
   ctx.feedback.textContent = "";
   if (message) {
     announceStatus(ctx.liveStatus, message);
-    detailPlace.querySelector(".gantt-pane-heading h2")?.focus({preventScroll: true});
+    detailPlace.querySelector(".gantt-inspector-head h2, .gantt-pane-heading h2")?.focus({preventScroll: true});
   }
 }
 
@@ -154,7 +154,7 @@ async function refreshAfterEdit(ctx, message) {
     ctx.savedRefresh = null;
     ctx.introNodes.intro.inert = ctx.detailPlace.inert = false;
   }
-  ctx.detailPlace.querySelector(".gantt-pane-heading h2")?.focus({preventScroll: true});
+  ctx.detailPlace.querySelector(".gantt-inspector-head h2, .gantt-pane-heading h2")?.focus({preventScroll: true});
 }
 
 async function chooseSelection(ctx, id, proposal, keepFocus = false, entryKey = null) {
@@ -229,9 +229,7 @@ function setPresentingMode(ctx, next, {focus = false} = {}) {
 function jumpToToday(ctx) {
   if (ctx.mode !== "chart") return;
   updateChart(ctx, () => {
-    if (ctx.period.zoom === "year") { ctx.period = calendarYear(ctx.today); return; }
-    const size = ctx.period.zoom ? ctx.period.size : 14;
-    ctx.period = {start: ctx.today - Math.floor(size / 2), size, zoom: String(size)};
+    ctx.period = zoomPeriod("today", ctx.period, ctx.fit, ctx.today);
   }, "today");
 }
 
@@ -307,13 +305,13 @@ function scheduleMidnight(ctx, life) {
       if (!ctx.view.isConnected) return;
       updateCalendarDay(ctx);
       arm();
-    }, midnight - now);
+    }, midnight.getTime() - now.getTime());
   };
   arm();
   life.signal.addEventListener("abort", () => clearTimeout(timer), {once: true});
 }
 
-export async function openGanttChart(ui, view, id, selectedId, page, layers, {okrLink, setDispose} = {}) {
+export async function openGanttChart(ui, view, id, selectedId, page, layers, {okrLink = null, setDispose = null} = {}) {
   const {node, api} = ui;
   const projectView = page === "project-gantt";
   const planId = projectView ? null : id;
@@ -331,7 +329,7 @@ export async function openGanttChart(ui, view, id, selectedId, page, layers, {ok
   view.classList.add("gantt-workspace");
   const {name: vault, root} = catalog || initial;
   const query = new URLSearchParams(location.hash.split("?")[1] || "");
-  const clock = resolvePlanClock(initial, projectView, todayDay);
+  const {closed, archive, today, hasStatusDay, cursorLabel} = resolvePlanClock(initial, projectView, todayDay);
   const defaultGrouping = projectView ? "none" : (initial.objectives?.length || initial.items.some(row => row.parentId)) ? "tree" : "direction";
   const stage = node("section", "gantt-stage");
   const detailPlace = node("div", "gantt-detail-place");
@@ -347,7 +345,7 @@ export async function openGanttChart(ui, view, id, selectedId, page, layers, {ok
 
   const ctx = {
     ui, view, id, planId, projectView, source, vault, root, layers, stage, detailPlace, feedback, liveStatus, shareManual, dispose,
-    ...clock,
+    closed, archive, today, hasStatusDay, cursorLabel,
     plan: initial,
     selected: selectedId || query.get("row"),
     detail: null,

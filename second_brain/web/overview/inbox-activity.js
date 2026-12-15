@@ -61,7 +61,9 @@ export async function mountInboxActivity(panel, {node, link, button, option, not
       next.disabled = true;
       items.setAttribute("aria-busy", "true");
       try {
-        const page = await api("inbox/arrivals?" + new URLSearchParams({kind, day: day.day || "undated", offset: shown, limit: 10}));
+        const page = await api("inbox/arrivals?" + new URLSearchParams({
+          kind, day: day.day || "undated", offset: String(shown), limit: "10"
+        }));
         if (!row.isConnected) return;
         errorBox.replaceChildren();
         for (const item of page.items) {
@@ -94,7 +96,7 @@ export async function mountInboxActivity(panel, {node, link, button, option, not
     more.disabled = true;
     list.setAttribute("aria-busy", "true");
     try {
-      const page = await api("inbox/arrivals?" + new URLSearchParams({kind, offset, limit: 3}));
+      const page = await api("inbox/arrivals?" + new URLSearchParams({kind, offset: String(offset), limit: "3"}));
       if (!panel.isConnected || current !== generation) return;
       feedback.replaceChildren();
       if (!offset && page.latestMeeting) {

@@ -12,12 +12,20 @@ function addByline(node, container, item, options) {
 }
 
 export function projectUpdatesPanel(ui, project, afterSave, {compact = false} = {}) {
+  const panel = ui.node("section", "project-updates");
+  panel.setAttribute("aria-label", project.type === "direction" ? uiText("Состояние и события направления") : uiText("Состояние и события проекта"));
+  const {warnings, brief, desk, history} = projectUpdateSections(ui, project, afterSave, {compact});
+  panel.append(...warnings, brief);
+  if (desk) panel.append(desk);
+  panel.append(history);
+  return panel;
+}
+
+export function projectUpdateSections(ui, project, afterSave, {compact = false} = {}) {
   const {node, button, notice} = ui;
   const isDir = project.type === "direction";
-  const panel = node("section", "project-updates");
-  panel.setAttribute("aria-label", isDir ? uiText("Состояние и события направления") : uiText("Состояние и события проекта"));
   const current = project.projectUpdates;
-  for (const warning of current.warnings || []) panel.append(notice(warning));
+  const warnings = (current.warnings || []).map(message => notice(message));
   const brief = node("section", "project-brief");
   const header = node("div", "project-updates-heading");
   const title = node("div", "project-update-meta");
@@ -36,12 +44,8 @@ export function projectUpdatesPanel(ui, project, afterSave, {compact = false} = 
     brief.append(updateDocument(project, current.brief.text, ui));
     appendSources(ui, brief, current.brief);
   }
-  panel.append(brief);
-  if (isDir || current.desk?.length) {
-    panel.append(streamDeskPanel(ui, project, afterSave));
-  }
-  panel.append(projectEvents(ui, project, {compact}));
-  return panel;
+  const desk = isDir || current.desk?.length ? streamDeskPanel(ui, project, afterSave) : null;
+  return {warnings, brief, desk, history: projectEvents(ui, project, {compact})};
 }
 
 function streamDeskPanel(ui, card, afterSave) {
@@ -193,7 +197,7 @@ export function projectEvents(ui, project, {includeArchived = false, compact = f
       more.disabled = true;
       messages.replaceChildren();
       try {
-        const params = new URLSearchParams({id:project.id, offset:events.children.length, limit:5});
+        const params = new URLSearchParams({id: project.id, offset: String(events.children.length), limit: "5"});
         if (!includeArchived) params.set("includeArchived", "0");
         const page = await api("project-updates?" + params);
         if (!more.isConnected) return;
@@ -321,7 +325,7 @@ function briefEditor(ui, project, trigger, afterSave) {
       messages.append(notice(error.message));
       if (isConflictError(error)) {
         try {
-          const fresh = await api("project-updates?" + new URLSearchParams({id:project.id, limit:1}));
+          const fresh = await api("project-updates?" + new URLSearchParams({id: project.id, limit: "1"}));
           messages.append(node("p", "", uiText("Текущая сводка: ") + (fresh.brief?.text || uiText("пока не записана"))));
           revision = fresh.revision;
           save.textContent = uiText("Сохранить после сверки");

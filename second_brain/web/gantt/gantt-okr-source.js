@@ -50,7 +50,8 @@ export function sourcePicker(ui, form, draft) {
       select.value = selected ? "stored" : "";
       if (!path) return;
       try {
-        const page = await api(path + (path.includes("?") ? "&" : "?") + new URLSearchParams({match: query.value.trim(), offset, limit}));
+        const params = new URLSearchParams({match: query.value.trim(), offset: String(offset), limit: String(limit)});
+        const page = await api(path + (path.includes("?") ? "&" : "?") + params);
         if (token !== request || !section.isConnected) return;
         rows = page.items;
         const index = selected ? rows.findIndex(row => matches(row, selected)) : -1;

@@ -1,4 +1,5 @@
 import {uiText} from "../shared/i18n.js";
+import {projectUpdateSections} from "../overview/project-updates.js";
 import {eventCard, workEvents} from "./gantt-work-events.js";
 import {dependencySection, scenarioForm} from "./gantt-dependencies.js";
 import {authorText, byline, inspectorText} from "./gantt-detail-text.js";
@@ -70,12 +71,31 @@ function createHistoryPane(ui, {task, group, root, readOnly, journal, settings, 
   return latest;
 }
 
-function createPaneTabs(ui, {panel, task, group, facts, brief, latest, initialPane}) {
+function mountInspector(ui, {panel, task, label, tabLabel, openCard, deselect, facts, brief, latest, initialPane}) {
   const {node, button} = ui;
+  const identity = node("div", "gantt-pane gantt-identity");
+  const sectionHeader = node("div", "gantt-inspector-head");
+  const heading = node("div", "gantt-pane-heading");
+  const actions = node("div", "gantt-pane-actions");
+  if (openCard) {
+    const action = uiText("Открыть карточку в Obsidian ↗");
+    const chip = openCard("Obsidian ↗", task.path);
+    chip.className = "gantt-obsidian-chip";
+    chip.title = action + " · " + task.path;
+    chip.setAttribute("aria-label", action + " · " + task.title);
+    actions.append(chip);
+  }
+  const close = button("×", "gantt-close", deselect);
+  close.setAttribute("aria-label", uiText("Снять выделение"));
+  actions.append(close);
+  heading.append(node("span", "gantt-kind", label), actions);
+  const title = node("h2", "", task.title);
+  title.title = task.title;
+  title.tabIndex = -1;
   const sections = node("div", "gantt-inspector-switch");
   sections.setAttribute("role", "group");
   sections.setAttribute("aria-label", uiText("Раздел выбранной работы"));
-  const mobilePanes = [["work", group?.label || uiText("Работа"), facts], ["brief", uiText("Коротко"), brief], ["history", uiText("История"), latest]];
+  const mobilePanes = [["work", tabLabel, facts], ["brief", uiText("Коротко"), brief], ["history", uiText("История"), latest]];
   function selectPane(name) {
     panel.setAttribute("data-pane", name);
     for (const control of sections.children) control.setAttribute("aria-pressed", String(control.value === name));
@@ -89,11 +109,30 @@ function createPaneTabs(ui, {panel, task, group, facts, brief, latest, initialPa
     sections.append(control);
   }
   selectPane(initialPane || "brief");
-  return {sections, selectPane};
+  sectionHeader.append(heading, title, sections);
+  identity.append(sectionHeader, facts);
+  panel.append(identity, brief, latest);
+  return selectPane;
+}
+
+export function projectInspector(ui, {project, facts, root, deselect, afterSave, pane}) {
+  const label = project.type === "direction" ? uiText("Направление") : uiText("Проект");
+  const panel = ui.node("section", "gantt-inspector gantt-project-inspector project-updates");
+  panel.setAttribute("aria-label", label);
+  const {warnings, brief, desk, history} = projectUpdateSections(ui, project, afterSave, {compact: true});
+  brief.classList.add("gantt-pane", "gantt-brief");
+  history.classList.add("gantt-pane", "gantt-history");
+  brief.prepend(...warnings);
+  if (desk) facts.append(desk);
+  mountInspector(ui, {
+    panel, task: project, label, tabLabel: label, facts, brief, latest: history, initialPane: pane, deselect,
+    openCard: root && project.path ? cardLinks(ui, root) : null,
+  });
+  return panel;
 }
 
 export function rowInspector(ui, settings) {
-  const {node, button, link, api} = ui;
+  const {node, link, api} = ui;
   const {task, row, root, deselect, group} = settings;
   const readOnly = !!task.readOnly;
   const milestone = row?.kind === "milestone";
@@ -104,37 +143,17 @@ export function rowInspector(ui, settings) {
   };
   const panel = node("section", "gantt-inspector");
   panel.setAttribute("aria-label", group?.label || (milestone ? uiText("Выбранная веха") : uiText("Выбранная задача")));
-  const identity = node("div", "gantt-pane gantt-identity");
-  const heading = node("div", "gantt-pane-heading");
-  const title = node("h2", "", task.title);
-  title.tabIndex = -1;
-  const close = button("×", "gantt-close", deselect);
-  close.setAttribute("aria-label", uiText("Снять выделение"));
-  const headActions = node("div", "gantt-pane-actions");
   const markdownLink = cardLinks(ui, root);
-  if (root && task.path && task.stored !== false) {
-    const quickObsidian = markdownLink("Obsidian ↗", task.path);
-    quickObsidian.className = "gantt-obsidian-chip";
-    quickObsidian.title = uiText("Открыть в Obsidian · ") + task.path;
-    quickObsidian.setAttribute("aria-label", uiText("Открыть в Obsidian · ") + task.title);
-    headActions.append(quickObsidian);
-  }
-  headActions.append(close);
-  heading.append(title, headActions);
-  const sectionHeader = node("div", "gantt-inspector-head");
-  sectionHeader.append(heading);
-  identity.append(sectionHeader);
+  const hasCard = task.path && task.stored !== false;
   const facts = node("div", "gantt-identity-body");
-  identity.append(facts);
   const scope = [row?.directionTitle, row?.projectTitle].filter(Boolean).join(" / ");
-  if (milestone || scope) facts.append(node("p", "gantt-context", [milestone ? uiText("Веха") : "", scope].filter(Boolean).join(" · ")));
+  if (scope) facts.append(node("p", "gantt-context", scope));
   const prose = (text, style) => inspectorText(ui, style, text, task.textPath || task.path, markdownLink);
   const cardActions = node("div", "work-tools");
-  if (task.path && task.stored !== false) cardActions.append(markdownLink(readOnly ? uiText("Открыть снимок в Obsidian ↗") : uiText("Открыть карточку в Obsidian ↗"), task.path));
+  if (hasCard && readOnly) cardActions.append(markdownLink(uiText("Открыть снимок в Obsidian ↗"), task.path));
   if (!readOnly && group?.kind !== "group") cardActions.append(link(uiText("Показать связи"), "#map?" + new URLSearchParams({id: task.id}), "text-link"));
 
   let editDate = null, editReadiness = null;
-  let selectPane = () => {};
   const formCtx = {
     ui, task, group, journal, prose, settings, milestone,
     session: {dialog: null},
@@ -143,7 +162,7 @@ export function rowInspector(ui, settings) {
     getEditReadiness: () => editReadiness,
   };
   const openForm = formTitle => openInspectorForm(ui, formTitle);
-  const actions = (form, label, trigger, initialFocus, size = "compact") => formActions(formCtx, form, label, trigger, initialFocus, size);
+  const actions = formActions.bind(null, formCtx);
   const refresh = message => refreshInspector(formCtx, message);
 
   if (group) {
@@ -170,10 +189,13 @@ export function rowInspector(ui, settings) {
     onAddEvent: trigger => textForm(formCtx, "latest", null, trigger),
     onEditEvent: (item, trigger) => textForm(formCtx, "latest", item, trigger),
   });
-  let sections;
-  ({sections, selectPane} = createPaneTabs(ui, {panel, task, group, facts, brief, latest, initialPane: settings.pane}));
-  sectionHeader.append(sections);
-  panel.append(identity, brief, latest);
+  const kind = group?.kind === "key_result" ? uiText("Ключевой результат")
+    : group?.label || (milestone ? uiText("Веха") : uiText("Задача"));
+  const selectPane = mountInspector(ui, {
+    panel, task, label: readOnly ? kind + uiText(" · снимок плана") : kind,
+    tabLabel: group?.label || uiText("Работа"), openCard: hasCard && !readOnly ? markdownLink : null,
+    deselect, facts, brief, latest, initialPane: settings.pane,
+  });
   if (!group) panel.append(dependencySection(ui, {...settings, markdownLink, openForm, actions, refresh}));
 
   return {

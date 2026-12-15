@@ -120,8 +120,15 @@ function contextForm(initial, update, remove) {
     }
   }
   function read() {
-    const values = Object.fromEntries(Object.entries(fields).map(([key, input]) => [key, contextValue(input.value)]));
-    return {...values, checked:values.checked || "-", editable:true};
+    return {
+      source: contextValue(source.value),
+      instance: contextValue(instance.value),
+      resource: contextValue(resource.value),
+      purpose: contextValue(purpose.value),
+      status: contextValue(status.value),
+      checked: contextValue(checked.value) || "-",
+      editable: true
+    };
   }
   return {row, read, refresh, unsafeInput:() => pendingInput,
     focus() { row.open = true; (source.value ? instance : source).focus(); }};

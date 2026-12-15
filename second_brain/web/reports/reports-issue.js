@@ -5,7 +5,7 @@ import {markdownEditor} from "../shared/markdown-editor.js";
 import {cardLinks} from "../gantt/gantt-detail.js";
 import {copyControls, reportPlainText} from "../shared/report-document.js";
 import {sourceList} from "./report-forms.js";
-import {issueStatusNames, period, publicationLabel, route} from "./reports-catalog.js";
+import {editionBadge, issueStatusNames, period, route} from "./reports-catalog.js";
 
 const primary = "button button-primary", secondary = "button button-secondary";
 
@@ -96,6 +96,7 @@ function renderFinalizeAction(ui, catalog, view, aside, status, approvalNotice, 
       issue.revision = result.revision;
       issue.editorialStatus = result.editorialStatus;
       status.textContent = issueStatusNames[result.editorialStatus];
+      status.dataset.status = result.editorialStatus;
       approvalNotice.remove();
       const done = node("p", "report-status", unavailable.length ?
         uiText("Выпуск финализирован с оговоркой. Недоступные источники № ") + unavailable.join(", ") + "." : uiText("Выпуск финализирован."));
@@ -142,7 +143,7 @@ export async function readIssue(ui, catalog, view, id, vault) {
   const aside = node("aside", "report-side");
   const stamp = period(issue.start, issue.end);
   paper.append(node("h1", "report-paper-title", issue.title));
-  const status = node("p", "report-version", publicationLabel(issue));
+  const status = editionBadge(ui, issue);
   if (issue.editorialStatus) paper.append(status);
   if (issue.releaseDate) paper.append(node("p", "report-meta", uiText("Дата выпуска ") + period(issue.releaseDate, issue.releaseDate)));
   if (stamp) paper.append(node("p", "report-meta", stamp));

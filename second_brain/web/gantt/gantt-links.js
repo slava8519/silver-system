@@ -62,7 +62,7 @@ export function markSelection(ui, stage, {selected, detail, mode, layers}) {
   drawLinks(stage, {layers, detail, selected});
 }
 
-export function buildGanttLegend(ui, body, {mode, cursorVisible, cursorLabel, today, projectDue}) {
+export function buildGanttLegend(ui, body, {mode, cursorVisible, cursorLabel, today, projectDue = null}) {
   const {node} = ui;
   const legend = node("div", "gantt-legend");
   legend.dataset.layer = "legend";

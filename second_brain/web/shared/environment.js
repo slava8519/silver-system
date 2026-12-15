@@ -106,10 +106,11 @@ export function userAliases(record) {
   return aliases.filter(alias => alias !== ENVIRONMENT_MARKER && alias !== ANALYSIS_MARKER);
 }
 
+/** @param {string} [direction] @param {{q?: string, page?: string | number, id?: string}} [options] */
 export function environmentsURL(direction = "", {q, page, id} = {}) {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries({direction, q, page, id})) {
-    if (value) params.set(key, value);
+    if (value) params.set(key, String(value));
   }
   return "#environments" + (params.size ? "?" + params : "");
 }

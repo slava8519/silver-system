@@ -1,5 +1,5 @@
 import {uiLocale, uiText} from "../shared/i18n.js";
-import {node} from "../shared/dom.js";
+import {node, option} from "../shared/dom.js";
 
 export function access(source) {
   if (source.paused) return uiText("Приостановлен");
@@ -108,31 +108,48 @@ const reasons = new Map([
 const outcomes = new Map([
   ["ok", uiText("Успех")], ["denied", uiText("Отклонено")], ["sent", uiText("Отправлено")],
   ["unknown", uiText("Исход неизвестен")], ["refused", uiText("Отказ операции")], ["reviewed", uiText("Сверено")],
+  ["error", uiText("Ошибка")]
 ]);
+
+function filterOutcomes(list, counts) {
+  const control = node("select");
+  control.setAttribute("aria-label", uiText("Результат операции"));
+  control.append(option("", uiText("Все события") + " · " + list.childElementCount));
+  for (const [key, count] of counts) control.append(option(key, outcomes.get(key) + " · " + count));
+  control.addEventListener("change", () => {
+    for (const row of list.children) row.hidden = Boolean(control.value && row.dataset.outcome !== control.value);
+  });
+  return control;
+}
 
 export function journal(events) {
   const block = node("section", "gateway-section");
-  block.append(node("h3", "", uiText("Журнал источника")), node("p", "muted",
+  const heading = node("div", "gateway-log-head");
+  heading.append(node("h3", "", uiText("Журнал источника")));
+  block.append(heading, node("p", "muted",
     uiText("События среди последних 30 за сутки. Время местное. Параметры и ответы скрыты.")));
   if (!events.length) {
     block.append(node("p", "", uiText("Событий в этой выборке нет.")));
     return block;
   }
   const list = node("ol", "gateway-events");
+  const counts = new Map();
   for (const event of events) {
     const row = node("li");
     const stamp = new Date(event.time);
     const time = node("time", "", stamp.toLocaleTimeString(uiLocale, {hour12:false}));
     time.dateTime = event.time;
     time.title = stamp.toLocaleString(uiLocale);
-    const outcome = outcomes.get(event.outcome) || uiText("Ошибка");
-    const result = node("span", "gateway-result", outcome);
-    result.dataset.outcome = event.outcome;
+    const outcome = outcomes.has(event.outcome) ? event.outcome : "error";
+    row.dataset.outcome = outcome;
+    counts.set(outcome, (counts.get(outcome) || 0) + 1);
+    const result = node("span", "gateway-result", outcomes.get(outcome));
     if (reasons.has(event.reason)) result.append(node("span", "", reasons.get(event.reason)));
     row.append(time, node("code", "", event.tool), result,
       node("span", "muted", event.durationMs + uiText(" мс")));
     list.append(row);
   }
+  if (counts.size > 1) heading.append(filterOutcomes(list, counts));
   block.append(list);
   return block;
 }

@@ -14,7 +14,9 @@ function lineTarget(label, subpath) {
   return {number, revision:anchor?.[2]?.toLowerCase(), caption};
 }
 
-export function recordDocument(record, markdown, ui, {omitTitle, nativeLink, reportLinks = false, legacySnapshotLinks} = {}) {
+export function recordDocument(record, markdown, ui, {
+  omitTitle = null, nativeLink = null, reportLinks = false, legacySnapshotLinks = null
+} = {}) {
   function fileLink(label, href, wiki = false) {
     if (reportLinks && !wiki && href.startsWith("obsidian://second-brain-snapshot?")) {
       const params = new URL(href).searchParams;

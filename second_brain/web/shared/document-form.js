@@ -4,7 +4,7 @@ import {guardEditor, openEditorDialog} from "./editor-dialog.js";
 
 // A card and a report have different write operations, but share a draft, revision
 // check, conflict review and save lifecycle. Values are those of the displayed controls.
-export function documentForm(ui, {form, fields, original, read, valuesOf, save, onSaved, dialog, cancel, reconcile,
+export function documentForm(ui, {form, fields, original, read, valuesOf, save, onSaved, dialog = null, cancel = null, reconcile = null,
   saveLabel = uiText("Сохранить")}) {
   const {node, button, notice} = ui;
   const entries = Object.entries(fields);

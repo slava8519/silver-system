@@ -42,5 +42,6 @@ export async function readTemplate(ui, catalog, formUI, view, id, version, vault
   });
   edit.dataset.editTemplate = "";
   aside.append(edit);
+  if (current === item.version) aside.append(link(uiText("Создать серию"), route("new-series", {template: id}), secondary));
   layout.append(paper, aside); view.append(layout, catalog.prompt(vault, () => ({template: item})));
 }

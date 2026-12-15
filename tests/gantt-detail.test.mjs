@@ -110,6 +110,51 @@ test("history only suppresses an exact duplicate stamp and leaves other dates an
   assert.equal(fields.querySelector("strong").textContent, "метки • Риск — текст");
 });
 
+test("dated history hides a matching plain or emphasized stamp before a dash", () => {
+  globalThis.document = createDocument();
+  const body = text => updateDocument({path}, text, ui, {eventDate:"2026-11-23", journalEntry:true});
+  for (const prefix of ["23.11.26 —", "**23.11.26** —", "**23.11.2026:**", "__2026-11-23__ –", "*23.11.26* -"]) {
+    const doc = body(prefix + " **Сделано:** [проверка](../../Notes/Check.md)");
+    assert.equal(doc.querySelector("dt").textContent, "Сделано");
+    assert.equal(doc.querySelector("dd a").textContent, "проверка");
+    assert.equal(doc.textContent, "Сделанопроверка");
+  }
+  for (const [literal, selector, expected] of [
+    ["**22.11.26**", "strong", "22.11.26"],
+    ["**23.11.25**", "strong", "23.11.25"],
+    ["`23.11.26`", "code", "23.11.26"],
+    ["[23.11.26](../../Notes/Check.md)", "a", "23.11.26"],
+    ["**`23.11.26`**", "strong code", "23.11.26"],
+    ["**23**.11.26", "strong", "23"],
+  ]) {
+    const doc = body(literal + " — проверка");
+    assert.equal(doc.querySelector(selector).textContent, expected);
+    assert.ok(doc.textContent.endsWith(" — проверка"));
+  }
+  assert.equal(body("**23.11.26** —").textContent, "23.11.26 —");
+  assert.equal(body("**23.11.26 — цитата**").querySelector("strong").textContent, "23.11.26 — цитата");
+});
+
+test("only explicit emphasized field names become terms, with values kept as Markdown", () => {
+  globalThis.document = createDocument();
+  const text = "**Сделано:** **замеры; выводы**; `p50; p99` • **Дальше** — [план](../../Notes/Plan.md)\n"
+    + "**Риск**: пример **Дальше** — часть фразы · __Decision:__ accepted";
+  for (const journalEntry of [false, true]) {
+    const doc = updateDocument({path}, text, ui, {journalEntry});
+    assert.deepEqual([...doc.querySelectorAll("dt")].map(n => n.textContent), ["Сделано", "Дальше", "Риск", "Decision"]);
+    assert.equal(doc.querySelector("li strong").textContent, "замеры; выводы");
+    assert.equal(doc.querySelector("li code").textContent, "p50; p99");
+    assert.ok(doc.querySelector("dd a").href.includes("Plan.md"));
+    assert.equal(doc.querySelectorAll("dd")[2].querySelector("strong").textContent, "Дальше");
+    assert.equal(doc.querySelector(".gantt-reading-risk").textContent, "Риск");
+    assert.equal(doc.querySelector(".gantt-reading-decision").textContent, "Decision");
+  }
+  const literal = updateDocument({path}, "**[Сделано:](../../Notes/Check.md)** текст • **`Next`** — код • **Срок: пятница**", ui);
+  assert.equal(literal.querySelector("dt"), null);
+  assert.equal(literal.querySelector("strong a").textContent, "Сделано:");
+  assert.equal(literal.querySelector("strong code").textContent, "Next");
+});
+
 test("compact sections start on the brief and the selected work can switch to history or dates", () => {
   const panel = render({}, {button: (label, cls, click) => Object.assign(node("button", cls, label), {click})});
   const tabs = [...panel.all()].filter(e => e.className === "gantt-inspector-tab");

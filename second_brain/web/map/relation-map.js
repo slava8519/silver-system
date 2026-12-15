@@ -1,3 +1,4 @@
+import {icon} from "../shared/icons.js";
 import {english, uiText} from "../shared/i18n.js";
 import {
   MAP_PAGE_SIZE,
@@ -35,9 +36,7 @@ export async function mountRelationMap(view, ui) {
   warnings.hidden = true;
   const helpHref = english ? "/guide?page=guide&lang=en#relationship-map" : "/guide?page=guide&lang=ru#карта-связей";
   const help = link(uiText("О разделе"), helpHref, "text-link activity-help-link");
-  const helpIcon = node("span", "about-icon", "i");
-  helpIcon.setAttribute("aria-hidden", "true");
-  help.prepend(helpIcon);
+  help.prepend(icon("help", 16));
   const header = pageHead("", uiText("Карта связей"), help);
   const hint = node("p", "muted section-hint", uiText("Выберите карточку, чтобы увидеть её связи и открыть исходную строку Markdown."));
   const search = searchField(ui, uiText("Поиск связей и оснований на карте"), state.get("q"), true);

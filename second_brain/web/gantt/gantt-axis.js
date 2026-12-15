@@ -30,14 +30,19 @@ export function progressText(value) {
   return text + "%";
 }
 
-// The chart describes stored dates relative to the selected snapshot. A
-// readiness estimate (even 100%) does not establish completion.
+/** @param {string[]} values @param {string} group @returns {[string, string][]} */
+function statusEntries(values, group) {
+  return values.map(value => [value, group]);
+}
+
 const terminalStatuses = new Map([
-  ...["done", "completed", "complete", "finished", "завершено", "завершен", "завершена", "выполнено", "выполнен", "выполнена"].map(value => [value, "finished"]),
-  ...["closed", "закрыто", "закрыт", "закрыта"].map(value => [value, "closed"]),
-  ...["canceled", "cancelled", "отмена", "отменено", "отменен", "отменена"].map(value => [value, "cancelled"])
+  ...statusEntries(["done", "completed", "complete", "finished", "завершено", "завершен", "завершена", "выполнено", "выполнен", "выполнена"], "finished"),
+  ...statusEntries(["closed", "закрыто", "закрыт", "закрыта"], "closed"),
+  ...statusEntries(["canceled", "cancelled", "отмена", "отменено", "отменен", "отменена"], "cancelled")
 ]);
 
+// The chart describes stored dates relative to the selected snapshot. A
+// readiness estimate (even 100%) does not establish completion.
 export function scheduleState(row, asOf) {
   if (dayOf(row.completed) !== null) return {kind:"completion", text:"Завершение подтверждено"};
   const raw = typeof row.status === "string" ? row.status.trim() : "";
@@ -91,6 +96,10 @@ export function dateText(value) {
   return formatUtcDate(day * dayMs, "short");
 }
 
+export function dateRangeText(start, end) {
+  return start === end ? dateText(start) : dateText(start) + " — " + dateText(end);
+}
+
 export function shortDay(day) { return formatUtcDate(day * dayMs, "dayMonth"); }
 export function isoDay(day) { return new Date(day * dayMs).toISOString().slice(0, 10); }
 
@@ -100,14 +109,28 @@ export function calendarYear(day, offset = 0) {
   return {start, size: Date.UTC(year + 1, 0, 1) / dayMs - start, zoom: "year"};
 }
 
+export function calendarQuarter(day, offset = 0) {
+  const date = new Date(day * dayMs);
+  const year = date.getUTCFullYear();
+  const month = (Math.floor(date.getUTCMonth() / 3) + offset) * 3;
+  const start = Date.UTC(year, month, 1) / dayMs;
+  const end = Date.UTC(year, month + 3, 1) / dayMs;
+  return {start, size: end - start, zoom: "quarter"};
+}
+
 export function zoomPeriod(action, period, fitFn, today) {
   if (action === "fit") return fitFn();
+  if (action === "quarter" || (action === "today" && period?.zoom === "quarter")) {
+    // Use the live or snapshot date even when the work spans several quarters.
+    return calendarQuarter(today ?? period.start + Math.floor(period.size / 2));
+  }
   if (action === "year") {
     const base = period ? period.start + Math.floor(period.size / 2) : today;
     return calendarYear(base);
   }
   if (action === "prev" || action === "next") {
     const direction = action === "prev" ? -1 : 1;
+    if (period?.zoom === "quarter") return calendarQuarter(period.start, direction);
     if (period?.zoom === "year") return calendarYear(period.start, direction);
     const size = period?.zoom ? period.size : 14;
     return {start: period.start + direction * size, size, zoom: String(size)};

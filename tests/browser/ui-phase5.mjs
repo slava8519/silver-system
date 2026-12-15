@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {setTimeout as delay} from "node:timers/promises";
+import {verifyWorkspace} from "./workspace-design.mjs";
 import {connectPage} from "./chromium.mjs";
 
 const [portFile, url] = process.argv.slice(2);
@@ -95,6 +96,8 @@ try {
   assert.equal(overviewState.hasPaletteBtn, true);
   assert.equal(overviewState.hasThemeBtn, true);
 
+  await verifyWorkspace(command, evalValue, waitFor);
+
   // 2. Switch theme auto -> light -> dark and verify dark forest palette (#141916 = rgb(20, 25, 22))
   const themeAfter = await evalValue(`(() => {
     const btn = document.querySelector('.theme-switch');
@@ -186,7 +189,14 @@ try {
     const toolbarRect = toolbar.getBoundingClientRect();
     const stageRect = stage.getBoundingClientRect();
     const detailRect = detail.getBoundingClientRect();
+    const title = detail.querySelector('.gantt-inspector-head h2');
+    const actions = detail.querySelector('.gantt-pane-actions');
+    const facts = detail.querySelector('.gantt-identity-body');
     return {
+      titleBelowActions: title.getBoundingClientRect().top >= actions.getBoundingClientRect().bottom,
+      titleFillsColumn: Math.abs(title.clientWidth - facts.clientWidth) <= 1,
+      titleSize: getComputedStyle(title).fontSize,
+      bodySize: getComputedStyle(facts).fontSize,
       chipHref: document.querySelector('.gantt-inspector .gantt-obsidian-chip')?.getAttribute('href') || '',
       hasDetail: ws?.classList.contains('has-detail'),
       hasSideLayout: ws?.classList.contains('gantt-layout-side'),
@@ -203,6 +213,9 @@ try {
     };
   })()`);
   assert.ok(inspectorCheck.chipHref.startsWith("obsidian://open?path="), JSON.stringify(inspectorCheck));
+  assert.ok(inspectorCheck.titleBelowActions && inspectorCheck.titleFillsColumn, JSON.stringify(inspectorCheck));
+  assert.equal(inspectorCheck.titleSize, "13px");
+  assert.equal(inspectorCheck.bodySize, inspectorCheck.titleSize);
   assert.equal(inspectorCheck.hasDetail, true);
   assert.equal(inspectorCheck.hasSideLayout, true);
   assert.equal(inspectorCheck.wsDisplay, "grid");

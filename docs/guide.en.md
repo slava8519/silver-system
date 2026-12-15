@@ -53,6 +53,8 @@ Run `second-brain --vault "/path/to/MyVault" init --lang en --with-skills` to cr
 
 Open **Personalization → Add preference** in the local dashboard. Pick a task, scope, value and optional expiry in local time. For example, choose “Meetings first” for IT arrivals. Compare “Now” and “After”, then select **Enable and save**. The meeting date and receipt date remain separate. The same sources and coverage checks apply.
 
+The counts on **Active**, **Proposals** and **History** reflect the selected scope and task. On a phone, tap **Personalization controls** in the pause message to jump to the switches.
+
 All three switches start off. **Use preferences** lets the AI client receive matching settings for your answers. Values can stay in its history. **Chat suggestions** lets the assistant submit a request to remember a choice for review. **Track corrections** lets you mark changes yourself. Pausing personalization suspends selection and collection.
 
 - Use **Why this choice?** to check a project. A project setting overrides its area, then the vault. Ask for a detailed answer just this time to override the saved choice. Changes take effect on the next request. Preferences stay out of responses addressed to others.
@@ -66,6 +68,8 @@ Cards live under `Settings/Preferences/`, `Settings/Glossary/` and `Settings/Wor
 ## Connections and limits
 
 Open **Environments → Connections** in the dashboard. Ask [brain-gateway](../.agents/skills/brain-gateway/SKILL.md) to check your installation and preview a connection for this vault. The `daily` profile supports reading, writing and opening the dashboard without external sources or an environment card.
+
+If your profile includes both the vault and external sources, **Local vault** opens first. Select a source to see its limits and log. When the log has several outcomes, you can filter it to see just one, such as denied requests.
 
 Follow the [setup and rollback steps](macos-setup.md#one-gateway-for-the-vault) on a copy first. Check paths, project and user settings, and plugin connections. Keep the receipt after applying the plan. Start a fresh session and verify a single active `second-brain-gateway` route to this vault. Ask the assistant to read a line and open the dashboard. If a write has an unknown outcome, check its operation number, record ID and revision before considering a retry. The assistant must stop on refusal and avoid bypassing Gateway through direct MCP or CLI access.
 
@@ -114,12 +118,14 @@ For custom notes, use Markdown or ask [brain-environment](../.agents/skills/brai
 
 ### Environments in the dashboard
 
-Choose **Environments** next to **Cards** in the main menu or search for it in the command palette. Use **All environments** to find or create an environment. The [Connections](#connections-and-limits) tab is available even when the list is empty. For a one-off check, choose **Cards → Compare notes**. Select two or more notes and prepare a question. Review the vault path before sending it to your trusted AI client.
+Choose **Environments** in the sidebar or search for it in the command palette. Under **All environments**, find a card by title or alias and narrow the list by area. On a wide screen the list stays beside the open card. On a phone, tap **Choose environment** to return to the list. The [Connections](#connections-and-limits) tab is available even when the list is empty.
+
+For a one-off check, choose **Cards → Compare notes**. Select two or more notes. You can open a note to read it and go **Back** without losing the selection. Choose **Prepare a question** and review the prompt and vault path before sending it to your trusted AI client.
 
 1. Create an environment from the catalog, a project or an area. Describe its purpose, scope and objects. Select documents, link projects and add logical keys for external sources. Keep test and production in separate cards. Use the area and path to distinguish similar names.
 2. Read **Sources** and **Rules**. To show **External connections**, add a source key using the editor or include a line such as `- mcp: metrics-lab — request duration` under Sources. Prepare a check or a plan to add, replace, detach or disable a connection. Actual access is verified in the client. Keep credentials, commands and configuration outside the note.
 3. Choose **Prepare a question**. The initial setting limits the prompt to vault records. Select “Records and authorized MCP servers” for external research. Include a time window and time zone when relevant. Review the prompt with its IDs, copy it and paste it into the intended client. The dashboard does not send the prompt.
-4. In **Analyses**, choose “Save an analysis” or explicitly ask your assistant to save the permitted findings. Include evidence and limitations. Select a note, enter a line number and verify the excerpt before inserting the link. In Markdown, append `#L9` to the file path to open line 9. Appending `@<revision>` to the line number lets the reader check the card version. Use just the line number for an original. Recheck citations when the file changes. Saving an analysis leaves project events untouched.
+4. On the environment card, choose **Save an analysis** or explicitly ask your assistant to save the permitted findings. Include evidence and limitations. Select a note, enter a line number and verify the excerpt before inserting the link. In Markdown, append `#L9` to the file path to open line 9. Appending `@<revision>` to the line number lets the reader check the card version. Use just the line number for an original. Recheck citations when the file changes. Saving an analysis leaves project events untouched.
 
 Card actions include editing, full text, source, relationship map and Obsidian. Use Markdown mode for custom notes. The reserved aliases `environment/v1` and `analysis/v1` are kept separate from user aliases. See the [record skill](../.agents/skills/brain-record/SKILL.md#карточка-цифрового-окружения) for the explicit ID links.
 
@@ -135,11 +141,21 @@ You need Python 3.9+ with SQLite FTS5. For the workshop example, run `python3 ex
 python3 -m second_brain --vault local/WorkshopVault work
 ```
 
-**← Back** restores your previous screen, including the selected Gantt row, card filters or the current page in a people or team search. When you visit area rules or clarification questions from Inbox and return, the capture form keeps the title and text you typed. From a direct link, Back opens the parent section. A card’s Markdown source scrolls independently and highlights the cited line.
+Use the sidebar to switch sections or open an area by name. The button at the top left hides or shows the sidebar. On desktop, your browser remembers that choice. Switch language (**EN** or **RU**) or theme in the header. On a phone, both controls are at the bottom of the menu.
 
-**ⓘ About** in the dashboard opens the technical guide. Its map traces an incoming item to the records used by Codex, the Gantt chart, weekly reviews and OKRs. Select a node to open the corresponding explanation. The guide ends with a walkthrough using an example team. [Open the information flow map](http://127.0.0.1:8766/about.html?lang=en#system-map)
+- Open **Create** (the plus sign on phones) to add an Inbox item, note, project, area or environment.
+- Choose **Search** (the magnifying glass) or press `Ctrl+K` or `⌘K` to see commands and sections. Type at least two characters to search titles, aliases and text. Use ↑ and ↓ to select a result, `Enter` to open it and `Esc` to close the search. In the Markdown editor, `Ctrl+K` or `⌘K` inserts a link.
+- **Back** restores your previous screen, including the selected Gantt row, card filters or the current page in a people or team search. From a direct link, Back opens the parent section.
 
-On the home page, **Recent inbox items** shows arrival dates, item counts by kind and an example filename. Expand a day to see the titles, or select **Calls** to find recent transcripts. Meeting dates come from the transcript. The dashboard and CLI record the date an item arrives. On macOS, files copied in by hand can use Finder’s date added. Items without a reliable date appear separately.
+**About** near the bottom of the sidebar opens the technical guide. Its map traces an incoming item to the records used by Codex, the Gantt chart, weekly reviews and OKRs. Select a node to open the corresponding explanation. The guide ends with a walkthrough using an example team. [Open the information flow map](http://127.0.0.1:8766/about.html?lang=en#system-map)
+
+In **Overview**, select the number of areas, projects, notes or people to open the corresponding list. **Needs attention** links to questions for you and tasks with approaching or changed dates. Under **Projects**, select a project to open its card, or choose **All projects** to go to **Projects and Gantt**.
+
+In an empty vault, **Getting started** helps you choose your first card. An area groups ongoing work, a project has a specific outcome, and a note can stand on its own.
+
+In **Quick capture**, enter a thought and choose **Send to Inbox** or press `Ctrl+Enter` or `⌘Enter`. Use the link below the field to open the saved item. Drafts stay in memory while you navigate between sections in the same tab. Save the text before refreshing the page, switching languages or closing the tab. Choose **Files and screenshots** to upload documents and images. [More about Inbox](#add-material-to-inbox)
+
+**Latest Inbox items** shows arrival dates, item counts by kind and an example filename. Expand a day to see the titles, or select **Calls** to find recent transcripts. Meeting dates come from the transcript. The dashboard and CLI record the date an item arrives. On macOS, files copied in by hand can use Finder’s date added. Items without a reliable date appear separately.
 
 Use `overview --arrivals --direction ID --project ID` or `vault_overview(mode="arrivals", direction=ID, project_id=ID)` to inspect arrivals for one area, one project or their intersection. Either ID can be used alone. The result uses verified review links. Check `scope.complete` and `scope.unknownCount`. A partially linked item can count as both a match and an unresolved item. The latest meetings and receipts include ties across the selected scope and kind before day filtering or pagination. Receipt time does not establish who uploaded an item or whether a day is complete.
 
@@ -159,11 +175,13 @@ Expand **Area status** to see a summary, the latest event and its source. An are
 
 In the relationship map, select **Городская типография** and one of its two projects. **Open card** opens the record. Меридиан has a status, due date and next step. Палитра starts with just a status. In **Cards** you can create your own area and project, rename a card, or move a project to another area while retaining its ID. [Open the relationship map](http://127.0.0.1:8766/#map)
 
-In **Cards**, the active type and area filters supply defaults when you create a record. In card, relationship-map and project searches, Russian е and ё match equally. Open an area, project or note to read headings, lists and tables. Follow a link in its text to another card or section. **Source** shows numbered file lines. **Edit** opens a workspace-sized editor with the title, area and other fields under **Card properties**. Switch between **Markdown** and **Preview**. Save with **Save**, `Ctrl+S` or `⌘S`. **Cancel** sits next to Save. After an edit, Cancel or `Esc` lets you resume or discard it. When creating a card, navigating to another section, going Back or cancelling also lets you return to your draft. In a narrow window, the current section’s name in the header opens the navigation menu.
+In **Cards**, choose **List view** or **Grid view**. The browser remembers the layout. Choose **File paths** to see where each record lives. Cards with the same title always show their paths. Search by title or alias and filter by type and area. **Create card** uses the selected type and area as defaults.
+
+In card, relationship-map and project searches, Russian е and ё match equally. Open an area, project or note to read headings, lists and tables. Follow a link in its text to another card or section. **Source** shows numbered lines in a separate scroll area and highlights the cited line. **Edit** opens a workspace-sized editor with the title, area and other fields under **Card properties**. Switch between **Markdown** and **Preview**. Save with **Save**, `Ctrl+S` or `⌘S`. **Cancel** sits next to Save. After an edit, Cancel or `Esc` lets you resume or discard it. When creating a card, navigating to another section, going Back or cancelling also lets you return to your draft.
 
 The list shows up to 100 cards per page. Search covers all pages. Returning from a card restores your filters and page number.
 
-If a note links to a missing document, the message identifies its name or path. Go **← Back** to correct the link in the referring note. When several files share a name, use a vault-relative path such as `[[Notes/Sampling/Дегустация]]`.
+If a note links to a missing document, the message identifies its name or path. Go **Back** to correct the link in the referring note. When several files share a name, use a vault-relative path such as `[[Notes/Sampling/Дегустация]]`.
 
 Open **Formatting**, select several lines and apply **Task list**. Each line gets a checkbox visible in Preview. The palette stays open as you select other text and apply more commands. Collapse it with Formatting or `Esc`. The palette shows the Markdown syntax for each action. Try a highlight (`==important==`), a note link (`[[Note]]`), a quotation, a table or a fenced code block. `Ctrl+B`, `Ctrl+I` and `Ctrl+K` apply bold, italics and links (`⌘B`, `⌘I` and `⌘K` on Mac). Undo with `Ctrl+Z` or `⌘Z`.
 
@@ -180,9 +198,11 @@ For an existing vault, pass its path after `--vault`. Area, project and note car
 
 ## Relationship map
 
-Start from an area or search for a card by title or alias (when titles match, compare the card types and paths). In the planning example, the alias Маяк opens the project Переезд базы заказов. Each group shows the count of direct links, separating projects, notes and independent tasks. Small groups open immediately. Expand a large group to see five records or search within it. Records without an area and cards whose area link target is missing appear in separate groups. The dashboard overview shows the folder tree.
+Start from an area or search for a card by title or alias. When titles match, compare card types and paths. In the planning example, the alias Маяк finds the project Переезд базы заказов.
 
-Select **Проверить восстановление базы** to see which plans include this task (direct selection, project inclusion or a closed cycle snapshot). Project or area membership lives in the card itself, while roles and team membership can be checked in **People**. Each link has an **Evidence** entry with its Markdown path and line (the link may also be recorded in the card at the other end). Select a neighboring card to explore its links. Browser Back restores your previous search and page. **Show relationships** opens the map from a card or Gantt view, and **About this section** in the map header links here. [Example data](../examples/planning_vault.py) · [Relationship-map commands for Codex](../.agents/skills/brain-overview/SKILL.md)
+The map branches out from the selected card. Each group shows the number of direct links. Groups of up to three records start open. Expand a larger group to see five records at a time or search within it. Choose **All areas** to return to the start of the map. Records without an area and cards whose area link target is missing appear in separate groups. The dashboard overview shows the folder tree.
+
+Select **Проверить восстановление базы** to see which plans include this task (direct selection, project inclusion or a closed cycle snapshot). Project or area membership lives in the card itself, while roles and team membership can be checked in **People**. Expand **Evidence** beside a link to see its Markdown path and line. The link can also be recorded in the card at the other end. Select a neighboring card to explore its links. Browser Back restores your previous search and page. **Show connections** opens the map from a card or Gantt view, and **About this section** in the map header links here. [Example data](../examples/planning_vault.py) · [Relationship-map commands for Codex](../.agents/skills/brain-overview/SKILL.md)
 
 ## One task in two plans
 
@@ -233,13 +253,15 @@ A new template appears under **Custom**. Editing a built-in template keeps it in
 
 The library also includes a team digest, a meeting agenda and a brief report.
 
-Going **Back** restores the open part of the template list and your selection. Choose a template and enter the text for this issue. **Copy prompt for Codex** includes the topic, text and evidence you attached, with the path, line, quotation and claim.
+Going **Back** restores your place in the template catalog. Open the current version of a template and choose **Create series** for recurring reports. For a one-off report, select a template and enter the text.
 
-After you return or reload, the draft-restored message means the form recovered your entries in this tab. If you were selecting evidence, finish and choose **Attach source**, or cancel the selection. **Save draft** adds the issue to **Reports → Issues**. For an issue you have already checked, choose **Save final issue**. [Reports skill](../.agents/skills/brain-report/SKILL.md)
+Before pasting a request into chat, choose **Preview prompt**. Check the vault path, template version, topic, added text and attached evidence. **Copy Codex prompt** in the preview copies exactly what you see. You choose when and where to paste it.
 
-For editorial review filter by **Status → Drafts**. Open an issue and compare its claims against the source links. **Edit text** opens the editor. Check tables and lists in Preview and save. If someone changed the file in Obsidian or another tab, compare the current version alongside your edits. **Finalize issue** marks this same card as final. Editing its text creates a draft revision that needs another source review and finalization. You can copy the text for a chat or as Markdown with its citations. The owner handles external publication separately.
+After you return or reload, the draft-restored message means the form recovered your entries in this tab. If you were selecting evidence, finish and choose **Attach source**, or cancel the selection. **Save draft** adds the issue to the **Reports** list. For an issue you have already checked, choose **Save completed report**. [Reports skill](../.agents/skills/brain-report/SKILL.md)
 
-In a saved draft you can add or replace evidence and reorder citations. The issue keeps its ID, period and position in the series. Switching from a series back to a one-off report restores its selected template version and dates. If the file for that version changed, expand **Template rules**, check the text against them and choose **Use reviewed rules**.
+For editorial review filter by **Status → Drafts**. Open an issue and compare its claims against the source links. **Edit text** opens the editor. Check tables and lists in Preview and save. If someone changed the file in Obsidian or another tab, compare the current version alongside your edits. **Finalize report** marks this same card as final. Editing its text creates a draft revision that needs another source review and finalization. You can copy the text for a chat or as Markdown with its citations. The owner handles external publication separately.
+
+In a saved draft you can add or replace evidence and reorder citations. The issue keeps its ID, period and position in the series. Switching from a series back to a one-off report restores its selected template version and dates. If the file for that version changed, expand **Template guidelines**, check the text against them and choose **Use verified guidelines**.
 
 If the connection drops while saving a one-off draft, return to the same form. If it cannot find the issue, retry there. If the draft was saved, you can send corrected text to the same issue. When asked to compare, choose **Open saved issue**, review it and edit the card. Older drafts and edits from another tab can require this check.
 
@@ -274,7 +296,11 @@ Each statement in **Events of the week** links to a dated entry or confirmed com
 
 ## Project activity
 
-**Projects and Gantt** lists projects and plans. Choose **Project Gantt** to see all tasks and milestones whose cards link to that project, including work outside any plan. A **Plan Gantt** shows one period’s work: items selected directly and items linked through OKRs (`Objective → key result → linked work items`). One work item may belong to several plans and counts once in each. Expand **Related plans** on a project to see three kinds of links: explicit project inclusion (`Project → Plan`), a selected task or milestone (`Project work → Plan`), or context for a KR (`Project → Key result`, where contributing work items are chosen separately).
+In **Projects and Gantt**, choose **All**, **Projects** or **Plans**. Search by title and filter by area and status. Select **Active only** to focus on current work. **Off-plan Gantt** shows projects outside plans and independent KRs on one timeline. Select a KR to see its summary, history and associated work.
+
+**Project Gantt** shows all tasks and milestones linked to that project, including work outside any plan. **Plan Gantt** shows work selected directly for the period and work linked through OKRs (`Objective → key result → linked work items`). One work item may belong to several plans and counts once in each.
+
+Expand **Linked plans** on a project to see how it relates to a plan. The plan can include the whole project (`Project → Plan`) or a selected task or milestone (`Project work → Plan`). When a project provides context for a KR (`Project → Key result`), choose the contributing work items separately.
 
 In **Off-plan projects**, **Include project in plan or KR** saves plan membership and the link to the selected KR together. If the plan or KR has changed, refresh and check your selection. To include only the project in the plan, choose **Without linking to a specific KR**.
 
@@ -348,7 +374,9 @@ Ask Codex, **“In local/OKRLab, what database recovery time did Маяк achiev
 
 ## Add material to Inbox
 
-Open **Inbox**, paste your text, optionally enter a title, then choose **Save text**. Use **Choose files** or drag documents and images into the form. Paste a screenshot with `⌘V` or `Ctrl+V`. The receipt gives its exact vault path. [Open Inbox](http://127.0.0.1:8766/#inbox)
+Open **Inbox → Materials**, paste your text, optionally enter a title, then choose **Save text** or press `Ctrl+Enter` or `⌘Enter`. Use **Choose files** or drag documents and images into the form. Paste a screenshot with `⌘V` or `Ctrl+V`. The receipt gives its exact vault path. [Open Inbox](http://127.0.0.1:8766/#inbox)
+
+Search by filename or choose **To review**, **Reviewed** or **Attachments**. Material with lines still awaiting review stays under **To review**. Open **Questions for the owner** for clarifications and personalization proposals. If you visit that tab or **Area rules** and return to **Materials**, the form keeps the title and text you typed.
 
 Ask your assistant to review related tasks, projects, key results and plans when processing Inbox. It checks which cards a decision affects and proposes a summary for each that needs one. Review updates the history of linked work automatically. A meeting heading dated `2026-12-14` can establish the date of a decision made in that meeting. An earlier incident discussed there needs its own evidence. Check the undated count alongside any weekly results.
 
@@ -423,7 +451,7 @@ Ask Codex to process `local/InboxPractice`. Inspect the [overview](http://127.0.
 
 ## Check the vault
 
-Ask Codex to **check the vault**, naming its folder. In the dashboard open **Overview → Check vault**. Each issue includes a reason and path. Text issues also include a line number. Subsequent pages show findings from the same scan, along with its completion time. After a manual correction, choose **Check again**.
+Ask Codex to **check the vault**, naming its folder. In **Overview**, choose **Run check** or **Check vault**. You can also find the command with **Search**. Each issue includes a reason and path. Text issues also include a line number. Subsequent pages show findings from the same scan, along with its completion time. After a manual correction, choose **Check again**.
 
 ```sh
 python3 -m second_brain --vault local/InboxPractice check --snapshot new --limit 5

@@ -1,33 +1,15 @@
 import {uiText} from "../shared/i18n.js";
 import {formatProjectStatus, projectStatusGroup} from "../shared/project-status.js";
 import {
-  dateText, dayOf, fitWindow, progressText, progressValue,
-  scheduleState, timelineDates, zoomPeriod,
+  dateRangeText, dateText, dayOf, progressText, progressValue,
+  scheduleState, timelineDates,
 } from "./gantt-axis.js";
-import {appendScheduleMarks, buildTimelineLane, renderProgressBand, renderTimeAxisHeader} from "./gantt-board.js";
+import {appendGroupLabel, appendScheduleMarks, buildTimelineLane, renderProgressBand, renderTimeAxisHeader} from "./gantt-board.js";
 import {buildGanttLegend} from "./gantt-links.js";
 import {attachColResizer} from "./gantt-present.js";
-import {buildTimeGroup} from "./gantt-toolbar.js";
+import {buildOffplanToolbar} from "./offplan-toolbar.js";
 
-export function offplanFitWindow(data, today) {
-  const pseudoRows = [];
-  for (const proj of data.projects || []) {
-    if (proj.projectStart || proj.due || proj.start || proj.end) {
-      pseudoRows.push({start: proj.projectStart || proj.start, due: proj.due || proj.end});
-    }
-    for (const task of proj.tasks || []) pseudoRows.push(task);
-  }
-  for (const task of data.standaloneTasks || []) pseudoRows.push(task);
-  return fitWindow(pseudoRows, today);
-}
-
-export function offplanZoomPeriod(zoom, period, data, today) {
-  if (zoom === "today" && !period?.zoom) {
-    const size = period?.size || 30;
-    return {start: today - Math.floor(size / 2), size, zoom: String(size)};
-  }
-  return zoomPeriod(zoom, period, () => offplanFitWindow(data, today), today);
-}
+export {offplanFitWindow, offplanZoomPeriod, buildOffplanToolbar} from "./offplan-toolbar.js";
 
 export function spanBar(node, startVal, endVal, period, className, titleText) {
   const first = dayOf(startVal), last = dayOf(endVal);
@@ -67,7 +49,7 @@ function appendSpanBand(ui, lane, period, startVal, endVal, value = null) {
   const s = dayOf(startVal), e = dayOf(endVal);
   if (s === null || e === null) return;
   const visStart = Math.max(period.start, s), visEnd = Math.min(period.start + period.size, e + 1);
-  lane.title = uiText("Диапазон известных дат работ · ") + dateText(startVal) + " — " + dateText(endVal);
+  lane.title = uiText("Диапазон известных дат работ · ") + dateRangeText(startVal, endVal);
   if (visEnd > visStart) {
     lane.append(renderProgressBand(
       ui, period, "gantt-tree-span",
@@ -108,74 +90,6 @@ function renderPercentCell(ui, tr, value, {estimated = false, context = "", onEd
   return cell;
 }
 
-export function buildOffplanToolbar(ctx) {
-  const {ui, data, state, mode = "chart", tab = "gantt", suggestionsCount = 0, layerController, onSwitchView, onChangeFilter} = ctx;
-  const {node, button, link, option} = ui;
-  const toolbar = node("div", "gantt-toolbar offplan-toolbar");
-  const mainTools = node("div", "gantt-toolbar-main");
-
-  const activeTab = tab === "suggestions" ? "suggestions" : mode;
-  const switcher = node("div", "gantt-mode-switch");
-  switcher.setAttribute("role", "group");
-  switcher.setAttribute("aria-label", uiText("Представление внеплановых работ"));
-  for (const [key, label, count] of [["chart", uiText("Гант"), 0], ["list", uiText("Таблица"), 0], ["suggestions", uiText("Предложения"), suggestionsCount]]) {
-    const btn = button("", "", () => onSwitchView?.(key));
-    btn.dataset.control = key;
-    btn.setAttribute("aria-pressed", String(activeTab === key));
-    btn.append(node("span", "", label));
-    if (count > 0) btn.append(" ", node("span", "gantt-tab-count", String(count)));
-    switcher.append(btn);
-  }
-  mainTools.append(switcher);
-
-  const dirSelect = node("select", "offplan-dir-filter");
-  dirSelect.setAttribute("aria-label", uiText("Направление"));
-  dirSelect.append(option("", uiText("Все направления")));
-  for (const dir of data.directions || []) dirSelect.append(option(dir.id, dir.title));
-  dirSelect.value = state.selectedDirection;
-  dirSelect.addEventListener("change", () => { state.selectedDirection = dirSelect.value; onChangeFilter?.(toolbar); });
-  mainTools.append(dirSelect);
-
-  if (tab !== "suggestions") {
-    const addCheck = (checked, labelText, onToggle) => {
-      const box = node("input"); box.type = "checkbox"; box.checked = checked;
-      box.addEventListener("change", () => { onToggle(box.checked); onChangeFilter?.(toolbar); });
-      const wrap = node("label", "gantt-toolbar-check");
-      wrap.append(box, node("span", "", labelText));
-      mainTools.append(wrap);
-    };
-    const sc = data.summary?.standaloneTaskCount || 0;
-    const dc = data.summary?.completedProjectCount || 0;
-    addCheck(state.includeStandalone, uiText("Самостоятельные задачи") + (sc ? " (" + sc + ")" : ""), v => { state.includeStandalone = v; });
-    addCheck(state.includeCompleted, uiText("Завершённые") + (dc ? " (" + dc + ")" : ""), v => { state.includeCompleted = v; });
-  }
-
-  const newHref = "#new/project" + (state.selectedDirection ? "?" + new URLSearchParams({direction: state.selectedDirection}) : "");
-  mainTools.append(link(uiText("+ Проект"), newHref, "gantt-tool gantt-tool-accent"));
-
-  const endTools = node("div", "gantt-toolbar-end");
-  if (tab !== "suggestions" && mode === "chart") {
-    let nextPeriod = ctx.period;
-    endTools.append(buildTimeGroup({
-      ui, fitLabel: uiText("По данным"), period: ctx.period, setPeriod: next => { nextPeriod = next; },
-      fit: () => offplanFitWindow(data, ctx.today), today: ctx.today, archive: null, closed: false, cursorLabel: uiText("Сегодня"),
-      onUpdateChart: (action, control) => {
-        action();
-        if (ctx.onPeriodChange) ctx.onPeriodChange(nextPeriod, control);
-        else ctx.onZoom?.(nextPeriod?.zoom || "fit");
-      },
-    }));
-  }
-  if (tab !== "suggestions" && layerController) {
-    layerController.layerButton.classList.toggle("gantt-display-dock-only", mode !== "chart");
-    layerController.syncPicker({dock: ctx.inspectorDock, mode, customized: layerController.isDisplayCustomized()});
-    endTools.append(layerController.layerButton, layerController.layerPanel);
-    toolbar.addEventListener("scroll", layerController.arrangePicker);
-  }
-  toolbar.append(mainTools, endTools);
-  return toolbar;
-}
-
 function renderTaskRow(ctx, tbody, task, depth) {
   const {ui, mode = "chart", period, today, cursorVisible, selected, onSelect} = ctx;
   const {node, button} = ui;
@@ -184,6 +98,7 @@ function renderTaskRow(ctx, tbody, task, depth) {
   const stateInfo = scheduleState(task, today);
   tr.className = "offplan-task-row" + (stateInfo.kind ? " has-" + stateInfo.kind : "");
   if (selected === key) tr.classList.add("is-selected");
+  if (depth === 3) tr.classList.add("gantt-result-task");
   tr.dataset.task = task.id;
 
   const titleCell = tr.insertCell();
@@ -217,6 +132,74 @@ function renderTaskRow(ctx, tbody, task, depth) {
   attachRowInteractions(tr, key, ctx);
 }
 
+// A result has one place in the tree. Never infer ownership from a filtered list.
+function resultGroups(data) {
+  const projects = new Map((data.projects || []).map(project => [project.id, []]));
+  const separate = [];
+  for (const result of data.standaloneResults || []) {
+    const parent = result.projectIds.length === 1 && projects.get(result.projectIds[0]);
+    (parent || separate).push(result);
+  }
+  return {projects, separate};
+}
+
+function renderProjectChildren(ctx, tbody, project, results) {
+  // A task shared by several results remains a single project row. Each journal
+  // still lists its complete membership.
+  const owner = new Map();
+  const children = new Map();
+  for (const result of results) {
+    children.set(result.id, []);
+    for (const id of result.taskIds) owner.set(id, owner.has(id) ? null : result.id);
+  }
+  const direct = [];
+  for (const task of project.tasks || []) (children.get(owner.get(task.id)) || direct).push(task);
+  for (const result of results) renderResultRow(ctx, tbody, result, children.get(result.id), 2);
+  for (const task of direct) renderTaskRow(ctx, tbody, task, 2);
+}
+
+function renderResultRow(ctx, tbody, result, tasks, depth) {
+  const {ui, state, mode, period, today, cursorVisible, selected, onSelect, onDraw} = ctx;
+  const {node, button} = ui;
+  const key = "key_result/" + result.id;
+  const tr = tbody.insertRow();
+  tr.className = "gantt-group gantt-result";
+  if (selected === key) tr.classList.add("is-selected");
+  const fold = node("div", "gantt-fold gantt-group-controls");
+  fold.style.setProperty("--depth", depth);
+  const folded = state.collapsedResults ??= new Set();
+  if (tasks.length) {
+    fold.append(makeFoldToggle(ui, {
+      key, label: result.title, collapsed: folded.has(result.id),
+      onToggle: () => {
+        if (!folded.delete(result.id)) folded.add(result.id);
+        onDraw?.();
+      },
+    }));
+  } else fold.append(node("span", "gantt-fold-space"));
+  const pick = button("", "gantt-group-select", event => onSelect?.(key, null, event.detail === 0));
+  pick.dataset.selection = key;
+  pick.setAttribute("aria-pressed", String(selected === key));
+  appendGroupLabel(node, pick, "result", result.title);
+  fold.append(pick);
+  tr.insertCell().append(fold);
+  const value = result.progress?.value ?? null;
+  renderPercentCell(ui, tr, value, {estimated: result.progress?.hasEstimates});
+  const track = tr.insertCell();
+  track.className = "gantt-cell-track";
+  if (mode === "list") {
+    track.colSpan = Object.keys(timelineDates).length;
+    track.textContent = result.start && result.end ? dateRangeText(result.start, result.end) : "—";
+  } else {
+    const lane = buildTimelineLane(ui, {period, today, cursorLabel: uiText("Сегодня"), cursorVisible, group: true});
+    if (result.start && result.end) appendSpanBand(ui, lane, period, result.start, result.end, value);
+    else lane.append(node("span", "gantt-mark gantt-undated", uiText("Без дат")));
+    track.append(lane);
+  }
+  attachRowInteractions(tr, key, ctx);
+  if (!folded.has(result.id)) for (const task of tasks) renderTaskRow(ctx, tbody, task, depth + 1);
+}
+
 function renderProjectRow(ctx, tbody, proj) {
   const {ui, state, mode = "chart", period, today, cursorVisible, selected, onSelect, onDraw} = ctx;
   const {node, button} = ui;
@@ -231,7 +214,8 @@ function renderProjectRow(ctx, tbody, proj) {
   const collapsed = Boolean(state.collapsedProjects?.has(proj.id));
   const fold = node("div", "gantt-fold gantt-group-controls");
   fold.style.setProperty("--depth", 1);
-  if ((proj.tasks || []).length) {
+  const results = ctx.resultGroups.projects.get(proj.id);
+  if (proj.tasks?.length || results.length) {
     fold.append(makeFoldToggle(ui, {
       key, label: proj.title, collapsed,
       onToggle: () => {
@@ -274,7 +258,7 @@ function renderProjectRow(ctx, tbody, proj) {
     const cell = tr.insertCell(); cell.className = "gantt-cell-track"; cell.append(lane);
   }
   attachRowInteractions(tr, key, ctx);
-  if (!collapsed) for (const task of proj.tasks || []) renderTaskRow(ctx, tbody, task, 2);
+  if (!collapsed) renderProjectChildren(ctx, tbody, proj, results);
 }
 
 function renderDirectionGroup(ctx, tbody, group) {
@@ -313,7 +297,7 @@ function renderDirectionGroup(ctx, tbody, group) {
     if (span) appendSpanBand(ui, lane, period, span.start, span.end, null);
     rest.append(lane);
   } else if (span) {
-    rest.textContent = dateText(span.start) + " — " + dateText(span.end);
+    rest.textContent = dateRangeText(span.start, span.end);
   }
   attachRowInteractions(tr, key, ctx);
   if (!collapsed) for (const proj of group.projects) renderProjectRow(ctx, tbody, proj);
@@ -377,7 +361,7 @@ export function renderOffplanTimeline(ctx, host) {
     else { const stage = node("section", "gantt-stage"); stage.append(...children); host.append(stage); }
   };
 
-  if (!hasProjects && !hasStandalone) {
+  if (!hasProjects && !hasStandalone && !data.standaloneResults?.length) {
     mount(toolbar, node("p", "empty-state gantt-empty",
       uiText("Активных проектов вне планов пока нет. Новые проекты без плана или выделенные из направлений появятся здесь автоматически.")));
     return {board: null, body: null, fitTickLabels: () => {}};
@@ -413,7 +397,7 @@ export function renderOffplanTimeline(ctx, host) {
   const tbody = table.createTBody();
   tbody.addEventListener("keydown", event => handleOffplanKeydown(ctx, tbody, event));
   if (onHover) tbody.addEventListener("mouseleave", () => onHover(null));
-  const rowCtx = {...ctx, cursorVisible};
+  const rowCtx = {...ctx, cursorVisible, resultGroups: resultGroups(data)};
   const groups = new Map();
   for (const proj of data.projects || []) {
     const key = proj.direction || "";
@@ -421,6 +405,7 @@ export function renderOffplanTimeline(ctx, host) {
     groups.get(key).projects.push(proj);
   }
   for (const group of groups.values()) renderDirectionGroup(rowCtx, tbody, group);
+  for (const result of rowCtx.resultGroups.separate) renderResultRow(rowCtx, tbody, result, [], 0);
   if (hasStandalone) renderStandaloneGroup(rowCtx, tbody);
 
   if (mode === "chart") {

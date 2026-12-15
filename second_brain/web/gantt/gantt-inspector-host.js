@@ -1,7 +1,7 @@
 import {uiText} from "../shared/i18n.js";
 import {openEditorDialog} from "../shared/editor-dialog.js";
 import {dateText, dayOf, timelineDates} from "./gantt-axis.js";
-import {cardLinks, rowInspector} from "./gantt-detail.js";
+import {cardLinks, journalFor, projectInspector, rowInspector} from "./gantt-detail.js";
 import {snapshotInspector} from "./gantt-cycle.js";
 import {describeRow} from "./gantt-rows.js";
 import {planScopeButton} from "./gantt-scope.js";
@@ -13,18 +13,7 @@ export function hasSelection(data, key, closed) {
   return !!describeRow(data, key) || data.items.some(row => row.id === key && (closed || !row.missing));
 }
 
-export function journalFor(api, planId, group) {
-  const address = {planId, kind: group.kind, id: group.id};
-  return {
-    current: () => api("plan/row?" + new URLSearchParams({...address, limit: 5})),
-    workEvents: offset => api("plan/row/work-events?" + new URLSearchParams({...address, offset, limit: 5})),
-    events: async offset => {
-      const page = await api("plan/row/events?" + new URLSearchParams({...address, offset, limit: 5}));
-      return {items: page.latest, revision: page.revision, truncated: page.truncated};
-    },
-    edit: payload => api("plan/row/edit", {...payload, ...address}),
-  };
-}
+export {journalFor};
 
 export async function readDetail(api, {id, data, projectView, closed, planId}) {
   const group = describeRow(data, id);
@@ -71,18 +60,17 @@ export function renderCycleLinks(ui, {plan, root, archive, cycleDate, cycleStatu
   if (plan.weeklyReviewError) cycleStatus.append(node("small", "", plan.weeklyReviewError));
 }
 
-function renderProjectInspector(ctx) {
-  const {ui, detail, vault, presenting, detailPlace, choose, refreshAfterEdit} = ctx;
-  const {node, button} = ui;
-  const project = node("section", "gantt-project-inspector");
-  const header = node("div", "gantt-pane-heading");
-  const close = button("×", "gantt-close", () => choose(null));
-  close.setAttribute("aria-label", uiText("Снять выделение"));
-  const title = node("h2", "", detail.title); title.tabIndex = -1;
-  header.append(title, close);
-  project.append(header, projectUpdatesPanel(ui, {...detail, vaultName: vault},
-    presenting ? undefined : () => refreshAfterEdit(uiText("Сводка проекта сохранена.")), {compact:true}));
-  detailPlace.replaceChildren(project);
+function renderProjectInspector(ctx, pane) {
+  const {ui, detail, vault, root, presenting, detailPlace, choose, refreshAfterEdit, plan} = ctx;
+  const facts = ui.node("div", "gantt-identity-body");
+  const counts = ui.node("dl", "gantt-facts");
+  counts.append(ui.node("dt", "", uiText("Работ в составе")), ui.node("dd", "", String(plan.items.length)));
+  if (detail.due) counts.append(ui.node("dt", "", uiText("Срок проекта")), ui.node("dd", "", dateText(detail.due)));
+  facts.append(counts);
+  detailPlace.replaceChildren(projectInspector(ui, {
+    project: {...detail, vaultName: vault}, facts, root, pane, deselect: () => choose(null),
+    afterSave: presenting ? undefined : () => refreshAfterEdit(uiText("Сводка проекта сохранена.")),
+  }));
 }
 
 function renderGroupInspector(ctx, group, pane, scopeSettings) {
@@ -236,7 +224,7 @@ export function drawInspector(ctx, pane) {
     exclusion,
     scopeButton: presenting ? null : planScopeButton(ui, {plan, kind, id: itemId, title, exclusion, refresh: refreshAfterEdit}),
   });
-  if (group?.kind === "project" && detail) renderProjectInspector(ctx);
+  if (group?.kind === "project" && detail) renderProjectInspector(ctx, pane);
   else if (group && detail) ctx.setInspector(renderGroupInspector(ctx, group, pane, scopeSettings));
   else if (closed && selected) {
     detailPlace.replaceChildren(snapshotInspector(ui, {

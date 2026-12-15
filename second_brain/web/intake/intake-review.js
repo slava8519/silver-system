@@ -113,6 +113,7 @@ function createSourcePanel(helpers, state, callbacks) {
   const rows = node("div", "intake-lines");
   const pagerHost = node("div", "intake-pager");
   const sourceFeedback = node("div");
+  sourceFeedback.setAttribute("role", "status");
   source.append(rows, pagerHost, sourceFeedback);
   const pickLine = createEntryBuilder(helpers, state, {
     ...callbacks,

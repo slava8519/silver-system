@@ -4,6 +4,7 @@ export const environmentMessages = {
   "Название или другое имя": "Title or alias",
   "Убрать из сравнения · ": "Remove from comparison · ",
   "Выбрано для сравнения · ": "Selected for comparison · ",
+  "Очистить выбор": "Clear selection",
   "Подходящих заметок нет.": "No matching notes.",
   "Открыть": "Open",
   "Хранилище · ": "Vault · ",

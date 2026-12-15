@@ -37,8 +37,11 @@ export function newWorkForm(ui, plan, trigger, finish) {
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (!title.value.trim() || submit.disabled) return;
-    const payload = {title: title.value.trim(), requestId, ...(project ? {projectId: plan.id, kind: kind.value} : {planId: plan.id})};
-    if (due.value) payload.due = due.value;
+    const payload = {
+      title: title.value.trim(), requestId,
+      ...(project ? {projectId: plan.id, kind: kind.value} : {planId: plan.id}),
+      ...(due.value ? {due: due.value} : {}),
+    };
     if (scope.value) {
       const [field, id] = scope.value.split("/");
       payload[field] = id;
@@ -130,7 +133,7 @@ export function dependencySection(ui, settings) {
         options([]); hint.textContent = uiText("Поиск…");
         timer = setTimeout(async () => {
           try {
-            const page = await api("plan/tasks?" + new URLSearchParams({match: query.value.trim(), limit: 20}));
+            const page = await api("plan/tasks?" + new URLSearchParams({match: query.value.trim(), limit: "20"}));
             if (version !== pending || !form.isConnected) return;
             options(page.items);
             hint.textContent = page.total > page.items.length ? uiText("Показаны первые 20 результатов. Уточните название.") : "";
