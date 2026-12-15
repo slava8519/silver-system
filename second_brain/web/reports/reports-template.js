@@ -22,8 +22,9 @@ export async function readTemplate(ui, catalog, formUI, view, id, version, vault
   paper.append(node("h3", "report-caption", uiText("Структура текста")), catalog.prose(vault, item.body, item.path));
   const aside = node("aside", "report-side");
   const versions = [...item.history].sort((a, b) => b.version - a.version);
-  const current = versions[0]?.version || item.version;
+  const current = item.latestVersion || versions[0]?.version || item.version;
   aside.append(node("h3", "", uiText("Версии шаблона")));
+  for (const warning of item.warnings || []) aside.append(notice(warning.path + " — " + warning.reason));
   const history = node("ul", "report-history");
   for (const rev of versions) {
     const row = node("li");
@@ -41,7 +42,7 @@ export async function readTemplate(ui, catalog, formUI, view, id, version, vault
     finally { edit.disabled = false; }
   });
   edit.dataset.editTemplate = "";
-  aside.append(edit);
+  if (versions.some(row => row.version === current)) aside.append(edit);
   if (current === item.version) aside.append(link(uiText("Создать серию"), route("new-series", {template: id}), secondary));
   layout.append(paper, aside); view.append(layout, catalog.prompt(vault, () => ({template: item})));
 }

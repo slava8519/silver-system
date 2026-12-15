@@ -36,19 +36,32 @@ function statusEntries(values, group) {
 }
 
 const terminalStatuses = new Map([
-  ...statusEntries(["done", "completed", "complete", "finished", "завершено", "завершен", "завершена", "выполнено", "выполнен", "выполнена"], "finished"),
+  ...statusEntries(["done", "completed", "complete", "finished", "готово", "завершено", "завершен", "завершена", "выполнено", "выполнен", "выполнена"], "finished"),
   ...statusEntries(["closed", "закрыто", "закрыт", "закрыта"], "closed"),
   ...statusEntries(["canceled", "cancelled", "отмена", "отменено", "отменен", "отменена"], "cancelled")
 ]);
 
-// The chart describes stored dates relative to the selected snapshot. A
-// readiness estimate (even 100%) does not establish completion.
-export function scheduleState(row, asOf) {
-  if (dayOf(row.completed) !== null) return {kind:"completion", text:"Завершение подтверждено"};
+export function terminalState(row) {
+  const resolution = row.resolution?.status ?? row.resolutionStatus;
+  if (resolution === "cancelled") return {kind:"cancelled", text:uiText("Отменено (вне расчёта ОКР)")};
+  if (dayOf(row.completed) !== null) return {kind:"completion", text:uiText("Завершено")};
+  if (resolution === "accepted_by_stakeholder") return {kind:"finished", text:uiText("Принято заказчиком (100% в ОКР)")};
   const raw = typeof row.status === "string" ? row.status.trim() : "";
   const status = raw.toLowerCase().replaceAll("ё", "е").replace(/^[^\p{L}\p{N}]+/u, "").trim();
   const terminal = terminalStatuses.get(status);
-  if (terminal) return {kind:terminal, text:uiText("Статус в карточке · ") + raw};
+  return terminal ? {kind:terminal, text:uiText("Статус в карточке · ") + raw} : null;
+}
+
+export function upcomingDeadline(row, asOf) {
+  const due = dayOf(row.due);
+  return due !== null && due >= asOf && !row.closed && !terminalState(row);
+}
+
+// The chart describes stored dates relative to the selected snapshot. A
+// readiness estimate (even 100%) does not establish completion.
+export function scheduleState(row, asOf) {
+  const terminal = terminalState(row);
+  if (terminal) return terminal;
   const forecast = dayOf(row.forecast), due = dayOf(row.due), baseline = dayOf(row.baseline);
   if (Number.isFinite(asOf)) {
     const dates = [];

@@ -42,6 +42,27 @@ class CriteriaTests(unittest.TestCase):
         return self.service.observe_criterion(kr["id"], kr["criteria"][index]["id"], value=value, date=date,
                                               source=proof, revision=kr["revision"], baseline=baseline)
 
+    def test_cancelled_weights_do_not_disable_equal_shares_or_bypass_the_active_cap(self) -> None:
+        row = self.add(self.create(), "Покрытие", "boolean", weight="0.8")
+        cancelled = row["criteria"][0]["id"]
+        row = self.add(row, "Подпись", "boolean")
+        row = self.add(row, "Выпуск", "boolean")
+        row = self.service.resolve_criterion(row["id"], cancelled, resolution="cancelled", date="2026-01-03",
+                                             reason="Снято", revision=row["revision"])
+        self.assertEqual([criterion["effectiveWeight"] for criterion in row["criteria"]], ["0", "0.5", "0.5"])
+        row = self.service.set_criterion_weight(row["id"], row["criteria"][1]["id"], weight="0.6",
+                                                revision=row["revision"])
+        self.assertIsNone(row["criteria"][1]["effectiveWeight"])
+        row = self.service.set_criterion_weight(row["id"], cancelled, weight="0.7", revision=row["revision"])
+        with self.assertRaisesRegex(ValueError, "Сумма весов"):
+            self.service.resolve_criterion(row["id"], cancelled, resolution="measured", date="2026-01-04",
+                                           reason="Возвращаем", revision=row["revision"])
+        self.assertEqual(self.service.show(row["id"])["revision"], row["revision"])
+        row = self.service.set_criterion_weight(row["id"], cancelled, weight="0.4", revision=row["revision"])
+        row = self.service.resolve_criterion(row["id"], cancelled, resolution="measured", date="2026-01-04",
+                                             reason="Возвращаем", revision=row["revision"])
+        self.assertEqual(row["criteriaSummary"]["activeCount"], 3)
+
     def test_closed_criterion_preserves_baseline_and_absence_of_measurement_across_interfaces(self) -> None:
         initial = self.proof("2026-09-10. Измерено 11 кг.")
         pid = self.plan["id"]

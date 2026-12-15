@@ -24,10 +24,12 @@ export function writeTitleColWidth(value) {
 }
 
 export function presentationMetrics(plan, rows, statusDay) {
-  const active = (rows || []).filter(row => row && !row.missing && !row.exclusion);
-  let completed = 0, delayed = 0, overdue = 0, milestones = 0, milestonesDone = 0;
-  for (const row of active) {
+  let total = 0, completed = 0, delayed = 0, overdue = 0, milestones = 0, milestonesDone = 0;
+  for (const row of rows || []) {
+    if (!row || row.missing || row.exclusion) continue;
     const kind = scheduleState(row, statusDay).kind;
+    if (kind === "cancelled") continue;
+    total += 1;
     const isDone = kind === "completion" || kind === "finished";
     if (isDone) completed += 1;
     else if (kind === "overdue") overdue += 1;
@@ -39,7 +41,7 @@ export function presentationMetrics(plan, rows, statusDay) {
   }
   const overall = progressValue(plan?.progress?.value);
   return {
-    total: active.length,
+    total,
     completed,
     delayed,
     overdue,

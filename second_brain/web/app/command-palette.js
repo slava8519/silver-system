@@ -11,6 +11,11 @@ const TYPE_LABELS = () => ({
   task: uiText("Задача"),
   plan: uiText("План"),
   person: uiText("Человек"),
+  team: uiText("Команда"),
+  key_result: uiText("Ключевой результат"),
+  objective: uiText("Цель"),
+  gantt_group: uiText("Группа плана"),
+  unmanaged: "Markdown",
   report_issue: uiText("Отчёт"),
   weekly_review: uiText("Обзор недели"),
   inbox: uiText("Входящие"),
@@ -32,6 +37,19 @@ export function searchResultRoute(item) {
   if (item.type === "person" && item.id) {
     return {href: "#person/" + encodeURIComponent(item.id), external: false, kindLabel};
   }
+  if (item.type === "team" && item.id) {
+    return {href: "#people?" + new URLSearchParams({team: item.id}), external: false, kindLabel};
+  }
+  if (item.type === "key_result" && item.id) {
+    return {href: "#okr/" + encodeURIComponent(item.id), external: false, kindLabel};
+  }
+  if (item.type === "objective" || item.type === "gantt_group") {
+    const key = item.type === "objective" ? item.id : item.groupKey;
+    const row = (item.type === "objective" ? "objective/" : "group/") + key;
+    const query = key ? "?" + new URLSearchParams({row}) : "";
+    const href = item.planId ? "#plan/" + encodeURIComponent(item.planId) + query : "#activity?view=plans";
+    return {href, external: false, kindLabel};
+  }
   if (item.type === "plan" && item.id) {
     return {href: "#plan/" + encodeURIComponent(item.id), external: false, kindLabel};
   }
@@ -45,9 +63,12 @@ export function searchResultRoute(item) {
     if (item.projectId) {
       return {href: "#project-gantt/" + encodeURIComponent(item.projectId) + "?task=" + encodeURIComponent(item.id), external: false, kindLabel};
     }
-    const query = new URLSearchParams({kind: "task"});
-    if (line) query.set("line", String(line));
-    return {href: "/source/" + encodeURIComponent(item.id) + "?" + query, external: true, kindLabel};
+    if (line && item.ref) {
+      const query = new URLSearchParams({kind: "task", line: String(line), ref: item.ref});
+      return {href: "/source/" + encodeURIComponent(item.id) + "?" + query + "#cited-line", external: true, kindLabel};
+    }
+    const query = new URLSearchParams({standalone: "1", completed: "1", selected: "task/" + item.id});
+    return {href: "#offplan-gantt?" + query, external: false, kindLabel};
   }
   if ((item.type === "direction" || item.type === "project" || item.type === "note") && item.id) {
     const query = new URLSearchParams();
@@ -59,7 +80,9 @@ export function searchResultRoute(item) {
     return {href: "#record/" + encodeURIComponent(item.id) + (query.size ? "?" + query : ""), external: false, kindLabel};
   }
   if (item.type === "inbox" && item.path) {
-    return {href: "#inbox?" + new URLSearchParams({path: item.path}), external: false, kindLabel};
+    const query = new URLSearchParams({path: item.path});
+    if (line) query.set("line", String(line));
+    return {href: "#inbox?" + query, external: false, kindLabel};
   }
   if (item.path) {
     const query = new URLSearchParams({path: item.path});
@@ -213,7 +236,7 @@ function cardMatches(cards, query, go) {
 function mapSearchHits(items, go) {
   return (items || []).map(item => {
     const route = searchResultRoute(item);
-    const showLine = item.start && (route.href.startsWith("#record") || route.href.startsWith("/original/"));
+    const showLine = item.start && ["#record", "#inbox?", "/original/", "/source/"].some(prefix => route.href.startsWith(prefix));
     const locationText = [item.path, !showLine && item.start ? uiText("строка ") + item.start : ""].filter(Boolean).join(" · ");
     return {
       title: (showLine ? uiText("К строке ") + item.start + " · " : "") + (item.title || item.path || uiText("Без названия")),

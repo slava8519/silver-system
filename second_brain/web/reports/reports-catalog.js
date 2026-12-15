@@ -173,7 +173,9 @@ async function reportList(ui, box, name, args = {}, onTotal) {
       if (append && added.length) (added[0].matches("a") ? added[0] : added[0].querySelector("a")).focus();
       status.replaceChildren();
       for (const conflict of page.conflicts || []) {
-        status.append(notice(uiText("Один ID выпуска найден в нескольких файлах: ") + conflict.paths.join(", ")));
+        const label = name === "series" ? uiText("Один ID серии найден в нескольких файлах: ")
+          : uiText("Один ID выпуска найден в нескольких файлах: ");
+        status.append(notice(label + conflict.paths.join(", ")));
       }
       for (const warning of page.warnings || []) {
         status.append(notice(warning.path + " — " + warning.reason));
@@ -181,11 +183,12 @@ async function reportList(ui, box, name, args = {}, onTotal) {
       more.hidden = !page.nextOffset;
       offset = page.nextOffset;
       if (append) remember(null);
-      onTotal?.(page.total);
-      if (!page.total) {
+      const incomplete = Boolean(page.conflictCount || page.warningCount);
+      onTotal?.(page.total, incomplete);
+      if (!page.total && !incomplete) {
         if (name === "issues" && (args.match || args.status)) {
           status.append(titledNotice(ui, uiText("Выпуски не найдены"), uiText("Измените название или сбросьте фильтры.")));
-        } else if (name === "issues" && !page.conflictCount && !page.warningCount) {
+        } else if (name === "issues") {
           status.append(titledNotice(ui, uiText("Пока нет выпусков"), args.seriesId ? uiText("Подготовьте первый отчёт за указанный период.") : uiText("Выберите шаблон для первого отчёта.")));
           if (!args.seriesId) await renderTemplateGroups(ui, status);
         } else if (name === "series") status.append(titledNotice(ui, uiText("Пока нет серий"), uiText("Для повторяющегося отчёта задайте шаблон, периодичность и дату начала. У каждого периода будет свой выпуск.")));
@@ -221,9 +224,9 @@ async function renderTemplateGroups(ui, box, {origin = "", match = ""} = {}) {
   empty.hidden = true;
   if (match) box.append(empty);
   await Promise.all(panels.map(({key, section, count}) =>
-    reportList(ui, section, "templates", {origin: key, ...(match ? {match} : {})}, total => {
+    reportList(ui, section, "templates", {origin: key, ...(match ? {match} : {})}, (total, incomplete) => {
       count.textContent = String(total);
-      section.hidden = Boolean(match) && total === 0;
+      section.hidden = Boolean(match) && total === 0 && !incomplete;
       empty.hidden = panels.some(panel => !panel.section.hidden);
     })));
 }

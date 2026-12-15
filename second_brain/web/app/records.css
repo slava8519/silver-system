@@ -143,6 +143,7 @@ main > .record-head { display: grid; gap: 16px; }
   .catalog[data-layout=list] .catalog-scope:not(:empty)::before { content: " · "; }
 }
 @media (max-width: 480px) {
+  .catalog-tools .filter-row { grid-template-columns: minmax(0,1fr); }
   .catalog .catalog-paths { min-height: 36px; min-width: 36px; justify-content: center; gap: 0; font-size: 0; }
   .catalog .catalog-paths .ui-icon { width: 18px; height: 18px; }
   .catalog .catalog-display { gap: 8px; }

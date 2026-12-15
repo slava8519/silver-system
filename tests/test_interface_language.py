@@ -154,6 +154,16 @@ class InterfaceLanguageTests(unittest.TestCase):
                         missing.append(f"{py_path.name}:{cand.lineno}: {sample!r} -> {translated!r}")
         self.assertEqual(missing, [], "Untranslated web adapter diagnostics:\n" + "\n".join(missing))
 
+    def test_report_warnings_translate_diagnostics_without_altering_saved_reasons(self) -> None:
+        message = "Не удалось прочитать версию шаблона. Проверьте файл и его свойства."
+        row = {"path": "Шаблоны/v2.md", "reason": message}
+        payload = {"warnings": [row], "reason": message}
+        translated = web_language.english_response("/api/reports/template", payload)
+        self.assertIn("template version", translated["warnings"][0]["reason"])
+        self.assertEqual(translated["warnings"][0]["path"], row["path"])
+        self.assertEqual(translated["reason"], message)
+        self.assertEqual(web_language.english_response("/api/plan", payload), payload)
+
     def test_english_response_and_http_diagnostics_cover_plan_and_adapter_errors(self):
         translated_plan = web_language.english_response(
             "/api/plan",

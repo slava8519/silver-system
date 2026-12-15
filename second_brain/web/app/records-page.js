@@ -106,7 +106,7 @@ function catalogDisplay(section, reset) {
 function catalogFilters(directions, params) {
   const keyword = node("input");
   keyword.type = "search";
-  keyword.placeholder = uiText("Фильтр по названию или другому имени");
+  keyword.placeholder = uiText("Название или другое имя");
   keyword.value = params.get("q") || "";
   const area = node("select");
   area.append(option("", uiText("Все направления")), option("none", uiText("Без направления")), ...directions.map(d => option(d.id, d.title)));

@@ -9,6 +9,7 @@ from pathlib import Path
 import posixpath
 import re
 from typing import Iterable, NamedTuple
+from unicodedata import normalize
 from urllib.parse import SplitResult, quote, unquote, urlsplit, urlunsplit
 
 from ...core import state_store, storage
@@ -291,9 +292,15 @@ class WikiTarget(NamedTuple):
     tail: str
 
     def matches(self, root: Path, target_rel: str) -> bool:
-        if self.has_suffix:
-            return self.path == target_rel
-        return self.path + ".md" == target_rel and _can_omit_md(root / target_rel)
+        candidate = self.path if self.has_suffix else self.path + ".md"
+        if candidate != target_rel:
+            # A different spelling may name the same file on this volume.
+            # Never conflate distinct files on a case-sensitive filesystem.
+            if normalize("NFC", candidate).casefold() != normalize("NFC", target_rel).casefold():
+                return False
+            if not points_to(root, candidate, target_rel, root / target_rel):
+                return False
+        return self.has_suffix or _can_omit_md(root / candidate)
 
 
 def _can_omit_md(path: Path) -> bool:

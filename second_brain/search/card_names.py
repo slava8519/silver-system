@@ -5,6 +5,7 @@ from __future__ import annotations
 from heapq import nsmallest
 import json
 from pathlib import Path
+import re
 import sqlite3
 from typing import Any, Iterator
 import unicodedata
@@ -24,9 +25,18 @@ def _candidate_terms(parsed: query_parser.ParsedQuery, literal: str) -> tuple[st
     return tuple(dict.fromkeys(terms)) or (literal,)
 
 
-def _matches(name: str, literal: str, parsed: query_parser.ParsedQuery) -> bool:
+def _literal_pattern(term: str) -> re.Pattern[str]:
+    # Keep infix name matches ("этап 2" in "Подэтап 2"), but never match
+    # part of a number. Internal numeric tokens already have separators.
+    words = WORD_RE.findall(term)
+    left = r"(?<![^\W_])" if term[0].isdigit() and words[0].isdigit() else ""
+    right = r"(?![^\W_])" if term[-1].isdigit() and words[-1].isdigit() else ""
+    return re.compile(left + re.escape(term) + right)
+
+
+def _matches(name: str, literal: re.Pattern[str], parsed: query_parser.ParsedQuery) -> bool:
     """Match one normalized name, preserving literal substrings and FTS token prefixes."""
-    if literal in name:
+    if literal.search(name):
         return True
     tokens = WORD_RE.findall(name)
     padded = " " + " ".join(tokens) + " "
@@ -51,6 +61,7 @@ def matching_cards(
         return []
     rank_term = term[1:-1] if term.count('"') == 2 and term.startswith('"') and term.endswith('"') else term
     terms = _candidate_terms(parsed, term)
+    literal = _literal_pattern(term)
     criteria = " OR ".join("instr(fold(d.title), ?) OR instr(d.alias_terms, ?)" for _ in terms)
     rows = db.execute(f"""
         SELECT d.path, d.id, d.type, d.title, d.aliases, d.direction,
@@ -75,9 +86,9 @@ def matching_cards(
                 continue
             # A match cannot straddle two aliases concatenated in the FTS column.
             aliases = json.loads(row["aliases"])
-            matches = [a for a in aliases if _matches(normalize(a), term, parsed)]
+            matches = [a for a in aliases if _matches(normalize(a), literal, parsed)]
             title = normalize(row["title"])
-            if not matches and not _matches(title, term, parsed):
+            if not matches and not _matches(title, literal, parsed):
                 continue
             exact = next((a for a in matches if rank_term == normalize(a)), None)
             markers = [a for a in aliases if a in NOTE_MARKERS]

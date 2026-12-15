@@ -73,6 +73,55 @@ test("reports-catalog handles publicationLabel, route, pagination, search reques
   }
 });
 
+test("damaged catalog entries keep warnings, readable template versions and series history", async () => {
+  const {doc, cleanup} = installDOM({trackTimers: true});
+  try {
+    const vault = {name: "V", root: "/reports-test"};
+    const history = [{version: 1, title: "Сводка"}];
+    const warning = {path: "Reports/Templates/t1/v2.md", reason: "Ошибка шаблона"};
+    const template = {id: "t1", title: "Сводка", version: 1, latestVersion: 2, history,
+      revision: "v1", body: "Структура выпуска", warnings: [warning]};
+    const ui = makeUI(doc, {api: async url => {
+      if (url.startsWith("reports/series?") && url.includes("id=s1")) {
+        return {id: "s1", title: "Утро", cadence: "weekly", templateId: "t1"};
+      }
+      if (url.startsWith("reports/series?")) {
+        return {items: [], total: 0, conflictCount: 1, conflicts: [{paths: ["a.md", "b.md"]}]};
+      }
+      if (url.startsWith("reports/issues?")) return {items: [{id: "i1", title: "Первый выпуск"}], total: 1};
+      if (url.startsWith("reports/templates?")) return {items: [], total: 0, warningCount: 1, warnings: [warning]};
+      if (url.startsWith("reports/template?") && url.includes("id=t1") && url.includes("version=1")) return template;
+      throw new Error("Ошибка шаблона");
+    }});
+    const catalog = createReportCatalog(ui);
+    const formUI = {...ui, ...catalog, route, cadenceNames, period};
+    const view = doc.createElement("div");
+    doc.body.append(view);
+    await catalog.catalog(view, "series", vault, new URLSearchParams());
+    assert.match(view.textAll(), /Один ID серии/);
+    assert.doesNotMatch(view.textAll(), /Пока нет серий/);
+    view.replaceChildren();
+    await catalog.catalog(view, "templates", vault, new URLSearchParams("match=итоги"));
+    assert.equal(view.querySelector(".report-template-group").hidden, false);
+    assert.match(view.textAll(), /Ошибка шаблона/);
+    view.replaceChildren();
+    await readSeries(ui, catalog, view, "s1", vault);
+    assert.match(view.textAll(), /Первый выпуск/);
+    assert.match(view.textAll(), /Ошибка шаблона/);
+    assert.equal(view.querySelector(".report-prompt"), null);
+    view.replaceChildren();
+    await readTemplate(ui, catalog, formUI, view, "t1", 1, vault);
+    assert.match(view.textAll(), /v2.md/);
+    assert.doesNotMatch(view.textAll(), /текущая|Редактировать шаблон|Создать серию/);
+    view.replaceChildren();
+    await issueForm(view, formUI, vault, new URLSearchParams("template=t1&version=1"));
+    const select = view.querySelector('select[name="templateId"]');
+    assert.ok(select.querySelectorAll("option").some(o => o.value === "t1"));
+    assert.equal(select.value, "t1");
+    assert.equal(view.querySelector('textarea[name="body"]').value, template.body);
+  } finally { cleanup(); }
+});
+
 test("readIssue, readTemplate, and readSeries render details, lazy published text, template history, and finalize 409 conflict", async () => {
   const {doc, cleanup} = installDOM();
   try {
@@ -312,6 +361,49 @@ test("replacing a vault at the same path does not expose a report draft", () => 
   } finally { cleanup(); }
 });
 
+test("issueForm keeps a missing series in the draft until an explicit choice and waits for template rules before copying", async () => {
+  const session = createMemoryStorage();
+  const {doc, cleanup} = installDOM({sessionStorage: session, trackTimers: true});
+  try {
+    const vault = {root: "/missing-series", binding: "d1"};
+    const key = "second-brain:report-form:" + JSON.stringify([vault.root, vault.binding, ["issue", ""]]);
+    session.setItem(key, JSON.stringify({
+      fields: {seriesId: "gone", templateId: "t1", title: "Выпуск", body: "Текст выпуска", start: "2026-01-01", end: "2026-01-07"},
+    }));
+    const saved = [];
+    const template = {id: "t1", title: "Шаблон", version: 1, origin: "custom", body: "Структура"};
+    const ui = makeUI(doc, {go: () => {}, api: async (url, payload) => {
+      if (url.startsWith("reports/templates?")) return {items: [template]};
+      if (url.startsWith("reports/series?")) return {items: []};
+      if (url.startsWith("reports/template?")) return template;
+      saved.push(payload);
+      return {id: "issue"};
+    }});
+    const view = doc.createElement("div");
+    doc.body.append(view);
+    await issueForm(view, {...ui, ...createReportCatalog(ui), route, period}, vault, new URLSearchParams());
+    const form = view.querySelector("form.report-form");
+    const series = form.querySelector('select[name="seriesId"]');
+    const prompt = view.querySelector(".report-prompt");
+    assert.ok(series.querySelectorAll("option").some(o => o.value === "gone" && o.disabled));
+    assert.equal(series.value, "gone");
+    assert.equal(prompt.hidden, true);
+    await form.trigger("submit");
+    assert.equal(saved.length, 0);
+    assert.match(form.querySelector(".report-feedback").textAll(), /Серия недоступна/);
+    series.value = "";
+    const changing = series.trigger("change");
+    assert.equal(prompt.hidden, true);
+    await changing;
+    assert.equal(prompt.hidden, false);
+    await form.trigger("submit");
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].seriesId, undefined);
+    assert.equal(saved[0].body, "Текст выпуска");
+    assert.equal(saved[0].start, "2026-01-01");
+  } finally { cleanup(); }
+});
+
 test("issueForm warns on template revision drift from restored draft and updates revision on confirmation", async () => {
   const session = createMemoryStorage();
   const {doc, cleanup} = installDOM({sessionStorage: session, trackTimers: true});
@@ -353,7 +445,9 @@ test("issueForm warns on template revision drift from restored draft and updates
     const acceptBtn = instructions.querySelectorAll("button").find(b => b.textContent === "Использовать проверенные правила");
     assert.ok(acceptBtn);
 
+    assert.equal(view.querySelector(".report-prompt").hidden, true);
     acceptBtn.click();
+    assert.equal(view.querySelector(".report-prompt").hidden, false);
     assert.equal(instructions.querySelector(".field-error"), null);
     assert.equal(instructions.querySelectorAll("button").length, 0);
     assert.ok(instructions.textAll().includes("Обновлённые правила"));

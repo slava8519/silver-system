@@ -127,6 +127,33 @@ class ReportCollections(ReportsFixture):
             self.period(second, "2026-11-02", "2026-11-08")
         self.assertEqual(reports.list_issues(self.root)["total"], 0)
 
+    def test_duplicate_series_id_isolated_but_both_folders_remain_reserved(self) -> None:
+        broken = self.series()
+        good = self.series(request_id="good", title="Исправная серия")
+        source = self.root / broken["path"]
+        copy = source.with_name("Duplicate.md")
+        copy.write_bytes(source.read_bytes())
+        self._set_collection(broken, "Reserved")
+        page = reports.list_series(self.root)
+        self.assertEqual([row["id"] for row in page["items"]], [good["id"]])
+        paths = sorted([broken["path"], copy.relative_to(self.root).as_posix()])
+        self.assertEqual(page["conflicts"], [{"id": broken["id"], "paths": paths}])
+        self.assertEqual(reports.get_series(self.root, good["id"])["id"], good["id"])
+        self.assertEqual(self.series(request_id="good", title="Исправная серия"), good)
+        self.period(good, "2026-11-02", "2026-11-08")
+        with self.unchanged():
+            with self.assertRaises(storage.ConflictError):
+                reports.get_series(self.root, broken["id"])
+            with self.assertRaises(storage.ConflictError):
+                self.series()
+            with self.assertRaises(storage.ConflictError):
+                self.period(broken, "2026-11-02", "2026-11-08")
+        for index, name in enumerate(("Reserved", broken["collection"])):
+            other = self.series(request_id=f"new-{index}", title=f"Ещё серия {index}")
+            self._set_collection(other, name)
+            with self.unchanged(), self.assertRaises(storage.ConflictError):
+                self.period(other, "2026-11-02", "2026-11-08")
+
     def test_collection_name_cannot_select_another_path(self) -> None:
         series = self.series()
         card = self.root / series["path"]

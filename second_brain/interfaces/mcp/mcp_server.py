@@ -330,6 +330,8 @@ class SecondBrainMCPServer:
             msg = json.loads(raw_line)
         except json.JSONDecodeError as exc:
             return {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {exc.msg}"}}
+        except (ValueError, RecursionError):
+            return {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "JSON parser limit exceeded"}}
 
         if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or not isinstance(msg.get("method"), str):
             req_id = msg.get("id") if isinstance(msg, dict) and isinstance(msg.get("id"), (str, int)) else None
@@ -457,7 +459,11 @@ def serve_stdio(
             response = server.handle_message(line)
             if response is not None:
                 try:
-                    out_stream.write(json.dumps(response, ensure_ascii=False) + "\n")
+                    try:
+                        out_stream.write(json.dumps(response, ensure_ascii=False) + "\n")
+                    except UnicodeEncodeError:
+                        # An escaped unpaired surrogate in an incoming value can be echoed in an error.
+                        out_stream.write(json.dumps(response, ensure_ascii=True) + "\n")
                     out_stream.flush()
                 except BrokenPipeError:
                     break

@@ -83,6 +83,7 @@ test("gantt-detail-text and gantt-detail-facts format prose, semicolons, evidenc
       onEditReadiness: () => {}, onEditDates: () => {}, onOpenScenario: () => {},
     });
     assert.ok(tFacts.textAll().includes("Принято заказчиком"));
+    assert.ok(!tFacts.textAll().includes("Что если…"));
     assert.ok(tFacts.textAll().includes("Позже на 2 дн."));
     const planLoc = tFacts.querySelector("details.gantt-members");
     planLoc.open = true;

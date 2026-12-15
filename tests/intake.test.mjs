@@ -94,6 +94,37 @@ test("openInboxView handles OCR action success/error, routing to triage/rules, a
   }
 });
 
+test("Inbox search links reveal the matching page and line without modifying a review draft", async () => {
+  const {doc, cleanup} = installDOM();
+  try {
+    const starts = [];
+    const views = intakeViews(makeUI(doc, {api: async endpoint => {
+      if (endpoint === "planning-vault") return {name: "V", binding: "b1"};
+      if (endpoint.startsWith("people?")) return {items: []};
+      const start = Number(new URLSearchParams(endpoint.split("?")[1]).get("start"));
+      starts.push(start);
+      return {revision: "r1", total: 90, lines: Array.from({length: 30}, (_, i) => ({n: start + i, text: "Материал " + (start + i)}))};
+    }}));
+    const view = doc.createElement("div");
+    doc.body.append(view);
+    async function open(line) {
+      view.replaceChildren();
+      const params = new URLSearchParams({path: "Inbox/call.md", line});
+      await views.inbox(view, {params, vault: "V", binding: "b1", directions: [{id: "d1", title: "ИТ"}]});
+    }
+    await open("67");
+    assert.equal(view.querySelector('.intake-line[aria-current="location"] button').dataset.line, "67");
+    assert.equal(view.querySelector(".intake-entry"), null);
+    view.querySelector(".intake-pick").click();
+    await open("30");
+    assert.deepEqual(starts, [61, 1]);
+    assert.equal(view.querySelector('.intake-line[aria-current="location"] button').dataset.line, "30");
+    assert.equal(view.querySelector(".intake-entry textarea").value, "Материал 61");
+    await open("-1");
+    assert.equal(view.querySelector('.intake-line[aria-current="location"]'), null);
+  } finally { cleanup(); }
+});
+
 test("openIntakeForm handles line selection, relink, revision mismatch, verbatim validation, and submit", async () => {
   const {doc, cleanup} = installDOM();
   try {

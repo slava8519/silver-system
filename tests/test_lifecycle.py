@@ -8,6 +8,7 @@ from second_brain.vault import api as vault_check
 from second_brain.okr.api import KeyResults
 from second_brain.people.api import Teams
 from second_brain.planning.api import Cycles, Dependencies, Planning
+from second_brain.projects import api as projects
 from second_brain.projects.api import ProjectMembership
 
 if __package__:
@@ -17,6 +18,29 @@ else:
 
 
 class LifecycleTests(LifecycleFixture):
+    def test_self_cited_card_rename_preserves_attribution_and_returns_the_committed_revision(self) -> None:
+        for kind, title in (("project", "Стенд"), ("direction", "Дом"), ("direction", "Парфюмерия")):
+            with self.subTest(title=title):
+                quote = "Проверка пройдена 22 ноября."
+                path = storage.create(self.root, kind, title, quote)
+                record = storage.read_record(path)
+                ref = {"path": path.relative_to(self.root).as_posix(), "line": record["body_start"], "quote": quote}
+                before = projects.write_update(self.root, record["id"], field="brief", text="Проверка пройдена.",
+                                               sources=[ref], revision=record["revision"])
+                args = (self.root, record["id"], before["revision"], title + " 2")
+                preview = lifecycle.rename_record(*args, dry_run=True)
+                self.assertEqual(projects.read_updates(self.root, record["id"]), before)
+                renamed = lifecycle.rename_record(*args)
+                current = projects.read_updates(self.root, record["id"])
+                self.assertEqual(current["brief"]["author"], before["brief"]["author"])
+                self.assertFalse(current["brief"]["manual"])
+                self.assertEqual(current["brief"]["entryId"], before["brief"]["entryId"])
+                source, = current["brief"]["sources"]
+                self.assertEqual((source["path"], source["quote"], source["available"]), (renamed["to"], quote, True))
+                self.assertEqual(preview["revision"], current["revision"])
+                self.assertEqual(renamed["revision"], current["revision"])
+                lifecycle.rename_record(self.root, record["id"], renamed["revision"], title + " 3")
+
     def test_os_link_fallback_on_cloud_errnos_preserves_exclusivity(self):
         # ENOTSUP and EOPNOTSUPP share a value on Linux. Each case needs a fresh vault.
         for name in ("EPERM", "ENOTSUP", "EOPNOTSUPP", "EXDEV", "EMLINK"):

@@ -335,7 +335,9 @@ test("clampColumnWidth bounds widths cleanly and presentationMetrics summarizes 
       {id: "3", kind: "milestone", due: "2026-11-15", forecast: "2026-11-20"},
       {id: "4", kind: "task", due: "2026-11-05"},
       {id: "5", kind: "task", due: "2026-11-05", exclusion: {reason: "out"}},
-      {id: "6", kind: "task", missing: true}
+      {id: "6", kind: "task", missing: true},
+      {id: "7", kind: "milestone", due: "2026-11-05", resolution: {status: "cancelled"}},
+      {id: "8", kind: "task", due: "2026-11-05", resolutionStatus: "cancelled"}
     ],
     Math.floor(Date.UTC(2026, 10, 14) / 86400000)
   );

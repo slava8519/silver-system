@@ -8,6 +8,7 @@ from typing import Any, cast
 
 from . import report_web, teams_web
 from ...core import api as brief
+from ...core.citations import line_ref
 from ...gateway import api as gateway
 from ...inbox import api as extract_text
 from ...inbox.api import Batch, Capture, Inbox, Routing, inbox_activity
@@ -16,6 +17,24 @@ from ...planning.api import Planning
 from ...projects.api import close_desk, direction_overview, read_updates, write_update
 from ...search.api import RelationMap, WorkspaceQuery, unified_search_page
 from ...vault.api import Workspace, check_vault, history_operation, overview_attention, promote_to_project, rotate
+
+
+def _plan_target(root: Path, entry: dict[str, Any]) -> None:
+    """Resolve plan-specific routes only if the indexed card still owns this path."""
+    try:
+        path = brief.inside_vault(root, entry["path"])
+        if not path.is_file():
+            return
+        record, _ = brief.parse_record(
+            path, path.read_bytes(), kinds=(entry["type"],), optional_scalars=("plan_id", "group_key"),
+        )
+    except (ValueError, OSError):
+        return
+    if record["id"] != entry["id"] or not record.get("plan_id"):
+        return
+    entry["planId"] = record["plan_id"]
+    if entry["type"] == "gantt_group" and record.get("group_key"):
+        entry["groupKey"] = record["group_key"]
 
 
 def unified_search_payload(root: Path, params: Mapping[str, str]) -> dict[str, Any]:
@@ -40,6 +59,7 @@ def unified_search_payload(root: Path, params: Mapping[str, str]) -> dict[str, A
     task_ids = {item["id"] for item in items if item.get("type") == "task" and item.get("id")}
     task_plans: dict[str, dict[str, Any]] = {}
     task_projects: dict[str, str] = {}
+    task_refs: dict[str, str] = {}
     if task_ids:
         try:
             planning_svc = Planning(root)
@@ -49,9 +69,17 @@ def unified_search_payload(root: Path, params: Mapping[str, str]) -> dict[str, A
                         task_plans[member_id] = summary
             unplanned = task_ids - task_plans.keys()
             if unplanned:
-                for _, _, rec, _ in planning_svc.entries("task", unplanned):
+                by_path = {item["path"]: item for item in items if item.get("type") == "task"}
+                for path, raw, rec, _ in planning_svc.entries("task", unplanned):
                     if rec.get("project"):
                         task_projects[rec["id"]] = rec["project"]
+                        continue
+                    hit = by_path.get(path.relative_to(planning_svc.root).as_posix())
+                    if hit and hit["id"] == rec["id"]:
+                        # The search index hides comments. Source links use the raw Markdown line.
+                        lines = raw.decode("utf-8").splitlines()
+                        if 1 <= hit["start"] <= len(lines):
+                            task_refs[hit["path"]] = line_ref(lines[hit["start"] - 1])
         except (OSError, ValueError, KeyError):
             pass
     enriched: list[dict[str, Any]] = []
@@ -65,6 +93,10 @@ def unified_search_payload(root: Path, params: Mapping[str, str]) -> dict[str, A
                 entry["planTitle"] = chosen.get("title") or ""
             elif tid in task_projects:
                 entry["projectId"] = task_projects[tid]
+            elif entry["path"] in task_refs:
+                entry["ref"] = task_refs[entry["path"]]
+        elif entry.get("type") in ("objective", "gantt_group") and entry.get("id"):
+            _plan_target(root, entry)
         enriched.append(entry)
     return {**result, "items": enriched}
 

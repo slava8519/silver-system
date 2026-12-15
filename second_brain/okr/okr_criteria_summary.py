@@ -152,7 +152,7 @@ def summarize(
 
     # Compute effective weights across active (non-cancelled) criteria so active sum = 1.
     active = [c for c in result if not c["excludedFromCalculation"]]
-    has_explicit_weights = any(c.get("weight") is not None for c in result)
+    has_explicit_weights = any(c.get("weight") is not None for c in active)
     for c in result:
         if c["excludedFromCalculation"]:
             c["effectiveWeight"] = "0"

@@ -166,6 +166,12 @@ async function verifyCatalog(width, direction) {
   const route = "#records?type=project&direction=" + direction;
   const title = "Берёзовый аккорд " + width + " " + Date.now();
   await navigate("#records", ".filter-row");
+  if (width <= 480) {
+    assert.ok(await read(() => {
+      const filter = document.querySelector(".filter-row");
+      return [...filter.querySelectorAll("select")].every(field => field.clientWidth >= filter.clientWidth - 4);
+    }), "The active type and area must have room for their labels on phones");
+  }
   await set(".filter-row select:first-of-type", "project");
   await set(".filter-row label:last-child select", direction);
   await until(h => location.hash === h, route);

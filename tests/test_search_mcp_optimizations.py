@@ -51,6 +51,20 @@ class SearchMcpOptimizationTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, f"CLI {args} failed: {proc.stderr or proc.stdout}")
         return proc
 
+    def test_compact_snippet_includes_actual_number_date_or_phrase(self) -> None:
+        for direction, query, prefix, target in (
+            (self.dir_it, "2", "2026", "этап 2 готов"),
+            (self.dir_personal, "11.12.2026", "11.10.2026", "11.12.2026"),
+            (self.dir_perfume, '"черный ирис"', "Чёрный перец", "Чёрный ирис"),
+            (self.dir_it, "готовность", "неготовность", "готовность стенда"),
+        ):
+            with self.subTest(query=query):
+                body = prefix + " " + "ﬂ " * 400 + target + " " + "конец " * 120
+                path = storage.create(self.root, "note", prefix, body, direction=direction)
+                hit = self._mcp("vault_search", {"query": query, "path": path.relative_to(self.root).as_posix()})["items"][0]
+                self.assertIn(target, hit["text"])
+                self.assertLessEqual(len(hit["text"]), 260)
+
     def test_s1_search_pagination_and_inline_byte_budget(self) -> None:
         # 28 notes across all 3 directions with long Russian lines that would easily spill >10 KB without budgeting.
         dirs = (self.dir_it, self.dir_personal, self.dir_perfume)

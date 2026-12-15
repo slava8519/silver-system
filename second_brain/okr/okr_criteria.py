@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, localcontext
 import hashlib
 import json
 from typing import Any
@@ -21,6 +21,16 @@ from .okr_criteria_events import (
 from .okr_criteria_summary import summarize as summarize
 
 
+def _active_weight(criteria: dict[str, dict[str, Any]]) -> Decimal:
+    with localcontext() as context:
+        context.prec = 600
+        return sum((
+            Decimal(c["weight"]) for c in criteria.values()
+            if c.get("weight") is not None
+            and not (c["resolutionHistory"] and c["resolutionHistory"][-1]["status"] == "cancelled")
+        ), Decimal(0))
+
+
 def _save(
     service: ResultService, entry: CardEntry, existing_events: list[dict[str, Any]],
     new_events: list[dict[str, Any]], *, target: str | None = None,
@@ -29,8 +39,15 @@ def _save(
     all_events = [event_to_state(e) for e in existing_events] + [event_to_state(e) for e in new_events]
     # Validate full event stream in memory before touching disk.
     check: dict[str, dict[str, Any]] = {}
-    for item in all_events:
+    for item in all_events[:len(existing_events)]:
         replay_event(check, item)
+    previous = _active_weight(check)
+    for item in all_events[len(existing_events):]:
+        replay_event(check, item)
+    # Restoring a cancelled criterion also restores its original weight. Permit
+    # repairs to older overweight sets, but never increase an excess.
+    if _active_weight(check) > max(Decimal(1), previous):
+        raise ValueError("Сумма весов активных критериев превышает 1. Сначала уменьшите другой вес.")
     s_path, s_before, s_after = state_store.prepare_domains(
         service.root, "key_result", record["id"], {"criteriaEvents": all_events}
     )
@@ -107,14 +124,6 @@ def add_criterion(
             return service.summarize(path, record, detailed=True)
         if primary and any(c["primary"] for c in criteria.values()):
             raise ValueError("Для основной метрики КР уже определён критерий.")
-        if weight is not None:
-            other_active = [
-                Decimal(c["weight"]) for c in criteria.values()
-                if c.get("weight") is not None
-                and not (c.get("resolutionHistory") and c["resolutionHistory"][-1]["status"] == "cancelled")
-            ]
-            if Decimal(weight) + sum(other_active, Decimal(0)) > 1:
-                raise ValueError("Сумма весов активных критериев превышает 1. Сначала уменьшите другой вес.")
         check_revision(record, revision)
         _active(service, record)
         if primary and record.get("target") is not None and record["target"] != target:
@@ -192,14 +201,6 @@ def set_criterion_weight(
             return service.summarize(path, record, detailed=True)
         check_revision(record, revision)
         _active(service, record)
-        if weight is not None:
-            other_active = [
-                Decimal(other["weight"]) for oid, other in criteria.items()
-                if oid != cid and other.get("weight") is not None
-                and not (other.get("resolutionHistory") and other["resolutionHistory"][-1]["status"] == "cancelled")
-            ]
-            if Decimal(weight) + sum(other_active, Decimal(0)) > 1:
-                raise ValueError("Сумма весов активных критериев превышает 1. Сначала уменьшите другой вес.")
         change = {"id": cid, "event": "weight", "weight": weight, "changedAt": datetime.now(timezone.utc).isoformat()}
         return _save(service, entry, existing_events, [change])
 

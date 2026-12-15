@@ -30,7 +30,9 @@ export async function openInboxView(helpers, state, batch, openIntakeForm, view,
   const path = params.get("path");
   if (path) {
     const identity = await api("planning-vault");
-    if (view.isConnected) await openIntakeForm(view, identity.name, directions, path, identity.binding);
+    const line = Number(params.get("line"));
+    if (view.isConnected) await openIntakeForm(view, identity.name, directions, path, identity.binding,
+      Number.isSafeInteger(line) && line > 0 ? line : null);
     return;
   }
   const mode = params.get("view");

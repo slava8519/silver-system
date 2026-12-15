@@ -47,7 +47,6 @@ export const INDIRECT_MESSAGE_ALLOWLIST = new Set([
   "Компания",
   "Дирекция",
   "Отдел",
-  "Команда",
   "Группа",
 ]);
 

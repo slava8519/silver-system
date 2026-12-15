@@ -187,6 +187,41 @@ class Reports(ReportsFixture):
             self.assertEqual(reports.list_issues(self.root)["total"], 0)
             self.assertEqual(reports.list_series(self.root)["total"], 0)
 
+    def test_unreadable_latest_template_does_not_hide_other_templates_or_replace_it_with_an_old_version(self):
+        broken = reports.save_template(self.root, **self.form, request_id="broken")
+        latest = reports.save_template(self.root, **{**self.form, "body": "Вторая версия"},
+                                       id=broken["id"], revision=broken["revision"])
+        good = reports.save_template(self.root, **self.form, request_id="good")
+        path = self.root / latest["path"]
+        path.write_bytes(path.read_bytes().replace(b"schema_version: 1", b"schema_version: 2", 1))
+        with self.unchanged():
+            page = reports.list_templates(self.root, origin="custom", limit=1)
+            self.assertEqual([row["id"] for row in page["items"]], [good["id"]])
+            self.assertEqual((page["total"], page["warningCount"], page["warnings"][0]["path"]),
+                             (1, 1, latest["path"]))
+            self.assertNotIn("warnings", reports.list_templates(self.root, origin="builtin"))
+            older = reports.get_template(self.root, broken["id"], 1)
+            self.assertEqual(older["history"], broken["history"])
+            self.assertEqual(older["latestVersion"], 2)
+            self.assertEqual(older["warnings"][0]["path"], latest["path"])
+            with self.assertRaises(storage.UnsupportedSchema):
+                reports.get_template(self.root, broken["id"])
+            with self.assertRaises(storage.UnsupportedSchema):
+                reports.save_template(self.root, **self.form, id=broken["id"], revision=broken["revision"])
+
+    def test_unreadable_old_template_allows_reading_and_revising_the_current_version(self):
+        first = reports.save_template(self.root, **self.form, request_id="history")
+        current = reports.save_template(self.root, **{**self.form, "body": "Вторая версия"},
+                                        id=first["id"], revision=first["revision"])
+        path = self.root / first["path"]
+        path.write_text("invalid template")
+        read = reports.get_template(self.root, first["id"])
+        self.assertEqual((read["revision"], read["warnings"][0]["path"]), (current["revision"], first["path"]))
+        saved = reports.save_template(self.root, **self.form, id=first["id"], revision=read["revision"])
+        self.assertEqual([row["version"] for row in saved["history"]], [3, 2])
+        self.assertEqual(saved["warnings"][0]["path"], first["path"])
+        self.assertEqual(path.read_text(), "invalid template")
+
     def test_builtin_version_is_frozen_across_program_updates(self):
         original = reports.get_template(self.root, "free-report")
         saved = self.issue(template_revision=original["revision"])

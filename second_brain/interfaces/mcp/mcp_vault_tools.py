@@ -292,6 +292,19 @@ def tool_read_lines(root: Path, args: dict[str, Any], *, lang: str) -> dict[str,
     return mcp_budgets.apply_read_lines_budget(single_out, max_chars=max_chars, is_batch=False)
 
 
+def _check_quote(item: dict[str, Any], quote: str, actual: str, lang: str) -> None:
+    normalized = " ".join(quote.split())
+    matched = bool(normalized) and normalized in " ".join(actual.split())
+    item["quoteMatched"] = matched
+    if not matched:
+        item["available"] = False
+        item["error"] = (
+            "Saved quotation does not match the current line text."
+            if lang == "en"
+            else "Сохранённая цитата не совпадает с текущим текстом строки."
+        )
+
+
 def verify_card_citation(reader: Any, index: int, raw: dict[str, Any], *, lang: str) -> dict[str, Any]:
     try:
         record, source = reader.open_citation(raw)
@@ -308,6 +321,12 @@ def verify_card_citation(reader: Any, index: int, raw: dict[str, Any], *, lang: 
         }
         if "evidence" in source:
             item["evidence"] = source["evidence"]
+        quote = optional_str(raw, "quote")
+        if quote is not None:
+            # A card fragment also contains neighboring lines. Only the line
+            # resolved by the fingerprint may substantiate the quotation.
+            actual = next((row["text"] for row in source["lines"] if row["n"] == source["start"]), "")
+            _check_quote(item, quote, actual, lang)
         return item
     except (ValueError, FileNotFoundError, OSError, UnicodeError) as exc:
         return {
@@ -336,17 +355,7 @@ def verify_path_citation(root: Path, index: int, raw: dict[str, Any], *, lang: s
             "text": actual,
         }
         if quote_text is not None:
-            q_norm = " ".join(quote_text.split())
-            a_norm = " ".join(actual.split())
-            matched = bool(q_norm) and (quote_text in actual or q_norm in a_norm)
-            item["quoteMatched"] = matched
-            if not matched:
-                item["available"] = False
-                item["error"] = (
-                    "Saved quotation does not match the current line text."
-                    if lang == "en"
-                    else "Сохранённая цитата не совпадает с текущим текстом строки."
-                )
+            _check_quote(item, quote_text, actual, lang)
         return item
     except (ValueError, FileNotFoundError, OSError, UnicodeError) as exc:
         return {

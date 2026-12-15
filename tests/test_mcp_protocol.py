@@ -1,4 +1,5 @@
 from contextlib import closing
+from io import BytesIO, StringIO, TextIOWrapper
 import json
 from pathlib import Path
 import subprocess
@@ -16,6 +17,25 @@ else:
 
 
 class MCPProtocolTests(MCPServerFixture):
+    def test_bad_resource_and_unreadable_json_do_not_end_stdio_session(self) -> None:
+        uris = ["vault://[plan/incomplete", "vault://file/Notes/%ff.md",
+                "vault://file/Notes/test.md?start=", "vault://file/Notes/test.md?end=1&end=7"]
+        requests = [json.dumps({"jsonrpc": "2.0", "method": "resources/read", "id": i,
+                                "params": {"uri": uri}}) for i, uri in enumerate(uris)]
+        requests.extend(["[" * 1500, json.dumps({"jsonrpc": "2.0", "id": 70, "method": "partial_\ud800"}),
+                         json.dumps({"jsonrpc": "2.0", "id": 71, "method": "ping"})])
+        output = TextIOWrapper(BytesIO(), encoding="utf-8")
+        self.addCleanup(output.close)
+        mcp_server.serve_stdio(self.root, stdin=StringIO("\n".join(requests)), stdout=output)
+        output.seek(0)
+        replies = [json.loads(line) for line in output]
+        self.assertEqual(len(replies), len(requests))
+        for i in range(len(uris)):
+            self.assertEqual((replies[i]["id"], replies[i]["error"]["code"]), (i, -32602))
+        self.assertEqual(replies[-3]["error"]["code"], -32700)
+        self.assertEqual(replies[-2]["error"]["code"], -32601)
+        self.assertEqual(replies[-1], {"jsonrpc": "2.0", "id": 71, "result": {}})
+
     def test_stdio_new_actions_roundtrip(self):
         # Verify the newly added actions work cleanly over real newline-delimited stdio JSON-RPC.
         dir_rec = storage.read_record(storage.create(self.root, "direction", "Ops", "Operations"))
@@ -448,6 +468,25 @@ class MCPProtocolTests(MCPServerFixture):
                 proc.wait(timeout=5)
             proc.stdout.close()
             proc.stderr.close()
+
+    def test_card_quote_must_match_the_relocated_line_not_nearby_context(self) -> None:
+        from second_brain.core.citations import line_ref
+
+        cited, neighbor = "Review approved for Thursday.", "Launch on Friday."
+        path = storage.create(self.root, "note", "Review", cited + "\n" + neighbor)
+        record = storage.read_record(path)
+        raw = path.read_text(encoding="utf-8")
+        line = raw.splitlines().index(cited) + 1
+        path.write_text(raw.replace(cited, "Added context\n" + cited), encoding="utf-8")
+        card = {"id": record["id"], "line": line, "ref": line_ref(cited)}
+        with closing(mcp_server.SecondBrainMCPServer(self.root, lang="en")) as server:
+            data = server.call_tool("vault_inspect", {
+                "action": "verify_citations",
+                "citations": [{**card, "quote": value} for value in ("approved   for", neighbor, " ")],
+            })["structuredContent"]
+        self.assertEqual((data["verified"], data["failed"]), (1, 2))
+        self.assertEqual([item["quoteMatched"] for item in data["items"]], [True, False, False])
+        self.assertEqual(data["items"][0]["start"], line + 1)
 
     def test_vault_check_init_and_verify_citations(self) -> None:
         # 1. vault_check(action="init") initializes an empty folder without CLI.

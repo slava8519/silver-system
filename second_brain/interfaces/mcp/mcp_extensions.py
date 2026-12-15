@@ -151,6 +151,8 @@ def _parse_int_query(qs: dict[str, list[str]], key: str, default: int) -> int:
     values = qs.get(key)
     if not values:
         return default
+    if len(values) != 1:
+        raise MCPProtocolError(-32602, f"Specify query parameter '{key}' only once.")
     raw = values[0]
     try:
         value = int(raw)
@@ -165,13 +167,12 @@ def read_resource(server: ResourceServer, uri: str) -> dict[str, Any]:
     """Resolve and read a vault:// MCP resource safely."""
     if not isinstance(uri, str) or not uri.strip():
         raise MCPProtocolError(-32602, "Parameter 'uri' must be a non-empty string.")
-    parsed = urlsplit(uri)
-    if parsed.scheme != "vault":
-        raise MCPProtocolError(-32002, f"Unsupported resource URI scheme: {uri}")
-
-    host = parsed.netloc
-    rel_path = unquote(parsed.path.lstrip("/"))
     try:
+        parsed = urlsplit(uri)
+        if parsed.scheme != "vault":
+            raise MCPProtocolError(-32002, f"Unsupported resource URI scheme: {uri}")
+        host = parsed.netloc
+        rel_path = unquote(parsed.path.lstrip("/"), errors="strict")
         if host == "overview" and not rel_path:
             return _json_contents(uri, server.tool_vault_overview({"mode": "brief"}))
         if host == "attention" and not rel_path:
@@ -197,7 +198,7 @@ def read_resource(server: ResourceServer, uri: str) -> dict[str, Any]:
                 data = server.tool_okr_manage({"action": "board", "plan_id": rel_path})
             return _json_contents(uri, data)
         if host == "file" and rel_path:
-            qs = parse_qs(parsed.query)
+            qs = parse_qs(parsed.query, keep_blank_values=True, errors="strict")
             start = _parse_int_query(qs, "start", 1)
             end = _parse_int_query(qs, "end", start + 119)
             excerpt = search.read_lines(server.root, rel_path, start, end)

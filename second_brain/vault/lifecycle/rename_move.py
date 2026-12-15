@@ -287,7 +287,7 @@ def rename_record(
         new_bytes = new_header + body_bytes
 
         if old_rel != new_rel:
-            new_bytes, _ = rewrite_links_in_text(
+            new_bytes, self_links_changed = rewrite_links_in_text(
                 new_bytes,
                 root,
                 old_path.parent,
@@ -299,24 +299,31 @@ def rename_record(
 
         optional = planning.TASK_SCALARS if record["type"] == "task" else ()
         storage.parse_record(new_path, new_bytes, kinds=MANAGED_KINDS, optional_scalars=optional)
-        new_rev = state_store.effective_revision(
-            root, record["type"], record_id, hashlib.sha256(new_bytes).hexdigest()
-        )
-
+        own_state = state_store.UNSET
         pending_link_updates: list[tuple[Path, bytes, bytes]] = []
         updated_links: list[str] = []
         if old_rel != new_rel:
             md_updates, md_paths, rewritten_cards_by_id = _collect_markdown_link_rewrites(
                 root, old_path, old_rel, new_path
             )
+            # The incoming-link scan excludes the renamed card. Its own
+            # citations still need the same footer and digest updates.
+            if self_links_changed:
+                rewritten_cards_by_id[record_id] = (new_path, new_bytes)
             state_updates, state_paths = _collect_state_path_rewrites(
                 root, old_rel, new_rel, old_path, new_path, rewritten_cards_by_id
             )
+            if state_updates and record["type"] in state_store.REVISION_KINDS:
+                own_path = state_store.state_path(root, record["type"], record_id)
+                own_state = next((after for path, _, after in state_updates if path == own_path), state_store.UNSET)
             pending_link_updates.extend(md_updates)
             pending_link_updates.extend(state_updates)
             updated_links.extend(md_paths)
             updated_links.extend(state_paths)
 
+        new_rev = state_store.effective_revision(
+            root, record["type"], record_id, hashlib.sha256(new_bytes).hexdigest(), state_bytes=own_state,
+        )
         result: dict[str, Any] = {
             "action": "rename",
             "dryRun": dry_run,

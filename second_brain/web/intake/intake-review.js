@@ -126,7 +126,8 @@ function createSourcePanel(helpers, state, callbacks) {
       sourceFeedback.replaceChildren(node("p", "muted", uiText("Выбрана строка ") + lineNumber + "."));
     }
   });
-  async function showSource(next) {
+  async function showSource(next, targetLine = null) {
+    if (targetLine) next = Math.floor((targetLine - 1) / 30) * 30 + 1;
     const request = ++state.sourceRequest;
     state.sourceReady = false;
     callbacks.updateSubmit();
@@ -150,8 +151,13 @@ function createSourcePanel(helpers, state, callbacks) {
       if (preview.processed) original.append(link(uiText("Открыть сохранённый оригинал"), "/original/" + encodeURIComponent(state.revision), "text-link"));
       state.start = next;
       rows.replaceChildren();
+      let target;
       for (const line of preview.lines) {
         const row = node("div", "intake-line");
+        if (line.n === targetLine) {
+          target = row;
+          row.setAttribute("aria-current", "location");
+        }
         if (line.text.trim()) {
           const pick = button("", "intake-pick", () => pickLine(line));
           pick.dataset.line = line.n;
@@ -181,6 +187,7 @@ function createSourcePanel(helpers, state, callbacks) {
       sourceFeedback.replaceChildren();
       state.sourceReady = true;
       callbacks.updateSubmit();
+      if (target?.isConnected) target.scrollIntoView({block: "center"});
     } catch (error) {
       if (request === state.sourceRequest) sourceFeedback.replaceChildren(notice(error.message), button(uiText("Перечитать начало"), "intake-action", () => showSource(1)));
     }
@@ -188,13 +195,13 @@ function createSourcePanel(helpers, state, callbacks) {
   return {source, rows, showSource};
 }
 
-export async function openIntakeForm(helpers, draftStore, view, vault, directions, path, binding) {
+export async function openIntakeForm(helpers, draftStore, view, vault, directions, path, binding, line = null) {
   const {node, link, option, labelled, notice, api, go, pageHead} = helpers;
   view.append(pageHead(vault + uiText(" · Входящие"), path.split("/").pop(), link(uiText("Ко входящим"), "#inbox", "button button-secondary")));
   const draftKey = JSON.stringify([binding, path]);
   const previous = draftStore.reviewDrafts.get(draftKey);
   if (previous) {
-    await previous.resume(view, directions);
+    await previous.resume(view, directions, line);
     return;
   }
   const form = node("form", "work-panel intake-form");
@@ -228,7 +235,7 @@ export async function openIntakeForm(helpers, draftStore, view, vault, direction
   const layout = node("div", "intake-layout");
   layout.append(sourcePanel.source, form);
   view.append(layout);
-  async function resume(nextView, currentDirections) {
+  async function resume(nextView, currentDirections, targetLine) {
     state.directions = currentDirections;
     for (const entry of state.entries) {
       const selected = entry.direction.value;
@@ -236,7 +243,7 @@ export async function openIntakeForm(helpers, draftStore, view, vault, direction
       entry.direction.value = selected;
     }
     nextView.append(layout);
-    await sourcePanel.showSource(state.start);
+    await sourcePanel.showSource(state.start, targetLine);
   }
   form.addEventListener("input", remember);
   form.addEventListener("change", remember);
@@ -274,5 +281,5 @@ export async function openIntakeForm(helpers, draftStore, view, vault, direction
       updateSubmit();
     }
   });
-  await Promise.all([sourcePanel.showSource(1), picker.loadCandidates()]);
+  await Promise.all([sourcePanel.showSource(1, line), picker.loadCandidates()]);
 }

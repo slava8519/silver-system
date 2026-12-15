@@ -20,9 +20,9 @@ from .report_content import (
     require_filled_template, validate_issue_prose, review_evidence, evidence_marker,
 )
 from .report_formats import (
-    ISSUE_FIELDS, SERIES, SERIES_FIELDS, Result, Row, Sources, boundary, catalog_records, checked_id,
+    ISSUE_FIELDS, Result, Row, Sources, boundary, checked_id,
     checked_text, content_hash, day, freeze_builtin, period_index, record_bytes, request_identity,
-    series_folder, series_schedule, template_record, version_number,
+    series_folder, series_record, series_schedule, template_record, version_number,
 )
 from .weekly_report import issue_catalog
 
@@ -141,8 +141,7 @@ def save_issue(root: Path | str, *, title: str, body: str, template_id: str, tem
         elif retry_revision:
             raise storage.ConflictError("Сохранённый выпуск больше не найден. Проверьте карточку перед повтором.")
         if series_id is not None:
-            records = catalog_records(root, SERIES, "report_series", SERIES_FIELDS)
-            series = records.get(series_id)
+            series, records = series_record(root, series_id)
             if series is None:
                 raise FileNotFoundError("Серия не найдена.")
             anchor, cadence = series_schedule(series)

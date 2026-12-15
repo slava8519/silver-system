@@ -14,8 +14,11 @@ from urllib.parse import unquote, urlencode
 
 from examples.analyst_vault import generate
 from second_brain.core import storage
+from second_brain.core.citations import line_ref
 from second_brain.interfaces.web.webserver import server
 from second_brain.mcp_server import SecondBrainMCPServer
+from second_brain.okr.api import KeyResults
+from second_brain.planning.api import GanttGroups, Planning
 from second_brain.search import search_index
 from second_brain.vault.api import find_references
 
@@ -304,6 +307,46 @@ By reference
         self.assertFalse(find_references(self.root, project["id"]))
         self.assertTrue(related(analysis["id"], "notes")[0]["missing"])
         self.assertFalse(related(env["id"], "notes"))
+
+    def test_palette_preserves_plan_group_and_standalone_task_destinations(self) -> None:
+        work = Planning(self.root)
+        project = storage.read_record(storage.create(self.root, "project", "Релиз", direction=self.areas["it"]))
+        member = work.create_task("Проверить сборку", project=project["id"])
+        task = work.create_task("Внеплановая экспертиза", direction=self.areas["it"])
+        with (self.root / task["path"]).open("a", encoding="utf-8") as file:
+            file.write("\nРучная проверка экспертизы <!-- указатель -->\n")
+        plan = work.create_plan("План квартала")
+        work.add_task(plan["id"], member["id"])
+        goal = KeyResults(self.root).create_objective("Стабильная поставка", plan_id=plan["id"], direction=self.areas["it"])
+        groups = GanttGroups(self.root)
+        group = groups.detail(plan["id"], "group", "outside")
+        groups.edit(plan["id"], "group", "outside", {"field": "brief", "text": "Резервирование слота",
+                                                     "revision": group["revision"], "actor": "manual"})
+        def find(query: str, scope: str) -> dict[str, Any]:
+            return self.api("search", q=query, cards="1", scope=scope)["items"][0]
+
+        obj = find("Стабильная поставка", "objective")
+        self.assertEqual((obj["id"], obj["planId"]), (goal["id"], plan["id"]))
+        row = find("Резервирование слота", "plan")
+        self.assertEqual((row["type"], row["planId"], row["groupKey"]), ("gantt_group", plan["id"], "outside"))
+        solo = find("Ручная проверка экспертизы", "task")
+        self.assertEqual(solo["id"], task["id"])
+        raw = (self.root / task["path"]).read_text(encoding="utf-8").splitlines()
+        self.assertIn("<!--", raw[solo["start"] - 1])
+        self.assertEqual(solo["ref"], line_ref(raw[solo["start"] - 1]))
+
+    def test_palette_numbers_are_whole_tokens_in_names_and_aliases(self) -> None:
+        wanted = self.create("Этап 2", "Текст", aliases=["Выпуск 2"])
+        self.create("Этап 2026", "Текст", aliases=["Выпуск 21"])
+        for query in ("Этап 2", "Выпуск 2", "2"):
+            result = self.api("search", q=query, cards="1", scope="note")
+            names = [row["id"] for row in result["cards"] if row["title"].startswith("Этап ")]
+            self.assertEqual(names, [wanted["id"]], query)
+        exact = self.create("Предрелиз 3.2", "Текст", aliases=["Подэтап 7"])
+        self.create("Предрелиз 3.20", "Текст", aliases=["Подэтап 71"])
+        for query in ("релиз 3.2", "этап 7"):
+            result = self.api("search", q=query, cards="1", scope="note")
+            self.assertEqual([row["id"] for row in result["cards"]], [exact["id"]], query)
 
     def test_palette_structured_queries_match_each_name_independently(self) -> None:
         first = self.create("Вершина", "Other body\n" * 25, aliases=["Ирисовая тропа", "Панорама"])

@@ -1,6 +1,6 @@
 import {uiText} from "../shared/i18n.js";
 import {openEditorDialog} from "../shared/editor-dialog.js";
-import {dateText, dayOf, timelineDates} from "./gantt-axis.js";
+import {dateText, dayOf, timelineDates, upcomingDeadline} from "./gantt-axis.js";
 import {cardLinks, journalFor, projectInspector, rowInspector} from "./gantt-detail.js";
 import {snapshotInspector} from "./gantt-cycle.js";
 import {describeRow} from "./gantt-rows.js";
@@ -191,7 +191,7 @@ function renderPlanOverviewFold(ctx) {
   const title = scope ? uiText("Работы по фильтру") : closed ? uiText("Итог цикла") : projectView ? uiText("Работы проекта") : uiText("Обзор плана");
   const summary = node("summary", "", title);
   summary.append(node("span", "gantt-overview-count", totals.join(" · ")));
-  const nearest = rows.filter(r => !r.completed && r.due && dayOf(r.due) >= today).sort((a, b) => a.due.localeCompare(b.due))[0];
+  const nearest = rows.filter(r => upcomingDeadline(r, today)).sort((a, b) => a.due.localeCompare(b.due))[0];
   const next = node("div");
   next.append(node("h3", "", archive ? uiText("Ближайший срок на дату архивной записи") : closed ? uiText("Ближайший срок на дату закрытия") : uiText("Ближайший согласованный срок")));
   if (nearest) next.append(button(nearest.title, "gantt-action", () => choose(nearest.id)), node("small", "", dateText(nearest.due)));

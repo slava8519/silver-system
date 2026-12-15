@@ -3,7 +3,7 @@ import {obsidianOpenUrl} from "../shared/obsidian.js";
 import {originalURL} from "../shared/note-links.js";
 import {resultURL} from "./gantt-okr-values.js";
 import {recordedSpan} from "./gantt-rows.js";
-import {progressText, dateLabels, dateRangeText, dateText, dayOf} from "./gantt-axis.js";
+import {progressText, dateLabels, dateRangeText, dateText, dayOf, terminalState} from "./gantt-axis.js";
 import {byline, readinessText} from "./gantt-detail-text.js";
 import {planScopeLabel} from "./gantt-scope.js";
 
@@ -169,7 +169,7 @@ export function appendTaskFacts(ui, facts, {task, root, readOnly, milestone, car
   const dateActions = node("div", "gantt-date-actions");
   const scenario = button(uiText("Что если…"), "gantt-action", () => onOpenScenario(scenario));
   dateActions.append(editDate);
-  if (!task.completed) dateActions.append(scenario);
+  if (!terminalState(task)) dateActions.append(scenario);
   facts.append(dates, dateActions, cardActions);
   if (settings.plan.scope === "project") {
     const plans = node("details", "gantt-members");

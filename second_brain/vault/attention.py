@@ -14,11 +14,7 @@ from ..okr import api as okr_api
 from ..people import api as people_api
 from ..inbox.api import Batch
 from ..planning import api as plan_scope_rules
-from ..planning.api import GanttFeedback, Planning, closed_metadata, frozen_rows
-
-_CLOSED_STATUSES = frozenset(
-    {"выполнено", "завершено", "готово", "done", "completed", "отменено", "cancelled", "закрыто", "closed"}
-)
+from ..planning.api import GanttFeedback, Planning, closed_metadata, frozen_rows, task_is_inactive
 
 
 _DEADLINE_FIELDS = {"overdueCount", "delayCount", "soonCount", "upcoming"}
@@ -168,16 +164,13 @@ def _deadline_attention(
 
     for _, rec in task_rows:
         tid = rec.get("id")
-        if not tid or rec.get("completed"):
+        if not tid or task_is_inactive(rec):
             continue
         # Skip tasks excluded from every active plan they belong to, or tasks
         # archived solely inside closed historical snapshots.
         if tid in all_active_members and tid not in active_task_plan:
             continue
         if tid in closed_only_tasks:
-            continue
-        status_val = str(rec.get("status") or "").strip().lower()
-        if status_val in _CLOSED_STATUSES:
             continue
         due = rec.get("due")
         forecast = rec.get("forecast")

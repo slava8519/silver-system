@@ -146,6 +146,24 @@ async function testLateResponse(width, scenario) {
     status:written.editorialStatus, pending, accessibleStatus:true, newerEditsRestoredAndSaved:change, submittedDraftCleared:true};
 }
 
+async function unavailableSeries() {
+  await navigate("#reports/new?series=missing-series");
+  await wait(ready);
+  await enter("Проверка серии", "Сохранить текст до выбора серии");
+  await reload();
+  assert.equal(await read(() => document.querySelector('.report-form [name=seriesId]').value), "missing-series");
+  await read(() => document.querySelector('.report-form button[type=submit]').click());
+  await wait(() => document.querySelector(".report-feedback").innerText.includes("Серия недоступна"));
+  assert.equal(await read(() => document.querySelector(".report-prompt").checkVisibility()), false);
+  await read(() => {
+    const select = document.querySelector('.report-form [name=seriesId]');
+    select.value = "";
+    select.dispatchEvent(new Event("change", {bubbles:true}));
+  });
+  await wait(() => document.querySelector(".report-prompt").checkVisibility());
+  assert.deepEqual(await read(values), ["Проверка серии", "Сохранить текст до выбора серии"]);
+}
+
 try {
   const early = [], saved = [];
   for (const width of [390,1366]) {
@@ -153,6 +171,7 @@ try {
     for (const leave of ["back","reload"]) early.push(await testEarlyInput(width, leave));
     for (const scenario of ["changed","returned","unchanged"]) saved.push(await testLateResponse(width, scenario));
   }
+  await unavailableSeries();
   console.log(JSON.stringify({early, saved}));
 } finally {
   await close();

@@ -189,6 +189,8 @@ def match_person_tasks(
 
     matched_tasks: list[dict[str, Any]] = []
     for t_path, _, t_rec, _ in plan_svc.entries("task"):
+        if not t_rec.get("completed") and planning.task_is_inactive(t_rec):
+            continue
         completed = t_rec.get("completed")
         if start and completed and completed < start:
             continue

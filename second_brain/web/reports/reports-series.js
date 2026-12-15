@@ -9,13 +9,17 @@ const primary = "button button-primary";
 export async function readSeries(ui, catalog, view, id, vault) {
   const {node, link} = ui;
   const series = await catalog.get("series", {id});
-  const template = await catalog.get("template", {id: series.templateId});
-  catalog.bar(view, "series", vault, link(uiText("Подготовить выпуск"), route("new", {series: id}), primary));
+  let template, warning;
+  try { template = await catalog.get("template", {id: series.templateId}); }
+  catch (error) { warning = ui.notice(error.message); }
+  catalog.bar(view, "series", vault, template && link(uiText("Подготовить выпуск"), route("new", {series: id}), primary));
   catalog.crumb(view, "series", uiText("Все серии"));
   const box = node("section", "report-series");
   box.append(node("h2", "report-paper-title", series.title));
-  const meta = node("p", "report-meta", cadenceNames[series.cadence] + " · ");
-  meta.append(link(template.title, route("template", {id: template.id}), "text-link")); box.append(meta);
+  const meta = node("p", "report-meta", cadenceNames[series.cadence]);
+  if (template) meta.append(" · ", link(template.title, route("template", {id: template.id}), "text-link"));
+  box.append(meta);
+  if (warning) box.append(warning);
   box.append(node("p", "report-next", uiText("Следующий период · ") + period(series.nextStart, series.nextEnd)));
   if (series.nextStart && series.nextStart > todayLocalIso()) {
     box.append(node("small", "muted", uiText("Период ещё не начался.")));
@@ -23,6 +27,7 @@ export async function readSeries(ui, catalog, view, id, vault) {
   box.append(node("h3", "report-subhead", uiText("Выпуски серии")));
   view.append(box);
   await catalog.list(box, "issues", {seriesId: id});
+  if (!template) return;
   const request = catalog.prompt(vault, () => ({template, series, start: series.nextStart, end: series.nextEnd}));
   view.append(request);
   const schedule = renderAiPromptCard({

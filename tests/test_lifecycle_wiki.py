@@ -127,6 +127,23 @@ class WikiReferenceTests(unittest.TestCase):
         self.assertEqual(result["updatedLinks"], [])
         self.assertEqual(source.read_bytes(), before)
 
+    def test_explicit_wiki_paths_follow_case_variants_only_when_they_name_the_same_file(self) -> None:
+        target = storage.read_record(storage.create(self.root, "note", "Sample"))
+        variant = self.root / "Notes/sample.md"
+        same = variant.is_file()
+        if not same:
+            storage.create(self.root, "note", "sample")
+        text = "[[Notes/sample|Label]] [[./sample.md]]"
+        source = self.root / "Notes/Index.md"
+        source.write_text(text, encoding="utf-8")
+        for action in (vault.delete_record, vault.archive_record):
+            preview = action(self.root, target["id"], target["revision"], dry_run=True)
+            self.assertEqual(preview["blocked"], same)
+        vault.rename_record(self.root, target["id"], target["revision"], "Changed")
+        expected = "[[Notes/Changed|Label]] [[./Changed.md]]" if same else text
+        self.assertEqual(source.read_text(encoding="utf-8"), expected)
+        self.assertEqual(vault.check_vault(self.root, links=True)["status"], "ok")
+
     def test_exact_attachment_path_takes_precedence_over_implicit_md(self) -> None:
         target = storage.read_record(storage.create(self.root, "note", "Guide.pdf"))
         (self.root / "Notes/Guide.pdf").write_bytes(b"attachment")

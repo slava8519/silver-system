@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
 from functools import lru_cache
 import re
@@ -15,6 +16,7 @@ _DATE_RE = re.compile(
     r"(?<!\d)(?:\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{2,4})(?!\d)"
 )
 _OR_SPLIT_RE = re.compile(r"\s+OR\s+")
+_SOURCE_WORD = re.compile(r"(?:[^\W_]|[\u0300-\u036f])+")
 
 
 @dataclass(frozen=True)
@@ -167,6 +169,40 @@ def parse_query(query: str) -> ParsedQuery:
         fallback_expr=fallback_expr,
         multi_term=multi_term,
     )
+
+
+def snippet_match(text: str, query: str) -> tuple[int, int]:
+    """Locate a phrase/date or a matching token in the untouched source line."""
+    parsed = parse_query(query)
+    stems = {stem for branch in parsed.branches for stem in branch.stems}
+    numbers = {stem for stem in stems if stem.isdigit()}
+    prefixes = tuple(stems - numbers)
+    endings: dict[str, list[tuple[str, ...]]] = {}
+    width = 0
+    for branch in parsed.branches:
+        for phrase in branch.phrases:
+            endings.setdefault(phrase[-1], []).append(phrase)
+            width = max(width, len(phrase))
+    if not stems and not endings:
+        return (0, 0)
+    # Keep offsets before case folding or compatibility normalization changes
+    # character counts. Match only a bounded suffix of tokens for each phrase.
+    recent: deque[tuple[str, int]] = deque(maxlen=width)
+    first = None
+    for match in _SOURCE_WORD.finditer(text):
+        for word in WORD_RE.findall(normalize(match[0])):
+            if first is None and (word in numbers or word.startswith(prefixes)):
+                first = match.span()
+                if not endings:
+                    return first
+            if endings:
+                recent.append((word, match.start()))
+                for phrase in endings.get(word, ()):
+                    if len(recent) >= len(phrase) and all(
+                        token == previous for token, (previous, _) in zip(reversed(phrase), reversed(recent))
+                    ):
+                        return recent[-len(phrase)][1], match.end()
+    return first or (0, 0)
 
 
 def _contains_phrase(tokens: list[str], phrase: tuple[str, ...]) -> bool:

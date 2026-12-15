@@ -17,6 +17,7 @@ from ..core.entry_dates import validate_due
 from ..planning.work_api import Planning
 from ..core.citations import line_ref
 from ..planning.work_api import schedule_history
+from ..work.api import task_is_inactive
 from ..project_records.api import (
     project_status_group as project_status_group,
     is_closed_project_status as is_closed_project_status,
@@ -258,7 +259,8 @@ def _work(
     closed_project: bool = False,
 ) -> None:
     card = _card(record, path, root, "milestone" if record.get("task_kind") == "milestone" else "task")
-    closed = closed_project or bool(record.get("completed"))
+    cancelled = record.get("resolution") == "cancelled"
+    closed = closed_project or task_is_inactive(record)
     scope.tasks += 1
     lines = record["body"].splitlines(keepends=True)
     for field in ("brief", "latest"):
@@ -272,8 +274,12 @@ def _work(
             entry["source"] = _resolved(root, saved["sources"], entry["source"], cache, scope)
             if field == "latest":
                 scope.event(entry, saved.get("date"), dated_prose=saved["id"].startswith("markdown-"))
-            elif entry["source"]:
+            elif entry["source"] and not cancelled:
                 scope.offer(group, 1, entry, closed=closed)
+    if cancelled:
+        entry = _item("Работа отменена", card, record, record["field_lines"]["resolution"], "resolution")
+        scope.offer(group, 3, entry, closed=True)
+        return
     scope.offer(group, 3, _state(record, card), closed=closed)
     if record.get("completed"):
         try:

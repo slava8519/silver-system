@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from second_brain.core import storage
 from second_brain.planning.api import Dependencies, Planning, Schedule
+from second_brain.projects.api import resolve_item
 
 
 class DependencyTests(unittest.TestCase):
@@ -91,6 +92,26 @@ class DependencyTests(unittest.TestCase):
         self.assertEqual(state, self.snapshot())
         with self.assertRaises(storage.ConflictError):
             self.links.apply(self.origin, "2020-04-30", preview["revision"], actor="manual")
+
+    def test_cancelled_milestone_cannot_be_rescheduled_or_supply_a_stale_forecast(self):
+        release = self.task("Выпуск", kind="milestone")
+        self.link(self.mark, release)
+        resolve_item(self.root, kind="task", item_id=self.mark, resolution="cancelled",
+                     date="2020-04-22", reason="Веха снята")
+        before = self.plans.task(self.mark)
+        prediction = self.links.preview(self.origin, "2020-05-01")
+        rows = {r["id"]: r for r in prediction["rows"]}
+        self.assertEqual(prediction["changed"], 1)
+        self.assertEqual(rows[self.mark]["status"], "blocked")
+        self.assertEqual(rows[self.mark]["after"], before["forecast"])
+        self.assertEqual(rows[release]["status"], "blocked")
+        self.links.apply(self.origin, "2020-05-01", prediction["revision"])
+        self.assertEqual(self.plans.task(self.mark), before)
+        self.assertIsNone(self.plans.task(release)["forecast"])
+        with self.assertRaisesRegex(ValueError, "открытую работу"):
+            self.links.preview(self.mark, "2020-04-30")
+        # A cancelled predecessor outside the affected branch is not a date constraint either.
+        self.assertEqual(self.links.preview(release, "2020-04-26")["changed"], 1)
 
     def test_constraints_completed_rows_unknown_durations_and_multiple_predecessors(self):
         normal = self.task("Работа с резервом", start="2020-04-29", due="2020-05-01", forecast="2020-05-04")

@@ -101,9 +101,37 @@ def predecessor_ids(record: Mapping[str, Any], *, root: Path | None = None) -> l
     return list(predecessor_section(record, root=root)[1])
 
 
+def _markdown_line(record: Mapping[str, Any], index: int | None) -> int | None:
+    return record["body_start"] + index if index is not None and index >= 0 else None
+
+
 def predecessor_line(record: Mapping[str, Any], predecessor: str, *, root: Path | None = None) -> int | None:
     index = predecessor_section(record, root=root)[1].get(predecessor)
-    return record["body_start"] + index if index is not None and index >= 0 else None
+    return _markdown_line(record, index)
+
+
+def project_predecessors(
+    root: Path,
+    row: Mapping[str, Any],
+    record: Mapping[str, Any],
+    cards: Mapping[str, tuple[Path, Mapping[str, Any]]],
+) -> list[dict[str, Any]]:
+    _, links, _ = predecessor_section(record, root=root)
+    out: list[dict[str, Any]] = []
+    for key, index in links.items():
+        edge: dict[str, Any] = {"id": key, "linkPath": row["path"], "linkLine": _markdown_line(record, index)}
+        if key in cards:
+            path, predecessor = cards[key]
+            edge.update(
+                title=predecessor["title"],
+                path=path.relative_to(root).as_posix(),
+                kind="milestone" if predecessor.get("task_kind") == "milestone" else "task",
+                external=predecessor.get("project") != row["project"],
+            )
+        else:
+            edge.update(title=key, path=None, kind=None, external=True, missing=True)
+        out.append(edge)
+    return out
 
 
 def _validate_change(change: dict[str, Any]) -> dict[str, Any]:
@@ -218,8 +246,16 @@ def _plan_memberships(planning: Planning, members: set[str]) -> dict[str, list[d
     return plans
 
 
+def _resolved(record: Mapping[str, Any]) -> bool:
+    return record.get("resolution") in ("cancelled", "accepted_by_stakeholder")
+
+
 def _finish(record: Mapping[str, Any], header: bytes) -> str | None:
-    return plan_core.current_field(record, header, "completed") or plan_core.current_field(record, header, "forecast")
+    completed = plan_core.current_field(record, header, "completed")
+    # A previous forecast on a cancelled task is no longer a lower bound.
+    if completed or _resolved(record):
+        return completed
+    return plan_core.current_field(record, header, "forecast")
 
 
 def _slack(due: str | None, finish: str | None) -> int | None:
@@ -348,6 +384,8 @@ class Dependencies:
         _, _, origin, origin_header = graph.card(task_id)
         if plan_core.current_field(origin, origin_header, "completed"):
             raise ValueError("У работы уже записан факт завершения. Для сценария выберите открытую работу.")
+        if _resolved(origin):
+            raise ValueError("Для сценария выберите открытую работу.")
         affected = _reachable([task_id], graph.children)
         inputs = affected.union(*(graph.parents[key] for key in affected))
         order = [key for key in graph.order(_reachable(affected, graph.parents)) if key in affected]
@@ -376,6 +414,8 @@ class Dependencies:
                     reason += " Для части предшественников ещё нет даты завершения или прогноза."
             elif completed:
                 result, reason = before, "Работа уже завершена. Для следующих работ учтён факт."
+            elif _resolved(record):
+                result, reason = None, "Работа закрыта без даты завершения. Прогноз не меняется."
             else:
                 result, reason = _project_successor(record, info["kind"], floor, finishes)
             ends[key] = completed or result

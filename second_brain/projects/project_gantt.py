@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from ..core import storage
 from ..okr.api import current_readiness
-from ..planning.api import Planning, predecessor_section
+from ..planning.api import Planning, project_predecessors
 from .card_api import CardReader
 
 
@@ -49,25 +49,7 @@ class ProjectGantt:
                 row.update(projectLine=record["field_lines"].get("project"),
                            status=record.get("status"), statusLine=record["field_lines"].get("status"),
                            readiness=current_readiness(self.root, record, sources=sources),
-                           predecessors=self._predecessors(row, record, cards))
+                           predecessors=project_predecessors(self.root, row, record, cards))
                 view["items"].append(row)
             self.planning.group_titles(view)
             return view
-
-    def _predecessors(
-        self, row: Mapping[str, Any], record: Mapping[str, Any],
-        cards: Mapping[str, tuple[Path, Mapping[str, Any]]],
-    ) -> list[dict[str, Any]]:
-        _, links, _ = predecessor_section(record, root=self.root)
-        predecessors = []
-        for key, index in links.items():
-            edge = {"id": key, "linkPath": row["path"], "linkLine": record["body_start"] + index}
-            if key in cards:
-                path, predecessor = cards[key]
-                edge.update(title=predecessor["title"], path=path.relative_to(self.root).as_posix(),
-                            kind="milestone" if predecessor.get("task_kind") == "milestone" else "task",
-                            external=predecessor.get("project") != row["project"])
-            else:
-                edge.update(title=key, path=None, kind=None, external=True, missing=True)
-            predecessors.append(edge)
-        return predecessors

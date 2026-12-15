@@ -44,6 +44,18 @@ class InboxActivityTests(unittest.TestCase):
         latest.write_bytes(latest.read_bytes().removeprefix(b"# "))
         self.assertEqual(activity.inbox_activity(self.root)["latestMeeting"]["meetingDate"], "2026-11-12")
 
+    def test_arrivals_in_one_second_preserve_order_and_exact_cutoff(self):
+        first, _ = self.write("A.txt", b"first", stamp=self.stamp)
+        later = self.stamp + timedelta(microseconds=123456)
+        last, _ = self.write("B.txt", b"second", stamp=later)
+        page = activity.inbox_activity(self.root, materials=True, as_of=self.stamp.isoformat())
+        self.assertEqual([(item["title"], item["receivedByCutoff"]) for item in page["items"]],
+                         [(last.name, False), (first.name, True)])
+        self.assertEqual(page["latestArrivalsTotal"], 1)
+        self.assertEqual(page["latestArrivals"][0]["receivedAt"], later.isoformat())
+        day = activity.inbox_activity(self.root, day="2026-05-03")
+        self.assertEqual({row["receivedAt"] for row in day["items"]}, {self.stamp.isoformat(), later.isoformat()})
+
     def test_day_kind_examples_and_source_dates_are_independent(self):
         name = "Экспорт.md"
         body = 'Транскрипция записи "Тесты за 3 марта 2026" 29 апреля 2026 г.\nДата новой задачи 1 декабря 2026 года.'
@@ -84,6 +96,50 @@ class InboxActivityTests(unittest.TestCase):
         self.assertEqual(current["dateSource"], "Sources/Arrivals/" + digest + ".md")
         self.assertTrue(Capture(self.root).save_file("новое имя.txt", b"Summary")["alreadyProcessed"])
         self.assertEqual(activity.inbox_activity(self.root)["items"][0]["count"], 1)
+
+    def test_calendar_only_hashes_archived_binary_files_with_visible_links(self):
+        originals = []
+        for i in range(5):
+            file, digest = self.write(f"Document-{i}.pdf", f"original {i}".encode(), stamp=self.stamp)
+            originals.append(file.rename(self.root / "Sources/Originals" / (digest + ".pdf")))
+        originals[1].write_bytes(b"edited")
+        with patch.object(activity, "file_digest", wraps=activity.file_digest) as hashed:
+            self.assertEqual(activity.inbox_activity(self.root)["items"][0]["count"], 5)
+            self.assertEqual(activity.inbox_activity(self.root, day="2026-05-04")["total"], 0)
+            hashed.assert_not_called()
+            page = activity.inbox_activity(self.root, day="2026-05-03", offset=1, limit=2)
+            self.assertEqual([call.args[0] for call in hashed.call_args_list], originals[1:3])
+        first, second = page["items"]
+        for key in ("path", "originalPath", "href"):
+            self.assertNotIn(key, first)
+        self.assertEqual(second["href"], "/attachment/" + originals[2].stem)
+
+    def test_registered_original_with_no_review_agrees_across_arrival_views(self):
+        body = "Транскрипция записи 29 апреля 2026 г.".encode()
+        target, digest = self.write("Экспорт.md", body, stamp=self.stamp)
+        original = self.root / "Sources/Originals" / (digest + ".md")
+        target.rename(original)
+        for materials in (False, True):
+            with self.subTest(materials=materials):
+                meeting = activity.inbox_activity(self.root, materials=materials)["latestMeeting"]
+                self.assertEqual(meeting["meetingDate"], "2026-04-29")
+                self.assertEqual(meeting["originalPath"], original.relative_to(self.root).as_posix())
+
+    def test_changed_original_cannot_supply_a_new_meeting_date_or_link_in_overview(self):
+        target, digest = self.write("Экспорт.md", b"Work", stamp=self.stamp)
+        result = Batch(self.root).apply({"path": "Inbox/" + target.name, "revision": digest,
+                                         "actions": [{"kind": "context", "line": 1, "quote": "Work"}]})
+        original = self.root / result["source"]["path"]
+        original.write_text("Транскрипция записи 1 декабря 2026 г.")
+        for materials in (False, True):
+            with self.subTest(materials=materials):
+                overview = activity.inbox_activity(self.root, materials=materials)
+                self.assertIsNone(overview["latestMeeting"])
+                self.assertEqual(activity.inbox_activity(self.root, kind="meeting", materials=materials)["total"], 0)
+                item, = activity.inbox_activity(self.root, day="2026-05-03", materials=materials)["items"]
+                self.assertEqual((item["title"], item["day"]), (target.name, "2026-05-03"))
+                for field in ("href", "path", "originalPath", "meetingDate"):
+                    self.assertNotIn(field, item)
 
     def test_old_receipt_ignores_date_of_later_duplicate(self):
         target, digest = self.write("Первое сообщение.txt", b"Work")

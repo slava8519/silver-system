@@ -20,6 +20,7 @@ from .direction_suggestions_scope import (
     topic_stems,
 )
 from ..core.types import Record
+from ..work.api import task_is_inactive
 
 
 def collect_direction_initiative_candidates(
@@ -138,7 +139,7 @@ def collect_standalone_task_candidates(
     for tid, (t_path, t_rec) in scope.all_tasks.items():
         if (
             t_rec.get("project")
-            or t_rec.get("completed")
+            or task_is_inactive(t_rec)
             or tid in scope.all_planned_task_ids
             or tid in scope.closed_plan_task_ids
         ):
@@ -204,6 +205,8 @@ def suggest_tasks_for_krs(
     empty_excl: frozenset[tuple[str, str]] = frozenset()
 
     for tid, (t_path, t_rec) in scope.all_tasks.items():
+        if not t_rec.get("completed") and task_is_inactive(t_rec):
+            continue
         if tid in scope.closed_plan_task_ids and tid not in scope.all_planned_task_ids:
             continue
         raw_completed = t_rec.get("completed")

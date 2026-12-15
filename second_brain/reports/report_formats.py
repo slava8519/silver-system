@@ -104,6 +104,13 @@ def _builtin_bytes(root: Path, identifier: str, language: str | None, revision: 
     return data
 
 
+def _parse_template(path: Path, data: bytes, identifier: str, version: int) -> Row:
+    rec, _ = storage.parse_record(path, data, kinds=("report_template",), optional_scalars=TEMPLATE_FIELDS)
+    if rec["id"] != identifier or version_number(rec.get("version")) != version:
+        raise storage.ConflictError(f"Свойства версии не соответствуют файлу: {path.name}.")
+    return rec
+
+
 def template_record(root: Path, identifier: str, version: int, language: str | None = None,
                     revision: str | None = None) -> tuple[Result, Row]:
     path = template_path(root, identifier, version)
@@ -115,9 +122,7 @@ def template_record(root: Path, identifier: str, version: int, language: str | N
         relative = None
     else:
         raise FileNotFoundError("Версия шаблона не найдена.")
-    rec, _ = storage.parse_record(path, data, kinds=("report_template",), optional_scalars=TEMPLATE_FIELDS)
-    if rec["id"] != identifier or version_number(rec.get("version")) != version:
-        raise storage.ConflictError(f"Свойства версии не соответствуют файлу: {path.name}.")
+    rec = _parse_template(path, data, identifier, version)
     return {"id": identifier, "origin": _template_origin(identifier),
             "title": rec["title"], "version": version, "revision": rec["revision"],
             "audience": rec.get("audience", ""), "guidance": rec.get("guidance", ""),
@@ -144,6 +149,13 @@ def freeze_builtin(root: Path, template: Row) -> None:
         storage.replace_bytes(path, None, _template_bytes(template["id"], 1, template))
 
 
+def _template_warning(identifier: str, version: int | None) -> Result:
+    path = Path(TEMPLATES) / identifier
+    if version is not None:
+        path /= f"v{version}.md"
+    return {"path": path.as_posix(), "reason": "Не удалось прочитать версию шаблона. Проверьте файл и его свойства."}
+
+
 def get_template(root: Path | str, id: str, version: int | None = None, *, language: str | None = None) -> Result:
     root = Path(root).resolve()
     with storage.vault_lock(root, write=False):
@@ -151,17 +163,23 @@ def get_template(root: Path | str, id: str, version: int | None = None, *, langu
         chosen = versions[0] if version is None else version_number(version)
         detail = template_record(root, id, chosen, language)[0]
         history = []
+        warnings = []
         for n in versions:
             if n == chosen:
                 title = detail["title"]
             else:
-                path = template_path(root, id, n)
-                if path.is_file():
-                    record, _ = storage.parse_record(path, storage.read_header(path), kinds=("report_template",))
-                    title = record["title"]
-                else:
-                    title = template_record(root, id, n, language)[0]["title"]
+                try:
+                    path = template_path(root, id, n)
+                    if path.is_file():
+                        title = _parse_template(path, storage.read_header(path), id, n)["title"]
+                    else:
+                        title = template_record(root, id, n, language)[0]["title"]
+                except (ValueError, OSError):
+                    warnings.append(_template_warning(id, n))
+                    continue
             history.append({"version": n, "title": title})
+        if warnings:
+            detail.update(latestVersion=versions[0], warningCount=len(warnings), warnings=warnings[:20])
         return {**detail, "history": history}
 
 
@@ -181,15 +199,25 @@ def list_templates(root: Path | str, limit: int = 20, offset: int = 0, *, origin
                     if any(re.fullmatch(r"v[1-9][0-9]*\.md", p.name) for p in path.iterdir()):
                         ids[path.name] = None
         rows = []
+        warnings = []
         for identifier in ids:
             if origin is not None and _template_origin(identifier) != origin:
                 continue
-            version = _versions(root, identifier)[0]
-            template = template_record(root, identifier, version, language)[0]
+            version = None
+            try:
+                # Never silently substitute an older edition for an unreadable latest version.
+                version = _versions(root, identifier)[0]
+                template = template_record(root, identifier, version, language)[0]
+            except (ValueError, OSError):
+                warnings.append(_template_warning(identifier, version))
+                continue
             if term and not any(term in template[k].casefold() for k in ("title", "audience")):
                 continue
             rows.append({k: template[k] for k in ("id", "origin", "title", "audience", "version", "revision", "path")})
-        return page_of(rows, limit, offset)
+        page = page_of(rows, limit, offset)
+        if warnings:
+            page.update(warningCount=len(warnings), warnings=warnings[:limit])
+        return page
 
 
 def save_template(root: Path | str, *, title: str, audience: str, guidance: str, body: str, id: str | None = None,
@@ -315,6 +343,16 @@ def series_collection(row: Row) -> str:
     return name
 
 
+def series_record(root: Path, identifier: str) -> tuple[Row | None, dict[str, Result]]:
+    """Resolve just one ID while retaining all folder claims, including duplicates."""
+    records = catalog_records(root, SERIES, "report_series", SERIES_FIELDS, by_path=True)
+    matches = [row for row in records.values() if row["id"] == identifier]
+    if len(matches) > 1:
+        paths = ", ".join(sorted(row["path"] for row in matches))
+        raise storage.ConflictError(f"Один ID найден в нескольких файлах серий: {paths}.")
+    return (matches[0] if matches else None), records
+
+
 def series_folder(root: Path, series: Row, records: Mapping[str, Row]) -> Path:
     name = series_collection(series)
     for other in records.values():
@@ -347,15 +385,23 @@ def list_series(root: Path | str, limit: int = 20, offset: int = 0, due_on: str 
         due_on = day(due_on).isoformat()
     with storage.vault_lock(root, write=False):
         warnings: list[Result] = []
-        records = catalog_records(root, SERIES, "report_series", SERIES_FIELDS, warnings=warnings)
+        records = catalog_records(root, SERIES, "report_series", SERIES_FIELDS, by_path=True, warnings=warnings)
         issues = catalog_records(root, "Reports", "report_issue", ISSUE_FIELDS, by_path=True, warnings=warnings)
+        claimed: dict[str, list[str]] = {}
+        for path, row in records.items():
+            claimed.setdefault(row["id"], []).append(path)
+        conflicts = [{"id": key, "paths": sorted(paths)} for key, paths in sorted(claimed.items()) if len(paths) > 1]
         rows = []
         for row in sorted(records.values(), key=lambda r: r["title"].casefold()):
+            if len(claimed[row["id"]]) != 1:
+                continue
             try:
                 rows.append(_series_view(row, issues))
             except ValueError as error:
                 warnings.append({"path": row["path"], "reason": str(error)})
         page = page_of((r for r in rows if due_on is None or r["nextEnd"] <= due_on), limit, offset)
+        if conflicts:
+            page.update(conflictCount=len(conflicts), conflicts=conflicts[:limit])
         if warnings:
             page.update(warningCount=len(warnings), warnings=warnings[:limit])
         return page
@@ -364,7 +410,7 @@ def list_series(root: Path | str, limit: int = 20, offset: int = 0, due_on: str 
 def get_series(root: Path | str, id: str) -> Result:
     root = Path(root).resolve()
     with storage.vault_lock(root, write=False):
-        row = catalog_records(root, SERIES, "report_series", SERIES_FIELDS).get(checked_id(id))
+        row, _ = series_record(root, checked_id(id))
         if row is None:
             raise FileNotFoundError("Серия не найдена.")
         warnings: list[Result] = []
@@ -385,9 +431,9 @@ def create_series(root: Path | str, *, title: str, template_id: str, cadence: st
     identifier = request_identity("report-series", request_id)
     key = content_hash([title, checked_id(template_id), cadence, start])
     with storage.write_lock(root):
-        records = catalog_records(root, SERIES, "report_series", SERIES_FIELDS)
-        if identifier in records:
-            if records[identifier].get("creation_hash") != key:
+        current, _ = series_record(root, identifier)
+        if current is not None:
+            if current.get("creation_hash") != key:
                 raise storage.ConflictError("Запрос создания серии уже использован с другими данными.")
             return get_series(root, identifier)
         template = template_record(root, template_id, _versions(root, template_id)[0], language)[0]

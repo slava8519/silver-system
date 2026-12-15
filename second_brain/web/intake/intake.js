@@ -16,8 +16,8 @@ export function intakeViews(helpers) {
     getLastSave: () => lastSave,
     setLastSave: value => { lastSave = value; }
   };
-  const openForm = (view, vault, directions, path, binding) =>
-    openIntakeForm(helpers, state, view, vault, directions, path, binding);
+  const openForm = (view, vault, directions, path, binding, line) =>
+    openIntakeForm(helpers, state, view, vault, directions, path, binding, line);
   return {
     inbox: (view, options) => openInboxView(helpers, state, batch, openForm, view, options),
     people: (view, options) => teams.directory(view, options, (p, dir) => personRow(helpers, p, dir)),

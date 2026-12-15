@@ -99,7 +99,7 @@ def record_arrival(
     received_at = received_at or datetime.now().astimezone()
     body = ("---\ntype: inbox_arrival\nschema_version: 1\n"
             f'source_id: "{digest}"\ninbox_path: {json.dumps(path, ensure_ascii=False)}\n'
-            f'received_at: "{received_at.isoformat(timespec="seconds")}"\ndate_basis: {basis}\n---\n')
+            f'received_at: "{received_at.isoformat()}"\ndate_basis: {basis}\n---\n')
     storage.replace_bytes(record, None, body.encode())
 
 
@@ -252,7 +252,7 @@ def _materials(
             reviews.add(path.stem)
         if detailed and not path.is_symlink() and path.is_file():
             archived_ids.add(path.stem)
-        if path.stem in reviewed or (detailed and path.stem in arrivals):
+        if path.stem in names:
             # A duplicate or unsafe original cannot provide a unique document link.
             unique = path.stem not in originals and not path.is_symlink() and path.is_file()
             originals[path.stem] = path if unique else None
@@ -287,18 +287,22 @@ def _materials(
             scope.unresolved.add(digest)
             continue
         try:
-            if detailed and not scope and original and _digest(original) != digest:
+            # Even the day overview must verify an archived header before
+            # attributing its date, kind or link to a registered source.
+            # Binary attachments have no heading. For the unscoped calendar,
+            # validate their links only on the page actually being returned.
+            check_original = original and (detailed or original.suffix.lower() in EXTENSIONS)
+            if not scope and original and check_original and _digest(original) != digest:
                 raise ValueError("Архивный оригинал изменился.")
             raw = _content(source, digest, verify=scope is not None and original is not None)
-            # Unscoped date excerpts need only a header and the streaming digest.
             # Check its fingerprint again in case a file changed while reading.
-            if quote and not scope and source and _digest(source) != digest:
+            if not scope and source and (check_original or quote) and _digest(source) != digest:
                 raise ValueError("Архивный оригинал изменился.")
         except (OSError, ValueError) as error:
             if scope:
                 scope.unresolved.add(digest)
                 continue
-            if not detailed:
+            if not detailed and not original:
                 if isinstance(error, FileNotFoundError):
                     continue
                 raise
@@ -331,7 +335,7 @@ def _materials(
             item["dateSource"] = current.relative_to(root).as_posix()
         item["day"] = stamp.date().isoformat() if stamp else None
         if stamp:
-            item["receivedAt"] = stamp.isoformat(timespec="auto" if scope or detailed else "seconds")
+            item["receivedAt"] = stamp.isoformat()
             item["dateBasis"] = basis
         if source:
             item["path"] = source.relative_to(root).as_posix()
@@ -342,6 +346,22 @@ def _materials(
             elif source.suffix.lower() in EXTENSIONS:
                 item["href"] = "#inbox?" + urlencode({"path": item["path"]})
         yield item
+
+
+def _check_attachment_links(root: Path, items: Iterable[_Material]) -> None:
+    for item in items:
+        if not item.get("href", "").startswith("/attachment/"):
+            continue
+        try:
+            path = storage.inside_vault(root, item["originalPath"])
+            if path.is_file() and _digest(path) == path.stem:
+                continue
+        except (OSError, ValueError):
+            pass
+        # A registered arrival remains in the calendar even if its file changed.
+        item.pop("originalPath", None)
+        item.pop("path", None)
+        item.pop("href", None)
 
 
 def _summary(
@@ -571,14 +591,18 @@ def inbox_activity(
             scope = ArrivalScope(root, direction, project_id, title=title)
         archive = _Archive(counts={})
         rows = list(_materials(root, kind, scope, archive if materials else None, quote=arrival_view is not None))
-    # The first examples include the newest dated meeting, even in a bulk upload.
-    rows.sort(key=lambda r: (r["title"].casefold(), r.get("sourceId", "")))
-    rows.sort(key=lambda r: r.get("meetingDate", ""), reverse=True)
+        # The first examples include the newest dated meeting, even in a bulk upload.
+        rows.sort(key=lambda r: (r["title"].casefold(), r.get("sourceId", "")))
+        rows.sort(key=lambda r: r.get("meetingDate", ""), reverse=True)
+        if day and not materials:
+            page = brief.page((r for r in rows if (r["day"] or _UNDATED) == day), limit, offset)
+            if scope:
+                page.update(_summary(rows, scope))
+            else:
+                _check_attachment_links(root, page["items"])
+            return page
     if materials:
         return _material_page(rows, scope, archive, query, offset, limit, cutoff)
-    summary = _summary(rows, scope) if scope else {}
-    if day:
-        return {**brief.page((r for r in rows if (r["day"] or _UNDATED) == day), limit, offset), **summary}
     days: defaultdict[str, list[_Material]] = defaultdict(list)
     for item in rows:
         days[item["day"] or ""].append(item)
@@ -587,7 +611,7 @@ def inbox_activity(
                           "example": days[key][0]["title"]}
                          for key in sorted(days, reverse=True)), limit, offset)
     if scope:
-        result.update(summary)
+        result.update(_summary(rows, scope))
     else:
         result["latestMeeting"] = next((row for row in rows if row.get("meetingDate")), None)
     return result

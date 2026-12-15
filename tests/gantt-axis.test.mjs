@@ -3,7 +3,7 @@ import test from "node:test";
 import {
   calendarQuarter, calendarYear, dateRangeText, dateText, dayOf, fitWindow, intervalEnd,
   isoDay, monthBands, plot, progressText, progressValue, scheduleMarks, scheduleState,
-  tickAlignments, ticks, visibleFill, zoomPeriod,
+  tickAlignments, ticks, upcomingDeadline, visibleFill, zoomPeriod,
 } from "../second_brain/web/gantt/gantt-axis.js";
 
 test("a single recorded day is displayed once in group date ranges", () => {
@@ -176,6 +176,26 @@ test("Overdue calendar dates, a future slip, and terminal work have different me
   assert.equal(scheduleState({...postponed,status:"Отменено"},review).kind,"cancelled");
   assert.equal(scheduleState({...skipped,status:"closed"},review).kind,"closed");
   assert.equal(scheduleState({...skipped,status:"не завершено"},review).kind,"overdue");
+});
+
+test("cancelled work and other terminal statuses cannot become overdue or the next deadline", () => {
+  const review = dayOf("2026-03-16");
+  for (const [status, kind] of [
+    [{resolution: {status: "cancelled"}}, "cancelled"],
+    [{resolutionStatus: "cancelled"}, "cancelled"],
+    [{resolutionStatus: "accepted_by_stakeholder"}, "finished"],
+    [{status: "Закрыта"}, "closed"],
+    [{status: "Готово"}, "finished"],
+    [{status: "done"}, "finished"],
+    [{completed: "2026-03-12"}, "completion"],
+  ]) {
+    assert.equal(scheduleState({...status, due: "2026-03-15"}, review).kind, kind);
+    assert.equal(upcomingDeadline({...status, due: "2026-03-17"}, review), false);
+  }
+  assert.equal(upcomingDeadline({due: "2026-03-16", readiness: {value: "100"}}, review), true);
+  assert.equal(upcomingDeadline({due: "2026-03-16", status: "Готово к проверке"}, review), true);
+  assert.equal(upcomingDeadline({due: "2026-03-15"}, review), false);
+  assert.equal(upcomingDeadline({due: "bad"}, dayOf("1969-12-01")), false);
 });
 
 

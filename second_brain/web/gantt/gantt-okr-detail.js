@@ -37,6 +37,8 @@ function cell(ui, tr, label, ...children) {
 }
 
 function criterionVerdict(criterion) {
+  if (criterion.excludedFromCalculation || criterion.resolution?.status === "cancelled") return uiText("Отменено (вне расчёта ОКР)");
+  if (criterion.resolution?.status === "accepted_by_stakeholder") return uiText("Принято заказчиком (100% в ОКР)");
   if (criterion.met === true) return uiText("Выполнен");
   if (criterion.met === false) return uiText("Не выполнен");
   if (!criterion.measurement) return uiText("Проверка не записана");
@@ -61,8 +63,12 @@ function criteriaPanel(ui, card, historical, done) {
       cell(ui,tr,uiText("Исходная точка"),checkReading(ui,c.baseline,c,card.root));
       cell(ui,tr,uiText("Условие"),c.kind === "boolean" ? uiText("Да") : c.target == null ? "—" : symbols[c.operator] + " " + quantity(c.target,c.unit));
       cell(ui,tr,uiText("Последняя проверка"),checkReading(ui,c.measurement,c,card.root));
-      cell(ui,tr,uiText("Итог"),node("span", c.met === true ? "okr-met" : c.met === false ? "okr-unmet" : "okr-sub",
+      const verdict = cell(ui,tr,uiText("Итог"),node("span", c.met === true ? "okr-met" : c.met === false ? "okr-unmet" : "okr-sub",
         criterionVerdict(c)));
+      const decision = c.resolution;
+      if (decision?.date) verdict.append(node("small", "okr-sub", observationDateText(decision.date)));
+      if (decision?.reason) verdict.append(node("small", "okr-sub", decision.reason));
+      if (decision?.source) verdict.append(evidence(ui, card.root, decision.source));
     }
     box.append(t);
   } else if (!card.unit) box.append(node("p","gantt-context",historical ? uiText("В снимке нет критериев.") : uiText("Критерии пока не заданы.")));

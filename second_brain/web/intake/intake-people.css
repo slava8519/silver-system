@@ -138,6 +138,7 @@ a.inbox-material:hover { background: var(--surface-subtle); }
   border: 1px solid var(--work-stroke); border-radius: var(--radius-md);
 }
 .intake-line + .intake-line { border-top: 1px solid var(--border-subtle); }
+.intake-line[aria-current="location"] { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--surface-active); }
 .intake-pick {
   display: grid; grid-template-columns: 26px minmax(0,1fr); gap: 12px; width: 100%;
   border: 0; text-align: left; padding: 10px 10px 10px 5px;

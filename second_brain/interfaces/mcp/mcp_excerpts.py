@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ...core.api import normalize, word_stems
+from ...search.api import snippet_match
 
 
 SEARCH_SNIPPET_LEN = 300
@@ -20,26 +20,16 @@ def clip_text(value: Any, max_len: int = DEFAULT_TEXT_LEN) -> Any:
 
 
 def clip_search_snippet(text: str, query: str = "", max_len: int = SEARCH_SNIPPET_LEN) -> str:
-    """Clip a search hit line to max_len chars, centered around the earliest matching query term."""
+    """Keep the search match in view, including when a small byte budget forces another cut."""
     if not isinstance(text, str) or len(text) <= max_len:
         return text
-    terms = [t for t in word_stems(query or "") if len(t) >= 2]
-    folded = normalize(text)
-    pos = -1
-    if terms:
-        best = None
-        for term in terms:
-            idx = folded.find(term)
-            if idx != -1 and (best is None or idx < best):
-                best = idx
-        if best is not None:
-            pos = best
-    if pos <= 0 or pos < max_len - 80:
+    pos, stop = snippet_match(text, query or "")
+    if pos == 0 or (pos < max_len - 80 and stop < max_len):
         cut = text[: max_len - 1].rstrip(" ,;:-")
         return cut + "…"
-    # Center window around pos with ~60 chars of leading context
     budget = max_len - 2  # room for leading/trailing ellipses
-    start = max(0, pos - 60)
+    leading = min(60, budget // 3, max(0, budget - (stop - pos)))
+    start = max(0, pos - leading)
     end = start + budget
     if end >= len(text):
         end = len(text)

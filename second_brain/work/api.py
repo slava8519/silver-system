@@ -93,6 +93,9 @@ from .plan_core import (
     strip_legacy_member_markers as strip_legacy_member_markers,
 )
 from .plan_core import (
+    task_is_inactive as task_is_inactive,
+)
+from .plan_core import (
     validate_due as validate_due,
 )
 from .plan_scope_rules import (

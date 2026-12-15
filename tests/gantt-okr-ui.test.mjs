@@ -52,7 +52,11 @@ test("okrLink and openOKR route to catalog, boardPage, and cardPage", async () =
       if (endpoint.startsWith("plan/okr?")) {
         return {
           id: "kr1", title: "KR 1", objectiveId: "o1", direction: "d1", path: "OKR/KR1.md", revision: "r1",
-          unit: "%", target: 80, taskIds: ["t1"], criteria: [{id: "c1", title: "Speed", kind: "numeric", operator: ">=", target: 80, unit: "%", primary: true}],
+          unit: "%", target: 80, taskIds: ["t1"], criteria: [
+            {id: "c1", title: "Speed", kind: "numeric", operator: ">=", target: 80, unit: "%", primary: true,
+              met: true, resolution: {status: "accepted_by_stakeholder", reason: "Согласовано на встрече"}},
+            {id: "c2", title: "Trial", kind: "boolean", excludedFromCalculation: true, resolution: {status: "cancelled"}},
+          ],
           contextProjects: [{id: "pr1", title: "Proj 1"}],
         };
       }
@@ -78,7 +82,11 @@ test("okrLink and openOKR route to catalog, boardPage, and cardPage", async () =
     // Card page
     view.replaceChildren();
     await openOKR(ui, view, "kr1", id => "#plan/" + id, "pl1");
-    assert.ok(view.querySelector("table.okr-criteria-table"));
+    const criteria = view.querySelector("table.okr-criteria-table").textAll();
+    assert.match(criteria, /Принято заказчиком/);
+    assert.match(criteria, /Согласовано на встрече/);
+    assert.match(criteria, /Отменено/);
+    assert.doesNotMatch(criteria, /Проверка не записана/);
     assert.ok(view.querySelector("table.okr-initiative-table"));
   } finally {
     cleanup();

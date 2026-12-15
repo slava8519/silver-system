@@ -149,7 +149,6 @@ export const commonMessages = {
   "Файл плана · Итог цикла": "Plan file · Cycle summary",
   "Заметка": "Note",
   "Карта связей": "Relationship map",
-  "Фильтр по названию или другому имени": "Filter by title or alias",
   "Направления": "Areas",
   "Направление не найдено": "Area not found",
   "Текст для ручного копирования": "Text for manual copying",

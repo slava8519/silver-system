@@ -4,8 +4,8 @@ import unittest
 
 from second_brain.core import storage
 from second_brain.okr.api import KeyResults, Progress
-from second_brain.planning.api import Cycles, Dependencies, Gantt, Planning, Schedule
-from second_brain.projects.api import ProjectGantt
+from second_brain.planning.api import Cycles, Dependencies, Gantt, OffplanGantt, Planning, Schedule
+from second_brain.projects.api import ProjectGantt, resolve_item
 
 
 class ProjectGanttTests(unittest.TestCase):
@@ -98,6 +98,41 @@ class ProjectGanttTests(unittest.TestCase):
             self.assertEqual(project_state[key], value)
             self.assertEqual(source["path"], path.relative_to(self.root).as_posix())
             self.assertIn(value, path.read_text().splitlines()[source["line"] - 1])
+
+    def test_cancellation_keeps_decision_in_detail_without_inventing_a_completion(self):
+        project = self.card("project", "Настройка")["id"]
+        rows = [self.planning.create_task("Проверка", project=key, due="2026-03-15") for key in (project, None)]
+        for task in rows:
+            resolve_item(self.root, kind="task", item_id=task["id"], resolution="cancelled",
+                         date="2026-03-01", reason="Убрали требование")
+        timeline = OffplanGantt(self.root)
+        active = timeline.view(include_standalone=True)
+        self.assertEqual(active["items"], [])
+        self.assertEqual(active["summary"]["standaloneTaskCount"], 0)
+        self.assertEqual(active["projects"][0]["completedCount"], 0)
+        archived = timeline.view(include_standalone=True, include_completed=True)["items"]
+        self.assertCountEqual([row["id"] for row in archived], [task["id"] for task in rows])
+        for row in archived:
+            self.assertEqual(row["resolutionStatus"], "cancelled")
+            detail = Gantt(self.root).detail(row["id"])
+            self.assertEqual(detail["resolution"]["reason"], "Убрали требование")
+            self.assertIsNone(detail["completed"])
+
+    def test_predecessor_only_in_state_does_not_cite_the_markdown_header(self):
+        project = self.card("project", "Калибровка")["id"]
+        task = self.planning.create_task("Приёмка", project=project)
+        first = self.planning.create_task("Подготовка", project=project)
+        path = self.root / task["path"]
+        before = path.read_bytes()
+        links = Dependencies(self.root)
+        links.link(task["id"], first["id"])
+        path.write_bytes(before)
+        self.assertIsNone(links.links(task["id"])["predecessors"][0]["linkLine"])
+        for view in (self.chart.view(project), OffplanGantt(self.root).view()):
+            row = next(item for item in view["items"] if item["id"] == task["id"])
+            predecessor, = row["predecessors"]
+            self.assertEqual(predecessor["id"], first["id"])
+            self.assertIsNone(predecessor["linkLine"])
 
     def test_external_and_missing_predecessors_keep_the_actual_link_as_evidence(self):
         project = self.card("project", "Калибровка")["id"]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..work.api import task_is_inactive as task_is_inactive
 from .cycle_snapshots import CYCLE_SEAL as CYCLE_SEAL
 from .cycle_snapshots import SNAPSHOT_META as SNAPSHOT_META
 from .cycle_snapshots import SNAPSHOT_ROW as SNAPSHOT_ROW
@@ -12,6 +13,7 @@ from .cycles import resolve_active_plan_id as resolve_active_plan_id
 from .dependencies import Dependencies as Dependencies
 from .dependencies import dependency_history as dependency_history
 from .dependencies import predecessor_section as predecessor_section
+from .dependencies import project_predecessors as project_predecessors
 from .gantt import Gantt as Gantt
 from .gantt_core import changes_for as changes_for
 from .gantt_core import read_entries as read_gantt_entries
@@ -107,6 +109,7 @@ __all__ = [
     "plan_list",
     "plan_summary",
     "predecessor_section",
+    "project_predecessors",
     "read_gantt_entries",
     "read_history",
     "read_schedule_entries",
@@ -121,6 +124,7 @@ __all__ = [
     "source_keys",
     "task_date_history",
     "validate_due",
+    "task_is_inactive",
     "validate_state_parents",
     "work_events",
 ]

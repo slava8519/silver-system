@@ -9,6 +9,7 @@ from .query import (
     WorkspaceQuery as WorkspaceQuery,
 )
 from .relation_map import RelationMap as RelationMap
+from .query_parser import snippet_match as snippet_match
 from .search import (
     HISTORY_MODES as HISTORY_MODES,
     MATCH_MODES as MATCH_MODES,
@@ -46,6 +47,7 @@ __all__ = [
     "records",
     "refresh_index",
     "search",
+    "snippet_match",
     "unified_search",
     "unified_search_page",
     "visible_body_lines",

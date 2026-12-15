@@ -1,7 +1,7 @@
 import {uiText} from "../shared/i18n.js";
 import {updateDocument} from "../shared/update-document.js";
 import {formatProjectStatus, projectStatusGroup} from "../shared/project-status.js";
-import {dateText, dayOf, progressText, timelineDates} from "./gantt-axis.js";
+import {dateText, progressText, timelineDates, upcomingDeadline} from "./gantt-axis.js";
 import {journalFor, projectInspector, rowInspector} from "./gantt-detail.js";
 import {openIncludeProjectDialog, openLinkTaskDialog} from "./offplan-dialogs.js";
 
@@ -162,9 +162,9 @@ export function renderOffplanOverviewFold(ctx) {
   summary.append(node("span", "gantt-overview-count", counts.join(" · ")));
 
   const upcoming = [
-    ...projects.filter(p => !p.closed && p.due && dayOf(p.due) >= today)
+    ...projects.filter(p => upcomingDeadline(p, today))
       .map(p => ({key: "project/" + p.id, title: p.title, due: p.due})),
-    ...tasks.filter(t => !t.completed && t.due && dayOf(t.due) >= today)
+    ...tasks.filter(t => upcomingDeadline(t, today))
       .map(t => ({key: "task/" + t.id, title: t.title, due: t.due})),
   ].sort((a, b) => a.due.localeCompare(b.due))[0];
 

@@ -11,6 +11,7 @@ from ..core import brief, project_layout, state_store, storage
 from . import cycles, dependencies, gantt_core, plan_core, planning
 from ..okr import api as okr_api
 from ..project_records.api import included_projects, project_status_group
+from ..work.api import task_is_inactive
 from ..core.types import Record
 
 
@@ -52,30 +53,6 @@ def _brief_text(root: Path, record: Mapping[str, Any]) -> str | None:
         if entry["field"] == "brief" and entry.get("text"):
             return cast("str | None", entry["text"])
     return None
-
-
-def _predecessors(
-    root: Path,
-    row: Mapping[str, Any],
-    record: Record,
-    cards: Mapping[str, tuple[Path, Record]],
-) -> list[dict[str, Any]]:
-    _, links, _ = dependencies.predecessor_section(record, root=root)
-    out: list[dict[str, Any]] = []
-    for key, index in links.items():
-        edge: dict[str, Any] = {"id": key, "linkPath": row["path"], "linkLine": record["body_start"] + index}
-        if key in cards:
-            path, predecessor = cards[key]
-            edge.update(
-                title=predecessor["title"],
-                path=path.relative_to(root).as_posix(),
-                kind="milestone" if predecessor.get("task_kind") == "milestone" else "task",
-                external=predecessor.get("project") != row["project"],
-            )
-        else:
-            edge.update(title=key, path=None, kind=None, external=True, missing=True)
-        out.append(edge)
-    return out
 
 
 def _task_order(row: Mapping[str, Any]) -> tuple[str, str, str]:
@@ -142,7 +119,7 @@ def _index_tasks(
             statusLine=t_rec["field_lines"].get("status"),
             brief=_task_brief_text(root, t_rec),
             readiness=okr_api.current_readiness(root, t_rec, sources=sources_cache),
-            predecessors=_predecessors(root, row, t_rec, task_cards),
+            predecessors=dependencies.project_predecessors(root, row, t_rec, task_cards),
         )
         brief.clip_fields(row, ("brief",))
         task_rows_by_id[tid] = row
@@ -324,7 +301,7 @@ def _build_offplan_projects(
             if not include_completed:
                 continue
         proj_tasks = sorted(tasks_by_project.get(pid, []), key=_task_order)
-        visible_tasks = proj_tasks if include_completed else [t for t in proj_tasks if not t.get("completed")]
+        visible_tasks = proj_tasks if include_completed else [t for t in proj_tasks if not task_is_inactive(t)]
         completed_tasks = sum(1 for t in proj_tasks if t.get("completed"))
         p_start = record.get("project_start")
         p_due = record.get("due")
@@ -431,7 +408,7 @@ class OffplanGantt:
                 elif proj_id is None and row["id"] not in planned_task_ids and row["id"] not in closed_plan_task_ids:
                     if direction and row.get("direction") != direction:
                         continue
-                    if not include_completed and row.get("completed"):
+                    if not include_completed and task_is_inactive(row):
                         continue
                     standalone_all.append(row)
             standalone_all.sort(key=_task_order)

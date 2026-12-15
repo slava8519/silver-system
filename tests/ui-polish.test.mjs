@@ -109,8 +109,12 @@ test("searchResultRoute maps every unified search type to its exact destination"
     {href: "#project-gantt/proj-9?task=t-2", external: false, kindLabel: "Задача"}
   );
   assert.deepEqual(
+    searchResultRoute({type: "task", id: "t-3", start: 5, ref: "abcd"}),
+    {href: "/source/t-3?kind=task&line=5&ref=abcd#cited-line", external: true, kindLabel: "Задача"}
+  );
+  assert.deepEqual(
     searchResultRoute({type: "task", id: "t-3", start: 5}),
-    {href: "/source/t-3?kind=task&line=5", external: true, kindLabel: "Задача"}
+    {href: "#offplan-gantt?standalone=1&completed=1&selected=task%2Ft-3", external: false, kindLabel: "Задача"}
   );
   assert.deepEqual(
     searchResultRoute({type: "plan", id: "plan-1"}),
@@ -121,12 +125,32 @@ test("searchResultRoute maps every unified search type to its exact destination"
     {href: "#person/per-1", external: false, kindLabel: "Человек"}
   );
   assert.deepEqual(
+    searchResultRoute({type: "team", id: "t+1", path: "People/Group.md"}),
+    {href: "#people?team=t%2B1", external: false, kindLabel: "Команда"}
+  );
+  assert.deepEqual(
+    searchResultRoute({type: "key_result", id: "r1"}),
+    {href: "#okr/r1", external: false, kindLabel: "Ключевой результат"}
+  );
+  assert.deepEqual(
+    searchResultRoute({type: "objective", id: "o1", planId: "p1"}),
+    {href: "#plan/p1?row=objective%2Fo1", external: false, kindLabel: "Цель"}
+  );
+  assert.deepEqual(
+    searchResultRoute({type: "gantt_group", id: "g1", groupKey: "direction/d1", planId: "p1"}),
+    {href: "#plan/p1?row=group%2Fdirection%2Fd1", external: false, kindLabel: "Группа плана"}
+  );
+  assert.deepEqual(
     searchResultRoute({type: "report_issue", id: "rep-1"}),
     {href: "#reports/issue?id=rep-1", external: false, kindLabel: "Отчёт"}
   );
   assert.deepEqual(
     searchResultRoute({type: "inbox", path: "Inbox/call.md"}),
     {href: "#inbox?path=Inbox%2Fcall.md", external: false, kindLabel: "Входящие"}
+  );
+  assert.deepEqual(
+    searchResultRoute({type: "inbox", path: "Inbox/call.md", start: 67}),
+    {href: "#inbox?path=Inbox%2Fcall.md&line=67", external: false, kindLabel: "Входящие"}
   );
   const sha = "a".repeat(64);
   assert.deepEqual(
