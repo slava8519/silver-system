@@ -14,6 +14,7 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import intake_web, personalization_web, planning_web, web_language, work_control, workspace_web
+from .work_control import Endpoint
 from ..gateway_guard import GatewayBinding
 from ...core.api import ConflictError, vault_language
 from ...inbox.api import Capture, CaptureTooLarge, MAX_FILE_BYTES, MAX_TEXT_BYTES
@@ -37,6 +38,7 @@ class VaultHTTPServer(ThreadingHTTPServer):
     owner_panel: personalization_web.OwnerPanel
     work_control: str | None = None
     stop_proof: str = ""
+    dashboard: Endpoint | None = None
     gateway: GatewayBinding | None = None
     connections: set[socket.socket]
     connection_lock: threading.Lock
@@ -203,6 +205,14 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, {"error": "Страница не найдена."})
 
     def _dispatch_get(self, path: str, params: dict[str, str], query_lists: dict[str, list[str]]) -> None:
+        if path == work_control.PROBE:
+            nonce = params.get("nonce", "")
+            endpoint = self.server.dashboard
+            if endpoint is None or len(nonce) != 32 or not all(c in "0123456789abcdef" for c in nonce):
+                self._send(404, {})
+            else:
+                self._send(200, endpoint.proof(nonce), "text/plain")
+            return
         intake_res = intake_web.intake_or_people_route(
             self.server.vault.root,
             self.server.people,

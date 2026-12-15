@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import redirect_stdout
+from contextlib import redirect_stdout, suppress
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import errno
 import json
@@ -20,7 +21,7 @@ from . import mcp_extensions, tool_registry
 from .mcp_arguments import validate_dry_run
 from .mcp_planning_common import CascadeArguments
 from ..gateway_guard import gateway_binding
-from ..web import web_language, webserver
+from ..web import web_language, webserver, work_control
 from ...core.api import ConflictError, vault_language
 from ...people.api import build_server_instructions
 from ...planning import api as planning
@@ -40,6 +41,14 @@ from .mcp_schemas import (
 __all__ = ["SecondBrainMCPServer", "serve_stdio", "main", "tool_definitions"]
 
 
+@dataclass(frozen=True)
+class WebLaunch:
+    port: int
+    reused: bool = False
+    restarted: bool = False
+    fallback: bool = False
+
+
 class SecondBrainMCPServer:
     """In-process and stdio dispatcher for Second Brain MCP tools."""
 
@@ -54,13 +63,15 @@ class SecondBrainMCPServer:
         self.web_port = web_port
         self._started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         self._web_lock = threading.Lock()
-        self._httpd: Any = None
+        self._httpd: webserver.VaultHTTPServer | None = None
         self._web_thread: threading.Thread | None = None
 
     def _server_diagnostics(self) -> dict[str, Any]:
         with self._web_lock:
-            running = self._httpd is not None and (self._web_thread is None or self._web_thread.is_alive())
-            port = self._httpd.server_port if running else None
+            if self._httpd is not None and self._web_thread is not None and self._web_thread.is_alive():
+                port: int | None = self._httpd.server_port
+            else:
+                port = work_control.running_port(self.root, self.binding)
         return {
             "name": SERVER_NAME,
             "version": SERVER_VERSION,
@@ -68,55 +79,79 @@ class SecondBrainMCPServer:
             "lang": self._effective_lang(),
             "startedAt": self._started_at,
             "configuredWebPort": self.web_port,
-            "webRunning": running,
+            "webRunning": port is not None,
             "webPort": port,
-            "webUrl": f"http://127.0.0.1:{port}/" if running and port is not None else None,
+            "webUrl": f"http://127.0.0.1:{port}/" if port is not None else None,
         }
 
     def close(self) -> None:
         with self._web_lock:
-            httpd, thread = self._httpd, self._web_thread
-            self._httpd, self._web_thread = None, None
+            if self._httpd is not None and self._httpd.dashboard is not None:
+                # The Gateway state directory may already have been removed.
+                with suppress(OSError, ValueError):
+                    with work_control.launch_lock(self._httpd.dashboard.path, create=False):
+                        self._stop_web()
+            if self._httpd is not None:
+                self._stop_web(unregister=False)
+
+    def _stop_web(self, *, unregister: bool = True) -> None:
+        httpd, thread = self._httpd, self._web_thread
+        self._httpd, self._web_thread = None, None
         webserver.stop_background(httpd, thread)
+        if unregister and httpd is not None and httpd.dashboard is not None:
+            httpd.dashboard.discard()
 
     def _effective_lang(self) -> str:
         resolved: str = self.lang or vault_language(self.root)
         return resolved
 
-    def _ensure_web_server(self, lang: str | None = None, *, restart: bool = False) -> tuple[str, int, bool, bool]:
-        restarted = False
-        port_fallback = False
+    def _start_web(self, path: Path, lang: str | None) -> tuple[int, bool]:
+        def start(port: int) -> tuple[webserver.VaultHTTPServer, threading.Thread]:
+            return webserver.start_background(
+                self.root, port=port, mode="work", language=lang or self.lang, binding=self.binding,
+            )
+
+        fallback = False
+        try:
+            httpd, thread = start(self.web_port)
+        except OSError as exc:
+            if not self.web_port or exc.errno != errno.EADDRINUSE:
+                raise
+            httpd, thread = start(0)
+            fallback = True
+        try:
+            httpd.dashboard = work_control.Endpoint(path, httpd.server_port)
+            httpd.dashboard.publish()
+        except BaseException:
+            webserver.stop_background(httpd, thread)
+            raise
+        self._httpd, self._web_thread = httpd, thread
+        return httpd.server_port, fallback
+
+    def _ensure_web_server(self, lang: str | None, *, restart: bool) -> WebLaunch:
         with self._web_lock:
-            if self._httpd is not None and (restart or (self._web_thread is not None and not self._web_thread.is_alive())):
-                was_running = self._web_thread is None or self._web_thread.is_alive()
-                httpd, thread = self._httpd, self._web_thread
-                self._httpd, self._web_thread = None, None
-                webserver.stop_background(httpd, thread)
-                restarted = bool(restart and was_running)
-            if self._httpd is None:
-                try:
-                    self._httpd, self._web_thread = webserver.start_background(
-                        self.root,
-                        port=self.web_port,
-                        mode="work",
-                        language=lang or self.lang,
-                        binding=self.binding,
-                    )
-                except OSError as exc:
-                    if self.web_port != 0 and exc.errno == errno.EADDRINUSE:
-                        self._httpd, self._web_thread = webserver.start_background(
-                            self.root,
-                            port=0,
-                            mode="work",
-                            language=lang or self.lang,
-                            binding=self.binding,
+            path = work_control.dashboard_path(self.root, self.binding)
+            with work_control.launch_lock(path):
+                if self.binding is not None and not self.binding.current():
+                    raise ValueError("stale_profile")
+                restarted = False
+                if self._httpd is not None:
+                    alive = self._web_thread is not None and self._web_thread.is_alive()
+                    if alive and not restart and self._httpd.dashboard and self._httpd.dashboard.path == path:
+                        return WebLaunch(self._httpd.server_port, reused=True)
+                    self._stop_web()
+                    restarted = restart and alive
+                port = work_control.find_dashboard(path)
+                if port is not None:
+                    if restart:
+                        raise ValueError(
+                            "Restart the dashboard in the chat that started it."
+                            if self._effective_lang() == "en" else
+                            "Перезапустите веб-оболочку в том чате, который её запустил."
                         )
-                        port_fallback = True
-                    else:
-                        raise
-            port = int(self._httpd.server_port)
-        origin = f"http://127.0.0.1:{port}"
-        return origin, port, restarted, port_fallback
+                    return WebLaunch(port, reused=True)
+                port, fallback = self._start_web(path, lang)
+                return WebLaunch(port, restarted=restarted, fallback=fallback)
 
     def _web_hash(self, view: str, record_id: str | None, present: bool) -> str:
         if view not in WEB_VIEWS:
@@ -190,7 +225,9 @@ class SecondBrainMCPServer:
         restart = optional_bool(args, "restart", False)
 
         fragment = self._web_hash(view, record_id, present)
-        origin, port, restarted, port_fallback = self._ensure_web_server(lang=lang, restart=restart)
+        launch = self._ensure_web_server(lang=lang, restart=restart)
+        port = launch.port
+        origin = f"http://127.0.0.1:{port}"
         query = f"?lang={lang}" if lang is not None else ""
         url = f"{origin}/{query}{fragment}"
         if open_browser:
@@ -203,9 +240,11 @@ class SecondBrainMCPServer:
             else:
                 webbrowser.open(url)
         payload: dict[str, Any] = {"url": url, "origin": origin, "port": port, "running": True}
-        if restarted:
+        if launch.reused:
+            payload["reused"] = True
+        if launch.restarted:
             payload["restarted"] = True
-        if port_fallback:
+        if launch.fallback:
             payload["requestedPort"] = self.web_port
             payload["portFallback"] = True
             payload["warning"] = (
