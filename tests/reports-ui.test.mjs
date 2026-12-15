@@ -12,6 +12,7 @@ import {
 } from "../second_brain/web/reports/reports-catalog.js";
 import {readIssue} from "../second_brain/web/reports/reports-issue.js";
 import {readTemplate} from "../second_brain/web/reports/reports-template.js";
+import {reportsView} from "../second_brain/web/reports/reports.js";
 import {readSeries} from "../second_brain/web/reports/reports-series.js";
 import {seriesForm, templateForm} from "../second_brain/web/reports/report-forms.js";
 import {createReportEditor} from "../second_brain/web/reports/report-draft-store.js";
@@ -82,6 +83,7 @@ test("damaged catalog entries keep warnings, readable template versions and seri
     const template = {id: "t1", title: "Сводка", version: 1, latestVersion: 2, history,
       revision: "v1", body: "Структура выпуска", warnings: [warning]};
     const ui = makeUI(doc, {api: async url => {
+      if (url === "planning-vault") return vault;
       if (url.startsWith("reports/series?") && url.includes("id=s1")) {
         return {id: "s1", title: "Утро", cadence: "weekly", templateId: "t1"};
       }
@@ -113,6 +115,10 @@ test("damaged catalog entries keep warnings, readable template versions and seri
     await readTemplate(ui, catalog, formUI, view, "t1", 1, vault);
     assert.match(view.textAll(), /v2.md/);
     assert.doesNotMatch(view.textAll(), /текущая|Редактировать шаблон|Создать серию/);
+    view.replaceChildren();
+    await reportsView(ui)(view, "edit-template", new URLSearchParams("id=t1&version=1"));
+    assert.match(view.textAll(), /Ошибка шаблона/);
+    assert.equal(view.querySelector("[data-edit-template]"), null);
     view.replaceChildren();
     await issueForm(view, formUI, vault, new URLSearchParams("template=t1&version=1"));
     const select = view.querySelector('select[name="templateId"]');

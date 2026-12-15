@@ -20,7 +20,7 @@ export function reportsView(ui) {
       const version = params.get("version");
       history.replaceState(history.state, "", route("template", {id, version}));
       await readTemplate(ui, catalog, formUI, view, id, version, vault);
-      if (view.isConnected) view.querySelector("[data-edit-template]").click();
+      if (view.isConnected) view.querySelector("[data-edit-template]")?.click();
       return;
     }
     if (page === "series-detail") return readSeries(ui, catalog, view, id, vault);
