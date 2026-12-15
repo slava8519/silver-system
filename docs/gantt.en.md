@@ -8,6 +8,8 @@ In **Projects and Gantt**, the **Plans** filter shows plans and periods. **Open 
 
 **Off-plan projects** (`#offplan-gantt`) shows a shared chart without requiring a plan. Include standalone tasks if needed. Open **Suggestions** (`#offplan-gantt?tab=suggestions`) to review potential projects or links to a key result. [Project activity](guide.en.md#project-activity)
 
+Both chart and table nest an independent KR under its project when it has exactly one project and that project is visible. Other KRs appear as separate rows. A task shared by several KRs in the same project appears once under the project. Select a KR and expand its work list to see all its tasks. The standalone tasks toggle only affects tasks.
+
 ## Reading a plan through MCP
 
 Use `plan_read(action="summary", plan_id=ID)` or the CLI command `plan-summary ID` to count tasks across all pages. Omit the ID for a single active plan. To find the largest active plan use `plan_read(action="list", status="active", include_counts=true, limit=1)` or `plan-list --status active --include-counts --limit 1`. The list counts distinct task references including missing ones. The summary checks the current cards or the frozen snapshot of a closed plan. For older snapshots without recorded OKR links (`hierarchyRecorded=false`), the overall summary remains available. Filters by objective or key result are rejected.
@@ -20,7 +22,7 @@ The same filters apply to `summary`. Use `--direction`, `--project`, `--objectiv
 
 Use `offset=nextOffset` for more tasks. Objectives have an independent cursor. If the first page contains `nextObjectivesOffset`, pass it as `objectives_offset` with the same filters, even when the value is zero. This returns objectives only. With `compact=false` the response keeps full fields and respects explicit filters and limits.
 
-Compact `work_suggestions`, `unpackaged_activity` and `offplan_gantt` responses use one `nextOffset` for all lists. When `tasksInItems=true`, read project tasks from `items`. The `max_chars` parameter limits UTF-8 JSON bytes. If a single entry exceeds the budget, raise the limit and retry at the same offset.
+Compact `work_suggestions`, `unpackaged_activity` and `offplan_gantt` responses use one `nextOffset` for all lists. When `tasksInItems=true`, read project tasks from `items`. Independent KRs appear in `standaloneResults`. Paged responses provide `projectCount` and `taskCount` for each KR. Use `okr_read` with its ID to inspect all links. The `max_chars` parameter limits UTF-8 JSON bytes. If a single entry exceeds the budget, raise the limit and retry at the same offset.
 
 ### Changing dates and checking their history
 
@@ -38,7 +40,7 @@ Use `plan_read(action="task_history", task_id=ID, field="due")` or `task-history
 
 ## Selecting a row
 
-Before selecting a row, expand **Plan overview** under the chart to see the next agreed date and work with no dates. Select a work item’s title or bar for details. The lower panel stays in place while you scroll the table. It shows the selected item’s dates, summary and history side by side. In a narrow browser window or on a phone, use the buttons under the title to switch sections.
+Before selecting a row, expand **Plan overview** under the chart to see the next agreed date and work with no dates. Select a work item’s title or bar for details. The panel stays in place while you scroll the table. On a wide screen, use **View** to dock it on the right or at the bottom. The bottom panel places details, summary and history side by side. The item title and each summary field use their full column width. In a narrow browser window or on a phone, use the buttons under the title to switch sections.
 
 Focus a row title and press **Enter** or **Space** to move to its detail heading. **Esc** in the panel returns focus to the row. Use **↑** and **↓** on row titles to inspect adjacent rows.
 
@@ -48,7 +50,7 @@ Each history entry shows its recorded date, author and evidence. When the body s
 
 ### Summaries and history for an objective or KR
 
-Select the **name of the objective or KR** without expanding its branch. The adjacent arrow toggles child work. On the left of the pinned panel are the work items, their dates and any known progress. A KR also links to its criteria and measurements. The middle column holds the selected row’s own summary. On the right, **History** shows its own dated and sourced entries with authors. Expand child-work events separately to open a task.
+In both chart and table, objectives have purple labels and nested KRs have blue labels and an indent. The label includes the number if the title supplies one. Select the **name of the objective or KR** without expanding its branch. The adjacent arrow toggles child work. On the left of the pinned panel are the work items, their dates and any known progress. A KR also links to its criteria and measurements. The middle column holds the selected row’s own summary. On the right, **History** shows its own dated and sourced entries with authors. Expand child-work events separately to open a task.
 
 Plans and plan-specific groups can also have their own summaries and events. Ask Codex to **update the quarter’s objective and KR summaries and histories from the meeting record**. The assistant checks each row’s sources and saves confirmed changes on that row’s card. The result, completed work, next steps, blockers, risks, dates and decisions can be read separately. Edit a summary, add an event or correct an entry in the panel. Closed plans preserve the journals as they stood at closure. [How Codex maintains a row’s journal](../.agents/skills/brain-plan/references/gantt.md#сводки-и-истории-строк-плана)
 

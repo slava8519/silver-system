@@ -96,6 +96,10 @@ export function dateText(value) {
   return formatUtcDate(day * dayMs, "short");
 }
 
+export function dateRangeText(start, end) {
+  return start === end ? dateText(start) : dateText(start) + " — " + dateText(end);
+}
+
 export function shortDay(day) { return formatUtcDate(day * dayMs, "dayMonth"); }
 export function isoDay(day) { return new Date(day * dayMs).toISOString().slice(0, 10); }
 

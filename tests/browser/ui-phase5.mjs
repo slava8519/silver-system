@@ -189,7 +189,14 @@ try {
     const toolbarRect = toolbar.getBoundingClientRect();
     const stageRect = stage.getBoundingClientRect();
     const detailRect = detail.getBoundingClientRect();
+    const title = detail.querySelector('.gantt-inspector-head h2');
+    const actions = detail.querySelector('.gantt-pane-actions');
+    const facts = detail.querySelector('.gantt-identity-body');
     return {
+      titleBelowActions: title.getBoundingClientRect().top >= actions.getBoundingClientRect().bottom,
+      titleFillsColumn: Math.abs(title.clientWidth - facts.clientWidth) <= 1,
+      titleSize: getComputedStyle(title).fontSize,
+      bodySize: getComputedStyle(facts).fontSize,
       chipHref: document.querySelector('.gantt-inspector .gantt-obsidian-chip')?.getAttribute('href') || '',
       hasDetail: ws?.classList.contains('has-detail'),
       hasSideLayout: ws?.classList.contains('gantt-layout-side'),
@@ -206,6 +213,9 @@ try {
     };
   })()`);
   assert.ok(inspectorCheck.chipHref.startsWith("obsidian://open?path="), JSON.stringify(inspectorCheck));
+  assert.ok(inspectorCheck.titleBelowActions && inspectorCheck.titleFillsColumn, JSON.stringify(inspectorCheck));
+  assert.equal(inspectorCheck.titleSize, "13px");
+  assert.equal(inspectorCheck.bodySize, inspectorCheck.titleSize);
   assert.equal(inspectorCheck.hasDetail, true);
   assert.equal(inspectorCheck.hasSideLayout, true);
   assert.equal(inspectorCheck.wsDisplay, "grid");

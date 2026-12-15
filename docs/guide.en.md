@@ -296,7 +296,7 @@ Each statement in **Events of the week** links to a dated entry or confirmed com
 
 ## Project activity
 
-In **Projects and Gantt**, choose **All**, **Projects** or **Plans**. Search by title and filter by area and status. Select **Active only** to focus on current work. **Off-plan Gantt** shows projects outside plans on one timeline.
+In **Projects and Gantt**, choose **All**, **Projects** or **Plans**. Search by title and filter by area and status. Select **Active only** to focus on current work. **Off-plan Gantt** shows projects outside plans and independent KRs on one timeline. Select a KR to see its summary, history and associated work.
 
 **Project Gantt** shows all tasks and milestones linked to that project, including work outside any plan. **Plan Gantt** shows work selected directly for the period and work linked through OKRs (`Objective → key result → linked work items`). One work item may belong to several plans and counts once in each.
 

@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {calendarYear, dayOf, fitWindow, intervalEnd, isoDay, monthBands, plot, progressText, progressValue, scheduleMarks, scheduleState, tickAlignments, ticks, visibleFill} from "../second_brain/web/gantt/gantt-axis.js";
+import {calendarYear, dateRangeText, dateText, dayOf, fitWindow, intervalEnd, isoDay, monthBands, plot, progressText, progressValue, scheduleMarks, scheduleState, tickAlignments, ticks, visibleFill} from "../second_brain/web/gantt/gantt-axis.js";
+
+test("a single recorded day is displayed once in group date ranges", () => {
+  const start = "2026-12-01", end = "2026-12-14";
+  assert.equal(dateRangeText(start, start), dateText(start));
+  assert.equal(dateRangeText(start, end), dateText(start) + " — " + dateText(end));
+});
 
 const november = {start: dayOf("2026-11-01"), size: 30};
 test("annual scale follows calendar months when stepping into and out of a leap year", () => {

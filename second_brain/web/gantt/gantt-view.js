@@ -138,7 +138,7 @@ async function refreshChartData(ctx, message = "") {
   ctx.feedback.textContent = "";
   if (message) {
     announceStatus(ctx.liveStatus, message);
-    detailPlace.querySelector(".gantt-pane-heading h2")?.focus({preventScroll: true});
+    detailPlace.querySelector(".gantt-inspector-head h2, .gantt-pane-heading h2")?.focus({preventScroll: true});
   }
 }
 
@@ -154,7 +154,7 @@ async function refreshAfterEdit(ctx, message) {
     ctx.savedRefresh = null;
     ctx.introNodes.intro.inert = ctx.detailPlace.inert = false;
   }
-  ctx.detailPlace.querySelector(".gantt-pane-heading h2")?.focus({preventScroll: true});
+  ctx.detailPlace.querySelector(".gantt-inspector-head h2, .gantt-pane-heading h2")?.focus({preventScroll: true});
 }
 
 async function chooseSelection(ctx, id, proposal, keepFocus = false, entryKey = null) {

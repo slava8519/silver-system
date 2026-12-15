@@ -1,7 +1,5 @@
 .gantt-inspector, .gantt-overview { border: 1px solid var(--border-strong); border-radius: 12px; background: var(--card); }
 .gantt-picker-dock, .gantt-display-dock-only { display: none; }
-.gantt-project-inspector { padding: 12px 18px; }
-.gantt-project-inspector > .gantt-pane-heading h2 { margin: 0; font: 650 16px/1.35 var(--sans); }
 .gantt-members { margin-top: 8px; font-size: 12px; }
 .gantt-members ul { margin: 4px 0; padding-inline-start: 18px; }
 
@@ -21,7 +19,6 @@
 .offplan-preview-next { margin: 4px 0 0; font-size: 12px; color: var(--forest); }
 .offplan-inspector-actions { margin: 8px 0 4px; gap: 6px 10px; align-items: center; }
 .offplan-inspector-actions .button { min-height: 28px; padding: 3px 10px; font-size: 12px; }
-.gantt-inspector.offplan-project-inspector { grid-template-columns: minmax(0, .95fr) minmax(0, 1.55fr); padding: 0; }
 .gantt-facts .is-status-hold { color: var(--warn); font-weight: 550; }
 .gantt-overview-fold > summary { width: fit-content; padding: 9px 16px; font: 600 13px/1.35 var(--sans); }
 .gantt-overview-fold > summary::marker { color: var(--accent-text); }
@@ -31,13 +28,13 @@
 .gantt-overview-fold .gantt-overview { grid-template-columns: repeat(auto-fit,minmax(min(100%,16rem),1fr)); border-width: 1px 0 0; border-radius: 0; background: var(--surface-subtle); }
 .gantt-detail-place .gantt-overview > div { padding: 12px 16px; }
 .gantt-detail-place .gantt-overview :is(h2,h3) { font: 650 14px/1.4 var(--sans); letter-spacing: normal; }
-.gantt-inspector, .gantt-overview { display: grid; grid-template-columns: minmax(0,.94fr) minmax(0,1fr) minmax(0,1.1fr); align-items: stretch; }
+.gantt-inspector, .gantt-inspector.project-updates, .gantt-overview { display: grid; grid-template-columns: minmax(0,.94fr) minmax(0,1fr) minmax(0,1.1fr); align-items: stretch; }
 .gantt-overview { background: var(--surface-subtle); }
-.gantt-pane, .gantt-overview > div { padding: clamp(14px,1.75vw,25px); min-width: 0; }
+.gantt-pane, .gantt-overview > div { padding: 10px clamp(12px, 1.15vw, 18px) 14px; min-width: 0; }
 .gantt-pane + .gantt-pane, .gantt-overview > div + div { border-left: 1px solid var(--work-stroke); }
-.gantt-overview h2, .gantt-identity h2 { color: var(--work-ink); font: 500 clamp(21px,1.75vw,28px)/1.18 var(--sans); letter-spacing: -.035em; overflow-wrap: anywhere; }
+.gantt-overview h2, .gantt-identity h2 { color: var(--work-ink); overflow-wrap: anywhere; }
 .gantt-pane h2, .gantt-pane h3, .gantt-overview h2, .gantt-overview h3 { margin: 0; }
-.gantt-overview h3, .gantt-pane h3 { color: var(--work-ink); font-size: 16px; font-weight: 650; }
+.gantt-overview h3, .gantt-pane h3 { color: var(--work-ink); font: 600 14px/1.4 var(--sans); }
 .gantt-overview p { margin: 7px 0 0; }
 .gantt-overview small, .gantt-overview .gantt-action { display: block; }
 .gantt-pane-heading, .gantt-event-head { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; }
@@ -49,7 +46,7 @@
 .gantt-context, .gantt-overview .gantt-action, .gantt-pane a { overflow-wrap: anywhere; }
 .gantt-byline, .gantt-overview small { font-size: 12px; }
 .gantt-byline { margin: 6px 0; }
-.gantt-identity a { font-size: 13px; }
+.gantt-identity a { font-size: 12px; }
 .gantt-facts { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; margin: 13px 0 3px; font-size: 13px; }
 .gantt-facts dt { color: var(--muted); }
 .gantt-facts dd { margin: 0; font-variant-numeric: tabular-nums; }
@@ -58,8 +55,6 @@
 .gantt-schedule-history article { margin-top: 6px; padding-top: 7px; border-top: 1px solid var(--work-stroke); }
 .gantt-schedule-history p { margin: 4px 0; }
 .gantt-summary-text, .gantt-event-text { margin: 9px 0; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
-.gantt-summary-text { font-size: 15px; }
-.gantt-event-text { font-size: 14px; }
 .gantt-events { min-width: 0; }
 .gantt-event { border-top: 1px solid var(--work-stroke); padding-top: 8px; margin-top: 10px; }
 .gantt-event-head { justify-content: flex-start; flex-wrap: wrap; gap: 3px 8px; font-size: 12px; }
@@ -120,14 +115,9 @@
 .cycle-current p { margin: 8px 0 3px; }
 .cycle-current ul { margin: 0; padding-left: 18px; }
 
-@media (max-width: 900px) {
-  .gantt-inspector { grid-template-columns: minmax(0,1fr) minmax(0,1fr); }
-  .gantt-inspector .gantt-identity { grid-column: 1/-1; border-bottom: 1px solid var(--work-stroke); }
-  .gantt-identity + .gantt-pane { border-left: 0; }
-}
 @media (min-width: 901px) {
   .gantt-detail-place { container-type: size; }
-  .gantt-inspector > .gantt-pane, .gantt-overview > div { min-height: 0; max-height: 100cqh; overflow: auto; scrollbar-color: var(--border-strong) var(--surface-subtle); }
+  .gantt-inspector > .gantt-pane, .gantt-overview > div { min-height: 0; max-height: 100cqh; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--border-strong) var(--surface-subtle); }
 }
 @media (max-width: 680px) {
   .gantt-inspector, .gantt-overview { grid-template-columns: minmax(0,1fr); }
@@ -169,21 +159,32 @@
   --inspector-line: var(--work-stroke);
 }
 .gantt-inspector-switch { display: none; }
-.gantt-inspector .gantt-pane, .gantt-overview > div { padding: 16px clamp(14px, 1.35vw, 21px); }
-.gantt-inspector .gantt-identity h2, .gantt-overview h2, .gantt-detail-place .cycle-row h2 {
-  font: 630 17px/1.35 var(--sans);
-  letter-spacing: -.025em;
+.gantt-inspector { font: 400 13px/1.5 var(--sans); overflow-wrap: anywhere; }
+.gantt-inspector.project-updates { margin: 0; gap: 0; }
+.gantt-inspector :is(.gantt-kind, .work-heading) { font: 600 14px/1.4 var(--sans); letter-spacing: normal; }
+.gantt-inspector-head > .gantt-pane-heading, .gantt-inspector :is(.gantt-brief, .gantt-history) > :is(.gantt-pane-heading, .project-updates-heading, .work-heading) {
+  min-height: 36px;
+  padding-bottom: 6px;
+  margin: 0 0 9px;
+  border-bottom: 1px solid var(--inspector-line);
 }
-.gantt-inspector h3, .gantt-overview h3 { font: 650 14px/1.4 var(--sans); }
-.gantt-inspector .gantt-brief { border-left: 1px solid var(--inspector-line); }
+.gantt-inspector .project-history > .work-heading { display: flex; align-items: center; }
+.gantt-inspector .project-updates-heading { align-items: center; }
+.gantt-inspector .project-updates-heading .work-heading { margin: 0; }
+.gantt-inspector .gantt-identity-body { min-width: 0; }
+.gantt-inspector .gantt-identity-body .work-tools a { font-size: 12px; }
+.gantt-inspector .gantt-inspector-head h2, .gantt-overview h2, .gantt-detail-place .cycle-row h2 {
+  font: 600 13px/1.5 var(--sans);
+  letter-spacing: normal;
+}
 .gantt-section-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 1px 8px; }
 .gantt-section-title .gantt-byline, .gantt-inspector .gantt-event-head .gantt-byline { margin: 0; }
 .gantt-inspector :is(.gantt-context, .gantt-byline, .gantt-difference, .gantt-missing-date),
 .gantt-overview small, .gantt-inspector .gantt-facts dt { color: var(--inspector-muted); }
 .gantt-inspector :is(.gantt-context, .gantt-empty), .gantt-inspector .gantt-facts { margin: 6px 0; }
 .gantt-inspector .gantt-facts {
-  grid-template-columns: fit-content(44%) minmax(0, 1fr); gap: 6px 12px; line-height: 1.4;
-  padding: 11px 12px; margin-block: 12px; border-radius: 9px; background: var(--surface-subtle); overflow-wrap: anywhere;
+  grid-template-columns: fit-content(44%) minmax(0, 1fr); gap: 4px 12px; line-height: 1.45;
+  padding: 8px 10px; margin-block: 9px; border-radius: 6px; background: var(--surface-subtle); overflow-wrap: anywhere;
 }
 .gantt-identity-body .work-tools { gap: 2px 12px; margin: 4px 0; }
 .gantt-pane-actions { display: inline-flex; align-items: center; gap: 6px; flex: none; }
@@ -191,26 +192,25 @@
   display: inline-flex; align-items: center;
   padding: 3px 8px; border: 1px solid var(--work-stroke); border-radius: 5px;
   background: var(--surface-subtle); color: var(--forest);
-  font: 600 11px/1.3 var(--sans); text-decoration: none; white-space: nowrap;
+  font: 500 12px/1.4 var(--sans); text-decoration: none; white-space: nowrap;
 }
 .gantt-obsidian-chip:hover { background: var(--surface-hover); border-color: var(--work-moss); }
 .gantt-inspector .gantt-close { width: 28px; height: 28px; line-height: 1; border-color: transparent; }
 .gantt-inspector .gantt-close:hover { background: var(--surface-hover); }
-.gantt-inspector .gantt-action {
+.gantt-inspector .gantt-action, .gantt-inspector .project-updates-heading button.text-link {
   min-height: 26px; padding: 3px 6px; border-radius: var(--radius-sm);
   color: var(--accent-text); font-size: 12px; font-weight: 550; text-decoration: none;
 }
-.gantt-inspector .gantt-action:hover { background: var(--accent-soft); }
+.gantt-inspector .gantt-action:hover, .gantt-inspector .project-updates-heading button.text-link:hover { background: var(--accent-soft); }
 .gantt-inspector .gantt-pane-heading { align-items: center; }
-.gantt-detail-place .project-updates { margin-block: 8px; }
 .gantt-detail-place .project-updates-heading { justify-content: space-between; }
-.gantt-detail-place .project-updates .work-heading { font: 650 14px/1.4 var(--sans); }
+.gantt-inspector .gantt-history :is(.project-event-date, .gantt-event-date) { font-weight: 550; color: var(--work-ink); }
 .gantt-detail-place .project-updates :is(.text-link, .project-event-date, .project-source, small) { font-size: 12px; }
 .gantt-detail-place .project-source { margin-block: 0; }
 .gantt-detail-place .project-event-list > li { padding: 9px 0; border-left: 0; border-top: 1px solid var(--work-stroke); }
 .gantt-detail-place .project-updates .record-prose,
 .gantt-inspector :is(.gantt-summary-text, .gantt-event-text) {
-  font: 400 13px/1.45 var(--sans);
+  font: 400 13px/1.5 var(--sans);
   margin: 7px 0;
   white-space: normal;
 }
@@ -218,13 +218,15 @@
 .gantt-inspector :is(.gantt-summary-text, .gantt-event-text) :is(p, dd, li, blockquote) { white-space: pre-line; }
 .gantt-inspector :is(.gantt-summary-text, .gantt-event-text) :is(ul, ol) { padding-inline-start: 1.4em; }
 .gantt-inspector :is(.gantt-summary-text, .gantt-event-text) pre { white-space: pre-wrap; }
-.project-brief .record-prose > p:first-child, .gantt-summary-text > p:first-child { font-weight: 600; }
 .gantt-reading-fields {
   display: grid;
   grid-template-columns: fit-content(33%) minmax(0, 1fr);
   gap: 5px 12px;
   margin: 8px 0;
 }
+.gantt-inspector .gantt-reading-fields { display: block; margin: 9px 0; }
+.gantt-inspector .gantt-reading-fields dt { font-size: 12px; margin-block: 9px 1px; }
+.gantt-inspector .gantt-reading-fields dd { overflow-wrap: anywhere; }
 .gantt-reading-fields dt { font-weight: 600; color: var(--muted); }
 .gantt-reading-fields dd { margin: 0; }
 .gantt-reading-fields .gantt-reading-risk { color: var(--warn); }
@@ -233,6 +235,12 @@
 .gantt-reading-fields .gantt-reading-items li + li { margin-block-start: 2px; }
 .gantt-reading-items li::marker { content: "– "; color: var(--muted); }
 .gantt-event { margin: 0; padding: 9px 0; border-color: var(--inspector-line); }
+.gantt-history .gantt-events > .gantt-event:first-child,
+.gantt-history .project-event-list > li:first-child { border-top: 0; padding-top: 0; }
+.gantt-inspector .gantt-event-head { align-items: center; }
+.gantt-inspector .gantt-event-head .gantt-action { min-height: 20px; padding-block: 0; }
+.gantt-inspector :is(.gantt-evidence, .project-sources) summary { color: var(--inspector-muted); }
+.gantt-inspector :is(.gantt-evidence, .project-sources) summary:hover { color: var(--accent-text); }
 .gantt-event:last-child { padding-bottom: 1px; }
 .gantt-event-kind::first-letter { text-transform: uppercase; }
 .gantt-event-date { font-variant-numeric: tabular-nums; }
@@ -243,8 +251,10 @@
   .gantt-detail-place .gantt-inspector { grid-template-columns: minmax(0, 1fr); }
   .gantt-inspector .gantt-identity { display: contents; }
   .gantt-inspector-head { grid-row: 1; position: sticky; top: 0; z-index: 2; background: var(--card); }
-  .gantt-inspector-head > .gantt-pane-heading { padding: 8px 12px 4px; align-items: flex-start; }
-  .gantt-inspector-head h2 { font-size: 14px; }
+  .gantt-inspector-head > .gantt-pane-heading { margin: 0; padding: 4px 12px 0; min-height: 30px; border: 0; }
+  .gantt-inspector-head h2 { padding: 0 12px 4px; }
+  .gantt-inspector:not([data-pane=work]) .gantt-inspector-head h2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .gantt-inspector[data-pane=work] .gantt-inspector-head { position: static; }
   .gantt-inspector-switch {
     display: flex;
     gap: 4px;
@@ -252,7 +262,7 @@
     border-bottom: 1px solid var(--inspector-line);
   }
   .gantt-inspector-tab {
-    padding: 5px 8px;
+    padding: 5px clamp(3px, 1vw, 8px);
     border: none;
     border-bottom: 2px solid transparent;
     background: transparent;

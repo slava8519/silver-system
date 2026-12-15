@@ -3,7 +3,7 @@ import {obsidianOpenUrl} from "../shared/obsidian.js";
 import {originalURL} from "../shared/note-links.js";
 import {resultURL} from "./gantt-okr-values.js";
 import {recordedSpan} from "./gantt-rows.js";
-import {progressText, dateLabels, dateText, dayOf} from "./gantt-axis.js";
+import {progressText, dateLabels, dateRangeText, dateText, dayOf} from "./gantt-axis.js";
 import {byline, readinessText} from "./gantt-detail-text.js";
 import {planScopeLabel} from "./gantt-scope.js";
 
@@ -55,7 +55,6 @@ export function evidence(ui, root, entry) {
 
 export function appendGroupFacts(ui, facts, {group, readOnly, cardActions, settings}) {
   const {node, button, link} = ui;
-  facts.append(node("p", "gantt-context", readOnly ? group.label + uiText(" · снимок плана") : group.label));
   const measures = node("dl", "gantt-facts");
   if (group.progress?.value != null) {
     const value = (group.progress.hasEstimates ? "≈" : "") + progressText(group.progress.value);
@@ -63,7 +62,7 @@ export function appendGroupFacts(ui, facts, {group, readOnly, cardActions, setti
   }
   measures.append(node("dt", "", uiText("Работ в составе")), node("dd", "", String(group.rows.length)));
   const span = recordedSpan(group.rows);
-  if (span) measures.append(node("dt", "", uiText("Даты работ")), node("dd", "", dateText(span.start) + " — " + dateText(span.end)));
+  if (span) measures.append(node("dt", "", uiText("Даты работ")), node("dd", "", dateRangeText(span.start, span.end)));
   if (group.kind === "key_result") cardActions.append(link(uiText("Критерии и замеры"), resultURL(group.id, settings.plan.id), "text-link"));
   facts.append(measures, cardActions);
   if (group.rows.length) {

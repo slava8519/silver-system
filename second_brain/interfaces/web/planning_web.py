@@ -256,9 +256,11 @@ def plan_detail_read(root: Path, path: str, data: Mapping[str, Any]) -> dict[str
         limit, offset = int(data.get("limit", 12)), int(data.get("offset", 0))
         if not 1 <= limit <= 100 or offset < 0:
             raise ValueError("Укажите от 1 до 100 событий и неотрицательное смещение.")
+        plan_id = _text_field(data, "planId") if "planId" in data else None
+        kind = _text_field(data, "kind")
         if path.endswith("/work-events"):
-            return work_events(root, _text_field(data, "planId"), _text_field(data, "kind"), identifier, limit=limit, offset=offset)
-        return GanttGroups(root).detail(_text_field(data, "planId"), _text_field(data, "kind"), identifier, limit=limit, offset=offset)
+            return work_events(root, plan_id, kind, identifier, limit=limit, offset=offset)
+        return GanttGroups(root).detail(plan_id, kind, identifier, limit=limit, offset=offset)
     if path == "/api/plan/task-location":
         planning = Planning(root)
         with core.vault_lock(root, write=False):

@@ -2,12 +2,16 @@ import {uiText} from "../shared/i18n.js";
 import {updateDocument} from "../shared/update-document.js";
 import {formatProjectStatus, projectStatusGroup} from "../shared/project-status.js";
 import {dateText, dayOf, progressText, timelineDates} from "./gantt-axis.js";
-import {cardLinks, rowInspector} from "./gantt-detail.js";
+import {journalFor, projectInspector, rowInspector} from "./gantt-detail.js";
 import {openIncludeProjectDialog, openLinkTaskDialog} from "./offplan-dialogs.js";
-import {projectUpdatesPanel} from "../overview/project-updates.js";
 
 export function findOffplanSelection(data, key) {
   if (!key || !data) return null;
+  if (key.startsWith("key_result/")) {
+    const id = key.slice("key_result/".length);
+    const result = data.standaloneResults?.find(item => item.id === id);
+    return result ? {kind: "key_result", key, id, result} : null;
+  }
   if (key.startsWith("project/")) {
     const id = key.slice("project/".length);
     const project = (data.projects || []).find(p => p.id === id);
@@ -33,6 +37,7 @@ export function findOffplanSelection(data, key) {
 
 export async function readOffplanDetail(api, selection) {
   if (!selection) return null;
+  if (selection.kind === "key_result") return journalFor(api, null, selection).current();
   if (selection.kind === "project") {
     return api("record?id=" + encodeURIComponent(selection.id));
   }
@@ -104,6 +109,13 @@ export function renderOffplanHoverPreview(ctx, key) {
     if (p.nextStep && p.nextStep !== "—") {
       box.append(node("p", "offplan-preview-next", uiText("Следующий шаг: ") + p.nextStep));
     }
+  } else if (item.kind === "key_result") {
+    const result = item.result;
+    titleWrap.append(node("span", "offplan-badge", uiText("КР")), node("strong", "", result.title));
+    const meta = [result.directionTitle, projectDateRange(result),
+      counted(result.taskIds.length, [uiText("работа"), uiText("работы"), uiText("работ")])];
+    head.append(titleWrap, node("span", "offplan-preview-hint", uiText("Нажмите для подробностей")));
+    box.append(head, node("p", "offplan-preview-meta", meta.filter(Boolean).join(" · ")));
   } else if (item.kind === "task") {
     const t = item.task;
     titleWrap.append(
@@ -145,6 +157,7 @@ export function renderOffplanOverviewFold(ctx) {
     counted(projects.length, [uiText("проект"), uiText("проекта"), uiText("проектов")]),
     counted(tasks.length, [uiText("работа"), uiText("работы"), uiText("работ")]),
   ];
+  if (data.standaloneResults?.length) counts.splice(1, 0, data.standaloneResults.length + " " + uiText("КР"));
   const summary = node("summary", "", uiText("Обзор внеплановых работ"));
   summary.append(node("span", "gantt-overview-count", counts.join(" · ")));
 
@@ -180,30 +193,11 @@ export function renderOffplanOverviewFold(ctx) {
   detailPlace.replaceChildren(fold);
 }
 
-function renderOffplanProjectInspector(ctx, selection) {
+function renderOffplanProjectInspector(ctx, selection, pane) {
   const {ui, data, detail, detailPlace, onSelect, onReload} = ctx;
   const {node, button, link, counted} = ui;
   const proj = selection.project;
-  const panel = node("section", "gantt-inspector gantt-project-inspector offplan-project-inspector");
-  const identity = node("div", "gantt-pane gantt-identity");
-  const header = node("div", "gantt-pane-heading");
-  const title = node("h2", "", detail?.title || proj.title);
-  title.tabIndex = -1;
-  const headActions = node("div", "gantt-pane-actions");
-  const openNote = cardLinks(ui, data.root);
-  const cardPath = detail?.path || proj.path;
-  if (data.root && cardPath) {
-    const chip = openNote("Obsidian ↗", cardPath);
-    chip.className = "gantt-obsidian-chip";
-    chip.title = uiText("Открыть в Obsidian · ") + cardPath;
-    headActions.append(chip);
-  }
-  const close = button("×", "gantt-close", () => onSelect(null));
-  close.setAttribute("aria-label", uiText("Снять выделение"));
-  headActions.append(close);
-  header.append(title, headActions);
-  identity.append(header);
-
+  const identity = node("div", "gantt-identity-body");
   if (proj.directionTitle) identity.append(node("p", "gantt-context", proj.directionTitle));
 
   const facts = node("dl", "gantt-facts");
@@ -219,9 +213,13 @@ function renderOffplanProjectInspector(ctx, selection) {
   const workSummary = counted(proj.taskCount || 0, [uiText("работа"), uiText("работы"), uiText("работ")])
     + (proj.completedCount ? " · " + uiText("завершено ") + proj.completedCount : "");
   facts.append(node("dt", "", uiText("Работы")), node("dd", "", workSummary));
-  const nextStep = detail?.nextStep ?? proj.nextStep;
-  if (nextStep && nextStep !== "—") facts.append(node("dt", "", uiText("Следующий шаг")), node("dd", "", nextStep));
   identity.append(facts);
+  const nextStep = detail?.nextStep ?? proj.nextStep;
+  if (nextStep && nextStep !== "—") {
+    const next = node("dl", "gantt-reading-fields");
+    next.append(node("dt", "", uiText("Следующий шаг")), node("dd", "", nextStep));
+    identity.append(next);
+  }
 
   const actions = node("div", "work-tools offplan-inspector-actions");
   if ((data.activePlans || []).length) {
@@ -237,36 +235,22 @@ function renderOffplanProjectInspector(ctx, selection) {
   );
   identity.append(actions);
 
-  const updatesPane = node("div", "gantt-pane offplan-project-updates");
-  if (detail?.projectUpdates) {
-    updatesPane.append(projectUpdatesPanel(ui, {...detail, vaultName: data.name}, () => onReload(false, uiText("Сводка проекта сохранена.")), {compact:true}));
-  } else if (proj.brief) {
-    appendPreviewBrief(ui, updatesPane, proj, proj.brief);
-  }
-  panel.append(identity, updatesPane);
+  const project = {
+    ...proj, ...detail, vaultName: data.name,
+    projectUpdates: detail?.projectUpdates || {brief: {text: proj.brief}, events: [], total: 0},
+  };
+  const panel = projectInspector(ui, {
+    project, facts: identity, root: data.root, pane, deselect: () => onSelect(null),
+    afterSave: detail?.projectUpdates ? () => onReload(false, uiText("Сводка проекта сохранена.")) : undefined,
+  });
+  panel.classList.add("offplan-project-inspector");
   detailPlace.replaceChildren(panel);
 }
 
-function renderOffplanDirectionInspector(ctx, selection) {
+function renderOffplanDirectionInspector(ctx, selection, pane) {
   const {ui, data, detail, detailPlace, onSelect, onReload} = ctx;
   const {node, button, link} = ui;
-  const panel = node("section", "gantt-project-inspector");
-  const header = node("div", "gantt-pane-heading");
-  const title = node("h2", "", selection.title);
-  title.tabIndex = -1;
-  const headActions = node("div", "gantt-pane-actions");
-  const openNote = cardLinks(ui, data.root);
-  if (data.root && detail?.path) {
-    const chip = openNote("Obsidian ↗", detail.path);
-    chip.className = "gantt-obsidian-chip";
-    headActions.append(chip);
-  }
-  const close = button("×", "gantt-close", () => onSelect(null));
-  close.setAttribute("aria-label", uiText("Снять выделение"));
-  headActions.append(close);
-  header.append(title, headActions);
-  panel.append(header);
-
+  const panel = node("div", "gantt-identity-body");
   if (selection.id) {
     const actions = node("div", "work-tools offplan-inspector-actions");
     actions.append(
@@ -286,10 +270,37 @@ function renderOffplanDirectionInspector(ctx, selection) {
     listWrap.append(node("strong", "", uiText("Внеплановые проекты")), ul);
     panel.append(listWrap);
   }
-  if (detail?.projectUpdates) {
-    panel.append(projectUpdatesPanel(ui, {...detail, type: "direction", vaultName: data.name}, () => onReload(false, uiText("Сводка сохранена.")), {compact:true}));
-  }
-  detailPlace.replaceChildren(panel);
+  const project = {
+    id: selection.id, title: selection.title, ...detail, type: "direction", vaultName: data.name,
+    projectUpdates: detail?.projectUpdates || {events: [], total: 0},
+  };
+  detailPlace.replaceChildren(projectInspector(ui, {
+    project, facts: panel, root: data.root, pane, deselect: () => onSelect(null),
+    afterSave: detail?.projectUpdates ? () => onReload(false, uiText("Сводка сохранена.")) : undefined,
+  }));
+}
+
+function renderOffplanResultInspector(ctx, selection, pane) {
+  const {ui, data, detail, detailPlace, onSelect, onReload} = ctx;
+  const {result, kind, id} = selection;
+  // The journal covers the full result, even if a filter hides some of its work.
+  const members = new Map([...(data.items || []), ...(result.tasks || [])].map(item => [item.id, item]));
+  const rows = result.taskIds.map(taskId => members.get(taskId) || {id: taskId, missing: true});
+  const inspector = rowInspector(ui, {
+    task: detail, root: data.root, pane,
+    plan: {scope: "offplan", id: null, items: rows},
+    group: {kind, id, title: result.title, label: uiText("КР"), progress: result.progress, rows},
+    journal: journalFor(ui.api, null, selection),
+    refresh: message => onReload(false, message),
+    deselect: () => onSelect(null),
+    selectMember: taskId => {
+      const key = "task/" + taskId;
+      if (findOffplanSelection(data, key)) return onSelect(key);
+      ui.go("#record/" + encodeURIComponent(taskId));
+    },
+  });
+  detailPlace.replaceChildren(inspector.element);
+  return inspector;
 }
 
 function renderOffplanTaskInspector(ctx, selection, pane) {
@@ -337,15 +348,19 @@ export function drawOffplanInspector(ctx, pane) {
   const {view, detailPlace, data, selected, detail, hovered} = ctx;
   ctx.setInspector?.(null);
   const selection = findOffplanSelection(data, selected);
-  const hasDetail = Boolean(selection && (selection.kind !== "task" || detail));
+  const hasDetail = Boolean(selection && (detail || ["project", "direction"].includes(selection.kind)));
   view.classList.toggle("has-detail", hasDetail);
   detailPlace.classList.toggle("has-selected", hasDetail);
   if (selection?.kind === "project") {
-    renderOffplanProjectInspector(ctx, selection);
+    renderOffplanProjectInspector(ctx, selection, pane);
   } else if (selection?.kind === "direction") {
-    renderOffplanDirectionInspector(ctx, selection);
+    renderOffplanDirectionInspector(ctx, selection, pane);
+  } else if (selection?.kind === "key_result" && detail) {
+    const inspector = renderOffplanResultInspector(ctx, selection, pane);
+    ctx.setInspector?.(inspector);
   } else if (selection?.kind === "task" && detail) {
-    ctx.setInspector?.(renderOffplanTaskInspector(ctx, selection, pane));
+    const inspector = renderOffplanTaskInspector(ctx, selection, pane);
+    ctx.setInspector?.(inspector);
   } else if (hovered && !ctx.overviewOpen) {
     renderOffplanHoverPreview(ctx, hovered);
   } else {

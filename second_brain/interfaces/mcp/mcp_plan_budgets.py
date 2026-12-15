@@ -302,11 +302,15 @@ def budget_offplan(
 ) -> dict[str, Any]:
     """Page projects and tasks separately so a large single project is still readable."""
     shaped: dict[str, Any] = mcp_compact.compact_offplan_gantt(payload)
-    keys = ("projects", "standaloneTasks", "items", "activeKeyResults", "directions", "activePlans")
+    keys = ("projects", "standaloneTasks", "items", "activeKeyResults", "directions", "activePlans", "standaloneResults")
     if limit is None and not offset and _fits(shaped, max_chars):
         return shaped
     shaped["projects"] = [{k: v for k, v in row.items() if k != "tasks"} for row in shaped["projects"]]
     shaped["tasksInItems"] = True
+    for row in shaped["standaloneResults"]:
+        # A single large result can exceed a page. Its links are pageable via okr_read.
+        row["taskCount"] = len(row.pop("taskIds", ()))
+        row["projectCount"] = len(row.pop("projectIds", ()))
     return budget_columns(shaped, keys, offset=offset, limit=limit or 10, max_chars=max_chars)
 
 

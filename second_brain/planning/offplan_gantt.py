@@ -1,4 +1,4 @@
-"""Virtual Gantt view of active off-plan (outside active plans/OKR) projects and optional standalone tasks."""
+"""Virtual Gantt view of off-plan projects, independent key results and optional standalone tasks."""
 
 from __future__ import annotations
 
@@ -183,7 +183,7 @@ def _collect_active_plans(
     return active_plan_records, active_plan_ids, planned_project_ids, planned_task_ids, closed_plan_task_ids
 
 
-def _collect_active_krs(
+def _collect_results(
     root: Path,
     results_svc: okr_api.KeyResults,
     active_plan_ids: set[str],
@@ -192,7 +192,7 @@ def _collect_active_krs(
     task_rows_by_id: Mapping[str, dict[str, Any]],
     planned_project_ids: set[str],
     planned_task_ids: set[str],
-) -> tuple[list[dict[str, Any]], dict[str, int], dict[str, list[dict[str, Any]]]]:
+) -> tuple[list[dict[str, Any]], dict[str, int], dict[str, list[dict[str, Any]]], list[tuple[Path, Record]]]:
     obj_by_plan: defaultdict[str, list[dict[str, Any]]] = defaultdict(list)
     obj_by_id: dict[str, dict[str, Any]] = {}
     for objective in results_svc.iter_objectives():
@@ -201,9 +201,14 @@ def _collect_active_krs(
         obj_by_id[goal_row["id"]] = goal_row
 
     active_krs: list[dict[str, Any]] = []
+    standalone: list[tuple[Path, Record]] = []
     plan_kr_count: defaultdict[str, int] = defaultdict(int)
-    for _, _, kr_rec, _ in results_svc.entries():
-        goal = obj_by_id.get(kr_rec.get("objective_id") or "")
+    for path, _, kr_rec, _ in results_svc.entries():
+        # A dangling objective reference does not make the result independent.
+        if not kr_rec.get("objective_id"):
+            standalone.append((path, kr_rec))
+            continue
+        goal = obj_by_id.get(kr_rec["objective_id"])
         if not goal or goal["planId"] not in active_plan_ids:
             continue
         plan_id = goal["planId"]
@@ -227,7 +232,71 @@ def _collect_active_krs(
             "direction": goal.get("direction"),
             "revision": kr_rec["revision"],
         })
-    return active_krs, dict(plan_kr_count), dict(obj_by_plan)
+    return active_krs, dict(plan_kr_count), dict(obj_by_plan), standalone
+
+
+def _standalone_results(
+    root: Path,
+    entries: list[tuple[Path, Record]],
+    tasks: Mapping[str, dict[str, Any]],
+    item_ids: set[str],
+    projects: Mapping[str, tuple[Path, Record]],
+    project_cache: dict[str, dict[str, Any]],
+    directions: Mapping[str, dict[str, Any]],
+    direction: str | None,
+    include_completed: bool,
+) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for path, record in entries:
+        ids, _ = plan_core.membership(record["body"], root=root, record=record, card_path=path)
+        task_ids = list(dict.fromkeys(ids))
+        members = [tasks[key] for key in task_ids if key in tasks]
+        project_ids = {t["project"] for t in members if t.get("project")}
+        project_ids.update(p["id"] for p in okr_api.context_projects(root, record, project_cache))
+        linked = [projects[key][1] for key in project_ids if key in projects]
+        hidden = {
+            p["id"] for p in linked
+            if not include_completed and project_status_group(p.get("status")) in ("done", "cancelled")
+        }
+        if linked and len(hidden) == len(linked):
+            continue
+        area = record.get("direction")
+        if direction and direction != area:
+            in_project = any(p["id"] not in hidden and p.get("direction") == direction for p in linked)
+            in_task = any(t.get("project") not in hidden and t.get("direction") == direction for t in members)
+            if not in_project and not in_task:
+                continue
+
+        # Calculate against the entire membership, even when filters hide some task rows.
+        card = {
+            "tasks": [dict(tasks[key]) if key in tasks else {"id": key, "missing": True} for key in task_ids],
+            **okr_api.weight_fields(record, root=root),
+        }
+        okr_api.enrich_card(root, card)
+        start, end = _project_span(None, None, members)
+        result: dict[str, Any] = {
+            "id": record["id"],
+            "title": record["title"],
+            "path": path.relative_to(root).as_posix(),
+            "revision": record["revision"],
+            "objective": record.get("objective"),
+            "direction": area,
+            "directionTitle": directions.get(area or "", {}).get("title"),
+            "projectIds": sorted(project_ids),
+            "taskIds": task_ids,
+            "missingTaskCount": len(task_ids) - len(members),
+            "start": start,
+            "end": end,
+            "progress": {k: card["progress"][k] for k in ("value", "hasEstimates")},
+        }
+        context = [
+            {k: task.get(k) for k in ("id", "title", "start", "due", "forecast", "completed")}
+            for task in members if task["id"] not in item_ids
+        ]
+        if context:
+            result["tasks"] = context
+        rows.append(result)
+    return sorted(rows, key=lambda row: (row["title"].casefold(), row["id"]))
 
 
 def _build_offplan_projects(
@@ -299,7 +368,7 @@ def _build_offplan_projects(
 
 
 class OffplanGantt:
-    """Aggregate active projects (and optional standalone tasks) outside every active plan/OKR."""
+    """Aggregate off-plan projects and tasks alongside results with no parent objective."""
 
     def __init__(self, root: Path | str) -> None:
         self.planning = planning.Planning(root)
@@ -327,7 +396,7 @@ class OffplanGantt:
             active_plan_records, active_plan_ids, planned_project_ids, planned_task_ids, closed_plan_task_ids = (
                 _collect_active_plans(self.root, self.planning, project_cache, task_rows_by_id)
             )
-            active_krs, plan_kr_count, obj_by_plan = _collect_active_krs(
+            active_krs, plan_kr_count, obj_by_plan, independent = _collect_results(
                 self.root,
                 self.results,
                 active_plan_ids,
@@ -381,6 +450,10 @@ class OffplanGantt:
             for row in all_view_items:
                 if row.get("direction") and not row.get("directionTitle"):
                     row["directionTitle"] = directions.get(row["direction"], {}).get("title")
+            standalone_results = _standalone_results(
+                self.root, independent, task_rows_by_id, {item["id"] for item in all_view_items},
+                all_projects, project_cache, directions, direction, include_completed,
+            )
 
             return {
                 "scope": "offplan",
@@ -398,9 +471,11 @@ class OffplanGantt:
                     "completedProjectCount": completed_project_count,
                     "offplanTaskCount": sum(p["visibleTaskCount"] for p in offplan_projects),
                     "standaloneTaskCount": len(standalone_all),
+                    "standaloneResultCount": len(standalone_results),
                     "includedStandaloneCount": len(included_standalone),
                 },
                 "projects": offplan_projects,
+                "standaloneResults": standalone_results,
                 "standaloneTasks": included_standalone,
                 "items": all_view_items,
             }

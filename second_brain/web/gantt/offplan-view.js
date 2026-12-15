@@ -60,6 +60,7 @@ function createOffplanIntro(ctx) {
     ? counted(projCands, [uiText("кандидат в проект"), uiText("кандидата в проекты"), uiText("кандидатов в проекты")])
       + " · " + counted(okrCands, [uiText("кандидат в КР"), uiText("кандидата в КР"), uiText("кандидатов в КР")])
     : counted(data.summary?.offplanProjectCount || 0, [uiText("внеплановый проект"), uiText("внеплановых проекта"), uiText("внеплановых проектов")])
+      + (data.standaloneResults?.length ? " · " + data.standaloneResults.length + " " + uiText("КР") : "")
       + " · " + counted(data.summary?.offplanTaskCount || 0, [uiText("работа"), uiText("работы"), uiText("работ")]);
   const total = node("span", "gantt-total", totalText);
   const titleLine = node("div", "gantt-title-line");
@@ -78,6 +79,8 @@ function createOffplanIntro(ctx) {
 
   const headActions = node("div", "gantt-head-actions");
   headActions.append(shareControls.copyLinkButton, disclosure);
+  const newHref = "#new/project" + (state.selectedDirection ? "?" + new URLSearchParams({direction: state.selectedDirection}) : "");
+  headActions.append(link(uiText("+ Проект"), newHref, "gantt-tool gantt-tool-accent"));
   const heading = node("div", "gantt-heading");
   heading.append(titleLine, headActions);
 
