@@ -144,7 +144,8 @@ class OverviewPageTests(unittest.TestCase):
         self.assertTrue(self.cli("--folders")["items"])
         shell = self.get("/")
         self.assertNotIn('data-page="plans"', shell)
-        for route in ("overview", "inbox", "activity", "records", "people", "map"):
+        self.assertNotIn('data-page="gateway"', shell)
+        for route in ("overview", "inbox", "activity", "records", "environments", "people", "map"):
             with self.subTest(route=route):
                 self.assertIn(f'href="#{route}"', shell)
         self.assertIn('href="/about.html"', shell)
@@ -239,6 +240,15 @@ class OverviewPageTests(unittest.TestCase):
     def test_back_from_source_and_gantt_restores_filtered_list(self):
         body = "\n".join(f"Проверка {i}" for i in range(150))
         project = storage.read_record(storage.create(self.root, "project", "Маяк", body))
+        planning = Planning(self.root)
+        task = planning.create_task("Собрать стенд", project=project["id"])
+        for title in ("Загрузить данные", "Проверить сценарий"):
+            planning.create_task(title, project=project["id"])
+        chart = Gantt(self.root)
+        task = chart.edit({"id": task["id"], "revision": task["revision"], "actor": "manual",
+                           "field": "brief", "text": "Стенд готов. • Сделано — проверили доступ; загрузили данные • Дальше — запустить тест"})
+        chart.edit({"id": task["id"], "revision": task["revision"], "actor": "manual",
+                    "field": "latest", "date": "2026-12-14", "text": "14.12.26. Стенд готов. • Решение — начать проверку"})
         storage.create(self.root, "project", "Кедр")
         with TemporaryDirectory() as profile:
             self.browser_html("record/" + project["id"] + "?line=110", profile, "workspace-back.mjs")

@@ -1,6 +1,6 @@
 import {uiText} from "../shared/i18n.js";
 import {node, button, link, notice, recordURL} from "../shared/dom.js";
-import {environmentsURL, newEnvironmentURL, environmentKeys, referenceText, userAliases} from "../shared/environment.js";
+import {environmentNav, environmentsURL, newEnvironmentURL, environmentKeys, referenceText, userAliases} from "../shared/environment.js";
 import {recordDocument} from "../shared/record-document.js";
 import {openPrompt} from "./question.js";
 import {contextStates, sourceProse} from "./source-context.js";
@@ -209,10 +209,11 @@ function tabs(record, panel, api, requested) {
   choose(panes.some(([id]) => id === requested) ? requested : count ? "saved" : "sources");
 }
 
-export function showEnvironment(record, {api}, params, header, panel, meta, full) {
+export function showEnvironment(record, {api, nested}, params, header, panel, meta, full) {
   const info = record.environment || record.analysis;
   for (const warning of info?.warnings || record.warnings || []) panel.append(notice(warning));
   if (!info) return false;
+  if (!nested) header.after(environmentNav("environments"));
   const back = recordURL(record.id);
   if (full) {
     meta.prepend(link(uiText("К карточке"), back, "text-link"));

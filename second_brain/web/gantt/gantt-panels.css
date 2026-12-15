@@ -57,15 +57,16 @@
 .gantt-schedule-history article { margin-top: 6px; padding-top: 7px; border-top: 1px solid var(--work-stroke); }
 .gantt-schedule-history p { margin: 4px 0; }
 .gantt-summary-text, .gantt-event-text { margin: 9px 0; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
-.gantt-summary-text { font-weight: 550; font-size: 15px; }
+.gantt-summary-text { font-size: 15px; }
 .gantt-event-text { font-size: 14px; }
 .gantt-events { min-width: 0; }
 .gantt-event { border-top: 1px solid var(--work-stroke); padding-top: 8px; margin-top: 10px; }
 .gantt-event-head { justify-content: flex-start; flex-wrap: wrap; gap: 3px 8px; font-size: 12px; }
 .gantt-event-head .gantt-action { margin-left: auto; font-size: 12px; }
-.gantt-evidence { display: grid; gap: 6px; }
+.gantt-evidence, .gantt-detail-place .project-sources { display: flex; flex-wrap: wrap; gap: 5px 14px; }
+.gantt-evidence details[open], .gantt-detail-place .project-source[open] { flex-basis: 100%; }
 .gantt-evidence details, .gantt-edit-sources { font-size: 12px; overflow-wrap: anywhere; }
-.gantt-evidence summary { color: var(--forest); }
+.gantt-evidence summary, .gantt-detail-place .project-source summary { color: var(--forest); }
 .gantt-evidence blockquote { padding-left: 9px; border-left: 2px solid var(--border-strong); margin: 6px 0; }
 .gantt-evidence a { display: inline-block; margin: 3px 12px 0 0; }
 .gantt-form [hidden] { display: none; }
@@ -191,6 +192,13 @@
 .gantt-obsidian-chip:hover { background: var(--surface-hover); border-color: var(--work-moss); }
 .gantt-inspector .gantt-close { width: 25px; height: 25px; line-height: 1; }
 .gantt-inspector .gantt-action { font-size: 12px; font-weight: 550; padding-block: 3px; }
+.gantt-detail-place .project-updates { margin-block: 8px; }
+.gantt-detail-place .project-updates-heading { justify-content: space-between; }
+.gantt-detail-place .project-updates .work-heading { font: 650 14px/1.4 var(--sans); }
+.gantt-detail-place .project-updates :is(.text-link, .project-event-date, .project-source, small) { font-size: 12px; }
+.gantt-detail-place .project-source { margin-block: 0; }
+.gantt-detail-place .project-event-list > li { padding: 9px 0; border-left: 0; border-top: 1px solid var(--work-stroke); }
+.gantt-detail-place .project-updates .record-prose,
 .gantt-inspector :is(.gantt-summary-text, .gantt-event-text) {
   font: 400 13px/1.45 var(--sans);
   margin: 7px 0;
@@ -200,20 +208,20 @@
 .gantt-inspector :is(.gantt-summary-text, .gantt-event-text) :is(p, dd, li, blockquote) { white-space: pre-line; }
 .gantt-inspector :is(.gantt-summary-text, .gantt-event-text) :is(ul, ol) { padding-inline-start: 1.4em; }
 .gantt-inspector :is(.gantt-summary-text, .gantt-event-text) pre { white-space: pre-wrap; }
-.gantt-summary-text > p:first-child { font-weight: 600; }
+.project-brief .record-prose > p:first-child, .gantt-summary-text > p:first-child { font-weight: 600; }
 .gantt-reading-fields {
   display: grid;
   grid-template-columns: fit-content(33%) minmax(0, 1fr);
   gap: 5px 12px;
   margin: 8px 0;
 }
-.gantt-reading-fields dt { font-weight: 600; color: var(--inspector-muted); }
+.gantt-reading-fields dt { font-weight: 600; color: var(--muted); }
 .gantt-reading-fields dd { margin: 0; }
 .gantt-reading-fields .gantt-reading-risk { color: var(--warn); }
 .gantt-reading-fields .gantt-reading-decision { color: var(--milestone); }
-.gantt-inspector .gantt-reading-fields .gantt-reading-items { margin: 0; padding-inline-start: 1.2em; }
-.gantt-reading-items li + li { margin-block-start: 2px; }
-.gantt-reading-items li::marker { content: "– "; color: var(--inspector-muted); }
+:is(.gantt-inspector, .record-prose) .gantt-reading-fields .gantt-reading-items { margin: 0; padding-inline-start: 1.2em; }
+.gantt-reading-fields .gantt-reading-items li + li { margin-block-start: 2px; }
+.gantt-reading-items li::marker { content: "– "; color: var(--muted); }
 .gantt-event { margin: 0; padding: 9px 0; border-color: var(--inspector-line); }
 .gantt-event:last-child { padding-bottom: 1px; }
 .gantt-event-kind::first-letter { text-transform: uppercase; }

@@ -134,6 +134,9 @@ export function mountWorkspaceChrome(main, {api, go, render}) {
   return {
     closeNavigation,
     updateBack,
-    syncNav: nav => syncActiveNav(sectionPicker, navigation, nav)
+    syncNav(nav) {
+      syncActiveNav(sectionPicker, navigation, nav);
+      updateBack(nav);
+    }
   };
 }

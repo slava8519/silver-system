@@ -59,10 +59,39 @@ try {
   await evaluate("document.querySelector('a[href^=\u0022#project-gantt/\u0022]').click()");
   await ready(".gantt-heading");
   assert.equal(await evaluate("document.querySelector('.gantt-context-toggle').textContent"), "About the project");
-  for (const width of [390, 1440]) {
-    await command("Emulation.setDeviceMetricsOverride", {width, height:750, deviceScaleFactor:1, mobile:false});
+  for (const [width, height] of [[390, 750], [390, 340], [1440, 750]]) {
+    await command("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor:1, mobile:false});
     assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth"), "English Gantt fits at " + width);
+    const layout = await evaluate(`(() => {
+      const board = document.querySelector(".gantt-board");
+      const sheet = board.querySelector(".gantt-chart-sheet");
+      const grid = sheet.querySelector(".gantt-grid");
+      const lane = grid.querySelector("tbody tr:last-child .gantt-lane");
+      const tail = getComputedStyle(lane, "::after");
+      const tools = document.querySelector(".gantt-add-milestone").getBoundingClientRect();
+      const dates = document.querySelector(".gantt-time-group").getBoundingClientRect();
+      return {
+        overlap: tools.right > dates.left && tools.bottom > dates.top,
+        rows: grid.tBodies[0].rows.length,
+        closed: parseFloat(getComputedStyle(lane.parentElement).borderBottomWidth) > 0,
+        aligned: tail.backgroundImage === getComputedStyle(lane).backgroundImage && tail.pointerEvents === "none",
+        viewport: board.clientHeight, scroll: board.scrollHeight, sheet: sheet.offsetHeight, grid: grid.offsetHeight
+      };
+    })()`);
+    assert.equal(layout.rows, 4, "Only the project and its three tasks are rows");
+    assert.equal(layout.overlap, false, "The calendar controls leave room for the work actions");
+    assert.ok(layout.closed && layout.aligned, "The final rule separates the rows from the non-interactive calendar grid");
+    assert.equal(layout.grid > layout.viewport, height === 340);
+    assert.ok(Math.abs(layout.sheet - Math.max(layout.grid, layout.viewport)) <= 1, JSON.stringify(layout));
+    assert.ok(Math.abs(layout.scroll - layout.sheet) <= 1, "The grid must not add blank scroll space");
   }
+  await evaluate(`[...document.querySelectorAll(".gantt-task")].find(b => b.textContent.includes("Собрать стенд")).click()`);
+  await ready(".gantt-history .gantt-reading-fields");
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll(".gantt-inspector .gantt-reading-fields dt")].map(dt => dt.textContent)`),
+    ["Сделано", "Дальше", "Решение"]);
+  assert.equal(await evaluate('document.querySelectorAll(".gantt-brief .gantt-reading-items li").length'), 2);
+  assert.equal(await evaluate('document.querySelector(".gantt-event time").dateTime'), "2026-12-14");
+  assert.equal(await evaluate('document.querySelector(".gantt-event-text p").textContent'), "Стенд готов.");
   assert.deepEqual(diagnostics, []);
 } finally {
   await close();

@@ -24,7 +24,7 @@ test("connection filter matches exact environment keys and never selects an unre
   assert.equal(connectionsFor(sources, []).selected, undefined);
   assert.equal(connectionsFor(sources, ["logs"]).selected.id, "logs");
   assert.equal(parentView("#gateway?source=logs"), "#gateway");
-  assert.equal(parentView("#gateway"), "#overview");
+  assert.equal(parentView("#gateway"), "#environments");
 });
 
 test("gateway prompts only include validated keys, specific checks, and read-only planning", () => {
@@ -70,6 +70,8 @@ test("gateway page reads local summaries only, binds requests to the vault, and 
       return {id:"unrelated"};
     };
     await gatewayPage(view, new URLSearchParams(), api);
+    assert.equal(view.querySelector(".environment-nav [aria-current]").href, "#gateway");
+    assert.ok(view.querySelector('.environment-nav a[href="#environments"]'));
     assert.match(view.textContent, /Один вход для всех MCP/);
     assert.equal(view.querySelector(".gateway-activity"), null);
     state = status;

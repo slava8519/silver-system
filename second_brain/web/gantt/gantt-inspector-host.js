@@ -54,7 +54,7 @@ export function renderProjectContextFacts(ui, {plan, id, vault, projectFacts, pr
   projectUpdates.replaceChildren();
   if (updates?.brief?.text || updates?.total || updates?.warnings?.length) {
     const project = {...plan.project, vaultName: vault, projectUpdates: {...updates, events: updates.events.slice(0, 1)}};
-    projectUpdates.append(node("summary", "text-link", uiText("Коротко о проекте")), projectUpdatesPanel(ui, project));
+    projectUpdates.append(node("summary", "text-link", uiText("Коротко о проекте")), projectUpdatesPanel(ui, project, undefined, {compact:true}));
   }
   projectUpdates.hidden = !projectUpdates.childElementCount;
 }
@@ -81,7 +81,7 @@ function renderProjectInspector(ctx) {
   const title = node("h2", "", detail.title); title.tabIndex = -1;
   header.append(title, close);
   project.append(header, projectUpdatesPanel(ui, {...detail, vaultName: vault},
-    presenting ? undefined : () => refreshAfterEdit(uiText("Сводка проекта сохранена."))));
+    presenting ? undefined : () => refreshAfterEdit(uiText("Сводка проекта сохранена.")), {compact:true}));
   detailPlace.replaceChildren(project);
 }
 

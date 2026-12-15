@@ -42,7 +42,9 @@ Before selecting a row, expand **Plan overview** under the chart to see the next
 
 Focus a row title and press **Enter** or **Space** to move to its detail heading. **Esc** in the panel returns focus to the row. Use **↑** and **↓** on row titles to inspect adjacent rows.
 
-The summary displays its opening statement and labeled fields separately. Each history entry shows its recorded date, author and evidence. Expand a reference to read the quotation and source line. **Edit**, **Add**, **Correct** and **Edit dates** open a full-workspace dialog identifying the selected item. Preview shows the Markdown formatting for summaries and events. Saving or cancelling returns to the selected row. In the underlying Markdown, task events are stored under the heading `Последнее`.
+Project, plan and off-plan Gantts use the same formatting for summaries and history. For example, `Ready to test. • Done: restored the database; checked access • Next: rerun the test` shows the outcome followed by two completed items and a next step. Labels with a dash such as “Next — …” work too. The editor opens the original wording.
+
+Each history entry shows its recorded date, author and evidence. When the body starts with the same date as the header, the panel shows it once. Expand a reference to read the quotation and source line. **Edit**, **Add**, **Correct** and **Edit dates** open a full-workspace dialog identifying the selected item. Preview shows the Markdown formatting for summaries and events. Saving or cancelling returns to the selected row. In the underlying Markdown, task events are stored under the heading `Последнее`.
 
 ### Summaries and history for an objective or KR
 

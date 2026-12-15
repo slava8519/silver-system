@@ -104,6 +104,7 @@ export function textForm(ctx, field, entry, trigger) {
   const text = node("textarea");
   text.name = "text"; text.value = entry?.text || "";
   text.required = field === "latest";
+  if (field === "brief") text.placeholder = uiText("Итог. • Сделано: … • Дальше: …");
   form.append(markdownEditor(ui, text, {
     label: field === "brief" ? uiText("Коротко") : uiText("Текст события"),
     minHeading: 3,

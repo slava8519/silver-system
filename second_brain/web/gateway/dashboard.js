@@ -1,6 +1,6 @@
 import {uiText, uiLocale} from "../shared/i18n.js";
 import {node, button, labelled, link, option, notice, pageHead, recordURL, svgIcon} from "../shared/dom.js";
-import {environmentsURL, environmentKeys} from "../shared/environment.js";
+import {environmentNav, environmentKeys} from "../shared/environment.js";
 import {showToast} from "../shared/toast.js";
 import {preparePlan, confirmToggle, validSourceKey} from "./actions.js";
 import {access, activity, badge, groupLimits, journal, permissions} from "./status.js";
@@ -124,15 +124,14 @@ function draw(view, state, context) {
   update.prepend(svgIcon(["M13 8a5 5 0 1 1-1.6-3.7L13 6", "M13 2v4H9"], 16, "gateway-icon"));
   const actions = [update];
   if (state.configured) actions.push(setup);
-  const header = pageHead(vault.name, uiText("Подключения"), ...actions);
+  const header = pageHead(vault.name, uiText("Окружения"), ...actions);
   const meta = node("div", "gateway-meta");
-  meta.append(link(uiText("Окружения"), environmentsURL(), "text-link"));
   if (state.configured) {
     meta.append(node("strong", "", uiText("Профиль · ") + state.profile),
       node("span", "", uiText("Обновлено в ") + new Date().toLocaleTimeString(uiLocale, {hour12:false})));
   }
   const alert = node("div", "gateway-alert");
-  view.replaceChildren(header, meta, alert);
+  view.replaceChildren(header, environmentNav("gateway"), meta, alert);
   if (record) view.append(scopePanel(record, missing));
   if (!state.configured) {
     view.append(firstRun(setup, context, state.bindingRequired));

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {installDOM, makeUI} from "./helpers/dom-fake.mjs";
 import {isEnvironment, isAnalysis, userAliases, environmentsURL, newEnvironmentURL} from "../second_brain/web/shared/environment.js";
-import {recordsPage} from "../second_brain/web/app/records-page.js";
+import {environmentCatalog, recordsPage} from "../second_brain/web/app/records-page.js";
 import {recordPage} from "../second_brain/web/app/record-page.js";
 import {parentView} from "../second_brain/web/app/workspace-navigation.js";
 import {mountCommandPalette, quickCommands, searchResultRoute} from "../second_brain/web/app/command-palette.js";
@@ -35,7 +35,8 @@ function fixture(doc, records, openRecord = () => {}) {
   const byId = new Map(data.records.map(record => [record.id, record]));
   const show = hash => {
     main.replaceChildren();
-    return recordsPage(main, {data, directions, byId, openRecord}, new URLSearchParams(hash.split("?")[1]));
+    const render = hash.startsWith("#environments") ? environmentCatalog : recordsPage;
+    return render(main, {data, directions, byId, openRecord}, new URLSearchParams(hash.split("?")[1]));
   };
   return {main, show};
 }
@@ -50,6 +51,13 @@ test("only notes with a single exact role participate and reserved aliases survi
   for (const item of [...decoys, {type:"note", aliases:"environment/v1"}, null]) assert.equal(isEnvironment(item), false);
   assert.equal(newEnvironmentURL("a & b", "p+1"), "#new/environment?direction=a+%26+b&project=p%2B1");
   assert.equal(parentView(newEnvironmentURL("it", shop.id)), environmentsURL("it"));
+  assert.equal(parentView("#new/analysis?environment=n%2F1"), "#record/n%2F1");
+  assert.equal(environmentsURL(), "#environments");
+  assert.equal(parentView("#environments"), "#overview");
+  assert.equal(parentView("#environments?id=a%2Bb"), "#environments");
+  assert.equal(parentView("#record/shop", "environments"), "#environments");
+  assert.equal(parentView("#record/shop?view=full", "environments"), "#record/shop");
+  assert.equal(environmentsURL("i & t", {q:"a+b", page:2, id:"n/1"}), "#environments?direction=i+%26+t&q=a%2Bb&page=2&id=n%2F1");
   assert.equal(parentView(environmentsURL("it") + "&id=shop"), environmentsURL("it"));
   assert.equal(parentView("#records?view=compare"), "#records");
 });
@@ -65,8 +73,12 @@ test("environment catalog keeps name, direction and stable ID in sync without re
     await show("#records");
     assert.equal(main.querySelectorAll(".record-row").length, 10);
     assert.ok(main.querySelector('a[href="#records?view=compare"]'));
+    assert.equal(main.querySelector('a[href="#environments"]'), null);
     await show(environmentsURL());
+    assert.equal(main.querySelector(".environment-nav [aria-current]").href, "#environments");
+    assert.ok(main.querySelector('.environment-nav a[href="#gateway"]'));
     assert.equal(main.querySelectorAll(".environment-row").length, 3);
+    assert.equal(main.querySelector(".environment-row").href, "#environments?id=shop");
     const search = main.querySelector("input");
     search.value = "сверка";
     search.dispatch("input");
@@ -99,7 +111,9 @@ test("empty, ambiguous, paged and changing catalogs never reuse another environm
   try {
     const empty = fixture(doc, decoys);
     await empty.show(environmentsURL());
-    assert.match(empty.main.textAll(), /Соберите источники/);
+    assert.match(empty.main.textAll(), /Окружений пока нет/);
+    assert.equal(empty.main.querySelector(".environment-picker"), null);
+    assert.ok(empty.main.querySelector('.environment-nav a[href="#gateway"]'));
     assert.equal(empty.main.querySelector(".button-primary").href, "#new/environment");
     assert.ok(empty.main.querySelector('a[href="#records?view=compare"]'));
     const repeated = Array.from({length: 42}, (_, n) => note("id" + n, "Совпадение", "personal"));
@@ -107,7 +121,7 @@ test("empty, ambiguous, paged and changing catalogs never reuse another environm
     const {main, show} = fixture(doc, repeated, (host, id) => new Promise(resolve => {
       finish = () => { host.textContent = "late " + id; resolve(); };
     }));
-    const loading = show(environmentsURL() + "&id=id21");
+    const loading = show(environmentsURL("", {id:"id21"}));
     assert.match(getHash(), /page=2&id=id21/);
     assert.equal(main.querySelector(".environment-row .record-path").textContent, "Notes/id20.md");
     const search = main.querySelector("input");

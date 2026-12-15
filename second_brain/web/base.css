@@ -275,9 +275,13 @@ a.back-link:hover { text-decoration: underline; }
 .project-updates { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,17rem),1fr)); gap: 18px 36px; margin-block: 18px; overflow-wrap: anywhere; }
 .project-updates .work-heading { font-size: 23px; margin: 0 0 6px; }
 .project-updates-heading { display: flex; gap: 12px; align-items: baseline; }
+.project-update-meta { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; }
+.project-updates button.text-link {
+  background: transparent; padding: 3px 0; border: 0; text-decoration-line: underline;
+}
 .project-updates p { margin-block: 4px 8px; }
 .project-event-list { list-style: none; padding: 0; margin: 0 0 8px; }
-.project-event-list li { padding: 5px 0 9px 13px; border-left: 2px solid var(--work-stroke); }
+.project-event-list > li { padding: 5px 0 9px 13px; border-left: 2px solid var(--work-stroke); }
 .stream-desk-list { list-style: none; padding: 0; margin: 0 0 10px; display: grid; gap: 8px; }
 .stream-desk-item { padding: 6px 0 6px 12px; border-left: 2px solid var(--forest); }
 .stream-desk-row { display: flex; gap: 10px; justify-content: space-between; align-items: baseline; flex-wrap: wrap; }

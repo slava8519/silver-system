@@ -1,9 +1,8 @@
 import {uiText} from "../shared/i18n.js";
-import {workEvents} from "./gantt-work-events.js";
-import {dateText} from "./gantt-axis.js";
+import {eventCard, workEvents} from "./gantt-work-events.js";
 import {dependencySection, scenarioForm} from "./gantt-dependencies.js";
-import {inspectorText} from "./gantt-detail-text.js";
-import {appendGroupFacts, appendParticipationScope, appendTaskFacts, authorText, byline, cardLinks, evidence} from "./gantt-detail-facts.js";
+import {authorText, byline, inspectorText} from "./gantt-detail-text.js";
+import {appendGroupFacts, appendParticipationScope, appendTaskFacts, cardLinks, evidence} from "./gantt-detail-facts.js";
 import {dateForm, formActions, openInspectorForm, readinessForm, refreshInspector, textForm} from "./gantt-detail-forms.js";
 
 function createBriefPane(ui, {task, root, readOnly, prose, onEditBrief}) {
@@ -23,23 +22,7 @@ function createBriefPane(ui, {task, root, readOnly, prose, onEditBrief}) {
   return brief;
 }
 
-function createEventCard(ui, {item, root, readOnly, prose, onEditEvent}) {
-  const {node, button} = ui;
-  const article = node("article", "gantt-event");
-  const meta = node("div", "gantt-event-head");
-  const operation = /^(сводка|прогноз|готовность|заметка|старт|план|риск(?: снят)?|зависимость) · /i.exec(item.text);
-  if (operation) meta.append(node("strong", "gantt-event-kind", operation[1]));
-  const date = node(item.date ? "time" : "span", "gantt-event-date", dateText(item.date));
-  if (item.date) date.dateTime = item.date;
-  meta.append(date);
-  const author = authorText(item);
-  if (author) meta.append(node("span", "gantt-byline", author));
-  if (!readOnly) meta.append(button(uiText("Исправить"), "gantt-action", event => onEditEvent(item, event.currentTarget)));
-  article.append(meta, prose(item.text.slice(operation?.[0].length || 0), "gantt-event-text", !!operation), evidence(ui, root, item));
-  return article;
-}
-
-function createHistoryPane(ui, {task, group, root, readOnly, journal, settings, markdownLink, prose, onAddEvent, onEditEvent}) {
+function createHistoryPane(ui, {task, group, root, readOnly, journal, settings, markdownLink, onAddEvent, onEditEvent}) {
   const {node, button, notice} = ui;
   const latest = node("div", "gantt-pane gantt-history");
   const latestHead = node("div", "gantt-pane-heading");
@@ -48,7 +31,10 @@ function createHistoryPane(ui, {task, group, root, readOnly, journal, settings, 
   latest.append(latestHead);
   const events = node("div", "gantt-events");
   latest.append(events);
-  const renderCard = item => createEventCard(ui, {item, root, readOnly, prose, onEditEvent});
+  const display = {markdownLink, authorText, evidence: entry => evidence(ui, root, entry)};
+  const renderCard = item => eventCard(ui, item, {
+    ...display, path: task.textPath || task.path, onEditEvent: readOnly ? null : onEditEvent,
+  });
   events.append(...task.latest.map(renderCard));
   let shown = task.latest.length;
   if (shown < task.latestTotal) {
@@ -78,9 +64,7 @@ function createHistoryPane(ui, {task, group, root, readOnly, journal, settings, 
       load: journal.workEvents,
       open: task.latestTotal === 0,
       selectMember: settings.selectMember,
-      evidence: entry => evidence(ui, root, entry),
-      markdownLink,
-      authorText,
+      ...display,
     }));
   }
   return latest;
@@ -144,7 +128,7 @@ export function rowInspector(ui, settings) {
   identity.append(facts);
   const scope = [row?.directionTitle, row?.projectTitle].filter(Boolean).join(" / ");
   if (milestone || scope) facts.append(node("p", "gantt-context", [milestone ? uiText("Веха") : "", scope].filter(Boolean).join(" · ")));
-  const prose = (text, style, journalEntry) => inspectorText(ui, style, text, task.textPath || task.path, markdownLink, journalEntry);
+  const prose = (text, style) => inspectorText(ui, style, text, task.textPath || task.path, markdownLink);
   const cardActions = node("div", "work-tools");
   if (task.path && task.stored !== false) cardActions.append(markdownLink(readOnly ? uiText("Открыть снимок в Obsidian ↗") : uiText("Открыть карточку в Obsidian ↗"), task.path));
   if (!readOnly && group?.kind !== "group") cardActions.append(link(uiText("Показать связи"), "#map?" + new URLSearchParams({id: task.id}), "text-link"));
@@ -182,7 +166,7 @@ export function rowInspector(ui, settings) {
     onEditBrief: trigger => textForm(formCtx, "brief", task.brief, trigger),
   });
   const latest = createHistoryPane(ui, {
-    task, group, root, readOnly, journal, settings, markdownLink, prose,
+    task, group, root, readOnly, journal, settings, markdownLink,
     onAddEvent: trigger => textForm(formCtx, "latest", null, trigger),
     onEditEvent: (item, trigger) => textForm(formCtx, "latest", item, trigger),
   });

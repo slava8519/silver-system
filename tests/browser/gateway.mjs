@@ -67,7 +67,8 @@ try {
   assert.equal(await evaluate("document.querySelector('[data-action=toggle-access]').textContent"), "Возобновить");
   await command("Page.navigate", {url:new URL("/en/#gateway?source=code", url).href});
   await until("document.querySelector('[data-action=toggle-access]')?.textContent === 'Resume'");
-  assert.equal(await evaluate("document.querySelector('nav [aria-current=page]').textContent"), "Connections");
+  assert.equal(await evaluate("document.querySelector('#workspace-nav [aria-current=page]').textContent"), "Environments");
+  assert.equal(await evaluate("document.querySelector('.environment-nav [aria-current=page]').textContent"), "Connections");
   await viewport(360, 760);
   await click(toggle);
   await click("dialog .button-primary");

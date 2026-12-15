@@ -1,5 +1,5 @@
 import {uiText} from "../shared/i18n.js";
-import {recordDocument} from "../shared/record-document.js";
+import {updateDocument} from "../shared/update-document.js";
 import {formatProjectStatus, projectStatusGroup} from "../shared/project-status.js";
 import {dateText, dayOf, progressText, timelineDates} from "./gantt-axis.js";
 import {cardLinks, rowInspector} from "./gantt-detail.js";
@@ -75,7 +75,7 @@ function appendPreviewBrief(ui, container, record, text) {
     return;
   }
   const briefBox = node("div", "offplan-preview-brief");
-  briefBox.append(recordDocument(record || {}, text, ui));
+  briefBox.append(updateDocument(record || {}, text, ui));
   container.append(briefBox);
 }
 
@@ -239,7 +239,7 @@ function renderOffplanProjectInspector(ctx, selection) {
 
   const updatesPane = node("div", "gantt-pane offplan-project-updates");
   if (detail?.projectUpdates) {
-    updatesPane.append(projectUpdatesPanel(ui, {...detail, vaultName: data.name}, () => onReload(false, uiText("Сводка проекта сохранена."))));
+    updatesPane.append(projectUpdatesPanel(ui, {...detail, vaultName: data.name}, () => onReload(false, uiText("Сводка проекта сохранена.")), {compact:true}));
   } else if (proj.brief) {
     appendPreviewBrief(ui, updatesPane, proj, proj.brief);
   }
@@ -287,7 +287,7 @@ function renderOffplanDirectionInspector(ctx, selection) {
     panel.append(listWrap);
   }
   if (detail?.projectUpdates) {
-    panel.append(projectUpdatesPanel(ui, {...detail, type: "direction", vaultName: data.name}, () => onReload(false, uiText("Сводка сохранена."))));
+    panel.append(projectUpdatesPanel(ui, {...detail, type: "direction", vaultName: data.name}, () => onReload(false, uiText("Сводка сохранена.")), {compact:true}));
   }
   detailPlace.replaceChildren(panel);
 }
