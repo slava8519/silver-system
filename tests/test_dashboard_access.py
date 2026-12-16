@@ -16,6 +16,17 @@ from second_brain.interfaces.web import webserver, work_control
 from second_brain.mcp_server import SecondBrainMCPServer
 
 
+class DashboardBinding(unittest.TestCase):
+    def test_loopback_startup_does_not_wait_for_reverse_dns(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = storage.initialize(Path(folder) / "Vault")
+            with patch.object(socket, "getfqdn", side_effect=AssertionError("unexpected DNS lookup")):
+                with webserver.server(root, port=0) as httpd:
+                    self.assertGreater(httpd.server_port, 0)
+                    self.assertEqual(httpd.server_name, "127.0.0.1")
+                    self.assertEqual(httpd.socket.getsockname(), (httpd.server_name, httpd.server_port))
+
+
 class DashboardAccess(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()

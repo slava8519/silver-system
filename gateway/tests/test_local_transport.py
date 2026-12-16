@@ -195,17 +195,20 @@ class LocalTransportTests(unittest.IsolatedAsyncioTestCase):
     async def test_same_vault_keeps_standalone_and_different_gateway_homes_separate(self) -> None:
         home = self.base / "other"
         api.publish(home, self.vault, self.manifest)
-        session = api.local_open(home, self.revision, "daily")
-        self.addCleanup(api.local_close, home, session)
         direct = Stdio()
         await direct.start(self.vault, self.home)
         self.addAsyncCleanup(direct.close)
         standalone = (await direct.invoke("open_web", {}))["structuredContent"]
-        async with self.connection(web_port=standalone["port"]) as first:
+        # These bare transports have no Daily.verify to renew their grants.
+        async with self.connection(web_port=standalone["port"],
+                                   verify=lambda: api.local_heartbeat(self.home, self.session)) as first:
             web = (await first.call("open_web", {}, Mock()))["structuredContent"]
             self.assertTrue(web["portFallback"])
+            session = api.local_open(home, self.revision, "daily")
+            self.addCleanup(api.local_close, home, session)
             async with local.LocalSession(home, self.vault, self.revision, self.tools,
-                                          session=session, web_port=web["port"]) as second:
+                                          session=session, web_port=web["port"],
+                                          verify=lambda: api.local_heartbeat(home, session)) as second:
                 isolated = (await second.call("open_web", {}, Mock()))["structuredContent"]
                 self.assertTrue(isolated["portFallback"])
                 self.assertEqual(len({standalone["origin"], web["origin"], isolated["origin"]}), 3)

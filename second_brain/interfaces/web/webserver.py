@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import socket
+from socketserver import TCPServer
 import sqlite3
 import threading
 from typing import Any
@@ -44,6 +45,13 @@ class VaultHTTPServer(ThreadingHTTPServer):
     connections: set[socket.socket]
     connection_lock: threading.Lock
     draining: bool = False
+
+    def server_bind(self) -> None:
+        # HTTPServer resolves the host name synchronously. The dashboard only
+        # needs the literal loopback address and the port assigned by the OS.
+        TCPServer.server_bind(self)
+        self.server_name = str(self.server_address[0])
+        self.server_port = self.server_address[1]
 
     def process_request(self, request: socket.socket | tuple[bytes, socket.socket], client_address: Any) -> None:
         if isinstance(request, socket.socket):
