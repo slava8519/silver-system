@@ -14,7 +14,7 @@ from ..core.api import ConflictError
 from . import catalog, ledger
 from .local_state import LOCAL, maintain_local
 from .local_status import local_snapshot
-from .store import binding_current, profile, transaction, vault_key
+from .store import binding_current, device_upgrade, profile, transaction, vault_key
 
 _CONFLICT = "Настройки подключений изменились или недоступны. Обновите список."
 _INVALID = "Проверьте источник, состояние и версию подключений."
@@ -59,13 +59,15 @@ def _snapshot(db: sqlite3.Connection, manifest: dict[str, Any], revision: str) -
 
 def status(
     home: Path, root: Path, *, include_active: bool = False, include_binding: bool = False,
+    previous_device: int | None = None,
 ) -> dict[str, Any]:
     """Keep the CLI's lock digest and the dashboard state in one vault-scoped snapshot."""
     try:
         with transaction(home) as db:
             vault, revision, manifest = profile(db)
-            if vault == vault_key(root):
-                bound = binding_current(db, vault)
+            current = previous_device is None and vault == vault_key(root)
+            if current or (include_active and device_upgrade(db, root, vault, previous_device)):
+                bound = current and binding_current(db, vault)
                 if bound or include_active:
                     report = _snapshot(db, manifest, revision)
                     if include_active:

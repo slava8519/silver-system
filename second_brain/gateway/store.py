@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import secrets
@@ -15,6 +14,7 @@ from typing import Any
 
 from . import catalog
 from .group_policy import guard_group_changes
+from .identity import legacy_device_matches, vault_key
 from .local_state import SCHEMA, revoke_all
 
 _SCHEMA = (
@@ -42,15 +42,6 @@ _SCHEMA = (
 def default_home() -> Path:
     location = os.environ.get("SECOND_BRAIN_GATEWAY_HOME")
     return Path(location).expanduser() if location else Path.home() / ".local/state/second-brain/gateway"
-
-
-def vault_key(root: Path) -> str:
-    location = root.resolve(strict=True)
-    identity = location.stat()
-    if not stat.S_ISDIR(identity.st_mode):
-        raise ValueError("invalid_vault")
-    data = os.fsencode(location) + f":{identity.st_dev}:{identity.st_ino}".encode("ascii")
-    return hashlib.sha256(data).hexdigest()
 
 
 def _check_path(path: Path, *, directory: bool) -> None:
@@ -89,18 +80,30 @@ def transaction(home: Path, *, create: bool = False) -> Iterator[sqlite3.Connect
         db.execute("COMMIT")
 
 
-def binding_current(db: sqlite3.Connection, vault: str) -> bool:
+def binding_path(db: sqlite3.Connection) -> Path | None:
     """Older profiles have only a digest. Never guess which directory they refer to."""
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='vault_binding'").fetchone():
-        return False
+        return None
     row = db.execute("SELECT path FROM vault_binding WHERE singleton=1").fetchone()
     if row is None:
-        return False
+        return None
     try:
         path = Path(os.fsdecode(row["path"]))
-        return path.is_absolute() and vault_key(path) == vault
+        return path if path.is_absolute() else None
+    except (TypeError, ValueError):
+        return None
+
+
+def binding_current(db: sqlite3.Connection, vault: str) -> bool:
+    try:
+        path = binding_path(db)
+        return path is not None and vault_key(path) == vault
     except (OSError, RuntimeError, TypeError, ValueError):
         return False
+
+
+def device_upgrade(db: sqlite3.Connection, root: Path, stored: str, previous_device: int | None) -> bool:
+    return binding_path(db) == root.absolute() and legacy_device_matches(root, stored, previous_device)
 
 
 def bound_manifest(db: sqlite3.Connection) -> dict[str, Any]:
@@ -124,7 +127,7 @@ def active_revision(home: Path) -> str:
 
 def publish(
     home: Path, root: Path, manifest: dict[str, Any], *, expected: str | None = None,
-    prepare: Callable[[], None] | None = None,
+    prepare: Callable[[], None] | None = None, previous_device: int | None = None,
 ) -> None:
     """Register a sanitized manifest without clearing pause flags, in-flight work, or quota charges."""
     location = home.resolve()
@@ -136,7 +139,7 @@ def publish(
     vault = vault_key(path)
     catalog.validate(manifest)
     payload = json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
-    if expected and not (home / "gateway.sqlite3").exists():
+    if (previous_device is not None and not expected) or (expected and not (home / "gateway.sqlite3").exists()):
         raise ValueError("stale_profile")
     with transaction(home, create=True) as db:
         prior = db.execute("SELECT vault, manifest FROM profile").fetchone()
@@ -144,12 +147,15 @@ def publish(
         current = previous["revision"] if previous else ""
         if expected is not None and current != expected:
             raise ValueError("stale_profile")
+        upgrading = prior is not None and prior["vault"] != vault
+        if previous_device is not None and not upgrading:
+            raise ValueError("different_vault")
         if prior is not None:
-            if prior["vault"] != vault:
+            if upgrading and not (expected and device_upgrade(db, path, prior["vault"], previous_device)):
                 raise ValueError("different_vault")
             if current == manifest["revision"] and prior["manifest"] != payload:
                 raise ValueError("revision_reused")
-        unchanged = prior is not None and prior["manifest"] == payload
+        unchanged = prior is not None and not upgrading and prior["manifest"] == payload
         binding = db.execute("SELECT path FROM vault_binding WHERE singleton=1").fetchone()
         same_path = binding is not None and binding["path"] == os.fsencode(path)
         if not unchanged:

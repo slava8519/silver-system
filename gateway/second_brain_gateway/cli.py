@@ -65,6 +65,9 @@ def parser() -> argparse.ArgumentParser:
             sub.add_argument("--lock", type=Path, required=True)
         if name == "activate":
             sub.add_argument("--previous", default="", help="Previously active lock SHA-256")
+        if name in {"prepare", "activate", "status"}:
+            sub.add_argument("--previous-device", type=int, metavar="N",
+                             help="Previous macOS device number for a one-time migration of the same vault directory")
         if name == "check":
             sub.add_argument("--cases", type=Path, required=True)
         if name in {"client", "serve", "check"}:
@@ -151,6 +154,10 @@ async def inspect(server: Json) -> Json:
     return {"serverRevision": digest(server), "tools": fields}
 
 
+def _status(args: argparse.Namespace) -> Json:
+    return api.status(args.home, args.vault, include_active=True, previous_device=getattr(args, "previous_device", None))
+
+
 def prepare_profile(args: argparse.Namespace) -> Json:
     root = args.vault.resolve(strict=True)
     if (not args.home.is_absolute() or args.home.is_symlink() or args.home.resolve().is_relative_to(root)
@@ -161,9 +168,9 @@ def prepare_profile(args: argparse.Namespace) -> Json:
     external = Bundle(read(args.external)) if args.external else None
     bundle = prepare(args.vault, lang=args.lang, web_port=args.web_port, pair=args.investigation,
                      external=external, scope=args.scope)
-    state = api.status(args.home, args.vault, include_active=True)
+    state = _status(args)
     active = state.get("active", "")
-    if not active and (args.home / "gateway.sqlite3").exists():
+    if not active and (getattr(args, "previous_device", None) is not None or (args.home / "gateway.sqlite3").exists()):
         raise ValueError("different_vault")
     prior = state.get("local", {})
     previous = set(prior.get("tools", []))
@@ -226,10 +233,10 @@ async def execute(args: argparse.Namespace) -> Json | None:
         bundle = Bundle(read(args.lock))
         if args.revision != bundle.revision:
             raise ValueError("stale_lock")
-        bundle.install(args.home, args.vault, args.previous)
+        bundle.install(args.home, args.vault, args.previous, previous_device=getattr(args, "previous_device", None))
         return {"active": bundle.revision, "restartClients": True}
     if action == "status":
-        return api.status(args.home, args.vault, include_active=True)
+        return _status(args)
     if action in ("pause", "resume"):
         report = api.pause(args.home, args.vault, args.source, action == "pause", args.state)
         return {"revision": report["revision"], "paused": action == "pause"}

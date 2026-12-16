@@ -187,7 +187,9 @@ class Bundle:
         if self.local is not None and api.vault_key(root) != self.local["binding"]:
             raise ValueError("different_vault")
 
-    def install(self, home: Path, root: Path, previous: str) -> None:
+    def install(self, home: Path, root: Path, previous: str, *, previous_device: int | None = None) -> None:
+        if previous_device is not None and not previous:
+            raise ValueError("stale_profile")
         self.verify_root(root)
         if not home.is_absolute() or home.is_symlink() or home.resolve().is_relative_to(root.resolve(strict=True)):
             raise ValueError("unsafe_home")
@@ -203,7 +205,7 @@ class Bundle:
             if digest(read(path)) != self.revision:
                 raise ValueError("bundle")
 
-        api.publish(home, root, self.manifest(), expected=previous, prepare=snapshot)
+        api.publish(home, root, self.manifest(), expected=previous, prepare=snapshot, previous_device=previous_device)
 
 
 def installed(home: Path, revision: str) -> Bundle:
