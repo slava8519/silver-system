@@ -81,12 +81,6 @@ READ_ONLY_ANNOTATIONS: dict[str, bool] = {
     "idempotentHint": True,
     "openWorldHint": False,
 }
-OPEN_WEB_ANNOTATIONS: dict[str, bool] = {
-    "readOnlyHint": True,
-    "destructiveHint": False,
-    "idempotentHint": False,
-    "openWorldHint": False,
-}
 WRITE_ANNOTATIONS: dict[str, bool] = {
     "readOnlyHint": False,
     "destructiveHint": False,
@@ -104,7 +98,8 @@ TOOL_ANNOTATIONS: dict[str, dict[str, bool]] = {
     "vault_search": READ_ONLY_ANNOTATIONS,
     "read_lines": READ_ONLY_ANNOTATIONS,
     "record_get": READ_ONLY_ANNOTATIONS,
-    "inbox_read": READ_ONLY_ANNOTATIONS,
+    # prepare_chunk persists an expiring local session.
+    "inbox_read": WRITE_ANNOTATIONS,
     "people_read": READ_ONLY_ANNOTATIONS,
     "plan_read": READ_ONLY_ANNOTATIONS,
     "okr_read": READ_ONLY_ANNOTATIONS,
@@ -122,7 +117,7 @@ TOOL_ANNOTATIONS: dict[str, dict[str, bool]] = {
     "okr_manage": WRITE_ANNOTATIONS,
     "report_manage": WRITE_ANNOTATIONS,
     "vault_check": WRITE_ANNOTATIONS,
-    "open_web": OPEN_WEB_ANNOTATIONS,
+    "open_web": WRITE_ANNOTATIONS,
 }
 WEB_VIEWS = (
     "overview",

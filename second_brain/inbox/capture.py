@@ -76,14 +76,16 @@ class Capture:
                     target = storage.inside_vault(self.root, "Inbox") / name
                     try:
                         # Publish the complete file at a fresh name in one step.
-                        os.link(staged, target)
+                        storage.link_exclusive(staged, target)
                     except FileExistsError:
                         continue
+                    published = target.stat()
                     relative = target.relative_to(self.root).as_posix()
                     try:
                         record_arrival(self.root, relative, digest)
                     except Exception:
-                        if target.is_file() and not target.is_symlink() and target.samefile(staged):
+                        if (not target.is_symlink() and target.is_file()
+                                and os.path.samestat(target.stat(), published) and target.read_bytes() == data):
                             target.unlink()
                         raise
                     return {"path": relative, "size": len(data), "revision": digest}

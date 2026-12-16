@@ -80,6 +80,8 @@ test("renderOrgTree renders collapsible branches, lead badges, subtree counts, a
   const branches = treeEl.findAll(el => el.tagName === "DETAILS" && el.classList.contains("org-branch"));
   assert.equal(branches.length, 1);
   assert.equal(branches[0].open, true);
+  assert.equal(branches[0].querySelector("summary a"), null);
+  assert.match(branches[0].querySelector("summary").getAttribute("aria-label"), /X5 Digital/);
 
   const leads = treeEl.findAll(el => el.classList.contains("org-lead-badge"));
   assert.equal(leads.length, 3);

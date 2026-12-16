@@ -2,13 +2,45 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from pathlib import Path
 import sqlite3
-from typing import Any, Mapping, Sequence
+from typing import Any, Iterator, Mapping, Sequence
 
 from ..catalog import api as catalog
 from ..core import evidence, receipts, storage
 from .people import People
+
+
+@dataclass
+class StagedSources:
+    """Keep rehearsal evidence in memory, separate from the public staging directory."""
+
+    root: Path
+    stage: Path
+    checked: dict[tuple[str, int, str], Mapping[str, Any]] = field(default_factory=dict, repr=False)
+    excerpts: dict[str, dict[int, list[str]]] | None = field(default=None, repr=False)
+
+    def recheck(self) -> None:
+        """Check again immediately before publication, including any external edits."""
+        require_shared_sources(self.root, list(self.checked.values()))
+
+
+_staged: ContextVar[StagedSources | None] = ContextVar("staged_sources", default=None)
+
+
+@contextmanager
+def staged_visibility(root: Path, stage: Path) -> Iterator[StagedSources]:
+    """Route nested writers' visibility checks to the live vault for this rehearsal only."""
+    review = StagedSources(root, stage)
+    token = _staged.set(review)
+    try:
+        yield review
+    finally:
+        _staged.reset(token)
+        review.excerpts = None
 
 
 def indexed_private_refs(db: sqlite3.Connection) -> dict[str, set[int]]:
@@ -46,11 +78,11 @@ def protect_fact_excerpts(root: Path, source_id: str, protected: dict[int, list[
     _collect_excerpts(root, {source_id: protected})
 
 
-def _collect_excerpts(root: Path, protected: dict[str, dict[int, list[str]]]) -> None:
+def _collect_excerpts(root: Path, protected: dict[str, dict[int, list[str]]], *, all_sources: bool = False) -> None:
     for _, _, facts in People(root).fact_cards():
         for fact in facts:
-            if fact["visibility"] == "personal" and fact["sourceId"] in protected:
-                lines = protected[fact["sourceId"]]
+            if fact["visibility"] == "personal" and (all_sources or fact["sourceId"] in protected):
+                lines = protected.setdefault(fact["sourceId"], {})
                 lines.setdefault(fact["line"], []).append(storage.markdown_label(fact["quote"]))
 
 
@@ -60,10 +92,23 @@ def require_shared_sources(root: Path, sources: Sequence[Mapping[str, Any]]) -> 
     if not originals:
         return
     protected: dict[str, dict[int, list[str]]] = {ref["id"]: {} for ref in originals}
-    _collect_excerpts(root, protected)
+    review = _staged.get()
+    if review is not None and review.stage != root:
+        review = None
+    if review is None:
+        _collect_excerpts(root, protected)
+    else:
+        # A rehearsal may check hundreds of linked cards. Scan the live facts once.
+        if review.excerpts is None:
+            _collect_excerpts(review.root, protected, all_sources=True)
+            review.excerpts = protected
+        protected = review.excerpts
     cache: dict[Path, Any] = {}
     for ref in originals:
         if ref["line"] in protected.get(ref["id"], {}):
             # Recheck the exact bytes before allowing disjoint excerpts on a mixed line.
             source, text = evidence.verify_source_line(root, dict(ref), allow_originals=True, records=cache)
             receipts.require_public_quote(protected[source["id"]], source["line"], source["quote"], text)
+    if review is not None:
+        for ref in originals:
+            review.checked[ref["id"], ref["line"], ref["quote"]] = dict(ref)

@@ -90,5 +90,6 @@ def tool_definitions() -> list[dict[str, Any]]:
         tool_open_web(),
     ]
     for tool in tools:
+        tool["inputSchema"]["additionalProperties"] = False
         tool["annotations"] = dict(TOOL_ANNOTATIONS[tool["name"]])
     return tools

@@ -43,7 +43,8 @@ class Wave1ResolutionAndCascadeTests(unittest.TestCase):
     def _http(self, server, method: str, path: str, payload: dict | None = None, headers: dict[str, str] | None = None):
         conn = HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
         body = json.dumps(payload).encode("utf-8") if payload is not None else None
-        req_headers = {"Content-Type": "application/json"} if payload is not None else {}
+        req_headers = {"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{server.server_port}",
+                       "X-Brain-Vault": server.vault_binding} if payload is not None else {}
         if headers:
             req_headers.update(headers)
         conn.request(method, path, body=body, headers=req_headers)
@@ -175,6 +176,29 @@ class Wave1ResolutionAndCascadeTests(unittest.TestCase):
         project.unlink()
         updated = cascade_close.close_with_cascade(self.root, **args)
         self.assertEqual(updated["projectsUpdated"][0]["path"], "Notes/Second.md")
+
+    def test_explicit_null_is_not_a_revision_for_membership_or_closing(self):
+        planning_service = planning.Planning(self.root)
+        task = planning_service.create_task("Проверить сборку", direction=self.dir_it)
+        plan = planning_service.create_plan("Поставка")
+        for change in (
+            dict(action="add_to_plan", plan_id=plan["id"], task_id=task["id"]),
+            dict(action="close_with_cascade", id=task["id"], resolution="cancelled", reason="Снято"),
+            dict(action="set_resolution", id=task["id"], resolution="cancelled", reason="Снято"),
+        ):
+            error = self.mcp.call_tool("task_manage", dict(change, revision=None))
+            self.assertTrue(error["isError"])
+            self.assertIn("revision", str(error))
+        server, _ = webserver.start_background(self.root, port=0)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        for action, target in (("close-cascade", "targetKind"), ("resolution", "kind")):
+            status, _ = self._http(server, "POST", "/api/plan/" + action, {
+                target: "task", "id": task["id"], "resolution": "cancelled", "reason": "Снято", "revision": None,
+            })
+            self.assertEqual(status, 400)
+        self.assertEqual(planning_service.task(task["id"])["revision"], task["revision"])
+        self.assertEqual(planning_service.view(plan["id"])["revision"], plan["revision"])
 
     def test_cancellation_reweights_other_cards_and_manual_changes_do_not_reuse_evidence(self):
         plans = planning.Planning(self.root)

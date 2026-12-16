@@ -16,9 +16,9 @@ from ..people import api as people
 from ..people.visibility_api import protect_fact_excerpts
 from ..core.originals import original_line
 from .inbox_core import (
-    EXTENSIONS,
-    KINDS,
-    VISIBILITY,
+    EXTENSIONS as EXTENSIONS,
+    KINDS as KINDS,
+    VISIBILITY as VISIBILITY,
     ARCHIVE_SUFFIX,
     HEADING_RE,
     REMAINDER_MARKER,
@@ -28,9 +28,9 @@ from .inbox_core import (
     file_digest,
     frontmatter_formatting,
     decode_lines,
-    manual_remainder,
-    review_lines,
-    without_remainder,
+    manual_remainder as manual_remainder,
+    review_lines as review_lines,
+    without_remainder as without_remainder,
 )
 from ..core.storage import id_marker as _receipt_marker, markdown_label as _label, markdown_link as _link
 
@@ -77,7 +77,7 @@ class Inbox:
                 os.fsync(output.fileno())
             if digest != revision:
                 raise storage.ConflictError("Вложение изменилось. Откройте новую версию и повторите разбор.")
-            os.link(staged, target)
+            storage.link_exclusive(staged, target)
         return target
 
     def attachment(self, source_id: str) -> tuple[Path, bytes]:
@@ -193,6 +193,7 @@ class Inbox:
         self, path: Path, previous: bytes | None, incoming: Path, source: Mapping[str, str],
         person: Mapping[str, str], facts: Sequence[Mapping[str, Any]], directions: Directions,
         old_queue: Mapping[str, object] | None, new_queue: Mapping[str, object] | None,
+        tx: list[tuple[Any, ...]],
     ) -> None:
         base = path.parent
         link_original = _link("Оригинал", self.root / source["path"], base)
@@ -223,9 +224,6 @@ class Inbox:
         s_path, s_before, s_after = state_store.prepare_domains(self.root, "receipt", source["id"], state_updates)
         md_changed = bool(rows) or previous is None or (old_queue != new_queue and REMAINDER_MARKER in (previous.decode("utf-8") if previous else ""))
         state_changed = s_after != s_before
-        if not md_changed and not state_changed:
-            return
-        tx: list[tuple[Path, bytes | None, bytes] | tuple[Path, bytes | None, bytes, Path | None]] = []
         if md_changed:
             newline = storage.header_newline(previous or b"")
             prefix = initial if initial.endswith(("\n", "\r")) else initial + newline
@@ -299,18 +297,33 @@ class Inbox:
         # Older receipts contain only fact IDs. A matching fact still proves the
         # person once existed, including when the original choice was "create".
         known_person = person_id in known_participants or bool(confirmed)
+        source = {"id": digest, "path": original.relative_to(self.root).as_posix()}
+        selected = {"id": person_id} if known_person else choice
+        tx: list[tuple[Any, ...]] = [] if original.exists() else [(original, None, raw)]
         try:
-            person = service.resolve({"id": person_id} if known_person else choice, digest)
+            person, edits = service.prepare_import(selected, source, facts, confirmed_ids=confirmed)
         except FileNotFoundError as error:
             if known_person:
                 raise storage.ConflictError("Карточка участника прежнего разбора удалена. Сверьте выбор человека.") from error
             raise
-        source = {"id": digest, "path": original.relative_to(self.root).as_posix()}
-        if not original.exists():
-            with storage.staged_write(original, raw) as staged:
-                os.link(staged, original)
-        service.apply(person, source, facts, confirmed_ids=confirmed)
-        self._save_receipt(receipt, previous, incoming, source, person, facts, directions, old_queue, new_queue)
+        private = [fact for fact in facts if fact["visibility"] == "personal"]
+        if private:
+            # A failed receipt must never make an already classified private quote public.
+            # Commit that protection first, then publish all shared facts with the receipt.
+            protected_edits = edits
+            if len(private) < len(facts):
+                _, protected_edits = service.prepare_import(selected, source, private, confirmed_ids=confirmed)
+                expected = {row[0]: row[1] for row in edits}
+                if any(path not in expected or expected[path] != before for path, before, *_ in protected_edits):
+                    raise storage.ConflictError("Карточка человека изменилась. Перечитайте её.")
+            storage.publish_transaction(self.root, [*tx, *protected_edits])
+            protected_bytes = {row[0]: row[2] for row in protected_edits}
+            tx = [] if protected_edits == edits else [
+                (path, protected_bytes.get(path, before), after, *pair) for path, before, after, *pair in edits
+            ]
+        else:
+            tx.extend(edits)
+        self._save_receipt(receipt, previous, incoming, source, person, facts, directions, old_queue, new_queue, tx)
         return {"source": source, "processedPath": receipt.relative_to(self.root).as_posix(),
                 "personId": person["id"], "person": {key: person[key] for key in ("id", "name", "path")},
                 "facts": len(facts), "remainingQueued": bool(new_queue)}

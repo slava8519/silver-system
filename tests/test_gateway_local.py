@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import sys
 import tempfile
@@ -54,6 +55,47 @@ class LocalGatewayTests(TestCase):
         with self.assertRaisesRegex(ValueError, "^confirmation_required:[a-f0-9]{24}$") as result:
             self.send(confirmation=APPROVAL)
         return str(result.exception).split(":")[1]
+
+    def test_binding_reads_can_coexist_with_a_reserved_writer(self) -> None:
+        with closing(sqlite3.connect(self.home / "gateway.sqlite3")) as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            self.assertEqual(api.local_root(self.home, REV, session=self.session), self.root)
+            self.assertEqual(api.active_revision(self.home), REV)
+            self.assertIn("project", api.project_checks(self.home, self.root))
+
+    def test_gateway_home_must_stay_private_after_activation(self) -> None:
+        if os.name == "posix":
+            self.home.chmod(0o755)
+            with self.assertRaises(PermissionError):
+                api.local_root(self.home, REV, session=self.session)
+            self.home.chmod(0o700)
+        self.assertEqual(api.local_root(self.home, REV, session=self.session), self.root)
+
+    def test_confirmations_are_bounded_without_displacing_existing_requests(self) -> None:
+        sessions = [self.session] + [api.local_open(self.home, REV, "daily") for _ in range(3)]
+        token = self.pending()
+        for index, session in enumerate(sessions[:3]):
+            for number in range(int(index == 0), 10):
+                with self.assertRaisesRegex(ValueError, "confirmation_required"):
+                    api.local_send(self.home, session, "record_write", "write", confirmation=f"{number:064x}")
+            with self.assertRaisesRegex(ValueError, "queue_full"):
+                api.local_send(self.home, session, "record_write", "write", confirmation=FINGERPRINT)
+        with self.assertRaisesRegex(ValueError, "queue_full"):
+            api.local_send(self.home, sessions[-1], "record_write", "write", confirmation=APPROVAL)
+        self.assertEqual(token, self.pending())
+        state = self.snapshot()
+        self.assertEqual(len(state["local"]["pending"]), 30)
+        api.review(self.home, self.root, state["revision"], token, confirmation=APPROVAL)
+        api.local_finish(self.home, self.send(confirmation=APPROVAL), "ok")
+        with self.assertRaisesRegex(ValueError, "confirmation_required"):
+            api.local_send(self.home, sessions[-1], "record_write", "write", confirmation=APPROVAL)
+        self.assertEqual(len(self.snapshot()["local"]["pending"]), 30)
+
+    def test_readback_on_read_error_cannot_expand_investigation_grant(self) -> None:
+        scoped = api.local_open(self.home, REV, "investigation")
+        operation = api.local_send(self.home, scoped, "record_get", "read")
+        with self.assertRaisesRegex(ValueError, "scope"):
+            api.local_readback(self.home, scoped, operation)
 
     def test_strict_separation_of_legacy_and_versioned_profiles(self) -> None:
         local = MANIFEST["local"]
@@ -342,3 +384,15 @@ class LocalGatewayTests(TestCase):
         claude.rename(self.root.parent / "outside.json")
         claude.symlink_to(self.root.parent / "outside.json")
         self.assertEqual(api.project_checks(self.home, self.root)["project"]["Claude Code"], "unchecked")
+
+    def test_project_hints_handle_launcher_and_revision_syntax(self) -> None:
+        path = self.root / ".mcp.json"
+        for args, expected in (
+            (["run", "second-brain-gateway", "--revision=" + REV], "gateway"),
+            (["run", "second-brain-gateway", "--revision=" + REV, "--revision", REV], "unchecked"),
+            (["run", "second-brain-gateway", "--revision=" + APPROVAL], "stale"),
+            (["tool", "run", "second-brain-mcp"], "direct"),
+            (["run", "second-brain", "mcp"], "direct"),
+        ):
+            path.write_text(json.dumps({"mcpServers": {"custom": {"command": "uv", "args": args}}}))
+            self.assertEqual(api.project_checks(self.home, self.root)["project"]["Claude Code"], expected)

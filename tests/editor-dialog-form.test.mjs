@@ -4,6 +4,51 @@ import test from "node:test";
 import {installDOM, makeUI} from "./helpers/dom-fake.mjs";
 import {editorDialogOpen, guardEditor, leaveEditor, openEditorDialog} from "../second_brain/web/shared/editor-dialog.js";
 import {documentForm} from "../second_brain/web/shared/document-form.js";
+import {projectUpdatesPanel} from "../second_brain/web/overview/project-updates.js";
+
+test("a detached editor releases its guard after both save success and failure", async () => {
+  const {doc, win, cleanup} = installDOM();
+  try {
+    for (const fail of [true, false]) {
+      const form = doc.createElement("form");
+      const title = doc.createElement("input");
+      form.append(title);
+      let saved = false;
+      documentForm(makeUI(doc), {
+        form, fields:{title}, dialog:{title:"Title"},
+        save:async () => { form.remove(); if (fail) throw Error("Network"); },
+        onSaved:() => { saved = true; },
+      });
+      title.value = "draft";
+      await form.trigger("submit");
+      assert.equal(saved, false);
+      assert.equal(editorDialogOpen(), false);
+      assert.equal(doc.querySelector(".editor-dialog"), null);
+      win.dispatchEvent({type:"beforeunload", preventDefault:assert.fail});
+    }
+  } finally { cleanup(); }
+});
+
+test("a detached project brief releases the editor without refreshing a departed page", async () => {
+  const {doc, cleanup} = installDOM();
+  try {
+    const calls = [];
+    const ui = makeUI(doc, {api: async path => {
+      calls.push(path);
+      doc.querySelector(".project-brief-editor").remove();
+    }});
+    const card = {id:"p", type:"project", title:"Project", revision:"v1", projectUpdates:{events:[], total:0}};
+    const panel = projectUpdatesPanel(ui, card, () => calls.push("refresh"));
+    doc.body.append(panel);
+    panel.querySelector(".project-brief button").click();
+    const form = doc.querySelector(".project-brief-editor");
+    form.querySelector("textarea").value = "Draft";
+    await form.trigger("submit");
+    assert.deepEqual(calls, ["project-brief"]);
+    assert.equal(editorDialogOpen(), false);
+    assert.equal(doc.querySelector(".editor-dialog"), null);
+  } finally { cleanup(); }
+});
 
 test("openEditorDialog supports full/compact sizes, singleton lock, Cmd/Ctrl+S, Escape discard flow, and trigger focus restore", () => {
   const {doc, win, cleanup} = installDOM();

@@ -121,7 +121,7 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
         Batch,
         Capture,
         Inbox,
-        MAX_FILE_BYTES,
+        import_file,
         MAX_TEXT_BYTES,
         Routing,
         archive_inbox,
@@ -146,11 +146,7 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
             raise ValueError("Максимальный размер текста — 1 МиБ.")
         return Capture(root).save_text(raw.decode("utf-8"), args.title)
     if args.command == "inbox-file":
-        path = args.file.expanduser()
-        if not path.is_file():
-            raise ValueError("Укажите путь к обычному файлу.")
-        with path.open("rb") as stream:
-            return Capture(root).save_file(path.name, stream.read(MAX_FILE_BYTES + 1))
+        return import_file(root, args.file, allow_inbox=True)
     if args.command in {"inbox-new", "inbox-rules", "inbox-rule", "inbox-triage", "inbox-apply", "inbox-resolve"}:
 
         if args.command == "inbox-rules":

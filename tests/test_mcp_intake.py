@@ -1,4 +1,6 @@
+import os
 from pathlib import Path
+from unittest.mock import patch
 from second_brain import mcp_server
 
 if __package__:
@@ -87,6 +89,9 @@ class MCPIntakeTests(MCPServerFixture):
         # 2. inbox_manage: capture_file (happy path, duplicate detection, invalid paths)
         external_dir = Path(self._tmp.name) / "external"
         external_dir.mkdir()
+        scope = patch.dict(os.environ, SECOND_BRAIN_IMPORT_DIR=str(self.root.parent))
+        scope.start()
+        self.addCleanup(scope.stop)
         img_file = external_dir / "diagram.png"
         img_file.write_bytes(b"\x89PNG\r\n\x1a\nfake-png-bytes")
         link_file = external_dir / "link.png"

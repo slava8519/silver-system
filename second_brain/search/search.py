@@ -9,7 +9,7 @@ from typing import Any, Iterable, Optional
 
 from . import card_names, query_parser, search_index
 from .line_reader import MAX_READ_LINES as _MAX_READ_LINES, read_lines as read_lines
-from .search_index import rebuild
+from .search_index import rebuild as rebuild
 from .search_sections import visible_body_lines as visible_body_lines
 from ..core.types import SearchHit
 from ..core.storage import KINDS
@@ -289,11 +289,10 @@ def _unified_results(
 
     if direction_ids is None:
         dir_clause = "1"
-        dir_params: tuple[Any, ...] = ()
     else:
-        dir_placeholders = ",".join("?" for _ in direction_ids)
-        dir_clause = f"(resolved_direction IN ({dir_placeholders}) OR (type = 'direction' AND id IN ({dir_placeholders})))"
-        dir_params = (*direction_ids, *direction_ids)
+        # A long selection must not exhaust SQLite's bound-parameter budget.
+        db.create_function("in_direction", 1, frozenset(direction_ids).__contains__)
+        dir_clause = "(in_direction(resolved_direction) OR (type = 'direction' AND in_direction(id)))"
     demote_flag = 1 if demote_originals else 0
     if strict_pass:
         score_expr = """
@@ -359,7 +358,7 @@ def _unified_results(
         FROM filtered
         WHERE position <= ?
         ORDER BY score DESC, path ASC, line ASC, line_key ASC
-    """, (name, expression, *doc_types, *extra_params, *dir_params, *score_params, hits_per_file))
+    """, (name, expression, *doc_types, *extra_params, *score_params, hits_per_file))
 
 
 def _validate_unified_args(
@@ -541,7 +540,7 @@ def unified_search(
     hits_per_file: int = 1,
     include_snapshots: bool = False,
     warnings: Any = None,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """Search across all indexed vault scopes with line-level citations."""
     page = unified_search_page(
         root,
@@ -559,5 +558,5 @@ def unified_search(
         include_snapshots=include_snapshots,
         warnings=warnings,
     )
-    items: list[dict] = page["items"]
+    items: list[dict[str, Any]] = page["items"]
     return items

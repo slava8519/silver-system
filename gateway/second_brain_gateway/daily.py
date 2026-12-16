@@ -77,16 +77,13 @@ class Daily:
         if not bundle.local:
             raise ValueError("scope")
         self.installation = Installation(bundle.local["build"], home / (bundle.revision + ".json"))
-        self.last_heartbeat = self.last_check = monotonic()
+        self.last_heartbeat = monotonic()
 
     def verify(self) -> None:
         if self._disabled:
             raise ValueError("stale_profile")
         now = monotonic()
-        full = now - self.last_check >= 1
-        self.installation.check(full=full)
-        if full:
-            self.last_check = now
+        self.installation.check(full=False)
         if now - self.last_heartbeat >= 15:
             api.local_heartbeat(self.home, self.session)
             self.last_heartbeat = now
@@ -101,6 +98,7 @@ class Daily:
             self.home, self.root, self.bundle.revision, self.bundle.exposed("daily"), lang=local["lang"],
             web_port=local["webPort"], verify=self.verify, session=self.session,
             restricted=self.mode == "investigation", verify_start=lambda: self.installation.check(full=True),
+            verify_idle=self.installation.audit,
         )
         await self._channels.enter_async_context(self.channel)
 
@@ -172,10 +170,11 @@ class Daily:
             self.finish(operation, outcome, reason)
         except Exception:
             # The direct receipt is authoritative even when the ledger cannot commit it.
-            reply["content"].append({"type": "text", "text": "gateway/accounting_failed. Operation " + operation
-                                     + ". Keep this receipt. Check by independent read only if available. "
-                                     "Report the operation number, object ID, revision and any unverified fields. "
-                                     "Accounting still needs review in Connections. Do not retry."})
+            advice = ("Keep this receipt. Check by independent read only if available. "
+                      "Report the operation number, object ID, revision and any unverified fields. "
+                      "Accounting still needs review in Connections. Do not retry." if effect == "write" else
+                      "Check Connections before continuing. Do not retry automatically.")
+            reply["content"].append({"type": "text", "text": f"gateway/accounting_failed. Operation {operation}. {advice}"})
         if self.mode == "investigation" and refused:
             return failure("scope")
         if not refused:

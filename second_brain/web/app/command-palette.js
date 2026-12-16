@@ -165,7 +165,9 @@ function createPaletteElements(container, node, button, onOpen, onClose) {
   const list = node("div", "palette-results");
   list.id = "palette-results";
   list.setAttribute("role", "listbox");
+  list.setAttribute("aria-label", uiText("Быстрый поиск по хранилищу"));
   input.setAttribute("role", "combobox");
+  input.setAttribute("aria-expanded", "false");
   input.setAttribute("aria-controls", list.id);
   input.setAttribute("aria-autocomplete", "list");
   const status = node("p", "palette-status");
@@ -184,10 +186,20 @@ function renderPaletteEntries(node, list, status, items, message, onHover, onExe
   if (!items.length) return -1;
   const selected = requireChoice ? -1 : 0;
   let lastGroup = "";
+  let group = list;
   items.forEach((entry, index) => {
-    if (entry.group && entry.group !== lastGroup) {
+    if (entry.group !== lastGroup) {
       lastGroup = entry.group;
-      list.append(node("div", "palette-group-title", entry.group));
+      group = list;
+      if (entry.group) {
+        group = node("div");
+        group.setAttribute("role", "group");
+        const heading = node("div", "palette-group-title", entry.group);
+        heading.id = "palette-group-" + index;
+        group.setAttribute("aria-labelledby", heading.id);
+        group.append(heading);
+        list.append(group);
+      }
     }
     const option = node("button", "palette-option");
     option.id = "palette-result-" + index;
@@ -207,7 +219,7 @@ function renderPaletteEntries(node, list, status, items, message, onHover, onExe
     if (!requireChoice) option.addEventListener("mouseenter", () => onHover(index));
     option.addEventListener("focus", () => onHover(index));
     option.addEventListener("click", () => onExecute(entry));
-    list.append(option);
+    group.append(option);
   });
   return selected;
 }
@@ -254,6 +266,7 @@ function mapSearchHits(items, go) {
 
 function bindPaletteEvents(doc, dialog, input, state, actions) {
   input.addEventListener("input", () => {
+    state.pending?.abort();
     if (state.timer !== null) clearTimeout(state.timer);
     const value = input.value;
     if (!value.trim()) { actions.runQuery(""); return; }
@@ -283,6 +296,13 @@ function bindPaletteEvents(doc, dialog, input, state, actions) {
   dialog.addEventListener("click", event => {
     if (event.target === dialog) actions.close(true);
   });
+  dialog.addEventListener("cancel", event => {
+    event.preventDefault();
+    actions.close(true);
+  });
+  dialog.addEventListener("close", () => {
+    if (!dialog.open && input.getAttribute("aria-expanded") === "true") actions.close(true);
+  });
   doc?.addEventListener?.("keydown", event => {
     if (event.defaultPrevented || event.isComposing) return;
     const isK = event.code === "KeyK" || String(event.key || "").toLowerCase() === "k";
@@ -298,7 +318,7 @@ function bindPaletteEvents(doc, dialog, input, state, actions) {
 export function mountCommandPalette(container, ui) {
   const {node, button, api, go, onToggleTheme} = ui;
   const commands = quickCommands({go, onToggleTheme});
-  const state = {entries: [], activeIndex: 0, searchSeq: 0, timer: null, returnFocus: null};
+  const state = {entries: [], activeIndex: 0, searchSeq: 0, timer: null, returnFocus: null, pending: null};
   const {doc, trigger, dialog, input, list, status} = createPaletteElements(
     container, node, button, () => open(), () => close()
   );
@@ -330,6 +350,7 @@ export function mountCommandPalette(container, ui) {
   }
 
   async function runQuery(raw) {
+    state.pending?.abort();
     const q = String(raw || "").trim();
     const seq = ++state.searchSeq;
     const matchedCmds = filterQuickCommands(commands, q).map(cmd => ({
@@ -344,8 +365,9 @@ export function mountCommandPalette(container, ui) {
       return;
     }
     status.textContent = uiText("Ищем по хранилищу…");
+    const pending = state.pending = new AbortController();
     try {
-      const response = await api("search?" + new URLSearchParams({q, limit: "12", cards: "1"}));
+      const response = await api("search?" + new URLSearchParams({q, limit: "12", cards: "1"}), undefined, undefined, pending.signal);
       if (seq !== state.searchSeq || !dialog.open) return;
       const cards = cardMatches(response.cards || [], q, go);
       const exactCommand = matchedCmds.find(cmd => catalogSearchText(cmd.title) === catalogSearchText(q));
@@ -356,8 +378,10 @@ export function mountCommandPalette(container, ui) {
         : combined.length ? "" : uiText("Ничего не найдено по запросу «") + q + uiText("».");
       display(combined, message, cards.requireChoice);
     } catch (error) {
-      if (seq !== state.searchSeq) return;
+      if (seq !== state.searchSeq || pending.signal.aborted) return;
       display(matchedCmds, error?.message || uiText("Не удалось выполнить поиск."));
+    } finally {
+      if (state.pending === pending) state.pending = null;
     }
   }
 
@@ -374,6 +398,8 @@ export function mountCommandPalette(container, ui) {
 
   function close(restoreFocus = true) {
     input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
+    state.pending?.abort();
     if (state.timer !== null) { clearTimeout(state.timer); state.timer = null; }
     state.searchSeq += 1;
     if (dialog.open) {

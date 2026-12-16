@@ -41,7 +41,7 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
 def run(root: Path, args: Namespace) -> dict[str, Any]:
     if args.command == "project-history-archive":
         from ...vault.api import rotate
-        review = json.loads(args.reviewed_links.read_text(encoding="utf-8")) if args.reviewed_links else None
+        review = json.loads(brief.read_import_text(root, args.reviewed_links)) if args.reviewed_links else None
         return rotate(root, args.id, as_of=args.as_of, apply=args.apply, reviewed_links=review)
     if args.command == "project-updates":
         target_id = args.id or getattr(args, "id_flag", None)

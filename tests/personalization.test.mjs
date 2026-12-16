@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {installDOM} from "./helpers/dom-fake.mjs";
-import {scopeCode, scopeFields, resolveFields} from "../second_brain/web/personalization/controls.js";
+import {buildFields, scopeCode, scopeFields, resolveFields} from "../second_brain/web/personalization/controls.js";
 import {tabFor, personalizationPage, proposalInbox} from "../second_brain/web/personalization/panel.js";
 import {describeResolution, previewExample} from "../second_brain/web/personalization/review.js";
 import {valueLabel, scopeLabel} from "../second_brain/web/personalization/labels.js";
@@ -12,6 +12,18 @@ const state = {
   enabled:true, learning:true, proposals:true, revision:"v1", issues:[], signals:[],
   directions:[{id:"area:one", title:"Work"}], projects:[], items:[item]
 };
+
+test("editing a setting tolerates invalid expiration and round-trips valid dates in local time", () => {
+  const {doc, cleanup} = installDOM();
+  try {
+    for (const valid_until of ["invalid", "2026-03-16T17:10:47Z"]) {
+      const form = doc.createElement("form");
+      form.checkValidity = () => true;
+      const read = buildFields(form, state, "save", {...item, valid_until});
+      assert.equal(read().valid_until, valid_until === "invalid" ? undefined : valid_until);
+    }
+  } finally { cleanup(); }
+});
 
 test("owner projection keeps untrusted vault labels literal and separates statuses", () => {
   assert.deepEqual(scopeFields(scopeCode(scope)), scope);

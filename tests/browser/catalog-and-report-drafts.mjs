@@ -55,7 +55,8 @@ async function click(selector) {
 
 async function request(path, payload) {
   const response = await fetch(origin + "/api/" + path, payload && {
-    method:"POST", headers:{"Content-Type":"application/json", Origin:origin}, body:JSON.stringify(payload)
+    method:"POST", headers:{"X-Brain-Vault":(await (await fetch(origin + "/api/planning-vault")).json()).binding,
+    "Content-Type":"application/json", Origin:origin}, body:JSON.stringify(payload)
   });
   const data = await response.json();
   assert.ok(response.ok, JSON.stringify(data));

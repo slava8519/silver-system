@@ -1,6 +1,6 @@
 import {uiText} from "../shared/i18n.js";
 import {renderConflictAction} from "../shared/conflict.js";
-import {openEditorDialog} from "../shared/editor-dialog.js";
+import {editorDialogOpen, openEditorDialog} from "../shared/editor-dialog.js";
 
 export function planScopeLabel(exclusion) {
   return exclusion ? uiText("Вне расчёта · ") + exclusion.reason : "";
@@ -14,6 +14,7 @@ export function planScopeButton(ui, {plan, kind, id, title, exclusion, refresh})
   if (exclusion && !decision) return null;
   const label = decision ? uiText("Вернуть в расчёт") : uiText("Исключить из расчёта");
   const trigger = ui.button(label, "gantt-action gantt-scope-action", () => {
+    if (editorDialogOpen()) return;
     const form = ui.node("form", "gantt-form dialog-form");
     form.append(ui.node("p", "gantt-decision-context", uiText("План · ") + plan.title));
     const reason = ui.node("input");

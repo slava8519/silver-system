@@ -7,7 +7,18 @@ import os
 import stat
 import struct
 import sys
+from functools import lru_cache
 from pathlib import Path
+from typing import Callable, cast
+
+
+@lru_cache(maxsize=1)
+def _volume_query() -> Callable[..., int]:
+    import ctypes
+
+    query = ctypes.CDLL(None, use_errno=True).fgetattrlist
+    query.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint]
+    return cast(Callable[..., int], query)
 
 
 def volume_uuid(location: Path, info: os.stat_result) -> bytes | None:
@@ -23,16 +34,16 @@ def volume_uuid(location: Path, info: os.stat_result) -> bytes | None:
     try:
         if not os.path.samestat(info, os.fstat(fd)):
             raise ValueError("stale_profile")
-        query = ctypes.CDLL(None, use_errno=True).fgetattrlist
-        query.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint]
-        if query(fd, attributes, result, len(result), 0):
+        if _volume_query()(fd, attributes, result, len(result), 0):
             code = ctypes.get_errno()
-            if code in {errno.ENOTSUP, errno.EINVAL, errno.ENOSYS}:
+            if code in {errno.ENOTSUP, errno.EOPNOTSUPP, errno.EINVAL, errno.ENOSYS}:
                 return None
             raise OSError(code, os.strerror(code))
     finally:
         os.close(fd)
     length, uuid = struct.unpack("=I16s", result.raw)
+    if length == 4:  # Only the length word, no volume attribute.
+        return None
     if length != len(result):
         raise ValueError("invalid_vault")
     return uuid if any(uuid) else None

@@ -45,7 +45,8 @@ class EnvironmentViewTests(TestCase):
         client = HTTPConnection("127.0.0.1", self.service.server_port, timeout=5)
         try:
             client.request("GET" if data is None else "POST", "/api/" + endpoint + "?" + urlencode(query),
-                           body=None if data is None else json.dumps(data), headers={"Content-Type": "application/json"})
+                           body=None if data is None else json.dumps(data), headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{self.service.server_port}",
+                                                                                     "X-Brain-Vault": self.service.vault_binding})
             response = client.getresponse()
             result: dict[str, Any] = json.load(response)
             self.assertEqual(response.status, status, result)

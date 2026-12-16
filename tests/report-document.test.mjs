@@ -217,4 +217,12 @@ test("reports open source routes in a new tab and open Markdown references in th
   assert.equal(gantt.target, "_blank");
   assert.equal(new URLSearchParams(note.href.split("?")[1]).get("section"), "Итог");
   assert.equal(new URLSearchParams(short.href.split("?")[1]).get("path"), "Proof.md");
+  const invalid = [
+    "/source/../api/workspace", "/source/%2e%2e/api/workspace",
+    "/original/name%2F..%2F..%2Fapi/workspace", "/evidence/./path", "/report-source/%zz", "//other/source/item",
+  ];
+  for (const href of invalid) {
+    const body = recordDocument(issue, "[external](" + href + ")", {link}, {reportLinks:true});
+    assert.equal(body.elements("p")[0].elements("a").length, 0, href);
+  }
 });

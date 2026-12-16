@@ -232,6 +232,7 @@ export const intakePeopleMessages = {
   "Пункты «На столе»": "Desk items",
   "Что можно записать в направление": "What can be written to an area",
   "Оргструктура": "Org structure",
+  "Подразделения": "Org units",
   "Подразделений пока нет.": "No org units yet.",
   "Компания": "Company",
   "Дирекция": "Division",

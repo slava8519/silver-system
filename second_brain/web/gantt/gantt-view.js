@@ -191,7 +191,7 @@ async function chooseSelection(ctx, id, proposal, keepFocus = false, entryKey = 
       const rowControl = [...stage.querySelectorAll("[data-selection]")].find(control => control.dataset.selection === previous);
       (ctx.inspectorTrigger?.isConnected ? ctx.inspectorTrigger : rowControl)?.focus({preventScroll: true});
       ctx.inspectorTrigger = null;
-    } else if (id && !keepFocus && window.matchMedia("(max-width: 600px)").matches) {
+    } else if (id && !keepFocus && window.matchMedia("(max-width: 680px)").matches) {
       detailPlace.querySelector("h2")?.focus({preventScroll: true});
     }
   } catch (error) { if (current()) reportError(ctx, error); }

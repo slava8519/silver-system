@@ -1,7 +1,9 @@
 """Tests for Wave 4 transactional org_sync (upsert, full, namesakes, transfers, preservation)."""
 
 import json
+import os
 from pathlib import Path
+from unittest.mock import patch
 import tempfile
 import unittest
 
@@ -229,6 +231,9 @@ class OrgSyncTests(unittest.TestCase):
 
     def test_payload_path_mcp_and_cli_org_sync(self):
         payload_file = Path(self._tmp.name) / "org_batch.json"
+        scope = patch.dict(os.environ, SECOND_BRAIN_IMPORT_DIR=str(self.root.parent))
+        scope.start()
+        self.addCleanup(scope.stop)
         payload_file.write_text(json.dumps({
             "mode": "upsert",
             "default_placement": "directory",

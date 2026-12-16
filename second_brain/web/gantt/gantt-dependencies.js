@@ -1,15 +1,16 @@
 import {uiText} from "../shared/i18n.js";
-import {randomRequestId} from "../shared/api.js";
+import {createRequest} from "../shared/api.js";
 import {isConflictError} from "../shared/conflict.js";
-import {openEditorDialog} from "../shared/editor-dialog.js";
+import {editorDialogOpen, openEditorDialog} from "../shared/editor-dialog.js";
 import {dateText} from "./gantt-axis.js";
 import {planSourceLink} from "../shared/note-links.js";
 
 export function newWorkForm(ui, plan, trigger, finish) {
-  const {node, option, labelled, button, notice, api} = ui;
+  const {node, option, labelled, button, notice} = ui;
+  if (editorDialogOpen()) return;
   const project = plan.scope === "project";
   const form = node("form", "gantt-form dialog-form");
-  const requestId = randomRequestId();
+  const create = createRequest(ui.api);
   const title = node("input"); title.name = project ? "taskTitle" : "milestoneTitle"; title.required = true;
   const due = node("input"); due.type = "date"; due.name = "due";
   const kind = node("select"), scope = node("select");
@@ -38,7 +39,7 @@ export function newWorkForm(ui, plan, trigger, finish) {
     event.preventDefault();
     if (!title.value.trim() || submit.disabled) return;
     const payload = {
-      title: title.value.trim(), requestId,
+      title: title.value.trim(),
       ...(project ? {projectId: plan.id, kind: kind.value} : {planId: plan.id}),
       ...(due.value ? {due: due.value} : {}),
     };
@@ -48,7 +49,7 @@ export function newWorkForm(ui, plan, trigger, finish) {
     }
     for (const control of form.elements) control.disabled = true;
     try {
-      const item = await api(project ? "plan/project-work" : "plan/milestone", payload);
+      const item = await create(project ? "plan/project-work" : "plan/milestone", payload);
       dialog.close();
       await finish(item);
     } catch (error) { output.replaceChildren(notice(error.message)); }
@@ -150,7 +151,7 @@ export function dependencySection(ui, settings) {
       if (submit.disabled || !select.value) return;
       for (const control of form.elements) control.disabled = true;
       try {
-        await api("plan/dependency", {id: task.id, predecessor: select.value, action});
+        await api("plan/dependency", {id: task.id, predecessor: select.value, action, revision: relations.revision ?? task.revision});
         await refresh(adding ? uiText("Зависимость добавлена.") : uiText("Зависимость убрана."));
       } catch (error) { feedback.replaceChildren(notice(error.message)); }
       finally { for (const control of form.elements) control.disabled = false; }

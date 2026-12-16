@@ -11,6 +11,35 @@ const local = {
   modes:["daily"], tools:["record_get", "record_write", "open_web"], latest:null
 };
 
+test("Gateway confirmation accepts full-size input and only unlocks a definitive validation rejection", async () => {
+  const {doc, cleanup} = installDOM();
+  try {
+    const pending = [{id:"p", tool:"record_write", expires:"2026-04-04T22:52:15Z"}];
+    const statuses = [400, 409];
+    const panel = reviewQueue({...local, pending}, async () => {
+      throw Object.assign(new Error("rejected"), {status:statuses.shift()});
+    }, assert.fail);
+    panel.querySelector("[data-action=approve]").click();
+    const input = doc.querySelector("dialog textarea");
+    assert.ok(input.maxLength > 4 * 1024 * 1024);
+    input.value = '["record_write",{}]';
+    input.dispatch("input");
+    const confirm = doc.querySelector("dialog .button-primary");
+    await confirm.trigger("click");
+    assert.equal(input.readOnly, false);
+    assert.equal(confirm.disabled, false);
+    await confirm.trigger("click");
+    assert.equal(input.readOnly, true);
+    assert.equal(confirm.disabled, true);
+    assert.equal(statuses.length, 0);
+    doc.querySelector("dialog .button-secondary").click();
+    assert.equal(editorDialogOpen(), false);
+  } finally {
+    if (editorDialogOpen()) leaveEditor(() => {});
+    cleanup();
+  }
+});
+
 test("a prepared profile is distinct from a successful session and claims no external access", () => {
   const {cleanup} = installDOM();
   try {

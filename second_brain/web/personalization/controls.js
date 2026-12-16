@@ -109,7 +109,9 @@ function endField(item, form) {
   const until = el("input", {type:"datetime-local", name:"valid_until", step:1});
   if (item.valid_until) {
     const date = new Date(item.valid_until);
-    until.value = new Date(+date - date.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+    if (Number.isFinite(date.valueOf())) {
+      until.value = new Date(+date - date.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+    }
   }
   form.append(labelled(uiText("Действует до · местное время, необязательно"), until));
   return () => until.value ? {valid_until:new Date(until.value).toISOString().slice(0, 19) + "Z"} : {};

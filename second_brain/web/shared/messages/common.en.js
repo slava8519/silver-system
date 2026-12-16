@@ -178,6 +178,8 @@ export const commonMessages = {
   "К строке ": "Go to line ",
   "Согласованное начало": "Agreed start date",
   "Не удалось связаться с локальным сервером.": "Could not connect to the local server.",
+  "Локальный сервер вернул неожиданный ответ. Проверьте результат перед повтором.": "The local server returned an unexpected response. Check the result before retrying.",
+  "Проверьте, сохранилась ли запись. Для новых данных откройте форму заново.": "Check whether the record was saved. Reopen the form to submit different details.",
   "Не удалось выполнить запрос.": "The request could not be completed.",
   "Создать карточку": "Create card",
   "Не указано": "Unspecified",

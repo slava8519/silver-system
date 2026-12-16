@@ -1,8 +1,12 @@
 """Reboots must not break Apple volume bindings or authorize replacement directories."""
 from __future__ import annotations
 
+import ctypes
+import errno
 import hashlib
 import os
+import struct
+import sys
 import tempfile
 from pathlib import Path
 from unittest import TestCase
@@ -19,6 +23,39 @@ def manifest(revision: str) -> dict:
     rule = {"name": "lookup", "cost": 1, "timeout": 5, "maxWindow": 60, "maxRows": 1}
     source = {"id": "logs", "group": "test", "tools": [rule]}
     return {"profile": "sample", "revision": revision, "groups": [group], "sources": [source]}
+
+
+class VolumeQueryTests(TestCase):
+    def test_native_query_is_stable_for_the_same_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            uuid = identity.volume_uuid(root, root.stat())
+            self.assertEqual(identity.volume_uuid(root, root.stat()), uuid)
+            if uuid is not None:
+                self.assertEqual(sys.platform, "darwin")
+                self.assertEqual(len(uuid), 16)
+                self.assertTrue(any(uuid))
+
+    def test_missing_attribute_falls_back_but_invalid_buffers_and_io_errors_do_not(self) -> None:
+        def query(fd, attributes, result, size, flags):
+            result.raw = struct.pack("=I16s", length, b"u" * 16)
+            return int(bool(code))
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            info = root.stat()
+            legacy = hashlib.sha256(os.fsencode(root) + f":{info.st_dev}:{info.st_ino}".encode()).hexdigest()
+            with patch.object(sys, "platform", "darwin"), patch.object(identity, "_volume_query", return_value=query), \
+                    patch.object(ctypes, "get_errno", side_effect=lambda: code):
+                for code, length in ((errno.EOPNOTSUPP, 0), (errno.ENOTSUP, 0), (0, 4)):
+                    self.assertEqual(identity.vault_key(root), legacy)
+                length = 8
+                with self.assertRaisesRegex(ValueError, "invalid_vault"):
+                    identity.vault_key(root)
+                code = errno.EIO
+                with self.assertRaises(OSError) as exc:
+                    identity.vault_key(root)
+                self.assertEqual(exc.exception.errno, errno.EIO)
 
 
 class DirectoryIdentityTests(TestCase):

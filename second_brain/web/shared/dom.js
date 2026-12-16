@@ -71,7 +71,8 @@ export function node(tag, className = "", text) {
  */
 export function link(text, href, className = "") {
   const a = node("a", className, text);
-  a.href = href;
+  if (typeof href === "string" && !/[\\\u0000-\u001f\u007f]/.test(href) &&
+      /^(?:$|[#?]|\/(?!\/)|https?:\/\/|obsidian:\/\/open\?)/i.test(href)) a.href = href;
   return a;
 }
 

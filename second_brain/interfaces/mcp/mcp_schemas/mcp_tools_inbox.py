@@ -47,7 +47,8 @@ def tool_inbox_manage() -> dict[str, Any]:
                 },
                 "text": {"type": "string"},
                 "title": {"type": "string"},
-                "file_path": {"type": "string"},
+                "file_path": {"type": "string", "description": "Absolute file path. Requires approval in Gateway "
+                              "or a file under SECOND_BRAIN_IMPORT_DIR on a standalone server."},
                 "path": {"type": "string"},
                 "chunk_id": {"type": "string"},
                 "start_line": {"type": "integer", "minimum": 1},

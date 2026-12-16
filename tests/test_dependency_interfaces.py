@@ -32,7 +32,8 @@ class DependencyInterfaces(unittest.TestCase):
         try:
             conn.request("GET" if body is None else "POST", "/api/plan" + path,
                          body=None if body is None else json.dumps(body),
-                         headers={"Content-Type": "application/json"})
+                         headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{self.httpd.server_port}",
+                                  "X-Brain-Vault": self.httpd.vault_binding})
             response = conn.getresponse()
             payload = json.loads(response.read())
             self.assertEqual(response.status, status, payload)
@@ -99,6 +100,35 @@ class DependencyInterfaces(unittest.TestCase):
         self.request("/scenario/preview", {"id": ids[0], "forecast": "2026-11-30", "actor": "ai"}, status=400)
         self.request("/milestone", {"planId": "missing", "title": "Ещё", "requestId": "third"}, status=404)
         self.assertEqual(self.cli("task-list")["total"], 2)
+
+    def test_dependency_changes_check_the_successor_revision_across_interfaces(self):
+        from second_brain.mcp_server import SecondBrainMCPServer
+
+        predecessor, successor = [self.cli("task-create", name)["id"] for name in ("Собрать", "Проверить")]
+        command = ("task-dependency", successor)
+        original = self.cli(*command)["revision"]
+        added = self.cli(*command, "--add", predecessor, "--revision", original)
+        self.assertNotEqual(added["revision"], original)
+        self.assertEqual(self.request("/dependencies?id=" + successor)["revision"], added["revision"])
+        remove = {"id": successor, "predecessor": predecessor, "action": "remove"}
+        self.request("/dependency", {**remove, "revision": original}, status=409)
+        self.request("/dependency", {**remove, "revision": None}, status=400)
+        with self.assertRaises(storage.ConflictError):
+            self.cli(*command, "--remove", predecessor, "--revision", original)
+        client = SecondBrainMCPServer(self.root)
+        self.addCleanup(client.close)
+        change = dict(remove, action="dependency", remove=True)
+        stale = client.call_tool("task_manage", dict(change, revision=original))
+        self.assertTrue(stale["isError"])
+        self.assertEqual(self.cli(*command, "--history")["total"], 1)
+        result = client.call_tool("task_manage", dict(change, revision=added["revision"]))
+        self.assertFalse(result["isError"])
+        removed = result["structuredContent"]
+        self.assertFalse(removed["predecessors"])
+        self.assertNotEqual(removed["revision"], added["revision"])
+        relinked = self.request("/dependency", dict(remove, action="add", revision=removed["revision"]))
+        self.assertEqual(relinked["predecessors"][0]["id"], predecessor)
+        self.assertEqual(self.cli(*command)["revision"], relinked["revision"])
 
     def test_stale_web_scenario_and_cli_apply_with_many_plans(self):
         work, milestone = [self.cli("task-create", title, "--kind", kind)["id"]

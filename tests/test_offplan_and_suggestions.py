@@ -46,7 +46,8 @@ class OffplanGanttAndSuggestionsTests(unittest.TestCase):
     def _http(self, server, method: str, path: str, payload: dict | None = None):
         conn = HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
         body = json.dumps(payload).encode("utf-8") if payload is not None else None
-        headers = {"Content-Type": "application/json"} if payload is not None else {}
+        headers = {"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{server.server_port}",
+                   "X-Brain-Vault": server.vault_binding} if payload is not None else {}
         conn.request(method, path, body=body, headers=headers)
         resp = conn.getresponse()
         raw = resp.read().decode("utf-8")

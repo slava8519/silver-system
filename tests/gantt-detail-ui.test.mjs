@@ -134,7 +134,7 @@ test("gantt-dependencies handles newWorkForm, dependencySection search/add/remov
     const dep = dependencySection(ui, {
       task: {
         id: "t1", title: "T1",
-        relations: {predecessors: [{id: "t0", title: "Init", path: "T0.md", linkPath: "T1.md", linkLine: 4}], successors: []},
+        relations: {revision: "rel-1", predecessors: [{id: "t0", title: "Init", path: "T0.md", linkPath: "T1.md", linkLine: 4}], successors: []},
       },
       plan: {items: [{id: "t0", title: "Init", path: "T0.md"}, {id: "t1", title: "T1"}]},
       openForm: title => {
@@ -161,7 +161,8 @@ test("gantt-dependencies handles newWorkForm, dependencySection search/add/remov
     await new Promise(r => setTimeout(r, 210));
     depForm.querySelector('select[name="predecessor"]').value = "t2";
     await depForm.trigger("submit");
-    assert.ok(calls.some(c => c.endpoint === "plan/dependency" && c.payload.predecessor === "t2" && c.payload.action === "add"));
+    assert.deepEqual(calls.find(c => c.endpoint === "plan/dependency").payload,
+      {id: "t1", predecessor: "t2", action: "add", revision: "rel-1"});
 
     // scenarioForm 2-step preview -> apply
     const scForm = openInspectorForm(ui, "Сценарий");

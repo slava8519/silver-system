@@ -25,7 +25,8 @@ class ProjectUpdatesWebTests(unittest.TestCase):
                         try:
                             conn.request("GET" if payload is None else "POST", "/api/" + endpoint,
                                          None if payload is None else json.dumps(payload),
-                                         {"Content-Type": "application/json"})
+                                         {"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{httpd.server_port}",
+                                          "X-Brain-Vault": httpd.vault_binding})
                             response = conn.getresponse()
                             return response.status, json.load(response)
                         finally:

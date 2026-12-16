@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from . import catalog
-from .local_state import CONFIRM_TTL, LOCAL, SESSION_TTL, maintain_local
+from .local_state import CONFIRM_TTL, LOCAL, MAX_CONFIRMATIONS, SESSION_CONFIRMATIONS, SESSION_TTL, maintain_local
 from .store import bound_manifest, transaction
 
 _EXTENSIONS = {"initialize", "resources/list", "resources/templates/list", "resources/read", "prompts/list", "prompts/get"}
@@ -48,7 +48,7 @@ def check_investigation(
 
 def local_root(home: Path, revision: str, *, session: str = "") -> Path:
     """Return only the checked activation path, including any original symlink."""
-    with transaction(home) as db:
+    with transaction(home, read_only=True) as db:
         manifest = bound_manifest(db)
         if revision != manifest["revision"] or "local" not in manifest:
             raise ValueError("stale_profile")
@@ -87,14 +87,14 @@ def local_close(home: Path, session: str) -> None:
 
 
 def local_readback(home: Path, session: str, operation: str) -> str:
-    """Exchange a live session with an unsettled write for a read-only one."""
+    """Replace a live daily grant after a failed settlement, retaining only read access."""
     with transaction(home) as db:
         now = time.time()
         owner = _identity(db, session, bound_manifest(db), now)
         if owner["mode"] != "daily" or session.startswith(_READBACK):
             raise ValueError("scope")
         if not db.execute(
-            "SELECT 1 FROM local_operations WHERE id=? AND session=? AND effect='write' AND outcome='sent'",
+            "SELECT 1 FROM local_operations WHERE id=? AND session=? AND effect IN ('read','write') AND outcome='sent'",
             (operation, session),
         ).fetchone():
             raise ValueError("invalid_operation")
@@ -164,7 +164,7 @@ def local_reject(home: Path, session: str, tool: str, effect: str, reason: str) 
         _block(db, owner, now, tool, effect, reason)
 
 
-def _confirmation(db: sqlite3.Connection, session: str, tool: str, digest: str, now: float) -> str:
+def _confirmation(db: sqlite3.Connection, session: str, tool: str, digest: str, now: float) -> tuple[str, str]:
     row = db.execute(
         "SELECT id, approved FROM local_confirmations WHERE session=? AND tool=? AND digest=?",
         (session, tool, digest),
@@ -172,12 +172,19 @@ def _confirmation(db: sqlite3.Connection, session: str, tool: str, digest: str, 
     if row and row["approved"]:
         # This deletion and the durable send marker commit together.
         db.execute("DELETE FROM local_confirmations WHERE id=?", (row["id"],))
-        return ""
+        return "", ""
     if row:
-        return str(row["id"])
+        return "confirmation_required", str(row["id"])
+    # Expired requests were removed by maintain_local in this transaction.
+    # Never displace a visible intent or refuse consumption of its approval.
+    total, current = db.execute(
+        "SELECT COUNT(*), COUNT(CASE WHEN session=? THEN 1 END) FROM local_confirmations", (session,),
+    ).fetchone()
+    if total >= MAX_CONFIRMATIONS or current >= SESSION_CONFIRMATIONS:
+        return "queue_full", ""
     token = secrets.token_hex(12)
     db.execute("INSERT INTO local_confirmations VALUES (?,?,?,?,?,0)", (token, session, tool, digest, now + CONFIRM_TTL))
-    return token
+    return "confirmation_required", token
 
 
 def _capacity(db: sqlite3.Connection, session: str, fingerprint: str, effect: str, now: float) -> str:
@@ -216,9 +223,7 @@ def local_send(
         reason = _guard(db, owner, tool, effect) or _capacity(db, session, fingerprint, effect, now)
         request = ""
         if not reason and confirmation:
-            request = _confirmation(db, session, tool, confirmation, now)
-            if request:
-                reason = "confirmation_required"
+            reason, request = _confirmation(db, session, tool, confirmation, now)
         if reason:
             _block(db, owner, now, tool, effect, reason)
         else:

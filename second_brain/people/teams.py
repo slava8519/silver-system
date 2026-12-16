@@ -370,8 +370,9 @@ class Teams(TeamDirectory):
         with storage.write_lock(self.root):
             path, before, record, header = self.group_record(identifier)
             profile_edits = self._renamed_profile_link(identifier, path, name)
-            if record["title"] != name:
+            if record["title"] != name or profile_edits:
                 check_revision(revision, record["revision"])
+            if record["title"] != name:
                 header = storage.patch_header(header, record, {"title": name})
                 old = "# " + storage.markdown_label(record["title"])
                 lines = record["body"].splitlines(keepends=True)

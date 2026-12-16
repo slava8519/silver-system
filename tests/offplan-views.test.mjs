@@ -20,14 +20,50 @@ import {
   renderOffplanSuggestions,
   renderOkrCandidateItem,
 } from "../second_brain/web/gantt/offplan-suggestions.js";
+import {offplanFitWindow, offplanZoomPeriod} from "../second_brain/web/gantt/offplan-toolbar.js";
 import {
-  offplanFitWindow,
-  offplanZoomPeriod,
   renderOffplanTimeline,
   spanBar,
 } from "../second_brain/web/gantt/offplan-timeline.js";
 import {offplanGanttView} from "../second_brain/web/gantt/offplan-view.js";
 import {editorDialogOpen, leaveEditor} from "../second_brain/web/shared/editor-dialog.js";
+
+test("off-plan dialogs guard an unfocused checkbox and suppress a second opening", () => {
+  const {doc, cleanup} = installDOM();
+  try {
+    const ui = makeUI(doc, {api:assert.fail});
+    const trigger = ui.button("Open");
+    openPromoteDialog(ui, {suggestedTitle:"Test"}, trigger);
+    openCreateKrTaskDialog(ui, {}, trigger);
+    assert.equal(doc.querySelectorAll(".editor-dialog").length, 1);
+    const checkbox = doc.querySelector('input[type="checkbox"]');
+    assert.notEqual(doc.activeElement, checkbox);
+    checkbox.checked = false;
+    checkbox.dispatch("change");
+    leaveEditor(() => {});
+    assert.ok(doc.querySelector(".editor-discard"));
+    doc.querySelector(".editor-discard .button-secondary").click();
+    assert.equal(editorDialogOpen(), false);
+  } finally { cleanup(); }
+});
+
+test("off-plan refresh shows an unavailable server without removing the current view", async () => {
+  const {doc, cleanup} = installDOM();
+  try {
+    let fail = false;
+    const ui = makeUI(doc, {api:async () => {
+      if (fail) throw Error("Offline");
+      return {directions:[], projects:[], standaloneTasks:[], items:[]};
+    }});
+    const view = ui.node("div");
+    doc.body.append(view);
+    await offplanGanttView(ui, view);
+    fail = true;
+    await view.querySelector(".gantt-plan-actions button").trigger("click");
+    assert.match(view.querySelector(".field-error").textContent, /Offline/);
+    assert.ok(view.querySelector(".gantt-plan-actions"));
+  } finally { cleanup(); }
+});
 
 test("offplan-dialogs open compact modals, filter KRs by direction/plan, and handle empty states", async () => {
   const {doc, cleanup} = installDOM();

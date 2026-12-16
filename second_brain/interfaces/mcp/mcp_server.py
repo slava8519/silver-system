@@ -22,7 +22,7 @@ from .mcp_arguments import validate_dry_run
 from .mcp_planning_common import CascadeArguments
 from ..gateway_guard import directory_binding, gateway_binding
 from ..web import web_language, webserver, work_control
-from ...core.api import ConflictError, vault_language
+from ...core.api import ConflictError, require_import_scope, vault_language
 from ...people.api import build_server_instructions
 from ...planning import api as planning
 from .mcp_schemas import (
@@ -35,10 +35,14 @@ from .mcp_schemas import (
     optional_bool,
     optional_str,
     require_dict,
+    require_str,
     tool_definitions as tool_definitions,
 )
 
 __all__ = ["SecondBrainMCPServer", "serve_stdio", "main", "tool_definitions"]
+
+
+_FIELDS = {t["name"]: frozenset(t["inputSchema"]["properties"]) for t in tool_definitions()}
 
 
 @dataclass(frozen=True)
@@ -201,10 +205,14 @@ class SecondBrainMCPServer:
 
     def tool_inbox_manage(self, args: dict[str, Any]) -> dict[str, Any]:
         validate_dry_run("inbox_manage", args)
+        if args.get("action") == "capture_file":
+            require_import_scope(require_str(args, "file_path"), approved=False)
         return tool_registry.tool_inbox_manage(self.root, args, lang=self._effective_lang())
 
     def tool_people_manage(self, args: dict[str, Any], *, default_compact: bool = False) -> dict[str, Any]:
         validate_dry_run("people_manage", args)
+        if "payload_path" in args:
+            require_import_scope(require_str(args, "payload_path"), approved=False)
         return tool_registry.tool_people_manage(self.root, args, default_compact=default_compact)
 
     def tool_plan_gantt(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -232,14 +240,16 @@ class SecondBrainMCPServer:
         query = f"?lang={lang}" if lang is not None else ""
         url = f"{origin}/{query}{fragment}"
         if open_browser:
-            if sys.platform == "darwin":
-                subprocess.Popen(
-                    ["/usr/bin/open", url],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
-            else:
-                webbrowser.open(url)
+            privileged = work_control.browser_launch(self.root, self.binding, port, query, fragment)
+            try:
+                if sys.platform == "darwin":
+                    subprocess.run(["/usr/bin/open", privileged], stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, check=True, timeout=5)
+                elif not webbrowser.open(privileged):
+                    raise ValueError("dashboard_browser_unavailable")
+            except (subprocess.SubprocessError, OSError, webbrowser.Error):
+                # Browser launch exceptions can contain the single-use owner URL.
+                raise ValueError("dashboard_browser_unavailable") from None
         payload: dict[str, Any] = {"url": url, "origin": origin, "port": port, "running": True}
         if launch.reused:
             payload["reused"] = True
@@ -297,8 +307,17 @@ class SecondBrainMCPServer:
         try:
             args = require_dict(arguments)
             validate_dry_run(name, args)
-            if (self.binding and isinstance(meta, dict) and meta.get("second-brain/approved") is True
-                    and args.get("action") in ("close_with_cascade", "set_resolution", "criterion_resolve")):
+            unknown = args.keys() - _FIELDS[name]
+            if unknown:
+                raise ValueError(f"Unknown parameter for {name}: {min(map(str, unknown))[:80]}")
+            approved = bool(self.binding and isinstance(meta, dict) and meta.get("second-brain/approved") is True)
+            capture = name == "inbox_manage" and args.get("action") == "capture_file"
+            if capture or (name == "people_manage" and "payload_path" in args):
+                if self.binding is not None and not approved:
+                    raise ValueError("Gateway approval is required for path imports.")
+                field = "file_path" if capture else "payload_path"
+                require_import_scope(require_str(args, field), approved=approved)
+            if approved and args.get("action") in ("close_with_cascade", "set_resolution", "criterion_resolve"):
                 # Only a bound Gateway worker receives a verified approval. Keep
                 # explicit flags and the actual writer's identity independent.
                 args = {"owner_confirmed": True, **args}
@@ -337,6 +356,15 @@ class SecondBrainMCPServer:
             req_id = msg.get("id") if isinstance(msg, dict) and isinstance(msg.get("id"), (str, int)) else None
             return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32600, "message": "Invalid Request"}}
 
+        try:
+            return self._dispatch(msg)
+        except Exception:
+            # Keep the stdio session alive without echoing paths or data from internal errors.
+            if "id" not in msg:
+                return None
+            return {"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32603, "message": "Internal error"}}
+
+    def _dispatch(self, msg: dict[str, Any]) -> dict[str, Any] | None:
         method = msg["method"]
         has_id = "id" in msg
         req_id = msg.get("id")

@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import posixpath
 import re
+from typing import Any
 from urllib.parse import unquote, urlsplit
 
 
@@ -133,7 +134,7 @@ def jaccard(a: set[str], b: set[str]) -> float:
     return len(a & b) / len(union) if union else 0.0
 
 
-def _stored_digests(stored: dict) -> set[str]:
+def _stored_digests(stored: dict[str, Any]) -> set[str]:
     digests = set()
     for key in ("textDigest", "digest"):
         val = stored.get(key)
@@ -147,7 +148,7 @@ def _stored_digests(stored: dict) -> set[str]:
     return digests
 
 
-def _stored_links(stored: dict) -> tuple[str, ...]:
+def _stored_links(stored: dict[str, Any]) -> tuple[str, ...]:
     links = stored.get("footerLinks")
     if isinstance(links, list):
         return tuple(sorted(str(x) for x in links if x))
@@ -161,11 +162,11 @@ def _stored_links(stored: dict) -> tuple[str, ...]:
 
 
 def match_visible_entries(
-    visible_items: list[dict],
-    stored_entries: list[dict],
+    visible_items: list[dict[str, Any]],
+    stored_entries: list[dict[str, Any]],
     *,
     jaccard_threshold: float = 0.6,
-) -> tuple[list[tuple[int, dict | None, bool]], list[dict]]:
+) -> tuple[list[tuple[int, dict[str, Any] | None, bool]], list[dict[str, Any]]]:
     """Deterministic greedy 3-pass 1-to-1 matcher between visible Markdown items and Settings/State entries.
 
     Each visible item should provide:
@@ -215,7 +216,7 @@ def match_visible_entries(
         ))
 
     # --- Pass 1: exact textDigest / digest within the same field (O(1) lookup, manual=False) ---
-    by_field_digest: dict[tuple, list[int]] = {}
+    by_field_digest: dict[tuple[str | None, str], list[int]] = {}
     for s_idx, (s_field, _, _, s_digests, _) in enumerate(sto_meta):
         for d in s_digests:
             by_field_digest.setdefault((s_field, d), []).append(s_idx)
@@ -237,8 +238,8 @@ def match_visible_entries(
             used_sto.add(hit)
 
     # --- Pass 2: unique (field, date, sorted(footerLinks)) among remaining items (manual=True) ---
-    vis_by_key: dict[tuple, list[int]] = {}
-    sto_by_key: dict[tuple, list[int]] = {}
+    vis_by_key: dict[tuple[str | None, str | None, tuple[str, ...]], list[int]] = {}
+    sto_by_key: dict[tuple[str | None, str | None, tuple[str, ...]], list[int]] = {}
     for v_idx, (v_field, v_date, v_links, _, _) in enumerate(vis_meta):
         if v_idx in matched_vis or not v_links:
             continue
@@ -257,8 +258,8 @@ def match_visible_entries(
 
     # Also allow Pass 2b: unique (field, sorted(footerLinks)) when date was edited or omitted on one side
     # (only if remaining links are non-empty and strictly unique across both sides).
-    vis_by_fl: dict[tuple, list[int]] = {}
-    sto_by_fl: dict[tuple, list[int]] = {}
+    vis_by_fl: dict[tuple[str | None, tuple[str, ...]], list[int]] = {}
+    sto_by_fl: dict[tuple[str | None, tuple[str, ...]], list[int]] = {}
     for v_idx, (v_field, _, v_links, _, _) in enumerate(vis_meta):
         if v_idx in matched_vis or not v_links:
             continue
@@ -267,8 +268,8 @@ def match_visible_entries(
         if s_idx in used_sto or not s_links:
             continue
         sto_by_fl.setdefault((s_field, s_links), []).append(s_idx)
-    for key, v_list in vis_by_fl.items():
-        s_list = sto_by_fl.get(key)
+    for field_links, v_list in vis_by_fl.items():
+        s_list = sto_by_fl.get(field_links)
         if s_list and len(v_list) == 1 and len(s_list) == 1:
             v_idx, s_idx = v_list[0], s_list[0]
             matched_vis[v_idx] = (s_idx, True)
@@ -299,7 +300,7 @@ def match_visible_entries(
         matched_vis[v_idx] = (s_idx, True)
         used_sto.add(s_idx)
 
-    matches: list[tuple[int, dict | None, bool]] = []
+    matches: list[tuple[int, dict[str, Any] | None, bool]] = []
     for v_idx in range(n_vis):
         if v_idx in matched_vis:
             s_idx, edited = matched_vis[v_idx]

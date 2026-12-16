@@ -145,7 +145,9 @@ export function mountSidebar(picker, nav, utilities, api) {
     if (!wide() && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) show(false);
   });
   document.addEventListener("keydown", event => {
-    if (!wide() && event.key === "Escape" && expanded()) {
+    const target = /** @type {Element | null} */ (event.target);
+    if (!wide() && event.key === "Escape" && expanded() && !event.defaultPrevented &&
+        !target?.closest?.("dialog") && !document.querySelector("dialog[open]")) {
       close();
       picker.focus();
     }

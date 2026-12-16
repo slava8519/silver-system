@@ -1,5 +1,7 @@
 """Install or update Second Brain vault skills and starter structure (Python 3.9+)."""
 
+from __future__ import annotations
+
 import argparse
 from contextlib import closing, contextmanager, suppress
 import errno
@@ -15,6 +17,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from typing import Any, Callable, Iterable, Iterator, NoReturn
 import unicodedata
 
 
@@ -63,11 +66,11 @@ class InstallError(ValueError):
     pass
 
 
-def digest(data):
+def digest(data: bytes | None) -> str | None:
     return hashlib.sha256(data).hexdigest() if data is not None else None
 
 
-def relative(name):
+def relative(name: object) -> str:
     if not isinstance(name, str) or not name:
         raise InstallError("Пустой путь в комплекте.")
     for part in name.split("/"):
@@ -78,12 +81,12 @@ def relative(name):
     return name
 
 
-def managed(name):
+def managed(name: str) -> bool:
     parts = relative(name).split("/")
     return name.startswith(SKILLS) and len(parts) >= 4 and parts[2].startswith("brain-")
 
 
-def legacy_managed(name):
+def legacy_managed(name: str) -> bool:
     parts = relative(name).split("/")
     if managed(name):
         return True
@@ -93,17 +96,17 @@ def legacy_managed(name):
             (len(parts) >= 3 and parts[0] == ".runtime" and parts[1] in ("second_brain", "docs", "examples", "plugins")))
 
 
-def no_links(path):
+def no_links(path: Path) -> None:
     try:
         info = path.lstat()
     except FileNotFoundError:
         return
     if (stat.S_ISLNK(info.st_mode) or
-            getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT")):
         raise InstallError(f"Ссылка вместо обычного файла или каталога: {path}")
 
 
-def inside(root, name):
+def inside(root: Path, name: str) -> Path:
     path = root
     for part in relative(name).split("/"):
         no_links(path)
@@ -114,7 +117,7 @@ def inside(root, name):
     return path
 
 
-def content(path):
+def content(path: Path) -> bytes | None:
     no_links(path)
     if not path.exists():
         return None
@@ -123,7 +126,7 @@ def content(path):
     return path.read_bytes()
 
 
-def unique_keys(pairs):
+def unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result = {}
     for key, value in pairs:
         if key in result:
@@ -132,7 +135,7 @@ def unique_keys(pairs):
     return result
 
 
-def manifest(raw, *, allow_legacy=False):
+def manifest(raw: bytes, *, allow_legacy: bool = False) -> dict[str, Any]:
     doc = json.loads(raw, object_pairs_hook=unique_keys)
     if not isinstance(doc, dict) or type(doc.get("schema_version")) is not int or doc["schema_version"] != 1:
         raise InstallError("Неизвестная версия манифеста.")
@@ -150,8 +153,9 @@ def manifest(raw, *, allow_legacy=False):
     return doc
 
 
-def portable_paths(names):
-    seen, files = {}, set()
+def portable_paths(names: Iterable[str]) -> None:
+    seen: dict[str, str] = {}
+    files: set[str] = set()
     for name in names:
         relative(name)
         parts = name.split("/")
@@ -166,11 +170,11 @@ def portable_paths(names):
                 files.add(key)
 
 
-def json_bytes(value):
+def json_bytes(value: object) -> bytes:
     return (json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
 
-def read_payload(package):
+def read_payload(package: Path) -> tuple[dict[str, Any], dict[str, bytes | None]]:
     data = manifest(content(inside(package, "manifest.json")) or b"{}")
     root = inside(package, "payload")
     files = {}
@@ -185,7 +189,7 @@ def read_payload(package):
     return data, files
 
 
-def migration_files(root):
+def migration_files(root: Path) -> tuple[dict[str, bytes | None], set[Path]]:
     """Relocate the former skill tree, including skills and resources owned by the user."""
     directory = inside(root, LEGACY.rstrip("/"))
     if not directory.exists():
@@ -209,11 +213,11 @@ def migration_files(root):
     return files, directories
 
 
-def raise_error(error):
+def raise_error(error: OSError) -> NoReturn:
     raise error
 
 
-def initialize_template(staging, language):
+def initialize_template(staging: Path, language: str) -> Path:
     template = staging / "vault"
     cli = shutil.which("second-brain")
     if cli:
@@ -240,23 +244,24 @@ def initialize_template(staging, language):
 
 
 class Plan:
-    def __init__(self, root):
+    def __init__(self, root: Path) -> None:
         self.root = root
-        self.changes = {}
-        self.modes = {}
-        self.directories = set()
-        self.backup = {}
-        self.conflicts = []
+        self.changes: dict[str, tuple[bytes | None, bytes | None]] = {}
+        self.modes: dict[str, int] = {}
+        self.directories: set[str] = set()
+        self.backup: dict[str, bytes] = {}
+        self.conflicts: list[str] = []
 
-    def file(self, name, before, after):
+    def file(self, name: str, before: bytes | None, after: bytes | None) -> None:
         if before != after:
             self.changes[name] = (before, after)
 
-    def default(self, name, value):
+    def default(self, name: str, value: bytes) -> None:
         if content(inside(self.root, name)) is None:
             self.file(name, None, value)
 
-    def program(self, data, payload, previous, legacy, backup_requested):
+    def program(self, data: dict[str, Any], payload: dict[str, bytes | None],
+                previous: dict[str, Any] | None, legacy: dict[str, bytes | None], backup_requested: bool) -> None:
         old = previous["files"] if previous else {}
         for name in sorted(payload.keys() | old.keys() | legacy.keys()):
             current = content(inside(self.root, name))
@@ -310,7 +315,7 @@ class Plan:
             if nested is not None and wanted == nested and current != wanted:
                 self.modes[name] = stat.S_IMODE(inside(self.root, ".runtime/" + name).stat().st_mode)
 
-    def instruction(self, name, block, linked, first_install):
+    def instruction(self, name: str, block: bytes, linked: Callable[[bytes], bool], first_install: bool) -> None:
         before = content(inside(self.root, name))
         if before is None:
             self.file(name, None, block)
@@ -319,7 +324,7 @@ class Plan:
             extra = block.replace(b"\n", newline)
             self.file(name, before, before + (newline * 2 if before else b"") + extra)
 
-    def seed(self, template):
+    def seed(self, template: Path) -> None:
         for path in template.rglob("*"):
             name = path.relative_to(template).as_posix()
             target = inside(self.root, name)
@@ -384,7 +389,7 @@ _LINK_FALLBACK_ERRNOS = frozenset(
 )
 
 
-def _link_exclusive(tmp, path, value):
+def _link_exclusive(tmp: Path, path: Path, value: bytes) -> None:
     """Link tmp to path exclusively, falling back to O_CREAT|O_EXCL on cloud/exFAT drives."""
     try:
         os.link(tmp, path)
@@ -414,7 +419,7 @@ def _link_exclusive(tmp, path, value):
             raise
 
 
-def replace(path, expected, value):
+def replace(path: Path, expected: bytes | None, value: bytes | None) -> None:
     if content(path) != expected:
         raise InstallError(f"Файл изменился во время установки: {path}")
     if value is None:
@@ -438,7 +443,7 @@ def replace(path, expected, value):
         tmp.unlink(missing_ok=True)
 
 
-def commit(plan):
+def commit(plan: Plan) -> None:
     directories = set(plan.directories)
     for name, (_, after) in plan.changes.items():
         if after is not None:
@@ -480,7 +485,7 @@ def commit(plan):
         raise
 
 
-def write_backup(backup, plan, data):
+def write_backup(backup: Path, plan: Plan, data: dict[str, Any]) -> None:
     marker = inside(backup, "backup-manifest.json")
     originals = {name: digest(raw) for name, raw in plan.backup.items()}
     identity = {"schema_version": 1, "vault": str(plan.root), "package_sha256": digest(json_bytes(data))}
@@ -512,27 +517,36 @@ def write_backup(backup, plan, data):
             raise InstallError(f"Не совпадает сохранённая версия резервной копии: {name}")
 
 
-def root_path(path):
+def root_path(path: Path | str) -> Path:
     path = Path(path).expanduser()
     no_links(path)
     return path.resolve()
 
 
 @contextmanager
-def install_lock(root):
+def install_lock(root: Path) -> Iterator[None]:
     key = hashlib.sha256(os.fsencode(os.path.normcase(str(root)))).hexdigest()
-    path = Path(tempfile.gettempdir()) / ("second-brain-install-" + key + ".lock")
+    folder = Path(tempfile.gettempdir()).resolve()
+    if os.name == "posix":
+        folder = folder / f"second-brain-install-{os.getuid()}"
+        folder.mkdir(mode=0o700, exist_ok=True)
+        meta = folder.lstat()
+        if not stat.S_ISDIR(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o077:
+            raise InstallError("Небезопасный каталог блокировок установщика.")
+    path = folder / ("second-brain-install-" + key + ".lock")
     no_links(path)
-    fd = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), 0o600)
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or (os.name == "posix" and (info.st_uid != os.getuid() or info.st_mode & 0o077))):
             raise InstallError("Неподходящий файл блокировки установщика.")
         if os.name == "nt":
             import msvcrt
             if os.fstat(fd).st_size == 0:
                 os.write(fd, b"0")
             os.lseek(fd, 0, os.SEEK_SET)
-            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            getattr(msvcrt, "locking")(fd, getattr(msvcrt, "LK_NBLCK"), 1)
         else:
             import fcntl
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -541,7 +555,8 @@ def install_lock(root):
         os.close(fd)
 
 
-def _retired_directories(root, changes, legacy_directories):
+def _retired_directories(root: Path, changes: dict[str, tuple[bytes | None, bytes | None]],
+                         legacy_directories: set[Path]) -> set[Path]:
     directories = set(legacy_directories)
     plugin_root = LEGACY_PLUGIN.rstrip("/")
     for name, (_, after) in changes.items():
@@ -556,7 +571,8 @@ def _retired_directories(root, changes, legacy_directories):
     return directories
 
 
-def install(package, destination, backup_dir=None, should_install=None, *, language="ru"):
+def install(package: Path | str, destination: Path | str, backup_dir: Path | str | None = None,
+            should_install: Callable[[Path, bool], bool] | None = None, *, language: str = "ru") -> dict[str, object]:
     if language not in ("ru", "en"):
         raise InstallError("Choose English (en) or Russian (ru).")
     root = root_path(destination)
@@ -628,7 +644,7 @@ def install(package, destination, backup_dir=None, should_install=None, *, langu
                 "backup": str(backup) if backup and plan.backup else None}
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description="Install or update Second Brain / Установить или обновить Второй мозг")
     parser.add_argument("vault", type=Path, help="vault folder / путь к хранилищу")
     parser.add_argument("--lang", choices=("ru", "en"), default="ru",

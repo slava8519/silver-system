@@ -14,7 +14,7 @@ from typing import Any
 
 from . import catalog
 from .group_policy import guard_group_changes
-from .identity import legacy_device_matches, vault_key
+from .identity import legacy_device_matches, vault_key as vault_key
 from .local_state import SCHEMA, revoke_all
 
 _SCHEMA = (
@@ -49,12 +49,12 @@ def _check_path(path: Path, *, directory: bool) -> None:
     correct_kind = stat.S_ISDIR(meta.st_mode) if directory else stat.S_ISREG(meta.st_mode)
     if not correct_kind or (not directory and meta.st_nlink != 1):
         raise PermissionError("unsafe_gateway_home")
-    if os.name == "posix" and (meta.st_uid != os.getuid() or meta.st_mode & (0o022 if directory else 0o077)):
+    if os.name == "posix" and (meta.st_uid != os.getuid() or meta.st_mode & 0o077):
         raise PermissionError("unsafe_gateway_home")
 
 
 @contextmanager
-def transaction(home: Path, *, create: bool = False) -> Iterator[sqlite3.Connection]:
+def transaction(home: Path, *, create: bool = False, read_only: bool = False) -> Iterator[sqlite3.Connection]:
     """Serialize admission and accounting across processes; never auto-create from a web read."""
     folder = home.absolute()
     path = folder / "gateway.sqlite3"
@@ -72,7 +72,9 @@ def transaction(home: Path, *, create: bool = False) -> Iterator[sqlite3.Connect
     with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, isolation_level=None, timeout=5)) as db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA trusted_schema = OFF")
-        db.execute("BEGIN IMMEDIATE")
+        if read_only:
+            db.execute("PRAGMA query_only = ON")
+        db.execute("BEGIN DEFERRED" if read_only else "BEGIN IMMEDIATE")
         if create:
             for statement in _SCHEMA:
                 db.execute(statement)
@@ -119,7 +121,7 @@ def bound_manifest(db: sqlite3.Connection) -> dict[str, Any]:
 def active_revision(home: Path) -> str:
     """Look up the trusted configuration revision, independently of dashboard pause state."""
     try:
-        with transaction(home) as db:
+        with transaction(home, read_only=True) as db:
             return str(bound_manifest(db)["revision"])
     except FileNotFoundError:
         return ""

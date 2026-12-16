@@ -98,7 +98,7 @@ class IntakeInterfaces(unittest.TestCase):
                 def request(path):
                     conn = http.client.HTTPConnection("127.0.0.1", httpd.server_port, timeout=5)
                     try:
-                        conn.request("GET", path.split("#")[0])
+                        conn.request("GET", path.split("#")[0], headers={"Cookie": httpd.owner.cookie})
                         response = conn.getresponse()
                         return response.status, response.read().decode()
                     finally:

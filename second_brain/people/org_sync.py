@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core import storage
+from ..core.import_files import read_import
 from . import people, teams
 from .org_sync_apply import build_sync_response, prepare_sync_tx, publish_sync_tx
 from .org_sync_plan import plan_org_sync, split_unit_path
@@ -36,15 +37,12 @@ def load_payload(
             raise ValueError("Укажите путь к JSON-файлу payload_path.")
         candidate = Path(payload_path).expanduser()
         if not candidate.is_absolute():
-            candidate = (Path(root).resolve() / candidate).resolve()
-        if candidate.is_symlink() or not candidate.is_file():
-            raise FileNotFoundError(f"Файл payload_path не найден: {payload_path}")
-        if candidate.stat().st_size > MAX_PAYLOAD_BYTES:
-            raise ValueError("Файл payload_path превышает допустимый размер 16 МиБ.")
+            candidate = root / candidate
+        raw = read_import(root, candidate, MAX_PAYLOAD_BYTES)
         try:
-            loaded: Any = json.loads(candidate.read_bytes().decode("utf-8-sig"))
+            loaded: Any = json.loads(raw.decode("utf-8-sig"))
         except (UnicodeDecodeError, ValueError) as exc:
-            raise ValueError(f"Некорректный JSON в payload_path: {exc}") from exc
+            raise ValueError("Некорректный JSON в payload_path.") from exc
         if not isinstance(loaded, dict):
             raise ValueError("Файл payload_path должен содержать JSON-объект.")
         if raw_units is None and "units" in loaded:

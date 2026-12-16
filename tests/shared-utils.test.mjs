@@ -16,7 +16,7 @@ import {
   section,
   svgIcon
 } from "../second_brain/web/shared/dom.js";
-import {api, randomRequestId} from "../second_brain/web/shared/api.js";
+import {api, createRequest, randomRequestId} from "../second_brain/web/shared/api.js";
 import {copyControls, copyText, copyWithManualFallback} from "../second_brain/web/shared/clipboard.js";
 import {obsidianOpenUrl} from "../second_brain/web/shared/obsidian.js";
 import {
@@ -66,6 +66,12 @@ test("shared/dom builds elements, forms, sections, notices, headers, URLs, plura
     assert.equal(a.tagName, "A");
     assert.equal(a.href, "#record/a%20b");
     assert.equal(a.className, "text-link");
+    for (const unsafe of ["data:text/plain,no", "javascript:void(0)", "//other/", "/\\other/"]) {
+      assert.ok(!link("Blocked", unsafe).href);
+    }
+    for (const safe of ["/original/entry", "obsidian://open?path=Card.md", "https://example.test/"]) {
+      assert.equal(link("Open", safe).href, safe);
+    }
 
     let btnPressed = 0;
     const btn = button("Run", "button button-primary", () => { btnPressed += 1; });
@@ -131,6 +137,8 @@ test("shared/api handles GET, POST JSON, Blob uploads, vault bindings, error sta
     if (url.endsWith("/netfail")) {
       throw new Error("ECONNREFUSED");
     }
+    if (url.endsWith("/invalid")) return {ok:false, status:500, json:async () => { throw new SyntaxError("raw"); }};
+    if (init.signal?.aborted) throw init.signal.reason;
     return {ok: true, status: 200, json: async () => ({ok: true, url})};
   };
   try {
@@ -154,6 +162,18 @@ test("shared/api handles GET, POST JSON, Blob uploads, vault bindings, error sta
 
     await assert.rejects(() => api("fail"), err => err.status === 409 && err.message === "Conflict!");
     await assert.rejects(() => api("netfail"), err => err.message === "Не удалось связаться с локальным сервером.");
+    await assert.rejects(() => api("invalid"), /неожиданный ответ/);
+    const meta = document.createElement("meta");
+    meta.setAttribute("name", "brain-vault");
+    meta.setAttribute("content", "current-vault");
+    document.head.append(meta);
+    await api("gateway", {});
+    assert.equal(calls.at(-1).init.headers["X-Brain-Vault"], "current-vault");
+    await api("gateway", {}, "pinned");
+    assert.equal(calls.at(-1).init.headers["X-Brain-Vault"], "pinned");
+    const request = new AbortController();
+    request.abort();
+    await assert.rejects(() => api("search", undefined, undefined, request.signal), {name:"AbortError"});
 
     const id1 = randomRequestId();
     const id2 = randomRequestId("offplan");
@@ -183,6 +203,29 @@ test("shared/api handles GET, POST JSON, Blob uploads, vault bindings, error sta
     globalThis.fetch = prevFetch;
     globalThis.document = prevDoc;
   }
+});
+
+test("creation rotates the key only after a rejected edit, preserving uncertain retries", async () => {
+  const sent = [];
+  const create = createRequest(async (path, body) => {
+    sent.push(body);
+    if (body.title === "bad") throw Object.assign(Error("Rejected"), {status:400});
+    if (sent.length === 3) throw Error("Offline");
+    if (sent.length === 4) throw Object.assign(Error("Rejected"), {status:422});
+    return {ok:true};
+  }, "plan");
+  await assert.rejects(create("plan", {title:"bad"}), /Rejected/);
+  await assert.rejects(create("plan", {title:"bad"}), /Rejected/);
+  assert.equal(sent[0].requestId, sent[1].requestId);
+  await assert.rejects(create("plan", {title:"new"}), /Offline/);
+  assert.notEqual(sent[2].requestId, sent[1].requestId);
+  await assert.rejects(create("plan", {title:"changed"}), /Проверьте/);
+  assert.equal(sent.length, 3);
+  await assert.rejects(create("plan", {title:"new"}), /Rejected/);
+  await assert.rejects(create("plan", {title:"changed"}), /Проверьте/);
+  assert.deepEqual(await create("plan", {title:"new"}), {ok:true});
+  assert.equal(sent[3].requestId, sent[2].requestId);
+  assert.equal(sent[4].requestId, sent[2].requestId);
 });
 
 test("shared/clipboard handles clipboard API, execCommand, manual fallback, and aborted disconnect", async () => {

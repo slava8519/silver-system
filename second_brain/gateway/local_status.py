@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .accounting import EVENTS, HISTORY
-from .local_state import LOCAL, maintain_local
+from .local_state import LOCAL, MAX_CONFIRMATIONS, maintain_local
 
 
 def _time(stamp: float) -> str:
@@ -70,7 +70,8 @@ def local_snapshot(db: sqlite3.Connection, revision: str, now: float) -> dict[st
     ).fetchone()
     pending = [
         {"id": row["id"], "tool": row["tool"], "expires": _time(row["expires"]), "approved": bool(row["approved"])}
-        for row in db.execute("SELECT id,tool,expires,approved FROM local_confirmations ORDER BY expires LIMIT 30")
+        for row in db.execute("SELECT id,tool,expires,approved FROM local_confirmations ORDER BY expires LIMIT ?",
+                              (MAX_CONFIRMATIONS,))
     ]
     unknown = [
         {"id": row["id"], **_event(row)}

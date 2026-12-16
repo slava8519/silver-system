@@ -75,6 +75,8 @@ with patch.object(Path, 'home', return_value=Path(sys.argv[1])):
         self.addCleanup(upload.close)
         upload.putrequest("POST", "/api/inbox/file?name=manual.txt")
         upload.putheader("Content-Type", "application/octet-stream")
+        upload.putheader("Origin", f"http://127.0.0.1:{port}")
+        upload.putheader("X-Brain-Vault", binding)
         upload.putheader("Content-Length", "6")
         upload.endheaders(b"abc")
         self.assertEqual(self.request(port, stop, payload, **headers), (200, {"stopping": True}))

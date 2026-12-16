@@ -19,6 +19,7 @@ function syncLanguageLink(event) {
   const link = document.querySelector("[data-language-switch]");
   if (!link) return;
   const target = new URL(location.href);
+  if (link.hreflang === "ru") target.pathname = target.pathname.replace(/^\/en(?:\/+|$)/, "/");
   target.searchParams.set("lang", link.hreflang);
   const section = event?.type === "click" && readingSection();
   target.hash = section || location.hash;

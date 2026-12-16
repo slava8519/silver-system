@@ -129,9 +129,9 @@ export async function mountWorkspace() {
     main.removeAttribute("aria-busy");
     return;
   }
-  async function api(path, payload = undefined, expected = binding) {
+  async function api(path, payload = undefined, expected = binding, signal = undefined) {
     if (expected !== binding) throw new Error(changed);
-    return request(path, payload, binding);
+    return request(path, payload, binding, signal);
   }
   let pageVersion = 0;
   function go(hash) {

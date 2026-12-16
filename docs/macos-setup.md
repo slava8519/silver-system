@@ -174,6 +174,10 @@ Or add to `~/.claude.json`:
 
 Chats using the same vault and active Gateway profile share one dashboard. When another chat calls `open_web`, it gets `reused=true` and the existing server address, even with `--web-port 0` or a fallback port. The browser may still open a new tab. Standalone MCP, Gateway and the CLI `work` command use separate servers.
 
+Use `open_web(open_browser=true)` for Gateway edits, approvals and private views. A one-time link goes directly to the system browser. When launching with `work`, open the private terminal link within ten minutes. Keep it out of chat and shared logs.
+
+For direct MCP imports, set `SECOND_BRAIN_IMPORT_DIR` in the server environment to the absolute path of a dedicated folder outside your vault. Only put files there if the assistant may read them. Without that setting, you can still upload files in the browser. Gateway asks you to review each import request.
+
 Only the session that started the server can restart it with `open_web(restart=true)`. When that session ends, the server stops. The next `open_web` call starts a new one.
 
 ## How MCP and skills work together

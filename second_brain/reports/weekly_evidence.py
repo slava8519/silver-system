@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
-from typing import Optional, TypedDict
+from typing import Optional, TypedDict, cast
 from datetime import date, datetime, timedelta, timezone
 import json
 from pathlib import Path, PurePosixPath
@@ -225,7 +225,9 @@ def _as_of_events(record: Record, cutoff: Cutoff, unchanged: bool, start: str, e
 
 
 def _sources(root: Path, refs: Sequence[Mapping[str, object]]) -> list[WeeklySource]:
-    return [{**resolve_source(root, ref, allow_originals=True), "kind": "source"} for ref in refs]
+    # Resolved citations carry no planId/taskId. Those keys belong to snapshot rows.
+    return [cast(WeeklySource, {**resolve_source(root, ref, allow_originals=True), "kind": "source"})
+            for ref in refs]
 
 
 def _snapshot_fact(plan_id: str, plan_path: str, row: SnapshotRow) -> WeeklyFact:

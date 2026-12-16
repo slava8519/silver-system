@@ -11,6 +11,7 @@ import re
 from typing import Any, Iterator
 
 from ..core import storage
+from ..people.visibility_api import StagedSources, staged_visibility as staged_visibility
 
 Row = dict[str, Any]
 Images = dict[str, bytes]
@@ -168,6 +169,7 @@ class Patch:
     items: list[Row]
     revision: str
     citations: Row
+    visibility: StagedSources
 
     def publish(self, root: Path, request: str, payload: str) -> Row:
         rows: list[tuple[Any, ...]] = []
@@ -187,6 +189,7 @@ class Patch:
                "preview": self.revision, "files": sorted(undo), "changed": bool(undo), "items": self.items, "citations": self.citations,
                "previous": _previous(root, set(undo)), "images": undo}
         rows.append((log_path(root, request), None, encode(doc)))
+        self.visibility.recheck()
         storage.publish_transaction(root, paired_rows(root, rows, pairs))
         return receipt(root, request)
 

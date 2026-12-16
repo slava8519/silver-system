@@ -103,7 +103,7 @@ def record_path(root: Path, relative: str) -> Path:
     parts = Path(relative).parts
     if not parts or parts[0] not in storage.KINDS.values() or ".." in parts or Path(relative).suffix.lower() != ".md":
         raise ValueError("Недопустимый путь карточки в каталоге. Пересоберите индекс.")
-    return root / relative
+    return storage.inside_vault(root, relative)
 
 
 def find(db: sqlite3.Connection, identifier: str) -> sqlite3.Row:

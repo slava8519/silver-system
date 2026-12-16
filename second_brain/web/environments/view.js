@@ -242,6 +242,13 @@ export function showEnvironment(record, {api, nested}, params, header, panel, me
   const scope = info.sections.scope;
   if (scope) header.firstElementChild.append(node("p", "env-scope", scope));
   tabs(record, panel, api, params.get("tab"));
-  if (params.get("action") === "question") openPrompt({root:record.root, record}, ask);
+  if (params.get("action") === "question") {
+    if (!nested && location.hash.split("?")[0] === back) {
+      const rest = new URLSearchParams(params);
+      rest.delete("action");
+      history.replaceState(history.state, "", back + (rest.size ? "?" + rest : ""));
+    }
+    openPrompt({root:record.root, record}, ask);
+  }
   return true;
 }

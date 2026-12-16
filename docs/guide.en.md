@@ -77,7 +77,7 @@ Launch a separate `investigation` session for scoped reads. It cannot write or o
 
 Choose **Add source**, enter its logical key, pick the data type and optionally suggest limits. Copy the prepared prompt into a trusted chat with [brain-gateway](../.agents/skills/brain-gateway/SKILL.md). Ask it to check one narrow and one excessive request before applying a change. Keep credentials and launch commands out of the card.
 
-Open connections from an environment or ask for `open_web(view="gateway", id=ID)`. Review tool costs, shared usage over the last minute and the 24-hour history. Refresh reads local state. Pausing an individual source blocks new calls across sessions. Pending requests may finish. An enabled route needs a separate live check to confirm access.
+Open connections from an environment or ask for `open_web(view="gateway", id=ID, open_browser=true)`. Review tool costs, shared usage over the last minute and the 24-hour history. Refresh reads local state. Pausing an individual source blocks new calls across sessions. Pending requests may finish. An enabled route needs a separate live check to confirm access.
 
 ## Digital environments and the analyst
 
@@ -132,6 +132,8 @@ Card actions include editing, full text, source, relationship map and Obsidian. 
 ## Open a working vault
 
 Run `second-brain --vault "/path/to/MyVault" work --port 0` (or ask your AI assistant via the `open_web` MCP tool; from a source checkout, run `python3 -m second_brain --vault "/path/to/MyVault" work --port 0`) and open the URL printed in the terminal. [macOS & MCP setup](macos-setup.md) · [README](../README.md#install-the-package)
+
+For Gateway edits, approvals, personalization or personal observations, ask the assistant to call `open_web(open_browser=true)`. The system browser receives a private launch link. If you run `work` yourself, use the terminal link once within ten minutes. Keep it private. To renew access, repeat the browser launch or restart your CLI server.
 
 You can open and edit the same Markdown files in Obsidian Desktop at any time — `obsidian://` links in the web dashboard jump directly to the underlying note.
 

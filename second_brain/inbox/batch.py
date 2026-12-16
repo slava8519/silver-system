@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 import re
 from typing import Any, Iterator, Mapping, Sequence, Union
@@ -289,7 +288,7 @@ class Batch:
         body = (f"# Расшифровка {link}\n\n" + text).encode("utf-8")
         with storage.staged_write(path, body) as staged:
             try:
-                os.link(staged, path)
+                storage.link_exclusive(staged, path)
             except FileExistsError:
                 if not path.is_file() or path.is_symlink() or path.read_bytes() != body:
                     raise storage.ConflictError("По этому пути уже лежит другая расшифровка. Сверьте её в Inbox.")
@@ -593,7 +592,7 @@ class Batch:
                            ))
                 if not original.exists():
                     with storage.staged_write(original, _source_bytes(raw)) as staged:
-                        os.link(staged, original)
+                        storage.link_exclusive(staged, original)
                 event: Action = {"op": "begin", "job": name, "path": incoming.relative_to(self.root).as_posix(),
                                  "source_path": source["path"], "actions": actions, "requestHash": request_hash}
                 if window is not None:

@@ -6,6 +6,7 @@ from typing import Any, Protocol, TypedDict
 from pathlib import Path
 
 import json
+import sqlite3
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from ...search import api as search
@@ -214,6 +215,8 @@ def read_resource(server: ResourceServer, uri: str) -> dict[str, Any]:
             }
     except MCPProtocolError:
         raise
+    except sqlite3.Error as exc:
+        raise MCPProtocolError(-32603, "Unable to read the vault index.") from exc
     except FileNotFoundError as exc:
         raise MCPProtocolError(-32002, str(exc) or f"Resource not found: {uri}") from exc
     except (ValueError, UnicodeError, OSError) as exc:

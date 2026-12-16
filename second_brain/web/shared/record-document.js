@@ -14,6 +14,19 @@ function lineTarget(label, subpath) {
   return {number, revision:anchor?.[2]?.toLowerCase(), caption};
 }
 
+function reportRoute(href) {
+  if (!/^\/(?:#|source\/|report-source\/|evidence\/|original\/)/.test(href)) return false;
+  try {
+    const url = new URL(href, "https://workspace.invalid");
+    const path = decodeURIComponent(href.split(/[?#]/, 1)[0]);
+    return url.origin === "https://workspace.invalid" && !/[\\\u0000-\u001f\u007f]/.test(path) &&
+      !path.split("/").some(part => part === "." || part === "..") &&
+      (href.startsWith("/#") || /^\/(?:source|report-source|evidence|original)\//.test(url.pathname));
+  } catch {
+    return false;
+  }
+}
+
 export function recordDocument(record, markdown, ui, {
   omitTitle = null, nativeLink = null, reportLinks = false, legacySnapshotLinks = null
 } = {}) {
@@ -23,8 +36,7 @@ export function recordDocument(record, markdown, ui, {
       if (!params.get("plan") || !params.get("task")) return label;
       return planSourceLink(ui, label, "snapshot", params.get("plan"), params.get("task"));
     }
-    if (!wiki && (/^https?:\/\//i.test(href) ||
-        (reportLinks && /^\/(?:#|source\/|report-source\/|evidence\/|original\/)/.test(href)))) {
+    if (!wiki && (/^https?:\/\//i.test(href) || (reportLinks && reportRoute(href)))) {
       const a = ui.link(label, href, "text-link");
       a.target = "_blank";
       a.rel = "noopener noreferrer";

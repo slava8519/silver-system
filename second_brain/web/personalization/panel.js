@@ -242,11 +242,16 @@ function savedMessage(result) {
 
 export async function personalizationPage(view, params, api) {
   const {name, root, binding} = await api("planning-vault");
+  if (!view.isConnected) return;
   const request = (endpoint, payload = {}) => api("personalization/" + endpoint, payload, binding);
   const filter = {scope:"", operation:"", tab:Object.hasOwn(tabTitles, params.get("view")) ? params.get("view") : "active"};
+  let revision = 0;
   async function refresh(action = "", result = null) {
+    if (!view.isConnected) return;
+    const ticket = ++revision;
     try {
       const data = await request("view");
+      if (!view.isConnected || ticket !== revision) return;
       const updated = data.items.find(row => row.id === result?.id);
       if (updated && ["save", "accept", "signal", "restore"].includes(action)) {
         filter.tab = tabFor(updated);
@@ -299,6 +304,7 @@ export async function personalizationPage(view, params, api) {
         target.focus({preventScroll:true});
       }
     } catch (error) {
+      if (!view.isConnected || ticket !== revision) return;
       view.replaceChildren(notice(describeError(error)), button(uiText("Повторить"), secondary, () => refresh()));
     }
   }
@@ -306,12 +312,18 @@ export async function personalizationPage(view, params, api) {
 }
 
 export async function proposalInbox(view, api, binding) {
+  // A public Inbox page can still show its ordinary questions.
+  if (document.querySelector?.('meta[name="brain-vault"]')?.getAttribute("data-owner") === "0") return;
   const request = (endpoint, payload = {}) => api("personalization/" + endpoint, payload, binding);
   const panel = node("section", "work-panel pref-library");
   view.append(panel);
+  let revision = 0;
   async function refresh(action, result) {
+    if (!panel.isConnected) return;
+    const ticket = ++revision;
     try {
       const data = await request("proposals");
+      if (!panel.isConnected || ticket !== revision) return;
       const ctx = {...data, request, refresh, inbox:true};
       panel.hidden = !data.items.length && !result;
       panel.replaceChildren(el("div", {className:"pref-bar"}, node("h2", "work-heading", uiText("Предложения по персонализации")),
@@ -320,6 +332,7 @@ export async function proposalInbox(view, api, binding) {
       if (result) panel.append(el("p", {role:"status", className:"pref-saved"}, savedMessage(result)));
       for (const item of data.items) panel.append(ruleCard(ctx, item));
     } catch (error) {
+      if (!panel.isConnected || ticket !== revision) return;
       panel.hidden = false;
       panel.replaceChildren(notice(describeError(error)), button(uiText("Повторить"), secondary, () => refresh()));
     }

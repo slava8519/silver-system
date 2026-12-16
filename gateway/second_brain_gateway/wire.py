@@ -183,14 +183,22 @@ async def discover(server: Json) -> list[Json]:
 
 async def call(server: Json, expected: Json, arguments: Json) -> Json:
     """Match the entire live tool contract on the same connection used for the call."""
+    dispatched = False
     try:
         async with _session(server) as session:
             catalog = await _catalog(session)
             name = expected["name"]
             if name in catalog and _canonical(catalog[name]) == _canonical(expected):
+                dispatched = True
                 reply = await session.call_tool(name, arguments)
                 return reply.model_dump(mode="json", by_alias=True, exclude_none=True)
-    except Exception:
+    except Exception as exc:
+        # An AnyIO task group may wrap the transport failure. A call whose
+        # request or response timed out can still be running upstream.
+        uncertain = (httpx.WriteTimeout, httpx.ReadTimeout, TimeoutError)
+        if dispatched and (isinstance(exc, uncertain)
+                           or (isinstance(exc, ExceptionGroup) and exc.subgroup(uncertain))):
+            raise TimeoutError("timeout") from None
         raise ValueError("upstream") from None
     raise ValueError("schema")
 

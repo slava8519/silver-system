@@ -137,7 +137,17 @@ class DailyWorkflows(DailyHarness):
                 '<w:body><w:p><w:r><w:t>7500 RPS</w:t></w:r></w:p></w:body></w:document>',
             )
         await self.error("inbox_manage", action="capture_file", file_path=str(self.base))
+        refusal = await self.error("inbox_manage", action="capture_file", file_path=str(doc))
+        self.assertIn("confirmation_required", refusal)
+        self.assertFalse((self.vault / "Inbox" / doc.name).exists())
         upload = await self.call("inbox_manage", action="capture_file", file_path=str(doc))
+        self.assertIn("confirmation_required", await self.error(
+            "inbox_manage", action="capture_file", file_path=str(doc)))
+        payload = self.base / "units.json"
+        payload.write_text('{"units":[{"unit_path":"Example unit"}]}')
+        params = dict(action="org_sync", payload_path=str(payload), dry_run=True)
+        self.assertIn("confirmation_required", await self.error("people_manage", **params))
+        self.assertTrue((await self.call("people_manage", **params))["dryRun"])
         extracted = await self.call("inbox_manage", action="extract_text", path=upload["path"])
         self.assertEqual(extracted["sourceSha256"], upload["revision"])
         result = await self.call("inbox_read", action="read", path=extracted["path"], limit=60)

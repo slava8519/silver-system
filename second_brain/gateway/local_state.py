@@ -8,6 +8,8 @@ from .accounting import HISTORY
 
 SESSION_TTL = 90
 CONFIRM_TTL = 300
+MAX_CONFIRMATIONS = 30
+SESSION_CONFIRMATIONS = 10
 LOCAL = "@local"
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS local_sessions (

@@ -15,7 +15,8 @@ from ..core import evidence, plan_transaction, state_store, storage
 from .okr_core import (check_revision, measured_date, observation_replayed, parse_key_result,
                        parse_number, require_line, valid_revision)
 from .okr_criteria_events import (
-    check_comparison, check_observation, criterion_id, event_to_state, read_events, replay_event, weight_value,
+    check_comparison, check_observation, criterion_id as criterion_id, event_to_state as event_to_state,
+    read_events as read_events, replay_event as replay_event, weight_value,
     read_criteria as read_criteria,
 )
 from .okr_criteria_summary import summarize as summarize

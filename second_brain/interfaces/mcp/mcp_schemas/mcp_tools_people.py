@@ -67,7 +67,8 @@ def tool_people_manage() -> dict[str, Any]:
                 "external_id": {"type": ["string", "null"]},
                 "units": {"type": "array", "items": {"type": "object"}, "description": "Org units for action='org_sync' (supports unit_path, name, parent_path_or_id, group_kind, summary, aliases, external_id, status)."},
                 "people": {"type": "array", "items": {"type": "object"}, "description": "People entries for action='org_sync' (name, aliases, role, focus, contacts, units, lead_of, manager, external_id, status, placement)."},
-                "payload_path": {"type": "string", "description": "Optional path to a JSON file containing {units, people, ...} for large org_sync payloads."},
+                "payload_path": {"type": "string", "description": "Absolute path to JSON containing {units, people, ...}. "
+                                 "Requires Gateway approval or a standalone SECOND_BRAIN_IMPORT_DIR, even for preview."},
                 "mode": {"type": "string", "enum": ["upsert", "full"], "default": "upsert"},
                 "default_placement": {"type": "string", "enum": ["directory", "root"], "default": "directory"},
                 "source_path": {"type": "string", "description": "Optional relative source path in Sources/Originals/ or Inbox/ for org_sync audit history."},

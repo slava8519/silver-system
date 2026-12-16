@@ -66,7 +66,7 @@
 .gantt-tree-depth[aria-pressed=true] { background: var(--surface-tint); color: var(--ink); }
 .gantt-kbd {
   display: inline-block; padding: 0 4px; border-radius: 3px;
-  background: rgba(255, 255, 255, .18); font: 600 10px/1.55 var(--sans);
+  background: var(--keycap-overlay); font: 600 10px/1.55 var(--sans);
   letter-spacing: .01em;
 }
 .gantt-plan-actions { gap: 5px; }

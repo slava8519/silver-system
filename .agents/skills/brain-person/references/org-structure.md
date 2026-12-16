@@ -29,6 +29,7 @@
    - Оставь `default_placement="directory"`, чтобы новые коллеги попадали в `People/Directory/`, а существующие карточки ближнего круга остались в корне `People/`.
 3. **Фаза 1 — предпросмотр (`dry_run=true`):**
    - Вызови `people_manage(action="org_sync", units=[...], people=[...], mode="upsert", default_placement="directory", dry_run=true)` (или с `payload_path`; CLI: `org-sync --payload-path file.json`).
+   - Для `payload_path` используй абсолютный путь к JSON вне хранилища. Через Gateway владелец подтверждает чтение файла даже при предпросмотре. Прямой MCP читает его только из папки `SECOND_BRAIN_IMPORT_DIR`, выбранной владельцем при запуске. Подтверждение чтения не заменяет сверку плана.
    - Покажи владельцу сводку (`createUnits`, `updateUnits`, `createPeople`, `updatePeople`, `moveMemberships`, `markInactive`), а также все `ambiguous` (тёзки без `external_id`) и `cycles` (если обнаружены). Автослияние тёзок запрещено — при наличии `ambiguous` уточни выбор у владельца и добавь `id` или `external_id`.
 4. **Фаза 2 — подтверждённое применение (`dry_run=false`):**
    - После подтверждения владельца вызови `people_manage(action="org_sync", ..., dry_run=false, plan_hash=PLAN_HASH)` (CLI: `org-sync --payload-path file.json --apply PLAN_HASH`).

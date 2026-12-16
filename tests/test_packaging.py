@@ -48,6 +48,14 @@ def _stage_source_copy(dest):
     )
 
 
+def _executable(folder: Path, name: str) -> Path:
+    return folder / (name + ".exe" if os.name == "nt" else name)
+
+
+def _venv_executable(venv: Path, name: str) -> Path:
+    return _executable(venv / ("Scripts" if os.name == "nt" else "bin"), name)
+
+
 def _clean_env(extra=None):
     env = {
         key: value
@@ -152,7 +160,7 @@ class PackagingTests(unittest.TestCase):
         config.write_text(data, encoding="utf-8")
         helper = vault / ".agents/skills/brain-environment/scripts/environment.py"
         listing = subprocess.run(
-            [str(cli.parent / "python"), "-B", "-S", str(helper), "--client", "claude",
+            [str(_executable(cli.parent, "python")), "-B", "-S", str(helper), "--client", "claude",
              "--project", str(project), "list"],
             cwd=outside, env=env, check=True, capture_output=True, text=True,
         )
@@ -229,7 +237,7 @@ class PackagingTests(unittest.TestCase):
             venv = tmp / "venv"
             subprocess.run([sys.executable, "-m", "venv", str(venv)], cwd=outside, env=env,
                            check=True, capture_output=True)
-            venv_python = venv / "bin" / "python"
+            venv_python = _venv_executable(venv, "python")
             subprocess.run(
                 [str(venv_python), "-m", "pip", "install", "--no-index", "--no-deps", str(wheel)],
                 cwd=outside,
@@ -240,9 +248,9 @@ class PackagingTests(unittest.TestCase):
             )
 
             vault = tmp / "Vault"
-            cli = venv / "bin" / "second-brain"
+            cli = _venv_executable(venv, "second-brain")
             self.assertTrue(cli.is_file())
-            self.assertTrue((cli.parent / "second-brain-mcp").is_file())
+            self.assertTrue(_executable(cli.parent, "second-brain-mcp").is_file())
 
             init = subprocess.run(
                 [str(cli), "--vault", str(vault), "init", "--lang", "en", "--with-skills"],
@@ -344,7 +352,7 @@ print("ISOLATED_OK")
             outside = tmp / "outside"
             outside.mkdir()
             vault = tmp / "ToolVault"
-            cli = tool_bin / "second-brain"
+            cli = _executable(tool_bin, "second-brain")
             subprocess.run(
                 [str(cli), "--vault", str(vault), "init", "--lang", "ru"],
                 cwd=outside,
@@ -364,7 +372,7 @@ print("ISOLATED_OK")
             self.assertIn("counts", json.loads(brief.stdout))
             self.assertFalse((vault / ".runtime").exists())
 
-            tool_python = tool_dir / "second-brain" / "bin" / "python"
+            tool_python = _venv_executable(tool_dir / "second-brain", "python")
             guide_out = subprocess.run(
                 [
                     str(tool_python),
@@ -384,14 +392,14 @@ print("ISOLATED_OK")
             ed_venv = tmp / "editable-venv"
             subprocess.run([uv, "venv", str(ed_venv)], env=env, check=True, capture_output=True, text=True)
             subprocess.run(
-                [uv, "pip", "install", "--offline", "--python", str(ed_venv / "bin" / "python"), "-e", str(src)],
+                [uv, "pip", "install", "--offline", "--python", str(_venv_executable(ed_venv, "python")), "-e", str(src)],
                 env=env,
                 check=True,
                 capture_output=True,
                 text=True,
             )
             ed_brief = subprocess.run(
-                [str(ed_venv / "bin" / "second-brain"), "--vault", str(vault), "overview", "--brief"],
+                [str(_venv_executable(ed_venv, "second-brain")), "--vault", str(vault), "overview", "--brief"],
                 cwd=outside,
                 env=env,
                 check=True,
@@ -401,7 +409,7 @@ print("ISOLATED_OK")
             self.assertIn("counts", json.loads(ed_brief.stdout))
             ed_docs = subprocess.run(
                 [
-                    str(ed_venv / "bin" / "python"),
+                    str(_venv_executable(ed_venv, "python")),
                     "-c",
                     "from second_brain.interfaces.web import guide_web; print(guide_web.DOCS.resolve())",
                 ],

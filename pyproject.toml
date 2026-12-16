@@ -101,19 +101,40 @@ second_brain = ["web-messages.en.json", "web/**"]
 "share/second-brain/skills/brain-gateway" = [".agents/skills/brain-gateway/SKILL.md"]
 "share/second-brain/skills/brain-gateway/references" = [".agents/skills/brain-gateway/references/rules.md"]
 "share/second-brain/skills/brain-intake" = [".agents/skills/brain-intake/SKILL.md"]
-"share/second-brain/skills/brain-intake/references" = [".agents/skills/brain-intake/references/*.md"]
+"share/second-brain/skills/brain-intake/references" = [
+    ".agents/skills/brain-intake/references/queue.md",
+]
 "share/second-brain/skills/brain-overview" = [".agents/skills/brain-overview/SKILL.md"]
-"share/second-brain/skills/brain-overview/references" = [".agents/skills/brain-overview/references/*.md"]
+"share/second-brain/skills/brain-overview/references" = [
+    ".agents/skills/brain-overview/references/overview.md",
+]
 "share/second-brain/skills/brain-person" = [".agents/skills/brain-person/SKILL.md"]
-"share/second-brain/skills/brain-person/references" = [".agents/skills/brain-person/references/*.md"]
+"share/second-brain/skills/brain-person/references" = [
+    ".agents/skills/brain-person/references/org-structure.md",
+    ".agents/skills/brain-person/references/teams.md",
+]
 "share/second-brain/skills/brain-personalize" = [".agents/skills/brain-personalize/SKILL.md"]
 "share/second-brain/skills/brain-plan" = [".agents/skills/brain-plan/SKILL.md"]
-"share/second-brain/skills/brain-plan/references" = [".agents/skills/brain-plan/references/*.md"]
+"share/second-brain/skills/brain-plan/references" = [
+    ".agents/skills/brain-plan/references/cycles.md",
+    ".agents/skills/brain-plan/references/dependencies.md",
+    ".agents/skills/brain-plan/references/gantt.md",
+    ".agents/skills/brain-plan/references/okr-progress.md",
+    ".agents/skills/brain-plan/references/okr.md",
+    ".agents/skills/brain-plan/references/plans.md",
+    ".agents/skills/brain-plan/references/readiness-estimates.md",
+    ".agents/skills/brain-plan/references/schedule.md",
+]
 "share/second-brain/skills/brain-record" = [".agents/skills/brain-record/SKILL.md"]
 "share/second-brain/skills/brain-report" = [".agents/skills/brain-report/SKILL.md"]
-"share/second-brain/skills/brain-report/references" = [".agents/skills/brain-report/references/*.md"]
+"share/second-brain/skills/brain-report/references" = [
+    ".agents/skills/brain-report/references/formats.md",
+    ".agents/skills/brain-report/references/review.md",
+]
 "share/second-brain/skills/brain-start" = [".agents/skills/brain-start/SKILL.md"]
 "share/second-brain/skills/brain-update" = [".agents/skills/brain-update/SKILL.md"]
-"share/second-brain/skills/brain-update/scripts" = [".agents/skills/brain-update/scripts/*.py"]
+"share/second-brain/skills/brain-update/scripts" = [
+    ".agents/skills/brain-update/scripts/compare.py",
+]
 "share/second-brain/skills/brain-vault" = [".agents/skills/brain-vault/SKILL.md"]
 "share/second-brain/skills/brain-weekly-review" = [".agents/skills/brain-weekly-review/SKILL.md"]

@@ -16,13 +16,20 @@ from .daily import Daily
 from .policy import Rule, compact, digest
 
 
+def _json_text(value: str) -> str:
+    return value.lstrip().removeprefix("\ufeff").lstrip()
+
+
 def _redact(value: Any, keys: set[str], depth: int = 0) -> Any:
     if depth > 32:
         raise ValueError("redaction")
-    if isinstance(value, str) and value.lstrip().startswith(("{", "[")):
-        # Loki and other backends sometimes embed a whole JSON document in a string field.
+    if isinstance(value, str):
+        # Some backends serialize an embedded JSON document more than once.
+        text = _json_text(value)
+        if not text.startswith(("{", "[", '"')):
+            return value
         try:
-            nested = json.loads(value)
+            nested = json.loads(text)
         except ValueError:
             raise ValueError("redaction") from None
         return compact(_redact(nested, keys, depth + 1))
@@ -54,7 +61,7 @@ def clean(reply: Json, rule: Rule) -> Json:
             body = item["text"]
             if keys:
                 try:
-                    parsed = json.loads(body)
+                    parsed = json.loads(_json_text(body))
                     if not isinstance(parsed, (dict, list)):
                         raise ValueError("redaction")
                     body = compact(_redact(parsed, keys))
@@ -153,6 +160,7 @@ class Runtime:
             # Even a session-local hit is checked against pause, revocation and shared quotas.
             cached = self.cache.get(cache_key)
             if cached and cached[0] > monotonic():
+                self.cache.move_to_end(cache_key)
                 result = {**cached[1], "_meta": {"second-brain/cacheAgeSeconds":
                           round(rule.cacheSeconds - (cached[0] - monotonic()), 3)}}
                 outcome, reason = "ok", "cached"
@@ -163,6 +171,7 @@ class Runtime:
                 result = clean(reply, rule)
                 if rule.cacheSeconds:
                     self.cache[cache_key] = (monotonic() + rule.cacheSeconds, result)
+                    self.cache.move_to_end(cache_key)
                     if len(self.cache) > 16:
                         self.cache.popitem(last=False)
                 outcome, reason = "ok", ""
@@ -177,5 +186,15 @@ class Runtime:
         except (KeyError, TypeError, RecursionError, OverflowError):
             reason = "upstream"
         finally:
-            api.finish(self.home, lease, outcome, reason)
+            try:
+                api.finish(self.home, lease, outcome, reason)
+            except Exception:
+                # The durable lease stays held. Preserve cancellation or the
+                # sanitized result, without putting this warning in the cache.
+                self.cache.pop(cache_key, None)
+                if outcome == "ok" and result is not None:
+                    warning = {"type": "text", "text": "gateway/accounting_failed. Check Connections. Do not retry."}
+                    result = {**result, "content": [*result["content"], warning]}
+                    if len(compact(result).encode()) > rule.maxBytes:
+                        result = refusal("accounting_failed")
         return result if outcome == "ok" and result is not None else refusal(reason)

@@ -46,7 +46,8 @@ class CombinedMembershipTests(unittest.TestCase):
         conn = HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
         try:
             conn.request("POST", "/api/plan/project-membership", json.dumps(self.payload | changes),
-                         {"Content-Type": "application/json"})
+                         {"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{self.server.server_port}",
+                          "X-Brain-Vault": self.server.vault_binding})
             response = conn.getresponse()
             return response.status, json.load(response)
         finally:

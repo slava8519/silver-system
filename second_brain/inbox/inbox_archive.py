@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 import re
 from typing import Any, Mapping, Protocol, Union
@@ -113,7 +112,7 @@ def _move(service: _Vault, incoming: Path, digest: str, target: Path, original: 
     if archive_copy_enabled(root):
         target.parent.mkdir(parents=True, exist_ok=True)
         try:
-            os.link(incoming, target)
+            storage.link_exclusive(incoming, target)
         except FileExistsError:
             if inbox_core.file_digest(target)[0] != digest:
                 raise storage.ConflictError("Архивный файл изменился. Повторите просмотр.")
@@ -148,7 +147,7 @@ def archive_inbox(root: Path | str, *, apply: bool = False, limit: int = 10) -> 
     resolved = inbox_core.ensure_inbox_folders(root)
     files, errors = [], []
     moved = 0
-    with storage.vault_lock(resolved, write=apply):
+    with storage.write_lock(resolved) if apply else storage.vault_lock(resolved, write=False):
         for path in inbox_core.list_inbox_files(resolved):
             relative = path.relative_to(resolved).as_posix()
             try:

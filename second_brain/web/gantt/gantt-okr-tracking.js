@@ -1,5 +1,5 @@
 import {uiText} from "../shared/i18n.js";
-import {randomRequestId} from "../shared/api.js";
+import {createRequest} from "../shared/api.js";
 import {editor, field} from "./gantt-okr-forms.js";
 import {sourcePicker} from "./gantt-okr-source.js";
 import {symbols} from "./gantt-okr-values.js";
@@ -45,11 +45,11 @@ export function criterionEditor(ui, result, done) {
       unit.readOnly = Boolean(active && primary?.checked);
     }
     kind.addEventListener("change", fields); primary?.addEventListener("change", fields); fields();
-    const requestId = randomRequestId();
+    const create = createRequest(ui.api);
     return async () => {
-      const payload = {id: result.id, revision: result.revision, requestId, title: title.value.trim(), kind: kind.value};
+      const payload = {id: result.id, revision: result.revision, title: title.value.trim(), kind: kind.value};
       if (kind.value === "numeric") Object.assign(payload, {unit: unit.value.trim(), operator: operator.value, target: target.value.trim(), primary: Boolean(primary?.checked)});
-      await ui.api("plan/okr/criterion", payload);
+      await create("plan/okr/criterion", payload);
     };
   }, () => done(uiText("Критерий добавлен."), "criteria"), result.title);
 }

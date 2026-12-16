@@ -8,8 +8,12 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 from typing import Any
 from urllib.parse import quote
+from xml.etree.ElementTree import ParseError
+import zipfile
+import zlib
 
 from . import capture
 from .extract_common import DEFAULT_MAX_PAGES as DEFAULT_MAX_PAGES, MAX_PAGES_LIMIT as MAX_PAGES_LIMIT, Extraction, Extractor
@@ -248,7 +252,14 @@ def extract_inbox_text(
         before = existing.read_bytes() if existing is not None else None
 
     runner = extractor_fn or run_extractor
-    extracted = runner(source_path, max_pages=max_pages)
+    try:
+        extracted = runner(source_path, max_pages=max_pages)
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("Text extraction timed out." if locale == "en" else
+                         "Истекло время извлечения текста.") from exc
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, ParseError, zlib.error, KeyError, EOFError, RuntimeError) as exc:
+        raise ValueError("The document is damaged or unsupported." if locale == "en" else
+                         "Документ повреждён или его формат не поддерживается.") from exc
 
     with storage.write_lock(vault):
         current, _ = _resolve_attachment(vault, source_rel)

@@ -218,7 +218,7 @@ function attachDateDrag(ctx, event, grip, lane, row, field) {
   const {ui, period, isBusy, bumpRefreshVersion, setDragging, onUpdateCalendarDay, onChoose} = ctx;
   if (!event.isPrimary || event.button !== 0) return;
   const initialX = event.clientX, width = lane.getBoundingClientRect().width;
-  if (isBusy() || editorDialogOpen()) return;
+  if (!(width > 0) || isBusy() || editorDialogOpen()) return;
   bumpRefreshVersion();
   setDragging(true);
   grip.setPointerCapture(event.pointerId);

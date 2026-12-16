@@ -228,12 +228,12 @@ class _Graph:
             raise ValueError(f"Цикл зависимостей: {path}.") from error
 
     def links(self, key: str) -> dict[str, Any]:
-        self.card(key)
+        revision = self.card(key)[2]["revision"]
         def linked(other: str, successor: str, predecessor: str) -> dict[str, Any]:
             record = self.cards[successor][2]
             return {**self.describe(other), "linkPath": self.describe(successor)["path"],
                     "linkLine": predecessor_line(record, predecessor, root=self.root)}
-        return {"id": key,
+        return {"id": key, "revision": revision,
                 "predecessors": [linked(p, key, p) for p in self.parents[key]],
                 "successors": [linked(c, c, key) for c in self.children[key]]}
 
@@ -317,14 +317,21 @@ class Dependencies:
         path, _, record, _ = self.planning.find("task", task_id)
         return dependency_history(record, path.relative_to(self.root).as_posix(), root=self.root)
 
-    def link(self, successor_id: str, predecessor_id: str, *, remove: bool = False, actor: str = "ai") -> dict[str, Any]:
+    def link(
+        self, successor_id: str, predecessor_id: str, *, remove: bool = False, actor: str = "ai",
+        revision: str | None = None,
+    ) -> dict[str, Any]:
         if not all(isinstance(key, str) and key.strip() for key in (successor_id, predecessor_id)):
             raise ValueError("Укажите ID работы и предшественника.")
         if type(remove) is not bool or actor not in ("ai", "manual"):
             raise ValueError("Выберите действие и укажите автора связи.")
+        if revision is not None and (not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{64}", revision)):
+            raise ValueError("Укажите прочитанную ревизию записи.")
         with storage.write_lock(self.root):
             graph = _Graph(self.planning)
             path, previous, record, header = graph.card(successor_id)
+            if revision is not None and revision != record["revision"]:
+                raise storage.ConflictError("Запись изменилась. Перечитайте её перед сохранением.")
             is_legacy = _BEGIN in record["body"] or _END in record["body"] or "<!-- predecessor-id:" in record["body"]
             lines, edges, end = predecessor_section(record, root=self.root)
             if not remove:

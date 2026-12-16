@@ -9,6 +9,7 @@ import sys
 import sysconfig
 from importlib import metadata
 from pathlib import Path
+from time import monotonic
 from typing import Any
 
 import second_brain
@@ -18,10 +19,12 @@ from .effects import CONTRACT, reviewed_catalog
 from .policy import digest
 
 Json = dict[str, Any]
+FULL_CHECK_INTERVAL = 30.0
+_SUFFIXES = {".py", ".js", ".css", ".html", ".json"}
 
 
 def _files(folder: Path) -> list[Path]:
-    return sorted(f for f in folder.rglob("*") if f.suffix in {".py", ".js", ".css", ".html", ".json"})
+    return sorted(f for f in folder.rglob("*") if f.suffix in _SUFFIXES)
 
 
 def _tree(folder: Path) -> str:
@@ -71,14 +74,37 @@ class Installation:
     """Pin loaded modules and the sealed snapshot. Check for replacement while idle too."""
 
     def __init__(self, build: Json, snapshot: Path) -> None:
-        if builds() != build:
-            raise ValueError("build_mismatch")
         self.paths = [snapshot, Path(sys.executable), Path(second_brain.__file__), Path(second_brain_gateway.__file__)]
         self.build = build
         self.signature = self.stamps()
+        self.tracked = self._paths()
+        self.previous = self.stamps(self.tracked)
+        self.check(full=True)
+        self.next_full = monotonic() + FULL_CHECK_INTERVAL
 
-    def stamps(self) -> list[tuple[int, int, int]]:
-        return [(s.st_ino, s.st_size, s.st_mtime_ns) for s in (path.stat() for path in self.paths)]
+    def _paths(self) -> list[Path]:
+        tracked = []
+        for module in self.paths[2:]:
+            folder = module.parent
+            tracked.append(folder)
+            tracked.extend(path for path in folder.rglob("*")
+                           if path.suffix in _SUFFIXES
+                           or (path.name != "__pycache__" and path.is_dir()))
+        return tracked
+
+    def stamps(self, paths: list[Path] | None = None) -> list[tuple[int, int, int, int]]:
+        return [(s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+                for s in (path.stat() for path in (self.paths if paths is None else paths))]
+
+    def audit(self) -> None:
+        """Check package files off the event loop, separately from grant revocation."""
+        if monotonic() < self.next_full and self.stamps(self.tracked) == self.previous:
+            return
+        paths = self._paths()
+        stamps = self.stamps(paths)
+        self.check(full=True)
+        self.tracked, self.previous = paths, stamps
+        self.next_full = monotonic() + FULL_CHECK_INTERVAL
 
     def check(self, *, full: bool) -> None:
         if self.signature != self.stamps() or (full and builds() != self.build):

@@ -16,7 +16,7 @@ function confirmIntent(content, item, confirm) {
   input.rows = 4;
   input.autocomplete = "off";
   input.spellcheck = false;
-  input.maxLength = 1000000;
+  input.maxLength = 4 * 1024 * 1024 + 1024; // UTF-8 argument budget plus the tool name and JSON wrapper.
   input.dir = "ltr";
   const preview = node("pre", "gateway-preview");
   const hint = node("p", "muted", uiText("Сверьте номер запроса, объект, ревизию и все изменения с предпросмотром. Разрешение действует один раз в этом сеансе."));
@@ -66,6 +66,11 @@ function review(trigger, item, approve, save, updated) {
       const conflict = uiText("Запрос изменился, истёк или не совпадает. Закройте окно и обновите список.");
       error.replaceChildren(notice(reason.status === 409 ? conflict : reason.message));
       cancel.disabled = busy = false;
+      // Only a definitive validation rejection allows a retry without checking the ledger.
+      if ([400, 422].includes(reason.status)) {
+        if (input) input.readOnly = false;
+        confirm.disabled = false;
+      }
       cancel.focus();
     }
   });

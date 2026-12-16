@@ -161,6 +161,7 @@ export async function openPersonPage(helpers, state, personTeams, view, {id, par
   const args = {id, ...scope, ...(personal ? {personal: 1} : {})};
   const endpoint = "person?" + paramsFor(args);
   let current = await api(endpoint, undefined, binding);
+  if (!view.isConnected) return;
   const draftKey = "second-brain:person-correction:" + JSON.stringify([binding, id, personal, direction]);
   let draft = state.correctionDrafts.get(draftKey);
   if (!draft) draft = readSessionJson(draftKey, null);

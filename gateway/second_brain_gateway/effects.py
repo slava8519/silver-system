@@ -14,7 +14,7 @@ from .policy import digest
 
 Json = dict[str, Any]
 # Hash of the complete direct tools/list, including field types, defaults and descriptions.
-CONTRACT = "f6b662e7284973b2b94db8428834034b89c4def7752b2bd951fc84b2785af3a3"
+CONTRACT = "cbf36fb019d9fb52315c783a827fd02fa226ae7966d460e2a3091f4c669f228e"
 _BASIC = {"vault_overview": "read", "vault_search": "read", "read_lines": "read",
           "record_get": "read", "open_web": "web"}
 _PEOPLE = "list show teams team_show org_tree org_chain evidence review_packet"
@@ -67,7 +67,9 @@ def _mutates(name: str, action: str, args: Json) -> bool:
     if name == "record_lifecycle" or action == "close_with_cascade":
         return args.get("dry_run") is not True
     if name == "people_manage":
-        return args.get("dry_run") is False if action == "org_sync" else bool({"owner", "team"} & args.keys())
+        if action == "org_sync":
+            return args.get("dry_run") is False or "payload_path" in args
+        return bool({"owner", "team"} & args.keys())
     if name == "inbox_manage":
         return args.get("apply") is True
     if name == "project_updates":
@@ -115,10 +117,13 @@ def requires_approval(name: str, args: Json) -> bool:
         if not isinstance(revision, str) or not revision.strip():
             raise InputError("missing_field", "revision", code="revision_required")
     if action in ("close_with_cascade", "close_apply", "criterion_resolve", "set_resolution"):
-        if not args.get("revision"):
+        revision = args.get("revision")
+        if not isinstance(revision, str) or not revision.strip():
             raise ValueError("revision_required")
         return True
     if name == "record_lifecycle" and (action in ("delete", "merge_people") or args.get("force")):
+        return True
+    if name == "inbox_manage" and action == "capture_file":
         return True
     if name == "people_manage" and action == "org_sync":
         return True

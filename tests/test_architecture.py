@@ -290,6 +290,30 @@ def find_root_python_files(package_dir: Path = PACKAGE_DIR) -> list[str]:
     )
 
 
+def missing_future_annotations(tree: ast.Module) -> int | None:
+    """Find the first PEP 585 built-in or PEP 604 union in an unpostponed annotation."""
+    if any(isinstance(node, ast.ImportFrom) and node.module == "__future__"
+           and any(alias.name == "annotations" for alias in node.names) for node in tree.body):
+        return None
+    generics = {"list", "dict", "tuple", "set", "frozenset", "type"}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.arg, ast.AnnAssign)):
+            annotation = node.annotation
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            annotation = node.returns
+        else:
+            continue
+        if annotation is None:
+            continue
+        for expr in ast.walk(annotation):
+            union = isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.BitOr)
+            generic = (isinstance(expr, ast.Subscript) and isinstance(expr.value, ast.Name)
+                       and expr.value.id in generics)
+            if union or generic:
+                return expr.lineno
+    return None
+
+
 def find_interface_fanout_violations(
     package_dir: Path = PACKAGE_DIR,
     *,
@@ -464,6 +488,31 @@ def _load_baseline(baseline_path: Path = BASELINE_PATH) -> dict:
 
 
 class ArchitectureTests(unittest.TestCase):
+    def test_domain_checks_cover_all_python_subpackages(self):
+        domains = {
+            path.relative_to(PACKAGE_DIR).parts[0]
+            for path in _iter_python_files(PACKAGE_DIR)
+            if path.parent != PACKAGE_DIR and not is_interface_module(_dotted_name_for_path(path, PACKAGE_DIR))
+        }
+        self.assertEqual(domains, DOMAIN_PACKAGES)
+
+    def test_modern_annotations_are_postponed_for_python_39(self):
+        missing = []
+        for path in _iter_python_files(PACKAGE_DIR):
+            line = missing_future_annotations(ast.parse(path.read_text(encoding="utf-8"), str(path)))
+            if line is not None:
+                missing.append(f"{path.relative_to(PACKAGE_DIR)}:{line}")
+        self.assertFalse(missing, f"Добавьте from __future__ import annotations в {missing}")
+
+    def test_annotation_guard_ignores_runtime_expressions_and_quoted_types(self):
+        for source in ("def read(data: list[str]): pass", "async def read() -> str | None: pass",
+                       "items: Mapping[str, tuple[int, ...]]"):
+            self.assertEqual(missing_future_annotations(ast.parse(source)), 1)
+            self.assertIsNone(missing_future_annotations(ast.parse("from __future__ import annotations\n" + source)))
+        self.assertIsNone(missing_future_annotations(ast.parse(
+            "data: 'list[str]' = []\nfirst = data[0]\nflags = READ | WRITE\nitem: Optional[str] = None"
+        )))
+
     def test_zero_circular_imports_across_second_brain(self):
         sccs = find_circular_imports(PACKAGE_DIR)
         self.assertEqual(sccs, [], f"Обнаружены циклические импорты в second_brain/: {sccs}")

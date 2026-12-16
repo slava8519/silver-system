@@ -87,7 +87,12 @@ def target(args: argparse.Namespace) -> Path:
     if args.client == "claude":
         require(not os.environ.get("CLAUDE_CONFIG_DIR"), "use_native_claude_for_custom_home")
         return home / ".claude.json"
-    return home / ".gemini/config/mcp_config.json"
+    default = home / ".gemini/config/mcp_config.json"
+    alternative = home / ".gemini/antigravity/mcp_config.json"
+    if alternative.exists() or alternative.is_symlink():
+        require(not (default.exists() or default.is_symlink()), "ambiguous_antigravity_config")
+        return alternative
+    return default
 
 
 def state_dir(args: argparse.Namespace) -> Path:
@@ -248,8 +253,24 @@ def direct_vault(entry: dict) -> Path | None:
     if not isinstance(cmd, str) or not isinstance(argv, list) or not all(isinstance(s, str) for s in argv):
         return None
     executable = Path(cmd).stem if cmd.lower().endswith(".exe") else Path(cmd).name
-    if "-m" in argv and re.fullmatch(r"python[0-9.]*", executable):
-        module = argv[argv.index("-m") + 1:][:1]
+    if executable == "uv":
+        if argv[:2] == ["tool", "run"]:
+            argv = argv[2:]
+        elif argv[:1] == ["run"]:
+            argv = argv[1:]
+        else:
+            return None
+        if argv[:1] == ["--"]:
+            argv = argv[1:]
+        if not argv:
+            return None
+        executable, argv = Path(argv[0]).name.removesuffix(".exe"), argv[1:]
+    if re.fullmatch(r"python[0-9.]*", executable):
+        while argv and argv[0] in ("-I", "-B"):
+            argv = argv[1:]
+        if not argv or argv[0] not in ("-m", "-Im", "-IBm"):
+            return None
+        module = argv[1:2]
         executable = "second-brain" if module == ["second_brain"] else (
             "second-brain-mcp" if module == ["second_brain.mcp_server"] else "")
     if executable != "second-brain-mcp" and not (executable == "second-brain" and "mcp" in argv):
@@ -359,14 +380,29 @@ def locked(directory: Path, path: Path) -> Iterator[None]:
         info = directory.stat()
         require(info.st_uid == os.getuid() and info.st_mode & 0o077 == 0, "private_backup_directory_required")
     lock = directory / (digest(str(path)) + ".lock")
+    require(not lock.is_symlink(), "unsafe_configuration_lock")
+    fd = os.open(lock, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), 0o600)
     try:
-        write_new(lock, b"")
-    except FileExistsError:
-        raise Refused("configuration_locked") from None
-    try:
+        info = os.fstat(fd)
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and (
+            os.name != "posix" or (info.st_uid == os.getuid() and not info.st_mode & 0o077)),
+            "unsafe_configuration_lock")
+        try:
+            if os.name == "nt":
+                import msvcrt
+                if not info.st_size:
+                    os.write(fd, b"0")
+                os.lseek(fd, 0, os.SEEK_SET)
+                getattr(msvcrt, "locking")(fd, getattr(msvcrt, "LK_NBLCK"), 1)
+            else:
+                import fcntl
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise Refused("configuration_locked") from None
         yield
     finally:
-        lock.unlink(missing_ok=True)
+        # Keep the inode stable for concurrent clients. The OS releases on exit.
+        os.close(fd)
 
 
 def commit(path: Path, before: bytes | None, after: bytes | None, state: Path) -> str:

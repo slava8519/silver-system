@@ -25,6 +25,7 @@ class VaultCheckInterfaces(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = storage.initialize(Path(directory.name) / "Учебный vault")
         http = server(self.root, 0, mode="work")
+        self.server = http
         self.port = http.server_port
         thread = threading.Thread(target=http.serve_forever, kwargs={"poll_interval": 0.01})
         thread.start()
@@ -37,7 +38,8 @@ class VaultCheckInterfaces(unittest.TestCase):
         try:
             conn.request("POST" if data is not None else "GET", path,
                          body=json.dumps(data, ensure_ascii=False).encode() if data is not None else None,
-                         headers={"Content-Type": "application/json"})
+                         headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{self.server.server_port}",
+                                  "X-Brain-Vault": self.server.vault_binding})
             response = conn.getresponse()
             self.assertEqual(response.status, status)
             return json.load(response)

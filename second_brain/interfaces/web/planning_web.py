@@ -72,6 +72,15 @@ def _text_field(data: Mapping[str, Any], key: str) -> str:
     return value if isinstance(value, str) else ""
 
 
+def _change_revision(data: Mapping[str, Any]) -> str | None:
+    if "revision" not in data:
+        return None
+    revision = _text_field(data, "revision")
+    if not revision.strip():
+        raise ValueError("Укажите прочитанную ревизию записи.")
+    return revision
+
+
 def okr_page(root: Path, identifier: str, *, catalog: bool) -> dict[str, Any]:
     service = KeyResults(root)
     with core.vault_lock(root, write=False):
@@ -338,7 +347,7 @@ def plan_structure_write(root: Path, path: str, data: Mapping[str, Any], *, gant
             source=data.get("source"),
             actor="manual",
             owner_confirmed=data.get("ownerConfirmed", True),
-            revision=data.get("revision"),
+            revision=_change_revision(data),
             include_project=data.get("includeProject", True),
             include_tasks=data.get("includeTasks", True),
             include_criteria=data.get("includeCriteria", True),
@@ -360,7 +369,7 @@ def plan_structure_write(root: Path, path: str, data: Mapping[str, Any], *, gant
             source=data.get("source"),
             actor="manual",
             owner_confirmed=data.get("ownerConfirmed", True),
-            revision=data.get("revision"),
+            revision=_change_revision(data),
         )
     if path == "/api/plan/scope":
         if data.keys() != {"id", "kind", "rowId", "reason", "revision"}:
@@ -390,9 +399,12 @@ def plan_task_write(root: Path, path: str, data: Mapping[str, Any]) -> dict[str,
         cycles = Cycles(root)
         return cycles.preview(identifier) if preview else cycles.close(identifier, data["revision"])
     if path == "/api/plan/dependency":
-        if data.keys() - {"id", "predecessor", "action"} or data.get("action") not in ("add", "remove"):
+        if data.keys() - {"id", "predecessor", "action", "revision"} or data.get("action") not in ("add", "remove"):
             raise ValueError("Для зависимости укажите работу, предшественника и действие add или remove.")
-        return Dependencies(root).link(identifier, _text_field(data, "predecessor"), remove=data["action"] == "remove", actor="manual")
+        return Dependencies(root).link(
+            identifier, _text_field(data, "predecessor"), remove=data["action"] == "remove", actor="manual",
+            revision=_change_revision(data),
+        )
     if path == "/api/plan/milestone":
         if data.keys() - {"title", "planId", "project", "direction", "due", "requestId"} or not data.get("requestId"):
             raise ValueError("Передайте план, название вехи и ключ запроса.")

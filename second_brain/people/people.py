@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import re
-import stat
 from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence, cast
 from urllib.parse import quote
 
@@ -430,9 +429,15 @@ class People:
 
     def resolve(self, person: Any, source_id: Any) -> dict[str, Any]:
         """Resolve an explicitly selected identity under the caller's vault write lock."""
+        path, data, record, new = self._identity(person, source_id)
+        if new:
+            storage.replace_bytes(path, None, data)
+        return self.summary(path, record)
+
+    def _identity(self, person: Any, source_id: Any) -> tuple[Path, bytes, Record, bool]:
         person_id = selected_id(person, source_id)
         try:
-            path, _, record = self.locate(person_id)
+            path, data, record = self.locate(person_id)
         except FileNotFoundError:
             if "id" in person:
                 raise
@@ -444,33 +449,23 @@ class People:
             data = ("---\n" + header + "---\n# " + name + "\n").encode()
             stem = storage.safe_filename(name)
             path = storage.inside_vault(self.root, Path("People") / (stem + ".md"))
-            with storage.staged_write(path, data) as staged:
-                try:
-                    os.link(staged, path)
-                except FileExistsError:
-                    path = path.with_name(f"{stem} ({person_id}).md")
-                    os.link(staged, path)
-            return self.summary(path, fields)
-        return self.summary(path, record)
+            if path.exists():
+                path = storage.inside_vault(self.root, Path("People") / f"{stem} ({person_id}).md")
+            record, _ = storage.parse_record(path, data, kinds={"person"})
+            return path, data, record, True
+        return path, data, record, False
 
     def _save(self, path: Path, previous: bytes, content: str) -> None:
-        encoded = content.encode("utf-8")
-        if previous == encoded:
-            return
-        with storage.staged_write(path, encoded) as staged:
-            staged.chmod(stat.S_IMODE(path.stat().st_mode))
-            if path.is_symlink() or path.read_bytes() != previous:
-                raise storage.ConflictError("Карточка человека изменилась. Перечитайте её.")
-            os.replace(staged, path)
+        storage.replace_bytes(path, previous, content.encode("utf-8"))
 
-    def _save_with_state(
+    def _fact_changes(
         self,
         path: Path,
-        previous: bytes,
+        previous: bytes | None,
         content: str,
         person_id: str,
         facts_state: Mapping[str, Any],
-    ) -> None:
+    ) -> list[tuple[Any, ...]]:
         encoded = content.encode("utf-8")
         s_path, s_before, s_after = state_store.prepare_domains(
             self.root, "person", person_id, {"facts": facts_state}
@@ -480,12 +475,7 @@ class People:
             tx.append((path, previous, encoded))
         if s_after != s_before:
             tx.append((s_path, s_before, s_after, path if encoded != previous else None))
-        if not tx:
-            return
-        if len(tx) == 1 and tx[0][0] == path:
-            self._save(path, previous, content)
-        else:
-            storage.publish_transaction(self.root, tx)
+        return tx
 
     def apply(
         self,
@@ -496,7 +486,16 @@ class People:
         confirmed_ids: Iterable[str] = (),
     ) -> dict[str, Any]:
         """Attach sourced facts once; the import service holds the vault write lock."""
-        path, data, record = self.locate(person_record["id"])
+        person, rows = self.prepare_import({"id": person_record["id"]}, source, facts, confirmed_ids=confirmed_ids)
+        storage.publish_transaction(self.root, rows)
+        return self.detail(person["id"], personal=True)
+
+    def prepare_import(
+        self, choice: Any, source: Mapping[str, Any], facts: Sequence[Mapping[str, Any]],
+        *, confirmed_ids: Iterable[str] = (),
+    ) -> tuple[dict[str, Any], list[tuple[Any, ...]]]:
+        """Prepare card and state changes to publish with the source receipt under the write lock."""
+        path, data, record, new = self._identity(choice, source["id"])
         existing = parse_facts(record, root=self.root)
         state_facts = load_state_facts(self.root, record)
         header_bytes, body_bytes = data[:len(data) - len(record["body"].encode("utf-8"))], record["body"].encode("utf-8")
@@ -549,10 +548,11 @@ class People:
             }
             state_changed = True
             existing[key] = {**meta, "text": fact["text"], "history": [], "editedInFile": False}
-        if md_changed or state_changed:
+        person = self.summary(path, record)
+        if new or md_changed or state_changed:
             content = (header_bytes + body.encode("utf-8")).decode("utf-8") if md_changed else data.decode("utf-8")
-            self._save_with_state(path, data, content, record["id"], state_facts)
-        return self.detail(record["id"], personal=True)
+            return person, self._fact_changes(path, None if new else data, content, record["id"], state_facts)
+        return person, []
 
     def correct(self, data: Any) -> dict[str, Any]:
         """Patch only the addressed current line, preserving the original and known revisions."""
@@ -581,5 +581,6 @@ class People:
                 entry["textSnapshot"] = data["text"]
                 entry["textDigest"] = entry_matcher.text_digest(data["text"])
                 state_facts[fact["id"]] = entry
-                self._save_with_state(path, original, "".join(lines), record["id"], state_facts)
+                rows = self._fact_changes(path, original, "".join(lines), record["id"], state_facts)
+                storage.publish_transaction(self.root, rows)
             return self.detail(record["id"], personal=personal)

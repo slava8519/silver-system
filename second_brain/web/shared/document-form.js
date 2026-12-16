@@ -1,11 +1,12 @@
 import {uiText} from "./i18n.js";
 import {isConflictError} from "./conflict.js";
-import {guardEditor, openEditorDialog} from "./editor-dialog.js";
+import {editorDialogOpen, guardEditor, openEditorDialog} from "./editor-dialog.js";
 
 // A card and a report have different write operations, but share a draft, revision
 // check, conflict review and save lifecycle. Values are those of the displayed controls.
 export function documentForm(ui, {form, fields, original, read, valuesOf, save, onSaved, dialog = null, cancel = null, reconcile = null,
   saveLabel = uiText("Сохранить")}) {
+  if (editorDialogOpen()) return;
   const {node, button, notice} = ui;
   const entries = Object.entries(fields);
   const values = () => Object.fromEntries(entries.map(([key, field]) => [key, field.value]));
@@ -85,6 +86,7 @@ export function documentForm(ui, {form, fields, original, read, valuesOf, save, 
       }
       feedback.scrollIntoView({block:"nearest"});
     } finally {
+      if (!form.isConnected) session.close();
       busy = false;
       form.inert = false;
       form.removeAttribute("aria-busy");

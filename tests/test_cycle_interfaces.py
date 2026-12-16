@@ -35,7 +35,8 @@ class CycleInterfaces(unittest.TestCase):
         try:
             connection.request("GET" if data is None else "POST", "/api/plan" + path,
                                body=None if data is None else json.dumps(data),
-                               headers={"Content-Type": "application/json"})
+                               headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{self.httpd.server_port}",
+                                        "X-Brain-Vault": self.httpd.vault_binding})
             response = connection.getresponse()
             result = json.loads(response.read())
             self.assertEqual(response.status, status, result)

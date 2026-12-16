@@ -189,8 +189,15 @@ test("command palette filters quick commands, queries /api/search, and navigates
   });
 
   // Open via Cmd+K
+  const input = palette.dialog.querySelector("input");
+  assert.equal(input.getAttribute("aria-expanded"), "false");
   doc.dispatch("keydown", {key: "k", code: "KeyK", metaKey: true});
   assert.equal(palette.dialog.open, true);
+  assert.equal(input.getAttribute("aria-expanded"), "true");
+  for (const group of palette.dialog.querySelector(".palette-results").children) {
+    assert.equal(group.getAttribute("role"), "group");
+    assert.equal(group.getAttribute("aria-labelledby"), group.firstElementChild.id);
+  }
 
   // Run search and press Enter on first result
   await palette.runQuery("бэкап");
@@ -210,6 +217,14 @@ test("command palette filters quick commands, queries /api/search, and navigates
   assert.ok(allOptions.length >= 11);
   palette.dialog.dispatch("keydown", {key: "Escape"});
   assert.equal(palette.dialog.open, false);
+  palette.open();
+  palette.dialog.dispatch("cancel");
+  assert.equal(input.getAttribute("aria-expanded"), "false");
+  palette.open();
+  palette.dialog.open = false;
+  palette.dialog.dispatch("close");
+  assert.equal(input.getAttribute("aria-expanded"), "false");
+  assert.equal(input.hasAttribute("aria-activedescendant"), false);
 });
 
 test("attention dashboard builds urgent signals, upcoming tasks, and calm state", async () => {

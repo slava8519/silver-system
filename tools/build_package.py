@@ -1,5 +1,7 @@
 """Build the Second Brain vault skills installation ZIP from the current source tree."""
 
+from __future__ import annotations
+
 import argparse
 import hashlib
 import json
@@ -83,7 +85,7 @@ Python-пакет (например, `uv tool install .` из корня реп�
 """
 
 
-def inventory():
+def inventory() -> dict[str, str]:
     """Map each source skill file to its canonical installed location in a vault."""
     result = {}
     for skill, extra in SKILLS.items():
@@ -93,12 +95,12 @@ def inventory():
     return result
 
 
-def source_bytes(root, name):
+def source_bytes(root: Path, name: str) -> bytes:
     path = root
     for part in PurePosixPath(name).parts:
         path = path / part
         info = path.lstat()
-        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT"):
             raise ValueError(f"Символическая ссылка в составе поставки: {name}")
     if not stat.S_ISREG(info.st_mode):
         raise ValueError(f"Для сборки нужен обычный файл: {name}")
@@ -111,8 +113,8 @@ INLINE = re.compile(r"`+[^`\n]*`+|\[(?P<label>[^\]\n]+)\]\((?P<url><[^>\n]+>|[^(
 FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
 
 
-def installed_markdown(data, source, locations):
-    def rewrite(match):
+def installed_markdown(data: bytes, source: str, locations: dict[str, str]) -> bytes:
+    def rewrite(match: re.Match[str]) -> str:
         target = match.group("url")
         if not target:
             return match[0]
@@ -150,7 +152,7 @@ def installed_markdown(data, source, locations):
     return "".join(lines).encode("utf-8")
 
 
-def build_package(root, output):
+def build_package(root: Path, output: Path) -> None:
     sources = inventory()
     locations = dict(sources)
     for source, dest in sources.items():
@@ -187,7 +189,7 @@ def build_package(root, output):
         temporary.unlink(missing_ok=True)
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description="Собрать установочный ZIP навыков «Второго мозга».")
     parser.add_argument("--output", type=Path, default=ROOT / "dist/second-brain.zip", help="путь к готовому ZIP")
     args = parser.parse_args()

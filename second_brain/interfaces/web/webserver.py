@@ -28,6 +28,7 @@ class VaultHTTPServer(ThreadingHTTPServer):
     # Older Python versions queue only five connections; parallel module imports
     # can then lose a socket before the browser finishes loading the workspace.
     request_queue_size = socket.SOMAXCONN
+    max_connections = 64
     vault: Workspace
     reader: WorkspaceQuery
     people: People
@@ -35,6 +36,7 @@ class VaultHTTPServer(ThreadingHTTPServer):
     language: str
     work_mode: bool
     owner_panel: personalization_web.OwnerPanel
+    owner: work_control.OwnerSession
     work_control: str | None = None
     stop_proof: str = ""
     dashboard: Endpoint | None = None
@@ -44,13 +46,16 @@ class VaultHTTPServer(ThreadingHTTPServer):
     draining: bool = False
 
     def process_request(self, request: socket.socket | tuple[bytes, socket.socket], client_address: Any) -> None:
-        if self.gateway is not None and isinstance(request, socket.socket):
+        if isinstance(request, socket.socket):
             with self.connection_lock:
+                if self.draining or len(self.connections) >= self.max_connections:
+                    request.close()
+                    return
                 self.connections.add(request)
         super().process_request(request, client_address)
 
     def close_request(self, request: socket.socket | tuple[bytes, socket.socket]) -> None:
-        if self.gateway is not None and isinstance(request, socket.socket):
+        if isinstance(request, socket.socket):
             with self.connection_lock:
                 self.connections.discard(request)
         super().close_request(request)
@@ -95,12 +100,20 @@ class Handler(BaseHTTPRequestHandler):
         cache_control: str = "no-store",
         etag: str | None = None,
     ) -> None:
+        if content_type.startswith("text/html") and isinstance(data, bytes):
+            owner = self.server.owner.authorized(self.headers.get("Cookie", ""))
+            tag = f'<meta name="brain-vault" content="{self.server.vault_binding}" data-owner="{int(owner)}">'
+            data = data.replace(b"<head>", b"<head>" + tag.encode(), 1)
         if self.language == "en" and isinstance(data, dict):
             data = web_language.english_response(getattr(self, "api_path", ""), data)
         if not isinstance(data, bytes):
             data = json.dumps(data, ensure_ascii=False).encode()
         self.send_response(status)
         self.send_header("Content-Type", content_type)
+        self.send_header("Referrer-Policy", "same-origin")
+        self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; "
+                         "img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
+                         "form-action 'self'")
         self.send_header("Content-Language", self.language)
         if self.save_language:
             name = web_language.cookie_name(self.server.vault_binding)
@@ -291,7 +304,11 @@ class Handler(BaseHTTPRequestHandler):
         allowed = {f"127.0.0.1:{port}", f"localhost:{port}"}
         if port == 80:
             allowed.update(("localhost", "127.0.0.1"))
-        if host not in allowed or self.headers.get("Origin", f"http://{host}") != f"http://{host}":
+        origins = self.headers.get_all("Origin") or []
+        sites = self.headers.get_all("Sec-Fetch-Site") or []
+        if (host not in allowed or self.headers.get_all("Host") != [host]
+                or (origins and origins != [f"http://{host}"])
+                or len(self.headers.get_all("X-Brain-Vault") or []) > 1):
             self._send(403, {"error": "Запрос разрешён только из локальной оболочки."})
             return
         url = urlsplit(self.path)
@@ -300,20 +317,39 @@ class Handler(BaseHTTPRequestHandler):
         arrivals = path == "/api/inbox/arrivals"
         query = parse_qs(url.query, keep_blank_values=arrivals)
         params = {key: values[0] for key, values in query.items()}
-        document = path in ("/", "/about.html", "/guide") or path.startswith(("/source/", "/evidence/", "/original/", "/report-source/"))
+        document = path in ("/", "/about.html", "/guide", "/en", "/en/", "/en/about.html") or path.startswith(
+            ("/source/", "/evidence/", "/original/", "/report-source/"))
         self.language = web_language.request_language(self.headers, params, self.server.vault_binding, self.server.language)
         self._check_vault()
         self.save_language = not post and document and params.get("lang") in web_language.LANGUAGES
         binding = self.headers.get("X-Brain-Vault")
         if binding is not None and binding != self.server.vault_binding:
             raise ConflictError("На этом порту открыто другое хранилище. Обновите страницу.")
-        if path.startswith("/api/personalization/"):
-            if (not post or binding != self.server.vault_binding or url.query
-                    or self.headers.get_all("Origin") != [f"http://{host}"]
-                    or self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"
-                    or (self.server.gateway is not None and self.server.gateway.restricted)):
+        restricted = self.server.gateway is not None and self.server.gateway.restricted
+        settings = path.startswith("/api/personalization/")
+        private = params.get("personal") == "1" or (post and (
+            settings or self.server.gateway is not None or path in ("/api/gateway", "/api/person/correct")
+        ))
+        if (restricted or (settings and (not post or url.query)) or
+                (post and path != "/api/work/stop" and (binding != self.server.vault_binding
+                 or not origins or (sites and sites != ["same-origin"])))):
+            self._send(403, {"error": "Запрос разрешён только из локальной оболочки."})
+            return
+        if not post and path.startswith("/owner/"):
+            if not self.server.owner.redeem(path.removeprefix("/owner/"), self.server.dashboard):
                 self._send(403, {"error": "Запрос разрешён только из локальной оболочки."})
                 return
+            self.send_response(303)
+            self.send_header("Set-Cookie", self.server.owner.cookie + "; Path=/; HttpOnly; SameSite=Strict")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Location", "/?lang=" + self.language if params.get("lang") else "/")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if private and not self.server.owner.authorized(self.headers.get("Cookie", "")):
+            self._send(403, {"error": "Откройте панель через open_web(open_browser=true) или по ссылке команды work."})
+            return
         if post:
             self._dispatch_post(path, params, binding)
         else:
@@ -368,6 +404,9 @@ def server(root: str | Path, port: int = 8765, *, mode: str = "work", language: 
     httpd.vault_binding = identity
     httpd.language = language or vault_language(vault.root)
     httpd.owner_panel = personalization_web.OwnerPanel()
+    httpd.owner = work_control.OwnerSession(httpd.server_port)
+    httpd.connection_lock = threading.Lock()
+    httpd.connections = set()
     httpd.work_mode = True
     httpd.work_control = None
     return httpd
@@ -377,7 +416,7 @@ def serve(root: str | Path, port: int = 8766, *, mode: str = "work", language: s
     with server(root, port, mode=mode, language=language) as httpd, work_control.enable(httpd):
         work_control.watch_parent(httpd)
         selection = f"?lang={language}" if language else ""
-        print(f"http://127.0.0.1:{httpd.server_port}/{selection}", flush=True)
+        print(work_control.owner_url(httpd.server_port, httpd.owner.key, selection), flush=True)
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:
@@ -395,9 +434,6 @@ def start_background(
     """Start the local vault HTTP server in a background daemon thread."""
     httpd = server(root, port, mode=mode, language=language)
     httpd.gateway = binding
-    if binding is not None:
-        httpd.connection_lock = threading.Lock()
-        httpd.connections = set()
     started = threading.Event()
 
     def _serve() -> None:

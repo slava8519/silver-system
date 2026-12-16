@@ -60,7 +60,8 @@ class KeyResultWebTests(unittest.TestCase):
         conn = http.client.HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=5)
         try:
             conn.request("GET" if data is None else "POST", path,
-                         body=None if data is None else json.dumps(data), headers={"Content-Type": "application/json"})
+                         body=None if data is None else json.dumps(data), headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{self.httpd.server_port}",
+                                                                                   "X-Brain-Vault": self.httpd.vault_binding})
             response = conn.getresponse()
             text = response.read().decode()
             self.assertEqual(response.status, status, text)

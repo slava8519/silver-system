@@ -109,6 +109,24 @@ def read_lines(root: Path, path: str, start: int, end: int, *, numbered: bool = 
         raise FileNotFoundError(f"Хранилище не найдено: {resolved_root}")
     relative_posix, category = validate_read_path(path)
     target = storage.inside_vault(resolved_root, relative_posix)
+    if category in ("owner", "people"):
+        # Only the People facade can resolve shared lines. Do not expose the size of private sections.
+        if start != end:
+            raise ValueError("Для карточки человека или профиля владельца укажите одну строку (start == end).")
+        if not target.is_file() or target.stat().st_size > MAX_READ_BYTES:
+            raise ValueError("Укажите одну подтверждённую общую строку карточки человека.")
+        from ..people.api import Teams
+        link = Teams(resolved_root).link_fragment(PurePosixPath(relative_posix), start, end)
+        if link is not None:
+            rendered = f"{start}: {link}" if numbered else link
+            return {"path": relative_posix, "start": start, "end": start, "text": rendered}
+        if category == "people":
+            from ..people.api import People
+            for fact in People(resolved_root).shared_facts(skipped=lambda _: None):
+                if relative_posix == fact["path"] and start == fact["cardLine"]:
+                    rendered = f"{start}: {fact['text']}" if numbered else fact["text"]
+                    return {"path": relative_posix, "start": start, "end": start, "text": rendered}
+        raise ValueError("Укажите одну подтверждённую общую строку карточки человека.")
     text, data = _read_regular_text(target, relative_posix)
     if category == "archive":
         from ..core import archive_reader
@@ -118,22 +136,6 @@ def read_lines(root: Path, path: str, start: int, end: int, *, numbered: bool = 
     total = len(lines)
     if start > total:
         raise ValueError(f"В файле только {total} строк.")
-    if category in ("owner", "people"):
-        if start != end:
-            raise ValueError("Для карточки человека или профиля владельца укажите одну строку (start == end).")
-        from ..people.api import Teams
-        link = Teams(resolved_root).link_fragment(PurePosixPath(relative_posix), start, end)
-        if link is not None:
-            rendered = f"{start}: {link}" if numbered else link
-            return {"path": relative_posix, "start": start, "end": start, "totalLines": total, "text": rendered}
-        if category == "people":
-            from ..people.api import People
-            for fact in People(resolved_root).shared_facts(skipped=lambda _: None):
-                if relative_posix == fact["path"] and start == fact["cardLine"]:
-                    rendered = f"{start}: {fact['text']}" if numbered else fact["text"]
-                    return {"path": relative_posix, "start": start, "end": start, "totalLines": total,
-                            "text": rendered}
-        raise ValueError("Укажите одну подтверждённую общую строку карточки человека.")
     actual_end = min(end, total)
     slice_lines = lines[start - 1 : actual_end]
     if relative_posix.startswith(("Inbox/", "Sources/Originals/", "Sources/Extracted/")):

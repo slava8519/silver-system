@@ -1,6 +1,6 @@
 import {uiText} from "../shared/i18n.js";
 import {node, el, button, notice} from "../shared/dom.js";
-import {openEditorDialog} from "../shared/editor-dialog.js";
+import {editorDialogOpen, openEditorDialog} from "../shared/editor-dialog.js";
 import {buildFields} from "./controls.js";
 import {actions, aspects, dateTime, describeError, example, operations, scopeLabel, scopeNames, valueLabel} from "./labels.js";
 
@@ -111,6 +111,7 @@ function guidance(context, payload) {
 }
 
 export function review(context, action, item, config) {
+  if (editorDialogOpen()) return;
   const explain = action === "resolve";
   const form = node("form", "pref-form");
   const dynamic = ["save", "signal", "resolve"].includes(action);

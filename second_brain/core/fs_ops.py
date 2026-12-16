@@ -5,7 +5,7 @@ Layer 0 module: pure Python stdlib with zero imports from other second_brain mod
 
 from __future__ import annotations
 
-from codecs import BOM_UTF8
+from codecs import BOM_UTF8 as BOM_UTF8
 from contextlib import contextmanager, suppress
 import errno
 import hashlib
@@ -14,6 +14,7 @@ import re
 import importlib
 import os
 from pathlib import Path, PurePath
+import shutil
 import stat
 import tempfile
 import threading
@@ -87,9 +88,8 @@ def link_exclusive(staged: str | Path, target: str | Path) -> None:
         staged_path = Path(staged)
         if staged_path.is_symlink():
             raise ValueError(f"Символическая ссылка в пути хранилища: {staged_path}") from error
-        data = staged_path.read_bytes()
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-        fd = os.open(target, flags, 0o644)
+        fd = os.open(target, flags, staged_path.stat().st_mode & 0o666)
         try:
             stream = os.fdopen(fd, "wb")
         except BaseException:
@@ -99,13 +99,29 @@ def link_exclusive(staged: str | Path, target: str | Path) -> None:
                 os.unlink(target)
             raise
         try:
-            with stream:
-                stream.write(data)
+            with stream, staged_path.open("rb") as source:
+                shutil.copyfileobj(source, stream)
                 stream.flush()
                 os.fsync(stream.fileno())
         except BaseException:
             with suppress(OSError):
                 os.unlink(target)
+            raise
+    sync_parent(Path(target))
+
+
+def sync_parent(path: Path) -> None:
+    """Persist the directory entry where directory fsync is supported."""
+    if os.name == "nt":
+        return
+    try:
+        fd = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError as error:
+        if error.errno not in (errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP):
             raise
 
 
@@ -226,6 +242,7 @@ def replace_bytes(path: Path, before: bytes | None, after: bytes) -> None:
             raise ConflictError("Файл изменился. Перечитайте его.")
         staged.chmod(stat.S_IMODE(path.stat().st_mode))
         os.replace(staged, path)
+        sync_parent(path)
 
 
 def safe_filename(title: str) -> str:
@@ -352,11 +369,14 @@ def tx_journal(root: str | Path) -> Path:
     return inside_vault(root, PENDING_JOURNAL)
 
 
-def tx_allowed_path(rel: Path) -> bool:
+def tx_allowed_path(rel: Path, *, original_hash: str | None = None) -> bool:
     if rel.is_absolute() or ".." in rel.parts or not rel.parts or any(part.startswith(".") for part in rel.parts):
         return False
     if rel.parts[:2] in (("Settings", "State"), ("Archive", "State")) and rel.suffix.lower() == ".json":
         return True
+    if rel.parts[:2] == ("Sources", "Originals"):
+        # A text original may be created only at its content address, never rewritten.
+        return len(rel.parts) == 3 and rel.suffix in (".md", ".txt") and rel.stem == original_hash
     if rel.suffix.lower() != ".md":
         return False
     if rel.parts[0] in _TX_CARD_ROOTS or rel.parts[0] == "Settings" or rel.as_posix() in ("Home.md", "Start-Here.md"):
@@ -366,7 +386,13 @@ def tx_allowed_path(rel: Path) -> bool:
     return rel.parts[:2] == ("Sources", "Processed")
 
 
-def tx_read_journal(root: str | Path) -> tuple[dict[Path, tuple[bytes | None, str | None]], dict[Path, Path]]:
+def _case_target(path: Path, name: str) -> Path:
+    if not isinstance(name, str) or name.casefold() != path.name.casefold():
+        raise ValueError("Можно изменить только регистр имени файла.")
+    return path.with_name(name)
+
+
+def tx_read_journal(root: str | Path, *, cases: dict[Path, Path] | None = None) -> tuple[dict[Path, tuple[bytes | None, str | None]], dict[Path, Path]]:
     journal = tx_journal(root)
     if not journal.exists():
         return {}, {}
@@ -379,7 +405,7 @@ def tx_read_journal(root: str | Path) -> tuple[dict[Path, tuple[bytes | None, st
         for entry in entries:
             rel = Path(entry["path"])
             after_hash = entry["afterHash"]
-            if not tx_allowed_path(rel):
+            if not tx_allowed_path(rel, original_hash=after_hash if entry["before"] is None else None):
                 raise ValueError
             if after_hash is not None and not (isinstance(after_hash, str) and re.fullmatch("[0-9a-f]{64}", after_hash)):
                 raise ValueError
@@ -396,6 +422,10 @@ def tx_read_journal(root: str | Path) -> tuple[dict[Path, tuple[bytes | None, st
             else:
                 raise ValueError
             versions[path] = (before_bytes, after_hash)
+            if "caseName" in entry:
+                target = _case_target(path, entry["caseName"])
+                if cases is not None:
+                    cases[path] = target
             raw_paired = entry.get("pairedPath")
             if raw_paired is not None:
                 if not isinstance(raw_paired, str) or rel.parts[:2] != ("Settings", "State"):
@@ -419,7 +449,8 @@ def recover_files(
     root: str | Path, replace_bytes: ReplaceBytes, *, untouched: set[Path] | None = None,
 ) -> None:
     """Restore only our published bytes. Leave an external editor's version intact."""
-    versions, paired = tx_read_journal(root)
+    cases: dict[Path, Path] = {}
+    versions, paired = tx_read_journal(root, cases=cases)
     if not versions:
         return
     if untouched:
@@ -433,6 +464,7 @@ def recover_files(
                 return
             if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == after_hash:
                 path.unlink()
+                sync_parent(path)
                 return
             external.append(path.name)
             external_paths.add(path)
@@ -450,6 +482,12 @@ def recover_files(
             return
         if path.is_file():
             current = path.read_bytes()
+            if path in cases and (current == before or hashlib.sha256(current).hexdigest() == after_hash):
+                target = cases[path]
+                if (not target.is_symlink() and target.exists() and target.samefile(path)
+                        and target.name in os.listdir(path.parent)):
+                    os.replace(target, path)
+                    sync_parent(path)
             if current == before:
                 return
             if hashlib.sha256(current).hexdigest() == after_hash:
@@ -470,11 +508,13 @@ def recover_files(
                 continue
             _restore_one(path, before, after_hash)
     tx_journal(root).unlink()
+    sync_parent(tx_journal(root))
     if external:
         raise ConflictError("При отмене сценария сохранены внешние правки: " + ", ".join(external))
 
 
-def publish_files(root: str | Path, changes: Sequence[tuple[Any, ...]], replace_bytes: ReplaceBytes) -> None:
+def publish_files(root: str | Path, changes: Sequence[tuple[Any, ...]], replace_bytes: ReplaceBytes,
+                  *, case_name: str | None = None) -> None:
     """Caller holds the exclusive lock and has verified the full scenario."""
     if not changes:
         return
@@ -490,7 +530,8 @@ def publish_files(root: str | Path, changes: Sequence[tuple[Any, ...]], replace_
             path, before, after = item
             paired_path = None
         rel = path.relative_to(root)
-        if not tx_allowed_path(rel):
+        digest = None if after is None else hashlib.sha256(after).hexdigest()
+        if not tx_allowed_path(rel, original_hash=digest if before is None else None):
             raise ValueError(f"Недопустимый путь для транзакционной записи: {rel.as_posix()}")
         if before is None and after is None:
             continue
@@ -513,7 +554,7 @@ def publish_files(root: str | Path, changes: Sequence[tuple[Any, ...]], replace_
         entry = {
             "path": rel.as_posix(),
             "before": None if before is None else before.decode("utf-8"),
-            "afterHash": None if after is None else hashlib.sha256(after).hexdigest(),
+            "afterHash": digest,
         }
         if paired_path is not None:
             entry["pairedPath"] = paired_path.relative_to(root).as_posix()
@@ -523,6 +564,12 @@ def publish_files(root: str | Path, changes: Sequence[tuple[Any, ...]], replace_
         raise ValueError("Отсутствует парная карточка в транзакции.")
     if not entries:
         return
+    if case_name is not None:
+        old = normalized[0][0]
+        target = _case_target(old, case_name)
+        if target.is_symlink() or not target.samefile(old) or target.name in os.listdir(old.parent):
+            raise ConflictError("Имя файла уже занято.")
+        entries[0]["caseName"] = case_name
     replace_bytes(journal, None, json.dumps(entries, ensure_ascii=False).encode())
     untouched = paths
     try:
@@ -533,6 +580,7 @@ def publish_files(root: str | Path, changes: Sequence[tuple[Any, ...]], replace_
                 untouched.remove(path)
                 try:
                     path.unlink()
+                    sync_parent(path)
                 except FileNotFoundError:
                     untouched.add(path)
                     raise
@@ -545,7 +593,13 @@ def publish_files(root: str | Path, changes: Sequence[tuple[Any, ...]], replace_
                     # The conditional replacement did not publish anything.
                     untouched.add(path)
                     raise
+        if case_name is not None:
+            if target.is_symlink() or not target.samefile(old):
+                raise ConflictError("Файл изменился во время переименования.")
+            os.replace(old, target)
+            sync_parent(target)
         journal.unlink()
+        sync_parent(journal)
     except BaseException:
         recover_files(root, replace_bytes, untouched=untouched)
         raise

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from itertools import count
+import json
 import os
 from pathlib import Path
 import re
@@ -300,7 +301,8 @@ def rename_record(
         optional = planning.TASK_SCALARS if record["type"] == "task" else ()
         storage.parse_record(new_path, new_bytes, kinds=MANAGED_KINDS, optional_scalars=optional)
         own_state = state_store.UNSET
-        pending_link_updates: list[tuple[Path, bytes, bytes]] = []
+        pending_link_updates: list[tuple[Any, ...]] = []
+        state_owners: dict[Path, Path] = {}
         updated_links: list[str] = []
         if old_rel != new_rel:
             md_updates, md_paths, rewritten_cards_by_id = _collect_markdown_link_rewrites(
@@ -317,7 +319,14 @@ def rename_record(
                 own_path = state_store.state_path(root, record["type"], record_id)
                 own_state = next((after for path, _, after in state_updates if path == own_path), state_store.UNSET)
             pending_link_updates.extend(md_updates)
-            pending_link_updates.extend(state_updates)
+            for path, before, after in state_updates:
+                # Only pair state with a card participating in this same transaction.
+                state_id = json.loads(after)["id"]
+                if state_id == record_id:
+                    state_owners[path] = new_path
+                elif state_id in rewritten_cards_by_id:
+                    state_owners[path] = rewritten_cards_by_id[state_id][0]
+                pending_link_updates.append((path, before, after))
             updated_links.extend(md_paths)
             updated_links.extend(state_paths)
 
@@ -339,7 +348,7 @@ def rename_record(
             return result
         case_only = False
         tx_ops: list[tuple[Any, ...]]
-        if old_path == new_path:
+        if old_rel == new_rel:
             tx_ops = [(old_path, old_bytes, new_bytes), *pending_link_updates]
         elif os.path.lexists(new_path):
             if (
@@ -354,10 +363,12 @@ def rename_record(
                 raise storage.ConflictError(f"Целевой файл уже существует: {new_path.name}")
         else:
             tx_ops = [(new_path, None, new_bytes), *pending_link_updates, (old_path, old_bytes, None)]
-        if len(tx_ops) > 1:
-            plan_transaction.publish(root, tx_ops)
+        if len(tx_ops) > 1 or case_only:
+            for index, row in enumerate(tx_ops):
+                owner = state_owners.get(row[0])
+                if owner is not None:
+                    tx_ops[index] = (*row, old_path if case_only and owner == new_path else owner)
+            plan_transaction.publish(root, tx_ops, case_name=new_path.name if case_only else None)
         else:
             storage.replace_bytes(*tx_ops[0])
-        if case_only:
-            os.replace(old_path, new_path)
         return result

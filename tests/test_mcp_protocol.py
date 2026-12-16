@@ -1,6 +1,7 @@
 from contextlib import closing
 from io import BytesIO, StringIO, TextIOWrapper
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -44,6 +45,7 @@ class MCPProtocolTests(MCPServerFixture):
 
         proc = subprocess.Popen(
             [sys.executable, "-m", "second_brain.mcp_server", "--vault", str(self.root), "--lang", "en"],
+            env={**os.environ, 'SECOND_BRAIN_IMPORT_DIR': str(ext.parent)},
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -184,6 +186,16 @@ class MCPProtocolTests(MCPServerFixture):
             srv2.close()
             blocker.close()
 
+    def test_unknown_top_level_arguments_are_rejected_before_dispatch(self):
+        srv = mcp_server.SecondBrainMCPServer(self.root)
+        self.addCleanup(srv.close)
+        for tool in mcp_server.tool_definitions():
+            with self.subTest(tool=tool["name"]):
+                self.assertIs(tool["inputSchema"]["additionalProperties"], False)
+                result = srv.call_tool(tool["name"], {"revisoin": "mistyped"})
+                self.assertTrue(result["isError"])
+                self.assertIn("revisoin", result["content"][0]["text"])
+
     def test_tool_annotations_and_attention_overview(self):
         tools = {t["name"]: t for t in mcp_server.tool_definitions()}
         self.assertEqual(list(tools.keys()), EXPECTED_TOOLS)
@@ -198,7 +210,6 @@ class MCPProtocolTests(MCPServerFixture):
             "vault_search",
             "read_lines",
             "record_get",
-            "inbox_read",
             "people_read",
             "plan_read",
             "okr_read",
@@ -209,7 +220,9 @@ class MCPProtocolTests(MCPServerFixture):
             self.assertTrue(tools[ro]["annotations"]["readOnlyHint"], ro)
             self.assertFalse(tools[ro]["annotations"]["destructiveHint"], ro)
             self.assertTrue(tools[ro]["annotations"]["idempotentHint"], ro)
-        self.assertTrue(tools["open_web"]["annotations"]["readOnlyHint"])
+        for name in ("open_web", "inbox_read"):
+            self.assertFalse(tools[name]["annotations"]["readOnlyHint"])
+            self.assertFalse(tools[name]["annotations"]["idempotentHint"])
         self.assertFalse(tools["personalization_manage"]["annotations"]["readOnlyHint"])
         self.assertTrue(tools["record_lifecycle"]["annotations"]["destructiveHint"])
 

@@ -34,6 +34,27 @@ class PackageInstallTests(unittest.TestCase):
         self.put(EXTRA, b"retired")
         self.seal()
 
+    def test_lock_rejects_shared_directory_and_aliased_inode(self):
+        if os.name != "posix":
+            return
+        with mock.patch.object(install.tempfile, "gettempdir", return_value=str(self.base)):
+            with install.install_lock(self.vault):
+                pass
+            folder = self.base / f"second-brain-install-{os.getuid()}"
+            self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+            lock, = folder.glob("*.lock")
+            os.link(lock, self.base / "other")
+            with self.assertRaises(install.InstallError), install.install_lock(self.vault):
+                self.fail("Aliased inode accepted")
+            lock.unlink()
+            lock.symlink_to(self.base / "other")
+            with self.assertRaises(install.InstallError), install.install_lock(self.vault):
+                self.fail("Symlink accepted")
+            lock.unlink()
+            folder.chmod(0o755)
+            with self.assertRaises(install.InstallError), install.install_lock(self.vault):
+                self.fail("Non-private lock directory accepted")
+
     def put(self, rel, value):
         path = self.payload / rel
         path.parent.mkdir(parents=True, exist_ok=True)

@@ -36,6 +36,8 @@ Run `init` to create the basic structure. Additional folders and state files app
 | Arrival date | `Sources/Arrivals/` | The first recorded date the material arrived, its Inbox path, and its SHA-256 digest. The arrival date for older material may be unknown. |
 | Archive | `Archive/` | Material set aside for safekeeping. A closed plan’s snapshot stays in its original file in `Plans/`. |
 | Formats and rules | `Settings/` | Personal settings, templates, and enabled features. |
+| Personalization | `Settings/Preferences/`, `Settings/Glossary/`, `Settings/Workflows/` | Preferences, terms and workflows. Related machine state lives in `Settings/State/preferences/`. |
+| Inbox rules | `Settings/Intake/` | Processing rules for each area. |
 | Structured state | `Settings/State/` | Canonical JSON files for machine-managed state: link graphs and closed-plan snapshots (`plans`), OKR metadata (`objectives`, `key_results`), tasks and Gantt entries (`tasks`, `gantt_groups`), stream entries, audited resolutions, and history pointers (`projects`, `directions`), people facts (`people`), teams and owner profile (`teams`, `owner`), report sources (`reports`), and Inbox receipt journals (`receipts`). |
 | Archived state | `Archive/State/` | JSON metadata for archived tasks (`Archive/State/tasks/`) and immutable history parts (`Archive/State/history/`: `ranges`, `originalLines`, and frozen `entries` for `Archive/ProjectHistory/` and `Archive/DirectionHistory/`). |
 

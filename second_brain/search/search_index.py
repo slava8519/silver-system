@@ -286,9 +286,18 @@ def _replace(root: Path, database: Path, snapshot: Manifest) -> None:
         temporary.unlink(missing_ok=True)
 
 
+@contextmanager
+def _stable_generation(root: Path) -> Iterator[None]:
+    """Keep Markdown, state and their manifest in the same committed generation."""
+    with storage.vault_lock(root, write=False):
+        if (root / storage.PENDING_JOURNAL).exists():
+            raise storage.ConflictError("Дождитесь восстановления незавершённой записи перед поиском.")
+        yield
+
+
 def _update(root: Path, database: Path, *, force: bool = False) -> bool:
     database.parent.mkdir(exist_ok=True)
-    with storage.vault_lock(database.parent, write=True):
+    with _stable_generation(root), storage.vault_lock(database.parent, write=True):
         snapshot = manifest(root)
         if not force and database.is_file():
             try:
@@ -327,14 +336,15 @@ def unified_rebuild(root: Path) -> None:
 
 @contextmanager
 def _current(root: Path, database: Path, *, allow_sync: bool) -> Iterator[tuple[sqlite3.Connection | None, bool]]:
-    with catalog.fresh(root, database, version=_VERSION) as db:
-        if db is not None or not allow_sync:
-            yield db, False
-            return
-    changed = _update(root, database)
-    with catalog.connect(database) as db:
-        db.execute("BEGIN")
-        yield db, changed
+    with _stable_generation(root):
+        with catalog.fresh(root, database, version=_VERSION) as db:
+            if db is not None or not allow_sync:
+                yield db, False
+                return
+        changed = _update(root, database)
+        with catalog.connect(database) as db:
+            db.execute("BEGIN")
+            yield db, changed
 
 
 @overload

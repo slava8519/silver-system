@@ -8,7 +8,7 @@ from html import escape
 import mimetypes
 from pathlib import Path, PurePosixPath
 from typing import Any
-from urllib.parse import quote, unquote
+from urllib.parse import parse_qs, urlsplit, quote, unquote
 
 from . import report_web, web_language
 from ...core import api as core, evidence
@@ -330,7 +330,8 @@ def resolve_static_response(
     relative = Path(unquote(path.lstrip("/")) or "workspace.html")
     effective_language = language
     if relative.parts[:1] == ("en",):
-        effective_language = "en"
+        if not (relative.suffix in ("", ".html") and parse_qs(urlsplit(request_path).query).get("lang") == ["ru"]):
+            effective_language = "en"
         relative = Path(*relative.parts[1:]) if len(relative.parts) > 1 else Path("workspace.html")
     if relative.parts and all(not p.startswith(".") for p in relative.parts):
         file = (web_dir / relative).resolve()

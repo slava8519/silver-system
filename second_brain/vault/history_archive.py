@@ -323,7 +323,8 @@ def _archive(path: Path, record: Record, relative: str, entries: list[Rendered],
     if frozen_entries:
         meta["entries"] = frozen_entries
     if lineage is not None:
-        meta.update(lineage)
+        origin_lineage: Lineage = meta
+        origin_lineage.update(lineage)
     return "".join(output).encode(), meta
 
 
@@ -440,7 +441,7 @@ def rotate(root: Path | str, card_id: str | None, *, as_of: date | str | None = 
         raise ValueError("Укажите дату проверки в формате ГГГГ-ММ-ДД.")
     root = Path(root).resolve()
     writing = apply is not None or auto_archive
-    with storage.vault_lock(root, write=writing):
+    with storage.write_lock(root) if writing else storage.vault_lock(root, write=False):
         source, original, record, _ = project_updates.load_stream_card(root, card_id)
         is_direction = record["type"] == "direction"
         eff_keep_days = (14 if is_direction else 60) if keep_days is None else keep_days

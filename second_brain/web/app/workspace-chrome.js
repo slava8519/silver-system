@@ -69,7 +69,8 @@ function bindNavigationListeners(main, render) {
         const row = [...main.querySelectorAll("a[data-record-id]")].find(link => link.dataset.recordId === restore.id);
         if (row) {
           window.scrollTo(0, restore.y);
-          row.closest(".record-list").scrollTop = restore.listTop;
+          const list = row.closest(".record-list");
+          if (list) list.scrollTop = restore.listTop;
           row.focus({preventScroll: true});
         }
       }

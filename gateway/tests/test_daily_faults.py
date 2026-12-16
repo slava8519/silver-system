@@ -113,6 +113,17 @@ class DailyFaults(unittest.IsolatedAsyncioTestCase):
                 call.assert_not_awaited()
         self.assertEqual(self.state()["unresolved"], 1)
 
+    async def test_failed_read_accounting_preserves_only_read_access(self) -> None:
+        async with self.session().open() as session:
+            original = session.session
+            with patch.object(api, "local_finish", side_effect=OSError("sensitive")):
+                reply = await session.invoke("vault_overview", {})
+            self.assertIn("accounting_failed", str(reply))
+            self.assertNotEqual(session.session, original)
+            self.assertIn("structuredContent", await session.invoke("vault_overview", {}))
+            self.assertIn("read_only", str(await session.invoke("record_write", self.create)))
+            self.assertEqual(self.state()["unresolved"], 0)
+
     async def test_cancellation_after_send_leaves_an_unknown_for_review(self) -> None:
         called = asyncio.Event()
         release = asyncio.Event()

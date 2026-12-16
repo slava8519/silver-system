@@ -179,8 +179,10 @@ export async function gatewayPage(view, params, api) {
     if (trigger.disabled) return;
     trigger.disabled = true;
     const toggle = view.querySelector('[data-action="toggle-access"]');
+    const wasDisabled = toggle?.disabled;
     if (toggle) toggle.disabled = true;
     const local = view.querySelector('[data-action="toggle-local"]');
+    const wasLocalDisabled = local?.disabled;
     if (local) local.disabled = true;
     try {
       const {state, record} = await snapshot();
@@ -190,6 +192,8 @@ export async function gatewayPage(view, params, api) {
     } catch (reason) {
       view.querySelector(".gateway-alert").replaceChildren(notice(reason.message));
       trigger.disabled = false;
+      if (toggle) toggle.disabled = wasDisabled;
+      if (local) local.disabled = wasLocalDisabled;
     }
   }
   apply(initial.state);

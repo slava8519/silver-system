@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -163,16 +164,30 @@ do {
 """
 
 
+def _private(path: Path, *, executable: bool = False) -> bool:
+    info = path.lstat()
+    if info.st_uid != os.getuid() or info.st_mode & 0o077:
+        return False
+    if executable:
+        return stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and os.access(path, os.X_OK)
+    return stat.S_ISDIR(info.st_mode) and os.access(path, os.W_OK | os.X_OK)
+
+
 def _cache_dir() -> Path:
-    base = os.environ.get("XDG_CACHE_HOME")
-    candidates = [
-        (Path(base) / "second-brain") if base else (Path.home() / ".cache" / "second-brain"),
-        Path(tempfile.gettempdir()) / "second-brain-cache",
-    ]
-    for candidate in candidates:
+    base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    for parent in (base / "second-brain", Path(tempfile.gettempdir())):
         try:
-            candidate.mkdir(parents=True, exist_ok=True)
-            if os.access(candidate, os.W_OK | os.X_OK):
+            if not parent.is_absolute():
+                continue
+            parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            # A private subdirectory may sit in a shared sticky temporary folder.
+            info = parent.lstat()
+            if (not stat.S_ISDIR(info.st_mode) or info.st_uid not in (0, os.getuid())
+                    or (info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX)):
+                continue
+            candidate = parent / f"second-brain-ocr-{os.getuid()}"
+            candidate.mkdir(mode=0o700, exist_ok=True)
+            if _private(candidate):
                 return candidate
         except OSError:
             continue
@@ -188,8 +203,11 @@ def _ensure_macos_helper() -> Path:
     digest = hashlib.sha256(_SWIFT_SOURCE.encode("utf-8")).hexdigest()[:12]
     cache = _cache_dir()
     binary = cache / f"macos-ocr-{digest}"
-    if binary.is_file() and os.access(binary, os.X_OK):
-        return binary
+    try:
+        if _private(binary, executable=True):
+            return binary
+    except FileNotFoundError:
+        pass
     with tempfile.TemporaryDirectory(dir=cache, prefix=".ocr-build-") as tmp:
         src = Path(tmp) / "ocr.swift"
         out = Path(tmp) / "macos-ocr"
@@ -203,12 +221,14 @@ def _ensure_macos_helper() -> Path:
         if proc.returncode != 0:
             detail = (proc.stderr or proc.stdout).strip().splitlines()[:3]
             raise ValueError("Не удалось собрать локальный macOS OCR-помощник: " + " ".join(detail))
-        os.chmod(out, 0o755)
+        os.chmod(out, 0o700)
         try:
             os.replace(out, binary)
         except OSError:
-            if not binary.is_file():
+            if not _private(binary, executable=True):
                 raise
+    if not _private(binary, executable=True):
+        raise OSError("Небезопасный кеш OCR.")
     return binary
 
 

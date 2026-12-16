@@ -34,7 +34,8 @@ class ReportInterfaceTests(unittest.TestCase):
         try:
             conn.request("GET" if payload is None else "POST", path,
                          body=None if payload is None else json.dumps(payload),
-                         headers={"Content-Type": "application/json", **(headers or {})})
+                         headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{self.httpd.server_port}",
+                                  "X-Brain-Vault": self.httpd.vault_binding, **(headers or {})})
             response = conn.getresponse()
             body = response.read().decode()
             self.assertEqual(response.status, status, body[:2000])

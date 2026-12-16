@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import json
+import os
 from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import sys
 import unittest
 from unittest.mock import patch
@@ -12,7 +14,7 @@ from unittest.mock import patch
 from second_brain.gateway import api, catalog
 from second_brain_gateway.bundle import Bundle, installed, prepare, read, write_new
 from second_brain_gateway.cli import execute, parser
-from second_brain_gateway.effects import reviewed_catalog
+from second_brain_gateway.effects import requires_approval, reviewed_catalog
 from second_brain_gateway.policy import digest
 
 
@@ -121,12 +123,32 @@ class DailyInstallation(unittest.IsolatedAsyncioTestCase):
                           sources={"brain": dict(group="g", server={"url": "https://example.test/mcp"},
                                                  tools={"alias": rule})}, environments={"old": ["brain__alias"]})
             data = dict(config=config, catalog={"brain__alias": entry})
+            if tool in ("inbox_read", "open_web"):
+                with self.assertRaisesRegex(ValueError, "read_only_conflict"):
+                    Bundle(data)
+                # A legacy catalog still advertises these as safe reads.
+                entry["annotations"]["readOnlyHint"] = True
             old = Bundle(data)
             self.assertEqual(old.revision, digest(data))
             self.assertIsNone(old.local)
             with self.assertRaisesRegex(ValueError, "scope"):
                 prepare(self.vault, pair=["env", "metrics"], external=old, scope="old")
-            if tool == "personalization_read":
-                entry["inputSchema"]["properties"]["operation"]["description"] = "another revision"
-                with self.assertRaisesRegex(ValueError, "scope"):
-                    prepare(self.vault, pair=["env", "metrics"], external=Bundle(data), scope="old")
+            if tool == "record_get":
+                rule["values"] = {"id": ["env"], "source_key": ["metrics"]}
+                valid = prepare(self.vault, pair=["env", "metrics"], external=Bundle(data), scope="old")
+                self.assertEqual(list(valid.routes["investigation"]), ["record_get", "brain__alias"])
+            entry["inputSchema"]["description"] = "another revision"
+            with self.subTest(tool=tool), self.assertRaisesRegex(ValueError, "scope"):
+                prepare(self.vault, pair=["env", "metrics"], external=Bundle(data), scope="old")
+
+    def test_blank_revision_cannot_request_approval(self) -> None:
+        for action in ("close_with_cascade", "close_apply", "criterion_resolve", "set_resolution"):
+            with self.subTest(action=action), self.assertRaisesRegex(ValueError, "revision_required"):
+                requires_approval("plan_gantt", {"action": action, "revision": "  \t"})
+
+    def test_snapshot_operations_do_not_require_posix_symbols_elsewhere(self) -> None:
+        lock = prepare(self.vault)
+        portable = SimpleNamespace(name="nt", open=os.open, fsync=os.fsync)
+        with patch("second_brain_gateway.bundle.os", portable):
+            lock.install(self.home, self.vault, "")
+        self.assertEqual(installed(self.home, lock.revision).revision, lock.revision)

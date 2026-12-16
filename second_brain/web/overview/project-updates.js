@@ -1,6 +1,6 @@
 import {uiText} from "../shared/i18n.js";
 import {isConflictError} from "../shared/conflict.js";
-import {openEditorDialog} from "../shared/editor-dialog.js";
+import {editorDialogOpen, openEditorDialog} from "../shared/editor-dialog.js";
 import {markdownEditor} from "../shared/markdown-editor.js";
 import {dateText} from "../gantt/gantt-axis.js";
 import {recordDocument} from "../shared/record-document.js";
@@ -317,6 +317,7 @@ export function projectArchiveControl({node, button, notice, api, counted}, proj
 }
 
 function briefEditor(ui, project, trigger, afterSave) {
+  if (editorDialogOpen()) return;
   const {node, button, api, notice} = ui;
   const form = node("form", "project-brief-editor dialog-form");
   const input = node("textarea");
@@ -360,6 +361,9 @@ function briefEditor(ui, project, trigger, afterSave) {
           save.textContent = uiText("Сохранить после сверки");
         } catch (readError) { messages.append(notice(readError.message)); }
       }
-    } finally { form.inert = save.disabled = false; }
+    } finally {
+      if (!form.isConnected) dialog.close();
+      form.inert = save.disabled = false;
+    }
   });
 }

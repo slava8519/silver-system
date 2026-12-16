@@ -10,6 +10,7 @@ import signal
 import socket
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError, URLError
@@ -372,6 +373,57 @@ class LocalTransportTests(unittest.IsolatedAsyncioTestCase):
                     await child.call("open_web", {}, send)
                 send.assert_called_once_with()
                 self.assertEqual(child.starts, 1)
+
+    def test_idle_audit_checks_metadata_then_content_on_change_or_deadline(self) -> None:
+        folder = self.base / "package"
+        folder.mkdir()
+        module = folder / "__init__.py"
+        module.touch()
+        dependency = folder / "route.py"
+        dependency.write_text("version = 1")
+        snapshot = self.base / "lock"
+        snapshot.touch()
+        with patch.object(installation.second_brain_gateway, "__file__", str(module)):
+            pinned = installation.Installation(installation.builds(), snapshot)
+            with patch.object(installation, "builds", wraps=installation.builds) as hashes:
+                pinned.audit()
+                hashes.assert_not_called()
+                with patch.object(installation, "monotonic", return_value=pinned.next_full):
+                    pinned.audit()
+                hashes.assert_called_once()
+                stamp = dependency.stat().st_mtime_ns
+                replacement = folder / "update"
+                replacement.write_text("version = 2")
+                os.utime(replacement, ns=(stamp, stamp))
+                replacement.replace(dependency)
+                with self.assertRaisesRegex(ValueError, "build_mismatch"):
+                    pinned.audit()
+
+    async def test_slow_background_audit_does_not_delay_revocation(self) -> None:
+        started = asyncio.Event()
+        checked = asyncio.Event()
+        release = threading.Event()
+        loop = asyncio.get_running_loop()
+
+        def verify() -> None:
+            loop.call_soon_threadsafe(started.set)
+            release.wait(5)
+
+        def revoked(*args: object, **kwargs: object) -> None:
+            checked.set()
+            raise ValueError("stale_profile")
+
+        with patch.object(local, "AUDIT_INTERVAL", .01), patch.object(local, "HEARTBEAT", .02):
+            async with self.connection(verify_idle=verify) as child:
+                try:
+                    async with asyncio.timeout(3):
+                        await started.wait()
+                        with patch.object(api, "local_root", side_effect=revoked):
+                            await checked.wait()
+                        with self.assertRaisesRegex(ValueError, "stale_profile"):
+                            child.check()
+                finally:
+                    release.set()
 
     async def test_bounded_queue_expiry_and_cancellation_before_send(self) -> None:
         ready, release = asyncio.Event(), asyncio.Event()

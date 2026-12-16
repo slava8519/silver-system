@@ -34,6 +34,8 @@ second-brain --vault ~/Documents/MyVault extract-text "Inbox/contract.pdf"
 
 Over MCP, call `inbox_manage(action="capture_file", file_path="/path/to/file.png", ocr=true)` or `inbox_manage(action="extract_text", path="Inbox/file.png")`.
 
+Gateway asks you to approve the exact path and options before reading the file. For direct MCP, set `SECOND_BRAIN_IMPORT_DIR` to the absolute path of a dedicated folder outside your vault before starting the server. Select an ordinary file in that folder. Browser uploads and the CLI work without this setting.
+
 ## Keyboard quick capture on macOS (Apple Shortcuts & terminal)
 
 ### Terminal or Raycast wrappers

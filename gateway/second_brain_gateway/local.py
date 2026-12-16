@@ -29,6 +29,7 @@ QUEUE_TIMEOUT = 10.0
 OPERATION_TIMEOUT = 120.0
 CONNECT_TIMEOUT = 15.0
 HEARTBEAT = 0.5
+AUDIT_INTERVAL = 1.0
 
 
 @dataclass
@@ -63,6 +64,7 @@ class LocalSession:
         self, home: Path, vault: Path, revision: str, tools: list[Json], *,
         lang: str | None = None, web_port: int = 0, verify: Check | None = None,
         restricted: bool = False, session: str = "", verify_start: Check | None = None,
+        verify_idle: Check | None = None,
     ) -> None:
         self.home = home.absolute()
         self.vault = vault.absolute()
@@ -73,6 +75,7 @@ class LocalSession:
         self.web_port = web_port
         self.verify = verify
         self.verify_start = verify_start
+        self.verify_idle = verify_idle
         self.protocol: str | None = None
         self.client_protocol: str | None = None
         self.starts = self.catalog_reads = 0
@@ -86,6 +89,7 @@ class LocalSession:
         self._connection: _Connection | None = None
         self._worker: asyncio.Task[None] | None = None
         self._monitor: asyncio.Task[None] | None = None
+        self._auditor: asyncio.Task[None] | None = None
         self._starts: deque[float] = deque()
         self._closed = False
 
@@ -95,15 +99,18 @@ class LocalSession:
         self.check()
         self._worker = asyncio.create_task(self._run())
         self._monitor = asyncio.create_task(self._watch())
+        if self.verify_idle:
+            self._auditor = asyncio.create_task(self._audit(self.verify_idle))
         return self
 
     async def __aexit__(
         self, exc_type: type[BaseException] | None, exc: BaseException | None, traceback: TracebackType | None,
     ) -> None:
         self._revoke()
-        if self._monitor:
-            self._monitor.cancel()
-        tasks = [t for t in (self._worker, self._monitor) if t]
+        for task in (self._monitor, self._auditor):
+            if task:
+                task.cancel()
+        tasks = [t for t in (self._worker, self._monitor, self._auditor) if t]
         await asyncio.gather(*tasks, return_exceptions=True)
 
     def _revoke(self) -> None:
@@ -117,15 +124,13 @@ class LocalSession:
             job.expiry.cancel()
             _error(job, ValueError("stale_profile"))
 
-    def check(self, *, launching: bool = False) -> None:
+    def check(self) -> None:
         """Permanently invalidate this launch if the vault, session or installation changed."""
         try:
             if self._closed or api.local_root(self.home, self.revision, session=self.session) != self.vault:
                 raise ValueError("stale_profile")
             if self.verify:
                 self.verify()
-            if launching and self.verify_start:
-                self.verify_start()
         except Exception:
             self._revoke()
             raise ValueError("stale_profile") from None
@@ -136,6 +141,15 @@ class LocalSession:
             try:
                 self.check()
             except ValueError:
+                return
+
+    async def _audit(self, verify: Check) -> None:
+        while not self._closed:
+            await asyncio.sleep(AUDIT_INTERVAL)
+            try:
+                await asyncio.to_thread(verify)
+            except Exception:
+                self._revoke()
                 return
 
     def _parameters(self) -> StdioServerParameters:
@@ -173,7 +187,14 @@ class LocalSession:
             self._starts.popleft()
         if len(self._starts) >= 3:
             raise ValueError("retry_limit")
-        self.check(launching=True)
+        self.check()
+        if self.verify_start:
+            try:
+                await asyncio.to_thread(self.verify_start)
+            except Exception:
+                self._revoke()
+                raise ValueError("stale_profile") from None
+            self.check()
         self._starts.append(now)
         self.starts += 1
         stderr = self._stack.enter_context(open(os.devnull, "w", encoding="utf-8"))
@@ -303,7 +324,9 @@ class LocalSession:
             meta: Json = {}
             if cascade_revision:
                 meta["second-brain/cascade"] = cascade_revision
-            if approval and args.get("action") in ("close_with_cascade", "set_resolution", "criterion_resolve"):
+            if approval and args.get("action") in (
+                "close_with_cascade", "set_resolution", "criterion_resolve", "capture_file", "org_sync",
+            ):
                 meta["second-brain/approved"] = True
             if meta:
                 reply = await client.call_tool(name, args, meta=meta)

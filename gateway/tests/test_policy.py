@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import unittest
+import httpx
 from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -95,6 +96,22 @@ class PolicyTests(unittest.TestCase):
                 read(path)
             with self.assertRaises(FileExistsError):
                 write_new(path, {})
+
+    def test_mask_bom_and_nested_serialized_objects_without_losing_encoding(self) -> None:
+        rule = Rule.model_validate(RULE)
+        obj = {"token": "private", "ok": 3}
+        encoded = "\ufeff" + json.dumps(obj)
+        fields = {"message": json.dumps(encoded), "array": "  \ufeff" + json.dumps([obj])}
+        for data in ({"structuredContent": fields},
+                     {"content": [{"type": "text", "text": "\ufeff" + json.dumps(fields)}]}):
+            output = clean(data, rule)
+            self.assertNotIn("private", json.dumps(output))
+            parsed = json.loads(output["content"][0]["text"])
+            self.assertEqual(json.loads(json.loads(parsed["message"])), {"ok": 3})
+            self.assertEqual(json.loads(parsed["array"]), [{"ok": 3}])
+        for value in ("\ufeff{bad", json.dumps('{"token":')):
+            with self.assertRaisesRegex(ValueError, "redaction"):
+                clean({"structuredContent": {"message": value}}, rule)
 
     def test_offline_checks(self) -> None:
         bundle = Bundle(config())
@@ -241,3 +258,42 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(asyncio.CancelledError):
                 await self.gateway.invoke(NAME, dict(VALID, limit=5))
         self.assertEqual(api.status(self.home, self.vault)["groups"][0]["active"], 2)
+
+    async def test_http_transport_timeout_after_dispatch_keeps_lease(self) -> None:
+        from mcp import types
+
+        tool = types.Tool.model_validate(self.bundle.catalog[NAME])
+        with patch("second_brain_gateway.wire._session") as session:
+            client = session.return_value.__aenter__.return_value
+            client.list_tools.return_value = types.ListToolsResult(tools=[tool])
+            for limit, error in ((1, httpx.WriteTimeout("private")),
+                                 (2, ExceptionGroup("transport", [httpx.ReadTimeout("private")]))):
+                client.call_tool.side_effect = error
+                args = dict(VALID, limit=limit)
+                reply = await self.gateway.invoke(NAME, args)
+                self.assertIn("gateway/timeout", str(reply))
+                self.assertNotIn("private", str(reply))
+                self.assertIn("duplicate", str(await self.gateway.invoke(NAME, args)))
+        self.assertEqual(api.status(self.home, self.vault)["groups"][0]["active"], 2)
+
+    async def test_ledger_failure_preserves_cancellation_and_clean_result(self) -> None:
+        with patch.object(api, "finish", side_effect=OSError("private")), \
+                patch("second_brain_gateway.wire.call") as call:
+            call.return_value = {"structuredContent": {"token": "private", "ok": 1}}
+            reply = await self.gateway.invoke(NAME, VALID)
+            self.assertIn("accounting_failed", str(reply))
+            self.assertNotIn("private", str(reply))
+            self.assertEqual(reply["structuredContent"], {"ok": 1})
+            self.assertFalse(self.gateway.cache)
+            call.side_effect = asyncio.CancelledError
+            with self.assertRaises(asyncio.CancelledError):
+                await self.gateway.invoke(NAME, dict(VALID, limit=2))
+
+    async def test_cache_hit_refreshes_recency(self) -> None:
+        with patch("second_brain_gateway.wire.call", return_value={"structuredContent": {"ok": 1}}) as call:
+            await self.gateway.invoke(NAME, VALID)
+            first = next(iter(self.gateway.cache))
+            await self.gateway.invoke(NAME, dict(VALID, limit=5))
+            await self.gateway.invoke(NAME, VALID)
+            self.assertEqual(next(reversed(self.gateway.cache)), first)
+            self.assertEqual(call.await_count, 2)

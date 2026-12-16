@@ -111,14 +111,15 @@ export function renderOrgTree(treeData, ui, {query = "", maxAutoOpenDepth = 2, o
       const details = node("details", "org-branch");
       details.open = Boolean(unit._forceOpen || depth < maxAutoOpenDepth);
       const summary = node("summary", "org-branch-summary");
-      summary.append(head);
+      summary.setAttribute("aria-label", uiText("Подразделения") + " · " + unit.name);
+      summary.title = uiText("Подразделения") + " · " + unit.name;
       details.append(summary);
       const childrenBox = node("div", "org-children");
       for (const child of unit.children) {
         childrenBox.append(renderNode(child, depth + 1));
       }
       details.append(childrenBox);
-      wrap.append(details);
+      wrap.append(head, details);
     } else {
       wrap.append(head);
     }

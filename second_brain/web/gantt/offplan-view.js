@@ -85,7 +85,8 @@ function createOffplanIntro(ctx) {
   heading.append(titleLine, headActions);
 
   const actions = node("div", "work-tools gantt-plan-actions");
-  actions.append(button(uiText("Обновить"), "button button-secondary", () => ctx.load(false, uiText("Данные обновлены."))));
+  actions.append(button(uiText("Обновить"), "button button-secondary", () =>
+    ctx.load(false, uiText("Данные обновлены.")).catch(error => ctx.feedback.replaceChildren(ui.notice(error.message)))));
 
   const navRow = node("div", "work-tools gantt-navigation");
   navRow.append(link(uiText("← Проекты и Гант"), "#activity", "back-link"));

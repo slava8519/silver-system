@@ -81,6 +81,13 @@ try {
   assert.equal(await read(() => performance.getEntriesByType("resource")
     .find(r => r.name.endsWith("/api/plan/project-membership")).responseStatus), 409);
   assert.ok(await read(() => !!document.querySelector(".offplan-project-row.is-selected")));
+  // The select changed without receiving focus. The rejected form must still be dirty.
+  assert.equal(await read(() => window.dispatchEvent(new Event("beforeunload", {cancelable:true}))), false);
+  await read(() => document.querySelector("dialog[open] form .button-secondary").click());
+  await until(() => !!document.querySelector(".editor-discard[open]"));
+  await read(() => document.querySelector(".editor-discard .button-secondary").click());
+  await until(() => !document.querySelector("dialog[open]"));
+  assert.equal(await read(() => window.dispatchEvent(new Event("beforeunload", {cancelable:true}))), true);
   await reload();
   assert.equal(await read(() => document.querySelectorAll(".offplan-project-row").length), 1);
   assert.match(await read(() => document.querySelector(".offplan-project-row").textContent), /Маяк/);

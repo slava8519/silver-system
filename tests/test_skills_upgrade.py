@@ -1,0 +1,85 @@
+"""Verify that skill updates and the offline installer preserve owner decisions."""
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from zipfile import ZipFile
+
+from second_brain.vault import skills_install
+from tools import build_package, install
+
+
+class SkillsUpgradeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+
+    def test_retirement_keeps_local_overrides_in_both_installers(self) -> None:
+        package = self.root / "package"
+        output = self.root / "skills.zip"
+        build_package.build_package(build_package.ROOT, output)
+        with ZipFile(output) as archive:
+            archive.extractall(package)
+        for updater in ("package", "zip"):
+            with self.subTest(updater=updater):
+                vault = self.root / ("vault-" + updater)
+                vault.mkdir()
+                skills_install.install_skills(vault, language="en")
+                manifest = vault / skills_install.MANIFEST_PATH
+                previous = json.loads(manifest.read_bytes())
+                old = vault / ".agents/skills/brain-retired"
+                old.mkdir()
+                for name in ("SKILL.md", "manual.md"):
+                    path = old / name
+                    path.write_bytes(b"old")
+                    previous["files"][path.relative_to(vault).as_posix()] = hashlib.sha256(b"old").hexdigest()
+                (old / "manual.md").write_bytes(b"custom")
+                manifest.write_text(json.dumps(previous), encoding="utf-8")
+                (vault / "AGENTS.md").write_bytes(b"Use ./brain and .agents/skills")
+                (vault / "CLAUDE.md").write_bytes(b"Local rules")
+                if updater == "zip":
+                    install.install(package, vault)
+                else:
+                    self.assertEqual(skills_install.install_skills(vault, force=True)["filesChanged"], 2)
+                self.assertFalse((old / "SKILL.md").exists())
+                self.assertEqual((old / "manual.md").read_bytes(), b"custom")
+                self.assertEqual((vault / "AGENTS.md").read_bytes(), b"Use ./brain and .agents/skills")
+                self.assertEqual((vault / "CLAUDE.md").read_bytes(), b"Local rules")
+                self.assertNotIn("brain-retired", manifest.read_text(encoding="utf-8"))
+                self.assertEqual(skills_install.install_skills(vault)["filesChanged"], 0)
+
+    def test_first_install_recognizes_legacy_instructions(self) -> None:
+        for i, marker in enumerate(("./brain", ".runtime")):
+            vault = self.root / str(i)
+            vault.mkdir()
+            text = f"Read .agents/skills and use {marker}."
+            (vault / "AGENTS.md").write_text(text, encoding="utf-8")
+            skills_install.install_skills(vault)
+            self.assertEqual((vault / "AGENTS.md").read_text(encoding="utf-8"), text)
+
+    def test_retirement_cannot_delete_a_file_outside_managed_skills(self) -> None:
+        skills_install.install_skills(self.root)
+        manifest = self.root / skills_install.MANIFEST_PATH
+        previous = json.loads(manifest.read_bytes())
+        manual = self.root / "notes.md"
+        manual.write_bytes(b"manual")
+        previous["files"]["notes.md"] = hashlib.sha256(b"manual").hexdigest()
+        manifest.write_text(json.dumps(previous), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            skills_install.install_skills(self.root, force=True)
+        self.assertEqual(manual.read_bytes(), b"manual")
+
+    def test_unknown_package_link_aborts_before_writing(self) -> None:
+        source = self.root / "source"
+        shutil.copytree(skills_install.skills_source_dir(), source)
+        (source / "brain-start/SKILL.md").write_bytes(b"[missing](missing.md)")
+        with patch.object(skills_install, "skills_source_dir", return_value=source):
+            with self.assertRaisesRegex(ValueError, "missing.md"):
+                skills_install.install_skills(self.root)
+        self.assertFalse((self.root / ".agents").exists())

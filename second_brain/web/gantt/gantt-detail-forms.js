@@ -1,6 +1,6 @@
 import {uiText} from "../shared/i18n.js";
 import {isConflictError} from "../shared/conflict.js";
-import {openEditorDialog} from "../shared/editor-dialog.js";
+import {editorDialogOpen, openEditorDialog} from "../shared/editor-dialog.js";
 import {markdownEditor} from "../shared/markdown-editor.js";
 import {dateLabels, dateText, isoDay, todayDay} from "./gantt-axis.js";
 import {readinessText} from "./gantt-detail-text.js";
@@ -59,6 +59,7 @@ export async function displayError(ctx, error, feedback) {
 }
 
 export function readinessForm(ctx, trigger = ctx.getEditReadiness?.()) {
+  if (editorDialogOpen()) return;
   const {ui, task, settings, selectPane} = ctx;
   const {node, labelled, api} = ui;
   selectPane("work");
@@ -99,6 +100,7 @@ export function readinessForm(ctx, trigger = ctx.getEditReadiness?.()) {
 }
 
 export function textForm(ctx, field, entry, trigger) {
+  if (editorDialogOpen()) return;
   const {ui, task, journal} = ctx;
   const {node, labelled} = ui;
   const form = openInspectorForm(ui, field === "brief" ? uiText("Редактировать сводку") : entry ? uiText("Исправить событие") : uiText("Новое событие"));
@@ -148,6 +150,7 @@ export function textForm(ctx, field, entry, trigger) {
 }
 
 export function dateForm(ctx, dragged) {
+  if (editorDialogOpen()) return;
   const {ui, task, milestone, selectPane, getEditDate} = ctx;
   const {node, labelled, api} = ui;
   if (dragged) selectPane("work");

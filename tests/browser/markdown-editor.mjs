@@ -431,7 +431,8 @@ try {
   // A second editor changes only the audience while the first is revising the structure.
   const endpoint = base + "api/reports/template";
   const original = await (await fetch(endpoint + "?id=" + template)).json();
-  const other = await fetch(endpoint, {method:"POST", headers:{"Content-Type":"application/json", Origin:new URL(base).origin},
+  const other = await fetch(endpoint, {method:"POST", headers:{"X-Brain-Vault":(await (await fetch(new URL(base).origin + "/api/planning-vault")).json()).binding,
+    "Content-Type":"application/json", Origin:new URL(base).origin},
     body:JSON.stringify({id:template, revision:original.revision, title:original.title, audience:"Участники поездки",
       guidance:original.guidance, body:original.body})});
   assert.equal(other.status, 200);

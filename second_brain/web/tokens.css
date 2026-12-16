@@ -31,6 +31,7 @@
   --shadow-sm: 0 1px 3px rgb(26 24 20 / 5%);
   --shadow-elevated: 0 12px 42px rgb(28 26 19 / 12%), 0 2px 6px rgb(28 26 19 / 5%);
   --backdrop: rgb(27 28 26 / 34%);
+  --keycap-overlay: rgb(255 255 255 / 18%);
   --danger: #b43833;
   --danger-bg: #ffefed;
   --danger-border: #f1bcb7;

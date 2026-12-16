@@ -480,10 +480,7 @@ def _run_vault_commands(root: Path, args: argparse.Namespace) -> tuple[bool, Any
 
         svc = inbox_api.Capture(root)
         if args.file is not None:
-            file_path = args.file.expanduser()
-            if not file_path.is_file() or file_path.is_symlink():
-                raise ValueError(f"Ожидался обычный файл: {file_path}")
-            saved = svc.save_file(file_path.name, file_path.read_bytes())
+            saved = inbox_api.import_file(root, args.file, allow_inbox=True)
             if args.ocr and inbox_api.is_extractable(saved["path"]):
                 saved["extracted"] = inbox_api.extract_inbox_text(root, saved["path"], language=args.lang)
             return True, saved
@@ -503,19 +500,6 @@ def _run_vault_commands(root: Path, args: argparse.Namespace) -> tuple[bool, Any
             payload["projectStart"] = payload.get("project_start")
         return True, payload
     return False, None
-
-
-def _check_import_paths(root: Path, args: argparse.Namespace) -> None:
-    """Local file imports must not turn private vault state into ordinary content."""
-    for field in ("file", "body_file", "sources_file", "reviewed_links"):
-        raw = getattr(args, field, None)
-        if raw is None or raw == "-":
-            continue
-        path = Path(raw).expanduser().resolve()
-        if path.is_relative_to(root):
-            relative = path.relative_to(root)
-            if core.is_personalization_path(relative) or relative.as_posix().casefold() == core.PENDING_JOURNAL:
-                raise ValueError("Для импорта выберите обычный документ вне настроек персонализации и журнала записи.")
 
 
 def run(args: argparse.Namespace) -> Any:
@@ -547,7 +531,6 @@ def run(args: argparse.Namespace) -> Any:
         return None
     if not root.is_dir():
         raise FileNotFoundError(f"Хранилище не найдено: {root}")
-    _check_import_paths(root, args)
     for handler in (subcommands.run_subcommand, _run_analytics_cli, _run_vault_commands, _run_search_read):
         handled, outcome = handler(root, args)
         if handled:

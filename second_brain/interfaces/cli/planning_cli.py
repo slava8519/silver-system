@@ -116,6 +116,7 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
 
     dependency = commands.add_parser("task-dependency", help="показать, добавить или снять зависимость от предшественника")
     dependency.add_argument("task_id", help="ID зависимой работы")
+    dependency.add_argument("--revision", help="прочитанная ревизия зависимой работы для изменения связи")
     edge = dependency.add_mutually_exclusive_group()
     edge.add_argument("--add", metavar="ID", help="добавить предшественника")
     edge.add_argument("--remove", metavar="ID", help="убрать предшественника")
@@ -209,7 +210,8 @@ def _dependency_command(root: Path, args: Namespace) -> dict[str, Any]:
         if args.add is None and args.remove is None:
             result = service.links(args.task_id)
         else:
-            result = service.link(args.task_id, args.add or args.remove, remove=args.remove is not None)
+            result = service.link(args.task_id, args.add or args.remove, remove=args.remove is not None,
+                                  revision=args.revision)
         for group in ("predecessors", "successors"):
             page = core.page(result[group], args.limit, args.offset)
             result[group] = page["items"]

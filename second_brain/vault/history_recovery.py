@@ -114,18 +114,19 @@ def _rehearse(root: Path, actions: list[Row], payload: str) -> store.Patch:
         stage = Path(directory).resolve()
         originals, version = store.snapshot(root, stage)
         items: list[Row] = []
-        for index, action in enumerate(actions):
-            row = {"index": index, "kind": action.get("kind"), "reason": action.get("reason")}
-            try:
-                result = _execute(stage, action)
-            except (ValueError, FileNotFoundError) as error:
-                items.append({**row, "conflict": str(error)})
-            else:
-                item: Row = {**row, **result}
-                if any(c.get("history") == "needs_review" or c.get("summary") == "needs_review"
-                       for c in result.get("items", [])):
-                    item["conflict"] = "Одна из связанных карточек требует сверки."
-                items.append(item)
+        with store.staged_visibility(root, stage) as visibility:
+            for index, action in enumerate(actions):
+                row = {"index": index, "kind": action.get("kind"), "reason": action.get("reason")}
+                try:
+                    result = _execute(stage, action)
+                except (ValueError, FileNotFoundError) as error:
+                    items.append({**row, "conflict": str(error)})
+                else:
+                    item: Row = {**row, **result}
+                    if any(c.get("history") == "needs_review" or c.get("summary") == "needs_review"
+                           for c in result.get("items", [])):
+                        item["conflict"] = "Одна из связанных карточек требует сверки."
+                    items.append(item)
         changed = store.changes(stage, originals)
         # Rehearsal creates fresh entry IDs and timestamps. Bind the token to all inputs,
         # observed outcomes and destinations, not generated IDs that have yet to be issued.
@@ -134,7 +135,7 @@ def _rehearse(root: Path, actions: list[Row], payload: str) -> store.Patch:
                     for i in items]
         citations = _citations(root, stage, set(changed))
         token = store.digest(store.encode([1, payload, version, sorted(changed), outcomes, citations]))
-        return store.Patch(originals, changed, items, token, citations)
+        return store.Patch(originals, changed, items, token, citations, visibility)
 
 
 def _correct(root: Path, data: Row, *, apply: bool) -> Row:

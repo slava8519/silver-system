@@ -15,7 +15,8 @@ import stat
 import struct
 import sys
 import tempfile
-from threading import Thread
+from threading import Lock, Thread
+import time
 from typing import Protocol
 
 from ..gateway_guard import GatewayBinding
@@ -200,3 +201,51 @@ def running_port(root: Path, binding: GatewayBinding | None) -> int | None:
         _private(path.parent)
         return find_dashboard(path)
     return None
+
+
+def owner_url(port: int, key: bytes, selection: str = "", fragment: str = "") -> str:
+    """One-use URL for the local browser only. Never return this in an MCP response."""
+    token = f"{int(time.time())}.{secrets.token_hex(16)}"
+    signature = hmac.digest(key, f"owner:{port}:{token}".encode(), "sha256").hex()
+    return f"http://127.0.0.1:{port}/owner/{token}.{signature}{selection}{fragment}"
+
+
+def browser_launch(root: Path, binding: GatewayBinding | None, port: int, selection: str, fragment: str) -> str:
+    path = dashboard_path(root, binding)
+    with launch_lock(path, create=False):
+        endpoint = _read(path)
+        if not endpoint or endpoint.port != port or not endpoint.live():
+            raise ValueError("dashboard_unavailable")
+        return owner_url(port, endpoint.key, selection, fragment)
+
+
+class OwnerSession:
+    """The launching process hands a browser permission independently of MCP tools."""
+    def __init__(self, port: int) -> None:
+        self.port = port
+        self.key = secrets.token_bytes(32)
+        self.cookie = f"brain-owner-{port}={secrets.token_hex(32)}"
+        self.used: dict[str, int] = {}
+        self.lock = Lock()
+
+    def authorized(self, value: str) -> bool:
+        return any(hmac.compare_digest(self.cookie, pair.strip()) for pair in value.split(";") if pair.isascii())
+
+    def redeem(self, value: str, dashboard: Endpoint | None) -> bool:
+        if len(value) > 120 or not value.isascii():
+            return False
+        token, _, signature = value.rpartition(".")
+        stamp, _, nonce = token.partition(".")
+        now = int(time.time())
+        if not stamp.isdecimal() or len(nonce) != 32 or not 0 <= now - int(stamp) < 600:
+            return False
+        key = dashboard.key if dashboard else self.key
+        expected = hmac.digest(key, f"owner:{self.port}:{token}".encode(), "sha256").hex()
+        if not hmac.compare_digest(signature, expected):
+            return False
+        with self.lock:
+            self.used = {k: v for k, v in self.used.items() if v > now}
+            if token in self.used or len(self.used) >= 512:
+                return False
+            self.used[token] = int(stamp) + 600
+            return True

@@ -28,6 +28,9 @@ class CaptureInterfaces(unittest.TestCase):
             def request(method, route, body=None, *, raw=False, **headers):
                 conn = http.client.HTTPConnection("127.0.0.1", httpd.server_port, timeout=5)
                 try:
+                    if method == "POST":
+                        headers.setdefault("Origin", f"http://127.0.0.1:{httpd.server_port}")
+                        headers.setdefault("X-Brain-Vault", httpd.vault_binding)
                     conn.request(method, route, body, headers)
                     result = conn.getresponse()
                     if raw:

@@ -100,15 +100,22 @@ class SharedDashboardTests(unittest.TestCase):
         guest = self.server(alias)
         args = {"view": "plan", "id": "p/#", "present": True, "lang": "ru", "open_browser": True}
         expected = first["origin"] + "/?lang=ru#plan/p%2F%23?present=1"
-        with patch("subprocess.Popen") as launch, patch("webbrowser.open") as browser:
+        with patch("subprocess.run") as launch, patch("webbrowser.open") as browser:
             panel = guest.call_tool("open_web", args)["structuredContent"]
             self.assertTrue(panel["reused"])
             self.assertEqual(panel["url"], expected)
             if sys.platform == "darwin":
-                launch.assert_called_once_with(["/usr/bin/open", expected], stdout=subprocess.DEVNULL,
-                                               stderr=subprocess.DEVNULL)
+                private = launch.call_args.args[0][1]
+                launch.assert_called_once_with(["/usr/bin/open", private], stdout=subprocess.DEVNULL,
+                                               stderr=subprocess.DEVNULL, check=True, timeout=5)
             else:
-                browser.assert_called_once_with(expected)
+                private = browser.call_args.args[0]
+                browser.assert_called_once_with(private)
+            self.assertTrue(private.startswith(first["origin"] + "/owner/"))
+            self.assertTrue(private.endswith("?lang=ru#plan/p%2F%23?present=1"))
+            self.assertNotIn(private, str(panel))
+            with urlopen(private, timeout=3) as response:
+                self.assertEqual(response.status, 200)
         guest.close()
         with urlopen(first["url"], timeout=3) as response:
             self.assertEqual(response.status, 200)

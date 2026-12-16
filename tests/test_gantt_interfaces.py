@@ -35,7 +35,8 @@ class GanttInterfaces(unittest.TestCase):
         try:
             conn.request("GET" if data is None else "POST", path,
                          body=json.dumps(data) if data is not None else None,
-                         headers={"Content-Type": "application/json", **(extra or {})})
+                         headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{self.httpd.server_port}",
+                                  "X-Brain-Vault": self.httpd.vault_binding, **(extra or {})})
             reply = conn.getresponse()
             raw = reply.read()
             value = json.loads(raw) if "application/json" in reply.getheader("Content-Type") else raw.decode()
@@ -231,7 +232,10 @@ class GanttInterfaces(unittest.TestCase):
                 status, html, headers = self.request(page)
                 self.assertEqual(status, expected)
                 self.assertEqual(headers.get("X-Frame-Options"), "DENY")
-                self.assertIsNone(headers.get("Content-Security-Policy"))
+                policy = headers["Content-Security-Policy"]
+                for directive in ("frame-ancestors 'none'", "script-src 'self'", "object-src 'none'", "base-uri 'none'"):
+                    self.assertIn(directive, policy)
+                self.assertNotIn("unsafe-inline", policy)
                 if isinstance(html, str):
                     self.assertNotIn("/obsidian-workspace.js", html)
         content = {"title": "Работа", "text": "Из браузера"}

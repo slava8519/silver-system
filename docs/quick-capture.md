@@ -34,6 +34,8 @@ second-brain --vault ~/Documents/MyVault extract-text "Inbox/contract.pdf"
 
 В ИИ-клиенте через MCP используйте `inbox_manage(action="capture_file", file_path="/путь/к/файлу.png", ocr=true)` или `inbox_manage(action="extract_text", path="Inbox/файл.png")`.
 
+Перед чтением файла Gateway попросит подтвердить путь и параметры импорта. Для прямого MCP перед запуском сервера задайте в `SECOND_BRAIN_IMPORT_DIR` абсолютный путь к отдельной папке вне хранилища. Выберите в ней обычный файл без ссылок. Загрузка через панель и CLI работает без этой настройки.
+
 ## Быстрый сброс с клавиатуры на macOS (Apple Shortcuts и терминал)
 
 ### Команда из терминала или Raycast

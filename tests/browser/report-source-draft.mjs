@@ -56,7 +56,8 @@ async function goBack() {
 
 async function request(route, data) {
   const response = await fetch(origin + "/api/" + route, data && {
-    method:"POST", headers:{Origin:origin,"Content-Type":"application/json"}, body:JSON.stringify(data)
+    method:"POST", headers:{"X-Brain-Vault":(await (await fetch(origin + "/api/planning-vault")).json()).binding,
+    Origin:origin,"Content-Type":"application/json"}, body:JSON.stringify(data)
   });
   assert.ok(response.ok, await response.clone().text());
   return response.json();

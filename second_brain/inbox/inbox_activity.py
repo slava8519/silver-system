@@ -16,7 +16,7 @@ from urllib.parse import urlencode
 
 from . import arrival_view as views, inbox_core
 from ..core import brief, state_store, storage
-from ..core.originals import parse_cutoff, read_metadata, receipt_name, timestamp
+from ..core.originals import parse_cutoff, read_metadata as read_metadata, receipt_name, timestamp
 from .arrival_scope import ArrivalScope
 from .inbox_core import EXTENSIONS, ARCHIVE_SUFFIX, file_digest
 

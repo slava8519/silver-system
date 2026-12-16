@@ -125,7 +125,8 @@ class BatchInterfaces(unittest.TestCase):
                 try:
                     conn.request("POST" if body is not None else "GET", path,
                                  body=json.dumps(body) if body is not None else None,
-                                 headers={"Content-Type": "application/json"})
+                                 headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{httpd.server_port}",
+                                          "X-Brain-Vault": httpd.vault_binding})
                     result = conn.getresponse()
                     return result.status, json.loads(result.read())
                 finally:

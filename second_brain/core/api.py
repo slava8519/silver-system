@@ -25,6 +25,7 @@ from .fs_ops import inside_vault as inside_vault
 from .fs_ops import is_personalization_path as is_personalization_path
 from .fs_ops import PENDING_JOURNAL as PENDING_JOURNAL
 from .fs_ops import vault_lock as vault_lock
+from .import_files import read_import_text as read_import_text, require_import_scope as require_import_scope
 from .markdown_sections import fenced_lines as fenced_lines
 from .markdown_sections import headings as headings
 from .markdown_sections import prose_lines as prose_lines
@@ -116,6 +117,7 @@ __all__ = [
     "headings",
     "initialize",
     "inside_vault",
+    "read_import_text", "require_import_scope",
     "is_personalization_path",
     "iter_markdown_paths",
     "iter_records",

@@ -2,7 +2,7 @@ import {uiText} from "../shared/i18n.js";
 import {copyControls} from "../shared/report-document.js";
 import {renderAiPromptCard} from "../shared/ai-prompt-card.js";
 import {icon} from "../shared/icons.js";
-import {openEditorDialog} from "../shared/editor-dialog.js";
+import {editorDialogOpen, openEditorDialog} from "../shared/editor-dialog.js";
 
 /**
  * @typedef {object} ReportPromptValues
@@ -43,6 +43,7 @@ export function reportRequestText(vault, {template, series, start, end, title, a
 }
 
 function previewPrompt(ui, trigger, copy) {
+  if (editorDialogOpen()) return;
   const content = ui.node("div", "dialog-form report-request-review");
   const text = ui.node("textarea");
   text.readOnly = true;

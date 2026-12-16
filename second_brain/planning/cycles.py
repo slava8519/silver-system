@@ -11,7 +11,7 @@ import re
 
 from ..core import state_store, storage
 from .cycle_snapshots import (
-    CYCLE_SEAL,
+    CYCLE_SEAL as CYCLE_SEAL,
     SNAPSHOT_DATES,
     SNAPSHOT_DIVIDER,
     SNAPSHOT_END,
@@ -22,8 +22,8 @@ from .cycle_snapshots import (
     snapshot_digest,
     okr_lines,
     project_lines,
-    closed_metadata,
-    frozen_rows,
+    closed_metadata as closed_metadata,
+    frozen_rows as frozen_rows,
 )
 from .gantt_groups import GanttGroups
 from ..okr.api import KeyResults

@@ -288,7 +288,8 @@ class GatewayLedgerTests(TestCase):
             try:
                 client.request("GET" if data is None else "POST", "/api/gateway",
                                body=None if data is None else json.dumps(data),
-                               headers={"Content-Type": "application/json", "X-Brain-Language": "en"})
+                               headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{httpd.server_port}",
+                                        "X-Brain-Vault": httpd.vault_binding, "Cookie": httpd.owner.cookie, "X-Brain-Language": "en"})
                 response = client.getresponse()
                 result = json.load(response)
                 self.assertEqual(response.status, expected, result)

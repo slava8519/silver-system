@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from ...planning import api as cycles
-from .mcp_schemas import optional_bool, optional_str, pick_id
+from .mcp_schemas import optional_bool, optional_str, pick_id, require_str
 from .mcp_arguments import int_arg as int_arg, required_int_arg as required_int_arg
 from ...projects import api as cascade_close
 
@@ -30,6 +30,11 @@ def resolve_plan_id(root: Path, args: dict[str, Any], *keys: str) -> str:
     return resolved
 
 
+def change_revision(args: dict[str, Any]) -> str | None:
+    """Keep ID-only operations compatible, but never silently drop an invalid guard."""
+    return require_str(args, "revision") if "revision" in args else None
+
+
 def call_close_with_cascade(
     root: Path,
     args: dict[str, Any],
@@ -51,7 +56,7 @@ def call_close_with_cascade(
         source=source,
         actor=optional_str(args, "actor") or "ai",
         owner_confirmed=optional_bool(args, "owner_confirmed", False),
-        revision=optional_str(args, "revision"),
+        revision=change_revision(args),
         include_project=optional_bool(args, "include_project", True),
         include_tasks=optional_bool(args, "include_tasks", True),
         include_criteria=optional_bool(args, "include_criteria", True),

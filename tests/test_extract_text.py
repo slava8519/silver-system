@@ -1,5 +1,6 @@
 import http.client
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -99,6 +100,9 @@ class ExtractTextTests(unittest.TestCase):
             "pages": [{"page": 1, "method": "vision", "text": "Срочная задача по релизу"}],
         }
         src_img = self.root.parent / "capture-shot.png"
+        scope = patch.dict(os.environ, SECOND_BRAIN_IMPORT_DIR=str(self.root.parent))
+        scope.start()
+        self.addCleanup(scope.stop)
         src_img.write_bytes(b"\x89PNG\r\n\x1a\nsample-shot")
 
         # 1. MCP capture_file(ocr=True) and extract_text
@@ -124,7 +128,8 @@ class ExtractTextTests(unittest.TestCase):
             try:
                 conn = http.client.HTTPConnection("127.0.0.1", httpd.server_port, timeout=10)
                 body = json.dumps({"path": payload["path"], "force": True}).encode("utf-8")
-                conn.request("POST", "/api/inbox/ocr", body=body, headers={"Content-Type": "application/json"})
+                conn.request("POST", "/api/inbox/ocr", body=body, headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{httpd.server_port}",
+                                                                           "X-Brain-Vault": httpd.vault_binding})
                 res = conn.getresponse()
                 data = json.loads(res.read().decode("utf-8"))
                 conn.close()

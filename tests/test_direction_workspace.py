@@ -460,7 +460,7 @@ class DirectionWorkspaceStage2Tests(unittest.TestCase):
 
         def request(method, path, payload=None):
             conn = HTTPConnection("127.0.0.1", port, timeout=10)
-            headers = {"Origin": f"http://127.0.0.1:{port}"}
+            headers = {"Origin": f"http://127.0.0.1:{port}", "X-Brain-Vault": httpd.vault_binding}
             body = None
             if payload is not None:
                 headers["Content-Type"] = "application/json"

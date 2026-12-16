@@ -1,7 +1,7 @@
 import {uiText} from "../shared/i18n.js";
-import {randomRequestId} from "../shared/api.js";
+import {createRequest} from "../shared/api.js";
 import {renderConflictAction} from "../shared/conflict.js";
-import {openEditorDialog} from "../shared/editor-dialog.js";
+import {editorDialogOpen, openEditorDialog} from "../shared/editor-dialog.js";
 
 // Keep unsaved inputs out of the board's replaceable DOM. The shared
 // editor guards navigation and closes only once the write is acknowledged.
@@ -29,8 +29,8 @@ export function field(ui, form, title, name, type = "text") {
 export function planEditor(ui, done) {
   return editor(ui, uiText("Создать план периода"), uiText("Создать план"), form => {
     const title = field(ui, form, uiText("Название плана или периода"), "title");
-    const requestId = randomRequestId();
-    return () => ui.api("plan/create", {title: title.value.trim(), requestId});
+    const create = createRequest(ui.api);
+    return () => create("plan/create", {title: title.value.trim()});
   }, done);
 }
 
@@ -44,9 +44,9 @@ export function objectiveEditor(ui, planId, directions, done, planTitle) {
     for (const row of directions) direction.append(ui.option(row.id, row.title));
     if (directions.length === 1) direction.value = directions[0].id;
     form.append(ui.labelled(uiText("Направление цели"), direction));
-    const requestId = randomRequestId();
-    return () => ui.api("plan/objective/create", {
-      planId, title: title.value.trim(), direction: direction.value, requestId
+    const create = createRequest(ui.api);
+    return () => create("plan/objective/create", {
+      planId, title: title.value.trim(), direction: direction.value
     });
   }, done, planTitle);
 }
@@ -135,10 +135,10 @@ export function resultEditor(ui, objectives, tasks, done, planTitle) {
     target.required = false;
     form.append(metrics);
     const selected = taskPicker(ui, form, tasks, true);
-    const requestId = randomRequestId();
-    return () => ui.api("plan/okr/create", {
+    const create = createRequest(ui.api);
+    return () => create("plan/okr/create", {
       objectiveId: objective.value, title: title.value.trim(), ...(unit.value.trim() ? {unit: unit.value.trim()} : {}), ...(target.value.trim() ? {target: target.value.trim()} : {}),
-      taskIds: [...selected], requestId
+      taskIds: [...selected]
     });
   }, done, planTitle);
 }
@@ -178,6 +178,7 @@ export function assignmentEditor(ui, card, options) {
 }
 
 function actionDialog(ui, caption, context, trigger, submitLabel, build, done, reloadLabel = uiText("Перечитать карточку")) {
+  if (editorDialogOpen()) return;
   const form = ui.node("form", "gantt-form dialog-form");
   const {focus, save} = build(form);
   const submit = ui.node("button", "button button-primary", submitLabel);
@@ -244,9 +245,9 @@ export function initiativeButton(ui, card, projects, done) {
       project.append(ui.option("", uiText("Без проекта · в направлении КР")));
       for (const entry of projects) project.append(ui.option(entry.id, entry.title));
       if (projects.length) form.append(ui.labelled(uiText("Проект"), project));
-      const requestId = randomRequestId();
-      return {focus:title, save:() => ui.api("plan/okr/initiative", {id:card.id, revision:card.revision,
-        title:title.value.trim(), requestId, ...(project.value ? {projectId:project.value} : {})})};
+      const create = createRequest(ui.api);
+      return {focus:title, save:() => create("plan/okr/initiative", {id:card.id, revision:card.revision,
+        title:title.value.trim(), ...(project.value ? {projectId:project.value} : {})})};
     }, done);
   });
   return button;

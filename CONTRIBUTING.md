@@ -43,17 +43,21 @@ PATH="/opt/homebrew/bin:$PATH" python3 -m unittest discover -s tests -v
 # Node.js Web UI, Gantt, Markdown editor, and bilingual copy tests
 PATH="/opt/homebrew/bin:$PATH" node --test tests/*.mjs
 
-# Optional JavaScript type check with TypeScript 6 and its browser API definitions
+# JavaScript type check with the same TypeScript version as CI
 npm exec --package=typescript@6.0.3 -- tsc --noEmit
 
 # Static checks with the development version of mypy specified in CI
-python3 -m mypy second_brain
+python3 -m mypy --strict second_brain
+python3 -m mypy --explicit-package-bases --python-version 3.11 tools .agents/skills
+ruff check --select E9,F63,F7,F82 --target-version py39 second_brain tools .agents/skills
 
 # Offline checks for the analyst lab
 python3 -m unittest discover -s lab/analyst/tests -v
 ```
 
 Install Chrome or Chromium and check the skip count. [CI](.github/workflows/ci.yml) requires zero skipped tests on macOS and allows only the macOS-specific Vision/PDFKit integration to skip on Linux.
+
+For Gateway changes, install both packages from the same checkout in an isolated Python 3.11+ environment. Run `python3 -I -m unittest discover -s gateway/tests -v` there. CI also checks the Gateway types, public dependencies and package compatibility. The Windows job tests the core wheel and entry points.
 
 ## Pull request checklist
 

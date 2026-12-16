@@ -19,6 +19,7 @@ from second_brain.vault import api as history_archive
 from second_brain.planning.api import Gantt, Planning
 from second_brain.projects import api as project_updates
 from second_brain.interfaces.web.webserver import server
+from second_brain.interfaces.web.work_control import owner_url
 
 
 class OverviewPageTests(unittest.TestCase):
@@ -158,6 +159,8 @@ class OverviewPageTests(unittest.TestCase):
         chrome_args = [chrome, "--headless", "--disable-gpu", "--no-first-run", "--no-sandbox", "--disable-extensions",
                        "--user-data-dir=" + profile]
         url = f"http://127.0.0.1:{self.http.server_port}/#{route}"
+        if script in {"gateway-local.mjs", "gateway.mjs", "personalization.mjs"}:
+            url = owner_url(self.http.server_port, self.http.owner.key, fragment="#" + route)
         node = shutil.which("node")
         if node:
             port_file = Path(profile) / "DevToolsActivePort"

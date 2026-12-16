@@ -84,6 +84,29 @@ test("gateway page reads local summaries only, binds requests to the vault, and 
   } finally { cleanup(); }
 });
 
+test("gateway refresh restores the previous action state after a failed read", async () => {
+  const {doc, cleanup} = installDOM();
+  try {
+    const view = doc.createElement("main");
+    let fail = false;
+    await gatewayPage(view, new URLSearchParams("source=logs"), async endpoint => {
+      if (fail) throw Error("Offline");
+      if (endpoint === "planning-vault") return {name:"Local", binding:"vault"};
+      return status;
+    });
+    const refresh = view.querySelector('[data-action="refresh"]');
+    const toggle = view.querySelector('[data-action="toggle-access"]');
+    fail = true;
+    for (const disabled of [true, false]) {
+      toggle.disabled = disabled;
+      await refresh.trigger("click");
+      assert.equal(refresh.disabled, false);
+      assert.equal(toggle.disabled, disabled);
+      assert.match(view.querySelector(".gateway-alert").textContent, /Offline/);
+    }
+  } finally { cleanup(); }
+});
+
 test("proposed caps respect supported ranges and never override the check-only action", () => {
   const values = {key:"logs", category:"logs", task:"edit", profile:"test", environmentId:"n1", limits:{window:15, rows:30}};
   const prompt = gatewayPlan(values);

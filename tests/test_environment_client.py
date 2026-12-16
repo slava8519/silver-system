@@ -63,6 +63,51 @@ class EnvironmentClientTests(unittest.TestCase):
                     args=["-I", "-m", "second_brain_gateway", "serve", "--home", str(self.home / "state"),
                           "--environment", profile, "--revision", revision, "--vault", str(vault)])
 
+    def test_user_antigravity_selects_existing_config_and_refuses_ambiguity(self) -> None:
+        self.user, self.client = True, "antigravity"
+        default = Path(self.cli("list")["config"])
+        alternative = self.home / ".gemini/antigravity/mcp_config.json"
+        alternative.parent.mkdir(parents=True)
+        alternative.write_text("{}", encoding="utf-8")
+        self.assertEqual(self.cli("list")["config"], str(alternative))
+        default.parent.mkdir(parents=True)
+        default.write_text("{}", encoding="utf-8")
+        self.assertEqual(self.cli("list", refuse=True)["error"], "ambiguous_antigravity_config")
+
+    def test_switch_recognizes_isolated_and_wrapped_direct_routes(self) -> None:
+        self.configure(self.gateway(self.project))
+        target = Path(self.cli("list")["config"])
+        switch = ["switch", str(self.spec), "--vault", str(self.project)]
+        for cmd, args in [("uv", ["run", "python", "-Im", "second_brain.mcp_server"]),
+                          ("uv", ["tool", "run", "second-brain-mcp"]),
+                          ("python3", ["-I", "-B", "-m", "second_brain.mcp_server"])]:
+            entry = {"command": cmd, "args": [*args, "--vault", str(self.project)]}
+            for name in ("second-brain", "unrelated"):
+                target.write_text(json.dumps({"mcpServers": {name: entry}}), encoding="utf-8")
+                if name == "second-brain":
+                    self.assertTrue(self.cli(*switch)["changed"])
+                else:
+                    self.assertEqual(self.cli(*switch, refuse=True)["error"], "other_direct_or_gateway_route")
+
+    def test_client_lock_released_after_abrupt_exit(self) -> None:
+        script = """
+import os, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import environment
+lock = (Path.cwd() / 'state', Path.cwd() / 'client.json')
+with environment.locked(*lock):
+    try:
+        with environment.locked(*lock):
+            raise AssertionError('duplicate writer')
+    except environment.Refused as err:
+        assert str(err) == 'configuration_locked'
+    os._exit(0)
+"""
+        for _ in range(2):
+            subprocess.run([sys.executable, "-IB", "-c", script, str(SCRIPT.parent)], cwd=self.project,
+                           env=self.env, check=True, timeout=10)
+
     def test_gateway_switch_is_scoped_idempotent_and_reversible(self) -> None:
         vault = self.root / "Мой проект"
         vault.mkdir()

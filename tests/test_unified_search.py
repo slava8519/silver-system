@@ -461,7 +461,9 @@ class UnifiedSearchTests(unittest.TestCase):
         facts_map = {f["visibility"]: f for f in People(self.root).detail(p_res["personId"], personal=True)["facts"]}
         shared_line = facts_map["shared"]["cardLine"]
         personal_line = facts_map["personal"]["cardLine"]
-        self.assertEqual(search.read_lines(self.root, p_rel, shared_line, shared_line)["text"], "Открытая роль Бориса.")
+        permitted = search.read_lines(self.root, p_rel, shared_line, shared_line)
+        self.assertEqual(permitted["text"], "Открытая роль Бориса.")
+        self.assertNotIn("totalLines", permitted)
         with self.assertRaises(ValueError):
             search.read_lines(self.root, p_rel, personal_line, personal_line)
         with self.assertRaises(ValueError):
@@ -474,6 +476,10 @@ class UnifiedSearchTests(unittest.TestCase):
         owner_file = self.root / "Settings" / "Owner.md"
         owner_file.write_bytes(b"<!-- private -->\nPrivate owner line\n" + owner_file.read_bytes())
         refreshed_ctx = teams.context()
+        for protected in (p_rel, "Settings/Owner.md"):
+            with self.assertRaises(ValueError) as error:
+                search.read_lines(self.root, protected, 99999, 99999)
+            self.assertNotIn("В файле только", str(error.exception))
         self.assertIn("[Борис Ионов]", search.read_lines(
             self.root, "Settings/Owner.md", refreshed_ctx["ownerLine"], refreshed_ctx["ownerLine"]
         )["text"])

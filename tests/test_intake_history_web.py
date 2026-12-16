@@ -36,7 +36,8 @@ class IntakeHistoryWebTests(unittest.TestCase):
     def request(self, suffix="", *, data=None, expected=200):
         client = HTTPConnection("127.0.0.1", self.http.server_port, timeout=10)
         try:
-            headers = {"Content-Type": "application/json", "X-Brain-Vault": self.http.vault_binding}
+            headers = {"Content-Type": "application/json", "X-Brain-Vault": self.http.vault_binding,
+                       "Origin": f"http://127.0.0.1:{self.http.server_port}"}
             client.request("GET" if data is None else "POST", "/api/inbox/history" + suffix,
                            None if data is None else json.dumps(data), headers)
             reply = client.getresponse()

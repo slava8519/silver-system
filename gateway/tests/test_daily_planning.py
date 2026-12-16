@@ -129,8 +129,12 @@ class DailyPlanningTests(DailyHarness):
             before = await self.call("task_manage", **data)
             saved = await self.call("task_manage", **data, revision=before["revision"])
             self.assertEqual(saved[field], value)
-        links = await self.call("task_manage", action="dependency", id=second, predecessor=first)
+        before_link = await self.call("task_manage", action="dependency", id=second)
+        links = await self.call("task_manage", action="dependency", id=second, predecessor=first, revision=before_link["revision"])
         self.assertEqual(links["predecessors"][0]["id"], first)
+        stale = await self.client.invoke("task_manage", dict(action="dependency", id=second, predecessor=first,
+                                                            remove=True, revision=before_link["revision"]))
+        self.assertEqual(stale["_meta"]["second-brain/error"], "conflict")
         scenario = dict(id=first, forecast="2026-04-10")
         preview = await self.call("plan_read", action="task_scenario", **scenario)
         readonly = await self.call("plan_read", action="task_scenario", apply=False, **scenario)

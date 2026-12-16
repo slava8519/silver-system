@@ -27,6 +27,7 @@ from .extract_text import DEFAULT_MAX_PAGES as DEFAULT_MAX_PAGES
 from .extract_text import MAX_PAGES_LIMIT as MAX_PAGES_LIMIT
 from .extract_text import extract_inbox_text as extract_inbox_text
 from .extract_text import is_extractable as is_extractable
+from .file_import import import_file as import_file
 from .inbox import Inbox as Inbox
 from .inbox import review_lines as review_lines
 from .inbox_activity import inbox_activity as inbox_activity
@@ -73,6 +74,7 @@ __all__ = [
     "clarification_authors",
     "correct_clarification_author",
     "extract_inbox_text",
+    "import_file",
     "inbox_activity",
     "is_extractable",
     "link_existing_route",

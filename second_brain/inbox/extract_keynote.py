@@ -311,6 +311,8 @@ def extract_keynote(file_path: Path, *, preview: Extractor, max_pages: int = DEF
 
     if file_path.is_dir():
         idx_dir = file_path / "Index"
+        if idx_dir.is_symlink() or (file_path / "QuickLook").is_symlink():
+            raise ValueError("Каталоги внутри пакета Keynote не должны быть символическими ссылками.")
         if idx_dir.is_dir():
             for child in sorted(idx_dir.iterdir(), key=lambda p: _slide_sort_key(p.name)):
                 if child.is_symlink() or not child.is_file():

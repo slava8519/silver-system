@@ -425,6 +425,8 @@ export function analyzeJsModule(source) {
   const cssVarUses = new Set();
   let hasInnerHtml = false;
   let hasDirectFetch = false;
+  const unsafeCalls = [];
+  const mediaQueries = [];
 
   // Parse top-level / static imports & exports from tokens
   for (let i = 0; i < tokens.length; i++) {
@@ -541,9 +543,13 @@ export function analyzeJsModule(source) {
       if (tokens[j]?.type === "ident" && (tokens[j].value === "const" || tokens[j].value === "let" || tokens[j].value === "var")) {
         j++;
         let depth = 0;
+        let bindingPattern = false;
         while (j < tokens.length) {
           const tok = tokens[j];
           if (depth === 0 && tok.type === "punct" && tok.value === ";") break;
+          if (depth === 0) {
+            bindingPattern = ["{", "["].includes(tok.value) && ["const", "let", "var", ","].includes(tokens[j - 1]?.value);
+          }
           if (tok.type === "punct" && (tok.value === "{" || tok.value === "[" || tok.value === "(")) depth++;
           else if (tok.type === "punct" && (tok.value === "}" || tok.value === "]" || tok.value === ")")) depth--;
           if (depth === 0 && tok.type === "ident" && (tokens[j + 1]?.value === "=" || tokens[j + 1]?.value === "," || tokens[j + 1]?.value === ";")) {
@@ -552,7 +558,7 @@ export function analyzeJsModule(source) {
               exports.named.add(tok.value);
             }
           }
-          if (depth === 1 && tok.type === "ident" && (tokens[j - 1]?.value === "{" || tokens[j - 1]?.value === ",")) {
+          if (bindingPattern && depth === 1 && tok.type === "ident" && ["{", "[", ",", "..."].includes(tokens[j - 1]?.value)) {
             if (tokens[j + 1]?.value === ":") {
               if (tokens[j + 2]?.type === "ident") exports.named.add(tokens[j + 2].value);
             } else {
@@ -615,6 +621,20 @@ export function analyzeJsModule(source) {
     if (t.type === "string" && tokens[i - 1]?.value === "[" && tokens[i + 1]?.value === "]") {
       const prop = decodeJsStringToken(t);
       if (prop === "innerHTML" || prop === "outerHTML") hasInnerHtml = true;
+    }
+
+    // Code and markup should be rendered using the typed DOM helpers.
+    if (t.type === "ident") {
+      const open = tokens[i + 1]?.value === "?." ? i + 2 : i + 1;
+      if (tokens[open]?.value === "(") {
+        if (t.value === "eval" || t.value === "DOMParser" ||
+            (["write", "writeln"].includes(t.value) && tokens[i - 2]?.value === "document")) {
+          unsafeCalls.push({line:t.line, name:t.value});
+        }
+        if (t.value === "matchMedia" && tokens[open + 1]?.type === "string") {
+          mediaQueries.push({line:t.line, query:decodeJsStringToken(tokens[open + 1])});
+        }
+      }
     }
 
     // Direct fetch() check
@@ -796,6 +816,8 @@ export function analyzeJsModule(source) {
     dynamicImports,
     functions,
     globalWrites,
+    unsafeCalls,
+    mediaQueries,
     hasInnerHtml,
     hasDirectFetch,
     cssVarDefs,
@@ -1298,10 +1320,11 @@ export async function findImportantViolations(webDir, baseline) {
   };
 }
 
+const RAW_COLOR = /#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})\b|\b(?:rgba?|hsla?)\(/gi;
+
 export async function findRawHexViolations(webDir, baseline) {
   const cssFiles = await loadCssFiles(webDir);
   const limits = baseline.raw_hex_counts || {};
-  const hexRe = /#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/g;
   const counts = {};
   const violations = [];
 
@@ -1310,7 +1333,7 @@ export async function findRawHexViolations(webDir, baseline) {
     let total = 0;
     for (const rule of entry.rules) {
       const noUrls = rule.body.replace(/url\([^)]*\)/g, "");
-      const m = noUrls.match(hexRe);
+      const m = noUrls.match(RAW_COLOR);
       if (m) total += m.length;
     }
     counts[rel] = total;
@@ -1525,20 +1548,26 @@ export async function findCssConsolidationViolations(webDir) {
   const missingCssFiles = CANONICAL_CSS_FILES.filter(f => !cssFiles.has(f));
   const nonCanonicalBreakpoints = [];
 
+  function checkMedia(rel, line, prelude) {
+    for (const widthMatch of prelude.matchAll(/\b(min|max)-(?:device-)?width\s*:\s*([^)\s,;]+)/gi)) {
+      const kind = widthMatch[1].toLowerCase();
+      const value = widthMatch[2].trim().toLowerCase();
+      const allowed = kind === "max" ? CANONICAL_MAX_WIDTH_BREAKPOINTS : CANONICAL_MIN_WIDTH_BREAKPOINTS;
+      if (!allowed.has(value)) {
+        nonCanonicalBreakpoints.push({ file: rel, line, kind: kind + "-width", value, media: prelude.trim() });
+      }
+    }
+  }
   for (const [rel, entry] of cssFiles) {
     const clean = stripCssComments(entry.source);
     for (const match of clean.matchAll(/@media\b([^{]+)\{/g)) {
       const prelude = match[1];
       const line = countLines(clean.slice(0, match.index + 1));
-      for (const widthMatch of prelude.matchAll(/\b(min|max)-(?:device-)?width\s*:\s*([^)\s,;]+)/gi)) {
-        const kind = widthMatch[1].toLowerCase();
-        const value = widthMatch[2].trim().toLowerCase();
-        const allowed = kind === "max" ? CANONICAL_MAX_WIDTH_BREAKPOINTS : CANONICAL_MIN_WIDTH_BREAKPOINTS;
-        if (!allowed.has(value)) {
-          nonCanonicalBreakpoints.push({ file: rel, line, kind: `${kind}-width`, value, media: prelude.trim() });
-        }
-      }
+      checkMedia(rel, line, prelude);
     }
+  }
+  for (const [rel, module] of await loadJsModules(webDir)) {
+    for (const {line, query} of module.mediaQueries) checkMedia(rel, line, query);
   }
 
   return { actualCount: actual.length, extraCssFiles, missingCssFiles, nonCanonicalBreakpoints };
@@ -1909,7 +1938,6 @@ export async function buildBaseline(webDir = WEB_DIR) {
 
   const oversizedCssFiles = {};
   const rawHexCounts = {};
-  const hexRe = /#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/g;
 
   for (const [rel, entry] of [...cssFiles.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
     if (entry.lines > DEFAULT_MAX_CSS_FILE_LINES) oversizedCssFiles[rel] = entry.lines;
@@ -1917,7 +1945,7 @@ export async function buildBaseline(webDir = WEB_DIR) {
       let total = 0;
       for (const rule of entry.rules) {
         const noUrls = rule.body.replace(/url\([^)]*\)/g, "");
-        const m = noUrls.match(hexRe);
+        const m = noUrls.match(RAW_COLOR);
         if (m) total += m.length;
       }
       rawHexCounts[rel] = total;
@@ -1975,6 +2003,21 @@ if (process.argv.includes("--write-baseline")) {
 }
 
 // --- Live Repository Architectural Ratchet Tests ---
+
+test("module exports distinguish binding patterns from function arguments and initializer values", () => {
+  const parsed = analyzeJsModule([
+    "export const title = (id, unit) => f(id, unit);",
+    "export const form = {id, label: uiText(name)};",
+    "export const {row, field: renamed} = data, [start, end] = limits;",
+  ].join("\n"));
+  assert.deepEqual([...parsed.exports.named], ["title", "form", "row", "renamed", "start", "end"]);
+});
+
+test("UI code avoids dynamic execution and document parsing sinks", async () => {
+  for (const [rel, mod] of await loadJsModules(WEB_DIR)) assert.deepEqual(mod.unsafeCalls, [], rel);
+  const synthetic = analyzeJsModule('document.write(markup); new DOMParser(); eval(code); const text="eval(1)";');
+  assert.deepEqual(synthetic.unsafeCalls.map(call => call.name), ["write", "DOMParser", "eval"]);
+});
 
 test("frontend JS module graph has 0 circular imports, 0 dynamic imports, 0 global writes, and restricted innerHTML/fetch", async () => {
   const baseline = await loadBaseline();
@@ -2297,7 +2340,9 @@ test("ratchet rejects non-canonical @media width breakpoints while allowing cano
   await withTempFrontend(
     {
       ...Object.fromEntries(CANONICAL_CSS_FILES.map(f => [f, "body { margin: 0; }\n"])),
+      "small.js": 'window.matchMedia?.("(max-width: 600px)");',
       "base.css": [
+        ".keycap { background: rgba(255,255,255,.18); }",
         "@media (max-width: 480px) { .a { color: red; } }",
         "@media (min-width: 681px) { .b { color: red; } }",
         "@media (max-width: 650px) { .c { color: red; } }",
@@ -2308,11 +2353,12 @@ test("ratchet rejects non-canonical @media width breakpoints while allowing cano
     },
     async webDir => {
       const cssLayout = await findCssConsolidationViolations(webDir);
+      assert.deepEqual((await findRawHexViolations(webDir, {})).violations, [{file:"base.css", count:1, limit:0}]);
       assert.deepEqual(cssLayout.extraCssFiles, []);
       assert.deepEqual(cssLayout.missingCssFiles, []);
       assert.deepEqual(
         cssLayout.nonCanonicalBreakpoints.map(b => `${b.kind}:${b.value}`),
-        ["max-width:650px", "min-width:1000px"],
+        ["max-width:650px", "min-width:1000px", "max-width:600px"],
       );
     },
   );

@@ -1,6 +1,6 @@
 import {uiText} from "../shared/i18n.js";
 import {renderConflictAction} from "../shared/conflict.js";
-import {openEditorDialog} from "../shared/editor-dialog.js";
+import {editorDialogOpen, openEditorDialog} from "../shared/editor-dialog.js";
 
 export function relationshipFacts(row, counted) {
   const facts = [];
@@ -20,6 +20,7 @@ export function eligibleWork(projectItems, planItems) {
 }
 
 async function openPlanProjectDialog(ui, state, ctx, trigger, build) {
+  if (editorDialogOpen()) return;
   const {node, button, option, labelled, notice} = ui;
   const {box, heading, status, currentPlan, refreshChart, reload} = ctx;
   status.textContent = "";

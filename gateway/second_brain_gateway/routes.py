@@ -55,17 +55,13 @@ def _enforce_local_scope(routes: list[Route], pair: list[str], catalog: Json, to
     """A pinned legacy adapter must not reintroduce a broader Second Brain grant."""
     protected = {route.target: route.definition for route in tools}
     for route in routes:
-        # A pinned adapter may predate the current schema. A change to its
-        # argument shape must never open the preference store to investigation.
-        if route.target in ("personalization_read", "personalization_manage"):
-            raise ValueError("scope")
         if route.target not in protected:
             continue
-        entry = catalog[route.public]
-        if entry.get("inputSchema") != protected[route.target]["inputSchema"]:
-            continue
+        # A legacy adapter can have a different schema. Reuse a local tool
+        # name only for the verified record_get contract and the exact pair.
         rule = route.rule
         if (route.target != "record_get" or rule is None or rule.optional
+                or catalog[route.public]["inputSchema"] != protected[route.target]["inputSchema"]
                 or rule.values != {"id": [pair[0]], "source_key": [pair[1]]}
                 or set(rule.input_schema()["properties"]) != {"id", "source_key"}):
             raise ValueError("scope")

@@ -51,6 +51,10 @@ class TeamTests(unittest.TestCase):
         # A vault previously renamed with an older release can retry the same name.
         fixed = owner_path.read_bytes()
         owner_path.write_bytes(owner_bytes)
+        old_context = self.teams.context()
+        with self.assertRaises(storage.ConflictError):
+            self.teams.rename(group["id"], "Новая команда", group["revision"])
+        self.assertEqual(self.teams.context(), old_context)
         self.teams.rename(group["id"], "Новая команда", renamed["revision"])
         self.assertEqual(owner_path.read_bytes(), fixed)
 

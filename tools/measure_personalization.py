@@ -7,15 +7,17 @@ import statistics
 import sys
 import tempfile
 import time
+from typing import Any, Callable, TypeVar, cast
 
 from second_brain.core import storage
 from second_brain.interfaces.mcp.mcp_server import SecondBrainMCPServer
 from second_brain.search import search_index
 
+T = TypeVar("T")
 SCENARIOS = Path(__file__).resolve().parents[1] / "examples/scenarios.json"
 
 
-def examples(root):
+def examples(root: Path) -> tuple[list[str], list[tuple[dict[str, Any], str]]]:
     storage.initialize(root)
     directions, sources = [], []
     for case in json.loads(SCENARIOS.read_text(encoding="utf-8")):
@@ -30,27 +32,27 @@ def examples(root):
     return directions, sources
 
 
-def elapsed(call):
+def elapsed(call: Callable[[], T]) -> tuple[float, T]:
     start = time.perf_counter()
     result = call()
     return round(1000 * (time.perf_counter() - start), 3), result
 
 
-def message(server, method, **params):
+def message(server: SecondBrainMCPServer, method: str, **params: object) -> dict[str, Any] | None:
     return server.handle_message(json.dumps(dict(id=1, jsonrpc="2.0", method=method, params=params)))
 
 
-def measure(root, sources, direction, size):
+def measure(root: Path, sources: list[tuple[dict[str, Any], str]], direction: str, size: int | None) -> dict[str, Any]:
     index_ms, _ = elapsed(lambda: search_index.rebuild(root))
     server = SecondBrainMCPServer(root)
     try:
-        init_ms, _ = elapsed(lambda: message(server, "initialize", protocolVersion="2025-03-26",
+        init_ms, _initialized = elapsed(lambda: message(server, "initialize", protocolVersion="2025-03-26",
                                             capabilities={}, clientInfo={"name": "test", "version": "1"}))
         row = dict(size=size, init_ms=init_ms, index_ms=index_ms)
         if size is not None:
-            def resolve():
-                return message(server, "tools/call", name="personalization_read",
-                               arguments=dict(action="resolve", operation="ask", audience="owner", direction_id=direction))
+            def resolve() -> dict[str, Any]:
+                return cast(dict[str, Any], message(server, "tools/call", name="personalization_read",
+                               arguments=dict(action="resolve", operation="ask", audience="owner", direction_id=direction)))
             cold, response = elapsed(resolve)
             payload = response["result"]["structuredContent"]
             assert payload["status"] == ("ok" if size else "disabled"), response
@@ -74,7 +76,7 @@ def measure(root, sources, direction, size):
         server.close()
 
 
-def run():
+def run() -> None:
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder).resolve()
         areas, sources = examples(root)

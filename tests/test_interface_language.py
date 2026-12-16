@@ -41,7 +41,9 @@ def get(port, path, headers=None):
 def post(port, path, payload, headers=None):
     connection = HTTPConnection("127.0.0.1", port, timeout=5)
     try:
-        merged = {"Content-Type": "application/json", **(headers or {})}
+        identity = json.loads(get(port, "/api/planning-vault")[2])
+        merged = {"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}",
+                  "X-Brain-Vault": identity["binding"], **(headers or {})}
         connection.request("POST", path, body=json.dumps(payload).encode("utf-8"), headers=merged)
         response = connection.getresponse()
         return response.status, response.headers, response.read().decode()

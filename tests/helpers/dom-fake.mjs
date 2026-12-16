@@ -344,6 +344,7 @@ export class FakeElement {
     this.namespaceURI = options.namespaceURI ?? null;
     if (this.tag === "select") {
       this._value = null;
+      Object.defineProperty(this, "options", {get: () => this.all("option")});
       Object.defineProperty(this, "value", {
         configurable: true,
         enumerable: true,

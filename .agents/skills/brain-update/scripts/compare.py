@@ -1,5 +1,7 @@
 """Compare installed product files with local source snapshots. Reads files only."""
 
+from __future__ import annotations
+
 import argparse
 from collections import Counter
 from hashlib import sha256
@@ -16,7 +18,7 @@ SKILLS_MANIFEST = Path(".agents/second-brain-manifest.json")
 STATUSES = ("identical", "upstream", "local", "conflict", "unknown", "unsafe")
 
 
-def kind(path):
+def kind(path: Path | None) -> str:
     if path is None:
         return "missing"
     try:
@@ -25,7 +27,7 @@ def kind(path):
         return "missing"
     except OSError:
         return "unsafe"
-    if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+    if getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT"):
         return "unsafe"
     if stat.S_ISREG(info.st_mode):
         return "file"
@@ -34,7 +36,7 @@ def kind(path):
     return "unsafe"
 
 
-def member(root, relative):
+def member(root: Path | None, relative: str | Path) -> Path | None:
     """A missing member returns None. A blocking link or file raises ValueError."""
     if root is None:
         return None
@@ -48,8 +50,8 @@ def member(root, relative):
     return root
 
 
-def file_digest(path):
-    if kind(path) == "missing":
+def file_digest(path: Path | None) -> bytes | None:
+    if path is None or kind(path) == "missing":
         return None
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     with os.fdopen(os.open(path, flags), "rb") as stream:
@@ -66,7 +68,7 @@ def file_digest(path):
         return digest.digest()
 
 
-def classify(have, want, old, known):
+def classify(have: bytes | None, want: bytes | None, old: bytes | None, known: bool) -> tuple[str, str]:
     if have == want:
         return "identical", "none"
     if not known:
@@ -82,13 +84,13 @@ def classify(have, want, old, known):
     return "conflict", "review"
 
 
-def ignore(name):
+def ignore(name: str) -> bool:
     return name in {".git", "__pycache__", ".DS_Store"} or name.endswith((".pyc", ".pyo"))
 
 
-def packaged_markdown(path):
+def packaged_markdown(path: Path | None) -> dict[str, tuple[bytes, bytes]]:
     """Map packaged Markdown bytes to their source bytes using an installed manifest."""
-    if kind(path) == "missing":
+    if path is None or kind(path) == "missing":
         return {}
     if kind(path) != "file":
         raise ValueError("Недоступен манифест установленного пакета.")
@@ -106,14 +108,14 @@ def packaged_markdown(path):
 
 
 class Comparison:
-    def __init__(self, args):
+    def __init__(self, args: argparse.Namespace) -> None:
         self.args = args
         self.counts = Counter({name: 0 for name in STATUSES})
-        self.items = []
+        self.items: list[dict[str, str]] = []
         self.differences = 0
-        self.packaged = {}
+        self.packaged: dict[str, tuple[bytes, bytes]] = {}
 
-    def record(self, component, display, status, action):
+    def record(self, component: str, display: Path, status: str, action: str) -> None:
         self.counts[status] += 1
         if status == "identical":
             return
@@ -121,18 +123,18 @@ class Comparison:
             self.items.append(dict(component=component, path=display.as_posix(), status=status, action=action))
         self.differences += 1
 
-    def walk(self, component, display, roots, relative):
+    def walk(self, component: str, display: Path, roots: tuple[Path | None, Path, Path | None], relative: Path) -> None:
         try:
             paths = [member(root, relative) for root in roots]
             types = {kind(path) for path in paths} - {"missing"}
             if not types:
                 return
             if types == {"directory"}:
-                names = set()
+                names: set[str] = set()
                 # Only release-owned subtrees belong to the installed skill set.
                 skill_catalog = relative == SKILLS
                 for path in (paths[1:] if skill_catalog else paths):
-                    if kind(path) == "directory":
+                    if path is not None and kind(path) == "directory":
                         names.update(entry.name for entry in path.iterdir() if not ignore(entry.name)
                                      and (not skill_catalog or entry.name.startswith("brain-")))
                 for name in sorted(names):
@@ -155,7 +157,7 @@ class Comparison:
             status, action = "unsafe", "review"
         self.record(component, display, status, action)
 
-    def compare(self):
+    def compare(self) -> dict[str, object]:
         args = self.args
         vault = args.vault
         if kind(vault) != "directory":
@@ -239,9 +241,9 @@ class Comparison:
         skills = SKILLS
         try:
             sources = [member(root, skills) for root in (args.target, args.base)]
-            names = set()
+            names: set[str] = set()
             for source in sources:
-                if kind(source) == "directory":
+                if source is not None and kind(source) == "directory":
                     names.update(entry.name for entry in source.iterdir() if entry.name.startswith("brain-"))
                 elif kind(source) != "missing":
                     raise ValueError("Недоступен каталог навыков.")
@@ -269,11 +271,11 @@ class Comparison:
                     offset=args.offset, limit=args.limit, items=self.items)
 
 
-def absolute(value):
+def absolute(value: str) -> Path:
     return Path(os.path.abspath(os.path.expanduser(value)))
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("vault", "target", "base", "program-dir"):
         parser.add_argument("--" + name, type=absolute, required=name in ("vault", "target"))

@@ -28,7 +28,7 @@ class OwnerPanelTest(unittest.TestCase):
         host = server or self.http
         client = HTTPConnection("127.0.0.1", host.server_port, timeout=5)
         try:
-            headers = {"Content-Type": "application/json"}
+            headers = {"Content-Type": "application/json", "Cookie": host.owner.cookie}
             if origin:
                 headers["Origin"] = f"http://127.0.0.1:{host.server_port}" if origin is True else origin
             if binding:

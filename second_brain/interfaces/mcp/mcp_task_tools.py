@@ -7,7 +7,7 @@ from typing import Any, TypedDict
 
 from ...core import api as core
 from . import mcp_budgets, mcp_plan_budgets
-from .mcp_planning_common import call_close_with_cascade, int_arg, resolve_plan_id
+from .mcp_planning_common import call_close_with_cascade, change_revision, int_arg, resolve_plan_id
 from .mcp_schemas import int_param, optional_bool, optional_str, pick_id, require_str
 from ...okr import api as okr_api
 from ...planning.api import (
@@ -295,6 +295,7 @@ def task_dependency(root: Path, args: dict[str, Any], *, limit: int, offset: int
             predecessor,
             remove=optional_bool(args, "remove", False),
             actor=optional_str(args, "actor") or "ai",
+            revision=change_revision(args),
         )
         return linked
     links_out: dict[str, Any] = svc.links(task_id)
@@ -393,7 +394,7 @@ def task_set_resolution(root: Path, args: dict[str, Any]) -> dict[str, Any]:
         source=source,
         actor=optional_str(args, "actor") or "ai",
         owner_confirmed=optional_bool(args, "owner_confirmed", False),
-        revision=optional_str(args, "revision"),
+        revision=change_revision(args),
     )
 
 
@@ -435,7 +436,7 @@ def tool_task_manage(root: Path, args: dict[str, Any], *, default_compact: bool 
         plan = Planning(root).add_task(
             require_str(args, "plan_id"),
             task_id,
-            expected_revision=optional_str(args, "revision"),
+            expected_revision=change_revision(args),
         )
         return {k: plan[k] for k in ("id", "title", "path", "revision")} | {"taskId": task_id}
     if action == "schedule":

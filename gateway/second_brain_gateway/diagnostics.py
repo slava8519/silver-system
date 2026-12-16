@@ -31,7 +31,7 @@ def _declared(schema: Mapping[str, Any] | bool, value: Any, field: str = "") -> 
         if extra:
             # Preserve the old outer codes for preview flags and action-less tools.
             code = "schema"
-            if not field and schema.get("additionalProperties") is not False:
+            if not field:
                 if extra & {"dryRun", "dry-run", "dry_run"}:
                     code = "arguments"
                 elif "action" in extra:

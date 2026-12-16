@@ -15,7 +15,7 @@ from .receipt_routes import receipt_routes
 from .event_sources import event_sources, fragment_log, quotes_overlap, verify_event_visibility
 from .inbox_core import read_journal
 from ..project_records.api import load_entries_state, load_stream_card, verify_source
-from .recovery_store import Row, digest, encode, snapshot, changes, paired_cards, paired_rows
+from .recovery_store import Row, digest, encode, snapshot, changes, paired_cards, paired_rows, staged_visibility
 
 EVENTS = ("project_event", "direction_event", "direction_desk")
 
@@ -239,9 +239,11 @@ def sync_intake(root: Path, result: Row) -> Row:
         with TemporaryDirectory(prefix="second-brain-intake-") as directory:
             stage = Path(directory).resolve()
             original = snapshot(root, stage)[0]
-            out = _project_job(stage, source, saved)
+            with staged_visibility(root, stage) as visibility:
+                out = _project_job(stage, source, saved)
             updated = changes(stage, original)
         rows = [(storage.inside_vault(root, file), original.get(file), raw) for file, raw in updated.items()]
+        visibility.recheck()
         storage.publish_transaction(root, paired_rows(root, [*rows, (path, None, encode(out))],
                                                       paired_cards(original, updated)))
         return out

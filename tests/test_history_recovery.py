@@ -11,6 +11,7 @@ import sys
 from second_brain.core import storage
 from second_brain.inbox.api import Batch, Routing, prepare_chunk, apply_chunk
 from second_brain.mcp_server import SecondBrainMCPServer
+from second_brain.people.api import People
 from second_brain.planning.api import Planning, Gantt
 from second_brain.projects.api import read_updates, period_events
 from second_brain.vault.api import history_operation
@@ -79,6 +80,46 @@ class HistoryRecoveryTests(MCPServerFixture):
 
     def history(self, action, **data):
         return history_operation(self.root, {"action": "history_" + action, **data})
+
+    def private_observation(self, source, *, after=0):
+        # Model a change in People after a shared receipt. Never copy a personal card to the stage.
+        visits = 0
+
+        def facts(service, *args, **kwargs):
+            nonlocal visits
+            if service.root == self.root:
+                visits += 1
+                if visits > after:
+                    yield None, {}, [{"visibility": "personal", "sourceId": source, "line": 2, "quote": self.event}]
+
+        return patch.object(People, "fact_cards", facts)
+
+    def test_preview_apply_and_publication_check_current_visibility(self):
+        _, actions = self.old()
+        source = actions[1]["source_id"]
+        preview = self.history("preview", actions=actions)
+        before = self.files()
+        with self.private_observation(source):
+            blocked = self.history("preview", actions=actions)
+            self.assertFalse(blocked["applicable"])
+            self.assertNotIn(self.event, str(blocked))
+            with self.assertRaises(storage.ConflictError):
+                self.history("apply", request_id="changed", revision=preview["revision"], actions=actions)
+        with self.private_observation(source, after=1), self.assertRaises(storage.ConflictError):
+            self.history("apply", request_id="racing", revision=preview["revision"], actions=actions)
+        self.assertEqual(self.files(), before)
+        self.assertEqual(self.history("preview", actions=actions)["revision"], preview["revision"])
+
+    def test_resumed_secondary_projection_honors_personal_reclassification(self):
+        plan = self.plan("Перезапуск", new=True)
+        with patch("second_brain.inbox.intake_history.sync_intake", side_effect=InterruptedError):
+            with self.assertRaises(InterruptedError):
+                self.batch.apply(plan)
+        with self.private_observation(plan["revision"]):
+            saved = self.batch.apply(plan)
+        self.assertEqual(saved["sync"]["needsReview"], 1)
+        self.assertNotIn(self.event, str(saved["sync"]))
+        self.assertEqual(Gantt(self.root).detail(self.task["id"])["latest"], [])
 
     def test_three_directions_match_recovery_and_fresh_reads(self):
         for index, name in enumerate(("ИТ-проекты", "Личная жизнь", "Парфюмерия")):

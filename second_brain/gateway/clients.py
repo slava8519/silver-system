@@ -25,12 +25,16 @@ def _entry(name: str, data: dict[str, Any], revision: str) -> str:
     if type(args) is not list or type(command) is not str or any(type(arg) is not str for arg in args):
         return "unchecked"
     binary = Path(command).name.removesuffix(".exe")
+    launcher = (binary == "uv" and (args[:1] == ["run"] or args[:2] == ["tool", "run"]))
     if (name == "second-brain" or binary == "second-brain-mcp" or "second_brain.mcp_server" in args
+            or (launcher and ("second-brain-mcp" in args or ("second-brain" in args and "mcp" in args)))
             or ((binary == "second-brain" or "second_brain" in args) and "mcp" in args)):
         return "direct"
-    if name == "second-brain-gateway" or binary == "second-brain-gateway" or "second_brain_gateway" in args:
+    if (name == "second-brain-gateway" or binary == "second-brain-gateway" or "second_brain_gateway" in args
+            or (launcher and "second-brain-gateway" in args)):
         versions = [value for flag, value in zip(args, args[1:]) if flag == "--revision"]
-        if not revision or len(versions) != 1:
+        versions.extend(arg.partition("=")[2] for arg in args if arg.startswith("--revision="))
+        if not revision or len(versions) != 1 or args[-1:] == ["--revision"]:
             return "unchecked"
         return "gateway" if versions == [revision] else "stale"
     return ""
@@ -66,7 +70,7 @@ def project_checks(home: Path, root: Path) -> dict[str, Any]:
     """Report only a fixed set of labels. Client trust, plugins and personal overrides remain unknown."""
     revision = ""
     try:
-        with transaction(home) as db:
+        with transaction(home, read_only=True) as db:
             vault, _, manifest = profile(db)
             if vault == vault_key(root) and binding_current(db, vault):
                 revision = manifest["revision"]

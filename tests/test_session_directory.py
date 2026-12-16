@@ -44,6 +44,7 @@ class SessionDirectoryTests(unittest.TestCase):
 
         connection.putrequest("POST", "/api/inbox/file?name=work.txt")
         connection.putheader("Content-Type", "application/octet-stream")
+        connection.putheader("Origin", f"http://127.0.0.1:{connection.port}")
         connection.putheader("X-Brain-Vault", binding)
         connection.putheader("Content-Length", "6")
         # Ensure the request has passed its first check. Otherwise it can

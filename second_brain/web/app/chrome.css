@@ -24,7 +24,7 @@
   flex: 1; min-width: 0; border: 0; background: transparent; color: var(--ink);
   font: 500 16px/1.4 var(--sans); padding: 2px 0;
 }
-.palette-input:focus { outline: none; }
+.palette-input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
 .palette-input::placeholder { color: var(--muted); }
 .palette-esc {
   flex: none; padding: 3px 7px; border: 1px solid var(--work-stroke); border-radius: var(--radius-sm);

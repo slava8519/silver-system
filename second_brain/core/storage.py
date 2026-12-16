@@ -16,16 +16,20 @@ from typing import Any, Callable, Collection, Iterable, Iterator, Mapping, Seque
 from urllib.parse import quote
 
 from . import fs_ops
-from .fs_ops import (BOM_UTF8, HELD_LOCKS, LINK_FALLBACK_ERRNOS, ConflictError, UnmanagedMarkdown, UnsupportedSchema,
-                     inside_vault, link_exclusive, staged_write, vault_lock, PENDING_JOURNAL, tx_journal,
-                     tx_allowed_path, tx_read_journal, previous_versions, replace_bytes, safe_filename,
-                     frontmatter_start, header_newline, read_header, read_header_from, read_version,
-                     visible_paths, visible_version, PreviousVersions)
-from .fs_ops import extract_comment, patch_header, markdown_newline, is_personalization_path
-from .types import (Record, Resolution, RESOLUTIONS, GROUP_KINDS, PERSON_STATUSES, TEAM_STATUSES,
-                    validate_resolution, validate_group_kind, validate_team_status, validate_person_status,
-                    validate_contacts)
-
+from .fs_ops import (BOM_UTF8 as BOM_UTF8, HELD_LOCKS, LINK_FALLBACK_ERRNOS, ConflictError as ConflictError,
+    UnmanagedMarkdown as UnmanagedMarkdown, UnsupportedSchema as UnsupportedSchema, inside_vault as inside_vault,
+    link_exclusive as link_exclusive, staged_write as staged_write, vault_lock as vault_lock,
+    PENDING_JOURNAL as PENDING_JOURNAL, tx_journal as tx_journal, tx_allowed_path as tx_allowed_path,
+    tx_read_journal as tx_read_journal, previous_versions as previous_versions, replace_bytes as replace_bytes,
+    safe_filename as safe_filename, frontmatter_start as frontmatter_start, header_newline as header_newline,
+    read_header as read_header, read_header_from as read_header_from, read_version as read_version,
+    visible_paths as visible_paths, visible_version as visible_version, PreviousVersions as PreviousVersions,
+    extract_comment as extract_comment, patch_header as patch_header, markdown_newline as markdown_newline,
+    is_personalization_path as is_personalization_path)
+from .types import (Record as Record, Resolution, RESOLUTIONS, GROUP_KINDS as GROUP_KINDS, PERSON_STATUSES as PERSON_STATUSES,
+    TEAM_STATUSES as TEAM_STATUSES, validate_resolution as validate_resolution, validate_group_kind as validate_group_kind,
+    validate_team_status as validate_team_status, validate_person_status as validate_person_status,
+    validate_contacts as validate_contacts)
 
 KINDS = {"direction": "Directions", "note": "Notes", "project": "Projects"}
 STATE_FIELDS = ("status", "due", "next_step")
@@ -46,10 +50,8 @@ FOLDERS = (
     "Sources/Processed", "Archive", "Settings/Formats", "Settings/Templates",
 )
 START_PAGES = {
-    "Home.md": (
-        "# Мой второй мозг\n\n[Первый шаг](Start-Here.md)\n\n"
-        "[Направления](Directions/) · [Заметки](Notes/) · [Проекты](Projects/)\n"
-    ),
+    "Home.md": ("# Мой второй мозг\n\n[Первый шаг](Start-Here.md)\n\n"
+                "[Направления](Directions/) · [Заметки](Notes/) · [Проекты](Projects/)\n"),
     "Start-Here.md": (
         "# С чего начать\n\n"
         "Выберите постоянную область своей жизни или работы и попросите ИИ "
@@ -60,10 +62,8 @@ START_PAGES = {
     ),
 }
 ENGLISH_START_PAGES = {
-    "Home.md": (
-        "# My Second Brain\n\n[First steps](Start-Here.md)\n\n"
-        "[Areas](Directions/) · [Notes](Notes/) · [Projects](Projects/)\n"
-    ),
+    "Home.md": ("# My Second Brain\n\n[First steps](Start-Here.md)\n\n"
+                "[Areas](Directions/) · [Notes](Notes/) · [Projects](Projects/)\n"),
     "Start-Here.md": (
         "# Getting started\n\nChoose an ongoing area of your life or work and ask your "
         "assistant to create it. Save one observation in your own words. You can add "
@@ -571,8 +571,8 @@ def publish_record(root: str | Path, fields: Mapping[str, Any], body: str, *, ki
     return path
 
 
-def publish_transaction(root: str | Path, changes: Sequence[tuple[Any, ...]]) -> None:
-    fs_ops.publish_files(root, changes, replace_bytes)
+def publish_transaction(root: str | Path, changes: Sequence[tuple[Any, ...]], *, case_name: str | None = None) -> None:
+    fs_ops.publish_files(root, changes, replace_bytes, case_name=case_name)
 
 
 def recover_transaction(root: str | Path) -> None:
@@ -592,7 +592,7 @@ def editable_scalar(record: Mapping[str, Any], header: bytes, field: str) -> Any
     number = record["field_lines"].get(field)
     if number is None:
         return value
-    lines = header.decode().splitlines()
+    lines = [line.decode() for line in header.splitlines()]
     raw = lines[number - 1].partition(":")[2].strip()
     if value is None and raw and not raw.startswith("#") and not re.fullmatch(r"(?:null|~)(?:\s+#.*)?", raw, re.I):
         raise ValueError(f"Для изменения сложного поля {field} откройте Markdown.")

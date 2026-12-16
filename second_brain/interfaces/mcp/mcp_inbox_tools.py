@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
-import stat
 from typing import Any
 
 from ...core import api as brief
@@ -13,7 +11,7 @@ from ...inbox.api import (
     Capture,
     DEFAULT_MAX_PAGES,
     Inbox,
-    MAX_FILE_BYTES,
+    import_file,
     MAX_PAGES_LIMIT,
     Routing,
     apply_chunk,
@@ -30,20 +28,7 @@ from .mcp_schemas import int_param, optional_bool, optional_str, pick_id, requir
 
 
 def inbox_capture_file(root: Path, args: dict[str, Any], *, lang: str) -> dict[str, Any]:
-    raw_path = require_str(args, "file_path")
-    if "\0" in raw_path:
-        raise ValueError("Укажите путь к обычному файлу.")
-    file_path = Path(raw_path).expanduser()
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    try:
-        fd = os.open(file_path, flags)
-    except OSError as exc:
-        raise ValueError("Укажите путь к обычному файлу.") from exc
-    with os.fdopen(fd, "rb") as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-            raise ValueError("Укажите путь к обычному файлу.")
-        data = stream.read(MAX_FILE_BYTES + 1)
-    saved: dict[str, Any] = Capture(root).save_file(file_path.name, data)
+    saved = import_file(root, Path(require_str(args, "file_path")))
     if optional_bool(args, "ocr", False) and is_extractable(saved["path"]):
         max_pages = int_arg(
             args,

@@ -102,6 +102,13 @@ test("language-switch.js syncs ?lang= href on load, hashchange, and scrolled sec
     win.scrollTo(0, 120);
     langLink.click();
     assert.equal(langLink.href, "/about.html?lang=en#alt-sec-1");
+
+    win.scrollTo(0, 0);
+    langLink.hreflang = "ru";
+    loc.replace("/en/?lang=en&present=1#gateway");
+    assert.equal(langLink.href, "/?lang=ru&present=1#gateway");
+    loc.replace("/en/about.html#start");
+    assert.equal(langLink.href, "/about.html?lang=ru#start");
   } finally {
     cleanup();
   }

@@ -10,6 +10,7 @@ import site
 import sys
 import sysconfig
 from pathlib import Path, PurePosixPath
+from typing import Any
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 from ..core import storage
@@ -103,7 +104,7 @@ def _rewrite_markdown(data: bytes, source: str, locations: dict[str, str]) -> by
         if original == "AGENTS.md" or original.split("/")[0] in ("tests", "tools"):
             return f"{match['label']} (в исходниках, `{original}`)"
         if original not in locations:
-            return match[0]
+            raise ValueError(f"{source}: ссылка ведёт за пределы поставки: {target}")
         moved = posixpath.relpath(locations[original], posixpath.dirname(locations[source]))
         if relative.endswith("/"):
             moved += "/"
@@ -210,21 +211,38 @@ def _agents_instructions(language: str) -> bytes:
     return text.encode("utf-8")
 
 
-def _load_existing_manifest(root: Path) -> dict[str, str]:
-    path = storage.inside_vault(root, MANIFEST_PATH)
-    if not path.is_file():
+def _load_existing_manifest(raw: bytes | None) -> dict[str, str]:
+    if raw is None:
         return {}
-    try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
-        files = doc.get("files") if isinstance(doc, dict) else None
-        if isinstance(files, dict):
-            return {k: v for k, v in files.items() if isinstance(k, str) and isinstance(v, str)}
-    except (OSError, ValueError):
-        pass
-    return {}
+    doc = json.loads(raw)
+    if not isinstance(doc, dict) or doc.get("schema_version") != 1 or not isinstance(doc.get("files"), dict):
+        raise ValueError("Повреждён манифест установленных навыков.")
+    files: dict[str, str] = {}
+    for rel, digest in doc["files"].items():
+        if (not re.fullmatch(r"\.agents/skills/brain-[a-z0-9-]+/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*", rel)
+                or not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest)):
+            raise ValueError(f"Недопустимый путь или SHA-256 в манифесте навыков: {rel}")
+        files[rel] = digest
+    return files
 
 
-def install_skills(root: Path, *, language: str | None = None, force: bool = False) -> dict:
+def _retired_files(root: Path, previous: dict[str, str], payload: dict[str, bytes]) -> list[tuple[Path, bytes]]:
+    """Only retire unchanged files managed by the previous version, even under --force."""
+    names = {rel.casefold() for rel in payload}
+    retired = []
+    for rel in sorted(previous.keys() - payload.keys()):
+        if rel.casefold() in names:
+            raise storage.ConflictError(f"Пути навыков различаются только регистром: {rel}")
+        names.add(rel.casefold())
+        path = storage.inside_vault(root, rel)
+        if path.is_file():
+            before = path.read_bytes()
+            if _sha256(before) == previous[rel]:
+                retired.append((path, before))
+    return retired
+
+
+def install_skills(root: Path, *, language: str | None = None, force: bool = False) -> dict[str, Any]:
     """Install or safely update bundled `.agents/skills/brain-*`, `AGENTS.md`, and `CLAUDE.md`."""
     if language not in (None, "en", "ru"):
         raise ValueError("Choose English (en) or Russian (ru).")
@@ -267,13 +285,19 @@ def install_skills(root: Path, *, language: str | None = None, force: bool = Fal
     ).encode("utf-8")
 
     with storage.write_lock(root):
-        previous = _load_existing_manifest(root)
+        manifest_target = storage.inside_vault(root, MANIFEST_PATH)
+        manifest_before = manifest_target.read_bytes() if manifest_target.is_file() else None
+        previous = _load_existing_manifest(manifest_before)
+        retired = _retired_files(root, previous, payload)
+        first_install = manifest_before is None
         conflicts = []
         planned: list[tuple[Path, bytes | None, bytes]] = []
 
         for rel, after in payload.items():
             target = storage.inside_vault(root, rel)
             before = target.read_bytes() if target.is_file() else None
+            if before is not None:
+                first_install = False
             if before == after:
                 continue
             if before is not None and not force:
@@ -291,39 +315,46 @@ def install_skills(root: Path, *, language: str | None = None, force: bool = Fal
                 "Проверьте изменения или передайте --force."
             )
 
-        # AGENTS.md and CLAUDE.md (never overwrite user-owned text; append only if missing).
+        # Existing installations may deliberately replace or remove the starter instructions.
         agents_path = storage.inside_vault(root, "AGENTS.md")
         agents_before = agents_path.read_bytes() if agents_path.is_file() else None
         agents_block = _agents_instructions(locale)
-        if agents_before is None:
+        if agents_before is None and manifest_before is None:
             planned.append((agents_path, None, agents_block))
-        elif not (b".agents/skills" in agents_before and (b"second-brain" in agents_before or b"second_brain" in agents_before)):
+        elif first_install and agents_before is not None and not (
+            b".agents/skills" in agents_before and any(marker in agents_before for marker in (
+                b"second-brain", b"second_brain", b"./brain", b".runtime"))
+        ):
             nl = b"\r\n" if b"\r\n" in agents_before else b"\n"
             extra_bytes = agents_block.replace(b"\n", nl)
             planned.append((agents_path, agents_before, agents_before + (nl * 2 if agents_before else b"") + extra_bytes))
 
         claude_path = storage.inside_vault(root, "CLAUDE.md")
         claude_before = claude_path.read_bytes() if claude_path.is_file() else None
-        if claude_before is None:
+        if claude_before is None and manifest_before is None:
             planned.append((claude_path, None, b"@AGENTS.md\n"))
-        elif not any(line.strip() in (b"@AGENTS.md", b"@./AGENTS.md") for line in claude_before.splitlines()):
+        elif first_install and claude_before is not None and not any(
+            line.strip() in (b"@AGENTS.md", b"@./AGENTS.md") for line in claude_before.splitlines()
+        ):
             nl = b"\r\n" if b"\r\n" in claude_before else b"\n"
             planned.append((claude_path, claude_before, claude_before + (nl * 2 if claude_before else b"") + b"@AGENTS.md" + nl))
-
-        manifest_target = storage.inside_vault(root, MANIFEST_PATH)
-        manifest_before = manifest_target.read_bytes() if manifest_target.is_file() else None
-        if manifest_before != manifest_bytes:
-            planned.append((manifest_target, manifest_before, manifest_bytes))
 
         for target, before, after in planned:
             target.parent.mkdir(parents=True, exist_ok=True)
             storage.replace_bytes(target, before, after)
+        for target, original in retired:
+            storage.inside_vault(root, target.relative_to(root))
+            if not target.is_file() or target.read_bytes() != original:
+                raise storage.ConflictError(f"Файл навыка изменился при обновлении: {target}")
+            target.unlink()
+        if manifest_before != manifest_bytes:
+            storage.replace_bytes(manifest_target, manifest_before, manifest_bytes)
 
     return {
         "vault": str(root),
         "language": locale,
         "skillsCount": len(_SKILLS_INVENTORY),
         "filesManaged": len(payload),
-        "filesChanged": len(planned),
+        "filesChanged": len(planned) + len(retired) + int(manifest_before != manifest_bytes),
         "manifest": MANIFEST_PATH,
     }

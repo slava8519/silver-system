@@ -1,5 +1,5 @@
 import {uiText} from "../shared/i18n.js";
-import {openEditorDialog} from "../shared/editor-dialog.js";
+import {editorDialogOpen, openEditorDialog} from "../shared/editor-dialog.js";
 import {dateText, dayOf, timelineDates, upcomingDeadline} from "./gantt-axis.js";
 import {cardLinks, journalFor, projectInspector, rowInspector} from "./gantt-detail.js";
 import {snapshotInspector} from "./gantt-cycle.js";
@@ -103,6 +103,7 @@ function renderParentEditorButton(ctx, row) {
   const {node, button, option, api, notice} = ui;
   const parent = plan.items.find(item => item.id === row.parentId);
   const parents = button(parent ? uiText("Подработа · ") + parent.title : uiText("Вложенность работы"), "gantt-action gantt-parent-editor", () => {
+    if (editorDialogOpen()) return;
     const form = node("form", "gantt-form dialog-form");
     const select = node("select");
     select.append(option("", uiText("Верхний уровень")));
@@ -171,7 +172,7 @@ function renderTaskInspector(ctx, pane, scopeSettings) {
       redrawChart();
       await choose(targetId);
       const tr = [...stage.querySelectorAll("tr[data-task]")].find(item => item.dataset.task === targetId);
-      if (tr && !window.matchMedia("(max-width: 600px)").matches) tr.scrollIntoView({block: "nearest"});
+      if (tr && !window.matchMedia("(max-width: 680px)").matches) tr.scrollIntoView({block: "nearest"});
     },
   });
   detailPlace.replaceChildren(inspector.element);

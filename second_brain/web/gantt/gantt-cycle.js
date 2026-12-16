@@ -1,6 +1,6 @@
 import {uiText} from "../shared/i18n.js";
 import {formatLocalDateTime} from "../shared/date-format.js";
-import {openEditorDialog} from "../shared/editor-dialog.js";
+import {editorDialogOpen, openEditorDialog} from "../shared/editor-dialog.js";
 import {dateLabels, dateText, dayOf, isoDay} from "./gantt-axis.js";
 import {cardLinks} from "./gantt-detail.js";
 
@@ -31,6 +31,7 @@ export function archiveStamp(plan) {
 }
 
 export function cyclePreview(ui, plan, root, trigger, showClosed) {
+  if (editorDialogOpen()) return;
   const {node, button, counted, api, notice} = ui;
   const markdownLink = cardLinks(ui, root);
   const panel = node("section", "cycle-preview");

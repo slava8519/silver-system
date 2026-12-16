@@ -47,7 +47,8 @@ def write_new(path: Path, data: Json) -> None:
     if len(raw) > MAX_BYTES:
         raise ValueError("too_large")
     with open(path, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)) as handle:
-        os.fchmod(handle.fileno(), 0o600)
+        if os.name == "posix":
+            os.fchmod(handle.fileno(), 0o600)
         handle.write(raw)
         handle.flush()
         os.fsync(handle.fileno())
@@ -194,7 +195,7 @@ class Bundle:
         if not home.is_absolute() or home.is_symlink() or home.resolve().is_relative_to(root.resolve(strict=True)):
             raise ValueError("unsafe_home")
         home.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if home.stat().st_mode & 0o077 or home.stat().st_uid != os.getuid():
+        if os.name == "posix" and (home.stat().st_mode & 0o077 or home.stat().st_uid != os.getuid()):
             raise ValueError("unsafe_home")
         path = home / (self.revision + ".json")
 

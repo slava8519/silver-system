@@ -80,8 +80,8 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
         sources.add_argument("--sources-file", metavar="ПУТЬ", help="массив JSON с path, line, quote и необязательным claim")
 
 
-def _text_file(path: str) -> str:
-    return sys.stdin.read() if path == "-" else Path(path).expanduser().read_text(encoding="utf-8")
+def _text_file(root: Path, path: str) -> str:
+    return sys.stdin.read() if path == "-" else brief.read_import_text(root, Path(path))
 
 
 def issue_receipt(result: dict[str, Any]) -> dict[str, Any]:
@@ -117,13 +117,13 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
                                      start=args.start, request_id=args.request_id)
     if args.body_file == "-" and getattr(args, "sources_file", None) == "-":
         raise ValueError("Передайте через stdin либо текст отчёта, либо JSON источников. Для другого укажите файл.")
-    body = _text_file(args.body_file) if args.body_file is not None else args.body
+    body = _text_file(root, args.body_file) if args.body_file is not None else args.body
     if args.command == "report-template-save":
         result = reports.save_template(root, title=args.title, id=args.id, revision=args.revision, audience=args.audience,
                                        guidance=args.guidance, body=body, request_id=args.request_id)
     else:
         if args.sources_file is not None:
-            sources = json.loads(_text_file(args.sources_file))
+            sources = json.loads(_text_file(root, args.sources_file))
             if not isinstance(sources, list):
                 raise ValueError("В файле источников ожидается массив JSON.")
         elif args.source is not None:
