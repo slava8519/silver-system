@@ -107,10 +107,16 @@ function selectedText() {
 
 // Measure the rendered text, allowing for variable-width fonts and hidden syntax.
 async function dragSelectWord(word) {
-  const points = await evaluate(`(async () => {
+  await evaluate(`(() => {
     const field = ${live};
     getSelection().collapse(field.lastElementChild, field.lastElementChild.childNodes.length);
     field.firstElementChild.scrollIntoView({block:"center"});
+  })()`);
+  // selectionchange can arrive after a paint. Wait for the previous word's
+  // Markdown markers to fold before measuring the next word's position.
+  await until(`!${live}.querySelector(".md-active")`);
+  const points = await evaluate(`(async () => {
+    const field = ${live};
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const rect = (${editorRange})(field, ${quote(word)}).getBoundingClientRect();
     return {from:rect.left + 1, to:rect.right - 1, y:rect.top + rect.height/2};
