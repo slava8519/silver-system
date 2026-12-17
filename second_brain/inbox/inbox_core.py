@@ -16,6 +16,7 @@ from ..core.receipts import (
     load_receipt_state as load_receipt_state, receipt_path as receipt_path, receipt_bytes as receipt_bytes,
 )
 from ..core.originals import (
+    PendingArrivals,
     ARCHIVE_SUFFIX as ARCHIVE_SUFFIX, EXTENSIONS as EXTENSIONS,
     bytes_digest as bytes_digest, decode_lines as decode_lines,
     ensure_inbox_folders as ensure_inbox_folders, original_path as original_path,
@@ -53,6 +54,8 @@ DIRECTION_ACTIONS = ("direction", "direction_event", "direction_desk")
 # triage reason, even if it quotes a diagnostic verbatim, is never a retry token.
 _TECHNICAL_FAILURES = {
     "Проект изменился. Перечитайте карточку и сверьте решение.": "revision_conflict",
+    "Карточка изменилась. Перечитайте её перед записью.": "revision_conflict",
+    "Карточка изменилась. Перечитайте прежнее событие.": "revision_conflict",
     "Направление изменилось. Перечитайте карточку и сверьте решение.": "revision_conflict",
     "Правила направления изменились. Сверьте фрагмент с текущими правилами.": "rule_conflict",
     "Дата события должна быть подтверждена цитатой источника.": "unconfirmed_date",
@@ -62,7 +65,8 @@ _TECHNICAL_FAILURES = {
 
 
 def retry_code(action: dict[str, Any], reason: str) -> str | None:
-    if action.get("kind") not in (*PROJECT_ACTIONS, *DIRECTION_ACTIONS):
+    if action.get("kind") not in (*PROJECT_ACTIONS, *DIRECTION_ACTIONS) and not (
+            action.get("kind") == "context" and "same_as" in action):
         return None
     if reason.startswith("Проверьте основание даты события. "):
         return "unconfirmed_date"
@@ -90,7 +94,7 @@ def retry_target(
                 raise storage.ConflictError("Для этого фрагмента нужен ответ владельца или завершение разбора.")
             if len(actions) != 1 or not isinstance(actions[0], dict) or any(
                 previous.get(key) != actions[0].get(key)
-                for key in ("kind", "line", "direction", "project", "field", "value", "fact_key")
+                for key in ("kind", "line", "direction", "project", "field", "value", "fact_key", "same_as")
             ):
                 raise ValueError("Повтор должен относиться к тому же действию, строке и карточке.")
             if _destinations(previous) != _destinations(actions[0]):
@@ -431,12 +435,21 @@ def incoming_path(root: Path, name: str, *, attachments: bool = False, missing_o
     if not attachments and path.suffix.lower() not in EXTENSIONS:
         raise ValueError("Для вложения откройте сам файл. Построчный просмотр доступен для Markdown и TXT.")
     file = storage.inside_vault(root, path)
+    if file in PendingArrivals(root):
+        raise storage.ConflictError("Приём не завершён. Проверьте состояние операции перед продолжением.")
     if not file.is_file() and not (missing_ok and not file.exists()):
         raise FileNotFoundError("Входящий файл не найден.")
     return file
 
 
 def list_inbox_files(root: Path) -> Iterator[Path]:
+    with storage.vault_lock(root, write=False):
+        pending = PendingArrivals(root)
+        paths = [path for path in _inbox_paths(root) if path not in pending]
+    yield from paths
+
+
+def _inbox_paths(root: Path) -> Iterator[Path]:
     for parent_name, dirs, files in os.walk(storage.inside_vault(root, "Inbox")):
         parent = Path(parent_name)
         dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not (parent / d).is_symlink())

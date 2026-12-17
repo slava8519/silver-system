@@ -18,6 +18,28 @@ def bytes_digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+class PendingArrivals:
+    """Hide only creations rollback would remove, including APFS spelling aliases."""
+
+    def __init__(self, root: Path) -> None:
+        self.paths: set[Path] = set()
+        if not (root / storage.PENDING_JOURNAL).exists():
+            return
+        with storage.vault_lock(root, write=False):
+            versions = storage.previous_versions(root)
+            folders = {root / "Inbox", root / "Sources/Arrivals"}
+            for path, (before, _) in versions.items():
+                if before is not None or path.parent not in folders or path.is_symlink() or not path.is_file():
+                    continue
+                if storage.visible_version(path, path.read_bytes(), versions) is None:
+                    self.paths.add(path)
+
+    def __contains__(self, path: Path) -> bool:
+        if not self.paths:
+            return False
+        return path in self.paths or (path.is_file() and any(path.samefile(entry) for entry in self.paths))
+
+
 def decode_lines(data: bytes) -> list[str]:
     try:
         text = data.decode("utf-8-sig")
@@ -84,7 +106,7 @@ def arrival_time(root: Path, source_id: str, *, allow_legacy: bool = False) -> d
         return None
     try:
         path = storage.inside_vault(root, f"Sources/Arrivals/{source_id}.md")
-        if not path.is_file():
+        if not path.is_file() or path in PendingArrivals(root):
             return None
         meta = read_metadata(path)
     except (OSError, ValueError):

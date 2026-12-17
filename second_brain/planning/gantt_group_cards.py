@@ -7,8 +7,11 @@ from pathlib import Path
 from typing import Any, Iterator
 from uuid import NAMESPACE_URL, uuid5
 
-from ..core import brief, state_store, storage
+from ..core import brief, evidence, state_store, storage
+from ..core.linked_facts import fact_id
 from ..okr.api import KeyResults, metric_task_ids
+from ..people.visibility_api import require_shared_sources
+from ..project_records.api import resolve_event_source
 from ..work.api import CardEntry, GroupEntry, PlanCards
 from .gantt_core import read_entries
 from .plan_tree_core import group_title, outline
@@ -135,23 +138,78 @@ def board_tasks(board: dict[str, Any], kind: str, identifier: str) -> list[dict[
     return [row for row in rows if row["id"] in members and not row.get("missing")]
 
 
+def _task_events(root: Path, row: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    path = storage.inside_vault(root, row["path"])
+    record, _ = storage.parse_record(path, path.read_bytes(), kinds=("task",))
+    state_store.apply_revision(root, record)
+    if record["id"] != row["id"] or record["revision"] != row["revision"]:
+        raise storage.ConflictError("Состав работ изменился. Обновите Гант.")
+    events = read_entries(record["body"].splitlines(keepends=True), "latest", base=record["body_start"],
+                          record=record, root=root)
+    records: dict[Path, Any] = {}
+    for event, _, _ in events:
+        operation, separator, _ = event["text"].partition(" · ")
+        if separator and operation.casefold() in _JOURNAL_MAINTENANCE:
+            continue
+        item = {**event, "taskId": row["id"], "taskTitle": row["title"], "taskPath": row["path"]}
+        link = fact_id(root, "task", row["id"], event)
+        if link or any(evidence.is_original_path(ref["path"]) for ref in event["sources"]):
+            item["sources"] = []
+            for ref in event["sources"]:
+                try:
+                    item["sources"].append(dict(resolve_event_source(root, ref, records=records, bind_section=False)))
+                except (OSError, ValueError):
+                    link = None
+                    item["sources"].append({"unavailable": True})
+                    if evidence.is_original_path(ref["path"]):
+                        # The quotation itself may be the prose or the date basis.
+                        item.update(text="", sources=[{"unavailable": True}])
+                        item.pop("dateEvidence", None)
+                        item.pop("reportedEvidence", None)
+                        break
+        if link:
+            item.update(factId=link, projectId=row.get("project"))
+        yield item
+
+
+def _work_fact(entries: list[dict[str, Any]]) -> dict[str, Any]:
+    if len(entries) == 1:
+        return entries[0]
+    # Keep one ordinary event at the top level, independent of plan membership order.
+    entries.sort(key=lambda item: item["taskId"])
+    primary = entries[0]
+    effects = []
+    for item in entries:
+        effect = {key: item[key] for key in ("taskId", "taskTitle", "taskPath", "projectId", "text")}
+        effect["entryId"] = item["id"]
+        # A later corroboration may have added evidence to only one task.
+        if item["sources"] != primary["sources"]:
+            effect["sources"] = item["sources"]
+        effects.append(effect)
+    return {**primary, "effects": effects}
+
+
 def work_events(root: Path, plan_id: str | None, kind: str, identifier: str, *, limit: int, offset: int) -> dict[str, Any]:
-    """A bounded, attributed view of the work below a row, independent of its own journal."""
+    """Page the facts visible in this row, retaining every task-specific consequence."""
     root = Path(root).resolve()
     with storage.vault_lock(root, write=False):
-        entries = []
+        groups: list[list[dict[str, Any]]] = []
+        linked: dict[tuple[str, str | None, str | None], list[dict[str, Any]]] = {}
         for row in row_tasks(root, plan_id, kind, identifier):
-            path = storage.inside_vault(root, row["path"])
-            record, _ = storage.parse_record(path, path.read_bytes(), kinds=("task",))
-            state_store.apply_revision(root, record)
-            if record["id"] != row["id"] or record["revision"] != row["revision"]:
-                raise storage.ConflictError("Состав работ изменился. Обновите Гант.")
-            events = read_entries(record["body"].splitlines(keepends=True), "latest", base=record["body_start"],
-                              record=record, root=root)
-            for event, _, _ in events:
-                operation, separator, _ = event["text"].partition(" · ")
-                if separator and operation.casefold() in _JOURNAL_MAINTENANCE:
-                    continue
-                entries.append({**event, "taskId": row["id"], "taskTitle": row["title"], "taskPath": row["path"]})
-        entries.sort(key=lambda event: event.get("date") or "", reverse=True)
-        return brief.page(entries, limit, offset)
+            with state_store.read_snapshot():
+                for event in _task_events(root, row):
+                    if "factId" in event:
+                        key = (event["factId"], event["date"], event.get("reportedOn"))
+                        if key in linked:
+                            linked[key].append(event)
+                            continue
+                        linked[key] = [event]
+                        groups.append(linked[key])
+                    else:
+                        groups.append([event])
+        groups.sort(key=lambda group: (group[0].get("date") or "", group[0].get("factId", "")), reverse=True)
+        page = brief.page(groups, limit, offset)
+        require_shared_sources(root, [ref for group in page["items"] for event in group
+                                      for ref in event["sources"] if ref.get("path")])
+        page["items"] = [_work_fact(group) for group in page["items"]]
+        return page

@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Collection, Iterable, Iterator, Mapping, Sequence
 
-from ..people.visibility_api import require_shared_sources
+from ..people.visibility_api import require_shared_sources, resolve_event_source as resolve_event_source
 from ..core.types import EvidenceRef, Record
 from ..core import archive_reader, evidence, state_store, storage
 from ..core.markdown_sections import FENCE, fenced_lines
@@ -82,7 +82,7 @@ def verify_source(root: Path, item: object, *, resolve: bool = False) -> Evidenc
     if not isinstance(item, dict) or not isinstance(item.get("path"), str):
         raise ValueError("Укажите путь, строку и цитату источника проекта.")
     if resolve:
-        return evidence.resolve_source(root, item, allow_originals=True, bind_section=True)
+        return resolve_event_source(root, item)
     if not isinstance(item.get("quote"), str) or not item["quote"].strip():
         raise ValueError("Укажите точную цитату источника.")
     source, _ = evidence.verify_source_line(root, item, allow_originals=True, bind_section=True)
@@ -225,18 +225,34 @@ def read_record_updates(
     # entry order for two events on the same date, including two undated events.
     events.sort(key=lambda event: event["date"] or "", reverse=True)
 
+    records: dict[Path, Any] = {}
+
     def resolved(entry: Mapping[str, Any]) -> dict[str, Any]:
         sources = []
+        hidden = False
         for item in entry["sources"]:
             try:
-                sources.append({**verify_source(root, item, resolve=True), "available": True})
+                sources.append({**resolve_event_source(root, item, records=records), "available": True})
             except (ValueError, OSError) as error:
-                unavailable = {k: item[k] for k in ("path", "line", "quote")}
+                original = evidence.is_original_path(item["path"])
+                hidden |= original
+                keys = ("path", "line", "id", "ref") if original else ("path", "line", "quote")
+                unavailable = {k: item[k] for k in keys}
                 if item.get("section") and isinstance(error, storage.ConflictError):
                     unavailable["reviewRecordId"] = item["id"]
                 sources.append({**unavailable, "available": False})
+        if hidden:
+            # Text, date evidence and provenance can repeat the restricted excerpt.
+            safe = ("field", "line", "end", "entryId", "path", "archiveId", "author", "manual",
+                    "updated", "protected", "acceptedByOwner", "date", "reportedOn", "splitParts", "splitFrom")
+            return {**{k: entry[k] for k in safe if k in entry}, "text": "[…]", "sources": sources}
         return {**entry, "sources": sources}
 
+    # Several paragraphs form one manual brief. Check each before combining their text.
+    if summary and not summary["sources"]:
+        paragraphs = [resolved(row)["text"] for row, _, _ in entries if row["field"] == "brief"]
+        if len(paragraphs) > 1:
+            summary = {**summary, "text": "\n\n".join(paragraphs)}
     state_store.apply_revision(root, record)
     result = {
         **coverage.result(int(bool(warnings))),
@@ -292,8 +308,8 @@ def _same(
     root: Path, entry: Mapping[str, Any], text: str, actor: str, date: str | None,
     sources: Sequence[Mapping[str, Any]],
 ) -> bool:
-    def keys(items: Iterable[Mapping[str, Any]]) -> set[tuple[str, str, str, str]]:
-        return {(s["id"], s["ref"], s["quote"], s.get("section", "").partition(".")[0]) for s in items}
+    def keys(items: Iterable[Mapping[str, Any]]) -> set[tuple[evidence.SourceIdentity, str]]:
+        return {(evidence.source_identity(s), s.get("section", "").partition(".")[0]) for s in items}
     if (entry["text"], entry["author"], entry["date"]) != (text, actor, date):
         return False
     wanted = keys(sources)
@@ -381,6 +397,7 @@ def apply_changes(
     promotion: Mapping[str, Any] | None = None,
     date_basis: Mapping[str, Any] | None = None,
     reported_on: str | None = None, reported_basis: Mapping[str, Any] | None = None,
+    distinct: bool = False,
 ) -> tuple[str, str, dict[str, Any] | None, dict[str, Any] | None]:
     system_event = (actor == "system" and promotion is not None and text is not None
                     and not sources and date is None and summary is None and desk is None)
@@ -395,7 +412,7 @@ def apply_changes(
     return _apply_verified_changes(
         root, path, record, actor=actor, sources=_sources(root, sources, actor, inherited=inherited),
         date=date, text=text, summary=summary, desk=desk, inbox=inbox, accepted=accepted,
-        promotion=promotion, date_basis=date_basis, reported_on=reported_on, reported_basis=reported_basis,
+        promotion=promotion, date_basis=date_basis, reported_on=reported_on, reported_basis=reported_basis, distinct=distinct,
     )
 
 
@@ -406,6 +423,7 @@ def _apply_verified_changes(
     promotion: Mapping[str, Any] | None = None,
     date_basis: Mapping[str, Any] | None = None,
     reported_on: str | None = None, reported_basis: Mapping[str, Any] | None = None,
+    distinct: bool = False,
 ) -> tuple[str, str, dict[str, Any] | None, dict[str, Any] | None]:
     date = validate_due(date)
     if date and actor == "ai":
@@ -447,7 +465,7 @@ def _apply_verified_changes(
         text = validate_entry_text(text)
         if "event" in sections and sections["event"] is None:
             raise storage.ConflictError("В карточке несколько разделов «Последнее». Уточните заголовки в Markdown.")
-        if promotion or not _already_saved(edit, events, text):
+        if promotion or distinct or not _already_saved(edit, events, text):
             changes["event"] = text
     if not changes:
         return body, status, None, None
@@ -481,11 +499,12 @@ def prepare_inbox_update(
     text: str | None = None, summary: str | None = None, desk: str | None = None,
     additional_sources: Sequence[Mapping[str, Any]] = (), date_basis: Mapping[str, Any] | None = None,
     reported_on: str | None = None, reported_basis: Mapping[str, Any] | None = None,
+    distinct: bool = False,
 ) -> tuple[str, str, dict[str, Any] | None, dict[str, Any] | None]:
     """Prepare body changes and structured state updates under the importer's lock."""
     return apply_changes(root, path, record, actor="ai", sources=[source, *additional_sources], date=date, text=text,
                          summary=summary, desk=desk, inbox=True, date_basis=date_basis,
-                         reported_on=reported_on, reported_basis=reported_basis)
+                         reported_on=reported_on, reported_basis=reported_basis, distinct=distinct)
 
 
 def inbox_update(
@@ -530,6 +549,7 @@ def write_update(
     accepted_manual_revision: str | None = None, promotion: Mapping[str, Any] | None = None,
     date_basis: Mapping[str, Any] | None = None,
     reported_on: str | None = None, reported_basis: Mapping[str, Any] | None = None,
+    distinct: bool = False,
 ) -> dict[str, Any]:
     if field not in SECTION_HEADINGS or (field == "brief" and date is not None):
         raise ValueError("Выберите brief, desk или event. Дата указывается для события или пункта «На столе».")
@@ -544,7 +564,7 @@ def write_update(
             root, path, record, actor=actor, sources=[] if sources is None else sources,
             date=date, accepted=accepted, summary=text if field == "brief" else None,
             desk=text if field == "desk" else None, text=text if field == "event" else None, promotion=promotion,
-            date_basis=date_basis, reported_on=reported_on, reported_basis=reported_basis,
+            date_basis=date_basis, reported_on=reported_on, reported_basis=reported_basis, distinct=distinct,
         )
         if body == record["body"] and brief_change is None and entries_state is None:
             return read_record_updates(root, path, record)
@@ -603,9 +623,20 @@ def close_desk(
             event_text = validate_entry_text(resolution) if resolution is not None else validate_entry_text(f"Закрыто со стола: {item['text']}")
             inherited = sources is None and actor == "ai"
             ev_sources = item.get("sources", []) if inherited else ([] if sources is None else sources)
+            checked = _sources(root, ev_sources, actor, inherited=inherited)
+            # Even a manual close can copy the original desk wording automatically.
+            # Retain those citations so a later withdrawal still hides the copied text.
+            if not inherited:
+                for ref in item["sources"]:
+                    if evidence.is_original_path(ref["path"]) and (item["text"] in event_text or ref["quote"] in event_text):
+                        source = verify_source(root, ref)
+                        if source not in checked:
+                            checked.append(source)
+                if len(checked) > MAX_STREAM_SOURCES:
+                    raise ValueError(f"Допустимо не более {MAX_STREAM_SOURCES} оснований.")
             intermediate = {**record, "body": body}
             body, _, brief_change, updated_entries = _apply_verified_changes(
-                root, path, intermediate, actor=actor, sources=_sources(root, ev_sources, actor, inherited=inherited),
+                root, path, intermediate, actor=actor, sources=checked,
                 date=date, text=event_text,
             )
             if updated_entries is not None:

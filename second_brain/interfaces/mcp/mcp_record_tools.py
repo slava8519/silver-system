@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator
 
 from ...core import api as core
+from ...projects import api as projects_api
 from ...search import api as search_index
 from ...vault import api as vault_api
 from .mcp_arguments import int_arg, required_int_arg
@@ -34,7 +35,7 @@ def tool_record_get(root: Path, args: dict[str, Any]) -> dict[str, Any]:
         path = core.find_record(root, record_id)
         record = core.read_record(path)
         core.apply_revision(root, record)
-        out: dict[str, Any] = {**record, "path": path.relative_to(root).as_posix()}
+        out: dict[str, Any] = {**projects_api.redact_card(root, record), "path": path.relative_to(root).as_posix()}
         if record["type"] == "project":
             out["projectStart"] = record.get("project_start")
         return out

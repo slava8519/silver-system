@@ -11,7 +11,8 @@ import json
 import re
 
 from ..core import plan_transaction, state_store, storage
-from ..core.evidence import linked_source, resolve_source, verify_sources
+from ..core.evidence import linked_source, verify_sources
+from ..okr.api import observation_reference, protect_evidence_text
 from .plan_core import TASK_SCALARS, current_field, validate_due
 from .planning import Planning
 
@@ -87,18 +88,14 @@ def schedule_history(record: Mapping[str, Any], relative_path: str, *, root: Pat
 
 
 def resolved_history(root: Path, entries: Iterable[dict[str, Any]]) -> Iterator[dict[str, Any]]:
-    """Resolve citations for the displayed changes while retaining the saved quote on failure."""
+    """Apply the same current excerpt permissions as for the task decision."""
     records: dict[Path, Any] = {}
     for entry in entries:
-        sources = []
-        for ref in entry["sources"]:
-            try:
-                source = dict(resolve_source(root, ref, records=records, allow_originals=True))
-            except (OSError, ValueError):
-                source = {**ref, "unavailable": True}
+        sources = [dict(observation_reference(root, ref, records=records)) for ref in entry["sources"]]
+        for source in sources:
+            if source.get("unavailable"):
                 source.pop("href", None)
-            sources.append(source)
-        yield {**entry, "sources": sources}
+        yield protect_evidence_text({**entry, "sources": sources})
 
 
 def owner_basis(change: Mapping[str, Any]) -> bool:

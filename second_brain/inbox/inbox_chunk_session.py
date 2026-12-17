@@ -15,7 +15,7 @@ from ..people.visibility_api import private_fact_lines
 from ..core import project_layout, state_store, storage
 from ..planning import api as planning
 from ..planning.api import closed_metadata
-from ..project_records.api import is_closed_project_status
+from ..project_records.api import is_closed_project_status, visible_originals
 from ..okr import api as okr_api
 from ..people import api as people_api
 
@@ -62,7 +62,7 @@ def load_session(root: Path, chunk_id: str) -> dict[str, Any]:
     if not isinstance(chunk_id, str) or not CHUNK_ID_RE.fullmatch(chunk_id):
         raise ValueError("Укажите корректный chunk_id вида chk_XXXXXXXXXXXX из prepare_chunk.")
     path = storage.inside_vault(root, f".second-brain/chunk_sessions/{chunk_id}.json")
-    if not path.is_file() or path.is_symlink():
+    if not path.is_file() or path.is_symlink() or path.stat().st_mtime < time.time() - SESSION_TTL_SECONDS:
         raise FileNotFoundError("Сессия разбора чанка не найдена или устарела. Вызовите prepare_chunk заново.")
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -92,7 +92,7 @@ def find_reusable_session(
             st = entry.stat()
         except OSError:
             continue
-        if st.st_mtime >= cutoff:
+        if st.st_mtime >= cutoff and not entry.is_symlink() and entry.is_file():
             candidates.append((st.st_mtime, entry))
     candidates.sort(key=lambda item: item[0], reverse=True)
     for _, entry in candidates[:20]:
@@ -218,7 +218,9 @@ def select_target(root: Path, path: str | None) -> dict[str, Any]:
     }
 
 
-def _brief_and_desk_count(root: Path, record: Mapping[str, Any]) -> tuple[str | None, int]:
+def _brief_and_desk_count(
+    root: Path, record: Mapping[str, Any], records: dict[Path, Any],
+) -> tuple[str | None, int]:
     try:
         _, entries, _ = project_layout.parse_layout(record, root=root)
     except ValueError:
@@ -227,8 +229,9 @@ def _brief_and_desk_count(root: Path, record: Mapping[str, Any]) -> tuple[str | 
     desk_count = 0
     for entry, _, _ in entries:
         if entry["field"] == "brief" and entry.get("text") and summary is None:
-            summary = str(entry["text"])
-        elif entry["field"] == "desk" and entry.get("text"):
+            if visible_originals(root, entry["sources"], records):
+                summary = str(entry["text"])
+        elif entry["field"] == "desk" and entry.get("text") and visible_originals(root, entry["sources"], records):
             desk_count += 1
     return summary, desk_count
 
@@ -252,10 +255,11 @@ def collect_directions_and_projects(
     raw_directions.sort(key=lambda pair: (str(pair[1]["title"]).casefold(), str(pair[1]["id"])))
     rules_by_dir = {r["direction"]: r for r in routing.Routing(root).rules()}
     directions_data: list[dict[str, Any]] = []
+    records: dict[Path, Any] = {}
     for _, dir_rec in raw_directions:
         did = str(dir_rec["id"])
         eff_rev = state_store.effective_revision(root, "direction", did, dir_rec["revision"])
-        summary, desk_count = _brief_and_desk_count(root, dir_rec)
+        summary, desk_count = _brief_and_desk_count(root, dir_rec, records)
         directions_data.append({
             "record": dir_rec,
             "revision": eff_rev,
@@ -271,10 +275,11 @@ def enrich_selected_projects(
     selected: Sequence[tuple[Path, Mapping[str, Any]]],
 ) -> list[dict[str, Any]]:
     enriched: list[dict[str, Any]] = []
+    records: dict[Path, Any] = {}
     for _, p_rec in selected:
         pid = str(p_rec["id"])
         eff_rev = state_store.effective_revision(root, "project", pid, p_rec["revision"])
-        summary, _ = _brief_and_desk_count(root, p_rec)
+        summary, _ = _brief_and_desk_count(root, p_rec, records)
         enriched.append({
             "record": p_rec,
             "revision": eff_rev,

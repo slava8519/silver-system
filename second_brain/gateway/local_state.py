@@ -35,20 +35,42 @@ def revoke_all(db: sqlite3.Connection) -> None:
     db.execute("DELETE FROM local_confirmations")
 
 
+# Share expiry predicates between read-only status and transactional cleanup.
+_EXPIRED = "heartbeat<=?"
+_ORPHAN = "session NOT IN (SELECT session FROM local_sessions)"
+_OBSOLETE = "expires<=? OR " + _ORPHAN
+_ABANDONED = "outcome='sent' AND " + _ORPHAN
+_HISTORY = "started<=? AND outcome<>'unknown'"
+
+
 def maintain_local(db: sqlite3.Connection, now: float) -> None:
     """No response after a crash is not evidence that the vault stayed unchanged."""
-    db.execute("DELETE FROM local_sessions WHERE heartbeat<=?", (now - SESSION_TTL,))
-    db.execute(
-        """DELETE FROM local_confirmations WHERE expires<=?
-           OR session NOT IN (SELECT session FROM local_sessions)""",
-        (now,),
-    )
+    db.execute("DELETE FROM local_sessions WHERE " + _EXPIRED, (now - SESSION_TTL,))
+    db.execute("DELETE FROM local_confirmations WHERE " + _OBSOLETE, (now,))
     db.execute(
         """UPDATE local_operations SET ended=?, reason='unavailable',
            outcome=CASE WHEN effect='write' THEN 'unknown' ELSE 'error' END
-           WHERE outcome='sent' AND session NOT IN (SELECT session FROM local_sessions)""",
-        (now,),
+           WHERE """ + _ABANDONED, (now,),
     )
     # Unresolved operations survive the dashboard window until an owner review.
-    db.execute("DELETE FROM local_operations WHERE started<=? AND outcome<>'unknown'", (now - HISTORY,))
+    db.execute("DELETE FROM local_operations WHERE " + _HISTORY, (now - HISTORY,))
     db.execute("DELETE FROM local_admissions WHERE at<=?", (now - HISTORY,))
+
+
+def local_current(db: sqlite3.Connection, now: float) -> bool:
+    """Use a read snapshot only when maintenance would have no effect.
+
+    A previous external profile can leave live leases and counters behind.
+    In that case the shared ledger remains responsible for their expiry.
+    """
+    dirty = db.execute(
+        f"""SELECT EXISTS(SELECT 1 FROM leases) OR EXISTS(SELECT 1 FROM traffic)
+               OR EXISTS(SELECT 1 FROM events) OR EXISTS(SELECT 1 FROM breaker)
+               OR EXISTS(SELECT 1 FROM local_sessions WHERE {_EXPIRED})
+               OR EXISTS(SELECT 1 FROM local_confirmations WHERE {_OBSOLETE})
+               OR EXISTS(SELECT 1 FROM local_operations WHERE {_ABANDONED})
+               OR EXISTS(SELECT 1 FROM local_operations WHERE {_HISTORY})
+               OR EXISTS(SELECT 1 FROM local_admissions WHERE at<=?)""",
+        (now - SESSION_TTL, now, now - HISTORY, now - HISTORY),
+    ).fetchone()
+    return not dirty[0]

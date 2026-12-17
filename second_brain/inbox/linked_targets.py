@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 from typing import Any, Iterator
 
-from ..core import storage
-from ..core.text_utils import require_line
+from ..core import evidence, link_sections, storage
+from ..core.markdown_sections import prose_lines
+from ..core.text_utils import normalize, require_line
 from ..okr.api import KeyResults, has_project_context
-from ..planning.api import board_tasks, membership, outline
+from ..planning.api import Planning, board_tasks, membership, outline
 
 KINDS = ("task", "key_result", "objective", "group", "plan", "project", "direction")
 STREAMS = ("project", "direction")
+TARGET_FIELDS = {"kind", "id", "plan_id", "text", "summary", "revision", "project_quote"}
 
 
 def identity(target: dict[str, Any]) -> dict[str, Any]:
@@ -29,6 +32,40 @@ def _check(condition: bool) -> None:
 
 def _contexts(result: dict[str, Any]) -> set[str]:
     return {row["id"] for row in result["contextProjects"] if not row.get("missing")}
+
+
+def _linked_to(root: Path, destination: str, origin: str) -> bool:
+    """Only an explicit incoming project link, outside generated histories and inline code."""
+    path = storage.find_record(root, destination)
+    lines = [text for _, text in prose_lines(storage.read_record(path)["body"].splitlines())
+             if not text.startswith(("    ", "\t"))]
+    for heading in ("## Связанные проекты", "## Related projects"):
+        links, _ = link_sections.read_clean_bullet_links(
+            root, path, lines, heading, allowed_kinds=("project",), target_prefixes=("Projects/",),
+        )
+        if origin in links:
+            return True
+    return False
+
+
+def needs_joint_write(root: Path, action: dict[str, Any]) -> bool:
+    """Include incomplete routes, so a missing project cannot leave one side updated."""
+    targets = action.get("targets", [])
+    if not isinstance(targets, list):
+        raise ValueError("Для targets укажите список объектов.")
+    cards = [t for t in targets if isinstance(t, dict) and t.get("kind") in ("project", "task")]
+    if action["kind"] == "direction_event" and action.get("project"):
+        raise ValueError("Для события проекта укажите project_event.")
+    if action["kind"] == "project_event" and len(cards) == 1 and cards[0]["kind"] == "task":
+        task = require_line(cards[0].get("id"), "ID работы")
+        if Planning(root).task(task).get("project") != action.get("project"):
+            raise ValueError("Укажите проект затронутой работы и его основание в targets.")
+    return ("fact_key" in action and action["kind"] in ("project_event", "direction_event")
+            or any("project_quote" in t for t in cards)
+            or action["kind"] == "project_event" and any(
+                t["kind"] == "project" and t.get("id") != action.get("project") for t in cards)
+            or action["kind"] in ("project_event", "direction_event") and len(cards) > 1
+            or "same_as" in action and (len(cards) > 1 or any(t["kind"] == "task" for t in cards)))
 
 
 class LinkedTargets:
@@ -61,17 +98,49 @@ class LinkedTargets:
             self._include(raw)
         if not self.requested:
             raise ValueError("Укажите хотя бы одного адресата факта.")
-        if fact.get("same_as") is True and not self.origin:
-            projects = [row["id"] for row in self.requested.values() if row["kind"] == "project"]
-            if len(projects) == 1:
-                # The original card becomes a writable target when adding a second citation.
-                self.project = projects[0]
+        self.project = self.source_project
+        self.shared: dict[str, str] = {}
         self.task_ids = {row["id"] for row in self.requested.values() if row["kind"] == "task"}
+        projects = [row for row in self.requested.values() if row["kind"] == "project"]
+        extra = [row for row in projects if row["id"] != self.project]
+        if not self.project and len(projects) + len(self.task_ids) > 1:
+            addressed = {p["id"] for p in projects}
+            parents = {r["project"] for _, _, r, _ in self.okr.planning.entries("task", self.task_ids)
+                       if r.get("project")}
+            if len(addressed | parents) > 1 and not parents <= addressed:
+                raise ValueError("Укажите каждый затронутый проект и его основание отдельно от работ.")
+        if extra and (self.project or len(extra) > 1 or any("project_quote" in t for t in extra)):
+            self._confirm_projects(fact, extra)
+        elif not self.project and fact.get("same_as") and len(projects) == 1:
+            self.project = projects[0]["id"]
+
+    def _confirm_projects(self, fact: dict[str, Any], targets: list[dict[str, Any]]) -> None:
+        # A name must occur in reviewed public evidence, never just in a proposed summary.
+        cards = {r["id"]: r for r in storage.record_headers(self.root, ("project",))}
+        names: dict[str, set[str]] = {}
+        for key, card in cards.items():
+            for label in (card["title"], *card["aliases"]):
+                names.setdefault(normalize(label), set()).add(key)
+        for target in targets:
+            key, name = target["id"], target.get("project_quote")
+            if not name or names.get(normalize(name)) != {key} or target.get("ambiguous") or not target.get("revision"):
+                raise ValueError("Для каждого проекта нужны его ревизия и однозначное название или алиас в project_quote.")
+            token = re.compile(r"(?<!\w)" + re.escape(name) + r"(?!\w)")
+            if not any(evidence.is_original_path(ref["path"]) and token.search(ref["quote"])
+                       for ref in fact["sources"]):
+                raise ValueError("Название проекта не найдено в проверенных общих цитатах оригинала.")
+            direction = require_line(cards[key].get("direction"), "направление проекта")
+            if direction != self.direction:
+                if not self.source_project or not _linked_to(self.root, key, self.source_project):
+                    raise ValueError("В проекте другого направления нужна действующая ссылка на исходный проект.")
+                if any(not evidence.is_original_path(s["path"]) for s in fact["sources"]):
+                    raise ValueError("Между направлениями используются только общие цитаты оригиналов.")
+            self.shared[key] = direction
 
     def _include(self, raw: dict[str, Any]) -> None:
         if not isinstance(raw, dict) or raw.get("kind") not in KINDS:
             raise ValueError("Допустимы только карточки работ, КР, целей, групп, планов, проектов и направлений.")
-        if set(raw) - {"kind", "id", "plan_id", "text", "summary", "revision"}:
+        if set(raw) - TARGET_FIELDS or "project_quote" in raw and raw["kind"] != "project":
             raise ValueError("Недопустимые поля адресата факта.")
         target = {key: require_line(value, key) for key, value in raw.items() if value is not None}
         target["id"] = require_line(raw.get("id"), "ID адресата")
@@ -116,14 +185,20 @@ class LinkedTargets:
             if kind == "direction":
                 _check(identifier == self.direction)
             else:
-                _check(record.get("direction") == self.direction and self.project in (None, identifier))
-                if self.task_ids and identifier != self.origin:
+                if identifier in self.shared:
+                    self._shared_target(target, identifier, record.get("direction"))
+                else:
+                    _check(record.get("direction") == self.direction and self.project in (None, identifier))
+                if self.task_ids and identifier not in (self.origin, self.source_project) and identifier not in self.shared:
                     _check(identifier in self.parents)
             return set()
         if kind == "task":
             task = self.okr.planning.task(identifier)
-            _check(task.get("direction") == self.direction)
-            _check(self.project is None or task.get("project") == self.project)
+            if task.get("project") in self.shared:
+                self._shared_target(target, task["project"], task.get("direction"))
+            else:
+                _check(task.get("direction") == self.direction)
+                _check(self.project is None or task.get("project") == self.project)
             for pid in target.get("plans", ()):
                 _check(any(row["id"] == identifier for row in board_tasks(self.board(pid), "plan", pid)))
             if task.get("project"):
@@ -162,6 +237,11 @@ class LinkedTargets:
         elif kind == "group":
             _check(any(row.get("direction") == self.direction for row in rows))
         return self._members(rows, projects, target)
+
+    def _shared_target(self, target: dict[str, Any], project: str, direction: str | None) -> None:
+        _check(direction == self.shared[project] and bool(target.get("revision")))
+        if direction != self.direction:
+            target["targetDirectionId"] = direction
 
     def _members(self, rows: list[dict[str, Any]], projects: set[str], target: dict[str, Any]) -> set[str]:
         members = {row["id"] for row in rows}

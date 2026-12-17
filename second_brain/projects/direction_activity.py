@@ -6,15 +6,12 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Literal, TypedDict, overload
 
-from ..core import (
-    brief,
-    storage,
-)
+from ..core import brief, evidence, linked_facts, state_store, storage
 from . import project_updates
 from ..okr import api as okr_api
 from ..planning import api as planning
 from ..core.types import Record
-from ..project_records.api import EventCoverage
+from ..project_records.api import EventCoverage, resolve_event_source
 
 
 class PeriodEventGroup(TypedDict):
@@ -44,11 +41,11 @@ def validate_range(start: Any, end: Any, *, required: bool = True) -> tuple[str 
     return s, e
 
 
-def resolve_sources(root: Path, refs: Any) -> list[dict[str, Any]]:
+def resolve_sources(root: Path, refs: Any, *, records: dict[Path, Any] | None = None) -> list[dict[str, Any]]:
     resolved: list[dict[str, Any]] = []
     for ref in refs or ():
         try:
-            item = project_updates.verify_source(root, ref, resolve=True)
+            item = resolve_event_source(root, ref, records=records)
             resolved.append({
                 "path": item["path"],
                 "line": item["line"],
@@ -61,11 +58,60 @@ def resolve_sources(root: Path, refs: Any) -> list[dict[str, Any]]:
             resolved.append({
                 "path": ref.get("path"),
                 "line": ref.get("line"),
-                "quote": ref.get("quote"),
+                **({} if evidence.is_original_path(ref["path"]) else {"quote": ref.get("quote")}),
                 "id": ref.get("id"),
                 "available": False,
             })
     return resolved
+
+
+def _stream_row(
+    root: Path, record: Record, direction_id: str | None, direction_title: str | None, event: dict[str, Any],
+    records: dict[Path, Any],
+) -> dict[str, Any]:
+    sources = resolve_sources(root, event.get("sources"), records=records)
+    hidden = any(not src["available"] and evidence.is_original_path(src["path"]) for src in sources)
+    row = {
+        "recordId": record["id"], "recordType": record["type"], "recordTitle": record["title"],
+        "directionId": direction_id, "directionTitle": direction_title, "date": event["date"],
+        "text": "[…]" if hidden else event["text"], "path": event["path"], "line": event["line"],
+        "manual": bool(event.get("manual")), "sources": sources,
+    }
+    for key in ("entryId", "author", "provenance", "protected", "acceptedByOwner", "dateEvidence",
+                "reportedOn", "reportedEvidence", "splitFrom", "splitKey", "archiveId"):
+        if key in event and not (hidden and key in ("dateEvidence", "reportedEvidence")):
+            row[key] = event[key]
+    if all(src["available"] for src in sources):
+        # Check the full text and stored evidence before clipping the displayed fields.
+        identity = linked_facts.fact_id(root, record["type"], record["id"], event)
+        if identity:
+            row["factId"] = identity
+    brief.clip_fields(row, ("text", "recordTitle", "directionTitle"))
+    return row
+
+
+def _project_facts(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Group only matching project entries in the filtered scope, before paging."""
+    groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        if row.get("factId") and row["recordType"] == "project":
+            groups[row["factId"]].append(row)
+    representatives: dict[str, dict[str, Any]] = {}
+    for identity, entries in groups.items():
+        dates = {(e["date"], e.get("reportedOn")) for e in entries}
+        if len(entries) < 2 or len(dates) != 1 or len({e["recordId"] for e in entries}) != len(entries):
+            # Conflicting dates or duplicate project IDs cannot establish a single occurrence.
+            continue
+        entries.sort(key=lambda e: e["recordId"])
+        shared = {"factId", "kind"}
+        effects = [{key: value for key, value in e.items() if key not in shared} for e in entries]
+        representatives[identity] = {**entries[0], "effects": effects}
+    result = []
+    for row in rows:
+        first = representatives.get(row.get("factId", "")) if row["recordType"] == "project" else None
+        if not first or first["recordId"] == row["recordId"]:
+            result.append(first or row)
+    return result
 
 
 def all_stream_events(
@@ -139,7 +185,7 @@ def period_events(
         raise ValueError("Включите хотя бы один источник: направления или проекты.")
     resolved_root = Path(root).expanduser().resolve()
     scope = (direction,) if direction else None
-    with storage.vault_lock(resolved_root, write=False):
+    with storage.vault_lock(resolved_root, write=False), state_store.read_snapshot():
         directions: dict[str, str] = {}
         cards: list[tuple[Path, Record, str | None]] = []
         for path, record in storage.iter_records(resolved_root, direction_ids=scope):
@@ -155,6 +201,7 @@ def period_events(
         unreadable: list[str] = []
         coverage = EventCoverage(limit, offset, date_basis=date_field)
         all_events: list[dict[str, Any]] = []
+        records: dict[Path, Any] = {}
         desk_by_direction: dict[str | None, list[dict[str, Any]]] = defaultdict(list)
         for path, record, dir_id in cards:
             desk, events = all_stream_events(resolved_root, path, record, start=start_val, end=end_val,
@@ -177,34 +224,17 @@ def period_events(
                     brief.clip_fields(row, ("text",))
                     desk_by_direction[dir_id].append(row)
             dir_title = directions.get(dir_id) if dir_id is not None else None
-            for ev in events:
-                ev_row: dict[str, Any] = {
-                    "recordId": record["id"],
-                    "recordType": record["type"],
-                    "recordTitle": record["title"],
-                    "directionId": dir_id,
-                    "directionTitle": dir_title,
-                    "date": ev["date"],
-                    "text": ev["text"],
-                    "path": ev["path"],
-                    "line": ev["line"],
-                    "manual": bool(ev.get("manual")),
-                    "sources": resolve_sources(resolved_root, ev.get("sources")),
-                }
-                for key in ("entryId", "author", "provenance", "protected", "acceptedByOwner", "dateEvidence",
-                            "reportedOn", "reportedEvidence", "splitFrom", "splitKey"):
-                    if key in ev:
-                        ev_row[key] = ev[key]
-                if ev.get("archiveId"):
-                    ev_row["archiveId"] = ev["archiveId"]
-                brief.clip_fields(ev_row, ("text", "recordTitle", "directionTitle"))
-                all_events.append(ev_row)
+            all_events.extend(_stream_row(resolved_root, record, dir_id, dir_title, ev, records) for ev in events)
 
+        dated_entries = len(all_events)
+        all_events = _project_facts(all_events)
+        coverage.dated = len(all_events)
         all_events.sort(
             key=lambda item: (
                 item["reportedOn" if date_field == "reported" else "date"],
                 item["recordType"] == "direction",
                 str(item["directionTitle"] or "").casefold(),
+                item["recordId"],
             ),
             reverse=True,
         )
@@ -242,7 +272,8 @@ def period_events(
             "direction": direction,
             "scope": {"directions": include_directions, "projects": include_projects, "desk": include_desk,
                       "unit": "event", "dateBasis": date_field},
-            **coverage.result(len(unreadable), deskTruncated=any(len(v) > 10 for v in desk_by_direction.values())),
+            **coverage.result(len(unreadable), datedEntries=dated_entries,
+                              deskTruncated=any(len(v) > 10 for v in desk_by_direction.values())),
             "offset": offset,
             **({"nextOffset": offset + len(page["items"])} if page["truncated"] else {}),
             "summary": {
@@ -388,7 +419,7 @@ def collect_unlinked_project_events(
     end: str | None,
 ) -> tuple[list[dict[str, Any]], int]:
     items: list[dict[str, Any]] = []
-    unlinked_proj_events = 0
+    records: dict[Path, Any] = {}
     for pid, (path, record) in sorted(projects.items(), key=lambda pair: pair[1][1]["title"].casefold()):
         if pid in packaged_project_ids:
             continue
@@ -396,24 +427,9 @@ def collect_unlinked_project_events(
         did = record.get("direction")
         dir_title = dir_titles.get(did) if did else None
         for ev in events:
-            unlinked_proj_events += 1
-            row: dict[str, Any] = {
-                "kind": "project_event",
-                "directionId": did,
-                "directionTitle": dir_title,
-                "recordId": pid,
-                "recordTitle": record["title"],
-                "date": ev["date"],
-                "text": ev["text"],
-                "path": ev["path"],
-                "line": ev["line"],
-                "sources": resolve_sources(root, ev.get("sources")),
-            }
-            if ev.get("entryId"):
-                row["entryId"] = ev["entryId"]
-            brief.clip_fields(row, ("text", "directionTitle", "recordTitle"))
-            items.append(row)
-    return items, unlinked_proj_events
+            items.append({"kind": "project_event", **_stream_row(root, record, did, dir_title, ev, records)})
+    facts = _project_facts(items)
+    return facts, len(facts)
 
 
 def collect_unlinked_tasks(
@@ -492,7 +508,7 @@ def unpackaged_activity(
         raise ValueError("Укажите размер страницы от 1 до 100 и неотрицательное смещение.")
     resolved_root = Path(root).expanduser().resolve()
     scope = (direction,) if direction else None
-    with storage.vault_lock(resolved_root, write=False):
+    with storage.vault_lock(resolved_root, write=False), state_store.read_snapshot():
         packaged = packaged_scope(resolved_root, plan_id)
         directions: dict[str, tuple[Path, Record]] = {}
         projects: dict[str, tuple[Path, Record]] = {}

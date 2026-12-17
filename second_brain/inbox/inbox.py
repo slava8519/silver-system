@@ -122,11 +122,12 @@ class Inbox:
         return result
 
     def preview(self, path: str, start: int = 1, limit: int = 30) -> dict[str, Any]:
-        file = self.incoming(path)
-        data = file.read_bytes()
-        revision = bytes_digest(data)
-        return {"path": file.relative_to(self.root).as_posix(), "revision": revision,
-                **self._review_status(revision), **_page(decode_lines(data), start, limit)}
+        with storage.vault_lock(self.root, write=False):
+            file = self.incoming(path)
+            data = file.read_bytes()
+            revision = bytes_digest(data)
+            return {"path": file.relative_to(self.root).as_posix(), "revision": revision,
+                    **self._review_status(revision), **_page(decode_lines(data), start, limit)}
 
     def _facts(self, items: object, lines: Sequence[str]) -> tuple[list[dict[str, Any]], Directions]:
         if not isinstance(items, list) or not items:
@@ -197,8 +198,9 @@ class Inbox:
 
     def append_review_locked(
         self, path: Path, digest: str, entries: Sequence[tuple[Mapping[str, Any], str]],
+        *, effects: Sequence[tuple[Any, ...]] = (),
     ) -> None:
-        """Publish one event or a run of receipt-only steps in the caller's write lock."""
+        """Publish a reviewed step and its staged consequences as one transaction."""
         if not entries:
             return
         event, _ = entries[0]
@@ -238,7 +240,7 @@ class Inbox:
             tx.append((path, previous, content))
         if s_after != s_before:
             tx.append((s_path, s_before, s_after, path if md_changed else None))
-        storage.publish_transaction(self.root, tx)
+        storage.publish_transaction(self.root, [*effects, *tx])
 
     def _save_receipt(
         self, path: Path, previous: bytes | None, incoming: Path, source: Mapping[str, str],

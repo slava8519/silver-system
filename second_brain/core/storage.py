@@ -9,6 +9,7 @@ import re
 import stat
 import uuid
 from contextlib import contextmanager, suppress
+from contextvars import ContextVar
 from datetime import date
 from html import escape
 from pathlib import Path
@@ -29,7 +30,7 @@ from .fs_ops import (BOM_UTF8 as BOM_UTF8, HELD_LOCKS, LINK_FALLBACK_ERRNOS, Con
 from .types import (Record as Record, Resolution, RESOLUTIONS, GROUP_KINDS as GROUP_KINDS, PERSON_STATUSES as PERSON_STATUSES,
     TEAM_STATUSES as TEAM_STATUSES, validate_resolution as validate_resolution, validate_group_kind as validate_group_kind,
     validate_team_status as validate_team_status, validate_person_status as validate_person_status,
-    validate_contacts as validate_contacts)
+    validate_contacts as validate_contacts, parse_scalar as parse_scalar, parse_aliases as parse_aliases, parse_contacts_inline)
 
 KINDS = {"direction": "Directions", "note": "Notes", "project": "Projects"}
 STATE_FIELDS = ("status", "due", "next_step")
@@ -127,78 +128,6 @@ def initialize(root: str | Path, language: str | None = None) -> Path:
     return root
 
 
-def parse_scalar(value: str) -> str:
-    """Read simple YAML strings used for the record's own fields."""
-    value = value.strip()
-    if value.startswith('"'):
-        parsed, pos = json.JSONDecoder().raw_decode(value)
-        if not value[pos:].strip() or value[pos:].lstrip().startswith("#"):
-            return str(parsed)
-        raise ValueError(f"Некорректное строковое поле: {value}")
-    if value.startswith("'"):
-        match = re.fullmatch(r"'((?:[^']|'')*)'(?:\s+#.*)?", value)
-        if not match:
-            raise ValueError(f"Некорректное строковое поле: {value}")
-        return match[1].replace("''", "'")
-    return re.split(r"\s+#", value, maxsplit=1)[0].strip()
-
-
-def parse_aliases(value: str) -> list[str]:
-    """Accept a flat YAML flow sequence of strings; block lists are read below."""
-    if (not value.strip() or value.lstrip().startswith("#")
-            or re.fullmatch(r"\s*(?:null|~)(?:\s+#.*)?\s*", value, re.I)):
-        return []
-    sequence = re.fullmatch(r"\s*\[(.*)\]\s*(?:#.*)?", value)
-    if not sequence:
-        raise ValueError(f"Ожидался список aliases: {value}")
-    items = sequence[1].strip()
-    aliases = []
-    while items:
-        item = re.match(r'''("(?:\\.|[^"\\])*"|'(?:''|[^'])*'|[^,'"[\]]+)\s*(,|$)''', items)
-        if not item:
-            raise ValueError(f"Некорректный алиас: {items}")
-        aliases.append(parse_scalar(item[1]))
-        items = items[item.end():].lstrip()
-    return aliases
-
-
-def _parse_contacts_inline(value: str) -> str | list[str] | dict[str, str] | None:
-    """Parse an inline YAML contacts field: scalar string, flow list, flow dict, or empty."""
-    stripped = value.strip()
-    if (not stripped or stripped.startswith("#")
-            or re.fullmatch(r"(?:null|~)(?:\s+#.*)?", stripped, re.I)):
-        return None
-    if stripped.startswith("["):
-        return parse_aliases(value) or None
-    if stripped.startswith("{"):
-        text = re.sub(r"\s+#[^\"']*$", "", stripped)
-        try:
-            parsed = json.loads(text)
-            if isinstance(parsed, dict):
-                return validate_contacts(parsed)
-        except ValueError:
-            pass
-        inner = re.fullmatch(r"\{(.*)\}", text)
-        if not inner:
-            raise ValueError(f"Некорректный словарь contacts: {value}")
-        body = inner[1].strip()
-        if not body:
-            return None
-        mapping = {}
-        while body:
-            pair = re.match(
-                r'''("(?:\\.|[^"\\])*"|'(?:''|[^'])*'|[^:,{}\s]+)\s*:\s*("(?:\\.|[^"\\])*"|'(?:''|[^'])*'|[^,{}]+?)\s*(,|$)''',
-                body,
-            )
-            if not pair:
-                raise ValueError(f"Некорректный словарь contacts: {value}")
-            mapping[parse_scalar(pair[1])] = parse_scalar(pair[2])
-            body = body[pair.end():].lstrip()
-        return validate_contacts(mapping)
-    scalar = parse_scalar(value)
-    return validate_contacts(scalar)
-
-
 def record_content(data: bytes, body: bytes) -> dict[str, str]:
     return {"body": body.decode("utf-8"), "revision": hashlib.sha256(data).hexdigest()}
 
@@ -281,7 +210,7 @@ def parse_record(path: str | Path, data: bytes, *, kinds: Collection[str] = KIND
             if not stripped_val or stripped_val.startswith("#"):
                 contacts_block = True
             else:
-                parsed_contacts = _parse_contacts_inline(value)
+                parsed_contacts = parse_contacts_inline(value)
                 if parsed_contacts is not None:
                     fields[key] = parsed_contacts
         elif key in (*STATE_FIELDS, "direction", "project_start", "resolution", *optional_scalars):
@@ -367,14 +296,16 @@ def header_has(header: bytes, field: bytes, value: str) -> bool:
 
 
 def header_matches(header: bytes, field: bytes, values: Collection[str]) -> bool:
+    return any(value in values for value in _header_values(header, field))
+
+
+def _header_values(header: bytes, field: bytes) -> Iterator[str]:
     for line in header.splitlines():
         if line.startswith(field):
             try:
-                if parse_scalar(line[len(field):].decode("utf-8")) in values:
-                    return True
+                yield parse_scalar(line[len(field):].decode("utf-8"))
             except ValueError:
                 continue
-    return False
 
 
 def partition_records(records: Iterable[tuple[Path, Record]], key: Callable[[Record], Any]) -> tuple[Iterable[tuple[Path, Record]], dict[Any, list[Path]]]:
@@ -399,6 +330,46 @@ def duplicate_message(paths: Sequence[str | Path]) -> str:
     return f"Один ID найден в нескольких файлах: {shown}{remainder}. Сверьте ID карточек."
 
 
+class _HeaderIndex:
+    """Cache only discovery, never card content, access decisions or write revisions."""
+
+    def __init__(self) -> None:
+        self.files: dict[Path, tuple[tuple[int, ...], bytes]] = {}
+        self.by_id: dict[str, list[tuple[Path, bytes]]] = {}
+
+    def refresh(self, root: Path) -> None:
+        # Recheck the membership and identity of files even under a cooperative lock.
+        # A plain Markdown editor can move, duplicate or atomically replace a card.
+        current = {}
+        for path in iter_markdown_paths(root):
+            st = path.lstat()
+            if not stat.S_ISREG(st.st_mode):
+                raise ConflictError("Карточка изменилась во время чтения.")
+            version = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+            saved = self.files.get(path)
+            current[path] = saved if saved and saved[0] == version else (version, read_header(path))
+        if self.files == current:
+            return
+        self.files = current
+        self.by_id.clear()
+        for path, (_, header) in current.items():
+            for value in set(_header_values(header, b"id:")):
+                self.by_id.setdefault(value, []).append((path, header))
+
+
+_indexes: ContextVar[dict[Path, _HeaderIndex] | None] = ContextVar("header_indexes", default=None)
+
+
+@contextmanager
+def header_indexes() -> Iterator[None]:
+    """Share discovery within a single operation, isolating the vault and each rehearsal."""
+    token = _indexes.set({})
+    try:
+        yield
+    finally:
+        _indexes.reset(token)
+
+
 class HeaderCatalog:
     """Lazy snapshot of managed headers for one read operation under the vault lock."""
 
@@ -412,8 +383,18 @@ class HeaderCatalog:
         return self.roots[base]
 
 
-def _headers(root: str | Path, catalog: HeaderCatalog | None) -> Iterable[tuple[Path, bytes]]:
-    return catalog.rows(root) if catalog else ((p, read_header(p)) for p in iter_markdown_paths(root))
+def _headers(root: str | Path, catalog: HeaderCatalog | None, identifier: str | None = None) -> Iterable[tuple[Path, bytes]]:
+    if catalog:
+        return catalog.rows(root)
+    indexes = _indexes.get()
+    if indexes is None:
+        return ((p, read_header(p)) for p in iter_markdown_paths(root))
+    base = Path(root).resolve()
+    index = indexes.setdefault(base, _HeaderIndex())
+    index.refresh(base)
+    if identifier is not None:
+        return index.by_id.get(identifier, ())
+    return ((p, header) for p, (_, header) in index.files.items())
 
 
 def record_headers(root: str | Path, kinds: Collection[str], identifiers: Collection[str] | None = None, *, skip_invalid: bool = False, catalog: HeaderCatalog | None = None) -> Iterator[Record]:
@@ -445,10 +426,15 @@ def direction_headers(root: str | Path) -> Iterator[Record]:
     return record_headers(root, ("direction",))
 
 
+def managed_headers(root: str | Path) -> Iterable[tuple[Path, bytes]]:
+    """Include every candidate, even an invalid header or a duplicated ID."""
+    return _headers(root, None)
+
+
 def find_record(root: str | Path, record_id: str, *, catalog: HeaderCatalog | None = None) -> Path:
     root = Path(root).resolve()
     matches = []
-    for path, header in _headers(root, catalog):
+    for path, header in _headers(root, catalog, record_id):
         if not header_has(header, b"id:", record_id):
             continue
         try:

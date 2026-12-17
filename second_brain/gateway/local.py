@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from itertools import chain
 import os
 import secrets
 import sqlite3
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from . import catalog
 from .local_state import CONFIRM_TTL, LOCAL, MAX_CONFIRMATIONS, SESSION_CONFIRMATIONS, SESSION_TTL, maintain_local
@@ -17,7 +18,7 @@ _EXTENSIONS = {"initialize", "resources/list", "resources/templates/list", "reso
 _REASONS = {
     "scope", "arguments", "schema", "policy", "cancelled", "timeout", "response_size", "upstream",
     "unavailable", "paused", "stale_profile", "queue_full", "queue_timeout", "confirmation_required",
-    "conflict", "denied", "duplicate", "retry_limit", "concurrency",
+    "conflict", "denied", "duplicate", "retry_limit", "concurrency", "confirmation_queue_full",
 }
 _EFFECTS = {"read", "write", "web", "extension"}
 _CONCURRENCY = 4
@@ -160,11 +161,23 @@ def _block(
     )
 
 
-def local_check(home: Path, session: str, tool: str, effect: str) -> None:
+def _admission(
+    db: sqlite3.Connection, session: str, now: float, binding: tuple[Path, str] | None,
+) -> sqlite3.Row:
+    """Check both the live directory identity and the path/revision pinned by this worker."""
+    owner = _identity(db, session, bound_manifest(db), now)
+    if binding is not None and (binding_path(db), owner["revision"]) != binding:
+        raise ValueError("stale_profile")
+    return owner
+
+
+def local_check(
+    home: Path, session: str, tool: str, effect: str, *, binding: tuple[Path, str] | None = None,
+) -> None:
     """Preflight does not debit an operation or consume a pending confirmation."""
     with transaction(home) as db:
         now = time.time()
-        owner = _identity(db, session, bound_manifest(db), now)
+        owner = _admission(db, session, now, binding)
         reason = _guard(db, owner, tool, effect)
         if reason:
             _block(db, owner, now, tool, effect, reason)
@@ -201,13 +214,16 @@ def _confirmation(db: sqlite3.Connection, session: str, tool: str, digest: str, 
         "SELECT COUNT(*), COUNT(CASE WHEN session=? THEN 1 END) FROM local_confirmations", (session,),
     ).fetchone()
     if total >= MAX_CONFIRMATIONS or current >= SESSION_CONFIRMATIONS:
-        return "queue_full", ""
+        return "confirmation_queue_full", ""
     token = secrets.token_hex(12)
     db.execute("INSERT INTO local_confirmations VALUES (?,?,?,?,?,0)", (token, session, tool, digest, now + CONFIRM_TTL))
     return "confirmation_required", token
 
 
-def _capacity(db: sqlite3.Connection, session: str, fingerprint: str, effect: str, now: float) -> str:
+def _capacity(
+    db: sqlite3.Connection, session: str, fingerprint: str, effect: str, now: float,
+    legacy: Iterable[str],
+) -> str:
     count, current = db.execute(
         "SELECT COUNT(*), SUM(session=?) FROM local_operations WHERE outcome='sent'", (session,),
     ).fetchone()
@@ -215,9 +231,15 @@ def _capacity(db: sqlite3.Connection, session: str, fingerprint: str, effect: st
         return "concurrency"
     if fingerprint:
         if effect == "write" and db.execute(
-            "SELECT 1 FROM local_operations WHERE fingerprint=? AND outcome IN ('sent','unknown')", (fingerprint,),
+            "SELECT 1 FROM local_operations WHERE outcome IN ('sent','unknown') AND effect='write' LIMIT 1",
         ).fetchone():
-            return "duplicate"
+            for key in chain((fingerprint,), legacy):
+                if type(key) is not str or not catalog.DIGEST.fullmatch(key):
+                    raise ValueError("invalid_fingerprint")
+                if db.execute(
+                    "SELECT 1 FROM local_operations WHERE fingerprint=? AND outcome IN ('sent','unknown')", (key,),
+                ).fetchone():
+                    return "duplicate"
         failures = db.execute(
             """SELECT COUNT(*) FROM local_operations
                WHERE fingerprint=? AND started>? AND outcome='error'""", (fingerprint, now - 60),
@@ -229,6 +251,7 @@ def _capacity(db: sqlite3.Connection, session: str, fingerprint: str, effect: st
 
 def local_send(
     home: Path, session: str, tool: str, effect: str, *, confirmation: str = "", fingerprint: str = "",
+    binding: tuple[Path, str] | None = None, legacy_fingerprints: Iterable[str] = (),
 ) -> str:
     """Commit an opaque receipt before transport. No retries on an uncertain write."""
     for value in (confirmation, fingerprint):
@@ -238,9 +261,9 @@ def local_send(
         raise ValueError("policy")
     with transaction(home) as db:
         now = time.time()
-        owner = _identity(db, session, bound_manifest(db), now)
+        owner = _admission(db, session, now, binding)
         maintain_local(db, now)
-        reason = _guard(db, owner, tool, effect) or _capacity(db, session, fingerprint, effect, now)
+        reason = _guard(db, owner, tool, effect) or _capacity(db, session, fingerprint, effect, now, legacy_fingerprints)
         request = ""
         if not reason and confirmation:
             reason, request = _confirmation(db, session, tool, confirmation, now)

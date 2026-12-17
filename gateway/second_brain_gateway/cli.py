@@ -17,7 +17,6 @@ from . import wire
 from .bundle import Bundle, Json, installed, pin, prepare, read, read_only_conflict, write_new
 from .defaults import VERSION, defaults
 from .draft import draft
-from .effects import requires_approval
 from .installation import doctor
 from .policy import Profile, compact, digest
 from .runtime import Runtime
@@ -98,10 +97,10 @@ def cases(bundle: Bundle, environment: str, data: Json) -> Json:
         verdict, reason = "allow", ""
         extras: Json = {}
         try:
-            effect = bundle.check(environment, case["tool"], case["arguments"])
+            effect, approval = bundle.decision(environment, case["tool"], case["arguments"])
             if bundle.local is not None:
                 extras["effect"] = effect
-                extras["approvalRequired"] = effect == "write" and requires_approval(case["tool"], case["arguments"])
+                extras["approvalRequired"] = approval
         except ValueError as exc:
             verdict = "deny"
             reason = str(exc) if str(exc) in {"scope", "window", "rows", "arguments", "schema", "query"} else "policy"

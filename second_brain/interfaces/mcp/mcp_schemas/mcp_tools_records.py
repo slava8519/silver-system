@@ -101,5 +101,8 @@ def tool_record_lifecycle() -> dict[str, Any]:
                 "request_id": {"type": "string"},
             },
             "required": ["action"],
+            "if": {"properties": {"action": {"const": "delete"}}},
+            "then": {"required": ["id", "revision"], "properties": {
+                "id": {"pattern": r"\S"}, "revision": {"pattern": r"\S"}}},
         },
     }

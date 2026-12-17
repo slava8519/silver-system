@@ -51,21 +51,32 @@ def compact_project_updates(payload: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _period_event(event: Mapping[str, Any], text_len: int = 300) -> dict[str, Any]:
+    fields = ("factId", "recordId", "recordType", "recordTitle", "path", "line", "entryId", "archiveId", *_ATTRIBUTION)
+    row = {k: event[k] for k in fields if event.get(k) is not None}
+    row["date"] = event.get("date")
+    row["text"] = clip_text(event.get("text"), text_len)
+    if event.get("sources"):
+        row["sources"] = compact_entry_sources(event, include_identity=True)
+    return row
+
+
+def _project_effects(event: Mapping[str, Any], text_len: int) -> list[dict[str, Any]]:
+    return [
+        {**_period_event(effect, text_len), "directionId": effect["directionId"], "directionTitle": effect["directionTitle"]}
+        for effect in event["effects"]
+    ]
+
+
 def compact_period_events(payload: Mapping[str, Any]) -> dict[str, Any]:
     """Eliminate duplicate items/groups in period_events and shrink per-event source quotes."""
     groups = []
     for grp in payload.get("groups", ()):
         c_events = []
-        for ev in grp.get("events", ()):
-            row = {
-                k: ev[k]
-                for k in ("recordId", "recordType", "recordTitle", "date", "path", "line", "entryId", "archiveId", *_ATTRIBUTION)
-                if k in ev and ev[k] is not None
-            }
-            row["date"] = ev.get("date")
-            row["text"] = clip_text(ev.get("text"), 300)
-            if ev.get("sources"):
-                row["sources"] = compact_entry_sources(ev, include_identity=True)
+        for event in grp.get("events", ()):
+            row = _period_event(event)
+            if event.get("effects"):
+                row["effects"] = _project_effects(event, 300)
             c_events.append(row)
         c_desk = []
         for dk in grp.get("desk", ()):
@@ -144,6 +155,8 @@ def compact_unpackaged_activity(payload: Mapping[str, Any]) -> dict[str, Any]:
         row["text"] = clip_text(item.get("text"), 220)
         if item.get("sources"):
             row["sources"] = compact_entry_sources(item)
+        if item.get("effects"):
+            row["effects"] = _project_effects(item, 220)
         items.append(row)
     out["items"] = items
     out["openDesk"] = [

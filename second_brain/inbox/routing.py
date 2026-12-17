@@ -298,7 +298,7 @@ class Routing:
         allow_summary = "summary" in rule["project_fields"]
         body, state, brief_change, entries_state = prepare_inbox_update(
             self.root, path, record, source=refs[0], additional_sources=refs[1:], date=date,
-            date_basis=date_info.get("dateEvidence"), text=text,
+            date_basis=date_info.get("dateEvidence"), text=text, distinct="fact_key" in action,
             reported_on=date_info.get("reportedOn"), reported_basis=date_info.get("reportedEvidence"),
             summary=summary if allow_summary else None,
         )
@@ -365,7 +365,7 @@ class Routing:
             body, state, brief_change, entries_state = prepare_inbox_update(
                 self.root, path, record, source=refs[0], additional_sources=refs[1:], date=date,
                 reported_on=date_info.get("reportedOn"), reported_basis=date_info.get("reportedEvidence"),
-                date_basis=date_info.get("dateEvidence"), text=text,
+                date_basis=date_info.get("dateEvidence"), text=text, distinct="fact_key" in action,
                 summary=summary if allow_summary else None,
             )
             if summary and not allow_summary:

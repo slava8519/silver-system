@@ -15,6 +15,7 @@ from ...core import api as brief
 def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     capture_text = commands.add_parser("inbox-text", help="сохранить текст из stdin во входящие")
     capture_text.add_argument("--title", help="название заметки")
+    capture_text.add_argument("--request-id", help="постоянный ключ одного поступления текста")
     capture_file = commands.add_parser("inbox-file", help="скопировать локальный файл во входящие")
     capture_file.add_argument("file", type=Path, help="путь к файлу")
     inbox = commands.add_parser("inbox", help="перечислить тексты и вложения во входящих")
@@ -96,23 +97,28 @@ def _page_options(parser: ArgumentParser) -> None:
     parser.add_argument("--offset", type=brief.offset, default=0)
 
 
-def excerpt_page(root: Path, page: dict[str, Any], column: int) -> dict[str, Any]:
+def excerpt_page(
+    root: Path, page: dict[str, Any], column: int, *, excerpt_length: int | None = brief.EXCERPT_LENGTH,
+) -> dict[str, Any]:
+    """Redact before slicing. Only CLI excerpts have a fixed character limit."""
     from ...search.api import PRIVATE_MARKER, private_source_lines
 
     if column < 1:
         raise ValueError("Нумерация символов начинается с 1.")
-    offset = column - 1
     protected = private_source_lines(root, page["revision"])
-    for line in page["lines"]:
+    for index, line in enumerate(page["lines"]):
         if line["n"] in protected:
             line.update(text=PRIVATE_MARKER, redacted=True)
             continue
         text = line["text"]
-        line["text"] = text[offset:offset + brief.EXCERPT_LENGTH]
+        # A continuation concerns this row only. Never strip the next row's prefix.
+        offset = 0 if index else column - 1
+        end = len(text) if excerpt_length is None else offset + excerpt_length
+        line["text"] = text[offset:end]
         if offset:
             line["column"] = column
-        if len(text) > offset + brief.EXCERPT_LENGTH:
-            line["nextColumn"] = column + brief.EXCERPT_LENGTH
+        if len(text) > end:
+            line["nextColumn"] = end + 1
     return page
 
 
@@ -144,7 +150,7 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
         raw = sys.stdin.buffer.read(MAX_TEXT_BYTES + 1)
         if len(raw) > MAX_TEXT_BYTES:
             raise ValueError("Максимальный размер текста — 1 МиБ.")
-        return Capture(root).save_text(raw.decode("utf-8"), args.title)
+        return Capture(root).save_text(raw.decode("utf-8"), args.title, request_id=args.request_id)
     if args.command == "inbox-file":
         return import_file(root, args.file, allow_inbox=True)
     if args.command in {"inbox-new", "inbox-rules", "inbox-rule", "inbox-triage", "inbox-apply", "inbox-resolve"}:

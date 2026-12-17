@@ -7,6 +7,7 @@ import re
 
 from ..core import state_store, storage
 from ..core.types import Record
+from ..project_records.api import redact_card
 from . import project_updates
 
 
@@ -52,7 +53,7 @@ class CardReader:
                 if target:
                     _, owner, number = target
                     if owner["type"] in ARCHIVE_TYPES:
-                        return {**owner, "type": "markdown", "resolvedLine": number}
+                        return {**redact_card(self.root, owner), "type": "markdown", "resolvedLine": number}
                     result["resolvedLine"] = number
             try:
                 updates = project_updates.read_record_updates(self.root, path, record, limit=3, include_archived=not current)
@@ -73,7 +74,10 @@ class CardReader:
                     covered.update(range(entry["line"], entry.get("end", entry["line"]) + 1))
                 lines = enumerate(record["body"].splitlines(keepends=True), record["body_start"])
                 result["displayBody"] = "".join(line for number, line in lines if number not in covered)
-        result.update(body=record["body"], body_start=record["body_start"], raw=record["raw"])
+        view = redact_card(self.root, record)
+        if view.get("restricted"):
+            result["restricted"] = True
+        result.update(body=view["body"], body_start=record["body_start"], raw=view["raw"])
         return result
 
     def get_record(self, record_id: str, *, current: bool = False, line: int | None = None,

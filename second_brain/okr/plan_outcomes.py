@@ -13,6 +13,7 @@ from typing import Any, Iterator, Mapping
 from ..core import evidence, state_store, storage
 from ..core.entry_dates import validate_due
 from ..people.visibility_api import require_shared_sources
+from .okr_core import observation_reference, protect_evidence_text
 
 Row = dict[str, Any]
 _FIELDS = {"mode", "due", "dueQuarter", "completed", "confirmedOnTime", "reason", "changedOn", "actor", "sources"}
@@ -201,13 +202,6 @@ def outcome_events(root: Path, plan_id: str) -> dict[str, list[Row]]:
     return raw
 
 
-def _reference(root: Path, source: Mapping[str, Any], records: dict[Path, Any]) -> Row:
-    try:
-        return dict(evidence.resolve_source(root, source, allow_originals=True, records=records))
-    except (OSError, ValueError, storage.ConflictError):
-        return {**source, "unavailable": True}
-
-
 def _refinement(previous: Row, event: Row) -> bool:
     # Setting an exact day inside the promised quarter clarifies the same
     # delivery window. Preserve any earlier transfer into that quarter.
@@ -238,7 +232,9 @@ def project_outcome(root: Path, entries: list[Row]) -> Row:
             moved = bool(previous.get("due") or previous.get("dueQuarter"))
             shift = {"previousDue": previous.get("due"), "previousQuarter": previous.get("dueQuarter"),
                      "dueChangedOn": event["changedOn"] if moved else None, "dueReason": event["reason"] if moved else None}
-        history.append({**event, **shift, "sources": [_reference(root, s, records) for s in event["sources"]]})
+        refs = [observation_reference(root, s, records=records) for s in event["sources"]]
+        history.append(protect_evidence_text({**event, **shift, "sources": refs}))
+        shift["dueReason"] = history[-1]["dueReason"]
         previous = effective_outcome(history[-1])
         if previous.get("evidenceUnavailable"):
             shift = {key: None for key in shift}

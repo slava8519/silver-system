@@ -163,6 +163,7 @@ def tool_inbox_manage(
         captured_text: dict[str, Any] = Capture(root).save_text(
             require_str(args, "text"),
             optional_str(args, "title"),
+            request_id=require_str(args, "request_id") if "request_id" in args else None,
         )
         return captured_text
     if action == "capture_file":
@@ -199,7 +200,10 @@ def tool_inbox_manage(
             source_id = pick_id(args, "source_id", "id")
             read = svc.remaining if optional_bool(args, "remaining", False) else svc.original
             page = read(source_id, start, limit)
-        return mcp_plan_budgets.budget_inbox_excerpt(intake_cli.excerpt_page(root, page, column), max_chars=budget)
+        if column > 1 and (not page["lines"] or page["lines"][0]["n"] != start):
+            raise ValueError("Для продолжения укажите start исходной строки и её nextColumn.")
+        visible = intake_cli.excerpt_page(root, page, column, excerpt_length=None)
+        return mcp_plan_budgets.budget_inbox_excerpt(visible, max_chars=budget)
     if action in ("prepare_chunk", "apply_chunk"):
         return inbox_chunk_action(root, action, args, budget=budget)
     if action in ("process", "apply", "save_rule"):

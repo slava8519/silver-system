@@ -248,6 +248,9 @@ def tool_report_manage(root: Path, args: dict[str, Any], *, default_compact: boo
             limit=limit,
             offset=offset,
         )
+        if optional_bool(args, "include_quotes", False):
+            # Use the same fully checked sources as the legacy full response, once per group.
+            return {key: value for key, value in res.items() if key != "items"}
         if compact:
             compacted_events: dict[str, Any] = mcp_compact.compact_period_events(res)
             return compacted_events

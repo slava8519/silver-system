@@ -145,30 +145,11 @@ def okr_show(
 
 
 def okr_criterion_show(service: Any, args: dict[str, Any], *, limit: int, offset: int) -> dict[str, Any]:
-    card = service.show(pick_id(args, "id", "result_id"))
-    criterion_id = require_str(args, "criterion_id")
-    item = next((c for c in card["criteria"] if c["id"] == criterion_id), None)
-    if item is None:
-        raise FileNotFoundError("Критерий не найден в указанном КР.")
-    detail: dict[str, Any] = {
-        "id": card["id"],
-        "path": card["path"],
-        "revision": card["revision"],
-        "criterion": okr_cli.criterion_summary(item),
-        **okr_cli.assessment_summary(card),
-    }
-    history_kind = optional_str(args, "history")
-    if history_kind is not None:
-        field_map = {
-            "measurements": "history",
-            "baselines": "baselineHistory",
-            "targets": "targetHistory",
-            "resolutions": "resolutionHistory",
-        }
-        if history_kind not in field_map:
-            raise ValueError("Parameter 'history' must be 'measurements', 'baselines', 'targets', or 'resolutions'.")
-        detail.update(core.page(reversed(item[field_map[history_kind]]), limit, offset))
-    return detail
+    answer: dict[str, Any] = service.criterion_page(
+        pick_id(args, "id", "result_id"), require_str(args, "criterion_id"),
+        history=optional_str(args, "history"), limit=limit, offset=offset,
+    )
+    return answer
 
 
 def okr_criterion_action(service: Any, action: str, args: dict[str, Any]) -> dict[str, Any]:

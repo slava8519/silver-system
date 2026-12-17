@@ -182,6 +182,8 @@ def tool_task_manage() -> dict[str, Any]:
         "name": "task_manage",
         "description": (
             "Create tasks, schedule dates, link dependencies, preview forecasts, update readiness and edit Gantt rows. "
+            "After a manual percentage, use readiness with actor=ai, kind=estimate, reason, event date and "
+            "the exact primary original source of a new work event on this task. No owner_confirmed. "
             "create requires title and writes immediately. For add_to_plan supply plan_id, task_id and revision "
             "from the TARGET plan, after checking existing membership. Stop on conflict. "
             "For schedule, send id, field and value without revision to preview. "

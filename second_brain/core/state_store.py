@@ -42,6 +42,7 @@ BUCKETS = {
     "team": "teams",
     "owner": "owner",
     "receipt": "receipts",
+    "capture": "arrivals",
     "preference": "preferences",
 }
 ARCHIVE_BUCKETS = {
@@ -168,7 +169,15 @@ def parse_state(
             raise ValueError("id mismatch")
         if path.name != filename_for(entity_id):
             raise ValueError("filename mismatch")
-    except (UnicodeDecodeError, ValueError, TypeError) as error:
+        if kind == "capture":
+            for key in ("id", "intent", "revision"):
+                if not isinstance(data.get(key), str) or not re.fullmatch(r"[a-f0-9]{64}", data[key]):
+                    raise ValueError("invalid arrival receipt")
+            saved = Path(data["path"])
+            if not ((saved.parent == Path("Inbox") and saved.suffix == ".md")
+                    or (saved.parent == Path("Sources/Originals") and saved.stem == data["revision"])):
+                raise ValueError("invalid capture path")
+    except (UnicodeDecodeError, ValueError, TypeError, KeyError) as error:
         raise storage.ConflictError(f"Проверьте файл структурированного состояния: {rel}") from error
     return cast(StateDocument, data)
 
@@ -319,7 +328,7 @@ def apply_revision(root: str | Path | None, record: Record, *, state_bytes: Any 
     return record
 
 
-def iter_state_files(root: Path, kind: str | None = None) -> Iterator[tuple[str, Path]]:
+def iter_state_files(root: Path, kind: str | None = None, *, include_captures: bool = True) -> Iterator[tuple[str, Path]]:
     """Scan ordinary state. Only an explicit preference scan may see the owner's settings.
 
     In particular, link rewrites on rename must never rewrite an approved
@@ -333,6 +342,8 @@ def iter_state_files(root: Path, kind: str | None = None) -> Iterator[tuple[str,
     else:
         buckets = [(k, bucket) for k, bucket in BUCKETS.items() if k != "preference"]
     for item_kind, bucket in buckets:
+        if item_kind == "capture" and not include_captures:
+            continue
         folder = base / bucket
         if not folder.is_dir() or folder.is_symlink():
             continue

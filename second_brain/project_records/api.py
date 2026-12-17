@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .visibility import checked_body as checked_body, redact_card as redact_card, visible_originals as visible_originals
 from .membership import (
     PROJECTS_MARKERS as PROJECTS_MARKERS,
     PROJECTS_HEADING as PROJECTS_HEADING,
@@ -27,6 +28,7 @@ from .project_updates import (
     brief_history as brief_history,
     has_brief_history as has_brief_history,
     next_brief_history as next_brief_history,
+    resolve_event_source as resolve_event_source,
     verify_source as verify_source,
     current_brief as current_brief,
     append_field_change as append_field_change,

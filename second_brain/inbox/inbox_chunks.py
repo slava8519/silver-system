@@ -370,6 +370,7 @@ def prepare_chunk(
             "directionFilter": direction,
             "includeKrs": include_krs,
             "window": [window_data["win_start"], window_data["win_end"]],
+            "partialLine": next((row["n"] for row in response["lines"] if row.get("nextColumn")), None),
             "totalLines": total_lines,
             "markdown": target["is_markdown"],
             **catalog_maps,
@@ -406,6 +407,16 @@ def apply_chunk(
         changed_incoming_msg="Входящий файл изменился после prepare_chunk. Вызовите prepare_chunk заново.",
     )
     expanded = inbox_chunk_plan.expand_chunk_plan(session, lines, actions, suggestions)
+    # Older sessions did not persist the cursor. Never auto-complete an
+    # unverified final row, including a partial row after a gap.
+    partial = session.get("partialLine", win_end)
+    if partial is not None and not any(action.get("line") == partial for action in expanded["expanded_actions"]):
+        if "partialLine" not in session:
+            raise ValueError("Старое окно без сведений о конце строки. Повторите prepare_chunk.")
+        raise ValueError(
+            f"Строка {partial} показана не полностью. Дочитайте её через read с start={partial}, "
+            "column=nextColumn и limit=1, затем задайте явное действие для строки или запросите полное окно."
+        )
 
     batch_result = batch.Batch(root).apply({
         "path": session["path"],

@@ -9,6 +9,7 @@ import stat
 from typing import Iterator, NamedTuple
 
 from ..core import archive_reader, state_store, storage
+from ..core.originals import PendingArrivals
 
 StateStamps = dict[tuple[str, str], str]
 _MD = frozenset({".md"})
@@ -79,7 +80,7 @@ def _states(root: Path, base: str, buckets: dict[str, str]) -> StateStamps:
         return result
     for kind, bucket in buckets.items():
         # Receipts are not indexed, but determine the visibility of source lines.
-        if kind in {"owner", "preference"}:
+        if kind in {"owner", "preference", "capture"}:
             continue
         folder = directory / bucket
         if folder.is_symlink() or not folder.is_dir():
@@ -126,7 +127,10 @@ def manifest(root: Path) -> Manifest:
     _receipt_stamps(root, states)
     archived = _states(root, state_store.ARCHIVE_STATE_DIR, state_store.ARCHIVE_BUCKETS)
     files: dict[str, str] = {}
+    pending = PendingArrivals(root)
     for path, current in _vault_files(root):
+        if path in pending:
+            continue
         relative = path.relative_to(root).as_posix()
         if archive_reader.archive_path(relative):
             key = state_store.filename_for(archive_reader.archive_state_key(relative))

@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from pathlib import Path
 from typing import Any
 
 from ..people.visibility_api import require_shared_sources
 from ..core.event_calendar import remap_event_basis
-from ..core import evidence, state_store, storage
+from ..core import evidence, linked_facts, state_store, storage
+from ..core.linked_facts import marker as event_marker
 from ..core.project_layout import MAX_STREAM_SOURCES
 from ..core.text_utils import require_line
 from ..planning.api import Gantt, GanttGroups, group_card_id, validate_due, work_events
@@ -29,24 +28,14 @@ def _entry_id(row: dict[str, Any]) -> str | None:
 
 def _same_source(a: dict[str, Any], b: dict[str, Any]) -> bool:
     return (a.get("available", True) and not a.get("unavailable")
-            and all(a.get(key) == b.get(key) for key in ("id", "ref", "quote")))
+            and b.get("available", True) and not b.get("unavailable")
+            and evidence.source_identity(a) == evidence.source_identity(b))
 
 
 def _matches(row: dict[str, Any], text: str, fact: dict[str, Any]) -> bool:
     sources = fact["sources"] if fact.get("same_as") is True else fact["sources"][:1]
     return (not row.get("deleted") and row["text"] == text
             and any(_same_source(source, cited) for source in row["sources"] for cited in sources))
-
-
-def _marker(event: dict[str, Any]) -> dict[str, Any]:
-    # File renames and shifted line numbers preserve the stable ID and passage fingerprint.
-    refs = [[source.get(k) for k in ("id", "ref", "quote", "section")] for source in event["sources"]]
-    data = [event["text"], event.get("date"), event.get("author"), refs]
-    if event.get("dateEvidence"):
-        data.append(event["dateEvidence"])
-    if event.get("reportedOn"):
-        data.extend((event["reportedOn"], event.get("reportedEvidence")))
-    return {"entry": _entry_id(event), "digest": hashlib.sha256(json.dumps(data).encode()).hexdigest()}
 
 
 def _verified(root: Path, fact: dict[str, Any]) -> dict[str, Any]:
@@ -120,36 +109,32 @@ class _Card:
                 data.update(reported_on=fact["reported_on"], reported_basis=fact.get("reported_basis"))
         if entry_id:
             data["entryId"] = entry_id
+        distinct = field == "latest" and entry_id is None
         if self.stream:
             if field == "latest":
                 data["field"] = "event"
-            saved = streams.write_update(self.root, self.id, **data)
+            saved = streams.write_update(self.root, self.id, distinct=distinct, **data)
         elif self.kind == "task":
-            saved = Gantt(self.root).edit({**data, "id": self.id})
+            saved = Gantt(self.root).edit({**data, "id": self.id}, distinct=distinct)
         else:
-            saved = GanttGroups(self.root).edit(self.plan, self.kind, self.id, data)
+            saved = GanttGroups(self.root).edit(self.plan, self.kind, self.id, data, distinct=distinct)
         current = self.read()
         if current["id"] != self.id or current["revision"] != saved["revision"]:
             raise _FailedCheck("После записи изменилась версия карточки.")
         return current
 
     def markers(self) -> dict[str, Any]:
-        present, markers = state_store.get_domain(self.root, self.state_kind, self.state_id, "linkedFacts")
-        if not present:
-            return {}
-        if not isinstance(markers, dict) or not all(
-            isinstance(value, dict) and value.get("entry") and value.get("digest") for value in markers.values()
-        ):
-            raise storage.ConflictError("Проверьте соответствие фактов событиям карточки.")
-        return markers
+        return linked_facts.bindings(self.root, self.state_kind, self.state_id)
 
     def reserve(self, fact_id: str, event: dict[str, Any]) -> dict[str, Any]:
         identifier = _entry_id(event)
         if not identifier:
             raise _FailedCheck("Не удалось подтвердить ID нового события.")
-        marker = _marker(event)
-        state_store.write_domain(self.root, self.state_kind, self.state_id, "linkedFacts",
-                                 {**self.markers(), fact_id: marker})
+        marker = event_marker(event)
+        links = self.markers()
+        if any(link["entry"] == identifier and key != fact_id for key, link in links.items()):
+            raise storage.ConflictError("Запись уже относится к другому факту. Сверьте оригинал.")
+        state_store.write_domain(self.root, self.state_kind, self.state_id, "linkedFacts", {**links, fact_id: marker})
         row = self.read()
         if self.markers().get(fact_id) != marker or not any(
             _entry_id(entry) == identifier and entry == event for entry in row["latest"]
@@ -209,10 +194,12 @@ class _Card:
 def _locate(
     card: _Card, row: dict[str, Any], fact: dict[str, Any], text: str, *, origin: bool = False,
 ) -> dict[str, Any] | None:
-    reserved = None if origin else card.markers().get(fact["fact_id"])
+    links = card.markers()
+    reserved = None if origin else links.get(fact["fact_id"])
+    claimed = {link["entry"] for key, link in links.items() if key != fact["fact_id"]}
     matches: list[dict[str, Any]] = [
         event for event in row["latest"]
-        if (_entry_id(event) == reserved["entry"] if reserved else _matches(event, text, fact))
+        if _entry_id(event) not in claimed and (_entry_id(event) == reserved["entry"] if reserved else _matches(event, text, fact))
     ]
     if origin and fact.get("origin_entry_id"):
         matches = [event for event in matches if _entry_id(event) == fact["origin_entry_id"]]
@@ -223,7 +210,7 @@ def _locate(
     event = matches[0]
     if event.get("splitParts"):
         raise storage.ConflictError("Событие разделено. Обновляйте его отдельные части.")
-    if reserved and (event.get("manual") or event.get("deleted") or _marker(event) != reserved
+    if reserved and (event.get("manual") or event.get("deleted") or event_marker(event) != reserved
                      or fact.get("same_as") is not True and not _matches(event, text, fact)):
         raise storage.ConflictError("Сохранённое событие изменено. Проверьте историю.")
     if reserved or origin:
@@ -290,7 +277,8 @@ def _visible(card: _Card, fact: dict[str, Any], text: str) -> bool:
     offset = 0
     while True:
         page = work_events(card.root, card.plan, card.kind, card.id, limit=100, offset=offset)
-        if any(_matches(entry, text, fact) for entry in page["items"]):
+        if any(_matches({**entry, **effect}, text, fact)
+               for entry in page["items"] for effect in entry.get("effects", [{}])):
             return True
         if not page["truncated"]:
             return False
@@ -298,18 +286,19 @@ def _visible(card: _Card, fact: dict[str, Any], text: str) -> bool:
 
 
 def _permissions(root: Path, target: dict[str, Any], rule: dict[str, Any]) -> list[str]:
-    if "contextProjectId" not in target:
+    if "targetDirectionId" not in target:
         scope = "project_fields" if target["kind"] == "project" or target.get("project") else "direction_fields"
         return list(rule[scope])
     directions = list(storage.record_headers(root, ("direction",), {target["targetDirectionId"]}))
     if len(directions) != 1:
-        raise ValueError("Проверьте направление КР.")
+        raise ValueError("Проверьте направление адресата.")
     destination = Routing(root).rule(directions[0])
     if destination.get("error"):
         raise ValueError(destination["error"])
-    allowed = [field for field in rule["project_fields"] if field in destination["direction_fields"]]
+    fields = "direction_fields" if "contextProjectId" in target else "project_fields"
+    allowed = [field for field in rule["project_fields"] if field in destination[fields]]
     if "event" not in allowed:
-        raise ValueError("Проверьте разрешение на события в правилах исходного проекта и направления КР.")
+        raise ValueError("Проверьте разрешение на события в правилах обоих направлений.")
     return allowed
 
 
@@ -319,8 +308,7 @@ def _sync(
 ) -> dict[str, Any]:
     members = routes.resolve(target)
     result = {**identity(target), "history": "existing", "summary": "unchanged"}
-    if "contextProjectId" in target:
-        result.update(contextProjectId=target["contextProjectId"], targetDirectionId=target["targetDirectionId"])
+    result.update({k: target[k] for k in ("contextProjectId", "targetDirectionId") if k in target})
     if target.get("closed"):
         return {**result, "history": "closed"}
     card = _Card(root, target)
@@ -344,6 +332,11 @@ def _sync(
             result.update(sources_added=len(extra), revision=row["revision"])
         return {**result, "entry_id": _entry_id(event)}
     if origin and event:
+        if (routes.shared or fact.get("keyed")) and card.markers().get(fact["fact_id"]) != event_marker(event):
+            if event.get("manual") or event.get("protected") or event.get("author") != "ai":
+                raise storage.ConflictError("Проверьте исходное событие после ручной правки.")
+            row = card.reserve(fact["fact_id"], event)
+            result.update(revision=row["revision"])
         # A normal Inbox step has already made its own summary decision. Only a
         # reviewed correction may supply another summary for that exact event.
         if fact.get("recovering") is True and target.get("summary") and event.get("field") == "event":
@@ -369,6 +362,8 @@ def _sync(
     if not event and linked:
         result["history"] = "linked"
     elif not event:
+        if (card.id in routes.shared or target.get("project") in routes.shared) and not target.get("text"):
+            raise ValueError("Опишите последствие факта для нового адресата в text.")
         row = card.edit(row, fact, "latest", text)
         event = _locate(card, row, fact, text)
         if (not event or event["date"] != fact["date"] or event.get("reportedOn") != fact.get("reported_on")
@@ -385,7 +380,7 @@ def _sync(
         result.update(sources_added=len(additional))
     if event:
         if _entry_id(event) and not event.get("manual") and not event.get("protected") and event.get("author") == "ai":
-            if card.markers().get(fact["fact_id"]) != _marker(event):
+            if card.markers().get(fact["fact_id"]) != event_marker(event):
                 row = card.reserve(fact["fact_id"], event)
                 result.update(revision=row["revision"])
         result["entry_id"] = _entry_id(event)

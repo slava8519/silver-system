@@ -33,6 +33,7 @@ from .gantt_group_cards import row_tasks as row_tasks
 from .gantt_group_cards import work_events as work_events
 from .gantt_groups import GanttGroups as GanttGroups
 from .gantt_report import GanttReport as GanttReport, report_integrity as report_integrity
+from .gantt_report import redact_gantt_report as redact_gantt_report
 from .offplan_gantt import OffplanGantt as OffplanGantt
 from .plan_core import FOLDERS as FOLDERS
 from .plan_core import TASK_SCALARS as TASK_SCALARS
@@ -64,6 +65,7 @@ from .schedule import payload_hash as payload_hash
 from .schedule import read_entries as read_schedule_entries
 from .schedule import resolved_history as resolved_history
 from .schedule import schedule_history as schedule_history
+from .task_visibility import redact_task as redact_task
 from .task_history import dated_change as dated_change
 from .task_history import task_date_history as task_date_history
 
@@ -84,6 +86,7 @@ __all__ = [
     "GanttFeedback",
     "GanttGroups",
     "GanttReport",
+    "redact_gantt_report",
     "report_integrity",
     "OffplanGantt",
     "PARENT_MARKER",
@@ -121,6 +124,7 @@ __all__ = [
     "predecessor_section",
     "project_predecessors",
     "read_gantt_entries",
+    "redact_task",
     "read_history",
     "read_schedule_entries",
     "refresh_planning",

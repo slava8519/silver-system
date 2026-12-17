@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 from urllib.parse import unquote
+from unittest.mock import patch
 
 from second_brain.core import state_store, storage
 from second_brain.reports import api as reports
@@ -68,6 +69,17 @@ class ReportCollections(ReportsFixture):
         self.assertEqual(reports.list_issues(self.root)["total"], 7)
         self.assertEqual(vault.check_vault(self.root, links=True)["status"], "ok")
         self.assertEqual(vault.check_vault(self.root)["status"], "ok")
+
+    def test_series_validates_request_without_allocating_a_one_off_id(self) -> None:
+        series = self.series()
+        with patch("second_brain.reports.report_writes.request_identity", side_effect=AssertionError):
+            period = (series, "2026-11-02", "2026-11-08")
+            with self.unchanged(), self.assertRaises(ValueError):
+                self.period(*period, request_id=" ")
+            first = self.period(*period, request_id=None)
+            again = self.period(*period, request_id="review")
+            self.assertEqual(first["id"], again["id"])
+            self.assertTrue(again["replayed"])
 
     def test_named_folder_source_edit_and_tamper_detection(self) -> None:
         series = self.series()

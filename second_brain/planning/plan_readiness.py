@@ -11,7 +11,7 @@ from ..core import project_layout
 from .cycles import closed_metadata, frozen_rows
 from .gantt_core import changes_for, row_fields
 from .gantt_feedback import pending_task
-from ..okr.api import current_readiness
+from ..okr.api import current_readiness, visible_snapshot
 from .planning import Planning
 
 
@@ -165,7 +165,7 @@ def plan_readiness(
             frozen = frozen_rows(plan, closed)
             plan_total = total = len(frozen)
             items = []
-            for task in frozen[offset:offset + limit]:
+            for task in visible_snapshot(planning.root, frozen[offset:offset + limit]):
                 row = _summary(task, task.get("readiness"))
                 row["snapshotLine"] = task["snapshotLine"]
                 items.append(row)

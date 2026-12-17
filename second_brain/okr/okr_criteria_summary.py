@@ -6,10 +6,10 @@ from decimal import Decimal, Inexact, localcontext
 from pathlib import Path
 from typing import Any, Mapping
 
-from ..core import evidence, storage
+from ..core import brief, storage
 from .metric_progress import rounded_progress
-from .okr_core import effective_history, latest_observation
-from .okr_criteria_events import read_criteria
+from .okr_core import effective_history, latest_observation, observation_reference, protect_evidence_text, read_ledger
+from .okr_criteria_events import Criteria, read_criteria
 
 
 def _plain(value: Decimal) -> str:
@@ -90,34 +90,24 @@ def _factual_progress(
         return _plain(rounded_progress(ratio, Decimal("0.01"), recurring=ctx.flags[Inexact]))
 
 
-def _resolve(root: Path, observation: Mapping[str, Any]) -> dict[str, Any]:
-    source: Mapping[str, Any]
-    try:
-        source = evidence.resolve_source(root, observation["source"])
-    except (ValueError, OSError):
-        source = {**observation["source"], "unavailable": True}
-    return {**observation, "source": source}
-
-
-def _resolve_resolution(root: Path, entry: Mapping[str, Any]) -> dict[str, Any]:
+def _resolve(root: Path, entry: Mapping[str, Any], records: dict[Path, Any]) -> dict[str, Any]:
     src = entry.get("source")
     if src is None:
         return dict(entry)
-    resolved: Mapping[str, Any]
-    try:
-        resolved = evidence.resolve_source(root, src, allow_originals=True)
-    except (ValueError, OSError):
-        resolved = {**src, "unavailable": True}
-    return {**entry, "source": resolved}
+    return protect_evidence_text({**entry, "source": observation_reference(root, src, records=records)})
 
 
 def summarize(
     root: Path, record: Mapping[str, Any], metric_history: list[dict[str, Any]], detailed: bool,
-    *, include_history: bool = False,
+    *, include_history: bool = False, records: dict[Path, Any] | None = None, criteria: Criteria | None = None,
 ) -> dict[str, Any]:
-    criteria, _ = read_criteria(record, root=root)
+    if records is None:
+        records = {}
+    if criteria is None:
+        criteria, _ = read_criteria(record, root=root)
     result = []
-    for c in criteria.values():
+    for definition in criteria.values():
+        c = dict(definition)
         c.pop("requestHash")
         for key in ("history", "baselineHistory"):
             if key == "history" and c["primary"]:
@@ -130,7 +120,7 @@ def summarize(
                     else:
                         latest = latest_observation(ordered)
                         ordered = [latest] if latest else []
-                c[key] = [_resolve(root, obs) for obs in ordered]
+                c[key] = [_resolve(root, obs, records) for obs in ordered]
         if c["primary"]:
             c["target"] = record.get("target")
             if c["unit"] != record["unit"]:
@@ -148,8 +138,12 @@ def summarize(
         c["factualProgress"] = _factual_progress(c, measure, c["baseline"])
         resolutions = c.get("resolutionHistory", [])
         if not detailed:
-            resolutions = effective_history(resolutions)
-        res_hist = [_resolve_resolution(root, r) for r in resolutions]
+            if include_history:
+                resolutions = effective_history(resolutions)
+            else:
+                last = latest_observation(resolutions)
+                resolutions = [last] if last else []
+        res_hist = [_resolve(root, r, records) for r in resolutions]
         latest_res = latest_observation(res_hist)
         if latest_res and latest_res["status"] == "measured":
             c["resolution"] = None
@@ -194,3 +188,42 @@ def summarize(
         "criteriaMet": all(values) if values and None not in values else None,
         "criteriaSummary": summary,
     }
+
+
+def criterion_page(
+    root: Path, path: Path, record: Mapping[str, Any], identifier: str, history: str | None, limit: int, offset: int,
+) -> dict[str, Any]:
+    """Validate all stored events, resolve current inputs and the requested page only."""
+    fields = {"measurements": "history", "baselines": "baselineHistory",
+              "targets": "targetHistory", "resolutions": "resolutionHistory"}
+    if history is not None and history not in fields:
+        raise ValueError("Parameter 'history' must be 'measurements', 'baselines', 'targets', or 'resolutions'.")
+    if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
+        raise ValueError("Укажите размер страницы 1–100 и неотрицательное смещение.")
+    criteria, _ = read_criteria(record, root=root)
+    if identifier not in criteria:
+        raise FileNotFoundError("Критерий не найден в указанном КР.")
+    rows, _ = read_ledger(record, root=root)
+    ledger = sorted((row for _, row in reversed(rows)), key=lambda row: row["date"])
+    records: dict[Path, Any] = {}
+    current = latest_observation(ledger)
+    metric = [_resolve(root, current, records)] if current else []
+    card = summarize(root, record, metric, False, criteria=criteria, records=records)
+    item = next(c for c in card["criteria"] if c["id"] == identifier)
+    brief.clip_fields(item, ("title", "unit"))
+    detail = {"id": record["id"], "path": path.relative_to(root).as_posix(), "revision": record["revision"],
+              "criterion": item, "criteriaMet": card["criteriaMet"], "criteriaTotal": len(criteria)}
+    if history:
+        field = fields[history]
+        selected = criteria[identifier]
+        events = ledger if selected["primary"] and field == "history" else selected[field]
+        if field in ("history", "baselineHistory"):
+            events = sorted(events, key=lambda row: row["date"])
+        page = brief.page(reversed(events), limit, offset)
+        # Reuse the current reading only for the exact same event on this page.
+        # Equal values from different samples must still verify their own source.
+        active = latest_observation(events) if field in ("history", "baselineHistory") else None
+        displayed = item["measurement" if field == "history" else "baseline"]
+        page["items"] = [displayed if entry is active else _resolve(root, entry, records) for entry in page["items"]]
+        detail.update(page)
+    return detail

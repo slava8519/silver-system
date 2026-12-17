@@ -3,20 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
-from typing import Optional, TypedDict, cast
+from typing import TypedDict, cast
 from datetime import date, datetime, timedelta, timezone
 import json
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from ..core import state_store, storage
-from ..project_records.api import archived_events
+from ..core import linked_facts, state_store, storage
+from ..project_records.api import archived_events, resolve_event_source
 from ..core import project_layout
 from ..core.types import Record
 from ..core.citations import line_ref
-from ..core.evidence import resolve_source, verify_sources
-from ..planning.api import TASK_SCALARS, Planning, changes_for, owner_basis, read_gantt_entries, schedule_history, source_keys, validate_due
+from ..core.evidence import verify_sources
+from ..planning.api import TASK_SCALARS, Planning, changes_for, closed_metadata, owner_basis, read_gantt_entries, schedule_history, source_keys, validate_due
 from ..core.plan_transaction import previous_versions
 
 
@@ -50,6 +50,7 @@ class WeeklyFact(WeeklyWarning, total=False):
     title: str
     taskId: str | None
     recordId: str
+    factId: str
     recordType: str
     directionId: str | None
     directionTitle: str | None
@@ -66,6 +67,8 @@ class WeeklyEvidence(TypedDict):
     start: str
     end: str
     timezone: str
+    eventCount: int
+    distinctFactCount: int | None
     facts: list[WeeklyFact]
     warnings: list[WeeklyWarning]
 
@@ -94,6 +97,7 @@ class Snapshot(TypedDict):
 
 
 class Event(TypedDict):
+    id: str
     date: str
     text: str
     sources: list[Mapping[str, object]]
@@ -111,7 +115,6 @@ class Change(TypedDict):
 
 Cutoff = tuple[datetime, bool]
 TaskLocation = tuple[Record, str]
-EventKey = tuple[Optional[str], str, str]
 
 
 def review_period(closed: datetime, start: str | None, end: str | None, timezone_name: str) -> tuple[str, str]:
@@ -203,7 +206,7 @@ def _as_of_events(record: Record, cutoff: Cutoff, unchanged: bool, start: str, e
         event = live.get(identifier)
         position = _recorded(event.get("updated"), cutoff, unchanged) if event else None
         if position is True and event:
-            yield {"date": event["date"], "text": event["text"], "sources": event["sources"]}
+            yield {"id": identifier, "date": event["date"], "text": event["text"], "sources": event["sources"]}
             continue
         history = histories.get(identifier, [])
         prior = following = None
@@ -218,7 +221,7 @@ def _as_of_events(record: Record, cutoff: Cutoff, unchanged: bool, start: str, e
         if (event and position is False and prior and following and prior["after"] == following["before"]
                 and prior["date"] == following["beforeDate"]
                 and source_keys(prior["sources"]) == source_keys(following["beforeSources"])):
-            yield {"date": prior["date"], "text": prior["after"], "sources": prior["sources"]}
+            yield {"id": identifier, "date": prior["date"], "text": prior["after"], "sources": prior["sources"]}
         elif (not event or position is None or prior or (following and following.get("before"))) and any(
                 start <= (change.get("date") or "") <= end for change in history):
             warnings.append(f'«{title}» — версию события при закрытии нужно сверить по истории карточки.')
@@ -226,7 +229,7 @@ def _as_of_events(record: Record, cutoff: Cutoff, unchanged: bool, start: str, e
 
 def _sources(root: Path, refs: Sequence[Mapping[str, object]]) -> list[WeeklySource]:
     # Resolved citations carry no planId/taskId. Those keys belong to snapshot rows.
-    return [cast(WeeklySource, {**resolve_source(root, ref, allow_originals=True), "kind": "source"})
+    return [cast(WeeklySource, {**resolve_event_source(root, ref, bind_section=False), "kind": "source"})
             for ref in refs]
 
 
@@ -279,7 +282,7 @@ def _state_reason_line(raw: bytes, revision: str) -> tuple[int, str] | None:
 
 
 def _events(row: SnapshotRow, current: TaskLocation | None, cutoff: Cutoff, start: str, end: str,
-            snapshot: WeeklyFact, root: Path, warnings: list[str]) -> Iterator[WeeklyFact]:
+            snapshot: WeeklyFact, root: Path, warnings: list[str], links: Mapping[str, Mapping[str, str]]) -> Iterator[WeeklyFact]:
     completion = row.get("completed")
     in_period = completion and start <= completion <= end
     title = snapshot["title"]
@@ -304,7 +307,14 @@ def _events(row: SnapshotRow, current: TaskLocation | None, cutoff: Cutoff, star
         except (ValueError, OSError):
             warnings.append(f'«{title}», {day} — исходная строка события требует сверки.')
             continue
-        yield finding(day, event["text"], sources)
+        fact = finding(day, event["text"], sources)
+        link = links.get(event["id"])
+        if link:
+            if linked_facts.closed_binding(event, link["factId"]) != link:
+                warnings.append(f'«{title}», {day} — запись отличается от версии при закрытии.')
+                continue
+            fact["factId"] = link["factId"]
+        yield fact
     if not in_period or not completion:
         return
     history = [change for change in schedule_history(record, path, root=root) if change["field"] == "completed"
@@ -321,9 +331,9 @@ def _events(row: SnapshotRow, current: TaskLocation | None, cutoff: Cutoff, star
             verify_sources(root, sources, completion_date=completion)
         completion_sources.extend(sources)
     except (ValueError, OSError):
+        # A manual reason can quote the unavailable original verbatim.
         warnings.append(f'«{title}» — исходная запись о завершении требует сверки.')
-        if not confirmed:
-            return
+        return
     if confirmed:
         number = change["line"]
         if number > 0:
@@ -352,7 +362,7 @@ def _events(row: SnapshotRow, current: TaskLocation | None, cutoff: Cutoff, star
 
 
 def _stream_card_events(root: Path, direction_ids: set[str], cutoff: Cutoff, start: str, end: str,
-                        seen_events: set[EventKey], warnings: list[WeeklyWarning]) -> list[WeeklyFact]:
+                        warnings: list[WeeklyWarning], links: Mapping[str, Mapping[str, Mapping[str, str]]]) -> list[WeeklyFact]:
     """Collect independently sourced direction and project events recorded before cycle closure."""
     if not direction_ids:
         return []
@@ -381,9 +391,6 @@ def _stream_card_events(root: Path, direction_ids: set[str], cutoff: Cutoff, sta
                 continue
             if _recorded(event.get("updated"), cutoff, unchanged=False) is not True:
                 continue
-            dedup_key = (dir_id, day, event["text"])
-            if dedup_key in seen_events:
-                continue
             try:
                 sources = _sources(root, event["sources"])
             except (ValueError, OSError):
@@ -393,8 +400,7 @@ def _stream_card_events(root: Path, direction_ids: set[str], cutoff: Cutoff, sta
                                  "line": event["line"], "href": f"/#record/{quote(record['id'], safe='')}?line={event['line']}"}],
                 })
                 continue
-            seen_events.add(dedup_key)
-            results.append({
+            fact: WeeklyFact = {
                 "kind": "event",
                 "taskId": None,
                 "recordId": record["id"],
@@ -405,7 +411,19 @@ def _stream_card_events(root: Path, direction_ids: set[str], cutoff: Cutoff, sta
                 "date": day,
                 "text": event["text"],
                 "sources": sources,
-            })
+            }
+            link = links.get(record["id"], {}).get(event.get("entryId", ""))
+            if link:
+                if (event.get("manual") or event.get("splitParts")
+                        or linked_facts.closed_binding(event, link["factId"]) != link):
+                    warnings.append({
+                        "text": f'«{record["title"]}», {day} — запись отличается от версии при закрытии.',
+                        "sources": [{"kind": "source", "path": path.relative_to(root).as_posix(), "line": event["line"],
+                                     "href": f"/#record/{quote(record['id'], safe='')}?line={event['line']}"}],
+                    })
+                    continue
+                fact["factId"] = link["factId"]
+            results.append(fact)
     results.sort(key=lambda item: (item["date"], item["recordType"] != "direction", item["title"].casefold()))
     return results
 
@@ -415,7 +433,11 @@ def build_weekly_evidence(root: Path | str, plan_id: str, *, start: str | None =
     """Use the frozen dates for state, event dates for inclusion, and close time as the knowledge cutoff."""
     planning = Planning(root)
     with storage.vault_lock(planning.root, write=False):
-        plan = planning.view(plan_id)
+        path, _, record, _ = planning.find("plan", plan_id)
+        plan = planning.plan_view(path, record)
+        # Read only the metadata that belongs to the validated seal, never today's links.
+        meta = closed_metadata(record) or {}
+        links = meta.get("eventLinks", {})
         if plan["status"] != "closed":
             raise ValueError("Для недельного обзора выберите закрытый план.")
         closed = datetime.fromisoformat(plan["closedAt"])
@@ -430,7 +452,6 @@ def build_weekly_evidence(root: Path | str, plan_id: str, *, start: str | None =
             warnings.append({"text": f"В {len(legacy_rows)} строках снимка не сохранена ревизия работы. "
                                      "Для этих строк показаны только сведения, зафиксированные в снимке.",
                              "sources": source})
-        seen_events: set[EventKey] = set()
         plan_directions = set()
         for row in plan["items"]:
             if row.get("direction"):
@@ -442,12 +463,18 @@ def build_weekly_evidence(root: Path | str, plan_id: str, *, start: str | None =
             if identifier in problems and identifier not in records:
                 notes.append(f'«{snapshot["title"]}» — карточка событий недоступна: {problems[identifier]}')
             else:
-                task_events = list(_events(row, records.get(identifier), cutoff, start, end, snapshot, planning.root, notes))
-                for ev in task_events:
-                    seen_events.add((ev.get("directionId"), ev["date"], ev["text"]))
-                facts.extend(task_events)
+                facts.extend(_events(row, records.get(identifier), cutoff, start, end, snapshot,
+                                     planning.root, notes, links.get(identifier, {})))
             for note in dict.fromkeys(notes):
                 warnings.append({"text": note, "sources": [snapshot["sources"][0].copy()]})
-        facts.extend(_stream_card_events(planning.root, plan_directions, cutoff, start, end, seen_events, warnings))
+        facts.extend(_stream_card_events(planning.root, plan_directions, cutoff, start, end, warnings, links))
+        events = [row for row in facts if row["kind"] == "event"]
+        identities = {row["factId"] for row in events if row.get("factId")}
+        expected = sum(start <= link["date"] <= end for card in links.values() for link in card.values())
+        if expected > sum(bool(row.get("factId")) for row in events) and not warnings:
+            warnings.append({"text": "Не все связанные события доступны в версии на момент закрытия.", "sources": []})
+        known = ("eventLinks" in meta and not warnings and all(row.get("factId") for row in events)
+                 and len(identities) == len({(row["factId"], row["date"]) for row in events}))
         return {"planId": plan_id, "planTitle": plan["title"], "planPath": plan["path"], "closedAt": plan["closedAt"],
+                "eventCount": len(events), "distinctFactCount": len(identities) if known else None,
                 "start": start, "end": end, "timezone": timezone_name, "facts": facts, "warnings": warnings}

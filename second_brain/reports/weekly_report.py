@@ -272,6 +272,10 @@ def _render(root: Path, folder: Path, title: str, data: WeeklyEvidence, format_:
              f"События с {_display_date(data['start'], local_time.year)} по {_display_date(data['end'])} ({data['timezone']}).",
              "План " + storage.markdown_link(data["planTitle"], root / data["planPath"], folder)
              + " закрыт " + local_time.strftime("%d.%m.%Y в %H:%M") + ".", ""]
+    if data["eventCount"]:
+        distinct = data["distinctFactCount"]
+        count = "не установлено" if distinct is None else str(distinct)
+        lines += [f'Записей о событиях — {data["eventCount"]}. Число отдельных фактов — {count}.', ""]
     if previous:
         lines += ["Предыдущий выпуск — " + storage.markdown_link(previous["title"], root / previous["path"], folder), ""]
     by_direction = format_["group_by"] == "direction"
@@ -355,6 +359,7 @@ def weekly_review(root: Path | str, plan_id: str, *, start: str | None = None, e
         warnings = brief.page(data["warnings"], limit, offset if warnings_only else 0)
         detail = {"id": issue_id, "planId": plan_id, "title": title, "start": data["start"],
                   "end": data["end"], "timezone": data["timezone"], "closedAt": data["closedAt"],
+                  "eventCount": data["eventCount"], "distinctFactCount": data["distinctFactCount"],
                   "previous": previous_issue, "warningTotal": warnings["total"], "groupBy": format_["group_by"]}
         shown_warnings = [_preview_item(item, origin) for item in warnings["items"]]
         if warnings_only:

@@ -14,7 +14,7 @@ from ..core.markdown_sections import (
     section_at as _section_at,
     section_index as _section_index,
 )
-from ..search.api import PRIVATE_MARKER, ProjectEntrySources, private_source_lines
+from ..search.api import PRIVATE_MARKER, ProjectEntrySources, document_text, private_source_lines
 
 
 _PROJECT_FIELD_PREFIXES = tuple(key + ":" for key in storage.PROJECT_EVIDENCE_FIELDS)
@@ -83,6 +83,22 @@ def _shared_lines(
     return ["" if n in protected else text for n, text in enumerate(lines, 1)]
 
 
+def _managed_lines(
+    root: Path, relative: PurePosixPath, number: int | None, originals: dict[Path, Any] | None,
+) -> list[str]:
+    try:
+        raw, visible = document_text(root, relative.as_posix(), records=originals)
+    except storage.UnmanagedMarkdown:
+        raise
+    except (ValueError, OSError) as exc:
+        raise _PrivateEvidence("Нельзя проверить доступ к исходной записи.") from exc
+    lines = visible.splitlines()
+    if raw != visible:
+        if number is None or not 1 <= number <= len(lines) or lines[number-1] != raw.splitlines()[number-1]:
+            raise _PrivateEvidence("Основание записи недоступно.")
+    return lines
+
+
 def _read(
     root: Path, relative: object, *, number: int | None = None, originals: dict[Path, Any] | None = None,
 ) -> list[str]:
@@ -92,7 +108,7 @@ def _read(
     if re.fullmatch(r"Sources/Processed/[a-f0-9]{64}\.md", relative.as_posix(), re.I):
         raise _PrivateEvidence("Выберите цитату из оригинала вместо квитанции разбора.")
     if archive_reader.archive_path(relative):
-        return str(archive_reader.read_path(root, relative)["raw"]).splitlines()
+        return _managed_lines(root, relative, number, originals)
     if evidence.is_original_path(relative.as_posix()):
         digest, lines = evidence.original_identity_lines(root, relative, cache=originals)
         return _shared_lines(root, relative, digest, lines, number, originals)
@@ -100,6 +116,8 @@ def _read(
     if not path.is_file():
         raise FileNotFoundError(f"Источник недоступен: {relative}")
     folded = tuple(part.casefold() for part in relative.parts)
+    if folded[0] in ("projects", "directions", "tasks", "reports") or folded[:2] == ("archive", "tasks"):
+        return _managed_lines(root, relative, number, originals)
     if folded[0] == "inbox" or folded[:2] in (("archive", "inbox"), ("sources", "originals"), ("sources", "extracted")):
         raw = path.read_bytes()
         return _shared_lines(root, relative, sha256(raw).hexdigest(), raw.decode("utf-8-sig").splitlines(), number, originals)
@@ -285,8 +303,8 @@ def _locate(root: Path, saved: Mapping[str, Any], originals: dict[Path, Any] | N
         part = archive_reader.read_path(root, relative)
         if saved.get("id") and saved["id"] != part["id"]:
             raise storage.ConflictError("ID квартального архива изменился.")
-        lines = part["raw"].splitlines()
         number = saved["line"]
+        lines = _managed_lines(root, relative, number, originals)
         original = archive_reader.original_citation(part, number, saved["ref"])
         if original is not None and number in archive_reader.visible_lines(part):
             lines[number-1] = original
@@ -393,14 +411,14 @@ def resolve(root: Path, saved: Mapping[str, Any], href: str, *, context: bool = 
                 text = visible[number]
                 if saved["quote"] not in text or (scope is None and text.startswith(_PROJECT_FIELD_PREFIXES)):
                     return result
-                archive_lines = selected_record["raw"].splitlines()
+                archive_lines = _managed_lines(root, PurePosixPath(selected.relative_to(root)), number, originals)
                 archive_lines[number-1] = text
                 if not _supports_quote(root, selected.relative_to(root).as_posix(), archive_lines, number,
                                        saved["quote"], archived=selected_record):
                     return result
                 result.update(path=selected.relative_to(root).as_posix(), line=number, available=True)
                 if context:
-                    result["lines"] = [{"n": n, "text": visible[n]} for n in range(number-2, number+3) if n in visible]
+                    result["lines"] = [{"n": n, "text": archive_lines[n-1]} for n in range(number-2, number+3) if n in visible]
                 return result
         elif not 1 <= number <= len(lines) or not matches_line(number):
             matches = [n for n in range(1, len(lines) + 1) if matches_line(n)]

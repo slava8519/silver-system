@@ -12,6 +12,7 @@ from typing import Any, Iterator
 from urllib.parse import quote
 from uuid import NAMESPACE_URL, uuid5
 
+from ..okr.api import resolve_observation_source, visible_snapshot
 from ..core import evidence, state_store, storage
 from ..people.visibility_api import require_shared_sources
 from .cycle_snapshots import closed_metadata, snapshot_digest
@@ -123,7 +124,7 @@ def _references(root: Path, entry: Row, cache: dict[Path, Any], frozen: bool) ->
             refs.append(_stored_link(saved))
             continue
         try:
-            resolved = evidence.resolve_source(root, saved, allow_originals=True, records=cache)
+            resolved = resolve_observation_source(root, saved, records=cache)
             refs.append(dict(resolved))
         except (OSError, ValueError):
             refs.append({"path": saved["path"], "line": saved["line"], "id": saved["id"], "unavailable": True})
@@ -283,6 +284,30 @@ def _snapshots(state: Row) -> list[Row]:
     return [_metadata(item) for item in reversed(state["snapshots"])]
 
 
+def redact_gantt_report(root: Path, path: Path, raw: str) -> str:
+    """Project sealed Markdown with today's access, retaining the edition's language and lines."""
+    header = raw.partition("\n---\n")[0]
+    if 'type: "gantt_report"' not in header and not re.fullmatch(r"\d{4}-\d\d-\d\d - [\da-f-]{36}\.md", path.name):
+        return raw
+    plan = re.search(r'^plan_id: "([\da-f-]{36})"$', header, re.M)
+    if plan:
+        try:
+            relative = path.relative_to(root).as_posix()
+            state = _state(root, plan[1])
+            row = next(item for item in state["snapshots"] if item["path"] == relative)
+            if sha256(raw.encode()).hexdigest() == row["sha256"]:
+                for en in (False, True):
+                    if _markdown(row["data"], row["id"], row["createdAt"], en).decode() == raw:
+                        visible = visible_snapshot(root, row["data"])
+                        safe = _markdown(visible, row["id"], row["createdAt"], en).decode()
+                        if len(safe.splitlines()) == len(raw.splitlines()):
+                            return safe
+        except (KeyError, OSError, StopIteration, TypeError, ValueError):
+            pass
+    # A missing state or an edited edition cannot authorize a stored excerpt.
+    return re.sub(r"[^\r\n]+", "[…]", raw)
+
+
 def _verify_markdown(root: Path, row: Row) -> None:
     path = storage.inside_vault(root, row["path"])
     content = storage.read_version(path, storage.previous_versions(root))
@@ -316,7 +341,7 @@ class GanttReport:
         if not row:
             raise FileNotFoundError("Не найден снимок отчёта в выбранном плане.")
         _verify_markdown(self.root, row)
-        return {**row["data"], "revision": _version(row["data"]), "planRevision": plan_revision,
+        return {**visible_snapshot(self.root, row["data"]), "revision": _version(row["data"]), "planRevision": plan_revision,
                 "snapshotId": identifier, "readOnly": True, "snapshots": _snapshots(state)}
 
     def _draft(self, state: Row, identifier: str, as_of: str | None) -> Row:
@@ -327,7 +352,7 @@ class GanttReport:
                 _overlay(self.root, data, {"changes": frozen["reportEdits"]}, sealed=True)
             else:
                 _overlay(self.root, data, state)
-        return {**data, "revision": _version(data), "snapshots": _snapshots(state)}
+        return {**visible_snapshot(self.root, data), "revision": _version(data), "snapshots": _snapshots(state)}
 
     def view(self, plan_id: str, as_of: str | None = None, *, snapshot_id: str | None = None) -> Row:
         with storage.vault_lock(self.root, write=False):

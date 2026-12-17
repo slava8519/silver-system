@@ -77,11 +77,13 @@ class WeeklyEvidenceTests(unittest.TestCase):
         meta = snap["meta"]
         row = dict(snap["rows"][0])
         before = cycle_snapshots.snapshot_digest([meta, [row]])
+        meta.pop("eventLinks")
         del row['revision']
         state_store.write_domain(self.root, "plan", self.plan["id"], "closedSnapshot", {"meta": meta, "rows": [row]})
         legacy = text.replace(before, cycle_snapshots.snapshot_digest([meta, [row]]))
         path.write_text(legacy)
         result = self.review()
+        self.assertIsNone(result['distinctFactCount'])
         snapshot, = result['facts']
         self.assertEqual((snapshot['kind'], snapshot['dates']['due']), ('snapshot', '2026-11-25'))
         warning, = result['warnings']

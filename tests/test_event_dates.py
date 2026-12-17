@@ -85,6 +85,15 @@ class EventDateTests(unittest.TestCase):
         self.assertCountEqual(related, [self.project, self.direction])
         self.assertEqual(period["coverage"]["undatedEvents"], 0)
 
+    def test_identical_observations_on_different_original_lines_keep_their_coordinates(self):
+        quote = f"{self.day}. Выдан образец."
+        first, second = [self.action(number=line, quote=quote, date=self.day) for line in (1, 2)]
+        receipt = self.apply_file("Наблюдения", quote + "\n" + quote, first, second)
+        self.assertEqual(receipt["sync"]["facts"], 2)
+        self.assertEqual(receipt["sync"]["needsReview"], 0)
+        events = projects.read_updates(self.root, self.project)["events"]
+        self.assertCountEqual([event["sources"][0]["line"] for event in events], [1, 2])
+
     def test_partial_or_mismatched_date_is_not_inferred(self):
         for i, (heading, quote, day) in enumerate([
             ("Синк 15.04", "15.04", self.day),

@@ -9,7 +9,7 @@ from typing import Any, Iterator, Mapping, Optional, Sequence
 from urllib.parse import quote
 
 from ..core.types import EvidenceRef, Record
-from ..core import state_store, storage
+from ..core import evidence, state_store, storage
 from . import project_updates
 from ..core.markdown_sections import fenced_lines, headings
 from ..planning import work_api as gantt_core
@@ -19,6 +19,7 @@ from ..core.citations import line_ref
 from ..planning.work_api import schedule_history
 from ..work.api import task_is_inactive
 from ..project_records.api import (
+    visible_originals,
     project_status_group as project_status_group,
     is_closed_project_status as is_closed_project_status,
 )
@@ -109,7 +110,17 @@ def _manual(record: Mapping[str, Any]) -> Iterator[tuple[str, str, int]]:
                 yield kind, text, record["body_start"] + index
 
 
-SourceCache = dict[tuple[object, ...], Optional[EvidenceRef]]
+class SourceCache:
+    def __init__(self) -> None:
+        self.records: dict[Path, Any] = {}
+        self.refs: dict[tuple[object, ...], Optional[EvidenceRef]] = {}
+
+
+def _brief(root: Path, entries: list[tuple[dict[str, Any], int, int]], cache: SourceCache) -> dict[str, Any] | None:
+    paragraphs = [e for e in entries if e[0]["field"] == "brief"]
+    if len(paragraphs) > 1:
+        paragraphs = [e for e in paragraphs if visible_originals(root, e[0]["sources"], cache.records)]
+    return project_updates.current_brief(paragraphs)
 
 
 def _resolved(
@@ -119,17 +130,21 @@ def _resolved(
     """Only show available supporting passages. Archive originals may contain adjacent personal details."""
     if not refs:
         return fallback
+    if not visible_originals(root, refs, cache.records):
+        return None
     for ref in refs:
+        if evidence.is_original_path(ref["path"]):
+            return fallback
         key = tuple(ref.get(k) for k in ("id", "path", "line", "ref", "quote"))
-        if key not in cache:
+        if key not in cache.refs:
             try:
-                cache[key] = project_updates.verify_source(root, ref, resolve=True)
+                cache.refs[key] = project_updates.verify_source(root, ref, resolve=True)
             except (ValueError, KeyError, OSError):
-                cache[key] = None
-        found = cache[key]
+                cache.refs[key] = None
+        found = cache.refs[key]
         if found:
             shared_card = found["id"] in scope.source_areas and scope.source_areas[found["id"]] in (None, scope.card["id"])
-            if found["path"].startswith("Sources/Originals/") or not shared_card:
+            if not shared_card:
                 return fallback
             return {"path": found["path"], "line": found["line"], "href": found["href"]}
     return None
@@ -157,7 +172,7 @@ class _Direction:
             is_managed = bool(row.get("compact") or row["updated"] is not None or row["sources"])
             if is_managed or row["field"] == "desk":
                 covered.update(range(record["body_start"] + begin, record["body_start"] + stop))
-        current = project_updates.current_brief(entries)
+        current = _brief(root, entries, cache)
         if current and current["text"] and (current.get("compact") or current["updated"] is not None or current["sources"]):
             entry = _item(current["text"], self.card, record, current["line"], "brief")
             entry["source"] = _resolved(root, current["sources"], entry["source"], cache, self)
@@ -240,7 +255,7 @@ def _project(root: Path, scope: _Direction, path: Path, record: Record, cache: S
     closed = is_closed_project_status(record.get("status"))
     scope.projects += 1
     _, entries, _ = project_updates.parse_layout(record, root=root)
-    current = project_updates.current_brief(entries)
+    current = _brief(root, entries, cache)
     if current and current["text"]:
         entry = _item(current["text"], card, record, current["line"], "brief")
         entry["source"] = _resolved(root, current["sources"], entry["source"], cache, scope)
@@ -309,7 +324,7 @@ def direction_overview(
         if direction is not None and not areas:
             raise ValueError("Направление не найдено или его ID неоднозначен.")
         source_areas = {r["id"]: r.get("direction") for _, r in records if ids[r["id"]] == 1}
-        cache: SourceCache = {}
+        cache = SourceCache()
         scopes = {
             r["id"]: _Direction(root, state_store.apply_revision(root, r), path, source_areas, cache)
             for path, r in areas[offset:offset + limit]

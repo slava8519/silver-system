@@ -17,7 +17,7 @@ from .schedule import schedule_history
 
 def _dated_facts(
     record: Mapping[str, Any], relative: str, *, root: Path | None = None,
-) -> tuple[list[tuple[str, str, list[dict[str, Any]]]], set[tuple[str, tuple[Any, Any, Any]]]]:
+) -> tuple[list[tuple[str, str, list[dict[str, Any]]]], set[tuple[str, evidence.SourceIdentity]]]:
     # Multiple decisions about one day are revisions. Use its last recorded
     # reading; an estimate does not establish measured progress.
     readings = read_readings(record, root=root)
@@ -51,9 +51,9 @@ def _dated_facts(
 
 def _known_events(
     record: Mapping[str, Any], live: list[dict[str, Any]], *, root: Path | None = None,
-) -> set[tuple[str | None, tuple[Any, Any, Any]]]:
+) -> set[tuple[str | None, evidence.SourceIdentity]]:
     """An edited or deleted event is still evidence of the owner's decision."""
-    known: set[tuple[str | None, tuple[Any, Any, Any]]] = set()
+    known: set[tuple[str | None, evidence.SourceIdentity]] = set()
     for row in live:
         known.update((row.get("date"), key) for key in source_keys(row["sources"]))
     for row in changes_for(record, record["body"].splitlines(), root=root):

@@ -148,6 +148,11 @@ class Bundle:
         return self.routes[environment][name]
 
     def check(self, environment: str, name: str, args: Json, *, root: Path | None = None) -> str:
+        """Return the effect for policy clients that do not need approval details."""
+        return self.decision(environment, name, args, root=root)[0]
+
+    def decision(self, environment: str, name: str, args: Json, *, root: Path | None = None) -> tuple[str, bool]:
+        """Validate one request and compute its effect and approval requirement together."""
         route = self.route(environment, name)
         if route.rule is not None:
             route.rule.check(args)
@@ -163,15 +168,13 @@ class Bundle:
             except Exception:
                 raise ValueError("schema") from None
         if route.rule is not None:
-            return "read"
+            return "read", False
         effect = classify(name, args)
         if name == "read_lines":
             check_paths(root, args)
         if name == "vault_inspect":
             check_inspection(args)
-        if effect == "write":
-            requires_approval(name, args)
-        return effect
+        return effect, effect == "write" and requires_approval(name, args)
 
     def manifest(self) -> Json:
         public = (self.external.manifest(self.revision) if self.external else

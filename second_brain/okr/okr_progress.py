@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from decimal import Decimal, localcontext
 from pathlib import Path
 from typing import Any, Sequence
@@ -11,6 +12,7 @@ from ..core import brief, evidence, state_store, storage
 from ..work import api as plan_core
 from ..work.api import closed_metadata
 from .okr import KeyResults
+from .readiness_events import work_event
 from .okr_core import latest_observation, measured_date, require_line, valid_revision
 from .okr_readiness import (
     COUNT_PAIR_RE,
@@ -25,6 +27,7 @@ from .okr_readiness import (
     add_edge_shares,
     bounded_number,
     check_readiness_fact,
+    diagnose_readings,
     goal_progress,
     legacy_readings,
     legacy_weights,
@@ -166,11 +169,17 @@ class Progress:
             raise ValueError("Укажите размер страницы 1–100 и неотрицательное смещение.")
         with storage.vault_lock(self.root, write=False):
             path, _, record, _ = self.planning.find("task", task_id)
-            rows = read_readings(record, root=self.root)
+            summary = self.planning.summary(path, record)
+            try:
+                rows = read_readings(record, root=self.root)
+            except storage.ConflictError:
+                return {**summary, "diagnostic": diagnose_readings(self.root, task_id), "readiness": None,
+                        "items": [], "total": 0, "truncated": False, "limit": limit, "offset": offset}
+            sources: dict[Path, Any] = {}
             page = brief.page(reversed(rows), limit, offset)
-            return {**self.planning.summary(path, record), **page, "limit": limit, "offset": offset,
-                    "readiness": resolve_reading(self.root, latest_observation(rows)),
-                    "items": [resolve_reading(self.root, row) for row in page["items"]]}
+            return {**summary, **page, "limit": limit, "offset": offset,
+                    "readiness": resolve_reading(self.root, latest_observation(rows), sources=sources),
+                    "items": [resolve_reading(self.root, row, sources=sources) for row in page["items"]]}
 
     def set_readiness(
         self, task_id: str, *, value: str | int | float, date: str, kind: str, revision: str, actor: str,
@@ -191,6 +200,7 @@ class Progress:
             raise ValueError("Для счётчика нужны вид fact и цитата источника.")
         with storage.write_lock(self.root):
             path, original, record, header = self.planning.find("task", task_id)
+            full_line = ""
             if source is not None:
                 source, full_line = evidence.verify_source_line(self.root, source, allow_originals=True)
                 require_shared_sources(self.root, [source])
@@ -214,11 +224,34 @@ class Progress:
             if revision != record["revision"]:
                 raise storage.ConflictError("Карточка задачи изменилась. Перечитайте её готовность.")
             protected = same_day or (latest if latest and date >= latest["date"] else None)
-            if protected and not manual and (protected["actor"] == "manual" or protected["ownerConfirmed"]
-                                             or (protected["kind"] == "fact" and kind == "estimate")):
+            if latest and kind == "estimate" and not manual and (
+                    latest["actor"] == "manual" or latest["ownerConfirmed"] or latest.get("workEventId")):
+                decision["workEventId"] = work_event(self.root, record, rows, latest, decision, full_line)
+                if value == latest["value"]:
+                    return {**self.planning.summary(path, record), "readiness": resolve_reading(self.root, latest)}
+            elif protected and not manual and (protected["actor"] == "manual" or protected["ownerConfirmed"]
+                                               or (protected["kind"] == "fact" and kind == "estimate")):
                 raise storage.ConflictError("Для изменения подтверждённой готовности нужно явное решение владельца.")
+            decision["recordedAt"] = datetime.now(timezone.utc).isoformat(timespec="microseconds")
             stored_rows = [*(reading_to_state(r) for r in rows), reading_to_state(decision)]
-            _, state_bytes = state_store.write_domain(self.root, "task", task_id, "readiness", stored_rows)
-            updated_record = state_store.apply_revision(self.root, record.copy(), state_bytes=state_bytes)
-            latest = latest_observation(read_readings(updated_record, root=self.root))
-            return {**self.planning.summary(path, updated_record), "readiness": resolve_reading(self.root, latest)}
+            target, before, after = state_store.prepare_domains(self.root, "task", task_id, {"readiness": stored_rows})
+            if revision != state_store.effective_revision(self.root, "task", task_id, record["md_revision"], state_bytes=before):
+                raise storage.ConflictError("Изменилась история готовности задачи. Перечитайте её.")
+            # A clipped code can look like a different date. Validate the stored excerpt and
+            # build the entire receipt before publication, including percentages from counts.
+            saved = state_store.parse_state(self.root, target, after, expected_kind="task", expected_id=task_id)
+            # The prefix was validated by read_readings under this lock. Require an exact
+            # round trip of that prefix and validate the new serialized row on its own.
+            serialized = saved.get("readiness")
+            if not isinstance(serialized, list) or serialized != stored_rows:
+                raise storage.ConflictError("Не удалось подготовить историю готовности. Изменения не сохранены.")
+            new_row = validate_reading(serialized[-1], line=0, error_message=None)
+            prospective = sorted([*rows, new_row], key=lambda row: row["date"])
+            updated = state_store.apply_revision(self.root, record.copy(), state_bytes=after)
+            resolved = resolve_reading(self.root, latest_observation(prospective))
+            receipt = {**self.planning.summary(path, updated), "readiness": resolved}
+            if path.is_symlink() or path.read_bytes() != original:
+                raise storage.ConflictError("Карточка задачи изменилась. Перечитайте её готовность.")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            storage.replace_bytes(target, before, after)
+            return receipt

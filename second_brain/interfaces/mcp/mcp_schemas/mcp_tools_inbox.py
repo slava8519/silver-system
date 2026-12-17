@@ -13,7 +13,8 @@ def _window_fields() -> dict[str, Any]:
         "window_size": {
             "type": "integer", "minimum": 1, "default": DEFAULT_WINDOW_SIZE,
             "description": "Requested lines for prepare_chunk. Increase for long transcripts. "
-                           "Use the returned file.window and reviewLines, then follow the apply_chunk receipt.",
+                           "Follow nextColumn on the same row before nextStart. A partial row requires an explicit "
+                           "decision after reading the rest. Then follow the apply_chunk receipt.",
         },
         "overlap": {"type": "integer", "minimum": 0, "maximum": 10, "default": 5},
         "include_krs": {"type": "boolean", "default": True},
@@ -51,7 +52,10 @@ def tool_inbox_manage() -> dict[str, Any]:
             "Capture text or files into Inbox (optionally running text/OCR extraction via ocr=true), "
             "extract text from images, PDF, XLSX, DOCX, PPTX, or Keynote (.key) in Inbox/, Sources/Originals/, or Sources/Attachments/ (action='extract_text'), inspect pending items/originals/triage/rules, "
             "run compact windowed triage (action='prepare_chunk' -> action='apply_chunk' with D/P/U/K aliases and line+anchor), "
-            "Apply events with sources and targets, retry technical stops, resolve owner questions, save rules or archive. "
+            "Apply one event with sources and explicit targets. For each additional project use kind=project, id, revision, "
+            "project_quote (unique title or alias quoted in the original), text and optional summary. "
+            "List affected tasks separately. Use context + same_as for corroboration. "
+            "Retry technical stops, resolve owner questions, save rules or archive. "
             "For history_apply pass the reviewed actions, preview revision and request_id. For history_undo use receipt revision."
         ),
         "inputSchema": {
@@ -97,7 +101,8 @@ def tool_inbox_manage() -> dict[str, Any]:
                 "force": {"type": "boolean", "default": False},
                 "max_pages": {"type": "integer", "minimum": 1, "maximum": 200},
                 "id": {"type": "string"},
-                "request_id": {"type": "string"},
+                "request_id": {"type": "string", "description": "For capture_text supply a stable key (1–128 "
+                               "characters) per intended arrival. Reuse only with the same title and text."},
                 "source_id": {"type": "string"},
                 "clarification": {"type": "string"},
                 "clarification_revision": {"type": "string"},
@@ -130,6 +135,9 @@ def tool_inbox_manage() -> dict[str, Any]:
                 "offset": {"type": "integer", "minimum": 0},
             },
             "required": ["action"],
+            "allOf": [{"if": {"properties": {"action": {"const": "capture_text"}}},
+                       "then": {"required": ["text"], "properties": {
+                           "text": {"pattern": r"\S"}, "request_id": {"pattern": r"\S", "maxLength": 128}}}}],
             **_list_limit(),
         },
     }
