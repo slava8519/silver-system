@@ -41,6 +41,16 @@ class PackageBuildTests(unittest.TestCase):
                                   "project_title", "direction_title", "details='calculation'", "inbox_read list",
                                   "plan_read summary", "People/*.md", "Settings/Owner.md", "personal=false"):
                         self.assertIn(token, instructions)
+                    gantt_rules = (
+                        ("Гант (brain-plan)", "разобранные Входящие", "Без новых фактов сохрани значения",
+                         "не запрашивай статусы и даты", "существенном неразрешённом противоречии", "выбор владельца")
+                        if language == "ru" else
+                        ("Gantt updates (brain-plan)", "processed Inbox", "Without new facts keep existing values",
+                         "Do not ask the owner to collect", "material unresolved conflict",
+                         "decision the owner must make")
+                    )
+                    for rule in gantt_rules:
+                        self.assertIn(rule, instructions)
                     for skill in (vault / ".agents/skills").glob("*/SKILL.md"):
                         text = skill.read_text(encoding="utf-8")
                         self.assertIn("second-brain-gateway", text, skill)

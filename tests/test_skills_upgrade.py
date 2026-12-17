@@ -20,6 +20,48 @@ class SkillsUpgradeTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
 
+    def test_gantt_update_replaces_old_guidance_and_preserves_owner_instructions(self) -> None:
+        package = self.root / "package"
+        with ZipFile(build_package.ROOT / "dist/second-brain.zip") as archive:
+            archive.extractall(package)
+        for updater in ("package", "zip"):
+            with self.subTest(updater=updater):
+                vault = self.root / ("vault-" + updater)
+                vault.mkdir()
+                skills_install.install_skills(vault, language="ru")
+                agents = vault / "AGENTS.md"
+                owner = b"# Local rules\r\nUse ./brain and .agents/skills\r\n"
+                agents.write_bytes(owner)
+                plan = vault / ".agents/skills/brain-plan"
+                manifest = vault / skills_install.MANIFEST_PATH
+                previous = json.loads(manifest.read_bytes())
+                for rel in ("SKILL.md", "references/readiness-estimates.md", "references/schedule.md"):
+                    target = plan / rel
+                    old = "вынеся на подтверждение владельца".encode()
+                    target.write_bytes(old)
+                    previous["files"][target.relative_to(vault).as_posix()] = hashlib.sha256(old).hexdigest()
+                manifest.write_text(json.dumps(previous), encoding="utf-8")
+
+                def update() -> int:
+                    if updater == "zip":
+                        return install.install(package, vault)["filesChanged"]
+                    return skills_install.install_skills(vault)["filesChanged"]
+
+                self.assertEqual(update(), 4)  # Three managed files and their manifest.
+                self.assertEqual(update(), 0)
+                self.assertEqual(agents.read_bytes(), owner)
+                skill = (plan / "SKILL.md").read_text(encoding="utf-8")
+                estimates = (plan / "references/readiness-estimates.md").read_text(encoding="utf-8")
+                schedule = (plan / "references/schedule.md").read_text(encoding="utf-8")
+                self.assertIn("разобранные Входящие", skill)
+                self.assertIn("Без новых фактов сохрани значения", skill)
+                for rule in ("Не обнуляй подтверждённый прогресс", "прежде пустой строки", "датированное основание",
+                             "Подтверждение владельца не требуется", "управленческое решение", "по запросу, без дублей"):
+                    self.assertIn(rule, estimates)
+                self.assertNotIn("вынеся на подтверждение владельца", estimates)
+                self.assertIn("Без основания сохрани дату или пустое поле", schedule)
+                self.assertNotIn("Если решение или дата неоднозначны, уточни у владельца", schedule)
+
     def test_retirement_keeps_local_overrides_in_both_installers(self) -> None:
         package = self.root / "package"
         output = self.root / "skills.zip"
