@@ -37,6 +37,48 @@ class DailyFaults(unittest.IsolatedAsyncioTestCase):
     def session(self) -> Daily:
         return Daily(self.home, self.bundle, "daily")
 
+    async def test_revoked_grant_requires_a_new_chat_without_reopening_the_session(self) -> None:
+        async with self.session().open() as session:
+            grant = session.session
+            api.local_close(self.home, grant)
+            with patch.object(api, "local_open") as open_session, patch.object(api, "local_send") as send:
+                reply = await session.invoke("record_write", self.create)
+                self.assertEqual(reply["_meta"]["second-brain/gateway"], {
+                    "code": "stale_profile", "reason": "session_ended", "action": "restart_session",
+                })
+                self.assertIn("new chat", reply["content"][0]["text"])
+                self.assertNotIn(grant, str(reply))
+                self.assertNotIn(self.create["title"], str(reply))
+                open_session.assert_not_called()
+                send.assert_not_called()
+            self.assertFalse(self.state()["sessions"])
+
+    async def test_failed_checks_never_recommend_restarting_or_disclose_the_cause(self) -> None:
+        async with self.session().open() as session:
+            api.local_close(self.home, session.session)
+            for target, attribute in ((api, "local_session_issue"), (session.installation, "check")):
+                with self.subTest(check=attribute), patch.object(target, attribute, side_effect=OSError("private")):
+                    reply = await session.invoke("record_write", self.create)
+                    self.assertEqual(reply["_meta"]["second-brain/gateway"], {
+                        "code": "stale_profile", "reason": "stale_profile", "action": "check_connections",
+                    })
+                    self.assertNotIn("private", str(reply))
+                    self.assertNotIn("new chat", str(reply))
+
+    async def test_revocation_after_send_preserves_unknown_write_and_reconciliation(self) -> None:
+        async with self.session().open() as session:
+            async def interrupted(*args: object, **kwargs: object) -> None:
+                api.local_close(self.home, session.session)
+                raise ValueError("stale_profile")
+
+            with patch.object(ClientSession, "call_tool", side_effect=interrupted) as call:
+                reply = await session.invoke("record_write", self.create)
+                call.assert_awaited_once()
+            self.assertEqual(reply["_meta"]["second-brain/gateway"]["action"], "reconcile")
+            self.assertIn("gateway/unknown", str(reply))
+            self.assertNotIn("restart_session", str(reply))
+            self.assertEqual(self.state()["unresolved"], 1)
+
     async def test_unavailable_before_commit_forwards_nothing(self) -> None:
         async with self.session().open() as session:
             with patch.object(api, "local_send", side_effect=OSError("sensitive")), \
@@ -110,6 +152,7 @@ class DailyFaults(unittest.IsolatedAsyncioTestCase):
             with patch.object(ClientSession, "call_tool") as call:
                 check = await session.invoke("record_get", {"id": item["id"]})
                 self.assertIn("gateway/stale_profile", str(check))
+                self.assertEqual(check["_meta"]["second-brain/gateway"]["action"], "check_connections")
                 call.assert_not_awaited()
         self.assertEqual(self.state()["unresolved"], 1)
 
@@ -168,5 +211,8 @@ class DailyFaults(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("structuredContent", await runtime.invoke("record_get", {"id": pair[0], "source_key": pair[1]}))
                 self.bundle.install(self.home, self.vault, combo.revision)
                 combo.install(self.home, self.vault, self.bundle.revision)
-                self.assertIn("stale_profile", str(await runtime.invoke("brain__get", {})))
+                reply = await runtime.invoke("brain__get", {})
+                self.assertEqual(reply["_meta"]["second-brain/gateway"], {
+                    "code": "stale_profile", "reason": "session_ended", "action": "restart_session",
+                })
                 call.assert_awaited_once()

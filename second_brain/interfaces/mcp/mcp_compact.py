@@ -238,7 +238,8 @@ def _compact_progress(prog: dict[str, Any] | None) -> dict[str, Any] | None:
         return prog
     out = {
         k: prog[k]
-        for k in ("value", "hasEstimates", "weighted", "coveredWeight", "excludedCount", "cancelledCount")
+        for k in ("value", "hasEstimates", "weighted", "coveredWeight", "excludedCount", "cancelledCount",
+                  "readinessBasis", "awaitingAcceptance")
         if k in prog and prog[k] is not None
     }
     if "missingWeights" in prog:

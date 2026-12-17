@@ -1,0 +1,183 @@
+.gantt-work-count {
+  display: block;
+  width: fit-content;
+  min-height: 23px;
+  margin: 3px 0 7px;
+  border: 0;
+  border-radius: 5px;
+  padding: 3px 6px;
+  color: var(--info-fill);
+  background: var(--info-bg);
+  font: 500 12px/1.39 var(--sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.gantt-work-count:hover { text-decoration: underline; text-underline-offset: 2px; }
+.gantt-work-count.has-warning { background: var(--warn-bg); color: var(--warn); }
+.gantt-work-count.has-warning::after { content: " !"; font-weight: 700; }
+.gantt-toolbar-main select.gantt-create-select {
+  width: 110px;
+  background: var(--forest);
+  border-color: var(--forest);
+  color: var(--on-accent);
+  cursor: pointer;
+  padding-inline: 5px;
+}
+.gantt-toolbar-main select.gantt-create-select option { color: var(--ink); background: var(--card); }
+
+/* The side dock is a grid. Only the bottom dock uses this flex basis. */
+.gantt-okr-layout .gantt-detail-place.has-selected:has(> .gantt-initiative-panel) {
+  flex-basis: min(41%, 262px);
+  border-top-color: var(--work-stroke);
+}
+.gantt-inspector.gantt-initiative-panel {
+  display: block;
+  padding: 10px 15px 14px;
+  line-height: 1.39;
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+}
+.gantt-detail-place .gantt-initiative-panel > .gantt-pane {
+  display: block;
+  border: 0;
+  padding: 0;
+  max-height: none;
+  overflow: visible;
+}
+.gantt-inspector.gantt-initiative-panel .gantt-inspector-head { position: relative; }
+.gantt-initiative-panel .gantt-inspector-head > .gantt-pane-heading {
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.gantt-initiative-caption {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.gantt-inspector.gantt-initiative-panel .gantt-inspector-head h2 {
+  padding: 0;
+  white-space: normal;
+  font: 650 14px/1.39 var(--sans);
+}
+.gantt-initiative-panel .gantt-inspector-switch {
+  display: flex;
+  gap: 20px;
+  padding: 0;
+  border-bottom: 1px solid var(--work-stroke);
+}
+.gantt-initiative-panel .gantt-inspector-tab {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  font: 500 13px/1.39 var(--sans);
+  padding: 8px 0 7px;
+  color: var(--muted);
+}
+.gantt-initiative-panel .gantt-inspector-tab[aria-pressed=true] {
+  color: var(--info-fill);
+  font-weight: 600;
+  border-bottom-color: currentColor;
+}
+.gantt-initiative-panel .gantt-identity-body { padding: 11px 0 0; }
+.gantt-detail-place .gantt-initiative-panel:not([data-pane=work]) .gantt-identity-body,
+.gantt-detail-place .gantt-initiative-panel:not([data-pane=brief]) > .gantt-brief,
+.gantt-detail-place .gantt-initiative-panel:not([data-pane=history]) > .gantt-history { display: none; }
+.gantt-initiative-panel :is(.gantt-brief, .gantt-history) > .gantt-pane-heading {
+  margin: 5px 0;
+  min-height: 0;
+  border-bottom: 0;
+  padding: 0;
+}
+.gantt-initiative-panel :is(.gantt-brief, .gantt-history) h3 { display: none; }
+.gantt-initiative-panel .gantt-history > .gantt-pane-heading { justify-content: end; }
+.gantt-initiative-panel .gantt-action { color: var(--info-fill); }
+.gantt-initiative-panel :is(.gantt-summary-text, .gantt-event-text) { max-inline-size: 85ch; }
+.gantt-initiative-more { min-width: 0; }
+.gantt-initiative-more[open] { flex-basis: 100%; }
+.gantt-initiative-more > summary {
+  cursor: pointer;
+  font: 500 12px/1.4 var(--sans);
+  color: var(--muted);
+  padding-block: 4px;
+}
+.gantt-initiative-members > h3, .gantt-work-context h4 {
+  margin: 0 0 6px;
+  font: 550 12px/1.39 var(--sans);
+  color: var(--muted);
+}
+.gantt-initiative-members > ul {
+  display: grid;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.gantt-member-piece {
+  background: var(--surface-tint);
+  border-radius: 7px;
+  font-size: 13px;
+}
+.gantt-member-piece > summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 10px;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  list-style: none;
+  cursor: pointer;
+}
+.gantt-member-piece > summary:hover .gantt-member-title { color: var(--info-fill); }
+.gantt-member-piece > summary::-webkit-details-marker { display: none; }
+.gantt-member-piece > summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  transform: rotate(-45deg);
+  border-right: 1.7px solid currentColor;
+  border-bottom: 1.7px solid currentColor;
+  color: var(--muted);
+}
+.gantt-member-piece[open] > summary::after { transform: rotate(45deg); }
+.gantt-member-body { padding: 0 11px 8px; }
+.gantt-member-body :is(.gantt-context, .gantt-event) { margin: 3px 0; }
+.gantt-member-body .gantt-event { border: 0; padding: 0; }
+.gantt-member-status { font: 550 12px/1.39 var(--sans); color: var(--warn); }
+.gantt-initiative-caption .gantt-member-status { color: var(--muted); }
+.gantt-member-status.is-complete { white-space: nowrap; color: var(--ok); }
+.gantt-member-title { overflow-wrap: anywhere; }
+.gantt-initiative-members > .work-tools { gap: 3px 14px; margin: 5px 0 0; }
+.gantt-initiative-members > .work-tools > .gantt-action, .gantt-member-open { padding-inline: 0; }
+.gantt-work-context .gantt-action, .gantt-member-back {
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  justify-self: start;
+}
+.gantt-work-context { margin-top: 12px; }
+.gantt-work-context .gantt-event { margin-block: 6px; }
+.gantt-work-context .gantt-event-head .gantt-action { flex: 1 1 60%; }
+.gantt-work-context .gantt-member-warning .gantt-action, .gantt-member-warning {
+  color: var(--warn);
+  font: 550 12px/1.39 var(--sans);
+}
+.gantt-member-warning { display: block; margin-bottom: 4px; }
+@container (max-width: 640px) {
+  .gantt-initiative-panel .gantt-inspector-head .gantt-pane-actions { position: absolute; inset: auto 0 4px auto; }
+  .gantt-initiative-panel .gantt-inspector-switch { padding-inline-end: 32px; }
+}
+@container (max-width: 460px) {
+  .gantt-member-piece > summary { grid-template-columns: minmax(0, 1fr) 9px; gap: 5px; padding: 8px; }
+  .gantt-member-piece > summary::after { grid-area: 1 / 2 / span 2; }
+}
+@media (max-width: 480px) {
+  .gantt-inspector.gantt-initiative-panel { padding: 10px 11px; }
+}
+@media (pointer: coarse) {
+  .gantt-member-piece > summary, .gantt-initiative-panel .gantt-inspector-tab { min-height: 44px; }
+}

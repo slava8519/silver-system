@@ -3,7 +3,7 @@ import {planScopeButton, planScopeLabel} from "./gantt-scope.js";
 import {archiveStamp, timestampDateText} from "./gantt-cycle.js";
 import {cardLinks} from "./gantt-detail.js";
 import {assignmentEditor, initiativeButton, linkEditor, rowActions, taskScope, wordingButton} from "./gantt-okr-forms.js";
-import {boardURL, checkOutcome, checkSummary, contributionPoints, effectiveWeightLabels, fractionPercent, observationDateText, planName, primaryOf, quantity, reading, readiness, symbols, threshold, weightDescription} from "./gantt-okr-values.js";
+import {acceptedOn, boardURL, checkOutcome, checkSummary, childrenReadiness, contributionPoints, effectiveWeightLabels, fractionPercent, observationDateText, planName, primaryOf, quantity, reading, readiness, readinessLabel, symbols, threshold, weightDescription} from "./gantt-okr-values.js";
 import {evidence} from "./gantt-okr-source.js";
 import {criterionEditor, observationEditor, readinessEditor, relationsEditor, thresholdEditor, weightEditor} from "./gantt-okr-tracking.js";
 
@@ -38,7 +38,9 @@ function cell(ui, tr, label, ...children) {
 
 function criterionVerdict(criterion) {
   if (criterion.excludedFromCalculation || criterion.resolution?.status === "cancelled") return uiText("Отменено (вне расчёта ОКР)");
-  if (criterion.resolution?.status === "accepted_by_stakeholder") return uiText("Принято заказчиком (100% в ОКР)");
+  if (criterion.resolution?.status === "accepted_by_stakeholder") {
+    return acceptedOn(criterion) ? uiText("Принято заказчиком (100% в ОКР)") : uiText("Требует сверки");
+  }
   if (criterion.met === true) return uiText("Выполнен");
   if (criterion.met === false) return uiText("Не выполнен");
   if (!criterion.measurement) return uiText("Проверка не записана");
@@ -63,7 +65,8 @@ function criteriaPanel(ui, card, historical, done) {
       cell(ui,tr,uiText("Исходная точка"),checkReading(ui,c.baseline,c,card.root));
       cell(ui,tr,uiText("Условие"),c.kind === "boolean" ? uiText("Да") : c.target == null ? "—" : symbols[c.operator] + " " + quantity(c.target,c.unit));
       cell(ui,tr,uiText("Последняя проверка"),checkReading(ui,c.measurement,c,card.root));
-      const verdict = cell(ui,tr,uiText("Итог"),node("span", c.met === true ? "okr-met" : c.met === false ? "okr-unmet" : "okr-sub",
+      const needsReview = c.resolution?.status === "accepted_by_stakeholder" && !acceptedOn(c);
+      const verdict = cell(ui,tr,uiText("Итог"),node("span", needsReview ? "okr-sub" : c.met === true ? "okr-met" : c.met === false ? "okr-unmet" : "okr-sub",
         criterionVerdict(c)));
       const decision = c.resolution;
       if (decision?.date) verdict.append(node("small", "okr-sub", observationDateText(decision.date)));
@@ -129,7 +132,8 @@ export function initiativesPanel(ui, card, rows, plan, historical, options, plan
   }
   if (rows.length) {
     const weights = effectiveWeightLabels(card.progress);
-    const t = table(ui,[uiText("Инициатива"),uiText("Вес в КР"),uiText("Готовность"),uiText("Вклад в КР")], "okr-initiative-table");
+    const column = card.progress?.childFormula ? uiText("Вклад в готовность работ") : uiText("Вклад в КР");
+    const t = table(ui,[uiText("Инициатива"),uiText("Вес в КР"),uiText("Готовность"),column], "okr-initiative-table");
     const body = t.createTBody();
     for (const row of rows) {
       const r = body.insertRow();
@@ -170,7 +174,7 @@ export function initiativesPanel(ui, card, rows, plan, historical, options, plan
         }
         if (state.source) actual.append(evidence(ui,card.root,state.source));
       }
-      cell(ui,r,uiText("Вклад в КР"),contributionPoints(card.progress,row.id));
+      cell(ui,r,column,contributionPoints(card.progress,row.id));
     }
     box.append(t);
   } else box.append(node("p","gantt-context",uiText("Связанных инициатив пока нет.")));
@@ -234,18 +238,27 @@ export async function cardPage(ui, view, id, planId, planURL) {
       if (small) part.append(node("small","okr-sub",small)); overview.append(part);
     }
     const last = primaryOf(card)?.measurement || card.measurement;
-    if (card.unit || primaryOf(card)) {
+    const deadline = card.outcome?.mode === "deadline";
+    if (!deadline && (card.unit || primaryOf(card))) {
       metric(uiText("Последний замер"), reading(card), last ? observationDateText(last.date) : uiText("Замер ещё не внесён"));
       metric(primaryOf(card) ? uiText("Порог") : uiText("Ориентир"),threshold(card),
         !primaryOf(card) && card.target != null ? uiText("Условие сравнения не задано") : "");
     }
-    if (card.criteria?.length) metric(uiText("Проверка критериев"),checkSummary(card),checkOutcome(card));
-    if (card.progress) metric(uiText("Готовность инициатив"),readiness(card.progress),card.progress?.value != null ?
-      (card.progress.hasEstimates ? uiText("С учётом оценок") : uiText("По фактической готовности")) : uiText("Для расчёта нужны веса и готовность"));
+    if (!deadline && card.criteria?.length) metric(uiText("Проверка критериев"),checkSummary(card),checkOutcome(card));
+    if (card.progress?.readinessBasis) {
+      const state = card.progress.awaitingAcceptance ? uiText("Ожидает приёмки") : readinessLabel(card.progress.readinessBasis);
+      metric(uiText("Готовность результата"), (card.progress.hasEstimates ? "≈" : "") + readiness(card.progress), state);
+    }
+    const work = childrenReadiness(card.progress);
+    if (work) metric(uiText("Готовность инициатив"),readiness(work),work.value != null ?
+      (work.hasEstimates ? uiText("С учётом оценок") : uiText("По фактической готовности")) : uiText("Для расчёта нужны веса и готовность"));
     if (card.objectiveId) {
       const weight = weightDescription(effectiveWeightLabels(goalProgress), goalProgress, card.id, card.weight);
       const note = [weight.baseNote, weight.precisionNote];
-      if (goalProgress) note.push(uiText("Вклад в готовность цели · ") + contributionPoints(goalProgress,card.id));
+      if (goalProgress) {
+        const label = goalProgress.childFormula ? uiText("Вклад в общую готовность КР · ") : uiText("Вклад в готовность цели · ");
+        note.push(label + contributionPoints(goalProgress,card.id));
+      }
       metric(uiText("Вес КР в цели"), weight.text, note.filter(Boolean).join(" · "));
     }
     const criteria = criteriaPanel(ui,card,historical,load);

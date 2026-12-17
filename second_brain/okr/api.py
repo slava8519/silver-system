@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
+from .metric_bindings import metric_bindings as metric_bindings
+from .metric_bindings import metric_task_ids as metric_task_ids
+from .plan_outcomes import effective_outcome as effective_outcome
+from .plan_outcomes import outcome_events as outcome_events
+from .plan_outcomes import prepare_outcome as prepare_outcome
+from .plan_outcomes import project_outcome as project_outcome
 from .okr import KeyResults as KeyResults
 from .okr_core import KR_FIELDS as KR_FIELDS
 from .okr_core import measured_date as measured_date
 from .okr_core import parse_key_result as parse_key_result
+from .okr_core import parse_number as parse_number
 from .okr_core import plan_task_ids as plan_task_ids
 from .okr_core import read_ledger as read_ledger
 from .okr_core import require_line as require_line
@@ -57,8 +64,15 @@ __all__ = [
     "event_to_state",
     "manual_wording",
     "measured_date",
+    "metric_bindings",
+    "metric_task_ids",
+    "effective_outcome",
+    "outcome_events",
     "parse_key_result",
+    "parse_number",
     "plan_task_ids",
+    "prepare_outcome",
+    "project_outcome",
     "progress_page",
     "read_criteria",
     "read_events",

@@ -55,3 +55,16 @@ test("Imported OKR titles remain intact without repeating their kind", () => {
   assert.equal(kindPrefix("КР", "Критерии для запуска"), "КР");
   assert.equal(kindPrefix("Цель", "Готовность к сезону"), "Цель");
 });
+
+test("a goal link with a selected initiative opens just its KR and retains the other results", () => {
+  const plan = {objectives: [{id:"g", results:[{id:"one"}, {id:"two"}]}], items:[{id:"t"}], tree:[
+    {key:"objective/g", kind:"objective", id:"g"},
+    {key:"result/one", kind:"result", id:"one", resultId:"one", parentKey:"objective/g"},
+    {key:"task/t", kind:"task", id:"t", resultId:"one", parentKey:"result/one"},
+    {key:"result/two", kind:"result", id:"two", resultId:"two", parentKey:"objective/g"}
+  ]};
+  assert.deepEqual([...initialFolds(plan, "g", "t")], ["result/two"]);
+  assert.deepEqual([...initialFolds(plan, "g", null)], []);
+  assert.deepEqual([...initialFolds(plan, "g", "result/one")], []);
+  assert.deepEqual([...initialFolds(plan, "g", "missing")], []);
+});

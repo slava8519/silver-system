@@ -8,6 +8,7 @@ import {openGanttChart} from "./gantt-view.js";
 import {offplanGanttView} from "./offplan-gantt.js";
 import {okrLink, openOKR} from "./gantt-okr.js";
 import {activityCatalog} from "./project-activity.js";
+import {openPlanReport} from "./gantt-report.js";
 
 export {
   copyText,
@@ -31,6 +32,10 @@ export function planningView(ui) {
     });
     if (page === "okr" || page === "activity" || (page === "project-gantt" && !id)) return openOKR(ui, view, id, urlFor);
     if (!id) return activityCatalog(ui, view, "plans");
+    const query = new URLSearchParams(globalThis.location?.hash?.split("?")[1] || "");
+    if (page === "plan" && query.get("tab") === "report") {
+      return openPlanReport(ui, view, id, query, fn => { dispose = fn; });
+    }
     return openGanttChart(ui, view, id, selectedId, page, layers, {
       okrLink,
       setDispose: fn => { dispose = fn; },

@@ -40,7 +40,9 @@ export function describeRow(plan, key) {
     }
     const goal = entry.kind === "objective";
     return {kind:goal ? "objective" : "key_result", id:entry.id, label:goal ? uiText("Цель") : uiText("КР"),
-      title:entry.title, exclusion:entry.exclusion, progress:{value:entry.readiness, hasEstimates:entry.hasEstimates},
+      title:entry.title, exclusion:entry.exclusion, progress:{value:entry.readiness, hasEstimates:entry.hasEstimates,
+        ...(entry.readinessBasis ? {readinessBasis:entry.readinessBasis, awaitingAcceptance:entry.awaitingAcceptance,
+          childValue:entry.childValue, childHasEstimates:entry.childHasEstimates} : {})},
       rows:plan.items.filter(row => members.has(row.id))};
   }
   if (key === "group/outside") {

@@ -13,6 +13,7 @@ from ..core import plan_transaction, state_store, storage
 from ..core.types import Record
 from . import plan_core, plan_tree_core
 from .cycle_snapshots import CYCLE_SEAL, closed_metadata, frozen_rows
+from .due_history import due_fields
 from .models import CardEntry, FileChange, Readiness, TaskEntry
 from .plan_core import (
     FOLDERS,
@@ -211,6 +212,11 @@ class PlanStore(PlanCards):
             linked_task_ids = self.readiness.plan_task_ids(self.root, {plan["id"]}).get(plan["id"], ())
         return list(dict.fromkeys([*direct, *linked_task_ids]))
 
+    def initiative_ids(self, plan_id: str) -> set[str] | None:
+        """Return directly linked tasks, or None for a plan without objectives."""
+        ids = self.readiness.plan_task_ids(self.root, {plan_id}).get(plan_id)
+        return set(ids) if ids is not None else None
+
     def view(self, plan_id: str) -> dict[str, Any]:
         with storage.vault_lock(self.root, write=False):
             path, _, plan, _ = self.find("plan", plan_id)
@@ -256,6 +262,7 @@ class PlanStore(PlanCards):
                             raise ValueError(f"Проверьте {field} в {member_path.relative_to(self.root)}. {error}") from error
                 task = self.task_summary(member_path, record, directions)
                 if include_readiness:
+                    task.update(due_fields(self.root, record, task["path"]))
                     task["readiness"] = self.readiness.current_readiness(self.root, record, sources=sources)
                     res = self.readiness.current_resolution(self.root, record, kind="task", sources=sources)
                     if res is not None:
@@ -351,7 +358,8 @@ class PlanStore(PlanCards):
             return read_back(identifier)
 
     def create_task_in_plan(self, plan_id: str, title: str, *, direction: str | None = None, project: str | None = None, due: str | None = None,
-                            request_id: str | None = None, kind: str = "task", expected_revision: str | None = None) -> dict[str, Any]:
+                            request_id: str | None = None, kind: str = "task", expected_revision: str | None = None,
+                            parent_id: str | None = None) -> dict[str, Any]:
         """Atomically create a task/milestone and include it in an active plan."""
         if kind not in ("task", "milestone"):
             raise ValueError("Выберите задачу или веху.")
@@ -362,66 +370,75 @@ class PlanStore(PlanCards):
             plan_path, plan_data, plan, header = self.find("plan", plan_id)
             if closed_metadata(plan) is not None:
                 raise storage.ConflictError("План уже закрыт. Добавьте веху в активный план.")
+            if parent_id is not None:
+                if kind != "task":
+                    raise ValueError("Для инициативы выберите задачу.")
+                parent = self.task(parent_id)
+                values.update(project=parent["project"], direction=parent["direction"])
             identifier, task_path, task_data, task = self.prepare_create("task", title, values, request_id)
-            members, end = membership(plan["body"], root=self.root, record=plan, card_path=plan_path)
-            changes: list[FileChange] = []
-            if task_data is not None:
-                changes.append((task_path, None, task_data))
-            if identifier not in members:
-                if expected_revision is not None and expected_revision != plan["revision"]:
-                    raise storage.ConflictError("План изменился. Перечитайте его перед добавлением задачи.")
-                newline = storage.header_newline(header)
-                lines = plan["body"].splitlines(keepends=True)
-                insert_task(lines, end, task, task_path, plan_path, newline)
-                updated_plan = header + "".join(lines).encode()
-                changes.append((plan_path, plan_data, updated_plan))
-                _, existing_members_state = state_store.get_domain(self.root, "plan", plan["id"], "members")
-                state_members = plan_core.build_members_state(
-                    self.root, plan_path, lines, [*members, identifier],
-                    existing_state=existing_members_state,
-                    extra_paths={identifier: task_path.relative_to(self.root).as_posix()},
-                )
-                s_path, s_before, s_after = state_store.prepare_domains(
-                    self.root, "plan", plan["id"], {"members": state_members}
-                )
-                if s_after != s_before:
-                    changes.append((s_path, s_before, s_after, plan_path))
-            if len(changes) > 1:
-                plan_transaction.publish(self.root, changes)
-            elif len(changes) == 1:
-                path, before, after = changes[0][:3]
-                storage.replace_bytes(path, before, after)
+            self._include_member(
+                (plan_path, plan_data, plan, header), task_path, task, task_data, expected_revision, parent_id,
+            )
             return self.task(identifier)
 
-    def add_task(self, plan_id: str, task_id: str, *, expected_revision: str | None = None) -> dict[str, Any]:
+    def add_task(
+        self, plan_id: str, task_id: str, *, expected_revision: str | None = None, parent_id: str | None = None,
+    ) -> dict[str, Any]:
         with storage.write_lock(self.root):
-            path, data, plan, header = self.find("plan", plan_id)
+            entry = self.find("plan", plan_id)
+            path, _, plan, _ = entry
             if closed_metadata(plan) is not None:
                 frozen = self.plan_view(path, plan)
-                if any(row["id"] == task_id for row in frozen["items"]):
+                if parent_id is None and any(row["id"] == task_id for row in frozen["items"]):
                     return frozen
                 raise storage.ConflictError("План закрыт. Выберите активный план для добавления работы.")
             target, _, task, _ = self.find("task", task_id)
-            members, end = membership(plan["body"], root=self.root, record=plan, card_path=path)
-            if task_id in members:
-                return self.view(plan_id)
-            if expected_revision is not None and expected_revision != plan["revision"]:
+            self._include_member(entry, target, task, None, expected_revision, parent_id)
+            return self.view(plan_id)
+
+    def _include_member(
+        self, entry: CardEntry, target: Path, task: Mapping[str, Any], task_data: bytes | None,
+        expected_revision: str | None, parent_id: str | None,
+    ) -> None:
+        """Publish the card, plan membership and optional detail link in a single transaction."""
+        path, data, plan, header = entry
+        task_id = task["id"]
+        members, end = membership(plan["body"], root=self.root, record=plan, card_path=path)
+        domains: dict[str, Any] = {}
+        if parent_id is not None:
+            initiatives = self.initiative_ids(plan["id"])
+            if not initiatives or parent_id not in initiatives or self.task(parent_id)["kind"] == "milestone":
+                raise ValueError("Выберите инициативу, связанную с КР этого плана.")
+            if task.get("task_kind") == "milestone":
+                raise ValueError("Для инициативы выберите задачу.")
+            parents = plan_tree_core.parent_links(plan["body"], root=self.root, plan_id=plan["id"])
+            if parents.get(task_id) != parent_id:
+                if task_id in parents:
+                    raise storage.ConflictError("Работа уже входит в состав другой работы. Сначала отвяжите её.")
+                domains["parents"] = plan_tree_core.attach_work(
+                    parents, task_id, parent_id, initiatives, milestone=False,
+                )
+        if (domains or task_id not in members) and (parent_id is not None or expected_revision is not None):
+            if expected_revision != plan["revision"]:
                 raise storage.ConflictError("План изменился. Перечитайте его перед добавлением задачи.")
-            newline = storage.header_newline(header)
+        changes: list[FileChange] = []
+        if task_data is not None:
+            changes.append((target, None, task_data))
+        if task_id not in members:
             lines = plan["body"].splitlines(keepends=True)
-            insert_task(lines, end, task, target, path, newline)
-            updated = header + "".join(lines).encode()
-            _, existing_members_state = state_store.get_domain(self.root, "plan", plan["id"], "members")
-            state_members = plan_core.build_members_state(
-                self.root, path, lines, [*members, task_id],
-                existing_state=existing_members_state,
+            insert_task(lines, end, task, target, path, storage.header_newline(header))
+            changes.append((path, data, header + "".join(lines).encode()))
+            _, existing = state_store.get_domain(self.root, "plan", plan["id"], "members")
+            domains["members"] = plan_core.build_members_state(
+                self.root, path, lines, [*members, task_id], existing_state=existing,
                 extra_paths={task_id: target.relative_to(self.root).as_posix()},
             )
-            s_path, s_before, s_after = state_store.prepare_domains(
-                self.root, "plan", plan["id"], {"members": state_members}
-            )
-            tx: list[FileChange] = [(path, data, updated)]
-            if s_after != s_before:
-                tx.append((s_path, s_before, s_after, path))
-            plan_transaction.publish(self.root, tx)
-            return self.view(plan_id)
+        if domains:
+            s_path, before, after = state_store.prepare_domains(self.root, "plan", plan["id"], domains)
+            if before != after:
+                changes.append((s_path, before, after, path))
+        if len(changes) > 1:
+            plan_transaction.publish(self.root, changes)
+        elif changes:
+            file_path, previous, current = changes[0][:3]
+            storage.replace_bytes(file_path, previous, current)

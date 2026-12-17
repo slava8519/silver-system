@@ -12,7 +12,23 @@ from ..cli import okr_cli
 from .mcp_planning_common import call_close_with_cascade, int_arg, resolve_plan_id
 from .mcp_schemas import int_param, optional_bool, optional_str, pick_id, request_id, require_bool, require_dict, require_str
 from ...okr import api as okr_api
+from ...planning.api import outline
 from ...projects import api as direction_analytics
+
+
+def plan_gantt_tree(root: Path, args: dict[str, Any], *, limit: int, offset: int) -> dict[str, Any]:
+    plan_id = resolve_plan_id(root, args, "id", "plan_id")
+    result_id = optional_str(args, "result_id")
+    board = okr_api.KeyResults(root).board(plan_id)
+    entries = outline(board)
+    if result_id is not None:
+        entries = [e for e in entries if e["resultId"] == result_id]
+        if not entries:
+            raise ValueError("Результат не найден в этом плане.")
+    page = core.page(entries, limit, offset)
+    for row in page["items"]:
+        core.clip_fields(row, ("title",))
+    return {"plan": plan_id, "revision": board["plan"]["revision"], "historical": board["historical"], **page}
 
 
 def okr_board(

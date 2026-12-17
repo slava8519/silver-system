@@ -15,8 +15,10 @@ export function clampColumnWidth(value) {
   return Math.round(Math.min(65, Math.max(22, num)) * 10) / 10;
 }
 
-export function readTitleColWidth() {
-  return clampColumnWidth(readStorage(COL_WIDTH_STORAGE_KEY) ?? DEFAULT_TITLE_COL_WIDTH);
+const defaultColumn = okrLayout => okrLayout ? 55 : DEFAULT_TITLE_COL_WIDTH;
+
+export function readTitleColWidth(okrLayout = false) {
+  return clampColumnWidth(readStorage(COL_WIDTH_STORAGE_KEY) ?? defaultColumn(okrLayout));
 }
 
 export function writeTitleColWidth(value) {
@@ -25,8 +27,9 @@ export function writeTitleColWidth(value) {
 
 export function presentationMetrics(plan, rows, statusDay) {
   let total = 0, completed = 0, delayed = 0, overdue = 0, milestones = 0, milestonesDone = 0;
+  const checkpoints = new Set((plan?.metrics || []).flatMap(m => (m.points || []).map(p => p.taskId)));
   for (const row of rows || []) {
-    if (!row || row.missing || row.exclusion) continue;
+    if (!row || row.missing || row.exclusion || checkpoints.has(row.id)) continue;
     const kind = scheduleState(row, statusDay).kind;
     if (kind === "cancelled") continue;
     total += 1;
@@ -201,13 +204,13 @@ export function attachColResizer(ctx, workHead, table) {
   };
   resizer.addEventListener("dblclick", event => {
     event.preventDefault();
-    updateWidth(DEFAULT_TITLE_COL_WIDTH);
+    updateWidth(defaultColumn(ctx.okrLayout));
     writeTitleColWidth(null);
   });
   resizer.addEventListener("keydown", event => {
     if (event.key === "ArrowLeft") { event.preventDefault(); setColWidth(getTitleColWidth() - 3); }
     else if (event.key === "ArrowRight") { event.preventDefault(); setColWidth(getTitleColWidth() + 3); }
-    else if (event.key === "Home") { event.preventDefault(); setColWidth(DEFAULT_TITLE_COL_WIDTH); }
+    else if (event.key === "Home") { event.preventDefault(); setColWidth(defaultColumn(ctx.okrLayout)); }
   });
   resizer.addEventListener("pointerdown", event => {
     if (!event.isPrimary || event.button !== 0) return;

@@ -7,6 +7,88 @@ else:
 
 
 class MCPPlanningTests(MCPServerFixture):
+    def test_outcome_requires_evidence_and_respects_manual_decisions(self):
+        from second_brain.core import storage
+        from second_brain.okr.api import KeyResults
+        from second_brain.planning.api import Planning, set_outcome
+        server = mcp_server.SecondBrainMCPServer(self.root, lang="en")
+        self.addCleanup(server.close)
+        call = self._call_helper(server)
+        plan = Planning(self.root).create_plan("Trials")["id"]
+        area = storage.read_record(storage.create(self.root, "direction", "Perfumery"))["id"]
+        goal = KeyResults(self.root).create_objective("Launch", plan_id=plan, direction=area)
+        scope = {"id": plan, "owner_key": "objective/" + goal["id"]}
+        read = {"action": "outcomes", **scope}
+        initial = call("plan_read", read)
+        write = {"action": "set_outcome", **scope, "mode": "deadline",
+                 "revision": initial["revision"], "due_quarter": "2027-Q1", "reason": "Agreed launch"}
+        call("plan_read", write, expect_error=True)
+        call("plan_gantt", write, expect_error=True)
+        call("plan_gantt", {**write, "actor": "manual"}, expect_error=True)
+        claim = "Launch agreed for Q1 2027."
+        note = storage.create(self.root, "note", "Review", claim, direction=area)
+        line = note.read_text(encoding="utf-8").splitlines().index(claim) + 1
+        write["sources"] = [{"path": note.relative_to(self.root).as_posix(), "line": line, "quote": claim}]
+        call("plan_gantt", {**write, "due_quarter": "2027-Q2"}, expect_error=True)
+        saved = call("plan_gantt", write)
+        self.assertTrue(saved["changed"])
+        current = call("plan_read", {**read, "max_chars": 1600})
+        self.assertEqual(current["revision"], saved["revision"])
+        outcome = current["items"][0]["outcome"]
+        self.assertEqual((outcome["dueQuarter"], outcome["actor"]), ("2027-Q1", "ai"))
+        self.assertEqual(outcome["sources"][0]["quote"], claim)
+        self.assertNotIn("history", outcome)
+        latest = set_outcome(self.root, plan, scope["owner_key"], revision=saved["revision"],
+                             mode="metric", reason="Use measured sales instead")
+        call("plan_gantt", {**write, "revision": latest["revision"]}, expect_error=True)
+        full = call("plan_read", {**read, "compact": False})
+        self.assertEqual(full["revision"], latest["revision"])
+        self.assertEqual([e["mode"] for e in full["items"][0]["outcome"]["history"]], ["deadline", "metric"])
+
+    def test_metric_placement_and_budgeted_monthly_report(self):
+        from second_brain.core import storage
+        from second_brain.okr.api import KeyResults
+        from second_brain.planning.api import Planning
+        server = mcp_server.SecondBrainMCPServer(self.root, lang="en")
+        self.addCleanup(server.close)
+        call = self._call_helper(server)
+        keys = KeyResults(self.root)
+        plan = Planning(self.root).create_plan("Trials")["id"]
+        direction = storage.read_record(storage.create(self.root, "direction", "Perfumery"))["id"]
+        goal = keys.create_objective("Launch", plan_id=plan, direction=direction)
+        results = [keys.create(title, objective_id=goal["id"], target="3", unit="samples")
+                   for title in ("Cedar", "Iris", "Orange")]
+        kr = results[0]["id"]
+        metrics = call("plan_read", {"action": "metrics", "id": plan, "result_id": kr})
+        metric, = metrics["items"]
+        placed = call("plan_gantt", {"action": "set_metric", "id": plan, "result_id": kr,
+                      "criterion_id": metric["id"], "owner": "objective", "points": [], "revision": metrics["revision"],
+                      "short_label": "Cedar trials"})
+        self.assertTrue(placed["changed"])
+        reread = call("plan_read", {"action": "metrics", "id": plan, "result_id": kr})
+        self.assertEqual(reread["items"][0]["shortLabel"], "Cedar trials")
+        scope = {"id": plan, "date": "2026-11-18"}
+        first = call("plan_read", {**scope, "action": "report", "limit": 1})
+        self.assertEqual(first["nextOffset"], 1)
+        self.assertEqual(first["objectives"][0]["metrics"][0]["id"], metric["id"])
+        report = call("plan_read", {**scope, "action": "report", "result_id": kr})
+        claim = "Two samples passed."
+        note = storage.create(self.root, "note", "Sample results", claim, direction=direction)
+        line = note.read_text(encoding="utf-8").splitlines().index(claim) + 1
+        cell = {"resultId": kr, "month": "2026-11", "field": "done", "text": claim}
+        edit = {**scope, "action": "edit_report", "revision": report["revision"], "cells": [cell]}
+        call("plan_read", edit, expect_error=True)
+        call("plan_gantt", edit, expect_error=True)
+        cell["sources"] = [{"path": note.relative_to(self.root).as_posix(), "line": line, "quote": claim}]
+        saved = call("plan_gantt", edit)
+        snapshot = call("plan_gantt", {**scope, "action": "save_report", "revision": saved["revision"]})
+        frozen = call("plan_read", {"action": "report", "id": plan, "result_id": kr,
+                                     "snapshot_id": snapshot["snapshotId"], "compact": False})
+        self.assertTrue(frozen["readOnly"])
+        part = frozen["objectives"][0]["results"][0]["cells"][1]["done"]
+        self.assertEqual(part["sources"][0]["quote"], claim)
+        self.assertTrue(part["edited"])
+
     def test_plan_task_okr_and_report_new_actions(self):
         server = mcp_server.SecondBrainMCPServer(self.root, lang="en")
         self.addCleanup(server.close)
@@ -313,6 +395,17 @@ class MCPPlanningTests(MCPServerFixture):
             {"action": "set_parent", "id": plan["id"], "task_id": t_child["id"], "parent_id": t_parent["id"], "revision": tree_full["revision"]},
         )
         self.assertEqual(nested["parentId"], t_parent["id"])
+        detail = call("plan_read", {"action": "task_show", "id": t_child["id"]})
+        call("task_manage", {
+            "action": "gantt_edit", "id": t_child["id"], "revision": detail["revision"], "field": "latest",
+            "text": "Stage 1 checked.", "date": "2026-12-01",
+            "sources": [{"path": evidence_note["path"], "line": line3, "quote": "2026-12-01 Readiness is 50% after stage 1."}],
+        })
+        context = call("plan_read", {
+            "action": "task_show", "id": t_parent["id"], "plan_id": plan["id"], "work_events": True, "limit": 1,
+        })
+        self.assertEqual(context["items"][0]["taskId"], t_child["id"])
+        self.assertEqual(context["items"][0]["sources"][0]["line"], line3)
         unnested = call(
             "plan_gantt",
             {"action": "set_parent", "id": plan["id"], "task_id": t_child["id"], "parent_id": None, "revision": nested["revision"]},
@@ -382,7 +475,8 @@ class MCPPlanningTests(MCPServerFixture):
             },
         )
         plan_work = call("task_manage", {"action": "show", "id": plan["id"], "kind": "plan", "plan_id": plan["id"], "work_events": True})
-        self.assertEqual(plan_work["total"], 1)
+        self.assertEqual(plan_work["total"], 2)
+        self.assertEqual({row["taskId"] for row in plan_work["items"]}, {t_child["id"], t_parent["id"]})
         task_manual = call("task_manage", {"action": "show", "id": t_parent["id"], "manual": True})
         self.assertEqual(task_manual["latestTotal"], 0)
 

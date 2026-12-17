@@ -39,7 +39,7 @@
   background: var(--accent-soft); color: var(--accent-text); font-size: 12px; text-decoration: none;
 }
 .gantt-head-actions .gantt-related-page:hover { text-decoration: underline; }
-.gantt-head-actions .gantt-tool:not(.gantt-tool-accent) { color: var(--work-moss); }
+.gantt-head-actions .gantt-tool:where(:not(.gantt-tool-accent,.is-active)) { color: var(--work-moss); }
 .gantt-icon { flex: none; display: block; }
 .gantt-context-toggle { flex: none; }
 .gantt-context-toggle::after { content: ""; display: inline-block; margin-inline-start: .2em; border-inline: 3px solid transparent; border-top: 4px solid currentColor; vertical-align: .08em; }
@@ -306,7 +306,7 @@ body:not(.gantt-present) .gantt-present-kpi .is-progress { display: none; }
 .gantt-milestone-label::before { content: "◆"; margin-right: 3px; }
 .gantt-related { margin-left: auto; color: var(--muted); }
 .gantt-chart-sheet { position: relative; min-width: 685px; }
-.gantt-chart-sheet svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; fill: none; stroke: var(--gantt-dependency); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.gantt-chart-sheet > .gantt-dependency-lines { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; fill: none; stroke: var(--gantt-dependency); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 @media screen {
   /* Carry the last lane's exact grid into free space without adding rows or scroll range. */
   .gantt-chart-sheet:only-child { min-height: 100%; overflow-y: clip; }

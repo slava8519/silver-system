@@ -36,7 +36,12 @@ def parse_number(value: object) -> str:
     if not number:
         return "0"
     plain = format(number, "f")
-    return plain.rstrip("0").rstrip(".") if "." in plain else plain
+    normalized = plain.rstrip("0").rstrip(".") if "." in plain else plain
+    # A shorthand such as .000…1 can grow by one character on normalization.
+    # Reject it before persistence if the stored value would be unreadable.
+    if len(normalized) > 128:
+        raise ValueError("Укажите число длиной до 128 символов.")
+    return normalized
 
 
 def parse_key_result(
@@ -84,11 +89,18 @@ def latest_observation(rows: Sequence[dict[str, Any]]) -> dict[str, Any] | None:
     return next((row for row in reversed(rows) if row["date"] <= today), None)
 
 
+def effective_history(rows: Sequence[dict[str, Any]], field: str = "date") -> list[dict[str, Any]]:
+    """Keep the original order of all known entries, including same-day corrections."""
+    today = calendar_date.today().isoformat()
+    return [row for row in rows if row[field] <= today]
+
+
 GROUPED_INTEGER = r"[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})+"
 QUANTITY_PATTERN = rf"(?<![\w.,+−/-])([+−-]?(?:(?:{GROUPED_INTEGER}|[0-9]+)(?:[.,][0-9]+)?|[.,][0-9]+))"
 UNGROUP_TRANS = str.maketrans("", "", " \u00a0\u202f")
 COUNT_INTEGER = rf"(?:{GROUPED_INTEGER}|[0-9]+)"
-AFTER_COUNT_OF = re.compile(r"[0-9]\s+из\s+$", re.IGNORECASE)
+COUNT_SEPARATOR = r"(?i:\s+(?:из|(?:out\s+)?of)\s+|\s*/\s*)"
+AFTER_COUNT_OF = re.compile(rf"[0-9]{COUNT_SEPARATOR}$")
 COUNT_MODIFIER = r"(?i:[а-яё-]+(?:ых|их))"
 
 
@@ -165,7 +177,7 @@ def count_in_quote(
     value: str, unit: str, line: str, dates: dict[tuple[int, int], str], excerpts: Sequence[tuple[int, int]], *,
     check_role: bool,
 ) -> bool:
-    pattern = rf"(?<![0-9])({COUNT_INTEGER})\s+(?i:из)\s+({COUNT_INTEGER})\s+(?:{COUNT_MODIFIER}\s+)*{unit}"
+    pattern = rf"(?<![0-9])({COUNT_INTEGER}){COUNT_SEPARATOR}({COUNT_INTEGER})\s+(?:{COUNT_MODIFIER}\s+)*{unit}"
     for pair in re.finditer(pattern, line):
         if pair.start() and re.match(r"[\w.,:+−/-]", line[pair.start() - 1]):
             continue
@@ -322,7 +334,8 @@ def plan_task_ids(root: Path, plan_ids: Collection[str]) -> dict[str, list[str]]
     if not plan_ids:
         return {}
     parents = {goal["id"]: goal["planId"] for goal in iter_objectives(root, plan_ids)}
-    plan_tasks: dict[str, dict[str, None]] = {}
+    # Keep an empty entry for an OKR plan even before its first KR is created.
+    plan_tasks: dict[str, dict[str, None]] = {plan_id: {} for plan_id in parents.values()}
     if parents:
         for kr_path, _, record, _ in iter_key_results(root, parents):
             dest = plan_tasks.setdefault(parents[record["objective_id"]], {})

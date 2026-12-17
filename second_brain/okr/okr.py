@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from pathlib import Path
 from typing import Any, Collection, Iterator, List, Mapping, Sequence
 
 from .contracts import CardEntry, Objective
+from .metric_bindings import metric_bindings
+from .plan_outcomes import outcome_events, project_outcome
 from . import okr_core, okr_criteria, okr_links, okr_readiness
 from ..core.types import Record
 from ..core import (
@@ -129,6 +132,7 @@ class KeyResults:
 
     def active_board(
         self, path: Path, plan: Mapping[str, Any], *, validate_dates: bool = False,
+        metric_history: bool = False,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         catalog = storage.HeaderCatalog()
         plan_id = plan["id"]
@@ -145,7 +149,8 @@ class KeyResults:
             project_cache: dict[str, dict[str, Any]] = {}
             for result_path, _, record, _ in self.entries(goals):
                 goal = goals[record["objective_id"]]
-                result = self.summarize(result_path, record, parent=goal, project_cache=project_cache, catalog=catalog)
+                result = self.summarize(result_path, record, parent=goal, project_cache=project_cache,
+                                        catalog=catalog, metric_history=metric_history)
                 ids, _ = plan_core.membership(record["body"], root=self.root, record=record, card_path=result_path)
                 goal["results"].append({**result, "taskIds": ids})
                 linked.update(dict.fromkeys(ids))
@@ -159,24 +164,48 @@ class KeyResults:
                 "missingTaskIds": [t["id"] for t in items if t.get("missing")],
                 "emptyObjectiveIds": [o["id"] for o in goals.values() if not o["results"]],
                 "emptyResultIds": empty_results}
-        structure = {"objectives": list(goals.values()), "gaps": gaps}
+        structure: dict[str, Any] = {"objectives": list(goals.values()), "gaps": gaps}
+        outcomes = outcome_events(self.root, plan_id)
+        if outcomes:
+            for objective in structure["objectives"]:
+                if entries := okr_core.effective_history(outcomes.get("objective/" + objective["id"], ()), "changedOn"):
+                    objective["outcome"] = project_outcome(self.root, entries)
+                for kr in objective["results"]:
+                    if entries := okr_core.effective_history(outcomes.get("result/" + kr["id"], ()), "changedOn"):
+                        kr["outcome"] = project_outcome(self.root, entries)
+        # Metric ownership is part of scoring even in compact reads with no measurement history.
+        bindings = metric_bindings(self.root, plan_id) if metric_history or outcomes else []
+        if bindings:
+            structure["metricBindings"] = bindings
         exclusions = plan_core.decisions(plan, root=self.root)
         if exclusions:
             view["exclusions"] = exclusions
         okr_readiness.enrich_board(self.root, view, structure)
+        if not metric_history:
+            structure.pop("metricBindings", None)
         return view, structure
 
-    def board(self, plan_id: str) -> dict[str, Any]:
+    def board(self, plan_id: str, *, metric_history: bool = False) -> dict[str, Any]:
         with storage.vault_lock(self.root, write=False):
             path, _, record, _ = self.planning.find("plan", plan_id)
             closed = closed_metadata(record)
             historical = closed is not None
             if closed is not None:
                 plan = self.planning.plan_view(path, record)
-                structure = closed.get("okr")
+                # Board enrichment and history projection must not alter a cached sealed snapshot.
+                structure = deepcopy(closed.get("okr"))
                 okr_readiness.enrich_frozen_contributions(plan["items"], structure)
+                if structure and not metric_history:
+                    # Preserve the compact shape of ordinary OKR reads after closing a plan.
+                    structure.pop("metricBindings", None)
+                    for goal in structure["objectives"]:
+                        for kr in goal["results"]:
+                            kr.pop("history", None)
+                            for criterion in kr.get("criteria", ()):
+                                for field in ("history", "baselineHistory", "resolutionHistory", "targetHistory"):
+                                    criterion.pop(field, None)
             else:
-                plan, structure = self.active_board(path, record)
+                plan, structure = self.active_board(path, record, metric_history=metric_history)
             okr_readiness.add_board_shares(structure)
             items = plan.pop("items")
             empty: dict[str, Any] = {"objectives": [], "gaps": {"unlinkedTaskIds": [], "emptyObjectiveIds": [],
@@ -206,14 +235,17 @@ class KeyResults:
     def summarize(
         self, path: Path, record: Record, detailed: bool = False, parent: Objective | None = None,
         project_cache: dict[str, dict[str, Any]] | None = None, *, catalog: storage.HeaderCatalog | None = None,
+        metric_history: bool = False,
     ) -> dict[str, Any]:
         rows, _ = read_ledger(record, root=self.root)
         # Markdown shows the newest first. When two observations share a date,
         # the one added last sits above its predecessor.
         history = sorted((row for _, row in reversed(rows)), key=lambda row: row["date"])
         measurement = latest_observation(history)
-        if not detailed:
+        if not detailed and not metric_history:
             history = [measurement] if measurement else []
+        elif not detailed:
+            history = okr_core.effective_history(history)
         for row in history:
             source = row["source"]
             try:
@@ -246,8 +278,10 @@ class KeyResults:
             result["tasks"] = [tasks.get(k, {"id": k, "title": None, "path": None, "missing": True}) for k in ids]
             result["history"] = history
         result["contextProjects"] = okr_links.context_projects(self.root, record, project_cache, catalog=catalog)
-        result.update(okr_criteria.summarize(self.root, record, history, detailed),
+        result.update(okr_criteria.summarize(self.root, record, history, detailed, include_history=metric_history),
                       **okr_readiness.weight_fields(record, root=self.root))
+        if metric_history and history and not any(c["primary"] for c in result["criteria"]):
+            result["history"] = history
         return result
 
     def add_criterion(

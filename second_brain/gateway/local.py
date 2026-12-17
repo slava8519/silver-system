@@ -11,7 +11,7 @@ from typing import Any
 
 from . import catalog
 from .local_state import CONFIRM_TTL, LOCAL, MAX_CONFIRMATIONS, SESSION_CONFIRMATIONS, SESSION_TTL, maintain_local
-from .store import bound_manifest, transaction
+from .store import binding_path, bound_manifest, transaction
 
 _EXTENSIONS = {"initialize", "resources/list", "resources/templates/list", "resources/read", "prompts/list", "prompts/get"}
 _REASONS = {
@@ -26,12 +26,17 @@ _CONCURRENCY = 4
 _READBACK = "readback-"
 
 
-def _identity(db: sqlite3.Connection, session: str, manifest: dict[str, Any], now: float) -> sqlite3.Row:
-    if "local" not in manifest:
-        raise ValueError("stale_profile")
+def _live_session(db: sqlite3.Connection, session: str, now: float) -> sqlite3.Row | None:
     row: sqlite3.Row | None = db.execute(
         "SELECT * FROM local_sessions WHERE session=? AND heartbeat>?", (session, now - SESSION_TTL),
     ).fetchone()
+    return row
+
+
+def _identity(db: sqlite3.Connection, session: str, manifest: dict[str, Any], now: float) -> sqlite3.Row:
+    if "local" not in manifest:
+        raise ValueError("stale_profile")
+    row = _live_session(db, session, now)
     if (row is None or row["revision"] != manifest["revision"]
             or row["mode"] not in manifest["local"]["modes"]):
         raise ValueError("stale_profile")
@@ -55,6 +60,21 @@ def local_root(home: Path, revision: str, *, session: str = "") -> Path:
         if session:
             _identity(db, session, manifest, time.time())
         return Path(os.fsdecode(db.execute("SELECT path FROM vault_binding WHERE singleton=1").fetchone()[0]))
+
+
+def local_session_issue(home: Path, root: Path, revision: str, session: str, mode: str) -> str | None:
+    """Explain a refused launch without renewing its grant or running maintenance."""
+    with transaction(home, read_only=True) as db:
+        manifest = bound_manifest(db)
+        if (not session or binding_path(db) != root or mode not in manifest.get("local", {}).get("modes", ())
+                or db.execute("SELECT 1 FROM paused WHERE source=?", (LOCAL,)).fetchone()):
+            return None
+        if manifest["revision"] != revision:
+            return "profile_changed"
+        # A rollback can restore the revision but never the original grant.
+        if _live_session(db, session, time.time()) is None:
+            return "session_ended"
+        return None
 
 
 def local_open(home: Path, revision: str, mode: str) -> str:

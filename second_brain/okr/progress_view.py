@@ -95,6 +95,9 @@ def _level_page(
         else:
             p = member.get("progress")
             item.update(value=p["value"] if p else None, hasEstimates=p["hasEstimates"] if p else None)
+            if p and p.get("readinessBasis"):
+                item.update({k: p[k] for k in ("readinessBasis", "childValue", "childHasEstimates", "awaitingAcceptance")
+                             if k in p})
         brief.clip_fields(item, ("title",))
         items.append(item)
     return {**output, **rows, "items": items, "limit": limit, "offset": offset}
@@ -130,6 +133,8 @@ def _criteria(result: Row) -> Iterator[Row]:
             "met", "factualProgress", "effectiveProgress", "excludedFromCalculation",
         )}
         row.update(criterionId=criterion["id"], criteriaMet=result.get("criteriaMet"), contribution=None)
+        if criterion.get("metricOwnerKey"):
+            row.update(ownerKey=criterion["metricOwnerKey"], effectiveWeight=criterion["metricEffectiveWeight"])
         for key in ("baseline", "measurement", "resolution"):
             row[key] = _evidence(criterion.get(key))
         # A local weighted share of the criterion score. It never sets criteriaMet or task readiness.
@@ -149,6 +154,9 @@ def _pairs(goals: list[Row], results: list[Row], tasks: dict[str, Row], details:
         for row in rows:
             row.update(objectiveId=result["objectiveId"], resultId=result["id"],
                        resultTitle=result["title"], resultReadiness=progress.get("value"))
+            if progress.get("readinessBasis"):
+                row["resultReadinessBasis"] = progress["readinessBasis"]
+                row["workReadiness"] = progress.get("childValue", progress.get("value"))
             if details == "work":
                 row.update(resultWeight=result.get("weight"),
                            resultEffectiveWeight=parent.get("effectiveWeights", {}).get(result["id"]),

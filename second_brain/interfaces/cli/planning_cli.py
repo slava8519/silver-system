@@ -12,6 +12,7 @@ import json
 import sys
 
 from ...core import api as core
+from . import gantt_report_cli
 
 
 def _paging(parser: ArgumentParser) -> None:
@@ -103,6 +104,7 @@ def _schedule(root: Path, planning: Planning, args: Namespace) -> dict[str, Any]
 
 
 def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
+    gantt_report_cli.add_command(commands)
     _schedule_command(commands)
     task = commands.add_parser("task-create", help="записать задачу с необязательными проектом и сроком")
     plan = commands.add_parser("plan-create", help="создать именованный план работ")
@@ -152,6 +154,8 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     date.add_argument("--date", metavar="YYYY-MM-DD")
     date.add_argument("--clear", action="store_true", help="снять срок")
     move.add_argument("--apply", metavar="REV", help="применить изменение по ревизии из предпросмотра")
+    move.add_argument("--reason", help="пояснение к изменению согласованного срока")
+    move.add_argument("--correction", action="store_true", help="исправить ошибку в записи срока")
     history = commands.add_parser("task-history", help="показать изменения выбранной даты задачи")
     history.add_argument("--field", choices=("due", "forecast", "completed", "all"), default="due",
                          help="срок (по умолчанию), прогноз, факт завершения или три отдельные истории")
@@ -235,6 +239,8 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
 
     planning = Planning(root)
     command = args.command
+    if command == "gantt-report":
+        return gantt_report_cli.run(root, args)
     if command == "task-schedule":
         return _schedule(root, planning, args)
     if command in {"task-dependency", "task-scenario"}:
@@ -271,6 +277,9 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
             if args.changes:
                 return service.history(args.plan, args.kind, args.row_id, limit=args.limit, offset=args.offset)
             return service.detail(args.plan, args.kind, args.row_id, limit=args.limit, offset=args.offset, manual=args.manual)
+        if args.work_events and args.plan and not (args.manual or args.changes):
+            from ...planning.api import work_events
+            return work_events(root, args.plan, "initiative", args.row_id, limit=args.limit, offset=args.offset)
         if args.changes or args.work_events or args.plan:
             raise ValueError("Для строки плана, цели, КР или группы укажите --kind и --plan.")
         row = gantt.detail(args.row_id, all_entries=True)
@@ -335,7 +344,7 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
     deadlines = Deadlines(root)
     due = None if args.clear else args.date
     if args.apply is None:
-        result = deadlines.preview(args.task_id, due)
+        result = deadlines.preview(args.task_id, due, reason=args.reason, correction=args.correction)
     else:
-        result = deadlines.apply(args.task_id, due, args.apply)
+        result = deadlines.apply(args.task_id, due, args.apply, reason=args.reason, correction=args.correction)
     return _plans_page(result, args)

@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from . import okr_web
+from . import gantt_report_web, okr_web
 from ...core import api as core
 from ...okr.api import KeyResults, Progress, enrich_card
 from ...planning.api import (
@@ -19,6 +19,8 @@ from ...planning.api import (
     OffplanGantt,
     Planning,
     Schedule,
+    set_metric,
+    set_outcome,
     set_parent,
     set_scope,
     work_events,
@@ -226,6 +228,9 @@ def plan_overview_read(
             records: dict[str, dict[str, Any]] = {
                 r["id"]: dict(r) for r in core.record_headers(root, ("direction", "project"))
             }
+            projects = [{k: r.get(k) for k in ("id", "title", "direction")} for r in records.values() if r["type"] == "project"]
+            if data.get("projectsOnly") == "1":
+                return {"projects": projects}
             empty: dict[str, Any] = {}
             tasks = [{key: task[key] for key in ("id", "title", "direction", "project")} for task in planning.tasks()]
             for task in tasks:
@@ -236,7 +241,7 @@ def plan_overview_read(
             return {
                 "directions": [{"id": r["id"], "title": r["title"]} for r in records.values() if r["type"] == "direction"],
                 "tasks": tasks,
-                "projects": [{k: r.get(k) for k in ("id", "title", "direction")} for r in records.values() if r["type"] == "project"],
+                "projects": projects,
                 "plans": plans,
                 "objectives": [
                     {k: o[k] for k in ("id", "title", "direction", "planId")}
@@ -299,6 +304,24 @@ def plan_detail_read(root: Path, path: str, data: Mapping[str, Any]) -> dict[str
 
 def plan_structure_write(root: Path, path: str, data: Mapping[str, Any], *, gantt_view: bool) -> dict[str, Any] | None:
     identifier = _text_field(data, "id")
+    if path == "/api/plan/initiative-work":
+        required = {"id", "parentId", "revision"}
+        parent_id, revision = _text_field(data, "parentId"), _text_field(data, "revision")
+        if not parent_id or not revision:
+            raise ValueError("Укажите инициативу и прочитанную версию плана.")
+        planning = Planning(root)
+        if data.keys() == required | {"taskId"}:
+            task_id = _text_field(data, "taskId")
+            plan = planning.add_task(identifier, task_id, parent_id=parent_id, expected_revision=revision)
+            return {"id": task_id, "parentId": parent_id, "revision": plan["revision"]}
+        if (required | {"title", "requestId"}) <= data.keys() <= required | {"title", "requestId", "due"}:
+            if not _text_field(data, "requestId"):
+                raise ValueError("Укажите ключ запроса.")
+            return planning.create_task_in_plan(
+                identifier, _text_field(data, "title"), parent_id=parent_id, due=data.get("due"),
+                request_id=data["requestId"], expected_revision=revision,
+            )
+        raise ValueError("Выберите существующую задачу или укажите название новой работы.")
     if path == "/api/plan/project-membership":
         required = {"id", "projectId", "present", "revision"}
         if data.keys() not in (required, required | {"krId", "krRevision"}) or type(data["present"]) is not bool:
@@ -375,6 +398,18 @@ def plan_structure_write(root: Path, path: str, data: Mapping[str, Any], *, gant
         if data.keys() != {"id", "kind", "rowId", "reason", "revision"}:
             raise ValueError("Укажите план, вид и ID строки, причину или null и прочитанную версию плана.")
         return set_scope(root, identifier, data["kind"], data["rowId"], data["reason"], data["revision"])
+    if path == "/api/plan/metric":
+        if data.keys() - {"shortLabel"} != {"id", "resultId", "criterionId", "owner", "points", "revision"}:
+            raise ValueError("Укажите план, КР, критерий, размещение, контрольные точки и версию плана.")
+        return set_metric(root, identifier, data["resultId"], data["criterionId"], owner=data["owner"],
+                          points=data["points"], revision=data["revision"], short_label=data.get("shortLabel"))
+    if path == "/api/plan/outcome":
+        required = {"id", "ownerKey", "mode", "revision"}
+        if not required <= data.keys() <= required | {"due", "completed", "confirmedOnTime", "dueQuarter", "reason"}:
+            raise ValueError("Укажите план, цель или КР, режим и прочитанную версию плана.")
+        return set_outcome(root, identifier, data["ownerKey"], revision=data["revision"], mode=data["mode"],
+                           due=data.get("due"), due_quarter=data.get("dueQuarter"), completed=data.get("completed"),
+                           confirmed_on_time=data.get("confirmedOnTime", False), reason=data.get("reason", ""), actor="manual")
     if path == "/api/plan/parent":
         if data.keys() != {"id", "taskId", "parentId", "revision"}:
             raise ValueError("Укажите план, работу, родителя и версию плана.")
@@ -444,9 +479,10 @@ def plan_task_write(root: Path, path: str, data: Mapping[str, Any]) -> dict[str,
         if "due" not in data:
             raise ValueError("Укажите новый срок или передайте null, чтобы снять его.")
         deadlines = Deadlines(root)
+        reason, correction = data.get("reason"), data.get("correction", False)
         if path.endswith("/preview"):
-            return deadlines.preview(identifier, data["due"])
-        return deadlines.apply(identifier, data["due"], _text_field(data, "revision"))
+            return deadlines.preview(identifier, data["due"], reason=reason, correction=correction)
+        return deadlines.apply(identifier, data["due"], _text_field(data, "revision"), reason=reason, correction=correction)
     return None
 
 
@@ -460,6 +496,8 @@ def plan_data(
     vault_binding: str = "",
     work_control: str | None = None,
 ) -> dict[str, Any] | None:
+    if path == "/api/plan/report" or path.startswith("/api/plan/report/"):
+        return gantt_report_web.report_request(root, path, data, post)
     if not post:
         result = plan_overview_read(root, path, data, vault_binding=vault_binding, work_control=work_control)
         return result if result is not None else plan_detail_read(root, path, data)

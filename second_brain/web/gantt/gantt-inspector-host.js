@@ -77,7 +77,8 @@ function renderGroupInspector(ctx, group, pane, scopeSettings) {
   const {ui, plan, root, detail, closed, planId, getScope, getScopeRows, detailPlace, isDialogOpen, setScope, redrawChart, choose, refreshAfterEdit} = ctx;
   const inspector = rowInspector(ui, {
     task: {...detail, readOnly: closed || detail.readOnly},
-    group, plan, root,
+    group, plan, root, presenting:ctx.presenting,
+    addInitiative: !closed && !ctx.presenting && ctx.addInitiative,
     ...scopeSettings(group.kind, group.id, group.title, group.exclusion),
     pane,
     refresh: refreshAfterEdit,
@@ -151,13 +152,16 @@ function renderTaskInspector(ctx, pane, scopeSettings) {
   };
   const inspector = rowInspector(rowUI, {
     task: detail, row, plan, root, urlFor,
+    choose, presenting, today: ctx.today, planApi: api,
     ...scopeSettings("task", selected, row.title, entry?.exclusion || row.exclusion),
     restoreReadinessFocus: trigger => {
       const target = trigger.dataset.readinessTask
         ? [...stage.querySelectorAll(".gantt-percent-edit")].find(button =>
           button.dataset.readinessTask === row.id && button.dataset.entryKey === trigger.dataset.entryKey)
         : detailPlace.querySelector(".gantt-readiness-edit");
-      target?.focus({preventScroll: true});
+      const more = target?.closest(".gantt-initiative-more");
+      if (more) more.open = true;
+      target?.focus({preventScroll: !more});
     },
     pane,
     refresh: refreshAfterEdit,
@@ -176,7 +180,7 @@ function renderTaskInspector(ctx, pane, scopeSettings) {
     },
   });
   detailPlace.replaceChildren(inspector.element);
-  if (!presenting && !projectView && plan.items.length > 1) renderParentEditorButton(ctx, row);
+  if (!presenting && !projectView && !plan.objectives?.length && plan.items.length > 1) renderParentEditorButton(ctx, row);
   return inspector;
 }
 
@@ -229,7 +233,7 @@ export function drawInspector(ctx, pane) {
   else if (group && detail) ctx.setInspector(renderGroupInspector(ctx, group, pane, scopeSettings));
   else if (closed && selected) {
     detailPlace.replaceChildren(snapshotInspector(ui, {
-      plan, row: plan.items.find(r => r.id === selected), root, urlFor, deselect: () => choose(null),
+      plan, row: plan.items.find(r => r.id === selected), root, urlFor, choose, deselect: () => choose(null),
     }));
   } else if (selected && detail) {
     ctx.setInspector(renderTaskInspector(ctx, pane, scopeSettings));

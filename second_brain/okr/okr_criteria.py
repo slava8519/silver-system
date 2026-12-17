@@ -241,11 +241,19 @@ def resolve_criterion(
             require_shared_sources(service.root, [checked_source])
         hist = c.get("resolutionHistory", [])
         if hist:
-            last = hist[-1]
-            last_src = {k: v for k, v in last["source"].items() if k != "href"} if last.get("source") else None
-            if (last["status"] == status and last["date"] == res_date
-                    and last.get("reason") == reason and last_src == checked_source):
-                return service.summarize(path, record, detailed=True)
+            same_day = next((r for r in reversed(hist) if r["date"] == res_date), None)
+            if same_day:
+                last_src = {k: v for k, v in same_day["source"].items() if k != "href"} if same_day.get("source") else None
+                # The owner may confirm the exact statement already entered by an agent.
+                confirmed_now = (actor == "manual" or owner_confirmed) and (
+                    same_day["actor"] == "ai" and not same_day["ownerConfirmed"])
+                if (not confirmed_now and same_day["status"] == status
+                        and same_day.get("reason") == reason and last_src == checked_source):
+                    return service.summarize(path, record, detailed=True)
+            if actor == "ai" and not owner_confirmed and any(
+                row["actor"] == "manual" or row["ownerConfirmed"] for row in (hist[-1], same_day) if row
+            ):
+                raise storage.ConflictError("Для изменения решения по критерию нужно подтверждение владельца.")
         check_revision(record, revision)
         _active(service, record)
         event = {

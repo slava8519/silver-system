@@ -15,6 +15,11 @@ from .dependencies import dependency_history as dependency_history
 from .dependencies import predecessor_section as predecessor_section
 from .dependencies import project_predecessors as project_predecessors
 from .gantt import Gantt as Gantt
+from .gantt_metrics import plan_metrics as plan_metrics
+from .gantt_metrics import set_metric as set_metric
+from .gantt_outcomes import outcome_at as outcome_at
+from .gantt_outcomes import set_outcome as set_outcome
+from .gantt_outcomes import task_due_at as task_due_at
 from .gantt_core import changes_for as changes_for
 from .gantt_core import read_entries as read_gantt_entries
 from .gantt_core import row_fields as row_fields
@@ -27,6 +32,7 @@ from .gantt_group_cards import group_card_id as group_card_id
 from .gantt_group_cards import row_tasks as row_tasks
 from .gantt_group_cards import work_events as work_events
 from .gantt_groups import GanttGroups as GanttGroups
+from .gantt_report import GanttReport as GanttReport, report_integrity as report_integrity
 from .offplan_gantt import OffplanGantt as OffplanGantt
 from .plan_core import FOLDERS as FOLDERS
 from .plan_core import TASK_SCALARS as TASK_SCALARS
@@ -77,6 +83,8 @@ __all__ = [
     "Gantt",
     "GanttFeedback",
     "GanttGroups",
+    "GanttReport",
+    "report_integrity",
     "OffplanGantt",
     "PARENT_MARKER",
     "Planning",
@@ -102,9 +110,11 @@ __all__ = [
     "membership",
     "membership_lines",
     "outline",
+    "outcome_at",
     "owner_basis",
     "parent_links",
     "payload_hash",
+    "plan_metrics",
     "plan_readiness",
     "plan_list",
     "plan_summary",
@@ -119,10 +129,13 @@ __all__ = [
     "row_fields",
     "row_tasks",
     "schedule_history",
+    "set_metric",
+    "set_outcome",
     "set_parent",
     "set_scope",
     "source_keys",
     "task_date_history",
+    "task_due_at",
     "validate_due",
     "task_is_inactive",
     "validate_state_parents",

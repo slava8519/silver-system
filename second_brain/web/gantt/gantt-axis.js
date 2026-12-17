@@ -18,6 +18,15 @@ export const timelineDates = Object.freeze({
 export function progressValue(value) {
   if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return null;
   const number = Number(value);
+  // Decimal scores from the API can be more precise than a JS double.
+  // Keep the distinction between an almost complete result and a delivery.
+  if (typeof value === "string" && (number === 0 || number === 100)) {
+    const raw = value.trim();
+    if (number === 100 && /^0*99\.\d+$/.test(raw)) return 100 - Number.EPSILON * 100;
+    if (number === 100 && /^0*100\.\d*[1-9]/.test(raw)) return null;
+    if (!number && /^0*\.\d*[1-9]/.test(raw)) return Number.MIN_VALUE;
+    if (!number && /^-0*\.\d*[1-9]/.test(raw)) return null;
+  }
   return Number.isFinite(number) && number >= 0 && number <= 100 ? number : null;
 }
 
@@ -158,7 +167,7 @@ export function zoomPeriod(action, period, fitFn, today) {
   return {start: center - Math.floor(size / 2), size, zoom: String(size)};
 }
 
-export function fitWindow(rows, today, project) {
+export function fitWindow(rows, today, project, objectives = []) {
   let first = Infinity, last = -Infinity;
   if (project) {
     for (const boundary of [project.projectStart, project.due]) {
@@ -171,6 +180,15 @@ export function fitWindow(rows, today, project) {
       if (row.kind === "milestone" && field === "start") continue;
       const day = dayOf(row[field]);
       if (day !== null) { first = Math.min(first, day); last = Math.max(last, day); }
+    }
+  }
+  // Include date markers for commitments even without any scheduled work.
+  for (const goal of objectives) {
+    for (const owner of [goal, ...goal.results]) {
+      for (const field of ["previousDue", "due", "completed"]) {
+        const day = dayOf(owner.outcome?.[field]);
+        if (day !== null) { first = Math.min(first, day); last = Math.max(last, day); }
+      }
     }
   }
   if (!Number.isFinite(first)) first = last = today;
@@ -296,4 +314,134 @@ export function scheduleMarks(row, window) {
   if (marks.length) return marks;
   if (base.kind === "earlier" || base.kind === "later") outside.add(base.kind);
   return [{kind: outside.size > 1 ? "outside" : [...outside][0] || "undated"}];
+}
+
+// An explicit quarter in the plan name sets the initial viewport, never a work date.
+export function namedQuarter(title) {
+  const match = title?.trim().match(/^(?:OKR\s+)?(?:Q([1-4])|(IV|III|II|I)\s+квартал)\s+(20\d\d)$/iu);
+  if (!match) return null;
+  const number = Number(match[1]) || ["", "I", "II", "III", "IV"].indexOf(match[2].toUpperCase());
+  return calendarQuarter(Date.UTC(Number(match[3]), (number - 1) * 3, 1) / dayMs);
+}
+
+// A future plan can include work that started in a previous quarter.
+// Opening its report should keep the intended months without changing task dates.
+export function futureReportStart(title, today) {
+  const quarter = namedQuarter(title);
+  return quarter && quarter.start > today ? isoDay(quarter.start) : null;
+}
+
+export function renderTimeAxisHeader(ui, {
+  axis, table, period, today, cursorLabel, cursorVisible,
+  projectView = false, project = null, gridLines = true, showCursorStamp = true, monthsOnly = false,
+}) {
+  const {node} = ui;
+  const scaleTicks = monthsOnly ? [] : ticks(period);
+  const months = monthBands(period);
+  const title = windowTitle(period);
+  const todayOnScale = cursorVisible ? (today - period.start + 0.5) / period.size : -1;
+  if (months.length) {
+    const band = node("div", "gantt-axis-months");
+    axis.title = title;
+    axis.setAttribute("aria-label", title);
+    for (const [index, month] of months.entries()) {
+      const cell = node("span", "gantt-axis-month");
+      cell.style.left = month.at * 100 + "%";
+      cell.style.width = month.width * 100 + "%";
+      cell.title = month.label + " " + month.year;
+      const label = node("b", "", monthsOnly ? month.label[0].toUpperCase() + month.label.slice(1, 3) : month.label);
+      if (!monthsOnly && (!index || month.year !== months[index - 1].year || (index === 1 && months[0].width * period.size < 7))) {
+        label.append(node("small", "", " " + month.year));
+      }
+      cell.append(label);
+      band.append(cell);
+    }
+    axis.append(band);
+  } else axis.append(node("div", "gantt-axis-title", title));
+  if (gridLines) {
+    // One shared gradient gives every lane the exact tick positions,
+    // including the unequal spacing of calendar months in the annual view.
+    const grid = new Map(scaleTicks.map(tick => [tick.at, "var(--gantt-grid-line-color)"]));
+    for (const month of months) grid.set(month.at, "var(--gantt-month-line)");
+    const stops = [...grid].sort(([a], [b]) => a - b).map(([at, color]) => {
+      const left = at * 100 + "%", right = "calc(" + left + " + 1px)";
+      return `transparent ${left}, ${color} ${left} ${right}, transparent ${right}`;
+    });
+    table.style.setProperty("--gantt-grid-lines", "linear-gradient(90deg, " + stops.join(", ") + ")");
+  }
+  if (monthsOnly) return () => {};
+  if (projectView && project) {
+    const first = dayOf(project.projectStart), last = dayOf(project.due);
+    if (first !== null || last !== null) {
+      const bounds = node("div", "gantt-project-range");
+      bounds.dataset.layer = "project";
+      bounds.setAttribute("aria-hidden", "true");
+      if (first !== null && last !== null && first <= last) {
+        const left = Math.max(first, period.start), right = Math.min(last + 1, period.start + period.size);
+        if (right > left) {
+          const band = node("i", "gantt-project-band");
+          band.style.left = (left - period.start) / period.size * 100 + "%";
+          band.style.width = (right - left) / period.size * 100 + "%";
+          bounds.append(band);
+        }
+      }
+      for (const [value, label] of [[first, uiText("Начало проекта")], [last, uiText("Срок проекта")]]) {
+        if (value === null || value < period.start || value >= period.start + period.size) continue;
+        const mark = node("i", "gantt-project-boundary");
+        mark.style.left = (value - period.start + 0.5) / period.size * 100 + "%";
+        mark.title = label + " · " + dateText(isoDay(value));
+        bounds.append(mark);
+      }
+      axis.append(bounds);
+    }
+  }
+  const scale = node("div", months.length ? "gantt-ticks gantt-week-ticks" : "gantt-ticks");
+  let stamp;
+  if (cursorVisible && showCursorStamp) {
+    stamp = node("time", "gantt-cursor-stamp", cursorLabel + " " + shortDay(today));
+    stamp.dateTime = isoDay(today);
+    stamp.dataset.layer = "now";
+    stamp.style.left = (todayOnScale * 100) + "%";
+    stamp.classList.toggle("align-end", todayOnScale > 0.5);
+    scale.append(stamp);
+  }
+  const labels = scaleTicks.map(tick => {
+    const mark = node("span");
+    mark.style.left = tick.at * 100 + "%";
+    const label = node("b", "", tick.label);
+    mark.append(label);
+    mark.title = dateText(isoDay(tick.day));
+    scale.append(mark);
+    return label;
+  });
+  axis.append(scale);
+  return function fitTickLabels() {
+    const widths = labels.map(label => label.getBoundingClientRect().width);
+    const stampRect = stamp && !stamp.hidden && stamp.getBoundingClientRect();
+    const offset = scale.getBoundingClientRect().left;
+    const occupied = stampRect && [stampRect.left - offset, stampRect.right - offset];
+    const sides = tickAlignments(scaleTicks, months, scale.clientWidth, widths, occupied);
+    labels.forEach((label, i) => { label.dataset.side = sides[i]; });
+  };
+}
+
+export function buildTimelineLane(ui, {period, today, cursorLabel, cursorVisible, group = false, projectDue = null}) {
+  const {node} = ui;
+  const lane = node("div", group ? "gantt-lane gantt-group-lane" : "gantt-lane");
+  const deadline = dayOf(projectDue);
+  if (deadline !== null && deadline >= period.start && deadline < period.start + period.size) {
+    const line = node("span", "gantt-project-deadline");
+    line.dataset.layer = "project";
+    line.style.left = (deadline - period.start + 0.5) / period.size * 100 + "%";
+    line.title = uiText("Срок проекта · ") + dateText(projectDue);
+    lane.append(line);
+  }
+  if (cursorVisible) {
+    const line = node("span", "gantt-now");
+    line.dataset.layer = "now";
+    line.style.left = ((today - period.start + 0.5) / period.size * 100) + "%";
+    line.title = cursorLabel + " · " + shortDay(today);
+    lane.append(line);
+  }
+  return lane;
 }

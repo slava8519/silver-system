@@ -133,6 +133,25 @@ class GanttInterfaces(unittest.TestCase):
                     items = self.request("/api/plan?id=" + parent["id"])[1]["items"]
                     self.assertEqual(next(t for t in items if t["id"] == key)["due"], "2026-12-01")
 
+    def test_due_change_and_typo_correction_use_the_same_web_and_cli_preview(self):
+        task = next(t for t in self.planning.tasks() if t["title"] == "Проверить восстановление базы")
+        for correction, day in ((False, "2026-12-01"), (True, "2026-12-02")):
+            reason = "Опечатка в протоколе" if correction else "Перенос окна проверки"
+            body = {"id": task["id"], "due": day, "reason": reason, "correction": correction}
+            command = ["task-due", task["id"], "--date", day, "--reason", reason]
+            if correction:
+                command.append("--correction")
+            preview = self.request("/api/plan/due/preview", body)[1]
+            self.assertEqual(preview["revision"], self.cli(*command)["revision"])
+            apply = {**body, "revision": preview["revision"]}
+            self.assertEqual(self.request("/api/plan/due/apply", {**apply, "reason": ""})[0], 409)
+            if correction:
+                saved = self.cli(*command, "--apply", preview["revision"])
+            else:
+                saved = self.request("/api/plan/due/apply", apply)[1]
+            self.assertEqual(saved["change"]["reason"], reason)
+            self.assertEqual(saved["change"].get("correction", False), correction)
+
     def test_start_edit_preserves_structured_markdown_properties(self):
         task = self.planning.create_task("Импортированная работа")
         path = self.root / task["path"]
@@ -420,6 +439,38 @@ class GanttInterfaces(unittest.TestCase):
                   "quote": observation}
         return service, plan, goal, kr, source
 
+    def test_owner_outcome_overrides_ai_classification_across_http_and_cli(self):
+        _, plan, goal, kr, source = self.group_fixture()
+        key = "result/" + kr["id"]
+        rows = self.cli("gantt-outcomes", plan)
+        self.assertEqual([r["ownerKey"] for r in rows["items"]], ["objective/" + goal["id"], key])
+        self.assertTrue(all(r["outcome"] is None for r in rows["items"]))
+        command = ("gantt-outcome", plan, key, "--mode", "deadline", "--reason", "Ожидаем акт сверки")
+        self.cli(*command, "--revision", rows["revision"], "--due-quarter", "2027-Q1", success=False)
+        classified = self.cli(*command, "--revision", rows["revision"])
+        self.assertEqual(classified["outcome"]["actor"], "ai")
+        url = "/api/plan/outcome"
+        manual = {"id": plan, "ownerKey": key, "revision": classified["revision"],
+                  "mode": "deadline", "dueQuarter": "2027-Q1", "confirmedOnTime": True}
+        self.assertEqual(self.request(url, {**manual, "revision": rows["revision"]})[0], 409)
+        self.assertEqual(self.request(url, {**manual, "actor": "ai"})[0], 400)
+        status, saved, _ = self.request(url, manual)
+        self.assertEqual(status, 200, saved)
+        self.assertTrue(saved["changed"])
+        self.assertEqual(saved["outcome"]["actor"], "manual")
+        self.assertIsNone(saved["outcome"]["completed"])
+        self.assertIsNone(saved["outcome"]["due"])
+        self.assertTrue(saved["outcome"]["confirmedOnTime"])
+        self.assertEqual(saved["outcome"]["dueQuarter"], "2027-Q1")
+        self.cli(*command, "--revision", saved["revision"], "--source", source["path"],
+                 "--line", str(source["line"]), "--quote", source["quote"], success=False)
+        view = self.request("/api/plan?id=" + plan)[1]
+        self.assertEqual(view["objectives"][0]["results"][0]["outcome"], saved["outcome"])
+        reread = self.cli("gantt-outcomes", plan, "--owner-key", key, "--full")
+        self.assertEqual(reread["revision"], saved["revision"])
+        self.assertEqual(reread["items"][0]["outcome"], saved["outcome"])
+        self.assertEqual(len(saved["outcome"]["history"]), 2)
+
     def test_summary_row_http_owner_and_cli_approval_have_the_same_revision(self):
         _, plan, goal, kr, source = self.group_fixture()
         address = {"kind": "objective", "id": goal["id"], "planId": plan}
@@ -521,3 +572,38 @@ class GanttInterfaces(unittest.TestCase):
         unrelated = self.cli("gantt-row", "outside", "--kind", "group", "--plan", plan, "--work-events")["items"]
         self.assertEqual([item["taskId"] for item in unrelated], [outside["id"]])
         self.assertEqual([item["text"] for item in self.request(url)[1]["latest"]], [own["text"]])
+
+    def test_initiative_work_is_plan_local_atomic_and_separate_from_the_manual_brief(self):
+        service, plan, goal, kr, source = self.group_fixture()
+        parent = self.planning.create_task("Сверить серию", direction=goal["direction"])
+        service.link(kr["id"], parent["id"], kr["revision"])
+        saved = Gantt(self.root).edit({
+            "id": parent["id"], "revision": parent["revision"], "actor": "manual",
+            "field": "brief", "text": "Ручной итог владельца.",
+        })
+        endpoint = "/api/plan/initiative-work"
+        address = {"id": plan, "parentId": parent["id"], "revision": self.planning.view(plan)["revision"]}
+        create = {**address, "title": "Проверить пробу", "due": "2026-11-28", "requestId": "trial"}
+        status, child, _ = self.request(endpoint, create)
+        self.assertEqual(status, 200, child)
+        self.assertEqual((child["direction"], child["due"]), (goal["direction"], "2026-11-28"))
+        self.assertEqual(self.request(endpoint, create)[1]["id"], child["id"])
+        self.assertEqual(self.request(endpoint, {**create, "requestId": "stale"})[0], 409)
+        self.assertEqual(len([r for r in self.planning.tasks() if r["title"] == create["title"]]), 1)
+        other = self.planning.create_task("Проверить журнал")
+        link = {**address, "revision": self.planning.view(plan)["revision"], "taskId": other["id"]}
+        self.assertEqual(self.request(endpoint, link)[0], 200)
+        self.assertEqual(self.request(endpoint, link)[0], 200)
+        current = self.planning.view(plan)
+        self.assertEqual({row["id"] for row in current["items"] if row.get("parentId") == parent["id"]},
+                         {child["id"], other["id"]})
+        self.assertEqual([r["id"] for r in service.show(kr["id"])["tasks"]], [parent["id"]])
+        self.assertEqual(self.request(endpoint, {**link, "parentId": child["id"], "revision": current["revision"]})[0], 400)
+        self.cli("gantt-edit", data={"id": child["id"], "revision": child["revision"], "field": "latest",
+                                     "date": "2026-11-26", "sources": [source], "text": "Проба проверена."})
+        events = self.cli("gantt-row", parent["id"], "--plan", plan, "--work-events")
+        query = urlencode({"id": parent["id"], "planId": plan, "kind": "initiative"})
+        self.assertEqual(self.request("/api/plan/row/work-events?" + query)[1]["items"], events["items"])
+        self.assertEqual(events["items"][0]["taskId"], child["id"])
+        self.assertEqual(events["items"][0]["sources"][0]["quote"], source["quote"])
+        self.assertEqual(Gantt(self.root).detail(parent["id"])["revision"], saved["revision"])

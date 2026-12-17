@@ -26,12 +26,24 @@ _FAILURES = {
 
 def failure(
     code: str, *, operation: str = "", intent: str = "", problem: InputError | None = None,
+    session_issue: str | None = None,
 ) -> Json:
     reason, action = code, "check_connections"
     if problem is not None:
         reason = problem.reason
         action, advice = input_advice(problem)
         advice += " Request not sent. Do not retry automatically."
+    elif code == "stale_profile":
+        if session_issue in ("profile_changed", "session_ended"):
+            reason, action = session_issue, "restart_session"
+            cause = ("This chat uses an older profile for the same vault." if reason == "profile_changed"
+                     else "This session expired or was revoked.")
+            advice = (f"{cause} Open a new chat in the same project and mode or reconnect MCP. "
+                      "Verify access with a read-only call. Do not retry automatically or reconfigure Gateway. "
+                      "If a fresh session also fails, check the client revision and vault binding.")
+        else:
+            advice = ("Check the vault binding, client revision and active profile before suggesting changes. "
+                      "Do not retry automatically.")
     elif code == "confirmation_required":
         action = "review_change"
         advice = ("Review this exact change in Connections before applying. "
@@ -115,6 +127,22 @@ class Daily:
     def close(self) -> None:
         with suppress(Exception):
             api.local_close(self.home, self.session)
+
+    def stale_profile(self) -> Json:
+        """Only advise reconnecting for a confirmed change to this launch or grant."""
+        issue = None
+        if not self._disabled:
+            try:
+                self.bundle.verify_root(self.root)
+                issue = api.local_session_issue(
+                    self.home, self.root, self.bundle.revision, self.session, self.mode,
+                )
+                if issue == "session_ended":
+                    self.installation.check(full=True)
+            except Exception:
+                # Binding, installation and storage errors are not evidence of an expired chat.
+                issue = None
+        return failure("stale_profile", session_issue=issue)
 
     def check_extension(self, channel: str) -> None:
         api.local_check(self.home, self.session, channel, "extension")
@@ -236,11 +264,15 @@ class Daily:
                     self.finish(operation, "unknown" if uncertain else "error", reason)
                 if cancelled:
                     raise
+                if not uncertain and reason == "stale_profile":
+                    return self.stale_profile()
                 return failure("unknown" if uncertain else reason, operation=operation)
             if not checking:
                 self.reject(name, effect, reason)
             if cancelled:
                 raise
+            if reason == "stale_profile":
+                return self.stale_profile()
             if approval and re.fullmatch("confirmation_required:[0-9a-f]{24}", raw):
                 return failure("confirmation_required", operation=raw.partition(":")[2], intent=compact(intent))
             return failure(reason)

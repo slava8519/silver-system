@@ -10,19 +10,87 @@ from ...core import api as brief
 from ...okr.api import KeyResults
 from ...planning.api import (
     PARENT_MARKER,
+    Gantt,
     Planning,
     check_parents,
     group_title,
     legacy_parent_links,
     outline,
     parent_links,
+    set_metric,
+    set_outcome,
     set_parent,
     set_scope,
     validate_state_parents,
 )
 
 
+def _outcome_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
+    read = commands.add_parser("gantt-outcomes", help="показать режимы оценки, сроки и факт по целям и КР")
+    read.add_argument("id")
+    read.add_argument("--owner-key", metavar="objective/ID|result/ID", help="только выбранная цель или КР")
+    read.add_argument("--full", action="store_true", help="добавить историю изменений")
+    read.add_argument("--limit", type=brief.result_limit, default=brief.DEFAULT_LIMIT)
+    read.add_argument("--offset", type=brief.offset, default=0)
+    write = commands.add_parser("gantt-outcome", help="заменить режим оценки и все даты одной цели или КР")
+    write.add_argument("id")
+    write.add_argument("owner_key", metavar="objective/ID|result/ID")
+    write.add_argument("--mode", choices=("metric", "deadline"), required=True)
+    write.add_argument("--revision", required=True, help="ревизия плана из gantt-outcomes")
+    due = write.add_mutually_exclusive_group()
+    due.add_argument("--due", metavar="YYYY-MM-DD", help="согласованный срок")
+    due.add_argument("--due-quarter", metavar="YYYY-QN", help="квартал без точной даты")
+    done = write.add_mutually_exclusive_group()
+    done.add_argument("--completed", metavar="YYYY-MM-DD", help="подтверждённая дата завершения")
+    done.add_argument("--confirmed-on-time", action="store_true", help="владелец подтвердил выполнение в срок без даты")
+    write.add_argument("--actor", choices=("ai", "manual"), default="ai")
+    write.add_argument("--reason", default="", help="основание изменения")
+    write.add_argument("--source", action="append", default=[], metavar="ПУТЬ")
+    write.add_argument("--line", action="append", default=[], type=int, metavar="N")
+    write.add_argument("--quote", action="append", default=[], help="точная цитата из строки основания")
+    for parser in (read, write):
+        parser.set_defaults(plan_tree=True)
+
+
+def outcome_page(root: Path, plan_id: str, owner_key: str | None, *, limit: int, offset: int,
+                 compact: bool) -> dict[str, Any]:
+    """Keep unset outcomes visible so an agent can discover keys before the first write."""
+    plan = Gantt(root).view(plan_id, include_metrics=False)
+    rows = []
+    for goal in plan["objectives"]:
+        for item in (goal, *goal["results"]):
+            key = ("objective/" if item is goal else "result/") + item["id"]
+            if owner_key is not None and owner_key != key:
+                continue
+            outcome = item.get("outcome")
+            if compact and outcome:
+                outcome = {k: v for k, v in outcome.items() if k != "history"}
+            rows.append({"ownerKey": key, "title": item["title"], "outcome": outcome})
+    if owner_key is not None and not rows:
+        raise ValueError("Цель или КР не найдены в этом плане.")
+    page = brief.page(rows, limit, offset)
+    if compact:
+        for row in page["items"]:
+            brief.clip_fields(row, ("title",))
+    return {"id": plan_id, "revision": plan["revision"], "historical": plan["status"] == "closed", **page}
+
+
+def _outcome(root: Path, args: Namespace) -> dict[str, Any]:
+    if len(args.source) != len(args.line) or (args.quote and len(args.quote) != len(args.source)):
+        raise ValueError("Повторите --source ПУТЬ и --line N для каждого основания. Укажите все цитаты или ни одной.")
+    sources = []
+    for index, (path, number) in enumerate(zip(args.source, args.line)):
+        source = {"path": path, "line": number}
+        if args.quote:
+            source["quote"] = args.quote[index]
+        sources.append(source)
+    return set_outcome(root, args.id, args.owner_key, mode=args.mode, revision=args.revision, due=args.due,
+                       due_quarter=args.due_quarter, completed=args.completed, confirmed_on_time=args.confirmed_on_time,
+                       reason=args.reason, actor=args.actor, sources=sources)
+
+
 def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
+    _outcome_commands(commands)
     tree = commands.add_parser("plan-tree", help="показать дерево целей, результатов и работ плана")
     tree.add_argument("id")
     tree.add_argument("--result", help="показать ветвь одного КР")
@@ -35,6 +103,23 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     group.add_argument("--parent")
     group.add_argument("--clear", action="store_true")
     parent.add_argument("--revision", required=True)
+    metrics = commands.add_parser("gantt-metrics", help="показать метрики и контрольные точки плана")
+    metrics.add_argument("id")
+    selector = metrics.add_mutually_exclusive_group()
+    selector.add_argument("--result")
+    selector.add_argument("--objective")
+    metrics.add_argument("--limit", type=brief.result_limit, default=brief.DEFAULT_LIMIT)
+    metrics.add_argument("--offset", type=brief.offset, default=0)
+    metric = commands.add_parser("gantt-metric", help="задать место и все контрольные точки одной метрики")
+    metric.add_argument("id")
+    metric.add_argument("result")
+    metric.add_argument("criterion")
+    metric.add_argument("--owner", choices=("result", "objective"), required=True)
+    metric.add_argument("--short-label", help="короткая подпись в Ганте, пустая строка снимает подпись")
+    points = metric.add_mutually_exclusive_group(required=True)
+    points.add_argument("--point", action="append", metavar="ID=VALUE", help="ID вехи и порог или target для порога КР")
+    points.add_argument("--clear", action="store_true", help="отвязать все точки, сохранив календарные записи")
+    metric.add_argument("--revision", required=True)
     scope = commands.add_parser("plan-scope", help="исключить строку из расчёта одного плана или вернуть её")
     scope.add_argument("id")
     scope.add_argument("kind", choices=("task", "key_result", "objective", "group"))
@@ -43,11 +128,34 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     action.add_argument("--exclude", metavar="ПРИЧИНА")
     action.add_argument("--restore", action="store_true")
     scope.add_argument("--revision", required=True)
-    for parser in (tree, parent, scope):
+    for parser in (tree, parent, scope, metrics, metric):
         parser.set_defaults(plan_tree=True)
 
 
 def run(root: Path, args: Namespace) -> dict[str, Any]:
+    if args.command == "gantt-outcomes":
+        return outcome_page(root, args.id, args.owner_key, limit=args.limit, offset=args.offset, compact=not args.full)
+    if args.command == "gantt-outcome":
+        return _outcome(root, args)
+    if args.command == "gantt-metrics":
+        view = Gantt(root).view(args.id)
+        metrics = [m for m in view["metrics"] if (args.result is None or m["resultId"] == args.result)
+                   and (args.objective is None or m["objectiveId"] == args.objective)]
+        page = brief.page(metrics, args.limit, args.offset)
+        for item in page["items"]:
+            for field in ("history", "baselineHistory", "targetHistory", "resolutionHistory"):
+                item.pop(field, None)
+            brief.clip_fields(item, ("title",))
+        return {"plan": args.id, "revision": view["revision"], "historical": view["status"] == "closed", **page}
+    if args.command == "gantt-metric":
+        points = []
+        for raw in args.point or ():
+            task_id, _, value = raw.partition("=")
+            if not task_id or not value:
+                raise ValueError("Укажите контрольную точку как ID=порог или ID=target.")
+            points.append({"taskId": task_id, "target": None if value == "target" else value})
+        return set_metric(root, args.id, args.result, args.criterion, owner=args.owner,
+                          points=points, revision=args.revision, short_label=args.short_label)
     if args.command == "plan-scope":
         return set_scope(root, args.id, args.kind, args.row, args.exclude, args.revision)
     if args.command == "plan-parent":

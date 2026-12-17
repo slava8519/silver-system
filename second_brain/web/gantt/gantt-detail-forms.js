@@ -1,3 +1,5 @@
+import {openOutcome} from "./gantt-outcome-form.js";
+import {outcomeOwner, outcomeParts} from "./gantt-outcomes.js";
 import {uiText} from "../shared/i18n.js";
 import {isConflictError} from "../shared/conflict.js";
 import {editorDialogOpen, openEditorDialog} from "../shared/editor-dialog.js";
@@ -149,6 +151,25 @@ export function textForm(ctx, field, entry, trigger) {
   });
 }
 
+export function appendGroupOutcome(ui, facts, actions, group, settings, readOnly) {
+  if (!["objective", "key_result"].includes(group.kind)) return;
+  const key = (group.kind === "objective" ? "objective/" : "result/") + group.id;
+  const owner = outcomeOwner(settings.plan, key);
+  if (!owner) return;
+  const outcome = owner.outcome;
+  if (outcome) {
+    const {label, status} = outcomeParts({...outcome, awaitingAcceptance:group.progress?.awaitingAcceptance}, null);
+    const type = outcome.mode === "deadline" ? uiText("Сдача к сроку") : uiText("Метрика");
+    facts.querySelector(".gantt-facts").append(ui.node("dt", "", uiText("Результат")),
+      ui.node("dd", "", [type, label, status].filter(Boolean).join(" · ")));
+  }
+  if (readOnly || settings.presenting) return;
+  const edit = ui.button(uiText("Тип результата и срок"), "gantt-action gantt-edit-outcome",
+    () => openOutcome(ui, settings.plan, key, edit, settings.refresh));
+  edit.setAttribute("aria-haspopup", "dialog");
+  actions.prepend(edit);
+}
+
 export function dateForm(ctx, dragged) {
   if (editorDialogOpen()) return;
   const {ui, task, milestone, selectPane, getEditDate} = ctx;
@@ -161,15 +182,20 @@ export function dateForm(ctx, dragged) {
   const date = node("input"); date.type = "date"; date.name = "value";
   const reason = node("input"); reason.type = "text"; reason.maxLength = 600; reason.name = "reason";
   const reasonBox = labelled(uiText("Основание"), reason);
+  const correction = node("input");
+  correction.type = "checkbox";
+  correction.name = "correction";
+  const correctionBox = node("label", "outcome-check");
+  correctionBox.append(correction, node("span", "", uiText("Исправление ошибки в дате без переноса")));
   const preview = node("div", "gantt-date-preview");
-  form.append(labelled(uiText("Поле карточки"), field), labelled(uiText("Дата"), date), reasonBox, preview);
+  form.append(labelled(uiText("Поле карточки"), field), labelled(uiText("Дата"), date), correctionBox, reasonBox, preview);
   const labels = {start: uiText("Сохранить начало"), due: uiText("Проверить перенос"), forecast: uiText("Проверить прогноз"), completed: uiText("Проверить факт")};
   let proposal = null;
   function invalidate() {
     proposal = null;
     preview.replaceChildren();
     feedback.replaceChildren();
-    submit.textContent = labels[field.value];
+    submit.textContent = correction.checked ? uiText("Проверить исправление") : labels[field.value];
   }
   function fill() {
     date.value = task[field.value] || "";
@@ -178,8 +204,11 @@ export function dateForm(ctx, dragged) {
     if (field.value === "completed") date.max = isoDay(todayDay());
     reason.value = "";
     reason.required = field.value === "completed";
-    reasonBox.hidden = !["forecast", "completed"].includes(field.value);
-    reasonBox.querySelector("span").textContent = reason.required ? uiText("Основание изменения факта завершения") : uiText("Основание прогноза (необязательно)");
+    correction.checked = false;
+    correctionBox.hidden = field.value !== "due" || !task.due;
+    reasonBox.hidden = field.value === "start";
+    reasonBox.querySelector("span").textContent = reason.required ? uiText("Основание изменения факта завершения") :
+      field.value === "due" ? uiText("Основание (необязательно)") : uiText("Основание прогноза (необязательно)");
   }
   fill();
   if (dragged) date.value = dragged.value;
@@ -187,10 +216,11 @@ export function dateForm(ctx, dragged) {
   field.addEventListener("change", () => { fill(); invalidate(); });
   date.addEventListener("input", invalidate);
   reason.addEventListener("input", invalidate);
+  correction.addEventListener("change", invalidate);
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (submit.disabled) return;
-    submit.disabled = field.disabled = date.disabled = reason.disabled = true;
+    submit.disabled = field.disabled = date.disabled = correction.disabled = reason.disabled = true;
     try {
       if (field.value === "start") {
         await api("plan/task/edit", {id: task.id, revision: task.revision, field: "start", value: date.value || null});
@@ -199,7 +229,8 @@ export function dateForm(ctx, dragged) {
       }
       const agreed = field.value === "due";
       const route = agreed ? "plan/due/" : "plan/schedule/";
-      const payload = agreed ? {id: task.id, due: date.value || null} :
+      const payload = agreed ? {id: task.id, due: date.value || null,
+        ...(reason.value.trim() ? {reason:reason.value.trim()} : {}), ...(correction.checked ? {correction:true} : {})} :
         {id: task.id, field: field.value, value: date.value || null, reason: reason.value.trim()};
       if (proposal) {
         await api(route + "apply", {...payload, revision: proposal.revision});
@@ -213,10 +244,10 @@ export function dateForm(ctx, dragged) {
       if (!agreed) preview.append(node("p", "", uiText("Согласованный срок · ") + dateText(result.due)));
       if (result.plans.length) preview.append(node("p", "", uiText("Изменение увидят планы «") + result.plans.map(p => p.title).join(uiText("», «")) + uiText("».")));
       const confirm = {due: uiText("Подтвердить перенос"), forecast: uiText("Сохранить прогноз"), completed: uiText("Подтвердить факт")};
-      submit.textContent = confirm[field.value];
+      submit.textContent = correction.checked ? uiText("Подтвердить исправление") : confirm[field.value];
     } catch (error) {
       invalidate();
       await displayError(ctx, error, feedback);
-    } finally { submit.disabled = field.disabled = date.disabled = reason.disabled = false; }
+    } finally { submit.disabled = field.disabled = date.disabled = correction.disabled = reason.disabled = false; }
   });
 }

@@ -7,7 +7,8 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from ..core import evidence, storage
-from .okr_core import latest_observation
+from .metric_progress import rounded_progress
+from .okr_core import effective_history, latest_observation
 from .okr_criteria_events import read_criteria
 
 
@@ -27,6 +28,24 @@ def _share(weight: str | int, total: Decimal | int) -> str:
         return _plain(value)
 
 
+def assign_criterion_shares(criteria: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Normalize shares within this set only, which can span several KRs for an objective."""
+    active = [c for c in criteria if not c.get("excludedFromCalculation")]
+    for row in criteria:
+        row["effectiveWeight"] = "0" if row.get("excludedFromCalculation") else None
+    if not any(c.get("weight") is not None for c in active):
+        for row in active:
+            row["effectiveWeight"] = _share(1, len(active))
+    elif all(c.get("weight") is not None for c in active):
+        with localcontext() as ctx:
+            ctx.prec = 600
+            total = sum((Decimal(c["weight"]) for c in active), Decimal(0))
+        if total > 0:
+            for row in active:
+                row["effectiveWeight"] = _share(row["weight"], total)
+    return active
+
+
 def _factual_progress(
     criterion: Mapping[str, Any], measure: Mapping[str, Any] | None, baseline: Mapping[str, Any] | None,
 ) -> str | None:
@@ -44,6 +63,7 @@ def _factual_progress(
     op = criterion["operator"]
     with localcontext() as ctx:
         ctx.prec = 600
+        ctx.clear_flags()
         ratio = None
         if op == ">=":
             if baseline and Decimal(target) > Decimal(baseline["value"]):
@@ -67,9 +87,7 @@ def _factual_progress(
             return "0"
         if ratio >= 100:
             return "100"
-        ctx.clear_flags()
-        quant = ratio.quantize(Decimal("0.01"))
-        return _plain(quant)
+        return _plain(rounded_progress(ratio, Decimal("0.01"), recurring=ctx.flags[Inexact]))
 
 
 def _resolve(root: Path, observation: Mapping[str, Any]) -> dict[str, Any]:
@@ -81,9 +99,7 @@ def _resolve(root: Path, observation: Mapping[str, Any]) -> dict[str, Any]:
     return {**observation, "source": source}
 
 
-def _resolve_resolution(root: Path, entry: Mapping[str, Any] | None) -> dict[str, Any] | None:
-    if entry is None:
-        return None
+def _resolve_resolution(root: Path, entry: Mapping[str, Any]) -> dict[str, Any]:
     src = entry.get("source")
     if src is None:
         return dict(entry)
@@ -97,6 +113,7 @@ def _resolve_resolution(root: Path, entry: Mapping[str, Any] | None) -> dict[str
 
 def summarize(
     root: Path, record: Mapping[str, Any], metric_history: list[dict[str, Any]], detailed: bool,
+    *, include_history: bool = False,
 ) -> dict[str, Any]:
     criteria, _ = read_criteria(record, root=root)
     result = []
@@ -108,8 +125,11 @@ def summarize(
             else:
                 ordered = sorted(c[key], key=lambda row: row["date"])
                 if not detailed:
-                    latest = latest_observation(ordered)
-                    ordered = [latest] if latest else []
+                    if include_history:
+                        ordered = effective_history(ordered)
+                    else:
+                        latest = latest_observation(ordered)
+                        ordered = [latest] if latest else []
                 c[key] = [_resolve(root, obs) for obs in ordered]
         if c["primary"]:
             c["target"] = record.get("target")
@@ -126,8 +146,11 @@ def summarize(
                 actual, target = Decimal(measure["value"]), Decimal(c["target"])
                 c["met"] = {"<=": actual <= target, ">=": actual >= target, "=": actual == target}[c["operator"]]
         c["factualProgress"] = _factual_progress(c, measure, c["baseline"])
-        res_hist = [_resolve_resolution(root, r) for r in c.get("resolutionHistory", [])]
-        latest_res = res_hist[-1] if res_hist else None
+        resolutions = c.get("resolutionHistory", [])
+        if not detailed:
+            resolutions = effective_history(resolutions)
+        res_hist = [_resolve_resolution(root, r) for r in resolutions]
+        latest_res = latest_observation(res_hist)
         if latest_res and latest_res["status"] == "measured":
             c["resolution"] = None
         else:
@@ -143,7 +166,7 @@ def summarize(
         else:
             c["excludedFromCalculation"] = False
             c["effectiveProgress"] = "100" if c["met"] is True else c["factualProgress"]
-        if detailed:
+        if detailed or include_history:
             c["resolutionHistory"] = res_hist
         else:
             for key in ("history", "baselineHistory", "targetHistory", "resolutionHistory"):
@@ -151,28 +174,7 @@ def summarize(
         result.append(c)
 
     # Compute effective weights across active (non-cancelled) criteria so active sum = 1.
-    active = [c for c in result if not c["excludedFromCalculation"]]
-    has_explicit_weights = any(c.get("weight") is not None for c in active)
-    for c in result:
-        if c["excludedFromCalculation"]:
-            c["effectiveWeight"] = "0"
-    if active:
-        if has_explicit_weights:
-            if all(c.get("weight") is not None for c in active):
-                total_w = sum(Decimal(c["weight"]) for c in active)
-                if total_w > 0:
-                    for c in active:
-                        c["effectiveWeight"] = "0" if Decimal(c["weight"]) == 0 else _share(c["weight"], total_w)
-                else:
-                    for c in active:
-                        c["effectiveWeight"] = None
-            else:
-                for c in active:
-                    c["effectiveWeight"] = None
-        else:
-            eq = _share(1, len(active))
-            for c in active:
-                c["effectiveWeight"] = eq
+    active = assign_criterion_shares(result)
 
     values = [c["met"] for c in active]
     if record.get("target") is not None and not any(c["primary"] for c in result):

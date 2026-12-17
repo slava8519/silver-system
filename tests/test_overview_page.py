@@ -271,6 +271,49 @@ class OverviewPageTests(unittest.TestCase):
         with TemporaryDirectory() as profile:
             self.browser_html("inbox", profile, "inbox-people-back.mjs")
 
+    def test_gantt_months_edit_present_and_reopen_snapshot(self):
+        from second_brain.okr.api import KeyResults
+        from second_brain.planning.api import GanttReport
+        keys = KeyResults(self.root)
+        direction = storage.read_record(storage.create(self.root, "direction", "Парфюмерия"))["id"]
+        work = Planning(self.root)
+        plan = work.create_plan("Коллекция")["id"]
+        goal = keys.create_objective("Зимняя серия", plan_id=plan, direction=direction)
+        task = work.create_task_in_plan(plan, "Проверить образцы", direction=direction, due="2026-12-24")
+        keys.create("Отобрать образцы", objective_id=goal["id"], target="3", unit="шт.", task_ids=[task["id"]])
+        other = keys.create_objective("Летняя серия", plan_id=plan, direction=direction)
+        keys.create("Выбрать флаконы", objective_id=other["id"], target="2", unit="шт.")
+        with TemporaryDirectory() as profile:
+            self.browser_html("plan/" + plan + "?tab=report&asOf=2026-11-18", profile, "gantt-months.mjs")
+        draft = GanttReport(self.root).view(plan, "2026-11-18")
+        self.assertEqual(len(draft["snapshots"]), 1)
+        self.assertTrue(draft["objectives"][0]["results"][0]["cells"][1]["done"]["manual"])
+
+    def test_gantt_result_types_edit_and_transfer_across_views(self) -> None:
+        from datetime import date
+        from second_brain.okr.api import KeyResults, Progress
+        today = date.today()
+        keys, work = KeyResults(self.root), Planning(self.root)
+        plan = work.create_plan(f"OKR Q{(today.month - 1) // 3 + 1} {today.year}")["id"]
+        area = storage.read_record(storage.create(self.root, "direction", "ИТ"))["id"]
+        goal = keys.create_objective("Цель 1 · Восстановление", plan_id=plan, direction=area)
+        task = work.create_task_in_plan(plan, "Контрольная проверка", direction=area, due=today.isoformat())
+        kr = keys.create("КР 1.1 · Отчёт", objective_id=goal["id"], target="3", unit="шт.", task_ids=[task["id"]])
+        progress = Progress(self.root)
+        edge = progress.set_weight(kr["id"], task_id=task["id"], weight=1, revision=kr["revision"])
+        progress.set_weight(kr["id"], weight=1, revision=edge["revision"])
+        progress.set_readiness(task["id"], kind="estimate", value=65, date=today.isoformat(), actor="manual",
+                               reason="Проверена часть", revision=work.task(task["id"])["revision"])
+        with TemporaryDirectory() as profile:
+            self.browser_html("plan/" + plan + "?tab=report&asOf=" + today.isoformat(), profile, "gantt-outcomes.mjs")
+        objective = Gantt(self.root).view(plan)["objectives"][0]
+        self.assertEqual(objective["outcome"]["dueQuarter"], f"{today.year + 1}-Q1")
+        result = objective["results"][0]["outcome"]
+        self.assertEqual(result["mode"], "metric")
+        self.assertEqual(result["previousDue"], today.isoformat())
+        self.assertEqual(result["dueQuarter"], f"{today.year + 1}-Q1")
+        self.assertEqual(len(result["history"]), 2)
+
     def test_create_rename_and_reopen_inline_okr_initiatives(self):
         from second_brain.okr.api import KeyResults
         keys = KeyResults(self.root)
@@ -282,6 +325,65 @@ class OverviewPageTests(unittest.TestCase):
             self.browser_html("okr?plan=" + plan["id"], profile, "okr-initiatives.mjs")
         initiative, = keys.show(result["id"])["tasks"]
         self.assertEqual(initiative["title"], "Собрать аптечку")
+
+    def test_okr_quarter_chart_layout_in_chromium(self) -> None:
+        from second_brain.okr.api import KeyResults
+        from second_brain.planning.api import set_metric
+        keys, work = KeyResults(self.root), Planning(self.root)
+        plan = work.create_plan("OKR Q4 2026")["id"]
+        for title in ("ИТ", "Личное", "Парфюмерия"):
+            area = storage.read_record(storage.create(self.root, "direction", title))["id"]
+            goal = keys.create_objective("Цель 1 · Проверить готовность", plan_id=plan, direction=area)
+            task = work.create_task_in_plan(plan, "1.1.2 · Испытания", direction=area)
+            result = keys.create("КР 1.1 · Итог испытаний", objective_id=goal["id"], target="10", unit="шт.",
+                                 task_ids=[task["id"]])
+            metric, = [m for m in Gantt(self.root).view(plan)["metrics"] if m["resultId"] == result["id"]]
+            points = []
+            for month, target in zip((10, 11, 12), ("3", "7", None)):
+                mark = work.create_task_in_plan(plan, f"Итог месяца {month}", direction=area, kind="milestone",
+                                                due=f"2026-{month}-20")
+                points.append({"taskId": mark["id"], "target": target})
+            set_metric(self.root, plan, result["id"], metric["id"], owner="result", points=points,
+                       short_label="Испытания", revision=Gantt(self.root).view(plan)["revision"])
+        with TemporaryDirectory() as profile:
+            self.browser_html(f"plan/{plan}?okr={goal['id']}&task={task['id']}", profile, "gantt-okr-layout.mjs")
+
+    def test_gantt_initiative_members_in_chromium(self) -> None:
+        from second_brain.okr.api import KeyResults
+        from second_brain.planning.api import Schedule
+        keys, planning = KeyResults(self.root), Planning(self.root)
+        area = storage.read_record(storage.create(self.root, "direction", "ИТ"))["id"]
+        plan = planning.create_plan("План проверки")
+        goal = keys.create_objective("Проверить сервисы", plan_id=plan["id"], direction=area)
+        name = "1.1.2 · Проверка стенда под высокой нагрузкой"
+        row = planning.create_task(name, direction=area)
+        kr = keys.create("Провести прогон", objective_id=goal["id"], task_ids=[row["id"]])
+        keys.create("Проверить выгрузку", objective_id=goal["id"])
+        journal = Gantt(self.root)
+        first = "1.1.2.д1 · Подготовить стенд для проверки"
+        second = "1.1.2.х2 · Загрузка записей тестовых магазинов"
+        child = planning.create_task_in_plan(plan["id"], first, parent_id=row["id"],
+                                             expected_revision=plan["revision"])
+        sibling = planning.create_task_in_plan(plan["id"], second, parent_id=row["id"],
+                                               expected_revision=planning.view(plan["id"])["revision"])
+        journal.edit({"id": child["id"], "revision": child["revision"], "actor": "manual",
+                      "field": "latest", "text": "Стенд готов", "date": "2026-12-01"})
+        schedule = Schedule(self.root)
+        for task, date in ((child, "2020-10-14"), (sibling, "2020-10-29"), (row, "2020-11-13")):
+            options = {"actor": "manual", "reason": "Проверка завершена"}
+            preview = schedule.preview(task["id"], "completed", date, **options)
+            schedule.apply(task["id"], "completed", date, preview["revision"], **options)
+        manual = journal.edit({"id": row["id"], "revision": journal.detail(row["id"])["revision"], "actor": "manual",
+                               "field": "brief", "text": "Ручной итог"})
+        another = planning.create_task("Уточнить протокол")
+        planning.add_task(plan["id"], another["id"])
+        with TemporaryDirectory() as profile:
+            self.browser_html("plan/" + plan["id"] + "?task=" + child["id"], profile, "gantt-members.mjs")
+        self.assertEqual(journal.detail(row["id"])["revision"], manual["revision"])
+        self.assertEqual({task["title"] for task in keys.show(kr["id"])["tasks"]},
+                         {name, "Проверка базы", "Проверка кеша"})
+        members = [r for r in planning.view(plan["id"])["items"] if r.get("parentId") == row["id"]]
+        self.assertEqual({r["title"] for r in members}, {first, second, "Собрать результаты", "Уточнить протокол"})
 
     def test_okr_board_records_a_sourced_zero_after_baseline(self):
         from second_brain.okr.api import KeyResults

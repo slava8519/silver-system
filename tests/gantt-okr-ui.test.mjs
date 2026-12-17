@@ -37,7 +37,8 @@ test("okrLink and openOKR route to catalog, boardPage, and cardPage", async () =
           items: [{id: "t1", title: "Task 1", projectTitle: "Proj", readiness: {value: 50, kind: "estimate", date: "2026-12-01"}}],
           gaps: {unlinkedTaskIds: ["t1"], unavailableReadinessTaskIds: []},
           objectives: [{
-            id: "o1", title: "Goal 1", directionTitle: "IT", progress: {value: 50},
+            id: "o1", title: "Goal 1", directionTitle: "IT",
+            progress: {value: 100, readinessBasis:"delivery", childValue:50, childFormula:"weighted", contributions:{kr1:50}},
             results: [{
               id: "kr1", title: "KR 1", unit: "%", target: 80, taskIds: ["t1"],
               progress: {value: 50, hasEstimates: true, contributions: {t1: 50}, missingWeights: [], missingValues: []},
@@ -54,7 +55,8 @@ test("okrLink and openOKR route to catalog, boardPage, and cardPage", async () =
           id: "kr1", title: "KR 1", objectiveId: "o1", direction: "d1", path: "OKR/KR1.md", revision: "r1",
           unit: "%", target: 80, taskIds: ["t1"], criteria: [
             {id: "c1", title: "Speed", kind: "numeric", operator: ">=", target: 80, unit: "%", primary: true,
-              met: true, resolution: {status: "accepted_by_stakeholder", reason: "Согласовано на встрече"}},
+              met: true, resolution: {status: "accepted_by_stakeholder", date:"2025-01-03",
+                source:{path:"Notes/P.md", line:2, quote:"Согласовано"}, reason: "Согласовано на встрече"}},
             {id: "c2", title: "Trial", kind: "boolean", excludedFromCalculation: true, resolution: {status: "cancelled"}},
           ],
           contextProjects: [{id: "pr1", title: "Proj 1"}],
@@ -72,6 +74,7 @@ test("okrLink and openOKR route to catalog, boardPage, and cardPage", async () =
     doc.body.append(view);
     await openOKR(ui, view, null, id => "#plan/" + id, "pl1");
     assert.ok(view.querySelector("table.okr-table"));
+    assert.match(view.querySelector(".okr-goal-summary").textAll(), /Сдача подтверждена · 100%/);
 
     // Toggle expanded initiatives panel in board
     const expandBtn = view.querySelector("button.okr-expand");
@@ -83,6 +86,7 @@ test("okrLink and openOKR route to catalog, boardPage, and cardPage", async () =
     view.replaceChildren();
     await openOKR(ui, view, "kr1", id => "#plan/" + id, "pl1");
     const criteria = view.querySelector("table.okr-criteria-table").textAll();
+    assert.match(view.querySelector(".okr-overview").textAll(), /Вклад в общую готовность КР · 50/);
     assert.match(criteria, /Принято заказчиком/);
     assert.match(criteria, /Согласовано на встрече/);
     assert.match(criteria, /Отменено/);

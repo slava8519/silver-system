@@ -19,6 +19,7 @@ from ...people import api as people_api
 from ...reports import api as reports
 from ...core.types import Record
 from ...core.api import note_references
+from .gantt_links import plan_reference_reasons
 from .common import (
     ALL_CARD_FOLDERS,
     LINKS_WITH_WIKI,
@@ -244,6 +245,8 @@ def _scan_state_references(
         with suppress(storage.ConflictError, ValueError, OSError):
             state_data = state_store.read_state(root, record["type"], record["id"])
         if isinstance(state_data, dict):
+            if record["type"] == "plan":
+                reasons.extend(plan_reference_reasons(state_data, record_id))
             for single_domain in ("readiness", "measurements", "criteriaEvents"):
                 rows = state_data.get(single_domain)
                 if isinstance(rows, list):

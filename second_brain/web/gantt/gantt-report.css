@@ -1,0 +1,151 @@
+/* Plan report. The editable grid and the printed report share one reading order. */
+.period-workspace { --report-pad: clamp(14px, 1.8vw, 28px); }
+.period-workspace .gantt-heading { flex-wrap: wrap; }
+.period-workspace .gantt-title-line { align-items: baseline; }
+.period-stamp, .period-hint { font: 400 13px/1.45 var(--sans); color: var(--work-moss); }
+.period-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.period-workspace .period-tools { padding-block: 6px 10px; }
+.period-tools .period-date {
+  color: var(--ink); background: var(--card); padding: 3px 8px; min-height: 31px; max-width: 100%;
+  border: 1px solid var(--work-stroke); border-radius: 7px; font: 500 13px/1.4 var(--sans);
+}
+.period-tools .period-snapshots { max-width: min(230px, 100%); text-overflow: ellipsis; }
+.period-tools .gantt-toolbar-main { flex: 1; }
+.period-tools .gantt-mode-switch button[aria-pressed=true] svg { color: var(--info-fill); }
+.period-body {
+  flex: 1 1 0; min-height: 0; overflow: auto; padding: 0 var(--report-pad) 24px;
+  overflow-wrap: anywhere; font-variant-numeric: tabular-nums; scrollbar-gutter: stable;
+  container: report / inline-size;
+}
+.period-body:focus-visible { outline-offset: -3px; }
+.period-body :is(h2,h3,h4) { margin: 0; padding: 0; color: var(--ink); }
+.period-objective-head {
+  margin: 0 calc(-1 * var(--report-pad)); background: var(--milestone-bg);
+  padding: 10px var(--report-pad); break-after: avoid;
+}
+.period-objective-head h2, .period-result h3, .period-objective-toggle {
+  display: flex; align-items: baseline; gap: 5px;
+  font: 620 clamp(15px,1.25vw,19px)/1.4 var(--sans); letter-spacing: -.012em;
+}
+.period-objective-head:has(.period-objective-toggle) { padding: 0; }
+.period-objective-toggle {
+  width: 100%; padding: 10px var(--report-pad); text-align: start;
+  border: 0; background: transparent; overflow-wrap: anywhere;
+}
+.period-progress {
+  flex: none; margin-inline-start: auto; padding-inline-start: 10px;
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.period-objective-progress { color: var(--milestone); }
+.period-result-progress { color: var(--info-fill); }
+.period-pending-label {
+  display: flex; flex: 1 1 0; min-width: 0; align-items: baseline; gap: 5px;
+}
+.period-acceptance {
+  flex: none; margin-inline-start: auto; padding-inline-start: 10px;
+  color: var(--work-moss); font: 500 14px/1.4 var(--sans); letter-spacing: normal;
+}
+.period-objective-toggle::before {
+  content: ""; flex: none; align-self: flex-start; margin: .42em 8px 0 2px;
+  width: .56em; height: .56em; border: solid var(--milestone); border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+}
+.period-objective-toggle[aria-expanded=true]::before { transform: translateY(-2px) rotate(45deg); }
+.period-objective-toggle:focus-visible { outline: 2px solid var(--milestone); outline-offset: -3px; }
+.period-objective-toggle:hover { background: color-mix(in srgb, var(--milestone) 7%, transparent); }
+.period-objective-content > .period-readings {
+  background: var(--milestone-bg); margin: 0 calc(-1 * var(--report-pad));
+  padding: 0 var(--report-pad) 10px;
+}
+.period-tools .period-toggle-all { white-space: nowrap; }
+.period-body .gantt-tree-kind { flex: none; align-self: flex-start; line-height: 1.5; }
+.period-objective + .period-objective { margin-top: 21px; }
+@media screen {
+  .period-objective-content.is-folded { display: none; }
+  .period-objective:has(> .is-folded) + .period-objective { margin-top: 5px; }
+}
+.period-result { padding-top: 17px; break-inside: avoid; }
+.period-result h3 { font-size: clamp(15px,1.14vw,17px); }
+.period-readings { display: flex; flex-wrap: wrap; gap: 3px 24px; margin-top: 5px; }
+.period-reading {
+  display: inline-flex; gap: 2px 6px; align-items: baseline; flex-wrap: wrap;
+  font: 400 14px/1.45 var(--sans); color: var(--ink);
+}
+.period-reading b { color: var(--info-fill); font: 650 15px/1.4 var(--sans); }
+.period-reading time { font-size: 13px; color: var(--work-moss); white-space: nowrap; }
+.period-months {
+  display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); margin-top: 11px;
+  border: 1px solid var(--work-stroke); border-radius: 9px; overflow: hidden;
+}
+.period-month { padding: 0 15px 13px; min-width: 0; }
+.period-month + .period-month { border-inline-start: 1px solid var(--work-stroke); }
+.period-month-head {
+  background: var(--surface-tint); padding: 7px 15px; margin-inline: -15px;
+  display: flex; align-items: center; justify-content: space-between;
+}
+.period-month-head h4 { font: 620 14px/1.4 var(--sans); }
+.period-month[aria-current] { background: color-mix(in srgb,var(--info-bg) 52%,var(--card)); }
+.period-month[aria-current] .period-month-head { background: var(--info-bg); }
+.period-month[aria-current] h4 { color: var(--info-fill); }
+.period-entry { padding-top: 10px; font: 400 clamp(14px,1.07vw,16px)/1.45 var(--sans); }
+.period-entry + .period-entry { margin-top: 10px; border-top: 1px solid var(--work-stroke); }
+.period-entry > b { display: block; color: var(--work-moss); margin-bottom: 3px; font: 600 12px/1.45 var(--sans); }
+.period-entry.period-next > b { color: var(--info-fill); }
+.period-entry > div { white-space: pre-line; text-wrap: pretty; }
+.period-edit {
+  border: 0; color: var(--info-fill); background: transparent; padding: 3px 4px; font: 600 13px/1.4 var(--sans);
+  text-decoration: underline; text-underline-offset: 3px;
+}
+.period-form { display: grid; gap: 10px; }
+.period-form textarea { resize: vertical; width: 100%; line-height: 1.5; }
+.period-form .work-field { margin: 0; }
+.period-reset { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.period-form .gantt-status { padding: 0; max-height: none; }
+.period-hint { margin: 0; }
+body.gantt-present .period-tools { display: none; }
+body.gantt-present .period-workspace .gantt-intro { padding: 12px var(--report-pad); }
+body.gantt-present .period-entry { font-size: clamp(15px,1.15vw,20px); }
+body.gantt-present .period-result h3 { font-size: clamp(16px,1.27vw,21px); }
+body.gantt-present .period-result { padding-top: 13px; }
+body.gantt-present .period-months { margin-top: 8px; }
+@container report (max-width: 650px) {
+  .period-progress { padding-inline-start: 3px; font-size: 14px; }
+  .period-pending-label { display: block; }
+  .period-acceptance { display: block; padding: 3px 0 0; }
+  .period-months { grid-template-columns: 1fr; }
+  .period-month + .period-month { border-inline-start: 0; border-top: 1px solid var(--work-stroke); }
+  .period-month { padding-block-end: 10px; }
+  .period-month-head { padding-block: 6px; }
+  .period-entry { display: grid; grid-template-columns: 61px minmax(0,1fr); gap: 7px; }
+  .period-entry > b { padding-top: 1px; }
+}
+@media (max-width: 680px) {
+  .period-tools .gantt-mode-switch svg { display: none; }
+  .period-workspace .gantt-intro { padding-block: 8px; }
+  .period-tools .gantt-toolbar-main { flex: 1 0 100%; }
+  .period-workspace .period-tools { max-height: 36%; }
+  .period-tools .gantt-okr-filter { width: auto; max-width: 100%; }
+  .period-tools .period-date { flex: 1; }
+  .period-tools .period-snapshots { max-width: 48%; }
+}
+@media (pointer: coarse) {
+  .period-edit, .period-objective-toggle, .period-workspace .period-tools :is(button,input,select) { min-height: 44px; }
+}
+@media print {
+  .period-body { overflow: visible; display: block; padding: 0; container-type: normal; }
+  .period-objective-head, .period-objective-content > .period-readings { margin: 0; }
+  .period-objective-toggle::before { display: none; }
+  .period-months { overflow: visible; }
+  .period-body .period-edit, .period-body .gantt-evidence { display: none; }
+  .period-result { break-inside: avoid; }
+}
+.period-outcome-edit { margin-inline-start: auto; }
+.period-entry.period-move > b { color: var(--info-fill); }
+.period-entry .outcome-move { display: block; margin-top: 4px; }
+.period-transfers { margin-top: 22px; break-inside: avoid; }
+.period-body .period-transfers h2 { font: 600 14px/1.5 var(--sans); color: var(--muted); margin-bottom: 5px; }
+.period-transfer {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px;
+  padding: 10px 0; border-top: 1px solid var(--work-stroke); font: 500 14px/1.45 var(--sans);
+}
+.period-transfer > span { flex: 1 1 320px; }

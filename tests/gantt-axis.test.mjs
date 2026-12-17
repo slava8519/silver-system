@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   calendarQuarter, calendarYear, dateRangeText, dateText, dayOf, fitWindow, intervalEnd,
-  isoDay, monthBands, plot, progressText, progressValue, scheduleMarks, scheduleState,
+  futureReportStart, isoDay, monthBands, namedQuarter, plot, progressText, progressValue, scheduleMarks, scheduleState,
   tickAlignments, ticks, upcomingDeadline, visibleFill, zoomPeriod,
 } from "../second_brain/web/gantt/gantt-axis.js";
 
@@ -142,6 +142,11 @@ test("Forecast, actual and baseline date produce an interval when no due date is
 });
 
 test("Readiness labels retain fractions and distinguish near-boundary values", () => {
+  const almost = "99.999999999999999998";
+  assert.ok(progressValue(almost) < 100);
+  assert.equal(progressText(almost), ">99,99%");
+  assert.equal(progressText("0." + "0".repeat(340) + "1"), "<0,01%");
+  assert.equal(progressValue("100.000000000000000001"), null);
   assert.equal(progressText("62.04"),"62,04%");
   assert.equal(progressText("50.5"),"50,5%");
   assert.equal(progressText("99.6"),"99,6%");
@@ -159,6 +164,17 @@ test("Readiness labels retain fractions and distinguish near-boundary values", (
   assert.equal(visibleFill("2026-11-01","2026-11-20",zoom,75),100);
   assert.equal(visibleFill("2026-11-01","2026-11-20",zoom,null),null);
   assert.equal(visibleFill("2026-11-10","2026-11-10",zoom,100),100);
+});
+
+test("Fit includes goal and result deadlines beyond their scheduled work and avoids inventing exact dates", () => {
+  const goals = [{outcome:{due:"2028-07-12"}, results:[
+    {outcome:{previousDue:"2025-01-10", due:"2025-03-16", completed:"2024-12-31"}},
+    {outcome:{dueQuarter:"2031-Q3"}},
+  ]}];
+  const fit = fitWindow([{due:"2026-01-01"}], november.start, null, goals);
+  assert.ok(fit.start < dayOf("2024-12-31"));
+  assert.ok(fit.start + fit.size > dayOf("2028-07-12"));
+  assert.ok(fit.start + fit.size < dayOf("2031-07-01"));
 });
 
 test("Overdue calendar dates, a future slip, and terminal work have different meanings", () => {
@@ -223,4 +239,22 @@ test("ticks share one line with the date cursor and reclaim its space when hidde
   const widths = [20, 20, 20, 20];
   assert.deepEqual(tickAlignments(marks, [], 200, widths), ["after", "after", "after", "after"]);
   assert.deepEqual(tickAlignments(marks, [], 200, widths, [70, 125]), ["after", "before", "hidden", "after"]);
+});
+
+test("only explicit plan quarter names select an initial calendar window", () => {
+  for (const [title, day] of [["OKR Q4 2026", "2026-10-01"], ["I квартал 2028", "2028-01-01"], ["q2 2027", "2027-04-01"]]) {
+    assert.deepEqual(namedQuarter(title), calendarQuarter(dayOf(day)));
+  }
+  for (const title of ["Q4", "Q5 2026", "Проверка OKR Q4 2026", "Q1 2027 / Q2 2027", undefined]) {
+    assert.equal(namedQuarter(title), null);
+  }
+});
+
+test("the report opens a future named quarter on its first day without overriding current or past plans", () => {
+  const today = dayOf("2026-12-17");
+  assert.equal(futureReportStart("OKR Q1 2027", today), "2027-01-01");
+  assert.equal(futureReportStart("III квартал 2027", today), "2027-07-01");
+  for (const title of ["OKR Q4 2026", "III квартал 2026", "Перенос на Q1 2027", "План"]) {
+    assert.equal(futureReportStart(title, today), null);
+  }
 });

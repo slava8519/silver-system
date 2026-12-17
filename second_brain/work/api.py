@@ -41,6 +41,8 @@ from .cycle_snapshots import (
 from .cycle_snapshots import (
     snapshot_digest as snapshot_digest,
 )
+from .due_history import due_options as due_options
+from .due_history import read_due_history as read_due_history
 from .models import (
     CardEntry as CardEntry,
 )

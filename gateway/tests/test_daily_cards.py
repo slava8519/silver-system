@@ -74,14 +74,14 @@ class DailyCards(DailyHarness):
                 error = await self.error(tool["name"], **args, dryRun=True)
                 self.assertIn("gateway/", error)
                 sent += 1
-        self.assertEqual(sent, 183)
+        self.assertEqual(sent, 193)
         await self.error("read_lines", items=[dict(path="Notes/a.md", start=1, end=2),
                                               dict(path="../other/Notes/b.md", start=1, end=2)])
         await self.error("record_get", id="x", source_kee="other")
         await self.error("task_manage", action="create", title="No", dry_run=True)
         rows = api.status(self.home, self.vault)["local"]["operations"]
         self.assertEqual(sum(r["sent"] for r in rows if r["effect"] != "extension"), 0)
-        self.assertEqual(sum(r["denied"] for r in rows), 186)
+        self.assertEqual(sum(r["denied"] for r in rows), 196)
 
     async def test_invalid_previews_never_reach_the_child(self) -> None:
         args = dict(action="delete_preview", id="target", revision="r")

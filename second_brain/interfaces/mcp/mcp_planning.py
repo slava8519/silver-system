@@ -6,21 +6,19 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from . import mcp_budgets, mcp_compact, mcp_plan_budgets
+from . import mcp_budgets, mcp_compact, mcp_plan_budgets, mcp_plan_report
 from ...core import api as core
 from ..cli import project_activity_cli
-from .mcp_okr_tools import tool_okr_manage as tool_okr_manage
+from .mcp_okr_tools import plan_gantt_tree, tool_okr_manage as tool_okr_manage
 from .mcp_planning_common import call_close_with_cascade, int_arg, resolve_plan_id
 from .mcp_schemas import int_param, optional_bool, optional_str, pick_id, require_bool, require_str
 from .mcp_task_tools import tool_task_manage as tool_task_manage
-from ...okr import api as okr_api
 from ...planning.api import (
     Cycles,
     Gantt,
     GanttFeedback,
     OffplanGantt,
     Planning,
-    outline,
     plan_list,
     plan_summary,
     set_parent,
@@ -29,21 +27,6 @@ from ...planning.api import (
 from ...projects import api as projects_api
 
 __all__ = ["tool_plan_gantt", "tool_task_manage", "tool_okr_manage"]
-
-
-def plan_gantt_tree(root: Path, args: dict[str, Any], *, limit: int, offset: int) -> dict[str, Any]:
-    plan_id = resolve_plan_id(root, args, "id", "plan_id")
-    result_id = optional_str(args, "result_id")
-    board = okr_api.KeyResults(root).board(plan_id)
-    entries = outline(board)
-    if result_id is not None:
-        entries = [e for e in entries if e["resultId"] == result_id]
-        if not entries:
-            raise ValueError("Результат не найден в этом плане.")
-    page = core.page(entries, limit, offset)
-    for row in page["items"]:
-        core.clip_fields(row, ("title",))
-    return {"plan": plan_id, "revision": board["plan"]["revision"], "historical": board["historical"], **page}
 
 
 def plan_gantt_activity(
@@ -116,7 +99,8 @@ def _plan_view(
     root: Path, args: dict[str, Any], *, limit: int, offset: int, compact: bool, max_chars: int | None,
 ) -> dict[str, Any]:
     budget = max_chars if max_chars is not None else mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS
-    view: dict[str, Any] = Gantt(root).view(resolve_plan_id(root, args, "id", "plan_id"))
+    # Measurements have dedicated scope and paging via plan_read(metrics).
+    view: dict[str, Any] = Gantt(root).view(resolve_plan_id(root, args, "id", "plan_id"), include_metrics=False)
     selectors = ("direction", "objective_id", "result_id", "project_id", "limit",
                  "offset", "include_objectives", "objectives_offset")
     if compact or max_chars is not None or any(key in args for key in selectors):
@@ -179,6 +163,8 @@ def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool =
         maximum=mcp_budgets.MAX_BUDGET_CHARS,
     )
     budget = max_chars if max_chars is not None else mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS
+    if action in ("metrics", "outcomes", "report", "set_metric", "set_outcome", "edit_report", "save_report"):
+        return mcp_plan_report.execute(root, args, action, limit=limit, offset=offset, budget=budget, compact=compact)
     if action == "list":
         query = core.normalize((optional_str(args, "match") or "").strip())
         counts = optional_bool(args, "include_counts", False)

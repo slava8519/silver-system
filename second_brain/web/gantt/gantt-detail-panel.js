@@ -4,7 +4,8 @@ import {eventCard, workEvents} from "./gantt-work-events.js";
 import {dependencySection, scenarioForm} from "./gantt-dependencies.js";
 import {authorText, byline, inspectorText} from "./gantt-detail-text.js";
 import {appendGroupFacts, appendParticipationScope, appendTaskFacts, cardLinks, evidence} from "./gantt-detail-facts.js";
-import {dateForm, formActions, openInspectorForm, readinessForm, refreshInspector, textForm} from "./gantt-detail-forms.js";
+import {dateForm, appendGroupOutcome, formActions, openInspectorForm, readinessForm, refreshInspector, textForm} from "./gantt-detail-forms.js";
+import {appendMembers, memberStatus} from "./gantt-members.js";
 
 function createBriefPane(ui, {task, root, readOnly, prose, onEditBrief}) {
   const {node, button} = ui;
@@ -71,7 +72,7 @@ function createHistoryPane(ui, {task, group, root, readOnly, journal, settings, 
   return latest;
 }
 
-function mountInspector(ui, {panel, task, label, tabLabel, openCard, deselect, facts, brief, latest, initialPane}) {
+function mountInspector(ui, {panel, task, label, tabLabel, openCard, deselect, facts, brief, latest, initialPane, initiative = null}) {
   const {node, button} = ui;
   const identity = node("div", "gantt-pane gantt-identity");
   const sectionHeader = node("div", "gantt-inspector-head");
@@ -83,15 +84,21 @@ function mountInspector(ui, {panel, task, label, tabLabel, openCard, deselect, f
     chip.className = "gantt-obsidian-chip";
     chip.title = action + " · " + task.path;
     chip.setAttribute("aria-label", action + " · " + task.title);
-    actions.append(chip);
+    (initiative?.cardActions || actions).append(chip);
   }
   const close = button("×", "gantt-close", deselect);
   close.setAttribute("aria-label", uiText("Снять выделение"));
   actions.append(close);
-  heading.append(node("span", "gantt-kind", label), actions);
-  const title = node("h2", "", task.title);
+  const title = node("h2", "", initiative ? label + " " + task.title : task.title);
   title.title = task.title;
   title.tabIndex = -1;
+  if (initiative) {
+    const caption = node("div", "gantt-initiative-caption");
+    caption.append(title, initiative.status);
+    heading.append(caption, actions);
+    panel.classList.add("gantt-initiative-panel");
+    panel.setAttribute("aria-label", title.textContent);
+  } else heading.append(node("span", "gantt-kind", label), actions);
   const sections = node("div", "gantt-inspector-switch");
   sections.setAttribute("role", "group");
   sections.setAttribute("aria-label", uiText("Раздел выбранной работы"));
@@ -108,11 +115,24 @@ function mountInspector(ui, {panel, task, label, tabLabel, openCard, deselect, f
     control.setAttribute("aria-controls", pane.id);
     sections.append(control);
   }
-  selectPane(initialPane || "brief");
-  sectionHeader.append(heading, title, sections);
+  selectPane(initialPane || (initiative ? "work" : "brief"));
+  sectionHeader.append(heading);
+  if (!initiative) sectionHeader.append(title);
+  sectionHeader.append(sections);
   identity.append(sectionHeader, facts);
   panel.append(identity, brief, latest);
   return selectPane;
+}
+
+function initiativePane(ui, facts, dependencies) {
+  const body = ui.node("div", "gantt-identity-body");
+  const members = facts.querySelector(".gantt-initiative-members");
+  body.append(members);
+  facts.className = "gantt-initiative-facts";
+  const more = ui.node("details", "gantt-initiative-more");
+  more.append(ui.node("summary", "", uiText("Даты, связи и редактирование")), facts, dependencies);
+  (members.querySelector(".work-tools") || members).append(more);
+  return body;
 }
 
 export function projectInspector(ui, {project, facts, root, deselect, afterSave, pane}) {
@@ -167,6 +187,11 @@ export function rowInspector(ui, settings) {
 
   if (group) {
     appendGroupFacts(ui, facts, {group, readOnly, cardActions, settings});
+    appendGroupOutcome(ui, facts, cardActions, group, settings, readOnly);
+    if (group.kind === "key_result" && !readOnly && settings.addInitiative) {
+      cardActions.append(ui.button(uiText("Добавить инициативу"), "gantt-action gantt-add-initiative",
+        event => settings.addInitiative(event.currentTarget, group.id)));
+    }
   } else {
     ({editReadiness, editDate} = appendTaskFacts(ui, facts, {
       task, root, readOnly, milestone, cardActions, settings, prose,
@@ -189,14 +214,23 @@ export function rowInspector(ui, settings) {
     onAddEvent: trigger => textForm(formCtx, "latest", null, trigger),
     onEditEvent: (item, trigger) => textForm(formCtx, "latest", item, trigger),
   });
-  const kind = group?.kind === "key_result" ? uiText("Ключевой результат")
+  const initiative = !group && appendMembers(ui, settings, {
+    facts, brief, openForm, actions, refresh,
+    display: {markdownLink, authorText, evidence: entry => evidence(ui, root, entry)},
+  });
+  const kind = initiative ? uiText("Инициатива") : group?.kind === "key_result" ? uiText("Ключевой результат")
     : group?.label || (milestone ? uiText("Веха") : uiText("Задача"));
+  const dependencies = !group && dependencySection(ui, {...settings, markdownLink, openForm, actions, refresh});
   const selectPane = mountInspector(ui, {
     panel, task, label: readOnly ? kind + uiText(" · снимок плана") : kind,
     tabLabel: group?.label || uiText("Работа"), openCard: hasCard && !readOnly ? markdownLink : null,
-    deselect, facts, brief, latest, initialPane: settings.pane,
+    deselect, facts: initiative ? initiativePane(ui, facts, dependencies) : facts,
+    initiative: initiative ? {status: memberStatus(ui, task, true), cardActions} : null,
+    brief, latest, initialPane: settings.pane,
   });
-  if (!group) panel.append(dependencySection(ui, {...settings, markdownLink, openForm, actions, refresh}));
+  const back = facts.querySelector(".gantt-member-back");
+  if (back) panel.querySelector(".gantt-inspector-head").append(back);
+  if (dependencies && !initiative) panel.append(dependencies);
 
   return {
     element: panel,

@@ -1,6 +1,6 @@
-import {uiText} from "../shared/i18n.js";
+import {english, uiText} from "../shared/i18n.js";
 import {readStorage, writeStorage} from "../shared/storage.js";
-import {dayOf, zoomPeriod} from "./gantt-axis.js";
+import {dayOf, futureReportStart, namedQuarter, zoomPeriod} from "./gantt-axis.js";
 import {kindPrefix} from "./gantt-tree.js";
 import {iconSvg, isDefaultLayers, layerPicker, modeSwitch, positionPicker} from "./gantt-layers.js";
 import {newWorkForm} from "./gantt-dependencies.js";
@@ -9,8 +9,9 @@ import {planProjects} from "./project-participation.js";
 
 const INSPECTOR_DOCK_STORAGE_KEY = "second-brain:gantt-inspector-dock";
 
-export function readInspectorDock() {
-  return readStorage(INSPECTOR_DOCK_STORAGE_KEY) === "bottom" ? "bottom" : "side";
+export function readInspectorDock(fallback = "side") {
+  const dock = readStorage(INSPECTOR_DOCK_STORAGE_KEY);
+  return dock === "bottom" || dock === "side" ? dock : fallback;
 }
 
 export function writeInspectorDock(dock) {
@@ -110,6 +111,41 @@ export function createPlanChooser(ui, {items, value, ariaLabel, isDialogOpen, on
   return chooser;
 }
 
+function quarterTitle(period) {
+  const first = new Date(period.start * 86400000);
+  const n = Math.floor(first.getUTCMonth() / 3);
+  const label = english ? "Q" + (n + 1) : ["I", "II", "III", "IV"][n] + uiText(" квартал");
+  return label + " " + first.getUTCFullYear();
+}
+
+function okrHeading(ctx, {intro, connector, heading, titleLine, headActions, total, presentKpi, context}) {
+  const {node, button} = ctx.ui;
+  const subtitle = node("div", "gantt-okr-subtitle");
+  const tabs = node("div", "gantt-okr-modes");
+  const more = button("•••", "gantt-more-tools", () => {
+    const open = intro.classList.toggle("gantt-tools-open");
+    more.setAttribute("aria-expanded", String(open));
+  });
+  more.title = uiText("Параметры Ганта");
+  more.setAttribute("aria-label", more.title);
+  more.setAttribute("aria-expanded", "false");
+  titleLine.append(subtitle);
+  connector.append(tabs, more, headActions);
+  context.prepend(button(uiText("Карточка плана"), "gantt-tool", ctx.openPlan), total, presentKpi);
+  return (plan, scope, period, switcher) => {
+    tabs.replaceChildren(switcher);
+    const quarter = namedQuarter(plan.title);
+    heading.textContent = quarter ? quarterTitle(quarter) : plan.title;
+    const results = plan.objectives.flatMap(goal => goal.results.filter(kr => !scope || goal.id === scope || kr.id === scope));
+    const numbers = results.map(kr => kr.title.match(/^(?:(?:кр|kr)\s*)?(\d+(?:\.\d+)+)(?=\s|$|[·:])/iu)?.[1]);
+    const summary = numbers.length && numbers.length <= 5 && numbers.every(Boolean)
+      ? uiText("КР") + " " + numbers.join(", ") : uiText("КР") + " · " + results.length;
+    subtitle.textContent = scope === "unlinked" ? uiText("Работы без связи с КР") : summary;
+    if (period.zoom === "quarter" && period.start !== quarter?.start) subtitle.textContent += " · " + quarterTitle(period);
+    heading.title = plan.title;
+  };
+}
+
 export function createGanttIntro(ctx) {
   const {
     ui, plan, catalog, id, planId, vault, root, projectView, closed, query,
@@ -204,7 +240,8 @@ export function createGanttIntro(ctx) {
   }
 
   intro.append(connector, context);
-  return {intro, heading, total, presentKpi, projectFacts, projectUpdates, cycleDate, cycleStatus};
+  const updateHeader = ctx.okrLayout ? okrHeading(ctx, {intro, connector, heading, titleLine, headActions, total, presentKpi, context}) : null;
+  return {intro, heading, total, presentKpi, projectFacts, projectUpdates, cycleDate, cycleStatus, updateHeader};
 }
 
 function buildScopeSelect(ctx) {
@@ -258,7 +295,11 @@ function buildTreeDepthToggle(ctx) {
   const {ui, plan, grouping, folded, onUpdateChart} = ctx;
   const {button} = ui;
   if (grouping !== "tree") return null;
-  const treeKeys = plan.tree.filter(entry => entry.kind === "result" || entry.kind === "outside").map(entry => entry.key);
+  const scope = ctx.getScope();
+  const goal = plan.objectives?.find(item => item.id === scope);
+  const results = new Set(goal ? goal.results.map(item => item.id) : [scope]);
+  const treeKeys = plan.tree.filter(entry => entry.kind === "result" ? !scope || results.has(entry.id)
+    : entry.kind === "outside" && !scope).map(entry => entry.key);
   if (!treeKeys.length) return null;
   const collapsed = treeKeys.every(key => folded.has(key));
   const depthLabel = collapsed ? uiText("Раскрыть работы") : uiText("Свернуть до КР");
@@ -317,8 +358,17 @@ export function buildGanttToolbar(ctx) {
   const mainTools = node("div", "gantt-toolbar-main");
   mainTools.append(modeSwitch(ui, {
     label: projectView ? uiText("Представление проекта") : uiText("Представление плана"),
-    selected: mode,
-    onSelect: value => onUpdateChart(() => { setMode(value); }, value),
+    selected: mode, report: !projectView,
+    onSelect: value => {
+      if (value !== "report") return onUpdateChart(() => { setMode(value); }, value);
+      if (isBusy() || isDialogOpen()) return;
+      const [base, search] = ctx.chartURL(ctx.getSelected(), ctx.getScope()).split("?");
+      const params = new URLSearchParams(search);
+      params.set("tab", "report");
+      const start = closed ? null : futureReportStart(plan.title, ctx.today);
+      if (start && !params.has("asOf")) params.set("asOf", start);
+      ui.go(base + "?" + params);
+    },
   }));
 
   const {filter, scopeRows} = buildScopeSelect(ctx);
@@ -326,14 +376,37 @@ export function buildGanttToolbar(ctx) {
   const depthToggle = buildTreeDepthToggle(ctx);
   if (depthToggle) mainTools.append(depthToggle);
 
-  const addWork = button(projectView ? uiText("+ Работа") : uiText("+ Веха"), "gantt-tool gantt-tool-accent gantt-add-milestone", () => {
+  const add = () => {
     if (isBusy() || isDialogOpen() || presenting) return;
     newWorkForm(ui, plan, addWork, item => {
+      if (!projectView) {
+        ctx.setScope("");
+        ctx.folded.delete("outside");
+        ctx.folded.delete("plan/" + plan.id);
+      }
       onSetSelected(item.id);
       return onRefreshAfterEdit(projectView ? uiText("Работа добавлена в проект.") : uiText("Веха добавлена в план."));
     });
-  });
-  addWork.setAttribute("aria-label", projectView ? uiText("Добавить работу в проект") : uiText("Добавить веху"));
+  };
+  const style = "gantt-tool gantt-tool-accent gantt-add-milestone";
+  let addWork;
+  if (!projectView && plan.objectives?.some(goal => goal.results.length)) {
+    addWork = node("select", style + " gantt-create-select");
+    const caption = ui.option("", uiText("+ Добавить"));
+    caption.disabled = true;
+    addWork.append(caption, ui.option("initiative", uiText("Инициатива")), ui.option("milestone", uiText("Веха")));
+    addWork.value = "";
+    addWork.setAttribute("aria-label", uiText("+ Добавить"));
+    addWork.addEventListener("change", () => {
+      const type = addWork.value;
+      addWork.value = "";
+      if (type === "initiative") ctx.onAddInitiative(addWork);
+      if (type === "milestone") add();
+    });
+  } else {
+    addWork = button(projectView ? uiText("+ Работа") : uiText("+ Веха"), style, add);
+    addWork.setAttribute("aria-label", projectView ? uiText("Добавить работу в проект") : uiText("Добавить веху"));
+  }
   if (!closed) mainTools.append(addWork);
 
   const endTools = node("div", "gantt-toolbar-end");

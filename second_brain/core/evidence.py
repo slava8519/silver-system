@@ -41,7 +41,8 @@ _TENTATIVE_RESULT = re.compile(
     r"\b(?:не|нет|ли|бы|если|якобы|возможно|вероятно|без\s+подтверждения|по\s+плану|"
     r"дат[ауы]\s+(?:сдачи|завершения|выполнения|окончания)|"
     r"частичн\w*|наполовину|почти|долж\w*|буд(?:ет|ут)|планир\w*|запланир\w*|ожида\w*|прогноз\w*|"
-    r"not|never|if|should|will|expected|planned|partially|almost)\b", re.I)
+    r"no|not|never|without|cannot|[a-z]+n['’]t|if|should|will|expected|planned|partially|almost|"
+    r"unconfirmed|unverified|maybe|might|could|would)\b", re.I)
 _COMPLETION_SUBJECT = (r"(?:(?:отметк[ау]|факт|подтверждение)\s+(?:о\s+)?"
                        r"(?:завершени[ия]|выполнени[ия])|завершение|при[её]мк[ау])")
 _WITHDRAWAL = re.compile(

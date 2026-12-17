@@ -1,3 +1,6 @@
+import {uiText} from "../shared/i18n.js";
+import {initiativeIndex} from "./gantt-initiatives.js";
+export {appendWorkCount, initiativeIndex, taskDueText} from "./gantt-initiatives.js";
 import {dayOf} from "./gantt-axis.js";
 
 export function kindPrefix(kind, title) {
@@ -17,8 +20,15 @@ export function revealTask(tree, selected, folded) {
 }
 
 export function initialFolds(plan, scope, selected) {
-  if (scope || !plan.objectives?.length) return new Set();
-  const tree = plan.tree || [];
+  if (!plan.objectives?.length) return new Set();
+  let tree = plan.tree || [];
+  if (scope) {
+    // When a link focuses one initiative, keep the other KRs at metric level.
+    const goal = plan.objectives.find(item => item.id === scope);
+    if (!selected || !goal || plan.status === "closed") return new Set();
+    tree = treeRows(plan, scope, new Set());
+    if (!tree.some(entry => entry.kind === "task" && entry.id === selected && !entry.contextOnly)) return new Set();
+  }
   const folded = new Set(tree.filter(entry => entry.kind === "result" || entry.kind === "outside").map(entry => entry.key));
   if (selected) revealTask(tree, selected, folded);
   return folded;
@@ -85,4 +95,40 @@ export function branchDates(entries, fields) {
     }
   }
   return spans;
+}
+
+export function appendGroupLabel(node, pick, kind, label) {
+  let badge = kind === "objective" ? uiText("Цель") : kind === "result" ? uiText("КР") : "";
+  if (badge && !kindPrefix(badge, label)) {
+    // Keep an explicit number from a matching title, never infer it from the visible row order.
+    pick.title = label;
+    label = label.trim().replace(/^(?:цель|objective|кр|ключевой результат|kr|key result)\s*/iu, "");
+    const number = label.match(/^№?\s*(\d+(?:\.\d+)*)(?=$|[\s·:—–-]|\.(?!\d))/u);
+    if (number) badge += " " + number[1];
+    label = label.slice(number?.[0].length || 0).trimStart().replace(/^(?:[.·:—–]|-\s)\s*/u, "");
+  }
+  if (badge) pick.append(node("span", "gantt-tree-kind", badge), " ");
+  if (label) pick.append(node("span", "gantt-group-label", label));
+}
+
+// Keep the full outline available for schedules, group journals and links.
+// Only change the rows that the chart and its table actually draw.
+export function chartRows(plan, scope, folded, index = initiativeIndex(plan)) {
+  const rows = treeRows(plan, scope, folded);
+  if (!index.enabled) return rows;
+  const roots = new Map(rows.filter(entry => entry.kind === "result").map(entry => [entry.id, entry]));
+  const outside = rows.find(entry => entry.kind === "outside");
+  const outsideWork = outside && plan.tree.some(entry =>
+    entry.kind === "task" && !entry.resultId && !entry.contextOnly && !index.hidden.has(entry.id));
+  const display = [];
+  for (const entry of rows) {
+    if (entry.kind !== "task") {
+      if (entry !== outside || outsideWork) display.push(entry);
+      continue;
+    }
+    if (entry.contextOnly || index.hidden.has(entry.id)) continue;
+    const root = entry.resultId ? roots.get(entry.resultId) : outside;
+    display.push({...entry, parentKey: root?.key ?? null, level: root ? (root.level ?? 0) + 1 : 0, expandable: false});
+  }
+  return display;
 }

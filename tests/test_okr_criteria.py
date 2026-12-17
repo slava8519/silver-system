@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from codecs import BOM_UTF8
 
-from second_brain.core import storage
+from second_brain.core import state_store, storage
 from second_brain.__main__ import command_line, run
 from second_brain.mcp_server import SecondBrainMCPServer
 from second_brain.okr.api import KeyResults, progress_page
@@ -406,6 +406,39 @@ class CriteriaTests(unittest.TestCase):
             self.observe(kr, 1, 3, "2026-11-22", {**proof, "quote": "3 из 10 проб"}, baseline=True)
         saved = self.observe(kr, 1, 9, "2026-11-22", {**proof, "quote": "22.11.2026 — 9 из 10 проб"})
         self.assertTrue(saved["criteriaMet"])
+
+    def test_count_observations_do_not_confuse_the_total_with_the_result(self):
+        kr = self.add(self.create(unit="runs", target=10), "Completed", "numeric", operator=">=", primary=True)
+        for day, text in enumerate(("4 of 10 runs", "4 out of 10 runs", "4 / 10 runs"), 1):
+            proof = self.proof("Completed " + text + ".")
+            for excerpt in (proof["quote"], "10 runs"):
+                with self.subTest(quote=excerpt), self.assertRaises(ValueError):
+                    self.observe(kr, 0, 10, f"2024-01-0{day}", {**proof, "quote": excerpt})
+            kr = self.observe(kr, 0, 4, f"2024-01-0{day}", proof)
+            self.assertEqual(kr["criteria"][0]["effectiveProgress"], "40")
+
+    def test_canonical_number_size_is_checked_before_writing_a_card(self):
+        with self.assertRaises(ValueError):
+            self.create(unit="kg", target="." + "1" * 127)
+        self.assertFalse(self.service.board(self.plan["id"])["objectives"][0]["results"])
+
+    def test_replay_normalizes_decimal_comma_before_evaluating_targets(self):
+        kr = self.add(self.create(), "Масса", "numeric", unit="кг", operator="<=", target="9.5")
+        kr = self.observe(kr, 0, "9.4", "2024-01-01", self.proof("Измерено 9,4 кг."))
+        identifier, cid = kr["id"], kr["criteria"][0]["id"]
+        _, events = state_store.get_domain(self.root, "key_result", identifier, "criteriaEvents")
+        events[0]["target"] = "9,5"
+        state_store.write_domain(self.root, "key_result", identifier, "criteriaEvents", events)
+        kr = self.service.show(identifier)
+        self.assertTrue(kr["criteriaMet"])
+        self.service.set_criterion_target(identifier, cid, operator="<=", target="8.5", revision=kr["revision"])
+        _, events = state_store.get_domain(self.root, "key_result", identifier, "criteriaEvents")
+        events[-1]["target"] = "8,5"
+        events[-1]["fromTarget"] = "9,5"
+        state_store.write_domain(self.root, "key_result", identifier, "criteriaEvents", events)
+        kr = self.service.show(identifier)
+        self.assertFalse(kr["criteriaMet"])
+        self.assertEqual(kr["criteria"][0]["targetHistory"][0]["fromTarget"], "9.5")
 
     def test_full_check_locates_unavailable_metric_baseline_and_boolean_sources(self):
         kr = self.add(self.create(unit="мин"), "Время", "numeric", unit="мин", operator="<=", target=8)

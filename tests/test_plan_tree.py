@@ -8,6 +8,31 @@ from second_brain.planning.api import Cycles, Gantt, Planning, outline, set_pare
 
 
 class PlanTreeTests(unittest.TestCase):
+    def test_okr_rejects_new_chains_and_subinitiatives_but_preserves_existing_plan_links(self):
+        with TemporaryDirectory() as temp:
+            root = storage.initialize(Path(temp) / "Vault")
+            service, kr = Planning(root), KeyResults(root)
+            area = storage.read_record(storage.create(root, "direction", "Работа"))["id"]
+            okr, plain = [service.create_plan(title)["id"] for title in ("Квартал", "Неделя")]
+            a, b, c, d = [service.create_task(title)["id"] for title in ("Работа А", "Работа Б", "Работа В", "Работа Г")]
+            for plan in [okr, plain]:
+                for task in [a, b, c, d]:
+                    service.add_task(plan, task)
+                set_parent(service, plan, b, a, service.view(plan)["revision"])
+                set_parent(service, plan, c, b, service.view(plan)["revision"])
+            goal = kr.create_objective("Цель квартала", plan_id=okr, direction=area)
+            kr.create("Согласование результата", objective_id=goal["id"], task_ids=[a, d])
+            revision = service.view(okr)["revision"]
+            with self.assertRaisesRegex(ValueError, "Инициатива уже связана"):
+                set_parent(service, okr, d, a, revision)
+            self.assertEqual(next(row for row in service.view(okr)["items"] if row["id"] == c)["parentId"], b)
+            set_parent(service, okr, c, a, revision)
+            with self.assertRaisesRegex(ValueError, "без следующего уровня"):
+                set_parent(service, okr, c, b, service.view(okr)["revision"])
+            self.assertEqual(next(row for row in service.view(okr)["items"] if row["id"] == c)["parentId"], a)
+            set_parent(service, plain, d, c, service.view(plain)["revision"])
+            self.assertEqual(next(row for row in service.view(plain)["items"] if row["id"] == d)["parentId"], c)
+
     def test_parent_from_other_result_explains_hierarchy_without_joining_the_result(self):
         board = {
             "items": [{"id": "parent"}, {"id": "child", "parentId": "parent"},

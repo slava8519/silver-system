@@ -14,12 +14,12 @@ from .policy import digest
 
 Json = dict[str, Any]
 # Hash of the complete direct tools/list, including field types, defaults and descriptions.
-CONTRACT = "cbf36fb019d9fb52315c783a827fd02fa226ae7966d460e2a3091f4c669f228e"
+CONTRACT = "bf1b605b237abde8522f28579e8c0f2f8cfbcac5c328cfdea8e262cbac5d89a1"
 _BASIC = {"vault_overview": "read", "vault_search": "read", "read_lines": "read",
           "record_get": "read", "open_web": "web"}
 _PEOPLE = "list show teams team_show org_tree org_chain evidence review_packet"
 _PLAN = ("list summary view project_gantt feedback tree project_history activity "
-         "unpackaged_activity offplan_gantt work_suggestions")
+         "unpackaged_activity offplan_gantt work_suggestions report metrics outcomes")
 _OKR = "board list show progress criterion_show unpackaged_activity work_suggestions"
 _REPORT = "list show source period_events"
 _INBOX = "list new read original triage rules history_sources history_preview history_receipt"
@@ -35,7 +35,8 @@ _ROWS = {
                       "org_sync owner_context"),
     "project_updates": ("read", "write close_desk", "archive_history"),
     "plan_read": (_PLAN + " task_list task_history task_show task_scenario task_readiness project_updates", "", ""),
-    "plan_gantt": (_PLAN + " close_preview", "create set_project close_apply ack_feedback set_parent set_scope",
+    "plan_gantt": (_PLAN + " close_preview", "create set_project close_apply ack_feedback set_parent set_scope "
+                   "edit_report save_report set_metric set_outcome",
                    "close_with_cascade"),
     "task_manage": ("list show", "create add_to_plan gantt_edit set_resolution",
                     "schedule dependency scenario readiness close_with_cascade"),

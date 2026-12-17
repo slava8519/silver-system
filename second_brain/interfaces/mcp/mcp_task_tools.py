@@ -143,11 +143,15 @@ def task_show(
     budget = max_chars if max_chars is not None else mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS
     history = optional_bool(args, "history", False)
     if kind == "task":
-        if optional_str(args, "plan_id") is not None or changes or work_events:
-            raise ValueError(
-                "Parameters 'plan_id', 'changes', and 'work_events' apply only when kind is "
-                "'plan', 'objective', 'key_result', or 'group'."
+        if work_events:
+            if changes or manual or history:
+                raise ValueError("Read initiative work_events separately from its own journal.")
+            context = gantt_work_events(
+                root, require_str(args, "plan_id"), "initiative", row_id, limit=limit, offset=offset,
             )
+            return mcp_plan_budgets.budget_paged_list(context, offset=offset, max_chars=budget)
+        if optional_str(args, "plan_id") is not None or changes:
+            raise ValueError("For tasks, plan_id is only valid with work_events and changes is unavailable.")
         paged = compact or max_chars is not None
         row = _task_detail(root, row_id, all_entries=paged or manual,
                            history_field=_date_field(args) if history else "due")
@@ -228,6 +232,8 @@ class ScheduleEvidence(TypedDict):
 def task_schedule(root: Path, args: dict[str, Any], *, limit: int, offset: int) -> dict[str, Any]:
     task_id = pick_id(args, "id", "task_id")
     field = optional_str(args, "field")
+    if "correction" in args and field != "due":
+        raise ValueError("Only an agreed date (field=due) accepts correction.")
     if optional_bool(args, "history", False):
         # Preserve the older combined forecast/completion stream for task_manage.
         service = Deadlines(root) if field == "due" else Schedule(root)
@@ -260,10 +266,11 @@ def task_schedule(root: Path, args: dict[str, Any], *, limit: int, offset: int) 
     revision = optional_str(args, "revision")
     if field == "due":
         deadlines = Deadlines(root)
+        reason, correction = optional_str(args, "reason"), optional_bool(args, "correction")
         due_result: dict[str, Any] = (
-            deadlines.apply(task_id, args["value"], revision)
+            deadlines.apply(task_id, args["value"], revision, reason=reason, correction=correction)
             if revision is not None
-            else deadlines.preview(task_id, args["value"])
+            else deadlines.preview(task_id, args["value"], reason=reason, correction=correction)
         )
         return due_result
     if field in ("forecast", "completed"):

@@ -29,13 +29,22 @@ class ContractTest(unittest.IsolatedAsyncioTestCase):
                 handlers = build_tool_handlers(vault, default_lang=None, effective_lang=lambda: "ru",
                                                server_diagnostics=dict, open_web=dict)
                 self.assertEqual(set(handlers), {t["name"] for t in live})
-                self.assertEqual((len(handlers), len(ACTIONS), sum(map(len, ACTIONS.values()))), (23, 18, 178))
+                self.assertEqual((len(handlers), len(ACTIONS), sum(map(len, ACTIONS.values()))), (23, 18, 188))
                 for name, actions in ACTIONS.items():
                     for action in actions:
                         self.assertIn(classify(name, {"action": action}), ("read", "write"))
                 self.assertEqual(len((await client.list_resources()).resources), 4)
                 self.assertEqual(len((await client.list_resource_templates()).resourceTemplates), 5)
                 self.assertEqual(len((await client.list_prompts()).prompts), 6)
+
+    def test_plan_presentations_separate_reads_from_mutations(self) -> None:
+        for tool in ("plan_read", "plan_gantt"):
+            for action in ("metrics", "report", "outcomes"):
+                self.assertEqual(classify(tool, {"action": action}), "read")
+        for action in ("set_metric", "edit_report", "save_report", "set_outcome"):
+            self.assertEqual(classify("plan_gantt", {"action": action}), "write")
+            with self.assertRaises(ValueError):
+                classify("plan_read", {"action": action})
 
     def test_period_selection_is_read_only_for_both_report_tools(self) -> None:
         schemas = {row["name"]: row["inputSchema"] for row in reviewed_catalog()}

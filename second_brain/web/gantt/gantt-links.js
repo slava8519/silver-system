@@ -29,11 +29,12 @@ function connectAnchor(svg, rows, bounds, from, to) {
 export function drawLinks(stage, {layers, detail, selected}) {
   const sheet = stage.querySelector(".gantt-chart-sheet");
   if (!sheet) return;
-  sheet.querySelector("svg")?.remove();
+  sheet.querySelector(".gantt-dependency-lines")?.remove();
   if (!layers.has("relations") || !detail?.relations || detail.relations.error) return;
   // Anchor only to recorded dates on rows visible in the current grouping and window.
   const rows = new Map([...sheet.querySelectorAll("tr[data-task]")].map(tr => [tr.dataset.task, tr]));
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "gantt-dependency-lines");
   svg.setAttribute("aria-hidden", "true");
   const bounds = sheet.getBoundingClientRect();
   for (const entry of detail.relations.predecessors) connectAnchor(svg, rows, bounds, entry.id, selected);
@@ -41,7 +42,7 @@ export function drawLinks(stage, {layers, detail, selected}) {
   if (svg.childElementCount) sheet.append(svg);
 }
 
-export function markSelection(ui, stage, {selected, detail, mode, layers}) {
+export function markSelection(ui, stage, {selected, ownerId, detail, mode, layers}) {
   const {node} = ui;
   const predecessors = new Set(detail?.relations?.predecessors?.map(item => item.id));
   const successors = new Set(detail?.relations?.successors?.map(item => item.id));
@@ -51,7 +52,7 @@ export function markSelection(ui, stage, {selected, detail, mode, layers}) {
     control.closest("tr").classList.toggle("is-selected", active);
   }
   for (const tr of stage.querySelectorAll("[data-task]")) {
-    const active = tr.dataset.task === selected;
+    const active = tr.dataset.task === (ownerId || selected);
     tr.classList.toggle("is-selected", active);
     const task = tr.querySelector(".gantt-task");
     task.setAttribute("aria-pressed", String(active));

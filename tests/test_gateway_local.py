@@ -47,6 +47,39 @@ class LocalGatewayTests(TestCase):
     def snapshot(self) -> dict[str, Any]:
         return api.status(self.home, self.root)
 
+    def test_session_diagnosis_is_read_only_and_distinguishes_expiry_switch_and_rollback(self) -> None:
+        def issue() -> str | None:
+            return api.local_session_issue(self.home, self.root, REV, self.session, "daily")
+
+        self.assertIsNone(issue())
+        self.now += 89
+        self.assertIsNone(issue())
+        self.now += 1
+        database = self.home / "gateway.sqlite3"
+        before = (database.stat().st_mtime_ns, database.read_bytes())
+        self.assertEqual(issue(), "session_ended")
+        self.assertEqual(before, (database.stat().st_mtime_ns, database.read_bytes()))
+        with self.assertRaisesRegex(ValueError, "stale_profile"):
+            api.local_heartbeat(self.home, self.session)
+        self.session = api.local_open(self.home, REV, "daily")
+        changed = dict(MANIFEST, revision="b" * 64)
+        api.publish(self.home, self.root, changed, expected=REV)
+        self.assertEqual(issue(), "profile_changed")
+        api.publish(self.home, self.root, MANIFEST, expected=changed["revision"])
+        self.assertEqual(issue(), "session_ended")
+        with self.assertRaisesRegex(ValueError, "stale_profile"):
+            self.send()
+
+    def test_session_diagnosis_requires_same_path_enabled_mode_and_unpaused_profile(self) -> None:
+        other = self.root.parent / "alias"
+        other.symlink_to(self.root, target_is_directory=True)
+        changed = dict(MANIFEST, revision="b" * 64, local=dict(MANIFEST["local"], modes=["daily"]))
+        api.publish(self.home, self.root, changed, expected=REV)
+        self.assertIsNone(api.local_session_issue(self.home, other, REV, self.session, "daily"))
+        self.assertIsNone(api.local_session_issue(self.home, self.root, REV, self.session, "investigation"))
+        api.pause(self.home, self.root, "@local", True, self.snapshot()["revision"])
+        self.assertIsNone(api.local_session_issue(self.home, self.root, REV, self.session, "daily"))
+
     def send(self, **args: str) -> str:
         api.local_check(self.home, self.session, "record_write", "write")
         return api.local_send(self.home, self.session, "record_write", "write", **args)

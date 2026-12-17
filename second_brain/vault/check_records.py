@@ -235,10 +235,18 @@ def _plan_or_kr_body_links(
     kind = record["type"]
     if kind == "plan":
         project_records.events_for(root, record, relative)
+        refs, broken = planning.report_integrity(root, record["id"])
+        for relative_report in broken:
+            report.add("gantt.snapshot", root / relative_report, 0, "Снимок отчёта отсутствует или изменён.")
         closed = planning.closed_metadata(record)
         if closed:
             planning.frozen_rows(record, closed)
             return
+        okr_api.metric_bindings(root, record["id"])
+        histories = okr_api.outcome_events(root, record["id"])
+        refs.extend(ref for entries in histories.values() for ref in entries[-1]["sources"])
+        _check_sources(root, path, ((0, ref) for ref in refs), report, prefix="gantt",
+                       subject="отчёта или результата", allow_originals=True)
         planning.decisions(record, root=root)
         planning.check_parents(planning.parent_links(record["body"], root=root, plan_id=record["id"]))
     task_ids, task_lines, _, _ = planning.membership_lines(

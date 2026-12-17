@@ -136,7 +136,7 @@ def replay_event(
         require_line(criterion["title"], "название критерия")
         if criterion["kind"] == "numeric":
             require_line(criterion["unit"], "единицу измерения")
-            check_comparison(criterion["operator"], criterion["target"])
+            _, criterion["target"] = check_comparison(criterion["operator"], criterion["target"])
             if criterion["primary"] and any(c["primary"] for c in criteria.values()):
                 raise ValueError
         elif (criterion["kind"] != "boolean" or criterion["primary"]
@@ -153,8 +153,10 @@ def replay_event(
     if action == "target":
         if criterion["kind"] != "numeric" or not datetime.fromisoformat(event["changedAt"]).tzinfo:
             raise ValueError
-        check_comparison(event["operator"], event["target"])
         change = {k: event[k] for k in ("fromOperator", "fromTarget", "operator", "target", "changedAt")}
+        _, change["target"] = check_comparison(change["operator"], change["target"])
+        if change["fromTarget"] is not None:
+            change["fromTarget"] = parse_number(change["fromTarget"])
         criterion["targetHistory"].append(change)
         criterion.update(operator=change["operator"], target=change["target"])
     elif action == "weight":
@@ -189,7 +191,12 @@ def replay_event(
             "source": src,
             **({"changedAt": event["changedAt"]} if event.get("changedAt") else {}),
         }
-        criterion["resolutionHistory"].append(entry)
+        history = criterion["resolutionHistory"]
+        history.append(entry)
+        # Backfilled decisions belong to their effective date. Preserve the
+        # append order of same-day corrections and the original event journal.
+        if len(history) > 1 and history[-2]["date"] > res_date:
+            history.sort(key=lambda decision: decision["date"])
     elif action in ("measure", "baseline"):
         if (action == "baseline" and criterion["kind"] != "numeric"
                 or action == "measure" and criterion["primary"]):

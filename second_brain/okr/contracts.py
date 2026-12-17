@@ -40,6 +40,11 @@ class ProgressPacket(TypedDict, total=False):
     contributions: dict[str, str | None]
     effectiveWeights: dict[str, str | None]
     retained: bool
+    readinessBasis: str
+    awaitingAcceptance: bool
+    childValue: str | None
+    childHasEstimates: bool
+    childFormula: str
 
 
 class PlanService(Protocol):

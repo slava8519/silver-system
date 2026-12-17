@@ -5,8 +5,9 @@ import {planSourceLink} from "../shared/note-links.js";
 import {readinessText} from "./gantt-detail-text.js";
 import {planScopeLabel} from "./gantt-scope.js";
 import {evidence} from "./gantt-okr-source.js";
+import {appendMembers} from "./gantt-members.js";
 
-export function snapshotInspector(ui, {plan, row, root, urlFor, deselect}) {
+export function snapshotInspector(ui, {plan, row, root, urlFor, choose, deselect}) {
   const {node, link, button, notice, api} = ui;
   const markdownLink = cardLinks(ui, root);
   const panel = node("section", "cycle-row");
@@ -43,6 +44,7 @@ export function snapshotInspector(ui, {plan, row, root, urlFor, deselect}) {
     source.title = plan.path; saved.append(source);
   }
 
+  appendMembers(ui, {row, plan, choose}, {facts: saved});
   const current = node("details", "cycle-current");
   current.append(node("summary", "", uiText("Текущая карточка и активные планы")));
   const paths = node("div");

@@ -14,7 +14,10 @@ from ..core import evidence, plan_transaction, state_store, storage
 from ..work import api as plan_core
 from ..core.markdown_sections import fenced_lines, has_marker
 from .contracts import WeightRows, ProgressPacket
+from .metric_progress import rounded_progress
+from .result_readiness import apply_result_readiness, owned_criteria
 from .okr_core import (
+    COUNT_SEPARATOR,
     GROUPED_INTEGER,
     UNGROUP_TRANS,
     check_observation_date,
@@ -36,7 +39,7 @@ GOAL_FORMULA = "Σ(вес КР × готовность КР)"
 PLAN_FORMULA = "Среднее арифметическое готовности всех целей"
 INCLUDED_GOAL_MEAN = "Среднее арифметическое готовности включённых целей"
 INTEGER_PATTERN = rf"(?:{GROUPED_INTEGER}|[0-9]+)"
-COUNT_PAIR_RE = re.compile(rf"(?<![\w.,:+−/\-])({INTEGER_PATTERN})(?:\s*/\s*|\s+из\s+)({INTEGER_PATTERN})"
+COUNT_PAIR_RE = re.compile(rf"(?<![\w.,:+−/\-])({INTEGER_PATTERN}){COUNT_SEPARATOR}({INTEGER_PATTERN})"
                          r"(?![\w/:%+−-]|[.,][0-9])", re.IGNORECASE)
 
 
@@ -330,7 +333,7 @@ def decimal_quotient(numerator: Decimal, denominator: Decimal | int) -> str:
         ctx.clear_flags()
         value = numerator / denominator
         if ctx.flags[Inexact]:
-            value = value.quantize(Decimal("0.000001"))
+            value = rounded_progress(value, Decimal("0.000001"), recurring=True)
         return plain_decimal(value)
 
 
@@ -346,7 +349,7 @@ def weight_share(weight: str | int, total: Decimal | int) -> str:
 
 
 def add_edge_shares(progress: ProgressPacket | None, weights: Mapping[str, str | None], formula: str) -> None:
-    if not progress or not progress["formula"].startswith(formula):
+    if not progress or not progress.get("childFormula", progress["formula"]).startswith(formula):
         return
     included = progress["contributions"]
     if len(included) == len(weights):
@@ -538,8 +541,11 @@ def enrich_board(root: Path, view: dict[str, Any], structure: dict[str, Any]) ->
     if view.get("exclusions"):
         plan_core.mark_rows(view, structure)
     excluded_tasks = {task["id"] for task in view["items"] if task.get("exclusion")} | cancelled_tasks
+    on_goal = {(m["resultId"], m["criterionId"]) for m in structure.get("metricBindings", ())
+               if m["owner"] == "objective"}
     for goal in structure["objectives"]:
         results = goal["results"]
+        goal_metrics: list[dict[str, Any]] = []
         for result in results:
             excluded = excluded_tasks.intersection(result["taskIds"])
             result["progress"] = task_progress(
@@ -552,12 +558,17 @@ def enrich_board(root: Path, view: dict[str, Any], structure: dict[str, Any]) ->
                 result["progress"] = retained_progress(original)
                 result.setdefault("exclusion", {"kind": "children", "id": result["id"],
                                                 "reason": "Все инициативы исключены из расчёта"})
+            own, delegated = owned_criteria(result, on_goal)
+            apply_result_readiness(result, own, "work")
+            if not result.get("exclusion"):
+                goal_metrics.extend(delegated)
         excluded = {kr["id"] for kr in results if kr.get("exclusion")}
         goal["progress"] = goal_progress(results, excluded)
         if excluded and len(excluded) == len(results):
             goal["progress"] = retained_progress(goal_progress(results))
             goal.setdefault("exclusion", {"kind": "children", "id": goal["id"],
                                          "reason": "Все ключевые результаты исключены из расчёта"})
+        apply_result_readiness(goal, goal_metrics, "results")
     included = [goal for goal in structure["objectives"] if not goal.get("exclusion")]
     structure["progress"] = mean_progress(included)
     if len(included) < len(structure["objectives"]):

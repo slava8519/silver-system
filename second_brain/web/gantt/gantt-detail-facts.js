@@ -1,9 +1,9 @@
 import {uiText} from "../shared/i18n.js";
 import {obsidianOpenUrl} from "../shared/obsidian.js";
 import {originalURL} from "../shared/note-links.js";
-import {resultURL} from "./gantt-okr-values.js";
+import {readinessLabel, resultURL} from "./gantt-okr-values.js";
 import {recordedSpan} from "./gantt-rows.js";
-import {progressText, dateLabels, dateRangeText, dateText, dayOf, terminalState} from "./gantt-axis.js";
+import {progressText, progressValue, dateLabels, dateRangeText, dateText, dayOf, terminalState} from "./gantt-axis.js";
 import {byline, readinessText} from "./gantt-detail-text.js";
 import {planScopeLabel} from "./gantt-scope.js";
 
@@ -15,7 +15,7 @@ export function cardLinks(ui, root) {
 }
 
 export function evidenceLink(ui, root, source, label) {
-  if (source.unavailable || source.available === false) return null;
+  if (!source?.path || source.unavailable || source.available === false) return null;
   let href;
   if (source.path.startsWith("Sources/")) {
     if (!source.id || !source.line) return null;
@@ -39,6 +39,10 @@ export function evidence(ui, root, entry) {
   const {node} = ui;
   const sources = node("div", "gantt-evidence");
   for (const source of entry.sources || []) {
+    if (!source?.path) {
+      sources.append(node("p", "gantt-byline", uiText("Исходная строка недоступна.")));
+      continue;
+    }
     const details = node("details");
     const name = source.path.startsWith("Sources/Originals/") ? uiText("Оригинал") : source.path.split("/").pop().replace(/\.md$/i, "");
     const summary = node("summary", "", name + uiText(" · строка ") + source.line);
@@ -53,13 +57,37 @@ export function evidence(ui, root, entry) {
   return sources;
 }
 
+function appendResultFacts(ui, measures, group, settings) {
+  const {node} = ui;
+  const progress = group.progress;
+  if (progress?.value == null) return;
+  const display = (value, estimate) => (estimate ? "≈" : "") + progressText(value);
+  const fact = (name, value) => measures.append(node("dt", "", name), node("dd", "", value));
+  const basis = progress.readinessBasis;
+  const label = basis ? readinessLabel(basis) : group.kind === "plan" ? uiText("Готовность плана") : uiText("Готовность работ");
+  const score = display(progress.value, progress.hasEstimates);
+  fact(label, basis?.endsWith("Estimate") ? score + " · " + uiText("Не все метрики можно рассчитать") : score);
+  if (progress.childValue == null) return;
+  const result = group.kind === "key_result";
+  fact(result ? uiText("По инициативам") : uiText("По ключевым результатам"),
+    display(progress.childValue, progress.childHasEstimates));
+  if (!result || progressValue(progress.value) !== 100 || progressValue(progress.childValue) === 100) return;
+  const taskIds = settings.plan.objectives.flatMap(goal => goal.results).find(row => row.id === group.id)?.taskIds || [];
+  const pending = group.rows.filter(row => row.kind === "task" && taskIds.includes(row.id) &&
+    !row.exclusion && !terminalState(row) && (progressValue(row.readiness?.value) ?? 100) < 100);
+  if (!pending.length) return;
+  const list = node("dd", "gantt-pending-initiatives");
+  for (const row of pending) {
+    const text = row.title + " · " + display(row.readiness.value, row.readiness.kind === "estimate");
+    list.append(ui.button(text, "gantt-action", () => settings.selectMember(row.id)));
+  }
+  measures.append(node("dt", "", uiText("Инициативы ниже 100%")), list);
+}
+
 export function appendGroupFacts(ui, facts, {group, readOnly, cardActions, settings}) {
   const {node, button, link} = ui;
   const measures = node("dl", "gantt-facts");
-  if (group.progress?.value != null) {
-    const value = (group.progress.hasEstimates ? "≈" : "") + progressText(group.progress.value);
-    measures.append(node("dt", "", uiText("Готовность работ")), node("dd", "", value));
-  }
+  appendResultFacts(ui, measures, group, settings);
   measures.append(node("dt", "", uiText("Работ в составе")), node("dd", "", String(group.rows.length)));
   const span = recordedSpan(group.rows);
   if (span) measures.append(node("dt", "", uiText("Даты работ")), node("dd", "", dateRangeText(span.start, span.end)));
@@ -151,6 +179,12 @@ export function appendTaskFacts(ui, facts, {task, root, readOnly, milestone, car
   for (const [field, label] of Object.entries(detailLabels)) {
     if (field === "start" && milestone) continue;
     const value = node("dd", task[field] ? "" : "gantt-missing-date", task[field] ? dateText(task[field]) : uiText("Нет даты"));
+    const schedule = settings.row || task;
+    if (field === "due" && schedule.previousDue && task.due && !schedule.dueCorrection) {
+      value.textContent = dateText(schedule.previousDue) + " → " + dateText(task.due);
+      const note = [schedule.dueChangedOn && dateText(schedule.dueChangedOn), schedule.dueReason].filter(Boolean);
+      if (note.length) value.append(node("small", "gantt-difference", note.join(" · ")));
+    }
     const day = dayOf(task[field]), due = dayOf(task.due);
     if (day !== null && due !== null && (field === "forecast" || field === "completed")) {
       const delta = day - due;

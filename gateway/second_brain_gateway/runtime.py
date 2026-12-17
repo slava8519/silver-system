@@ -120,7 +120,7 @@ class Runtime:
             try:
                 self.daily.channel.check()
             except ValueError:
-                return refusal("stale_profile")
+                return self.daily.stale_profile()
         source, tool = route.source, route.tool
         revision = self.bundle.revision
         rule = route.rule
@@ -149,6 +149,8 @@ class Runtime:
                                 local_session=self.daily.session if self.daily else None)
         except ValueError as exc:
             code = str(exc)
+            if code == "stale_profile" and self.daily is not None:
+                return self.daily.stale_profile()
             return refusal(code if code in {"paused", "concurrency", "cooldown", "budget", "rate", "duplicate",
                                             "retry_limit", "stale_profile"} else "unavailable")
         # No await between the session check, the shared reservation and this debit.

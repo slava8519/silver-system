@@ -236,19 +236,60 @@ export function wordingButton(ui, row, kind, done, resultId) {
   return button;
 }
 
+// A task can be shared by multiple KRs. Only infer its owner from the
+// selected occurrence, the active filter, or an unambiguous single match.
+export function initiativeTargets({plan, scope, selected, selectedEntryKey}, resultId) {
+  const cards = [];
+  for (const goal of plan.objectives) {
+    for (const kr of goal.results) {
+      if (resultId && kr.id !== resultId) continue;
+      const context = [goal.directionTitle, goal.title, kr.id].filter(Boolean).join(" · ");
+      cards.push({...kr, context, goalId:goal.id});
+    }
+  }
+  const occurrence = plan.tree?.find(entry => entry.key === selectedEntryKey && entry.id === selected);
+  const scoped = cards.filter(card => !scope || card.id === scope || card.goalId === scope);
+  const linked = scoped.filter(card => card.taskIds.includes(selected));
+  const preferred = scoped.find(card => "result/" + card.id === selected || card.id === scope)
+    || linked.find(card => card.id === occurrence?.resultId) || (linked.length === 1 ? linked[0] : null);
+  return {cards, selected: preferred?.id};
+}
+
+function optionTitles(rows) {
+  const counts = new Map();
+  for (const row of rows) counts.set(row.title, (counts.get(row.title) || 0) + 1);
+  return row => counts.get(row.title) > 1 ? row.title + " · " + (row.context || row.id) : row.title;
+}
+
+export function initiativeForm(ui, trigger, {cards, context, selected = "", projects, done}) {
+  actionDialog(ui, uiText("Добавить инициативу"), context, trigger, uiText("Создать инициативу"), form => {
+    const result = ui.node("select");
+    if (cards.length > 1) {
+      result.name = "resultId"; result.required = true;
+      result.append(ui.option("", uiText("Выберите КР")));
+      const label = optionTitles(cards);
+      for (const card of cards) result.append(ui.option(card.id, label(card)));
+      result.value = selected || "";
+      form.append(ui.labelled(uiText("Ключевой результат"), result));
+    }
+    const title = field(ui, form, uiText("Название инициативы"), "title");
+    const project = ui.node("select"); project.name = "projectId";
+    project.append(ui.option("", uiText("Без проекта · в направлении КР")));
+    const projectLabel = optionTitles(projects);
+    for (const entry of projects) project.append(ui.option(entry.id, projectLabel(entry)));
+    if (projects.length) form.append(ui.labelled(uiText("Проект"), project));
+    const create = createRequest(ui.api);
+    return {focus: cards.length > 1 && !result.value ? result : title, save: () => {
+      const card = cards.length === 1 ? cards[0] : cards.find(item => item.id === result.value);
+      return create("plan/okr/initiative", {id:card.id, revision:card.revision,
+        title:title.value.trim(), ...(project.value ? {projectId:project.value} : {})});
+    }};
+  }, done);
+}
+
 export function initiativeButton(ui, card, projects, done) {
-  const caption = uiText("Добавить инициативу");
-  const button = ui.button(caption, "button button-secondary okr-add-initiative", () => {
-    actionDialog(ui, caption, card.title, button, uiText("Создать инициативу"), form => {
-      const title = field(ui, form, uiText("Название инициативы"), "title");
-      const project = ui.node("select"); project.name = "projectId";
-      project.append(ui.option("", uiText("Без проекта · в направлении КР")));
-      for (const entry of projects) project.append(ui.option(entry.id, entry.title));
-      if (projects.length) form.append(ui.labelled(uiText("Проект"), project));
-      const create = createRequest(ui.api);
-      return {focus:title, save:() => create("plan/okr/initiative", {id:card.id, revision:card.revision,
-        title:title.value.trim(), ...(project.value ? {projectId:project.value} : {})})};
-    }, done);
+  const button = ui.button(uiText("Добавить инициативу"), "button button-secondary okr-add-initiative", () => {
+    initiativeForm(ui, button, {cards: [card], context: card.title, projects, done});
   });
   return button;
 }

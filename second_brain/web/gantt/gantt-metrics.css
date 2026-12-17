@@ -1,0 +1,192 @@
+.gantt-board tr.gantt-measure-row,
+.gantt-board tr.gantt-measure-row > .gantt-measure-lead { background: var(--gantt-group-bg); }
+.gantt-board tr:has(+ .gantt-measure-row) td { border-bottom-color: transparent; }
+.gantt-board tr.gantt-measure-row > td { padding: 0; height: auto; }
+.gantt-grid .gantt-measure-row > td.gantt-cell-track:has(.gantt-metric-track) { min-height: 32px; }
+.gantt-board tr.gantt-measure-row > td.gantt-measure-lead {
+  width: auto;
+  min-width: 0;
+  grid-column: span 2;
+  vertical-align: top;
+}
+.gantt-metric {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+  min-width: 0;
+  width: 100%;
+  min-height: 30px;
+  padding: 3px 8px 9px 28px;
+  background: transparent;
+  border: none;
+  color: var(--info-fill);
+  font: 400 13px/1.39 var(--sans);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: pointer;
+}
+.gantt-metric-label { font-size: 12px; font-weight: 550; color: var(--muted); overflow-wrap: anywhere; }
+.gantt-metric-name {
+  max-width: calc(100% - 66px);
+  overflow-wrap: anywhere;
+  text-decoration: underline dotted currentColor 1px;
+  text-underline-offset: .3em;
+  font-weight: 500;
+}
+.gantt-metric-date { white-space: nowrap; color: var(--muted); font-size: 12px; font-weight: 400; }
+.gantt-metric b { overflow-wrap: anywhere; font-weight: 650; }
+.gantt-metric.is-excluded { color: var(--muted); }
+.gantt-metric-track { position: absolute; inset: 0; }
+.gantt-metric-mark {
+  display: grid;
+  position: absolute;
+  justify-items: center;
+  gap: 2px;
+  top: 1px;
+  z-index: 2;
+  transform: translateX(-50%);
+  padding: 0;
+  border: none;
+  background: var(--gantt-group-bg);
+  color: var(--info-fill);
+  font: 600 11.5px/1.39 var(--sans);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.gantt-metric-mark::before { content: ""; width: 2px; height: 7px; background: currentColor; border-radius: 2px; }
+.gantt-metric-mark[data-edge="start"] { transform: none; }
+.gantt-metric-mark[data-edge="end"] { transform: translateX(-100%); }
+.gantt-metric-mark[data-edge="start"]::before { justify-self: start; }
+.gantt-metric-mark[data-edge="end"]::before { justify-self: end; }
+.gantt-metric:focus-visible, .gantt-metric-mark:focus-visible { outline: 2px solid var(--info-fill); outline-offset: -2px; }
+@media (hover: hover) {
+  .gantt-board tr.gantt-measure-row:hover { --gantt-group-bg: var(--surface-hover); }
+  .gantt-metric-mark:hover { text-decoration: underline; }
+}
+@container gantt-stage (max-width: 640px) {
+  .gantt-metric { padding-left: 12px; gap: 4px 6px; }
+  .gantt-metric-mark { font-size: 11px; }
+}
+@container gantt-stage (max-width: 480px) {
+  .gantt-measure-row :is(.gantt-now, .gantt-project-deadline) { display: none; }
+}
+.gantt-metric-dates {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  background: var(--surface-subtle);
+}
+.gantt-metric-dates .gantt-metric-mark {
+  position: static;
+  transform: none;
+  display: inline-flex;
+  flex: none;
+  margin-inline: auto;
+  background: transparent;
+  gap: 4px;
+}
+.gantt-metric-dates .gantt-metric-mark::before {
+  content: attr(data-date);
+  width: auto;
+  height: auto;
+  background: none;
+  color: var(--muted);
+  font-weight: 400;
+}
+@media print {
+  .gantt-board tr:has(+ .gantt-measure-row) { break-after: avoid; }
+}
+.gantt-metric-form { display: grid; gap: 12px; }
+.gantt-metric-form :is(h3, p) { margin: 0; }
+.gantt-metric-form .gantt-action { justify-self: start; }
+.gantt-metric-form :is(p, small) { color: var(--muted); }
+.gantt-metric-history > summary { cursor: pointer; color: var(--forest); font-weight: 600; }
+.gantt-metric-history article { padding: 8px 0; }
+.gantt-metric-options { display: grid; gap: 7px; }
+.gantt-metric-option {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 9px 0;
+  border-top: 1px solid var(--work-stroke);
+}
+.gantt-metric-option label {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  flex: 1 1 220px;
+  cursor: pointer;
+}
+.gantt-metric-option small { display: block; font-weight: 400; }
+.gantt-metric-option input[type="checkbox"] { width: auto; height: auto; min-height: 0; }
+.gantt-metric-option input.gantt-metric-target {
+  flex: 0 0 132px;
+  max-width: 132px;
+  padding: 6px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--work-ink);
+  font-variant-numeric: tabular-nums;
+}
+.gantt-metric-target:disabled { visibility: hidden; }
+
+/* The agreed commitment is separate from task bars and projections. */
+.outcome-line {
+  display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px;
+  color: var(--ink); font: 500 14px/1.45 var(--sans); font-variant-numeric: tabular-nums;
+}
+.outcome-line strong { color: var(--info-fill); font-weight: 600; }
+.outcome-line .outcome-done { color: var(--ok); }
+.outcome-move { color: var(--info-fill); font-weight: 600; }
+.gantt-outcome .outcome-line { font-size: 13px; }
+.gantt-outcome:not(button) { cursor: default; }
+button.gantt-outcome:hover .outcome-line, .outcome-set {
+  text-decoration: underline dotted currentColor 1px; text-underline-offset: 3px;
+}
+.gantt-task-dates {
+  display: inline-block; margin-top: 4px; color: var(--muted);
+  font: 500 12px/1.45 var(--sans); font-variant-numeric: tabular-nums;
+}
+.gantt-work-count + .gantt-task-dates { margin-inline-start: 9px; }
+.gantt-outcome-row .gantt-cell-track:has(.outcome-track) { height: 34px; }
+.outcome-track { pointer-events: none; }
+.outcome-tick { position: absolute; width: 2px; height: 10px; top: 2px; background: var(--info-fill); }
+.outcome-tick b {
+  position: absolute; top: 11px; left: 50%; transform: translateX(-50%);
+  color: var(--info-fill); font: 600 11px/1.4 var(--sans); white-space: nowrap;
+}
+.outcome-tick .at-start { transform: none; }
+.outcome-tick .at-end { transform: translateX(-100%); }
+.outcome-previousDue { background: transparent; border-left: 2px dotted var(--muted); }
+.outcome-completed { height: 8px; width: 8px; top: 3px; border-radius: 50%; background: var(--ok); transform: translateX(-3px); }
+.outcome-fields { display: flex; flex-wrap: wrap; gap: 10px; }
+.outcome-fields > label { flex: 1 1 115px; min-width: 0; }
+.outcome-fields > label:has(input[type=date]) { flex: 2 1 160px; }
+.gantt-form .outcome-check:not([hidden]) { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.gantt-form .outcome-check input[type=checkbox] { width: auto; height: auto; min-height: 0; }
+.gantt-form p.outcome-preview {
+  background: var(--info-bg); padding: 8px 12px; color: var(--info-fill);
+  font: 600 14px/1.45 var(--sans); border-radius: 6px;
+}
+@container gantt-stage (max-width: 480px) {
+  .gantt-metric-track.outcome-track { display: none; }
+  .gantt-okr-layout .gantt-okr-grid .gantt-outcome-row .gantt-cell-track:has(.outcome-track) { height: 0; }
+}
+@media print {
+  .outcome-set { display: none; }
+}
+
+.gantt-board tr.gantt-outcome-row.gantt-objective,
+.gantt-board tr.gantt-outcome-row.gantt-objective > .gantt-measure-lead { background: var(--milestone-bg); }
+.gantt-outcome-row.gantt-objective .gantt-outcome { padding-top: 6px; }
+.gantt-pending-initiatives .gantt-action {
+  display: block; max-width: 100%; text-align: start; white-space: normal; overflow-wrap: anywhere;
+}
+@media (hover: hover) {
+  .gantt-outcome:has(.outcome-line):not(:hover,:focus-visible) .outcome-set { visibility: hidden; }
+}

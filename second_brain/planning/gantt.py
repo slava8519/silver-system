@@ -11,6 +11,7 @@ from ..core import plan_transaction, state_store, storage
 from .cycle_snapshots import closed_metadata, frozen_rows
 from .dependencies import predecessor_line
 from ..core.evidence import linked_source, require_event_date, verify_sources
+from .gantt_metrics import plan_metrics
 from .gantt_core import (
     CHANGE_MARKER,
     GANTT_END,
@@ -49,13 +50,14 @@ class Gantt:
         self.planning = Planning(root)
         self.root = self.planning.root
 
-    def view(self, plan_id: str) -> dict[str, Any]:
-        board = KeyResults(self.root).board(plan_id)
-        outline = [{**{k: goal[k] for k in ("id", "title", "direction", "directionTitle", "exclusion") if k in goal},
-                    "results": [{k: kr[k] for k in ("id", "title", "taskIds", "exclusion") if k in kr}
+    def view(self, plan_id: str, *, include_metrics: bool = True) -> dict[str, Any]:
+        board = KeyResults(self.root).board(plan_id, metric_history=include_metrics)
+        outline = [{**{k: goal[k] for k in ("id", "title", "direction", "directionTitle", "exclusion", "outcome") if k in goal},
+                    "results": [{k: kr[k] for k in ("id", "title", "taskIds", "exclusion", "revision", "outcome") if k in kr}
                                 for kr in goal["results"]]}
                    for goal in board["objectives"]]
         return {**board["plan"], "items": board["items"], "objectives": outline, "tree": plan_outline(board),
+                **({"metrics": plan_metrics(board)} if include_metrics else {}),
                 "progress": board.get("progress"), "hierarchyRecorded": board["hierarchyRecorded"]}
 
     def detail(self, task_id: str, *, all_entries: bool = False) -> dict[str, Any]:

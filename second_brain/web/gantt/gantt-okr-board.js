@@ -6,7 +6,7 @@ import {objectiveEditor, resultEditor, rowActions, taskScope, wordingButton} fro
 import {
   aggregateReadiness, boardURL, checkOutcome, checkSummary, contributionPoints,
   effectiveWeightLabels, observationDateText, planName, primaryOf, quantity,
-  reading, readiness, resultURL, threshold, weightDescription,
+  reading, readiness, childrenReadiness, readinessLabel, resultURL, threshold, weightDescription,
 } from "./gantt-okr-values.js";
 import {initiativesPanel} from "./gantt-okr-detail.js";
 import {mountOkrBoardSuggestions} from "./offplan-suggestions.js";
@@ -27,7 +27,7 @@ function renderNeedsReview(ui, {needsReview, taskRows, all, plan, planURL}) {
     for (const result of results) {
       const contribution = task.exclusion || result.exclusion ? uiText("Исключено из расчёта") :
         result.progress?.contributions?.[id] == null ? uiText("Вклад пока не рассчитан") :
-          uiText("Вклад ") + contributionPoints(result.progress, id);
+          (result.progress.childFormula ? uiText("Вклад в готовность работ") + " · " : uiText("Вклад ")) + contributionPoints(result.progress, id);
       const edge = node("small", "okr-sub", contribution + " · ");
       edge.append(link(result.title, resultURL(result.id, plan.id, "initiatives"), "text-link"));
       item.append(edge);
@@ -87,6 +87,10 @@ function renderResultRow(ui, ctx) {
   const name = node("th", "okr-kr"); name.scope = "row";
   const a = link(result.title, resultURL(result.id, plan.id), "text-link");
   name.append(a); targetNodes.set(result.id, a); row.append(name);
+  if (result.progress?.readinessBasis && result.progress.value != null) {
+    const state = result.progress.awaitingAcceptance ? uiText("Ожидает приёмки") : readinessLabel(result.progress.readinessBasis);
+    name.append(node("small", "okr-sub", state + " · " + (result.progress.hasEstimates ? "≈" : "") + readiness(result.progress)));
+  }
   const weight = weightDescription(resultWeights, objective.progress, result.id, result.weight);
   const weightLine = node("small", "okr-sub okr-weight", uiText("Вес в цели · ") + weight.text);
   for (const note of [weight.baseNote, weight.precisionNote]) {
@@ -106,16 +110,17 @@ function renderResultRow(ui, ctx) {
   const latest = primary?.measurement || result.measurement;
   const empty = historical ? uiText("В снимке нет данных о проверке")
     : result.unit ? uiText("Замер ещё не внесён") : uiText("Критерии не заданы");
-  const summary = checkSummary(result) || (latest ? uiText("Подробнее о замере") : empty);
+  const deadline = result.outcome?.mode === "deadline";
+  const summary = deadline ? uiText("Сдача к сроку") : checkSummary(result) || (latest ? uiText("Подробнее о замере") : empty);
   const criteriaLink = link(summary, resultURL(result.id, plan.id, "criteria"), "text-link");
   criteriaLink.setAttribute("aria-label", summary + uiText(". Критерии и измерения · ") + result.title);
   current.append(criteriaLink);
-  const outcome = checkOutcome(result);
+  const outcome = !deadline && checkOutcome(result);
   if (outcome) current.append(node("small", "okr-sub", outcome));
-  if (latest) current.append(node("small", "okr-sub", uiText("Замер · ") + reading(result) + " · " + observationDateText(latest.date)));
-  else if (primary?.baseline) current.append(node("small", "okr-sub",
+  if (!deadline && latest) current.append(node("small", "okr-sub", uiText("Замер · ") + reading(result) + " · " + observationDateText(latest.date)));
+  else if (!deadline && primary?.baseline) current.append(node("small", "okr-sub",
     uiText("Исходно · ") + quantity(primary.baseline.value, primary.unit) + " · " + observationDateText(primary.baseline.date)));
-  cell(3, threshold(result));
+  cell(3, deadline ? "—" : threshold(result));
   const work = cell(4, "");
   const count = counted(result.taskIds.length, [uiText("инициатива"), uiText("инициативы"), uiText("инициатив")]);
   const panelId = "okr-initiatives-" + encodeURIComponent(result.id);
@@ -128,9 +133,10 @@ function renderResultRow(ui, ctx) {
   });
   toggle.setAttribute("aria-controls", panelId);
   work.append(toggle);
-  if (result.progress?.value != null) {
-    work.append(readinessMeter(node, result.progress),
-      node("small", "okr-sub", readiness(result.progress) + (result.progress.hasEstimates ? uiText(" с оценками") : "")));
+  const initiatives = childrenReadiness(result.progress);
+  if (initiatives?.value != null) {
+    work.append(readinessMeter(node, initiatives),
+      node("small", "okr-sub", readiness(initiatives) + (initiatives.hasEstimates ? uiText(" с оценками") : "")));
   }
   function showPanel() {
     const open = expanded.has(result.id);
@@ -178,8 +184,10 @@ function renderObjectivesTable(ui, ctx) {
     }
     if (objective.directionTitle) goalSummary.append(node("small", "okr-sub", objective.directionTitle));
     if (objective.progress?.value != null) {
+      const state = objective.progress.awaitingAcceptance ? uiText("Ожидает приёмки") :
+        objective.progress.readinessBasis ? readinessLabel(objective.progress.readinessBasis) : null;
       goalSummary.append(readinessMeter(node, objective.progress),
-        node("small", "okr-sub", uiText("Готовность ") + aggregateReadiness(objective.progress)
+        node("small", "okr-sub", (state ? state + " · " : uiText("Готовность ")) + aggregateReadiness(objective.progress)
           + (objective.progress.hasEstimates ? uiText(" с оценками") : "")));
     }
     if (objective.exclusion) {
@@ -243,7 +251,7 @@ function drawBoard(ctx, data, message = "", focusId) {
   }
   bar.append(totals);
   if (data.progress?.value != null) bar.append(node("span", "okr-period-progress",
-    uiText("Готовность инициатив · ") + aggregateReadiness(data.progress) + (data.progress.hasEstimates ? uiText(" с оценками") : "")));
+    uiText("Готовность плана · ") + aggregateReadiness(data.progress) + (data.progress.hasEstimates ? uiText(" с оценками") : "")));
   content.append(bar);
   const taskRows = new Map(data.items.map(row => [row.id, row]));
   if (!historical) {

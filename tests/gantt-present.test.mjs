@@ -367,12 +367,15 @@ test("column resizer keyboard/reset, inspector dock toggle, KPI pills, and print
   try {
     await h.open(h.view, "q1", "t1", "plan");
 
-    // Side drawer defaults to enabled and has-detail is active when a task is selected.
-    assert.equal(h.view.classList.contains("gantt-layout-side"), true);
+    // OKR plans start with the card below the grid.
+    assert.equal(h.view.classList.contains("gantt-layout-side"), false);
     assert.equal(h.view.classList.contains("has-detail"), true);
     const dockBtns = h.view.querySelectorAll('[data-control="inspector-dock"]');
     const sideDockBtn = dockBtns.find(b => b.dataset.dock === "side");
     const bottomDockBtn = dockBtns.find(b => b.dataset.dock === "bottom");
+    assert.equal(bottomDockBtn.getAttribute("aria-pressed"), "true");
+    sideDockBtn.click();
+    assert.equal(h.view.classList.contains("gantt-layout-side"), true);
     assert.equal(sideDockBtn.getAttribute("aria-pressed"), "true");
     assert.equal(bottomDockBtn.getAttribute("aria-pressed"), "false");
     bottomDockBtn.click();
@@ -400,7 +403,7 @@ test("column resizer keyboard/reset, inspector dock toggle, KPI pills, and print
     const resizer = h.view.querySelector(".gantt-col-resizer");
     assert.ok(resizer);
     resizer.dispatchEvent({type: "keydown", key: "ArrowRight", defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }});
-    assert.equal(store.get("second-brain:gantt-col-width"), "46");
+    assert.equal(store.get("second-brain:gantt-col-width"), "58");
     resizer.dispatchEvent({type: "dblclick", defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }});
     assert.equal(store.has("second-brain:gantt-col-width"), false);
 

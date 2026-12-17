@@ -13,6 +13,7 @@ from typing import Any
 from ...core import entry_matcher, link_sections, plan_transaction, state_store, storage
 from ...planning import api as planning
 from .navigation import preview_links
+from .gantt_links import rewrite_plan_paths
 from .common import (
     LINK_REWRITE_FOLDERS,
     MANAGED_KINDS,
@@ -166,7 +167,7 @@ def _rewrite_single_state_doc(
     new_path: Path,
     rewritten_cards_by_id: dict[str, tuple[Path, bytes]],
 ) -> bool:
-    s_changed = False
+    s_changed = rewrite_plan_paths(s_data, old_rel, new_rel)
     for single_domain in ("readiness", "measurements", "criteriaEvents"):
         rows = s_data.get(single_domain)
         if isinstance(rows, list):

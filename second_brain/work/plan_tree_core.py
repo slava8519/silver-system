@@ -73,6 +73,20 @@ def check_parents(parents: dict[str, str]) -> None:
         done.update(chain)
 
 
+def attach_work(
+    parents: dict[str, str], task_id: str, parent_id: str, initiatives: set[str] | None, *, milestone: bool,
+) -> dict[str, str]:
+    """Validate a new edge only. Existing chains remain readable and removable."""
+    updated = {**parents, task_id: parent_id}
+    check_parents(updated)
+    if initiatives is not None:
+        if task_id in initiatives:
+            raise ValueError("Инициатива уже связана с КР. Её нельзя вложить в другую работу.")
+        if milestone or (parent_id in parents and parent_id not in initiatives) or task_id in parents.values():
+            raise ValueError("В плане OKR добавляйте работы непосредственно к инициативе, без следующего уровня.")
+    return updated
+
+
 def set_parent(planning: PlanReader, plan_id: str, task_id: str, parent_id: str | None, revision: str) -> dict[str, Any]:
     if not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{64}", revision):
         raise ValueError("Укажите прочитанную версию плана.")
@@ -95,8 +109,10 @@ def set_parent(planning: PlanReader, plan_id: str, task_id: str, parent_id: str 
             if parent_id is None:
                 updated_parents.pop(task_id, None)
             else:
-                updated_parents[task_id] = parent_id
-                check_parents(updated_parents)
+                updated_parents = attach_work(
+                    parents, task_id, parent_id, planning.initiative_ids(plan_id),
+                    milestone=members[parent_id]["kind"] == "milestone",
+                )
             updated_parents = dict(sorted(updated_parents.items()))
             _, state_bytes = state_store.write_domain(planning.root, "plan", plan_id, "parents", updated_parents)
             revision = state_store.effective_revision(
@@ -116,6 +132,13 @@ def group_title(identifier: str, rows: list[dict[str, Any]], has_outside: bool) 
             if (row.get(kind) or "") == value:
                 return row.get(kind + "Title") or ("Без проекта" if kind == "project" else "Без направления")
     raise FileNotFoundError("Такая группа не входит в план.")
+
+
+def _readiness_fields(row: Mapping[str, Any]) -> dict[str, Any]:
+    progress = row.get("progress") or {}
+    return {"readiness": progress.get("value"), "hasEstimates": progress.get("hasEstimates"),
+            **{key: progress[key] for key in ("readinessBasis", "awaitingAcceptance", "childValue", "childHasEstimates")
+               if key in progress}}
 
 
 def outline(board: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -179,16 +202,14 @@ def outline(board: Mapping[str, Any]) -> list[dict[str, Any]]:
         append(goal_key, "objective", goal["id"], goal["title"])
         if goal.get("exclusion"):
             entries[-1]["exclusion"] = goal["exclusion"]
-        entries[-1]["readiness"] = (goal.get("progress") or {}).get("value")
-        entries[-1]["hasEstimates"] = (goal.get("progress") or {}).get("hasEstimates")
+        entries[-1].update(_readiness_fields(goal))
         for kr in goal["results"]:
             key = "result/" + kr["id"]
             append(key, "result", kr["id"], kr["title"], goal_key, 1, kr["id"])
             exclusion = kr.get("exclusion") or goal.get("exclusion")
             if exclusion:
                 entries[-1]["exclusion"] = exclusion
-            entries[-1]["readiness"] = (kr.get("progress") or {}).get("value")
-            entries[-1]["hasEstimates"] = (kr.get("progress") or {}).get("hasEstimates")
+            entries[-1].update(_readiness_fields(kr))
             tasks(kr["id"], key, 2, exclusion)
     if branches.get(None):
         if goals:

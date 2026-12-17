@@ -129,6 +129,16 @@ def budget_inbox_rules(
     return out
 
 
+def _include_readiness(row: dict[str, Any], progress: object) -> None:
+    if not isinstance(progress, dict):
+        return
+    if progress.get("value") is not None:
+        row["progress"] = progress["value"]
+    for key in ("readinessBasis", "hasEstimates", "awaitingAcceptance"):
+        if progress.get(key):
+            row[key] = progress[key]
+
+
 def _shrink_objectives(objectives: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     compact_goals: list[dict[str, Any]] = []
     for goal in objectives:
@@ -139,9 +149,7 @@ def _shrink_objectives(objectives: Sequence[Mapping[str, Any]]) -> list[dict[str
         }
         if isinstance(goal.get("title"), str):
             g_out["title"] = mcp_compact.clip_text(goal["title"], 90)
-        prog = goal.get("progress")
-        if isinstance(prog, dict) and prog.get("value") is not None:
-            g_out["progress"] = prog["value"]
+        _include_readiness(g_out, goal.get("progress"))
         results: list[dict[str, Any]] = []
         for res in goal.get("results") or ():
             r_out: dict[str, Any] = {
@@ -151,9 +159,7 @@ def _shrink_objectives(objectives: Sequence[Mapping[str, Any]]) -> list[dict[str
             }
             if isinstance(res.get("title"), str):
                 r_out["title"] = mcp_compact.clip_text(res["title"], 75)
-            r_prog = res.get("progress")
-            if isinstance(r_prog, dict) and r_prog.get("value") is not None:
-                r_out["progress"] = r_prog["value"]
+            _include_readiness(r_out, res.get("progress"))
             if "taskIds" in res and isinstance(res["taskIds"], list):
                 r_out["tasksTotal"] = len(res["taskIds"])
             results.append(r_out)

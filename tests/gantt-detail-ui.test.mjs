@@ -52,6 +52,8 @@ test("gantt-detail-text and gantt-detail-facts format prose, semicolons, evidenc
     assert.equal(evidenceLink(ui, "/v", {path: "Notes/A.md", href: "http://evil.example/source/1"}), null);
     assert.ok(evidenceLink(ui, "/v", {path: "Notes/A.md", href: "/source/1"}));
     assert.ok(evidence(ui, "/v", {sources: [{path: "Notes/A.md", line: 2, quote: "цитата", unavailable: true}]}).textAll().includes("недоступна"));
+    assert.ok(evidence(ui, "/v", {sources: [{unavailable: true}]}).textAll().includes("недоступна"));
+    assert.equal(evidenceLink(ui, "/v", {}), null);
 
     // appendGroupFacts + lazy members toggle
     let selectedMember = null;

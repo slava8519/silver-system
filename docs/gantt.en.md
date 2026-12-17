@@ -40,7 +40,7 @@ Use `plan_read(action="task_history", task_id=ID, field="due")` or `task-history
 
 ## Selecting a row
 
-Before selecting a row, expand **Plan overview** under the chart to see the next agreed date and work with no dates. Select a work item’s title or bar for details. The panel stays in place while you scroll the table. On a wide screen, use **View** to dock it on the right or at the bottom. The bottom panel places details, summary and history side by side. The item title and each summary field use their full column width. In a narrow browser window or on a phone, use the buttons under the title to switch sections.
+Before selecting a row, expand **Plan overview** under the chart to see the next agreed date and work with no dates. Select a work item’s title or bar for details. The panel stays in place while you scroll the table. On a wide screen, use **View** to dock it on the right or at the bottom. For an initiative in an OKR plan the panel opens below the chart by default. Switch between work, summary and history using the tabs under the title. For other rows the bottom panel places all three sections side by side. The item title and each summary field use their full column width. In a narrow browser window or on a phone, use the buttons under the title to switch sections.
 
 Focus a row title and press **Enter** or **Space** to move to its detail heading. **Esc** in the panel returns focus to the row. Use **↑** and **↓** on row titles to inspect adjacent rows.
 
@@ -50,13 +50,15 @@ Each history entry shows its recorded date, author and evidence. When the body s
 
 ### Summaries and history for an objective or KR
 
-In both chart and table, objectives have purple labels and nested KRs have blue labels and an indent. The label includes the number if the title supplies one. Select the **name of the objective or KR** without expanding its branch. The adjacent arrow toggles child work. On the left of the pinned panel are the work items, their dates and any known progress. A KR also links to its criteria and measurements. The middle column holds the selected row’s own summary. On the right, **History** shows its own dated and sourced entries with authors. Expand child-work events separately to open a task.
+In both chart and table, objectives have purple labels and nested KRs have blue labels. The label includes the number if the title supplies one. Select the **name of the objective or KR** without expanding its branch. The adjacent arrow toggles child work. On the left of the pinned panel are the work items, their dates and any known progress. A KR also links to its criteria and measurements. The middle column holds the selected row’s own summary. On the right, **History** shows its own dated and sourced entries with authors. Expand child-work events separately to open a task.
 
 Plans and plan-specific groups can also have their own summaries and events. Ask Codex to **update the quarter’s objective and KR summaries and histories from the meeting record**. The assistant checks each row’s sources and saves confirmed changes on that row’s card. The result, completed work, next steps, blockers, risks, dates and decisions can be read separately. Edit a summary, add an event or correct an entry in the panel. Closed plans preserve the journals as they stood at closure. [How Codex maintains a row’s journal](../.agents/skills/brain-plan/references/gantt.md#сводки-и-истории-строк-плана)
 
 ### Choose what to display
 
-**Quarter** shows the current calendar quarter. For example, on 15 December the timeline runs from 1 October through 31 December. The arrows move by whole quarters. Select **Today** or press **T** to return to the current quarter. Closed plans use the snapshot or closing date as their reference.
+An active OKR plan named “OKR Q4 2026” or “IV квартал 2026” opens on October, November and December of that year. Choose **Entire plan** to see dates outside the quarter. In narrow windows, **•••** opens the scale, filters, add menu and settings. Open the plan card under **About the plan**.
+
+Choosing **Quarter** shows the current calendar quarter. For example, on 15 December the timeline runs from 1 October through 31 December. The arrows move by whole quarters. Select **Today** or press **T** to return to the current quarter. Closed plans use the snapshot or closing date as their reference.
 
 Initially the scale shows progress bars, agreed dates and **Today**. A task or milestone with only a due date has a diamond. Under **View**, toggle due dates, start, baseline, forecast, completion, labels, dependency lines for the selection and the legend. A project Gantt can show the project’s own boundaries. On a closed plan the marker is the snapshot date. The browser remembers these preferences for this dashboard address. Open a row to see every recorded date for the selected item.
 
@@ -83,13 +85,54 @@ Objective, KR and period percentages come from the OKR calculation. An aggregate
 
 ## Full Gantt chart for an OKR plan
 
-A quarterly OKR plan opens as a **Plan tree** at the objective and KR level. Expand a KR to see its work, use **Expand work** to open every branch, or follow a task link to open its branch. A group bar spans its work’s known dates. **Collapse to KRs** restores the compact view. A task linked to several KRs has one bar and a link from its other branch. Filtering to one KR shows the bars within that branch. A nested milestone’s forecast may reach into the next quarter. **Work nesting** changes the task’s position in this plan.
+A quarterly OKR plan opens as a **Plan tree** at the objective and KR level. Expand a KR to see its work, use **Expand work** to open every branch, or follow a task link to open its branch. A group bar spans its work’s known dates. **Collapse to KRs** restores the compact view. A task linked to several KRs has one bar and a link from its other branch. Filtering to one KR shows the bars within that branch. Plans without OKRs retain the existing hierarchy editor.
 
 From **Objectives and key results**, open the period plan and select **Full plan Gantt**. It includes all tasks added directly to the plan or linked to at least one of its KRs, across projects and areas. A task supporting two results has one editable schedule. Filter by objective, KR or work without a KR link. The link above the chart returns to this period’s objectives.
 
 In the sample **OKR на IV квартал**, database recovery, collecting the travel kit and comparing fragrance samples are linked work. Choosing a case is included separately and is the only item under work without a KR link. Each result board shows its target, latest measurement and quotation. Change the forecast on the task card and enter an outcome measurement separately. [Practice scenario](guide.en.md#objectives-and-key-results)
 
+### Initiatives and metrics
+
+In an active OKR plan the chart and table stop at initiatives. Choose **+ Add → Initiative** and select a KR. Select the count under its title to see the list and confirmed completion dates. Expand a row to inspect the work item. From this tab you can create work with its own deadline, attach a task or remove a link. The task, its history and plan membership stay intact. The list belongs to this plan. Older chains appear as a flat list. The brief includes recent events and readiness discrepancies without overwriting the owner's summary, weights or progress.
+
+A **Metric** has its own line below a KR or objective. It stays visible when you collapse initiatives. Select a metric to set a **Short label on the Gantt chart** for this plan. Its card and the report keep the full name. Select it to inspect evidence, place it on the objective or attach calendar milestones as checkpoints. For ten trials, attach thresholds of 3, 7 and 10. Leave the last threshold blank to follow the KR target. The chart shows one metric with three markers. Dates and dependencies stay on the original cards. A standalone milestone keeps its own row. A date or work progress alone cannot establish a measured value.
+
+### Result type and deadline
+
+On the Gantt chart, select an objective or KR title and choose **Result type and deadline**. In the **Report**, select **Edit**, expand the objective and use the same action on the relevant row. The choice applies to this plan. Work weights and progress stay the same.
+
+- **Metric** shows the measurement, its date and the target. You can also set an agreed deadline. To display a measure on an objective, set its type to **Metric**, open the KR metric on the chart and select **On the objective row**.
+- **Delivery by deadline** shows an agreed day or quarter and confirmed completion. Leave the date blank while the deadline is under discussion. If you only know that delivery was on time, select **On-time completion confirmed without exact dates** and record the reason. Measurement history remains on the KR card.
+
+Give a reason when changing an agreed objective or KR deadline. Both views show the change, for example **Q4 2026 → Q1 2027**. Choosing an exact day within the agreed quarter preserves the original change. The full report for the previous quarter lists a rescheduled objective excluded from that quarter once under **Agreed schedule changes**. Plan membership is managed separately.
+
+For a task or initiative, choose **Edit dates → Agreed due date**, enter the new day, preview the change and confirm it. For a typo, select **Correct a date entry error without rescheduling**. Forecasts are separate. Ongoing work shows its status and due date. The report shows a change in the original due month. Work continuing beyond its due date can appear under **In progress** in the current month. Handwritten cell text stays intact.
+
+### Objective and KR progress
+
+Gantt and Report show the same percentage. The row details show the calculation basis and the underlying initiative or KR progress separately. Updating an objective leaves the status of its tasks unchanged.
+
+- With **Delivery by deadline**, confirmed completion gives 100%, including late delivery. Timeliness is shown separately. Until confirmation, the weighted progress of the child rows applies. At 100% it is labelled **Awaiting acceptance**.
+- With **Metric**, active measures on the row use their normalized weights or equal shares when none are specified. Reaching a target or confirmed acceptance earns 100% for that measure. Two equally weighted scores of 100% and 90% give 95%. If any positive-weight measure lacks a usable score, the chart shows an estimate from the work or KRs marked ≈. If this also cannot be calculated, no percentage is shown.
+- An objective’s own result takes precedence over the weighted KR total. A metric placed on an objective contributes at that level. Otherwise each participating KR contributes its final score with its assigned weight. The plan total is the mean across participating objectives.
+
+Rows without an explicit type retain their existing calculation based on work or KRs. Previously closed plans and saved snapshots keep their original values.
+
+### Monthly report
+
+In **All objectives and KRs**, the report opens with all objectives collapsed. Each heading shows the Gantt percentage when available. The ≈ symbol marks an estimate. Select a heading to show its metrics, KRs and months. This also works in presentation mode. Use **Expand objectives** or **Collapse objectives** to change all headings at once. A single objective or KR always opens in full. Returning to the full view restores your choices while the report stays open. Printing includes all details within the selected filter.
+
+The Gantt chart shows current progress for an open plan and progress at closure for a closed plan. If this date differs from the report date, both appear in the header. New snapshots capture progress with the report. Earlier snapshots retain their original data.
+
+Open **Report** beside **Gantt** and **Table**. The report date selects a calendar quarter. Past months show **Done**, the current month shows **Done** and **Plan**, and future months show **Plan**. Metrics include their observation dates. The draft uses confirmed completions, explicit outcomes, upcoming due dates, forecasts and checkpoints. Missing facts leave blank space. A past date filters available data. Save a snapshot to preserve a particular edition.
+
+Choose **Edit** and select a month to inspect sources or revise a cell. Clear the text to hide a part or restore automatic text. AI updates preserve manual edits. The filter narrows the display to an objective or KR. **Save snapshot** captures the entire quarterly report in `Reports/Gantt/` with its own read-only link. Presentation and printing hide editing controls and working evidence. Press Esc to return.
+
+If the vault check reports `gantt.source_unavailable`, inspect the decision history or the sources for the cell. Until the source line can be verified, the chart and draft omit the affected AI-supplied dates, delivery confirmation and cell text. Delivery progress falls back to work or KRs. Manual decisions and saved snapshots stay intact. Restore the original line or supply updated evidence.
+
 ### Defer a row to the next quarter
+
+Record the new agreed deadline in [result settings](#result-type-and-deadline) or the task dates. Decide separately whether the row still counts towards the previous plan. If an open plan is named for a future quarter, such as **OKR Q1 2027**, switching from the chart to the report selects that quarter’s first day. The header shows the date of the progress calculation separately.
 
 Select a row in the current plan’s Gantt, choose **Exclude from calculation** and enter a reason, such as “The customer moved the tests to next quarter.” The OKR board offers the same action for an objective, KR or initiative. The title is crossed out and the reason appears beside it. Choose **Include in calculation** on the row to reverse the decision.
 

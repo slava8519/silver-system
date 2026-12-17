@@ -104,7 +104,32 @@ class DailyPlanningTests(DailyHarness):
         self.assertEqual(saved["status"], "closed")
         expected = {(tool, action) for tool in _PLANNING for action in ACTIONS[tool]}
         self.assertEqual(expected - self.covered, set())
-        self.assertEqual(len(expected), 77)
+        self.assertEqual(len(expected), 87)
+
+    async def monthly(self, plan: str, result: str, source: Json) -> None:
+        target = {"id": plan, "owner_key": "result/" + result}
+        before = await self.call("plan_read", action="outcomes", **target)
+        saved = await self.call("plan_gantt", action="set_outcome", **target, mode="metric",
+                                revision=before["revision"], reason="Проверяем стойкость в часах.")
+        reread = await self.call("plan_gantt", action="outcomes", **target)
+        self.assertEqual(reread["revision"], saved["revision"])
+        self.assertEqual(reread["items"][0]["outcome"]["mode"], "metric")
+        scope = {"id": plan, "result_id": result}
+        series = await self.call("plan_read", action="metrics", **scope)
+        criterion, = series["items"]
+        await self.call("plan_gantt", action="set_metric", **scope, criterion_id=criterion["id"],
+                        owner="objective", points=[], revision=series["revision"])
+        updated = await self.call("plan_gantt", action="metrics", **scope)
+        self.assertTrue(updated["items"][0]["ownerKey"].startswith("objective/"))
+        draft = await self.call("plan_read", action="report", date=_DATE, **scope)
+        cell = {"resultId": result, "month": "2026-04", "field": "done",
+                "text": "Подтвердили стойкость 12 ч.", "sources": [source]}
+        changed = await self.call("plan_gantt", action="edit_report", id=plan, date=_DATE,
+                                  revision=draft["revision"], cells=[cell])
+        saved = await self.call("plan_gantt", action="save_report", id=plan, date=_DATE, revision=changed["revision"])
+        frozen = await self.call("plan_gantt", action="report", **scope, snapshot_id=saved["snapshotId"])
+        self.assertTrue(frozen["readOnly"])
+        self.assertEqual(frozen["objectives"][0]["results"][0]["cells"][0]["done"]["text"], cell["text"])
 
     async def evidence(self, direction: str) -> Json:
         text = "2026-04-08. Проверена стойкость 12 ч. Готовность 50%. Выдержка завершена."
@@ -126,9 +151,14 @@ class DailyPlanningTests(DailyHarness):
         self.assertEqual(read["readiness"]["value"], "50")
         for field, value in (("due", "2026-04-07"), ("forecast", "2026-04-09")):
             data = dict(action="schedule", id=first, field=field, value=value)
+            if field == "due":
+                data.update(reason="Исправлена опечатка в протоколе", correction=True)
             before = await self.call("task_manage", **data)
             saved = await self.call("task_manage", **data, revision=before["revision"])
             self.assertEqual(saved[field], value)
+            if field == "due":
+                self.assertTrue(saved["change"]["correction"])
+                self.assertEqual(saved["change"]["reason"], data["reason"])
         before_link = await self.call("task_manage", action="dependency", id=second)
         links = await self.call("task_manage", action="dependency", id=second, predecessor=first, revision=before_link["revision"])
         self.assertEqual(links["predecessors"][0]["id"], first)
@@ -191,6 +221,7 @@ class DailyPlanningTests(DailyHarness):
         kr = await self.call("okr_manage", action="measure", id=result, value=12, date=_DATE,
                              source=source, revision=kr["revision"])
         self.assertEqual(kr["measurement"]["value"], "12")
+        await self.monthly(plan, result, source)
         kr = await self.call("okr_manage", action="unlink", id=result, task_id=initiative["id"], revision=kr["revision"])
         self.assertEqual([task["id"] for task in kr["tasks"]], [first])
 

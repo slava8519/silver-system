@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {aggregateReadiness, checks, checkOutcome, checkSummary, contributionPoints, effectiveWeightLabels, fractionPercent, weightDescription, reading, readiness, threshold} from "../second_brain/web/gantt/gantt-okr-values.js";
+import {aggregateReadiness, checks, checkOutcome, checkSummary, childrenReadiness, contributionPoints, effectiveWeightLabels, fractionPercent, weightDescription, reading, readiness, threshold} from "../second_brain/web/gantt/gantt-okr-values.js";
+
+test("an estimated result can have exact work inputs, a delivered result can have unknown inputs", () => {
+  const estimate = {value:"65", hasEstimates:true, childHasEstimates:false, readinessBasis:"workEstimate"};
+  assert.deepEqual(childrenReadiness(estimate), {value:"65", hasEstimates:false});
+  const accepted = {value:"100", childValue:null, childHasEstimates:false, readinessBasis:"delivery"};
+  assert.deepEqual(childrenReadiness(accepted), {value:null, hasEstimates:false});
+});
 
 test("independent views of outcome, criterion fulfilment and weighted work completion", () => {
   const kr = {unit:"мин", target:"15", measurement:{value:"0"}, progress:{value:"80"}, criteria:[
@@ -57,6 +64,9 @@ test("checks awaiting verification remain distinct from failed and missing check
   const beforeBaseline = {baseline:{date:"2026-11-02"},measurement:{date:"2026-11-01",value:"0"},met:null};
   const confirmed = {measurement:{value:true},met:true};
   assert.equal(checkOutcome({criteria:[unavailable]}),"Нужна сверка · 1");
+  const inaccessible = {met:true, resolution:{status:"accepted_by_stakeholder", date:"2025-01-03",
+    source:{path:"Notes/P.md", unavailable:true}}};
+  assert.equal(checkOutcome({criteria:[inaccessible]}), "Нужна сверка · 1");
   const result = {criteria:[confirmed,unavailable,beforeBaseline,{measurement:null,met:null}]};
   assert.equal(checkSummary(result),"С проверкой · 3 из 4");
   assert.equal(checkOutcome(result),"Выполнено 1 из 4 · Нужна сверка · 2");

@@ -8,7 +8,7 @@ from typing import Any, Iterator
 from uuid import NAMESPACE_URL, uuid5
 
 from ..core import brief, state_store, storage
-from ..okr.api import KeyResults
+from ..okr.api import KeyResults, metric_task_ids
 from ..work.api import CardEntry, GroupEntry, PlanCards
 from .gantt_core import read_entries
 from .plan_tree_core import group_title, outline
@@ -79,7 +79,30 @@ def row_tasks(root: Path, plan_id: str | None, kind: str, identifier: str) -> li
             path, _, result, _ = service.standalone_entry(identifier)
             tasks = service.summarize(path, result, detailed=True)["tasks"]
             return [service.planning.task(task["id"]) for task in tasks if not task.get("missing")]
-        return board_tasks(service.board(plan_id), kind, identifier)
+        rows = board_tasks(service.board(plan_id), kind, identifier)
+        if kind == "initiative":
+            points = metric_task_ids(root, plan_id)
+            return [row for row in rows if row["id"] not in points]
+        return rows
+
+
+def initiative_work(board: dict[str, Any], identifier: str) -> list[dict[str, Any]]:
+    """Follow plan-specific support links, stopping at every explicit initiative."""
+    linked = {tid for goal in board["objectives"] for kr in goal["results"] for tid in kr["taskIds"]}
+    if identifier not in linked:
+        raise FileNotFoundError("Инициатива не входит в этот план.")
+    children: dict[str, list[str]] = {}
+    for row in board["items"]:
+        if row.get("parentId") and row["id"] not in linked:
+            children.setdefault(row["parentId"], []).append(row["id"])
+    members: set[str] = set()
+    stack = [identifier]
+    while stack:
+        for child in children.get(stack.pop(), ()):
+            if child not in members:
+                members.add(child)
+                stack.append(child)
+    return [row for row in board["items"] if row["id"] in members and not row.get("missing")]
 
 
 def board_tasks(board: dict[str, Any], kind: str, identifier: str) -> list[dict[str, Any]]:
@@ -87,6 +110,8 @@ def board_tasks(board: dict[str, Any], kind: str, identifier: str) -> list[dict[
     plan_id = board["plan"]["id"]
     if board["historical"]:
         raise ValueError("В закрытом плане доступны только события, сохранённые в снимке.")
+    if kind == "initiative":
+        return initiative_work(board, identifier)
     rows = board["items"]
     tree = outline(board)
     if kind == "group" and identifier != "outside":

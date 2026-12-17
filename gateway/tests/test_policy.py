@@ -18,7 +18,7 @@ from second_brain_gateway.runtime import Runtime, clean
 from second_brain.gateway import api
 
 VALID = {"service": "shops", "start": "2026-01-01T10:00:00.000000001Z", "end": "2026-01-01T10:05:00.000000001Z",
-         "query": '{service="shops"} |= "b7e9"', "limit": 4}
+         "query": '{service="shops"} |= "audit-event-b7e9"', "limit": 4}
 RULE = {"description": "Events by ID", "target": "look_up", "cost": 3,
         "values": {"service": ["shops"]}, "window": {"start": "start", "end": "end", "seconds": 300},
         "rows": {"field": "limit", "maximum": 10}, "query": {"field": "query", "templates": ['{service="shops"} |= "<<id>>"']},
@@ -186,7 +186,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
             call.assert_not_awaited()
         report = api.status(self.home, self.vault)
         self.assertEqual(report["sources"][0]["denied"], 10)
-        self.assertNotIn("b7e9", json.dumps(report))
+        self.assertNotIn("audit-event-b7e9", json.dumps(report))
 
     async def test_pause_and_new_revision_invalidate_even_cached_data(self) -> None:
         with patch("second_brain_gateway.wire.call", new_callable=AsyncMock) as call:

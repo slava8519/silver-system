@@ -227,6 +227,9 @@ class _StateDocumentRequired(TypedDict):
 class StateDocument(_StateDocumentRequired, total=False):
     members: list[dict[str, Any]]
     parents: dict[str, str]
+    metricBindings: list[dict[str, Any]]
+    ganttReports: dict[str, Any]
+    outcomeHistory: dict[str, list[dict[str, Any]]]
     scopeHistory: list[dict[str, Any]]
     includedProjects: list[dict[str, Any]]
     projectChanges: list[dict[str, Any]]
@@ -288,6 +291,11 @@ class _PlanRowRequired(TypedDict):
 
 
 class PlanRow(_PlanRowRequired, total=False):
+    dueChanges: list[dict[str, Any]]
+    previousDue: str
+    dueChangedOn: str | None
+    dueReason: str | None
+    dueCorrection: bool
     revision: str | None
     status: str
     statusLine: int

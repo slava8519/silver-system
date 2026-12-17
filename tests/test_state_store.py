@@ -43,17 +43,21 @@ class StateStoreTests(unittest.TestCase):
         parent = self.planning.create_task("Стенд", direction=self.area)
         child = self.planning.create_task("Нагрузка", direction=self.area)
         kr = self.okr.create("Готовность стенда", objective_id=goal["id"], task_ids=[parent["id"], child["id"]])
+        support = self.planning.create_task("Настроить стенд", direction=self.area)
+        plan = self.planning.add_task(plan["id"], support["id"])
 
         plan_md_before = (self.root / plan["path"]).read_bytes()
         kr_md_before = (self.root / kr["path"]).read_bytes()
         task_md_before = (self.root / child["path"]).read_bytes()
 
         # 1. Plan parent hierarchy -> Settings/State/plans/<id>.json
-        r_parent = plan_tree_core.set_parent(self.planning, plan["id"], child["id"], parent["id"], plan["revision"])
+        with self.assertRaisesRegex(ValueError, "Инициатива уже связана"):
+            plan_tree_core.set_parent(self.planning, plan["id"], child["id"], parent["id"], plan["revision"])
+        r_parent = plan_tree_core.set_parent(self.planning, plan["id"], support["id"], parent["id"], plan["revision"])
         self.assertNotEqual(r_parent["revision"], plan["revision"])
         self.assertEqual((self.root / plan["path"]).read_bytes(), plan_md_before)
         with self.assertRaises(storage.ConflictError):
-            plan_tree_core.set_parent(self.planning, plan["id"], child["id"], None, plan["revision"])
+            plan_tree_core.set_parent(self.planning, plan["id"], support["id"], None, plan["revision"])
 
         # 2. Plan scope exclusions -> Settings/State/plans/<id>.json
         r_scope = plan_scope.set_scope(self.root, plan["id"], "task", child["id"], "Вне расчёта", r_parent["revision"])
@@ -97,7 +101,7 @@ class StateStoreTests(unittest.TestCase):
 
         # Verify Settings/State files contain expected canonical JSON domains
         plan_state = state_store.read_state(self.root, "plan", plan["id"])
-        self.assertEqual(plan_state["parents"], {child["id"]: parent["id"]})
+        self.assertEqual(plan_state["parents"], {support["id"]: parent["id"]})
         self.assertEqual(len(plan_state["scopeHistory"]), 1)
 
         kr_state = state_store.read_state(self.root, "key_result", kr["id"])

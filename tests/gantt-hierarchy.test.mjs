@@ -71,6 +71,7 @@ test("the shared label keeps metrics intact and leaves unrelated groups alone", 
   for (const [kind, title, badge, text] of [
     ["result", "Ключевой результат № 03.1 — Запуск", "КР 03.1", "Запуск"],
     ["result", "КР 99% доступности", "КР", "99% доступности"],
+    ["result", "KR 99.95% uptime", "КР", "99.95% uptime"],
     ["objective", "Цель: Закрыть 90% обращений", "Цель", "Закрыть 90% обращений"],
     ["project", "КР 8 · Проект", undefined, "КР 8 · Проект"],
   ]) {

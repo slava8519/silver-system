@@ -24,13 +24,14 @@ export function isDefaultLayers(layers) {
   return layers.size === defaultLayerKeys.length && defaultLayerKeys.every(k => layers.has(k));
 }
 
-/** @param {{label: string, selected: string, suggestions?: number, onSelect: (mode: string) => void}} options */
+/** @param {{label: string, selected: string, suggestions?: number, report?: boolean, onSelect: (mode: string) => void}} options */
 export function modeSwitch(ui, options) {
   const {label, selected, suggestions, onSelect} = options;
   const box = ui.node("div", "gantt-mode-switch");
   box.setAttribute("role", "group");
   box.setAttribute("aria-label", label);
   const modes = [["chart", uiText("Гант"), "chart"], ["list", uiText("Таблица"), "table"]];
+  if (options.report) modes.push(["report", uiText("Отчёт"), "reports"]);
   if (suggestions !== undefined) modes.push(["suggestions", uiText("Предложения"), "sparkles"]);
   for (const [mode, title, symbol] of modes) {
     const button = ui.button("", "", () => onSelect(mode));

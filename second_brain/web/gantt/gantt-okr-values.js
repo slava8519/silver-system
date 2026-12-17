@@ -1,5 +1,5 @@
 import {english, uiLocale, uiText} from "../shared/i18n.js";
-import {dateText, progressText} from "./gantt-axis.js";
+import {dateText, dayOf, progressText, todayDay} from "./gantt-axis.js";
 
 export function observationDateText(value) {
   return dateText(value);
@@ -16,6 +16,9 @@ export const planName = row => row.title + (row.status === "closed" ? uiText(" �
 export const quantity = (value, unit) => String(value).replace(".", english ? "." : ",") + (unit ? " " + unit : "");
 export const primaryOf = row => row.criteria?.find(item => item.primary);
 export const symbols = {"<=": "≤", ">=": "≥", "=": "="};
+export function repeatsMetricTitle(metric, title) {
+  return metric.title === title || metric.title === title?.replace(/^(?:КР|KR|Цель|Objective) [\d.]+ · /u, "");
+}
 export function threshold(row) {
   const primary = primaryOf(row);
   if (primary) return primary.target == null ? "—" : symbols[primary.operator] + " " + quantity(primary.target, primary.unit);
@@ -25,9 +28,19 @@ export function reading(row) {
   const latest = primaryOf(row)?.measurement || row.measurement;
   return latest ? quantity(latest.value, primaryOf(row)?.unit || row.unit) : "—";
 }
+export function acceptedOn(criterion) {
+  const resolution = criterion.resolution;
+  if (resolution?.status !== "accepted_by_stakeholder" || criterion.excluded) return null;
+  const day = dayOf(resolution.date);
+  return day !== null && day <= todayDay() && resolution.source?.path && !resolution.source.unavailable ? resolution.date : null;
+}
+function verdict(criterion) {
+  if (criterion.resolution?.status !== "accepted_by_stakeholder") return criterion.met;
+  return acceptedOn(criterion) ? true : null;
+}
 export function checks(row) {
   const all = (row.criteria || []).filter(c => !c.excludedFromCalculation);
-  return all.length ? all.filter(c => c.met === true).length + uiText(" из ") + all.length : "";
+  return all.length ? all.filter(c => verdict(c) === true).length + uiText(" из ") + all.length : "";
 }
 export function checkSummary(row) {
   const criteria = (row.criteria || []).filter(c => !c.excludedFromCalculation);
@@ -38,9 +51,9 @@ export function checkSummary(row) {
 export function checkOutcome(row) {
   const active = (row.criteria || []).filter(c => !c.excludedFromCalculation);
   const cancelled = (row.criteria || []).filter(c => c.excludedFromCalculation).length;
-  const accepted = active.filter(c => c.resolution?.status === "accepted_by_stakeholder").length;
+  const accepted = active.filter(acceptedOn).length;
   const observed = active.filter(criterion => criterion.measurement || criterion.resolution?.status === "accepted_by_stakeholder");
-  const pending = observed.filter(criterion => criterion.met == null).length;
+  const pending = observed.filter(criterion => verdict(criterion) == null).length;
   const parts = [];
   if (observed.length > pending) parts.push(uiText("Выполнено ") + checks(row));
   if (accepted) parts.push(uiText("Принято заказчиком · ") + accepted);
@@ -50,6 +63,24 @@ export function checkOutcome(row) {
 }
 export function readiness(progress) {
   return progressText(progress?.value);
+}
+
+export function readinessLabel(basis) {
+  switch (basis) {
+    case "delivery": return uiText("Сдача подтверждена");
+    case "metric": return uiText("Готовность по метрикам");
+    case "work": return uiText("Готовность по работам");
+    case "results": return uiText("Готовность по КР");
+    case "workEstimate": return uiText("Оценка по работам");
+    case "resultsEstimate": return uiText("Оценка по КР");
+    default: return uiText("Готовность");
+  }
+}
+
+export function childrenReadiness(progress) {
+  if (!progress || !("childValue" in progress || "childHasEstimates" in progress)) return progress;
+  const value = "childValue" in progress ? progress.childValue : progress.value;
+  return {value, hasEstimates:progress.childHasEstimates};
 }
 export {readiness as aggregateReadiness};
 const shareFormat = new Intl.NumberFormat(uiLocale, {style:"percent", maximumFractionDigits:2});

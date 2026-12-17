@@ -26,6 +26,8 @@ from .cycle_snapshots import (
     frozen_rows as frozen_rows,
 )
 from .gantt_groups import GanttGroups
+from .gantt_report import freeze_report_edits
+from .report_months import freeze_report_events
 from ..okr.api import KeyResults
 from .planning import Planning
 from ..project_records.api import included_projects
@@ -40,13 +42,15 @@ class Cycles:
         closed = closed_metadata(plan)
         if closed is not None:
             return {**self.planning.plan_view(path, plan), "revision": closed["revision"]}
-        view, structure = KeyResults(self.planning.root).active_board(path, plan, validate_dates=True)
+        view, structure = KeyResults(self.planning.root).active_board(path, plan, validate_dates=True, metric_history=True)
         included = included_projects(self.planning.root, plan)
         if included:
             view["includedProjects"] = included
         journals = GanttGroups(self.planning.root).snapshot(entry)
         if journals:
             view["groupJournals"] = journals
+        view["reportEvents"] = freeze_report_events(self.planning.root, view, structure)
+        view["reportEdits"] = freeze_report_edits(self.planning.root, plan["id"])
         return {**view, "okr": structure, "revision": snapshot_digest(["close-plan-okr", view, structure])}
 
     def preview(self, plan_id: str) -> dict[str, Any]:
@@ -55,6 +59,8 @@ class Cycles:
             if "includedProjects" in view:
                 view["includedProjectCount"] = len(view.pop("includedProjects"))
             view.pop("groupJournals", None)
+            view.pop("reportEvents", None)
+            view.pop("reportEdits", None)
             structure = view.pop("okr", None)
             if structure and structure["objectives"]:
                 goals = structure["objectives"]
@@ -81,9 +87,13 @@ class Cycles:
                 return {**preview, "replayed": True}
 
             rows = preview["items"]
-            closed_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+            instant = datetime.now(timezone.utc)
+            # Keep the same reporting day as measurements, due changes and
+            # confirmations made around local midnight. The instant is unchanged.
+            closed_at = instant.isoformat(timespec="microseconds")
             meta = {"version": 1, "id": plan_id, "title": plan["title"], "revision": revision,
-                    "closedAt": closed_at, "okr": preview["okr"]}
+                    "closedAt": closed_at, "closedDay": instant.astimezone().date().isoformat(),
+                    "okr": preview["okr"], "reportEvents": preview["reportEvents"], "reportEdits": preview["reportEdits"]}
             if preview.get("exclusions"):
                 meta["exclusions"] = preview["exclusions"]
             if preview.get("groupJournals"):
