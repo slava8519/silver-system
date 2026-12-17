@@ -12,7 +12,7 @@ from ..core import archive_reader, evidence, state_store, storage
 from ..core.markdown_sections import FENCE, fenced_lines
 from ..core.entry_dates import validate_due
 from ..core.project_layout import (
-    SECTION_HEADINGS, HISTORY_MARKER, SECTION_END_MARKER, parse_layout,
+    SECTION_HEADINGS, HISTORY_MARKER, SECTION_END_MARKER, MAX_STREAM_SOURCES, parse_layout,
     make_entry_row, scan_sections, projection, validate_entries,
 )
 from .event_coverage import EventCoverage
@@ -90,8 +90,11 @@ def verify_source(root: Path, item: object, *, resolve: bool = False) -> Evidenc
     return source
 
 
-def _sources(root: Path, values: object, actor: str) -> list[EvidenceRef]:
-    if not isinstance(values, list) or len(values) > 8 or (actor == "ai" and not values):
+def _sources(root: Path, values: object, actor: str, *, inherited: bool = False) -> list[EvidenceRef]:
+    limit = MAX_STREAM_SOURCES if inherited else 8
+    if not isinstance(values, list) or len(values) > limit or (actor == "ai" and not values):
+        if inherited:
+            raise ValueError(f"Для переноса записи ИИ нужны от 1 до {limit} цитат источников.")
         raise ValueError("Для записи ИИ укажите от одной до восьми цитат источников.")
     verified = []
     for value in values:
@@ -383,9 +386,27 @@ def apply_changes(
                     and not sources and date is None and summary is None and desk is None)
     if (actor not in ("ai", "manual") and not system_event) or (text is None and summary is None and desk is None):
         raise ValueError("Укажите событие, пункт «На столе» или сводку и автора записи.")
+    inherited = False
     if promotion is not None:
         _validate_promotion(root, path, record, promotion, actor, text)
-    sources = _sources(root, sources, actor)
+        origin = promotion.get("copiedFrom")
+        inherited = (actor == "ai" and summary is None and isinstance(origin, Mapping)
+                     and origin.get("recordId") == record.get("direction") and bool(origin.get("entryId")))
+    return _apply_verified_changes(
+        root, path, record, actor=actor, sources=_sources(root, sources, actor, inherited=inherited),
+        date=date, text=text, summary=summary, desk=desk, inbox=inbox, accepted=accepted,
+        promotion=promotion, date_basis=date_basis, reported_on=reported_on, reported_basis=reported_basis,
+    )
+
+
+def _apply_verified_changes(
+    root: Path, path: Path, record: Mapping[str, Any], *, actor: str, sources: Sequence[Mapping[str, Any]],
+    date: str | None = None, text: str | None = None, summary: str | None = None,
+    desk: str | None = None, inbox: bool = False, accepted: bool = False,
+    promotion: Mapping[str, Any] | None = None,
+    date_basis: Mapping[str, Any] | None = None,
+    reported_on: str | None = None, reported_basis: Mapping[str, Any] | None = None,
+) -> tuple[str, str, dict[str, Any] | None, dict[str, Any] | None]:
     date = validate_due(date)
     if date and actor == "ai":
         evidence.require_event_date(date, sources, date_basis, root=root)
@@ -580,16 +601,12 @@ def close_desk(
         brief_change = None
         if record_event:
             event_text = validate_entry_text(resolution) if resolution is not None else validate_entry_text(f"Закрыто со стола: {item['text']}")
-            ev_sources = sources
-            if ev_sources is None:
-                ev_sources = [
-                    {k: s[k] for k in ("path", "line", "quote") if k in s}
-                    for s in item.get("sources", [])
-                ] if actor == "ai" else []
+            inherited = sources is None and actor == "ai"
+            ev_sources = item.get("sources", []) if inherited else ([] if sources is None else sources)
             intermediate = {**record, "body": body}
-            # Persist pruned entries map so _apply_changes sees the exact updated state.
-            body, _, brief_change, updated_entries = apply_changes(
-                root, path, intermediate, actor=actor, sources=ev_sources, date=date, text=event_text,
+            body, _, brief_change, updated_entries = _apply_verified_changes(
+                root, path, intermediate, actor=actor, sources=_sources(root, ev_sources, actor, inherited=inherited),
+                date=date, text=event_text,
             )
             if updated_entries is not None:
                 if item.get("entryId"):

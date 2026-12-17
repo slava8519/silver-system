@@ -14,6 +14,8 @@ from .entry_dates import footer_date, is_footer_line, validate_due
 
 
 SECTION_HEADINGS: dict[str, str] = {"brief": "## Коротко", "desk": "## На столе", "event": "## Последнее"}
+# A stored item can combine eight original citations with eight corroborating ones.
+MAX_STREAM_SOURCES = 16
 COMPACT_ENTRY_MARKER = "<!-- brain-entry: "
 _COMPACT_ID = re.compile(r"[A-Za-z0-9_-]{3,64}")
 _BULLET = re.compile(r"^[-*+]\s+(.*)$")
@@ -42,7 +44,8 @@ def validate_entry_meta(entry_id: Any, meta: Any) -> dict[str, Any]:
             or meta.get("field") not in SECTION_HEADINGS
             or meta.get("author") not in ("ai", "manual", "system")
             or not isinstance(meta.get("updated"), str) or not meta["updated"].strip()
-            or not isinstance(meta.get("sources"), list) or len(meta["sources"]) > 8
+            or not isinstance(meta.get("sources"), list)
+            or len(meta["sources"]) > (MAX_STREAM_SOURCES if meta["field"] in ("desk", "event") else 8)
             or not isinstance(meta.get("footer", ""), str)
             or not isinstance(meta.get("digest"), str) or not meta["digest"]):
         raise ValueError("Проверьте метаданные записи в структурированном состоянии.")
@@ -152,7 +155,8 @@ def parse_legacy_entry(
     refs = lines.index(LINKS_MARKER, begin + 1)
     close = lines.index(ENTRY_END_MARKER, refs + 1)
     if (not line.endswith(" -->") or meta["author"] not in ("ai", "manual")
-            or not isinstance(meta["sources"], list) or len(meta["sources"]) > 8
+            or not isinstance(meta["sources"], list)
+            or len(meta["sources"]) > (MAX_STREAM_SOURCES if field in ("desk", "event") else 8)
             or close in code or any(n in code or lines[n].startswith((COMPACT_ENTRY_MARKER, ENTRY_MARKER, ENTRY_END_MARKER, SECTION_END_MARKER, "## ", "# "))
                                     for n in range(begin+1, close))):
         raise ValueError

@@ -37,6 +37,9 @@ from .inbox_activity import remember_inbox_date as remember_inbox_date
 from .inbox_archive import archive_copy_enabled as archive_copy_enabled
 from .inbox_archive import archive_inbox as archive_inbox
 from .inbox_chunks import apply_chunk as apply_chunk
+from .inbox_chunks import DEFAULT_WINDOW_SIZE as DEFAULT_WINDOW_SIZE
+from .inbox_chunks import MAX_INBOX_BUDGET as MAX_INBOX_BUDGET
+from .inbox_chunks import MIN_INBOX_BUDGET as MIN_INBOX_BUDGET
 from .inbox_chunks import prepare_chunk as prepare_chunk
 from .inbox_core import BATCH_MARKER as BATCH_MARKER
 from .inbox_core import EXTENSIONS as EXTENSIONS
@@ -58,11 +61,14 @@ __all__ = [
     "Capture",
     "CaptureTooLarge",
     "DEFAULT_MAX_PAGES",
+    "DEFAULT_WINDOW_SIZE",
     "EXTENSIONS",
     "Inbox",
     "MAX_FILE_BYTES",
+    "MAX_INBOX_BUDGET",
     "MAX_PAGES_LIMIT",
     "MAX_TEXT_BYTES",
+    "MIN_INBOX_BUDGET",
     "Routing",
     "additional_event_source",
     "calendar_witnesses",

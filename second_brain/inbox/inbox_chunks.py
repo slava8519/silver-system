@@ -12,6 +12,12 @@ from .receipt_visibility import response_mask
 from ..core import storage
 
 
+DEFAULT_WINDOW_SIZE = 40
+MIN_INBOX_BUDGET = 1000
+# Size the structured packet, leaving room for MCP's additional text copy and JSON escaping.
+MAX_INBOX_BUDGET = 1024 * 1024
+
+
 _PROTOCOL_HINT = (
     "Вызови inbox_manage(action='apply_chunk', chunk_id=chunkId, actions=[...]). "
     "Используй коды D1../P1../U1../K1.., line (или line_start+line_end) и короткий anchor (2–4 слова из строки). "
@@ -274,7 +280,7 @@ def prepare_chunk(
     *,
     path: str | None = None,
     start_line: int | None = None,
-    window_size: int = 40,
+    window_size: int = DEFAULT_WINDOW_SIZE,
     overlap: int = 5,
     direction: str | None = None,
     include_krs: bool = True,
@@ -282,16 +288,16 @@ def prepare_chunk(
     max_chars: int | None = None,
 ) -> dict[str, Any]:
     """Build a compact Local-LLM friendly prompt packet with short aliases (D/P/U/K) for one Inbox window."""
-    if type(window_size) is not int or not 10 <= window_size <= 60:
-        raise ValueError("Параметр window_size должен быть целым числом от 10 до 60.")
+    if type(window_size) is not int or window_size < 1:
+        raise ValueError("Параметр window_size должен быть положительным целым числом.")
     if type(overlap) is not int or not 0 <= overlap <= 10:
         raise ValueError("Параметр overlap должен быть целым числом от 0 до 10.")
     if start_line is not None and (type(start_line) is not int or start_line < 1):
         raise ValueError("Параметр start_line должен быть положительным целым числом.")
     if type(include_krs) is not bool:
         raise ValueError("Параметр include_krs должен быть логическим значением.")
-    if max_chars is not None and (type(max_chars) is not int or not 1000 <= max_chars <= 40000):
-        raise ValueError("Параметр max_chars должен быть целым числом от 1000 до 40000.")
+    if max_chars is not None and (type(max_chars) is not int or not MIN_INBOX_BUDGET <= max_chars <= MAX_INBOX_BUDGET):
+        raise ValueError(f"Параметр max_chars должен быть целым числом от {MIN_INBOX_BUDGET} до {MAX_INBOX_BUDGET}.")
     catalog_mode = _normalize_include_catalog(include_catalog)
 
     root = Path(inbox_core.ensure_inbox_folders(root))
@@ -319,6 +325,7 @@ def prepare_chunk(
             start_line=start_line,
             window_size=window_size,
             overlap=overlap,
+            max_bytes=max_chars,
         )
         cat = _collect_fresh_catalog(
             root,

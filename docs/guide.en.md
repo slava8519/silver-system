@@ -1,7 +1,7 @@
 ---
 type: doc
 schema_version: 1
-updated: 2026-12-15
+updated: 2026-12-17
 status: active
 ---
 
@@ -383,6 +383,8 @@ Ask Codex, **“In local/OKRLab, what database recovery time did Маяк achiev
 Open **Inbox → Materials**, paste your text, optionally enter a title, then choose **Save text** or press `Ctrl+Enter` or `⌘Enter`. Use **Choose files** or drag documents and images into the form. Paste a screenshot with `⌘V` or `Ctrl+V`. The receipt gives its exact vault path. [Open Inbox](http://127.0.0.1:8766/#inbox)
 
 Search by filename or choose **To review**, **Reviewed** or **Attachments**. Material with lines still awaiting review stays under **To review**. Open **Questions for the owner** for clarifications and personalization proposals. If you visit that tab or **Area rules** and return to **Materials**, the form keeps the title and text you typed.
+
+For a long meeting, try **“Review the whole transcript in large blocks.”** The assistant can change the number of lines between blocks. The default is up to 40 lines per block. If the requested block exceeds the response budget, the server returns the part that fits. After saving, the assistant continues from the first unreviewed line without asking you to approve the block size.
 
 Ask your assistant to review related tasks, projects, key results and plans when processing Inbox. It checks which cards a decision affects and proposes a summary for each that needs one. Review updates the history of linked work automatically. A meeting heading dated `2026-12-14` can establish the date of a decision made in that meeting. An earlier incident discussed there needs its own evidence. Check the undated count alongside any weekly results.
 

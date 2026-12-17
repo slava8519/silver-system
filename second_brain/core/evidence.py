@@ -311,9 +311,11 @@ def verify_sources(
     allow_originals: bool = False,
     completion_date: str | None = None,
     clear_completion: bool = False,
+    max_sources: int = 8,
 ) -> list[EvidenceRef]:
-    if not isinstance(provided, list) or len(provided) > 8:
-        raise ValueError("Укажите до восьми ссылок на отдельные строки.")
+    if not isinstance(provided, list) or len(provided) > max_sources:
+        raise ValueError("Укажите до восьми ссылок на отдельные строки." if max_sources == 8
+                         else f"Укажите до {max_sources} ссылок на отдельные строки.")
     sources: list[EvidenceRef] = []
     confirmed_date = False
     withdrawn = False

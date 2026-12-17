@@ -36,6 +36,33 @@ class InboxAndPlanBudgetsTests(unittest.TestCase):
     def _bytes(self, payload: dict) -> int:
         return mcp_budgets.json_utf8_bytes(payload)
 
+    def test_large_inbox_requests_keep_small_defaults_and_list_bounds(self) -> None:
+        rows = [f"Пункт {n}" for n in range(1, 2001)]
+        path = "Inbox/large.txt"
+        (self.root / path).write_text("\n".join(rows), encoding="utf-8")
+        prepare = {"action": "prepare_chunk", "path": path}
+        first = self._mcp("inbox_read", prepare)
+        self.assertEqual(first["file"]["reviewLines"], list(range(1, 41)))
+        self.assertLessEqual(self._bytes(first), 8800)
+        for tool in ("inbox_read", "inbox_manage"):
+            with self.subTest(tool=tool):
+                read = {"action": "read", "path": path, "limit": 10**9}
+                page = self._mcp(tool, read)
+                self.assertEqual(page["nextStart"], len(page["lines"]) + 1)
+                self.assertLessEqual(self._bytes(page), 8800)
+                full = self._mcp(tool, dict(read, max_chars=1048576))
+                self.assertEqual([r["text"] for r in full["lines"]], rows)
+                wide = self._mcp(tool, dict(prepare, window_size=10**9, max_chars=1048576))
+                self.assertEqual(wide["file"]["reviewLines"], list(range(1, 2001)))
+                self.assertGreater(self._bytes(wide), 40000)
+                self.assertLessEqual(self._bytes(wide), 1048576)
+                small = self._mcp(tool, dict(prepare, window_size=1))
+                self.assertEqual(small["file"]["nextStart"], 2)
+                for args in (dict(prepare, window_size=0), dict(prepare, window_size=True),
+                             dict(prepare, max_chars=1048577), dict(read, max_chars=999),
+                             dict(read, limit=False), {"action": "list", "limit": 101}):
+                    self.assertTrue(self.srv.call_tool(tool, args)["isError"], args)
+
     def _source(self, path: Path, quote: str, line: int = 1) -> dict:
         rel = path.relative_to(self.root).as_posix()
         lines = path.read_text(encoding="utf-8").splitlines()

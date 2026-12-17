@@ -32,7 +32,6 @@ def failure(
     if problem is not None:
         reason = problem.reason
         action, advice = input_advice(problem)
-        advice += " Request not sent. Do not retry automatically."
     elif code == "stale_profile":
         if session_issue in ("profile_changed", "session_ended"):
             reason, action = session_issue, "restart_session"
@@ -227,6 +226,8 @@ class Daily:
             intent = [name, dict(args, cascadeRevision=revision) if preview else args]
             confirmation = digest(intent) if approval else ""
         except InputError as problem:
+            if self.mode == "daily":
+                problem.check_inbox_size(name, args.get("action"))
             return self.reject(name, effect, problem.code, problem)
         except Exception as exc:
             code = str(exc) if isinstance(exc, ValueError) and str(exc) in _FAILURES else "arguments"

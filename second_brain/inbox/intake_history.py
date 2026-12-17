@@ -18,6 +18,7 @@ from ..project_records.api import load_entries_state, load_stream_card, verify_s
 from .recovery_store import Row, digest, encode, snapshot, changes, paired_cards, paired_rows, staged_visibility
 
 EVENTS = ("project_event", "direction_event", "direction_desk")
+_RevisionChain = dict[tuple[str, str, str], str]
 
 
 def required(data: Row, key: str) -> str:
@@ -172,7 +173,7 @@ def _current_destination(root: Path, source: str, event: str, recorded: Row) -> 
     return recorded
 
 
-def _corroborate(root: Path, source: str, options: Row) -> Row:
+def _corroborate(root: Path, source: str, options: Row, chain: _RevisionChain | None = None) -> Row:
     reference = options["same_as"]
     if options.get("reported_on") is not None or options.get("reported_basis") is not None:
         raise ValueError("Для даты отдельного сообщения нужна собственная запись без same_as.")
@@ -182,43 +183,73 @@ def _corroborate(root: Path, source: str, options: Row) -> Row:
     direction = required(options, "direction")
     if prior == source or options.get("visibility", "shared") != "shared":
         raise ValueError("Требуется общая цитата отдельного оригинала.")
-    saved = [(a, s) for a, s in completed_steps(journal(root, prior))
-             if s["kind"] in ("project_event", "direction_event") and s["eventId"] == event]
+    saved = [(name, a) for name, job in journal(root, prior).items()
+             for a, s in completed_steps({name: job}) if s["kind"] in EVENTS and s["eventId"] == event]
     if len(saved) != 1:
         raise storage.ConflictError("Не найдено однозначное событие этого направления.")
-    original = _current_destination(root, prior, event, saved[0][0])
+    job_name, recorded = saved[0]
+    original = _current_destination(root, prior, event, recorded)
     if original["direction"] != direction:
         raise storage.ConflictError("Не найдено однозначное событие этого направления.")
+    desk = original["kind"] == "direction_desk"
+    if desk and original.get("project"):
+        raise storage.ConflictError("Проверьте назначение перенесённого пункта «На столе».")
     fact = _saved_fact(root, prior, original, options)
-    _, _, card, _ = load_stream_card(root, fact["origin_id"])
-    if required(options, "expected_revision") != card["revision"] and not any(
+    if desk:
+        # A newly opened question can have the same wording and citation as a closed one.
+        path = _history_path(root, prior, job_name)
+        history = json.loads(path.read_bytes())["items"] if path.is_file() else []
+        if [row.get("entryId") for row in history if row.get("eventId") == event] != [fact["origin_entry_id"]]:
+            raise storage.ConflictError("Сверьте ID открытого пункта «На столе» с исходной квитанцией.")
+    origin = fact["origin_id"]
+    kind = "project" if original.get("project") else "direction"
+    initial = required(options, "expected_revision")
+    key = (kind, origin, initial)
+    expected = chain.get(key, initial) if chain is not None else initial
+    _, _, card, _ = load_stream_card(root, origin)
+    if expected != card["revision"] and not any(
         ref["id"] == source and ref["line"] == options["line"] and ref["quote"] == options["quote"]
         for ref in fact["sources"]
     ):
         raise storage.ConflictError("Карточка изменилась. Перечитайте прежнее событие.")
     routing = Routing(root)
     rule = routing.rule(routing.direction(direction))
-    kind = "project" if original.get("project") else "direction"
+    permission = "desk" if desk else "event"
     if ("rule_revision" not in options or options["rule_revision"] != rule["revision"]
-            or "event" not in rule[kind + "_fields"]):
+            or permission not in rule[kind + "_fields"]):
         raise storage.ConflictError("Сверьте правило направления для нового подтверждения.")
     refs, _ = event_sources(root, {"id": source}, options)
     if options.get("date") and options["date"] != fact["date"]:
         raise storage.ConflictError("Даты не совпадают. Сначала уточните дату прежней записи.")
     # Verify the original entry before allowing attribution to any other card.
     project_fact(root, {**fact, "targets": []})
-    origin = fact.pop("origin_id")
-    if kind == "project":
-        fact["corroborating_project_id"] = origin
-    fact.pop("origin_entry_id")
-    if any(t["id"] == origin for t in fact["targets"]):
-        raise ValueError("Исходная карточка добавляется автоматически.")
-    fact["targets"].append({"kind": kind, "id": origin, "revision": required(options, "expected_revision")})
+    entry = fact["origin_entry_id"]
+    # A redundant address can only confirm the previously verified destination.
+    explicit = [t for t in fact["targets"] if t["id"] == origin]
+    if explicit and explicit != [{"kind": kind, "id": origin, "revision": initial}]:
+        raise ValueError("Исходная карточка добавляется автоматически. Уберите её из targets.")
+    fact["targets"] = [t for t in fact["targets"] if t["id"] != origin]
+    if desk:
+        # A desk item is an open question. Keep its exact ID as the only destination.
+        if fact["targets"]:
+            raise ValueError("Для подтверждения пункта «На столе» оставьте только исходное направление.")
+    else:
+        fact.pop("origin_id")
+        fact.pop("origin_entry_id")
+        if kind == "project":
+            fact["corroborating_project_id"] = origin
+    fact["targets"].append({"kind": kind, "id": origin, "revision": expected})
     fact["same_as"] = True
     for ref in refs:
         if not any(all(s[k] == ref[k] for k in ("id", "line", "quote")) for s in fact["sources"]):
             fact["sources"].append(ref)
-    return {**project_fact(root, fact), "eventId": event, "line": options["line"], "sameAs": reference}
+    result = project_fact(root, fact)
+    if chain is not None and expected == card["revision"]:
+        for item in result["items"]:
+            if (item["kind"] == kind and item["id"] == origin and item["history"] == "existing"
+                    and item.get("entry_id") == entry and item.get("sources_added", 0) > 0):
+                chain[key] = item["revision"]
+    return {**result, "eventId": event, "line": options["line"], "sameAs": reference}
 
 
 def sync_intake(root: Path, result: Row) -> Row:
@@ -251,12 +282,22 @@ def sync_intake(root: Path, result: Row) -> Row:
 
 def _project_job(stage: Path, source: str, saved: Row) -> Row:
     items = []
-    for action, step in completed_steps({saved["job"]: saved}):
+    # Primary writes have already finished. Only carry forward their checked
+    # revisions and subsequent evidence additions within this one receipt.
+    job = {saved["job"]: saved}
+    chain: _RevisionChain = {}
+    for action, step in completed_steps(job):
+        if step["kind"] not in EVENTS or step["chain_revision"] != step["revision"]:
+            continue
+        kind = "project" if step["kind"] == "project_event" else "direction"
+        if step["initial_revision"] == action.get("expected_revision") and step[kind] == action.get(kind):
+            chain[kind, step[kind], step["initial_revision"]] = step["chain_revision"]
+    for action, step in completed_steps(job):
         corroborate = step["kind"] == "context" and "same_as" in action
         if not corroborate and step["kind"] not in EVENTS:
             continue
         try:
-            item = (_corroborate(stage, source, action) if corroborate
+            item = (_corroborate(stage, source, action, chain) if corroborate
                     else project_step(stage, source, action, step))
         except (ValueError, FileNotFoundError) as error:
             item = {"eventId": step.get("eventId"), "line": action["line"], "factId": intake_fact_id(source, action),

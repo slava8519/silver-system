@@ -8,7 +8,7 @@ import re
 from typing import Any, Iterator, Mapping, Sequence, Union
 
 from . import inbox, inbox_archive, inbox_core
-from ..core import state_store, storage
+from ..core import storage
 from ..people import api as people
 from .inbox_core import (
     DECISION_FIELDS,
@@ -153,42 +153,7 @@ class Batch:
                 for _, jobs, questions, _ in self.receipts() for item in questions.values()]
 
     def _append(self, path: Path, digest: str, event: Mapping[str, Any], label: str = "") -> None:
-        previous = self.inbox.receipt_bytes(path, digest)
-        retiring_remainder = (
-            event["op"] == "begin"
-            and (event["job"] == INITIAL_JOB or inbox_core.parse_window_job(event["job"]) is not None)
-        )
-        if previous is None:
-            if event["op"] != "begin":
-                raise storage.ConflictError("Разбор удалён во время записи.")
-            relative = json.dumps(event["path"], ensure_ascii=False)
-            original = storage.markdown_link("Оригинал", self.root / event["source_path"], path.parent)
-            text = ('---\ntype: processed_source\nschema_version: 1\n'
-                    f'source_id: "{digest}"\ninbox_path: {relative}\n---\n\n# Разбор входящего\n\n{original}\n')
-        else:
-            text = previous.decode("utf-8")
-            if retiring_remainder and inbox_core.REMAINDER_MARKER in text:
-                # Publish the batch job and retire the manual selection in the same receipt write.
-                text = inbox.without_remainder(text)
-        existing_state = inbox_core.load_receipt_state(self.root, digest) or {}
-        events = list(existing_state.get("events", [])) if isinstance(existing_state.get("events"), list) else []
-        events.append(event)
-        domains: dict[str, object] = {"events": events}
-        if retiring_remainder and existing_state.get("remaining") is not None:
-            domains["remaining"] = None
-        s_path, s_before, s_after = state_store.prepare_domains(self.root, "receipt", digest, domains)
-        md_changed = previous is None or bool(label) or (retiring_remainder and inbox_core.REMAINDER_MARKER in (previous.decode("utf-8") if previous else ""))
-        tx: list[tuple[Path, bytes | None, bytes] | tuple[Path, bytes | None, bytes, Path | None]] = []
-        if md_changed:
-            newline = storage.header_newline(previous or b"")
-            if not text.endswith(("\n", "\r")):
-                text += newline
-            suffix = (newline + label + newline) if label else ""
-            content = (text + suffix).encode("utf-8")
-            tx.append((path, previous, content))
-        if s_after != s_before:
-            tx.append((s_path, s_before, s_after, path if md_changed else None))
-        storage.publish_transaction(self.root, tx)
+        self.inbox.append_review_locked(path, digest, [(event, label)])
 
     def resolve(self, identifier: str, clarification: str, *, revision: str | None = None) -> dict[str, Any]:
         digest = _identity(identifier)
@@ -606,7 +571,14 @@ class Batch:
                 self._append(receipt, digest, event, label)
                 job = {**event, "steps": {}}
             chained: RevisionChain = {}
+            # Only these two actions leave all other files untouched. Flush their
+            # individual journal entries together before the next external effect.
+            pending: list[tuple[Mapping[str, Any], str]] = []
             for index, action in enumerate(job["actions"]):
+                receipt_only = window is not None and action["kind"] in ("context", "triage")
+                if pending and not receipt_only:
+                    self.inbox.append_review_locked(receipt, digest, pending)
+                    pending.clear()
                 result = job["steps"].get(index)
                 if result is None:
                     owner_answer = None if job.get("retry") else questions.get(name)
@@ -628,13 +600,18 @@ class Batch:
                         label = f'- {link} · {field} · строка {result["line"]} — {storage.markdown_label(result["quote"])}'
                     elif result["kind"] == "transcript":
                         label = storage.markdown_link("Расшифровка для разбора", self.root / result["path"], receipt.parent)
-                    self._append(receipt, digest, {"op": "step", "job": name, "index": index,
-                                                  "result": result}, label)
+                    step = {"op": "step", "job": name, "index": index, "result": result}
+                    if receipt_only:
+                        pending.append((step, label))
+                    else:
+                        self._append(receipt, digest, step, label)
                     job["steps"][index] = result
                 if result["kind"] in PROJECT_ACTIONS:
                     chained[(result["project"], result["initial_revision"])] = result["chain_revision"]
                 elif result["kind"] in DIRECTION_ACTIONS:
                     chained[("direction", result["direction"], result["initial_revision"])] = result["chain_revision"]
+            if pending:
+                self.inbox.append_review_locked(receipt, digest, pending)
             if window is not None:
                 rem_after = sorted(n for n in available_remaining if not window[0] <= n <= window[1])
                 job["remaining"] = rem_after

@@ -30,7 +30,7 @@ def tool_project_updates() -> dict[str, Any]:
                 "revision": {"type": "string"},
                 "field": {"type": "string", "enum": ["brief", "desk", "event"]},
                 "text": {"type": "string"},
-                "date": {"type": "string"},
+                "date": {"type": "string", "description": "For writes, use only with event or desk. Omit for brief."},
                 "actor": {"type": "string", "enum": ["ai", "manual"], "default": "ai"},
                 "accepted_manual_revision": {"type": "string"},
                 "entry_id": {"type": "string"},

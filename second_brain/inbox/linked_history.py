@@ -10,6 +10,7 @@ from typing import Any
 from ..people.visibility_api import require_shared_sources
 from ..core.event_calendar import remap_event_basis
 from ..core import evidence, state_store, storage
+from ..core.project_layout import MAX_STREAM_SOURCES
 from ..core.text_utils import require_line
 from ..planning.api import Gantt, GanttGroups, group_card_id, validate_due, work_events
 from ..project_records import api as streams
@@ -57,7 +58,10 @@ def _verified(root: Path, fact: dict[str, Any]) -> dict[str, Any]:
     for key in ("origin_id", "origin_entry_id", "summary"):
         if fact.get(key) is not None:
             result[key] = require_line(fact[key], key)
-    result["sources"] = evidence.verify_sources(root, fact.get("sources"), allow_originals=True)
+    # A saved stream entry and a new confirmation are each checked on intake.
+    # Revalidate their union here without dropping any of the original evidence.
+    limit = MAX_STREAM_SOURCES if fact.get("origin_entry_id") or fact.get("same_as") else 8
+    result["sources"] = evidence.verify_sources(root, fact.get("sources"), allow_originals=True, max_sources=limit)
     require_shared_sources(root, result["sources"])
     if not result["sources"]:
         raise ValueError("Укажите строку источника для факта.")
@@ -160,8 +164,9 @@ class _Card:
         identifier = _entry_id(event)
         if not identifier or event.get("manual") or event.get("protected") or event.get("author") != "ai":
             raise storage.ConflictError("Дополнение оснований защищённого события требует согласования.")
-        if len(event["sources"]) + len(additional) > 8:
-            raise ValueError("У события уже исчерпан лимит в восемь источников.")
+        limit = MAX_STREAM_SOURCES if self.stream else 8
+        if len(event["sources"]) + len(additional) > limit:
+            raise ValueError(f"У записи может быть не более {limit} оснований.")
         basis = event.get("dateEvidence")
         combined = [*event["sources"], *additional]
         if date and fact.get("date_basis") and not basis:
@@ -175,11 +180,16 @@ class _Card:
             entries = streams.load_entries_state(self.root, record)
             if identifier not in entries or record["revision"] != row["revision"]:
                 raise storage.ConflictError("Событие отсутствует в рабочей версии карточки.")
-            sources = [*entries[identifier]["sources"], *(streams.verify_source(self.root, ref) for ref in additional)]
-            body, state = streams.redate_event(
-                self.root, path, record, entries, identifier, date, sources, date_basis=basis,
-                reported_on=reported_on, reported_basis=reported_basis,
-            )
+            extra = [streams.verify_source(self.root, ref) for ref in additional]
+            if event.get("field") == "desk":
+                if fact.get("origin_entry_id") != identifier or not fact.get("same_as"):
+                    raise storage.ConflictError("Нужно подтверждение конкретного открытого пункта «На столе».")
+                body, state = streams.append_desk_sources(self.root, path, record, entries, identifier, extra)
+            else:
+                body, state = streams.redate_event(
+                    self.root, path, record, entries, identifier, date, [*entries[identifier]["sources"], *extra],
+                    date_basis=basis, reported_on=reported_on, reported_basis=reported_basis,
+                )
             target, old, updated = state_store.prepare_domains(self.root, self.kind, self.id, {"entries": state})
             storage.publish_transaction(self.root, [(path, before, header + body.encode()), (target, old, updated, path)])
             row = self.read()
@@ -322,6 +332,17 @@ def _sync(
     result["revision"] = row["revision"]
     text = fact["text"] if origin else target.get("text", fact["text"])
     event = _locate(card, row, fact, text, origin=origin)
+    if origin and fact.get("same_as"):
+        if (card.kind != "direction" or "desk" not in allowed or not event or event.get("field") != "desk"
+                or not fact.get("origin_entry_id") or _entry_id(event) != fact["origin_entry_id"]):
+            raise storage.ConflictError("Не найден открытый пункт «На столе» с разрешением на подтверждение.")
+        extra = [s for s in fact["sources"] if not any(_same_source(s, old) for old in event["sources"])]
+        if extra:
+            if target.get("revision") != row["revision"]:
+                raise storage.ConflictError("Направление изменилось. Перечитайте пункт «На столе».")
+            row, event = card.corroborate(row, event, extra, event["date"], fact)
+            result.update(sources_added=len(extra), revision=row["revision"])
+        return {**result, "entry_id": _entry_id(event)}
     if origin and event:
         # A normal Inbox step has already made its own summary decision. Only a
         # reviewed correction may supply another summary for that exact event.

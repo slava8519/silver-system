@@ -13,7 +13,7 @@ from second_brain.inbox.api import Batch, Routing, prepare_chunk, apply_chunk
 from second_brain.mcp_server import SecondBrainMCPServer
 from second_brain.people.api import People
 from second_brain.planning.api import Planning, Gantt
-from second_brain.projects.api import read_updates, period_events
+from second_brain.projects.api import read_updates, period_events, write_update
 from second_brain.vault.api import history_operation
 
 if __package__:
@@ -279,6 +279,93 @@ class HistoryRecoveryTests(MCPServerFixture):
         self.assertEqual(task["id"], updated["id"])
         for row in (after, updated):
             self.assertEqual(len({s["id"] for s in row["sources"]}), 2)
+
+    def _confirmation_window(self, *, explicit: bool, new_event: bool = False) -> tuple[dict, dict]:
+        original = self.plan("Протокол")
+        original["actions"][2] = dict(original["actions"][1], line=3, quote=self.extra)
+        first = self.batch.apply(original)
+        self.assertEqual(len(first["applied"]), 2)
+        before = read_updates(self.root, self.origin)
+        second = self.plan("Получили образцы")
+        window = prepare_chunk(self.root, path=second["path"])
+        actions = []
+        if new_event:
+            actions.append(dict(kind=before["type"] + "_event", line=4, target=self.origin))
+        for step in first["applied"]:
+            action = dict(kind="context", line=step["line"], direction=self.direction,
+                          same_as=dict(source_id=first["revision"], event_id=step["eventId"]),
+                          expected_revision=before["revision"])
+            if explicit:
+                action["targets"] = [dict(kind=before["type"], id=self.origin, revision=before["revision"])]
+            actions.append(action)
+        return before, dict(chunk_id=window["chunkId"], default_context=True, actions=actions)
+
+    def _verify_confirmations(self, *, explicit: bool, new_event: bool = False) -> None:
+        before, request = self._confirmation_window(explicit=explicit, new_event=new_event)
+        result = apply_chunk(self.root, **request)
+        self.assertEqual(result["triageCount"], 0, result)
+        self.assertEqual(result["sync"]["needsReview"], 0, result)
+        confirmed = [item for item in result["sync"]["items"] if "sameAs" in item]
+        self.assertEqual([item["items"][0]["sources_added"] for item in confirmed], [1, 1])
+        self.assertEqual(apply_chunk(self.root, **request), result)
+        after = read_updates(self.root, self.origin)
+        self.assertEqual(after["total"], 2 + int(new_event))
+        by_id = {row["entryId"]: row for row in after["events"]}
+        for original in before["events"]:
+            event = by_id[original["entryId"]]
+            self.assertEqual(event["text"], original["text"])
+            prior, added = event["sources"]
+            self.assertEqual(prior, original["sources"][0])
+            self.assertNotEqual(prior["id"], added["id"])
+            self.assertEqual((added["id"], added["line"], added["quote"]),
+                             (result["source"]["id"], prior["line"], prior["quote"]))
+        if new_event:
+            own, = [e for e in after["events"] if e["text"] == "Получили образцы"]
+            self.assertEqual([s["id"] for s in own["sources"]], [result["source"]["id"]])
+
+    def test_same_as_two_project_events_in_one_window(self) -> None:
+        self._verify_confirmations(explicit=False)
+
+    def test_same_as_two_direction_events_accept_exact_explicit_origin(self) -> None:
+        self.select("Личная жизнь", direct=True)
+        self._verify_confirmations(explicit=True)
+
+    def test_same_as_follows_new_event_in_same_window(self) -> None:
+        self.select("Парфюмерия", direct=True)
+        self._verify_confirmations(explicit=True, new_event=True)
+
+    def test_same_as_does_not_replace_an_unrelated_stale_revision(self) -> None:
+        before, request = self._confirmation_window(explicit=False)
+        request["actions"][1]["expected_revision"] = "0" * 64
+        result = apply_chunk(self.root, **request)
+        self.assertEqual(result["sync"]["needsReview"], 1, result)
+        self.assertEqual(result["sync"]["items"][1]["status"], "needs_review")
+        after = read_updates(self.root, self.origin)
+        self.assertEqual(after["total"], 2)
+        self.assertEqual({e["text"]: len(e["sources"]) for e in after["events"]}, {self.event: 2, self.extra: 1})
+        self.assertEqual({e["entryId"] for e in after["events"]}, {e["entryId"] for e in before["events"]})
+
+    def test_same_as_stops_on_manual_change_between_primary_write_and_sync(self) -> None:
+        _, request = self._confirmation_window(explicit=False, new_event=True)
+        with patch("second_brain.inbox.intake_history.sync_intake", side_effect=InterruptedError):
+            with self.assertRaises(InterruptedError):
+                apply_chunk(self.root, **request)
+        current = read_updates(self.root, self.origin)
+        self.assertEqual(current["total"], 3)
+        write_update(self.root, self.origin, field="brief", text="Правка владельца.", actor="manual",
+                     revision=current["revision"])
+        manual = read_updates(self.root, self.origin)
+        result = apply_chunk(self.root, **request)
+        self.assertEqual(result["sync"]["needsReview"], 2, result)
+        self.assertEqual(read_updates(self.root, self.origin), manual)
+
+    def test_same_as_rejects_different_origin_revision_or_extra_edits(self) -> None:
+        before, request = self._confirmation_window(explicit=True)
+        request["actions"][0]["targets"][0]["revision"] = "0" * 64
+        request["actions"][1]["targets"][0]["summary"] = "Новая сводка."
+        result = apply_chunk(self.root, **request)
+        self.assertEqual(result["sync"]["needsReview"], 2, result)
+        self.assertEqual(read_updates(self.root, self.origin), before)
 
     def test_late_date_updates_already_linked_event_without_duplicate(self):
         plan = self.plan("Пропуск даты")

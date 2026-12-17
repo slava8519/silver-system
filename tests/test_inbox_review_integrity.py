@@ -143,6 +143,36 @@ class InboxReviewIntegrityTests(unittest.TestCase):
         self.assertFalse(history_operation(self.root, {"action": "history_sources"})["items"][0]["remaining"])
         self.assertFalse((self.root / item["path"]).exists())
 
+    def test_receipt_only_runs_flush_before_card_write_and_resume_once(self) -> None:
+        rows = [f"Строка встречи {n}" for n in range(1, 1001)]
+        item = self.capture("\n".join(rows))
+        window = inbox.prepare_chunk(self.root, window_size=1000, max_chars=120_000)
+        actions = [
+            dict(kind="context", lines=list(range(1, 498))),
+            dict(kind="triage", line=498, reason="Кто отвечает?"),
+            dict(kind="triage", line=499, reason="Какой срок?"),
+            dict(kind="direction", target=self.directions[0][0]["id"], line=500,
+                 field="next_step", value=rows[499]),
+        ]
+        step = inbox.Batch._step
+
+        def interrupt(service, action, *args):
+            if action["kind"] == "direction":
+                raise InterruptedError
+            return step(service, action, *args)
+
+        with patch.object(inbox.Batch, "_step", interrupt), self.assertRaises(InterruptedError):
+            inbox.apply_chunk(self.root, chunk_id=window["chunkId"], actions=actions, default_context=True)
+        questions = self.batch.triage()
+        self.assertEqual([q["line"] for q in questions], [498, 499])
+        receipt = self.batch.apply({**item, "actions": []})
+        self.assertEqual(receipt["context"], 997)
+        self.assertTrue(receipt["fileComplete"])
+        self.assertEqual([q["id"] for q in receipt["triage"]], [q["id"] for q in questions])
+        self.assertEqual([a["line"] for a in receipt["applied"]], [500])
+        self.assertEqual([q["id"] for q in self.batch.triage()], [q["id"] for q in questions])
+        self.assertEqual(self.batch.apply({**item, "actions": [], "window": [1, 1000]})["applied"], receipt["applied"])
+
     def test_conflicting_nonempty_replay_is_not_accepted_as_an_identical_write(self) -> None:
         item = self.capture("Проверили результат.")
         initial = dict(kind="context", line=1, quote="Проверили результат.")

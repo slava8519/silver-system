@@ -18,6 +18,7 @@ from .project_feedback import (
     ProjectFeedback as ProjectFeedback,
 )
 from .event_coverage import EventCoverage as EventCoverage
+from .project_render import append_desk_sources as append_desk_sources
 from .project_render import redate_event as redate_event
 from .project_render import update_source_labels as update_source_labels
 from .project_updates import (

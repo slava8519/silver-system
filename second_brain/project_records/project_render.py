@@ -9,7 +9,8 @@ from typing import Any, Mapping, Sequence
 
 from ..core import entry_matcher, evidence, storage
 from ..core.markdown_sections import fenced_lines
-from ..core.project_layout import SECTION_HEADINGS, entry_digest, parse_layout
+from ..core.project_layout import MAX_STREAM_SOURCES, SECTION_HEADINGS, entry_digest, parse_layout
+from ..people.visibility_api import require_shared_sources
 
 _ID_PREFIX = {"brief": "br", "desk": "dk", "event": "ev"}
 
@@ -188,10 +189,47 @@ def redate_event(
     date_basis: Mapping[str, Any] | None = None,
     reported_on: str | None = None, reported_basis: Mapping[str, Any] | None = None,
 ) -> tuple[str, dict[str, Any]]:
+    """Patch the date and evidence of an event, never a desk item."""
+    return _patch_footer(root, path, record, entries_state, entry_id, "event", date, sources,
+                         date_basis=date_basis, reported_on=reported_on, reported_basis=reported_basis)
+
+
+def append_desk_sources(
+    root: Path, path: Path, record: Mapping[str, Any], entries_state: Mapping[str, Any],
+    entry_id: str, additional: Sequence[Mapping[str, Any]],
+) -> tuple[str, dict[str, Any]]:
+    """Render extra evidence on one open direction item. The caller checks revision and publishes."""
+    meta = entries_state.get(entry_id)
+    if (record.get("type") != "direction" or not meta or meta.get("field") != "desk"
+            or not meta.get("sources") or meta.get("deleted") or meta.get("protected")):
+        raise storage.ConflictError("Проверьте открытый пункт «На столе» и его основания.")
+    sources = list(meta["sources"])
+    for existing in sources:
+        evidence.verify_source_line(root, existing, allow_originals=True, bind_section=True)
+    for candidate in additional:
+        if not isinstance(candidate, dict) or not candidate.get("quote"):
+            raise ValueError("Укажите точную цитату для пункта «На столе».")
+        checked, _ = evidence.verify_source_line(root, candidate, allow_originals=True, bind_section=True)
+        if checked["id"] == record["id"]:
+            raise ValueError("Укажите независимое основание для пункта «На столе».")
+        if not any(all(old[k] == checked.get(k) for k in ("id", "line", "ref", "quote")) for old in sources):
+            sources.append(checked)
+        if len(sources) > MAX_STREAM_SOURCES:
+            raise ValueError(f"У пункта «На столе» может быть не более {MAX_STREAM_SOURCES} оснований.")
+    require_shared_sources(root, sources)
+    return _patch_footer(root, path, record, entries_state, entry_id, "desk", meta.get("date"), sources)
+
+
+def _patch_footer(
+    root: Path, path: Path, record: Mapping[str, Any], entries_state: Mapping[str, Any],
+    entry_id: str, field: str, date: str | None, sources: Sequence[Mapping[str, Any]], *,
+    date_basis: Mapping[str, Any] | None = None,
+    reported_on: str | None = None, reported_basis: Mapping[str, Any] | None = None,
+) -> tuple[str, dict[str, Any]]:
     """Patch one owned footer in place. Never replace user prose or allocate a new ID."""
     _, rows, _ = parse_layout(record, root=root, state_entries=entries_state, strict=True)
     matches = [(row, end) for row, _, end in rows if row.get("entryId") == entry_id]
-    if len(matches) != 1 or matches[0][0]["field"] != "event":
+    if len(matches) != 1 or matches[0][0]["field"] != field:
         raise storage.ConflictError("Не удалось однозначно определить событие в рабочей карточке.")
     row, end = matches[0]
     meta = entries_state[entry_id]
@@ -208,7 +246,13 @@ def redate_event(
             or not previous or previous != lines[end - 1].rstrip("\r\n")
             or meta["digest"] != entry_digest(row["text"] + "\0" + previous)):
         raise storage.ConflictError("У события есть ручная правка или изменено основание. Нужна сверка.")
-    footer = _format_footer(root, path, "event", date, sources)
+    if field == "desk":
+        extra = sources[len(meta["sources"]):]
+        if not extra:
+            return record["body"], dict(entries_state)
+        footer = previous + " · " + _format_footer(root, path, field, None, extra).lstrip()
+    else:
+        footer = _format_footer(root, path, field, date, sources)
     base_dir = path.parent.relative_to(root).as_posix()
     metadata = _entry_metadata(row["text"], footer, sources, "" if base_dir == "." else base_dir)
     lines[end - 1] = footer + lines[end - 1][len(previous):]
