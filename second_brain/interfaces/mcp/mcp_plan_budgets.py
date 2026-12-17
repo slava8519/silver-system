@@ -11,6 +11,11 @@ from . import mcp_budgets, mcp_compact
 DEFAULT_PLAN_MAX_CHARS = 8800
 
 
+def page_budget(compact: bool, max_chars: int | None) -> int | None:
+    """Only opt-in compact pages inherit a byte budget. Explicit limits apply in either format."""
+    return DEFAULT_PLAN_MAX_CHARS if compact and max_chars is None else max_chars
+
+
 def budget_inbox_excerpt(payload: Mapping[str, Any], *, max_chars: int = DEFAULT_PLAN_MAX_CHARS) -> dict[str, Any]:
     """Fit complete lines first, then resume a long first line at its exact Unicode column."""
     out = dict(payload)
@@ -61,12 +66,13 @@ def budget_inbox_excerpt(payload: Mapping[str, Any], *, max_chars: int = DEFAULT
 def budget_inbox_rules(
     page: Mapping[str, Any],
     *,
-    compact: bool = True,
+    compact: bool = False,
     direction_filter: str | None = None,
-    max_chars: int | None = DEFAULT_PLAN_MAX_CHARS,
+    max_chars: int | None = None,
     offset: int = 0,
 ) -> dict[str, Any]:
     """Compact multi-direction routing rules list and keep response within max_chars."""
+    max_chars = page_budget(compact, max_chars)
     raw_items = list(page.get("items") or ())
     total_matching = int(page.get("total") or len(raw_items))
     base_truncated = bool(page.get("truncated"))
@@ -188,10 +194,11 @@ def budget_plan_view(
     objectives_offset: int | None = None,
     limit: int | None = 20,
     offset: int = 0,
-    compact: bool = True,
-    max_chars: int | None = DEFAULT_PLAN_MAX_CHARS,
+    compact: bool = False,
+    max_chars: int | None = None,
 ) -> dict[str, Any]:
     """Scope before paging. Explicit objectives_offset requests the separate goals stream."""
+    max_chars = page_budget(compact, max_chars)
     goals, items = filter_plan_scope(
         list(raw_view.get("objectives") or ()), list(raw_view.get("items") or ()),
         direction=direction, objective_id=objective_id, result_id=result_id, project_id=project_id,
@@ -294,38 +301,41 @@ def budget_columns(
 
 
 def budget_work_suggestions(
-    payload: Mapping[str, Any], *, max_chars: int | None = DEFAULT_PLAN_MAX_CHARS,
-    limit: int = 20, offset: int = 0, compact: bool = True,
+    payload: Mapping[str, Any], *, max_chars: int | None = None,
+    limit: int = 20, offset: int = 0, compact: bool = False,
 ) -> dict[str, Any]:
     """Return both candidate types with one cursor, before either list is truncated."""
+    max_chars = page_budget(compact, max_chars)
     shaped = mcp_compact.compact_work_suggestions(payload) if compact else payload
     return budget_columns(shaped, ("projectCandidates", "okrCandidates"),
                           offset=offset, limit=limit, max_chars=max_chars)
 
 
 def budget_offplan(
-    payload: Mapping[str, Any], *, max_chars: int, limit: int | None, offset: int,
+    payload: Mapping[str, Any], *, max_chars: int | None, limit: int | None, offset: int, compact: bool,
 ) -> dict[str, Any]:
     """Page projects and tasks separately so a large single project is still readable."""
-    shaped: dict[str, Any] = mcp_compact.compact_offplan_gantt(payload)
+    max_chars = page_budget(compact, max_chars)
+    shaped = mcp_compact.compact_offplan_gantt(payload) if compact else dict(payload)
     keys = ("projects", "standaloneTasks", "items", "activeKeyResults", "directions", "activePlans", "standaloneResults")
     if limit is None and not offset and _fits(shaped, max_chars):
         return shaped
     shaped["projects"] = [{k: v for k, v in row.items() if k != "tasks"} for row in shaped["projects"]]
     shaped["tasksInItems"] = True
-    for row in shaped["standaloneResults"]:
-        # A single large result can exceed a page. Its links are pageable via okr_read.
-        row["taskCount"] = len(row.pop("taskIds", ()))
-        row["projectCount"] = len(row.pop("projectIds", ()))
+    if compact:
+        for row in shaped["standaloneResults"]:
+            # A single large result can exceed a page. Its links are pageable via okr_read.
+            row["taskCount"] = len(row.pop("taskIds", ()))
+            row["projectCount"] = len(row.pop("projectIds", ()))
     return budget_columns(shaped, keys, offset=offset, limit=limit or 10, max_chars=max_chars)
 
 
 def budget_unpackaged_activity(
-    payload: Mapping[str, Any], *, max_chars: int = DEFAULT_PLAN_MAX_CHARS,
-    limit: int = 20, offset: int = 0,
+    payload: Mapping[str, Any], *, max_chars: int | None, compact: bool, limit: int, offset: int,
 ) -> dict[str, Any]:
     """Page open desk entries together with events without losing either tail."""
-    shaped = mcp_compact.compact_unpackaged_activity(payload)
+    max_chars = page_budget(compact, max_chars)
+    shaped = mcp_compact.compact_unpackaged_activity(payload) if compact else payload
     return budget_columns(shaped, ("items", "openDesk"), offset=offset, limit=limit, max_chars=max_chars)
 
 
@@ -334,14 +344,14 @@ def budget_paged_list(
     *,
     list_key: str = "items",
     offset: int = 0,
-    max_chars: int = DEFAULT_PLAN_MAX_CHARS,
+    max_chars: int | None = DEFAULT_PLAN_MAX_CHARS,
 ) -> dict[str, Any]:
     """Fit any paginated {items, total, truncated} MCP response into max_chars with nextOffset."""
     out = dict(payload)
     rows = list(out.get(list_key) or ())
     if out.get("truncated") and rows:
         out["nextOffset"] = offset + len(rows)
-    if _fits(out, max_chars):
+    if max_chars is None or _fits(out, max_chars):
         return out
     if not rows:
         _require_fit(out, max_chars)

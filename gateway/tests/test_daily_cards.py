@@ -19,6 +19,26 @@ from second_brain_gateway.policy import compact, digest
 
 
 class DailyCards(DailyHarness):
+    async def test_large_project_respects_response_mode_through_daily(self) -> None:
+        catalog = (await self.client.request("tools/list", {}))["result"]["tools"]
+        for tool in catalog:
+            fields = tool["inputSchema"]["properties"]
+            if "compact" in fields:
+                self.assertIs(fields["compact"]["default"], False, tool["name"])
+        step = "Сверить журнал. " * 330
+        project = await self.call("record_write", action="create", title="Проверки", type="project", next_step=step)
+        task = await self.call("task_manage", action="create", title="Сверка", project=project["id"])
+        args = dict(action="project_gantt", id=project["id"], limit=20)
+        full = await self.call("plan_read", **args)
+        self.assertGreater(len(compact(full).encode()), 8800)
+        self.assertEqual(full, await self.call("plan_read", **args, compact=False))
+        self.assertEqual(full["items"][0]["revision"], task["revision"])
+        self.assertIn("max_chars", await self.error("plan_read", **args, compact=True))
+        self.assertIn("max_chars", await self.error("plan_read", **args, max_chars=8800))
+        reduced = await self.call("plan_read", **args, compact=True, max_chars=40000)
+        self.assertEqual(reduced["items"][0]["id"], task["id"])
+        self.assertNotIn("revision", reduced["items"][0])
+
     async def test_daily_operations_sources_and_lifecycle(self) -> None:
         for action in ("init", "install_skills"):
             await self.call("vault_check", action=action)

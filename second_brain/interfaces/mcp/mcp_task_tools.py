@@ -66,7 +66,7 @@ def task_history(root: Path, args: dict[str, Any]) -> dict[str, Any]:
     allowed = {"action", "task_id", "id", "field", "limit", "offset", "max_chars", "compact", "history_offsets", "as_of"}
     if set(args) - allowed:
         raise ValueError("Unexpected parameter for task_history.")
-    optional_bool(args, "compact", True)  # Both modes preserve complete events within the byte budget.
+    optional_bool(args, "compact")  # Both modes preserve complete events within the byte budget.
     task_id = pick_id(args, "task_id", "id")
     if any(optional_str(args, key) not in (None, task_id) for key in ("task_id", "id")):
         raise ValueError("Specify a single task ID for task_history.")
@@ -152,18 +152,18 @@ def task_show(
             return mcp_plan_budgets.budget_paged_list(context, offset=offset, max_chars=budget)
         if optional_str(args, "plan_id") is not None or changes:
             raise ValueError("For tasks, plan_id is only valid with work_events and changes is unavailable.")
-        paged = compact or max_chars is not None
+        paged = compact or max_chars is not None or "limit" in args or "offset" in args
         row = _task_detail(root, row_id, all_entries=paged or manual,
                            history_field=_date_field(args) if history else "due")
         if not manual:
-            if paged:
-                return mcp_plan_budgets.budget_task_show(
-                    row,
-                    limit=limit,
-                    offset=offset,
-                    max_chars=budget,
-                )
-            return row
+            if compact:
+                return mcp_plan_budgets.budget_task_show(row, limit=limit, offset=offset, max_chars=budget)
+            if not paged:
+                return row
+            # all_entries can append deletion markers reserved for manual review.
+            end = min(offset + limit, row["latestTotal"])
+            page = {**row, "latest": row["latest"][offset:end], "offset": offset, "truncated": end < row["latestTotal"]}
+            return mcp_plan_budgets.budget_paged_list(page, list_key="latest", offset=offset, max_chars=max_chars)
         entries = (e for e in row["latest"] if e["manual"])
         page = core.page(entries, limit, offset)
         manual_out: dict[str, Any] = {
@@ -193,14 +193,9 @@ def task_show(
             "latestTotal": page["total"],
             "truncated": page["truncated"],
         }
-        if compact or max_chars is not None:
-            return mcp_plan_budgets.budget_paged_list(
-                manual_out,
-                list_key="latest",
-                offset=offset,
-                max_chars=budget,
-            )
-        return manual_out
+        return mcp_plan_budgets.budget_paged_list(
+            manual_out, list_key="latest", offset=offset, max_chars=mcp_plan_budgets.page_budget(compact, max_chars),
+        )
     if kind in ("plan", "objective", "key_result", "group"):
         plan_id = optional_str(args, "plan_id") if kind == "key_result" else require_str(args, "plan_id")
         if sum(bool(flag) for flag in (manual, changes, work_events)) > 1:
@@ -330,10 +325,9 @@ def task_readiness(
             limit=limit,
             offset=offset,
         )
-        if compact or max_chars is not None:
-            budget = max_chars if max_chars is not None else mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS
-            return mcp_plan_budgets.budget_paged_list(plan_out, offset=offset, max_chars=budget)
-        return plan_out
+        return mcp_plan_budgets.budget_paged_list(
+            plan_out, offset=offset, max_chars=mcp_plan_budgets.page_budget(compact, max_chars),
+        )
     task_id = pick_id(args, "id", "task_id")
     svc = okr_api.Progress(root)
     if "value" not in args:
@@ -419,10 +413,9 @@ def tool_task_manage(root: Path, args: dict[str, Any], *, default_compact: bool 
     )
     if action == "list":
         listed = task_list(root, args, limit=limit, offset=offset)
-        if compact or max_chars is not None:
-            budget = max_chars if max_chars is not None else mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS
-            return mcp_plan_budgets.budget_paged_list(listed, offset=offset, max_chars=budget)
-        return listed
+        return mcp_plan_budgets.budget_paged_list(
+            listed, offset=offset, max_chars=mcp_plan_budgets.page_budget(compact, max_chars),
+        )
     if action == "show":
         return task_show(root, args, limit=limit, offset=offset, compact=compact, max_chars=max_chars)
     if action == "create":

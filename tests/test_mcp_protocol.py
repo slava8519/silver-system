@@ -18,6 +18,19 @@ else:
 
 
 class MCPProtocolTests(MCPServerFixture):
+    def test_compact_is_opt_in_for_every_tool_that_supports_it(self) -> None:
+        options = {tool["name"]: tool["inputSchema"]["properties"]["compact"]
+                   for tool in mcp_server.tool_definitions() if "compact" in tool["inputSchema"]["properties"]}
+        self.assertEqual(set(options), {
+            "vault_search", "inbox_read", "people_read", "plan_read", "okr_read", "report_read",
+            "inbox_manage", "people_manage", "plan_gantt", "task_manage", "project_updates", "okr_manage", "report_manage",
+        })
+        for name, field in options.items():
+            with self.subTest(tool=name):
+                self.assertEqual(field["type"], "boolean")
+                self.assertIs(field["default"], False)
+                self.assertNotIn("default true", field["description"].lower())
+
     def test_bad_resource_and_unreadable_json_do_not_end_stdio_session(self) -> None:
         uris = ["vault://[plan/incomplete", "vault://file/Notes/%ff.md",
                 "vault://file/Notes/test.md?start=", "vault://file/Notes/test.md?end=1&end=7"]

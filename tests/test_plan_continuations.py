@@ -42,9 +42,10 @@ class PlanContinuations(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = storage.initialize(Path(tmp.name) / "Vault")
         self.server = mcp_server.SecondBrainMCPServer(self.root)
+        self.addCleanup(self.server.close)
 
     def read(self, action, budget, **args):
-        request = {"action": action, **args}
+        request = {"action": action, "compact": True, **args}
         if budget is not None:
             request["max_chars"] = budget
         response = self.server.call_tool("plan_read", request)
@@ -70,6 +71,39 @@ class PlanContinuations(unittest.TestCase):
             self.assertEqual(page["nextOffset"], offset + count)
             offset = page["nextOffset"]
             self.assertLess(offset, 500, "cursor did not terminate for a small input")
+
+    def test_large_project_defaults_to_full_fields_and_respects_explicit_limits(self) -> None:
+        step = "Сверить журнал. " * 330
+        for label in DIRECTIONS:
+            with self.subTest(direction=label):
+                area = storage.read_record(storage.create(self.root, "direction", label))["id"]
+                project = storage.read_record(storage.create(
+                    self.root, "project", label, direction=area, next_step=step,
+                ))["id"]
+                task = Planning(self.root).create_task("Сверка", project=project)
+                args = {"action": "project_gantt", "id": project, "limit": 20}
+                reply = self.server.call_tool("plan_read", args)
+                wire = reply["content"][0]["text"]
+                self.assertFalse(reply["isError"], wire[:150])
+                self.assertGreater(len(wire.encode()), 8800)
+                data = reply["structuredContent"]
+                self.assertEqual(json.loads(wire), data)
+                self.assertEqual(data, self.server.call_tool("plan_read", dict(args, compact=False))["structuredContent"])
+                self.assertEqual(data["project"]["nextStep"], step)
+                self.assertEqual(data["items"][0]["revision"], task["revision"])
+                for options in ({"compact": True}, {"max_chars": 8800}, {"compact": False, "max_chars": 8800}):
+                    denied = self.server.call_tool("plan_read", {**args, **options})
+                    self.assertTrue(denied["isError"])
+                    self.assertIn("max_chars", denied["content"][0]["text"])
+                small = self.read("project_gantt", 40000, id=project, limit=20)
+                self.assertEqual(small["items"][0]["id"], task["id"])
+                self.assertNotIn("revision", small["items"][0])
+                Planning(self.root).create_task("Повторная сверка", project=project)
+                first = self.server.call_tool("plan_read", dict(args, limit=1))["structuredContent"]
+                self.assertEqual(first["nextOffset"], 1)
+                second = self.read("project_gantt", 40000, id=project, limit=1, offset=1, compact=False)
+                self.assertFalse(second["truncated"])
+                self.assertNotEqual(first["items"][0]["id"], second["items"][0]["id"])
 
     def test_view_reassembles_tasks_and_goals_with_independent_cursors(self):
         raw = board()
@@ -123,6 +157,9 @@ class PlanContinuations(unittest.TestCase):
                     self.assertEqual([row["key"] for page in branch for row in page["items"]],
                                      ["result/r1", "r1/task/t0", "r1/task/t1"])
 
+            full = self.task_pages("tree", 1000, limit=12, plan_id="p", compact=False)
+            self.assertEqual([row["key"] for page in full for row in page["items"]], expected)
+
     def walk_columns(self, action, budget, columns, *, limit, **args):
         def identity(key, row):
             if key == "projectCandidates":
@@ -175,6 +212,7 @@ class PlanContinuations(unittest.TestCase):
             for budget in (*BUDGETS, None):
                 with self.subTest(budget=budget):
                     self.walk_columns("work_suggestions", budget, candidates, limit=5, plan_id="p")
+            self.walk_columns("work_suggestions", 40000, candidates, limit=5, plan_id="p", compact=False)
 
     def test_offplan_single_large_project_reassembles_with_standalone_tasks(self) -> None:
         members = [task(i, project="project") for i in range(24)]
@@ -199,7 +237,8 @@ class PlanContinuations(unittest.TestCase):
         Planning(self.root).create_task("Обновить", project=project, direction=direction)
         raw = OffplanGantt(self.root).view()
         keys = ("projects", "standaloneTasks", "items", "activeKeyResults", "directions", "activePlans", "standaloneResults")
-        self.walk_columns("offplan_gantt", 40000, {key: raw[key] for key in keys}, limit=1)
+        for compact in (True, False):
+            self.walk_columns("offplan_gantt", 40000, {key: raw[key] for key in keys}, limit=1, compact=compact)
 
     def test_three_directions_no_goals_and_no_synthetic_outside_branch(self):
         service = Planning(self.root)
@@ -222,7 +261,7 @@ class PlanContinuations(unittest.TestCase):
         with patch.object(Gantt, "view", return_value=raw):
             first = self.read("view", 4000, id="p", limit=3, include_objectives=False)
             self.assertEqual(first["nextOffset"], 3)
-            args = {"action": "view", "id": "p", "offset": first["nextOffset"], "max_chars": 1000}
+            args = {"action": "view", "id": "p", "compact": True, "offset": first["nextOffset"], "max_chars": 1000}
             response = self.server.call_tool("plan_read", args)
             self.assertTrue(response["isError"])
             self.assertIn("max_chars", response["content"][0]["text"])

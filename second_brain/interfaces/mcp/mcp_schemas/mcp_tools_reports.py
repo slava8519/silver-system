@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .mcp_tools_common import compact_option
+
 
 def tool_report_manage() -> dict[str, Any]:
     return {
@@ -51,7 +53,7 @@ def tool_report_manage() -> dict[str, Any]:
                 "previous": {"type": "string"},
                 "save": {"type": "boolean", "default": False},
                 "warnings_only": {"type": "boolean", "default": False},
-                "compact": {"type": "boolean", "default": False, "description": "Return compact period_events without duplicate items/groups or raw source quotes."},
+                "compact": compact_option("omit duplicate items and raw source quotes in period_events."),
                 "include_quotes": {"type": "boolean", "description": "For period_events return full groups with sources, without duplicating items. Overrides compact."},
                 "language": {"type": "string", "enum": ["ru", "en"]},
                 "request_id": {"type": "string"},
@@ -103,7 +105,7 @@ def tool_report_read() -> dict[str, Any]:
                 "gantt_url": {"type": "string", "description": "Optional Gantt link for weekly_review."},
                 "previous": {"type": "string"},
                 "warnings_only": {"type": "boolean", "default": False},
-                "compact": {"type": "boolean", "default": True, "description": "Return compact period_events without duplicate items/groups or raw source quotes (default true; pass false for full payload)."},
+                "compact": compact_option("omit duplicate items and raw source quotes in period_events."),
                 "include_quotes": {"type": "boolean", "description": "For period_events return full groups with sources, without duplicating items. Overrides compact."},
                 "language": {"type": "string", "enum": ["ru", "en"]},
                 "match": {"type": "string"},

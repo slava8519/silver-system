@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .mcp_tools_common import compact_option
+
 
 def _plan_list_options() -> dict[str, Any]:
     return {
@@ -55,7 +57,7 @@ def tool_project_updates() -> dict[str, Any]:
                 "apply": {"type": "string"},
                 "auto_archive": {"type": "boolean", "default": False},
                 "reviewed_links": {"type": ["object", "array"]},
-                "compact": {"type": "boolean", "default": False, "description": "Return compact citations without raw quote bloat on action='read'."},
+                "compact": compact_option("shorten citations on action='read'."),
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                 "offset": {"type": "integer", "minimum": 0},
             },
@@ -138,8 +140,8 @@ def tool_plan_gantt() -> dict[str, Any]:
                 "objective_id": {"type": "string"},
                 "result_id": {"type": "string"},
                 "objectives_offset": {"type": "integer", "minimum": 0, "description": "View goals only, starting at nextObjectivesOffset. Task pages use offset independently."},
-                "include_objectives": {"type": "boolean", "description": "For 'view' with compact=true: include objectives tree (default true on offset=0, false on later pages)."},
-                "compact": {"type": "boolean", "default": False, "description": "Return compact, byte-budgeted payloads for view/feedback/work_suggestions/unpackaged_activity."},
+                "include_objectives": {"type": "boolean", "description": "For 'view': include objectives tree (default true on offset=0, false on later pages)."},
+                "compact": compact_option("reduce plan and Gantt responses."),
                 "max_chars": {"type": "integer", "minimum": 1000, "maximum": 40000, "description": "UTF-8 byte budget (default ~8800 B when compact=true)."},
                 "parent_id": {"type": ["string", "null"]},
                 "kind": {"type": "string", "enum": ["task", "key_result", "objective", "group", "project"]},
@@ -252,7 +254,7 @@ def tool_task_manage() -> dict[str, Any]:
                 "candidates": {"type": "boolean", "default": False},
                 "request_id": {"type": "string"},
                 "match": {"type": "string"},
-                "compact": {"type": "boolean", "default": False, "description": "Return compact, byte-budgeted task show/list/readiness payloads."},
+                "compact": compact_option("reduce task show/list/readiness responses."),
                 "max_chars": {"type": "integer", "minimum": 1000, "maximum": 40000, "description": "UTF-8 byte budget (default ~8800 B when compact=true)."},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                 "offset": {"type": "integer", "minimum": 0},
@@ -311,7 +313,7 @@ def tool_okr_manage() -> dict[str, Any]:
                 "result_id": {"type": "string"},
                 "task_id": {"type": "string"},
                 "task_ids": {"type": "array", "items": {"type": "string"}},
-                "compact": {"type": "boolean", "default": False},
+                "compact": compact_option("reduce OKR board/show and analytics responses."),
                 "max_chars": {"type": "integer", "minimum": 1000, "maximum": 40000},
                 "project_id": {"type": "string"},
                 "criterion_id": {"type": "string"},
@@ -449,8 +451,8 @@ def tool_plan_read() -> dict[str, Any]:
                 "forecast": {"type": "string"},
                 "review_on": {"type": "string"},
                 "candidates": {"type": "boolean", "default": False},
-                "compact": {"type": "boolean", "default": True, "description": "Return compact, byte-budgeted payloads (default true, <=8800 B; false preserves full fields, filters and explicit limits. For suggestions and offplan use nextOffset across all lists)."},
-                "max_chars": {"type": "integer", "minimum": 1000, "maximum": 40000, "description": "UTF-8 byte budget for view/tree/feedback/task_show/task_history/task_readiness/work_suggestions/offplan_gantt/unpackaged_activity (default ~8800 B)."},
+                "compact": compact_option("reduce plan, Gantt, task and update responses. For paged suggestions and offplan use nextOffset across all lists."),
+                "max_chars": {"type": "integer", "minimum": 1000, "maximum": 40000, "description": "UTF-8 byte budget for paged reads including project_gantt. Default 8800 for compact pages. Summary, task_history, metrics, outcomes and report also use 8800 in full mode."},
                 "match": {"type": "string"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                 "offset": {"type": "integer", "minimum": 0},
@@ -490,8 +492,8 @@ def tool_okr_read() -> dict[str, Any]:
                 "details": _progress_details(),
                 "section": {"type": "string", "enum": ["tasks", "history", "criteria", "projects"]},
                 "history": {"type": "string", "enum": ["measurements", "baselines", "targets", "resolutions"]},
-                "compact": {"type": "boolean", "default": True, "description": "Return compact OKR board/show/analytics payloads (default true; false preserves full fields, filters and explicit limits. For suggestions and offplan use nextOffset across all lists)."},
-                "max_chars": {"type": "integer", "minimum": 1000, "maximum": 40000, "description": "UTF-8 byte budget for progress details/work_suggestions/unpackaged_activity (default ~8800 B)."},
+                "compact": compact_option("reduce OKR board/show and analytics responses."),
+                "max_chars": {"type": "integer", "minimum": 1000, "maximum": 40000, "description": "UTF-8 byte budget for progress details/work_suggestions/unpackaged_activity (default 8800 when compact=true)."},
                 "match": {"type": "string"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                 "offset": {"type": "integer", "minimum": 0},

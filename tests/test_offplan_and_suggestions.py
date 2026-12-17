@@ -94,7 +94,7 @@ class OffplanGanttAndSuggestionsTests(unittest.TestCase):
         self.assertIsNone(with_done[done["id"]]["start"])
         self.assertIsNone(with_done[done["id"]]["end"])
         self.assertIsNone(with_done[done["id"]]["progress"]["value"])
-        compact = self._mcp("plan_read", {"action": "offplan_gantt"})
+        compact = self._mcp("plan_read", {"action": "offplan_gantt", "compact": True})
         self.assertEqual(compact["standaloneResults"][0]["taskIds"], [task["id"]])
 
         mixed = svc.create("Показ на выезде", direction=self.dir_it, objective="Демонстрация", task_ids=[task["id"]])

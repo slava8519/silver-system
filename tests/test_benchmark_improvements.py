@@ -136,18 +136,22 @@ class BenchmarkImprovementsTests(unittest.TestCase):
         kr = kr_svc.create("PostgreSQL держит пик", objective_id=goal["id"], target=100, unit="%", task_ids=[t1["id"]])
 
         # Auto-selected single active plan in MCP okr_read/plan_read AND CLI okr-plan/okr-progress/plan-readiness/plan-show
-        board_compact = self._mcp("okr_read", {"action": "board"})
+        board_compact = self._mcp("okr_read", {"action": "board", "compact": True})
         self.assertEqual(board_compact["plan"]["id"], active_plan["id"])
         self.assertTrue(board_compact["compact"])
         board_full = self._mcp("okr_read", {"action": "board", "compact": False})
+        self.assertEqual(self._mcp("okr_read", {"action": "board"}), board_full)
         self.assertLess(
             len(json.dumps(board_compact, ensure_ascii=False, separators=(",", ":")).encode()),
             len(json.dumps(board_full, ensure_ascii=False, separators=(",", ":")).encode()),
         )
 
-        view_compact = self._mcp("plan_read", {"action": "view"})
+        view_compact = self._mcp("plan_read", {"action": "view", "compact": True})
         self.assertEqual(view_compact["id"], active_plan["id"])
         self.assertTrue(view_compact["compact"])
+        view = self._mcp("plan_read", {"action": "view"})
+        self.assertEqual(view, self._mcp("plan_read", {"action": "view", "compact": False}))
+        self.assertFalse(view.get("compact"))
         prog = self._mcp("okr_read", {"action": "progress"})
         self.assertEqual(prog["id"], active_plan["id"])
         tree = self._mcp("plan_read", {"action": "tree"})
@@ -184,23 +188,31 @@ class BenchmarkImprovementsTests(unittest.TestCase):
         )
 
         # unpackaged_activity works WITHOUT start/end!
-        unp = self._mcp("plan_read", {"action": "unpackaged_activity", "direction": self.dir_it})
+        unp = self._mcp("plan_read", {"action": "unpackaged_activity", "direction": self.dir_it, "compact": True})
         self.assertGreaterEqual(unp["summary"]["directionEvents"], 1)
         # Compact sources omit full verbatim quote
         self.assertNotIn("quote", unp["items"][0]["sources"][0])
         unp_full = self._mcp("plan_read", {"action": "unpackaged_activity", "direction": self.dir_it, "compact": False})
         self.assertIn("quote", unp_full["items"][0]["sources"][0])
+        for tool in ("okr_read", "plan_read"):
+            query = {"action": "unpackaged_activity", "direction": self.dir_it}
+            self.assertEqual(self._mcp(tool, query), unp_full)
+            response = self.srv.call_tool(tool, dict(query, max_chars=1000))
+            self.assertTrue(response["isError"])
+            self.assertIn("max_chars", response["content"][0]["text"])
 
         # CLI unpackaged-activity without --start/--end works too
         cli_unp = json.loads(self._cli("unpackaged-activity", "--direction", self.dir_it).stdout)
         self.assertEqual(cli_unp["summary"]["directionEvents"], unp["summary"]["directionEvents"])
 
         # period_events compact drops duplicate items[] and shrinks source quotes dramatically
-        pe_comp = self._mcp("report_read", {"action": "period_events", "start": "2026-10-01", "end": "2026-10-31"})
+        period = {"action": "period_events", "start": "2026-10-01", "end": "2026-10-31"}
+        pe_comp = self._mcp("report_read", dict(period, compact=True))
         self.assertNotIn("items", pe_comp)
         self.assertIn("groups", pe_comp)
         self.assertNotIn("quote", pe_comp["groups"][0]["events"][0]["sources"][0])
-        pe_full = self._mcp("report_read", {"action": "period_events", "start": "2026-10-01", "end": "2026-10-31", "compact": False})
+        pe_full = self._mcp("report_read", dict(period, compact=False))
+        self.assertEqual(self._mcp("report_read", period), pe_full)
         self.assertIn("items", pe_full)
         self.assertIn("quote", pe_full["groups"][0]["events"][0]["sources"][0])
         self.assertLess(
@@ -209,13 +221,15 @@ class BenchmarkImprovementsTests(unittest.TestCase):
         )
 
         # project_updates compact via plan_read preserves revision but strips giant source quote/ref/section
-        pu_comp = self._mcp("plan_read", {"action": "project_updates", "id": self.dir_it})
-        self.assertTrue(pu_comp.get("revision"))
+        pu_comp = self._mcp("plan_read", {"action": "project_updates", "id": self.dir_it, "compact": True})
+        pu_full = self._mcp("plan_read", {"action": "project_updates", "id": self.dir_it})
+        self.assertIn("quote", pu_full["events"][0]["sources"][0])
+        self.assertEqual(pu_comp["revision"], pu_full["revision"])
         self.assertNotIn("quote", pu_comp["events"][0]["sources"][0])
         self.assertNotIn("section", pu_comp["events"][0]["sources"][0])
 
         # vault_search compact centers snippet around query match and caps length around ~300 chars
-        vs_comp = self._mcp("vault_search", {"query": "УНИКАЛЬНЫЙМАРКЕР2026"})
+        vs_comp = self._mcp("vault_search", {"query": "УНИКАЛЬНЫЙМАРКЕР2026", "compact": True})
         self.assertEqual(len(vs_comp["items"]), 1)
         snippet = vs_comp["items"][0]["text"]
         self.assertIn("УНИКАЛЬНЫЙМАРКЕР2026", snippet)

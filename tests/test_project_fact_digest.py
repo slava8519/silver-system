@@ -137,7 +137,7 @@ class ProjectFactDigestTests(Stage3AnalyticsFixture):
 
         with patch.object(storage, "iter_records", reversed_records):
             self.assertEqual(period_events(self.root, **args), normal)
-        query = dict(action="unpackaged_activity", **args)
+        query = dict(action="unpackaged_activity", compact=True, **args)
         for tool in ("okr_read", "plan_read"):
             activity = self._mcp(tool, query)
             self.assertEqual(activity["summary"]["unlinkedProjectEvents"], 1)

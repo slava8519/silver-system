@@ -58,7 +58,7 @@ def compact_search_response(
     page: dict[str, Any],
     query: str,
     *,
-    compact: bool = True,
+    compact: bool = False,
     max_chars: int | None = None,
     warnings: list[Any] | None = None,
     owner_context_payload: dict[str, Any] | None = None,
@@ -232,7 +232,7 @@ def apply_read_lines_budget(
 def compact_org_sync_response(
     payload: dict[str, Any],
     *,
-    compact: bool = True,
+    compact: bool = False,
     max_items: int = 12,
     max_chars: int = DEFAULT_READ_LINES_MAX_CHARS,
 ) -> dict[str, Any]:

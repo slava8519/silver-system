@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .mcp_tools_common import compact_option
+
 
 def tool_people_manage() -> dict[str, Any]:
     return {
@@ -82,11 +84,11 @@ def tool_people_manage() -> dict[str, Any]:
                 "end": {"type": "string"},
                 "personal": {"type": "boolean", "default": False},
                 "history": {"type": "boolean", "default": False},
-                "compact": {"type": "boolean", "default": True, "description": "Return compact citations without raw quote bloat (default true; pass false for full payload)."},
+                "compact": compact_option("shorten org_tree, org_chain, review_packet and large org_sync results."),
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                 "offset": {"type": "integer", "minimum": 0},
                 "max_chars": {"type": "integer", "minimum": 1000, "maximum": 40000,
-                              "description": "UTF-8 byte budget for review_packet."},
+                              "description": "UTF-8 byte budget for review_packet (default 12000 in both modes)."},
             },
             "required": ["action"],
         },
@@ -139,11 +141,11 @@ def tool_people_read() -> dict[str, Any]:
                 "end": {"type": "string"},
                 "personal": {"type": "boolean", "default": False},
                 "history": {"type": "boolean", "default": False},
-                "compact": {"type": "boolean", "default": True, "description": "Return compact citations without raw quote bloat (default true; pass false for full payload)."},
+                "compact": compact_option("shorten org_tree, org_chain and review_packet."),
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                 "offset": {"type": "integer", "minimum": 0},
                 "max_chars": {"type": "integer", "minimum": 1000, "maximum": 40000,
-                              "description": "UTF-8 byte budget for review_packet."},
+                              "description": "UTF-8 byte budget for review_packet (default 12000 in both modes)."},
             },
             "required": ["action"],
         },

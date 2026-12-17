@@ -20,9 +20,11 @@ Call `plan_read(action="view", id=ID, limit=20)` for the plan membership and rev
 
 The same filters apply to `summary`. Use `--direction`, `--project`, `--objective` and `--result` with `plan-summary`. In `view`, `pageSize` counts tasks on this page and `itemsTotal` counts the entire selection.
 
-Use `offset=nextOffset` for more tasks. Objectives have an independent cursor. If the first page contains `nextObjectivesOffset`, pass it as `objectives_offset` with the same filters, even when the value is zero. This returns objectives only. With `compact=false` the response keeps full fields and respects explicit filters and limits.
+Use `offset=nextOffset` for more tasks. Objectives have an independent cursor. If the first page contains `nextObjectivesOffset`, pass it as `objectives_offset` with the same filters, even when the value is zero. This returns objectives only.
 
-Compact `work_suggestions`, `unpackaged_activity` and `offplan_gantt` responses use one `nextOffset` for all lists. When `tasksInItems=true`, read project tasks from `items`. Independent KRs appear in `standaloneResults`. Paged responses provide `projectCount` and `taskCount` for each KR. Use `okr_read` with its ID to inspect all links. The `max_chars` parameter limits UTF-8 JSON bytes. If a single entry exceeds the budget, raise the limit and retry at the same offset.
+Use `plan_read(action="project_gantt", id=ID, limit=20)` for a project timeline. Both `project_gantt` and `view` return full fields by default (`compact=false`). For a model with limited context, set `compact=true` to use shorter responses with a default budget of 8,800 bytes per page. Both modes respect explicit filters, `limit`, `offset` and `max_chars`. Summaries, task date histories and Gantt reports have separate budgets.
+
+Paged `work_suggestions`, `unpackaged_activity` and `offplan_gantt` responses use one `nextOffset` for all lists. When `tasksInItems=true`, read project tasks from `items`. Independent KRs appear in `standaloneResults`. Compact pages provide `projectCount` and `taskCount` for each KR. Use `okr_read` with its ID to inspect all links. The `max_chars` parameter limits UTF-8 JSON bytes. If a single entry exceeds the budget, raise the limit and retry at the same offset.
 
 ### Changing dates and checking their history
 

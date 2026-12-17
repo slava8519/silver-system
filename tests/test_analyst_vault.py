@@ -86,8 +86,13 @@ class AnalystVaultTests(unittest.TestCase):
             project = self.call("record_get", type="project", match=alias)["items"][0]
             self.assertIn(project["id"], shop)
             event = self.call("plan_read", action="project_updates", id=project["id"])["events"][0]
-            citation = {**event["sources"][0], "quote": event["text"]}
-            self.assertTrue(self.call("vault_inspect", action="verify_citations", citations=[citation])["allVerified"])
+            source = event["sources"][0]
+            self.assertEqual(source["quote"], event["text"])
+            # Full sources carry both forms. The verifier accepts one form per citation.
+            citations = [{key: source[key] for key in fields} for fields in (
+                ("path", "line", "quote"), ("id", "line", "ref", "quote"),
+            )]
+            self.assertTrue(self.call("vault_inspect", action="verify_citations", citations=citations)["allVerified"])
             self.assertIn("POST /orders", event["text"])
         other = self.call("record_get", type="project", match="Orbit")["items"][0]
         self.assertNotIn(other["id"], shop)
