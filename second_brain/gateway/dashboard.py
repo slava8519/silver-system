@@ -12,7 +12,7 @@ from typing import Any
 
 from ..core.api import ConflictError
 from . import catalog, ledger
-from .local_state import LOCAL, maintain_local
+from .local_state import LOCAL, maintain_local, local_current
 from .local_status import local_snapshot
 from .store import binding_current, device_upgrade, profile, transaction, vault_key
 
@@ -20,9 +20,14 @@ _CONFLICT = "Настройки подключений изменились ил
 _INVALID = "Проверьте источник, состояние и версию подключений."
 
 
-def _snapshot(db: sqlite3.Connection, manifest: dict[str, Any], revision: str) -> dict[str, Any]:
-    now = time.time()
-    ledger.maintain(db, now)
+def _snapshot(
+    db: sqlite3.Connection, manifest: dict[str, Any], revision: str, *, checked_at: float | None = None,
+) -> dict[str, Any]:
+    now = time.time() if checked_at is None else checked_at
+    if checked_at is None:
+        ledger.maintain(db, now)
+        if "local" in manifest:
+            maintain_local(db, now)
     paused = {row["source"] for row in db.execute("SELECT source FROM paused")}
     cooldown = {row["resource"]: math.ceil(row["until"] - now) for row in db.execute("SELECT * FROM breaker")}
     counts = {
@@ -63,20 +68,26 @@ def status(
 ) -> dict[str, Any]:
     """Keep the CLI's lock digest and the dashboard state in one vault-scoped snapshot."""
     try:
-        with transaction(home) as db:
-            vault, revision, manifest = profile(db)
-            current = previous_device is None and vault == vault_key(root)
-            if current or (include_active and device_upgrade(db, root, vault, previous_device)):
+        # Pure daily reads usually need no cleanup. If maintenance is due,
+        # recheck the profile and binding inside the new write transaction.
+        for read_only in (True, False):
+            with transaction(home, read_only=read_only) as db:
+                vault, revision, manifest = profile(db)
+                current = previous_device is None and vault == vault_key(root)
+                if not current and not (include_active and device_upgrade(db, root, vault, previous_device)):
+                    return {"configured": False}
                 bound = current and binding_current(db, vault)
-                if bound or include_active:
-                    report = _snapshot(db, manifest, revision)
-                    if include_active:
-                        report["active"] = manifest["revision"]
-                        if not bound:
-                            report["bindingRequired"] = True
-                    return report
-                if include_binding:
-                    return {"configured": False, "bindingRequired": True}
+                if not bound and not include_active:
+                    return {"configured": False, **({"bindingRequired": True} if include_binding else {})}
+                now = time.time()
+                if read_only and ("local" not in manifest or manifest["sources"] or not local_current(db, now)):
+                    continue
+                report = _snapshot(db, manifest, revision, checked_at=now if read_only else None)
+                if include_active:
+                    report["active"] = manifest["revision"]
+                    if not bound:
+                        report["bindingRequired"] = True
+                return report
     except FileNotFoundError:
         pass
     return {"configured": False}

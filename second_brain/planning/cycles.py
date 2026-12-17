@@ -25,6 +25,7 @@ from .cycle_snapshots import (
     closed_metadata as closed_metadata,
     frozen_rows as frozen_rows,
 )
+from .cycle_facts import freeze_event_links
 from .gantt_groups import GanttGroups
 from .gantt_report import freeze_report_edits
 from .report_months import freeze_report_events
@@ -49,6 +50,7 @@ class Cycles:
         journals = GanttGroups(self.planning.root).snapshot(entry)
         if journals:
             view["groupJournals"] = journals
+        view["eventLinks"] = freeze_event_links(self.planning, view["items"])
         view["reportEvents"] = freeze_report_events(self.planning.root, view, structure)
         view["reportEdits"] = freeze_report_edits(self.planning.root, plan["id"])
         return {**view, "okr": structure, "revision": snapshot_digest(["close-plan-okr", view, structure])}
@@ -59,6 +61,7 @@ class Cycles:
             if "includedProjects" in view:
                 view["includedProjectCount"] = len(view.pop("includedProjects"))
             view.pop("groupJournals", None)
+            view.pop("eventLinks", None)
             view.pop("reportEvents", None)
             view.pop("reportEdits", None)
             structure = view.pop("okr", None)
@@ -93,6 +96,7 @@ class Cycles:
             closed_at = instant.isoformat(timespec="microseconds")
             meta = {"version": 1, "id": plan_id, "title": plan["title"], "revision": revision,
                     "closedAt": closed_at, "closedDay": instant.astimezone().date().isoformat(),
+                    "eventLinks": preview["eventLinks"],
                     "okr": preview["okr"], "reportEvents": preview["reportEvents"], "reportEdits": preview["reportEdits"]}
             if preview.get("exclusions"):
                 meta["exclusions"] = preview["exclusions"]

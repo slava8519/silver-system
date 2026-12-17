@@ -62,28 +62,32 @@ def compute_window(
     start_line: int | None,
     window_size: int,
     overlap: int,
+    max_bytes: int | None = None,
 ) -> dict[str, Any]:
     total_lines = len(lines)
     win_start = start_line if start_line is not None else remaining_lines[0]
     if win_start > total_lines:
         raise ValueError(f"В файле только {total_lines} строк, запрошена строка {win_start}.")
     win_end = min(total_lines, win_start + window_size - 1)
-    window_review = [n for n in remaining_lines if win_start <= n <= win_end]
-    if start_line is None and not window_review:
-        win_start = remaining_lines[0]
-        win_end = min(total_lines, win_start + window_size - 1)
-        window_review = [n for n in remaining_lines if win_start <= n <= win_end]
-
     context_before = [
         {"n": n, "text": lines[n - 1]}
         for n in range(max(1, win_start - overlap), win_start)
         if lines[n - 1].strip()
     ]
-    window_lines = [
-        {"n": n, "text": lines[n - 1]}
-        for n in range(win_start, win_end + 1)
-        if lines[n - 1].strip()
-    ]
+    window_lines = []
+    lower_bound = 0
+    for n in range(win_start, win_end + 1):
+        text = lines[n - 1]
+        if not text.strip():
+            continue
+        window_lines.append({"n": n, "text": text})
+        # Stop collecting candidates once even the unescaped rows must overflow.
+        # The exact fit, including the catalog and cursor, follows separately.
+        lower_bound += len('{"n":1,"text":""}') + len(text)
+        if max_bytes is not None and lower_bound > max_bytes:
+            win_end = n
+            break
+    window_review = [n for n in remaining_lines if win_start <= n <= win_end]
     chunk_norm = soft_norm(" ".join(str(row["text"]) for row in (*context_before, *window_lines)))
     remaining_after = [n for n in remaining_lines if not win_start <= n <= win_end]
     return {
@@ -455,6 +459,8 @@ def _expand_single_action(
     anchor_mismatches: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     kind = raw_action.get("kind")
+    if "same_as" in raw_action and kind != "context":
+        raise ValueError("Для подтверждения same_as укажите отдельное действие context.")
     if (kind not in ("direction_event", "direction_desk", "project_event")
             and (raw_action.get("reported_on") is not None or raw_action.get("reported_basis") is not None)):
         raise ValueError("Укажите дату сообщения для отдельного события или пункта «На столе» без same_as.")

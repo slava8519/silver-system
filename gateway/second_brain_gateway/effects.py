@@ -14,7 +14,7 @@ from .policy import digest
 
 Json = dict[str, Any]
 # Hash of the complete direct tools/list, including field types, defaults and descriptions.
-CONTRACT = "bf1b605b237abde8522f28579e8c0f2f8cfbcac5c328cfdea8e262cbac5d89a1"
+CONTRACT = "a57bf7581ba94cacc4da74f25e3f0285d0ae48d00e71829fb257e332ff2a60f8"
 _BASIC = {"vault_overview": "read", "vault_search": "read", "read_lines": "read",
           "record_get": "read", "open_web": "web"}
 _PEOPLE = "list show teams team_show org_tree org_chain evidence review_packet"
@@ -110,6 +110,18 @@ def classify(name: str, args: Json) -> str:
     return "write" if _mutates(name, action, args) else "read"
 
 
+def _required(args: Json, *fields: str) -> None:
+    for field in fields:
+        value = args.get(field)
+        if not isinstance(value, str) or not value.strip():
+            raise InputError("missing_field", field, code="schema")
+
+
+def _target(args: Json, *keys: str) -> None:
+    if not any(isinstance(args.get(key), str) and args[key].strip() for key in keys):
+        raise InputError("missing_field", "id", code="schema")
+
+
 def requires_approval(name: str, args: Json) -> bool:
     """Only for writes. Model-provided authorship and consent flags are untrusted."""
     action = args.get("action")
@@ -121,12 +133,32 @@ def requires_approval(name: str, args: Json) -> bool:
         revision = args.get("revision")
         if not isinstance(revision, str) or not revision.strip():
             raise ValueError("revision_required")
+        if action == "close_apply":
+            _target(args, "id", "plan_id")
+        elif action == "criterion_resolve":
+            _target(args, "id", "result_id")
+            _required(args, "criterion_id", "resolution", "date")
+        elif action == "set_resolution":
+            _target(args, "id", "task_id", "project")
+            _required(args, "resolution")
+        # A cascade must already match a successful, target-specific preview.
         return True
     if name == "record_lifecycle" and (action in ("delete", "merge_people") or args.get("force")):
+        if action == "merge_people":
+            _required(args, "keep_id", "keep_revision", "merge_id", "merge_revision")
+        else:
+            _required(args, "id", "revision")
+            if action == "rename":
+                _required(args, "new_title")
         return True
     if name == "inbox_manage" and action == "capture_file":
+        _required(args, "file_path")
         return True
     if name == "people_manage" and action == "org_sync":
+        if args.get("dry_run") is False:
+            _required(args, "plan_hash")
+        if "payload_path" in args:
+            _required(args, "payload_path")
         return True
     return bool(args.get("actor") == "manual" or args.get("owner_confirmed")
                 or args.get("accepted_manual_revision") or args.get("reviewed_unavailable"))

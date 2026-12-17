@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .accounting import EVENTS, HISTORY
-from .local_state import LOCAL, MAX_CONFIRMATIONS, maintain_local
+from .local_state import LOCAL, MAX_CONFIRMATIONS
 
 
 def _time(stamp: float) -> str:
@@ -25,36 +25,36 @@ def _event(row: sqlite3.Row) -> dict[str, Any]:
 def _operations(db: sqlite3.Connection, after: float) -> list[dict[str, Any]]:
     """One row per fixed tool, class and mode. Never materialize the full history in Python."""
     rows = db.execute(
-        """WITH attempts AS (
-            SELECT tool, effect, mode, started, ended, outcome FROM local_operations WHERE started>?
+        """WITH totals AS (
+            SELECT tool, effect, mode, outcome, COUNT(*) AS n
+            FROM local_operations WHERE started>? GROUP BY tool,effect,mode,outcome
             UNION ALL
-            SELECT tool, effect, mode, at, at, 'allowed' FROM local_admissions WHERE at>?
-        ), ranked AS (
-            SELECT tool, effect, mode, outcome, (ended-started)*1000 AS ms,
-                   ROW_NUMBER() OVER (PARTITION BY tool, effect, mode, outcome ORDER BY ended-started) AS rank
-            FROM attempts
+            SELECT tool, effect, mode, 'allowed', COUNT(*)
+            FROM local_admissions WHERE at>? GROUP BY tool,effect,mode
         ), summary AS (
             SELECT tool, effect, mode,
-                   SUM(outcome='allowed') AS allowed, SUM(outcome NOT IN ('allowed','denied')) AS sent,
-                   SUM(outcome='ok') AS completed, SUM(outcome='denied') AS denied,
-                   SUM(outcome='refused') AS refused, SUM(outcome='error') AS errors,
-                   SUM(outcome='unknown') AS unknown, SUM(outcome='sent') AS pending,
-                   SUM(outcome='reviewed') AS reviewed
-            FROM ranked GROUP BY tool,effect,mode
+                   SUM(n*(outcome='allowed')) AS allowed, SUM(n*(outcome NOT IN ('allowed','denied'))) AS sent,
+                   SUM(n*(outcome='ok')) AS completed, SUM(n*(outcome='denied')) AS denied,
+                   SUM(n*(outcome='refused')) AS refused, SUM(n*(outcome='error')) AS errors,
+                   SUM(n*(outcome='unknown')) AS unknown, SUM(n*(outcome='sent')) AS pending,
+                   SUM(n*(outcome='reviewed')) AS reviewed
+            FROM totals GROUP BY tool,effect,mode
+        ), ranked AS (
+            SELECT tool, effect, mode, (ended-started)*1000 AS ms,
+                   ROW_NUMBER() OVER (PARTITION BY tool, effect, mode ORDER BY ended-started) AS rank
+            FROM local_operations WHERE started>? AND outcome='ok'
         )
         SELECT s.*, CASE WHEN completed>=20 THEN MAX(0,CAST(ROUND(r.ms) AS INTEGER)) END AS p95Ms
         FROM summary AS s LEFT JOIN ranked AS r
-        ON r.tool=s.tool AND r.effect=s.effect AND r.mode=s.mode AND r.outcome='ok'
-            AND r.rank=(s.completed*95+99)/100
+        ON r.tool=s.tool AND r.effect=s.effect AND r.mode=s.mode AND r.rank=(s.completed*95+99)/100
         ORDER BY s.mode,s.effect,s.tool""",
-        (after, after),
+        (after, after, after),
     )
     return [dict(row) for row in rows]
 
 
 def local_snapshot(db: sqlite3.Connection, revision: str, now: float) -> dict[str, Any]:
     """Describe usage over the last day, with live sessions only for the current snapshot."""
-    maintain_local(db, now)
     sessions = dict(db.execute(
         "SELECT mode,COUNT(*) FROM local_sessions WHERE revision=? GROUP BY mode", (revision,),
     ))

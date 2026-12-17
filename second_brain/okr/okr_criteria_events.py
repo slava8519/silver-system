@@ -12,7 +12,7 @@ import uuid
 
 from ..core import evidence, state_store, storage
 from .okr_core import (check_observation_date, check_quote, dated_observation, measured_date,
-                       parse_number, require_line)
+                       parse_number, require_line, verify_observation_source)
 
 Criteria = dict[str, dict[str, Any]]
 SourceLines = list[tuple[int, Any]]
@@ -85,7 +85,7 @@ def check_observation(
     root: Path, criterion: dict[str, Any], value: object, date: object, source: object,
 ) -> dict[str, Any]:
     value, date = _value(criterion, value), measured_date(date, observed=True)
-    checked, line = evidence.verify_source_line(root, source)
+    checked, line = verify_observation_source(root, source)
     _validate_observation(criterion, value, date, checked["quote"], line)
     return {"value": value, "date": date, "source": checked}
 
@@ -203,7 +203,7 @@ def replay_event(
             raise ValueError
         value = _value(criterion, event["value"])
         date = measured_date(event["date"])
-        source = evidence.linked_source(event["source"])
+        source = evidence.linked_source(event["source"], allow_originals=True)
         _validate_observation(criterion, value, date, source["quote"])
         ledger = criterion["baselineHistory" if action == "baseline" else "history"]
         ledger.append({"value": value, "date": date, "source": source})

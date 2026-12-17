@@ -8,7 +8,7 @@ import re
 from typing import Any, Iterator, Mapping, Sequence, Union
 
 from . import inbox, inbox_archive, inbox_core
-from ..core import state_store, storage
+from ..core import storage
 from ..people import api as people
 from .inbox_core import (
     DECISION_FIELDS,
@@ -20,13 +20,15 @@ from .inbox_core import (
     question_id,
 )
 from .routing import Routing
+from .intake_history import stage_shared_event, remember_projections
+from .linked_targets import needs_joint_write
 from .receipt_visibility import private_excerpts, private_source_lines, response_mask, visible_step
 from ..people.visibility_api import private_fact_lines
 
 
 Action = dict[str, Any]
 Journal = dict[str, dict[str, Any]]
-RevisionChain = dict[tuple[str, ...], str]
+RevisionChain = dict[tuple[str, str, str], str]
 Destination = tuple[Union[str, int], ...]
 
 
@@ -153,42 +155,7 @@ class Batch:
                 for _, jobs, questions, _ in self.receipts() for item in questions.values()]
 
     def _append(self, path: Path, digest: str, event: Mapping[str, Any], label: str = "") -> None:
-        previous = self.inbox.receipt_bytes(path, digest)
-        retiring_remainder = (
-            event["op"] == "begin"
-            and (event["job"] == INITIAL_JOB or inbox_core.parse_window_job(event["job"]) is not None)
-        )
-        if previous is None:
-            if event["op"] != "begin":
-                raise storage.ConflictError("Разбор удалён во время записи.")
-            relative = json.dumps(event["path"], ensure_ascii=False)
-            original = storage.markdown_link("Оригинал", self.root / event["source_path"], path.parent)
-            text = ('---\ntype: processed_source\nschema_version: 1\n'
-                    f'source_id: "{digest}"\ninbox_path: {relative}\n---\n\n# Разбор входящего\n\n{original}\n')
-        else:
-            text = previous.decode("utf-8")
-            if retiring_remainder and inbox_core.REMAINDER_MARKER in text:
-                # Publish the batch job and retire the manual selection in the same receipt write.
-                text = inbox.without_remainder(text)
-        existing_state = inbox_core.load_receipt_state(self.root, digest) or {}
-        events = list(existing_state.get("events", [])) if isinstance(existing_state.get("events"), list) else []
-        events.append(event)
-        domains: dict[str, object] = {"events": events}
-        if retiring_remainder and existing_state.get("remaining") is not None:
-            domains["remaining"] = None
-        s_path, s_before, s_after = state_store.prepare_domains(self.root, "receipt", digest, domains)
-        md_changed = previous is None or bool(label) or (retiring_remainder and inbox_core.REMAINDER_MARKER in (previous.decode("utf-8") if previous else ""))
-        tx: list[tuple[Path, bytes | None, bytes] | tuple[Path, bytes | None, bytes, Path | None]] = []
-        if md_changed:
-            newline = storage.header_newline(previous or b"")
-            if not text.endswith(("\n", "\r")):
-                text += newline
-            suffix = (newline + label + newline) if label else ""
-            content = (text + suffix).encode("utf-8")
-            tx.append((path, previous, content))
-        if s_after != s_before:
-            tx.append((s_path, s_before, s_after, path if md_changed else None))
-        storage.publish_transaction(self.root, tx)
+        self.inbox.append_review_locked(path, digest, [(event, label)])
 
     def resolve(self, identifier: str, clarification: str, *, revision: str | None = None) -> dict[str, Any]:
         digest = _identity(identifier)
@@ -337,7 +304,7 @@ class Batch:
                 raise storage.ConflictError("Эта строка не входит в оставшиеся для разбора. Перечитайте очередь.")
             if "skip" in action and (type(action["skip"]) is not bool or action["kind"] != "context"):
                 raise ValueError("Явный пропуск skip доступен только для контекста.")
-            if "same_as" in action and (question or action["kind"] != "context" or action.get("skip")
+            if "same_as" in action and (question and not question.get("retryable") or action["kind"] != "context" or action.get("skip")
                                         or action.get("personal") or action.get("visibility", "shared") != "shared"):
                 raise ValueError("Для второго подтверждения укажите общую строку context без уточнений.")
             if (action["kind"] not in ("direction_event", "direction_desk", "project_event")
@@ -397,9 +364,12 @@ class Batch:
 
     def _step(
         self, action: Action, source: dict[str, str], incoming: Path, raw: bytes | None,
-        chained: RevisionChain, question: Mapping[str, Any] | None,
+        chained: RevisionChain, question: Mapping[str, Any] | None, effects: list[tuple[Any, ...]],
     ) -> dict[str, Any]:
         kind = action["kind"]
+        shared = needs_joint_write(self.root, action)
+        if shared and kind == "context" and "same_as" in action:
+            return stage_shared_event(self.root, action, source, chained, effects)
         if kind == "transcript":
             return self._transcribe(source, action["text"])
         if kind in PROJECT_ACTIONS:
@@ -407,15 +377,18 @@ class Batch:
             project = action.get("project")
             if not isinstance(initial, str) or not isinstance(project, str):
                 raise ValueError("Нужны ID проекта и прочитанная версия карточки.")
-            key: tuple[str, ...] = (project, initial)
+            key = ("project", project, initial)
             effective = {**action, "expected_revision": chained.get(key, initial)}
             if kind == "project":
                 saved = self.routing.apply_project_locked(effective, source,
                                                           clarification=question.get("clarification") if question else None)
                 detail = {"field": action["field"], "value": action["value"]}
             else:
-                saved = self.routing.apply_project_event_locked(effective, source)
+                saved = (stage_shared_event(self.root, effective, source, chained, effects) if shared
+                         else self.routing.apply_project_event_locked(effective, source))
                 detail = {"eventId": saved["eventId"], "summaryStatus": saved["summaryStatus"], **saved.get("dateInfo", {})}
+                if shared:
+                    detail["projection"] = saved["projection"]
             return {"project": project, "path": saved["path"], **detail, "revision": saved["revision"],
                     "chain_revision": saved["chain_revision"], "initial_revision": initial}
         if kind in DIRECTION_ACTIONS:
@@ -432,8 +405,11 @@ class Batch:
                 )
                 detail = {"field": action["field"], "value": action["value"]}
             else:
-                saved = self.routing.apply_direction_event_locked(effective, source)
+                saved = (stage_shared_event(self.root, effective, source, chained, effects) if shared and kind == "direction_event"
+                         else self.routing.apply_direction_event_locked(effective, source))
                 detail = {"eventId": saved["eventId"], "summaryStatus": saved["summaryStatus"], **saved.get("dateInfo", {})}
+                if "projection" in saved:
+                    detail["projection"] = saved["projection"]
             return {"direction": direction, "path": saved["path"], **detail, "revision": saved["revision"],
                     "chain_revision": saved["chain_revision"], "initial_revision": initial}
         if kind == "person":
@@ -444,7 +420,7 @@ class Batch:
     def _result(job: Mapping[str, Any], source: Mapping[str, str], receipt: str) -> dict[str, Any]:
         steps = list(job["steps"].values())
         result = {"path": job["path"], "revision": source["id"], "source": source, "processedPath": receipt, "job": job["job"],
-                "applied": [s for s in steps if s["kind"] in DECISION_FIELDS],
+                "applied": [{k: v for k, v in s.items() if k != "projection"} for s in steps if s["kind"] in DECISION_FIELDS],
                 "triage": [s for s in steps if s["kind"] == "triage"],
                 "context": sum(s["kind"] == "context" for s in steps)}
         if any(a["kind"] == "context" and "same_as" in a for a in job["actions"]):
@@ -464,12 +440,14 @@ class Batch:
             result.update(retry=job["retry"], actor="ai")
         return result
 
+    @storage.header_indexes()
     def retry(self, identifier: str, actions: list[dict[str, Any]]) -> dict[str, Any]:
         """Retry one failed technical action with its fresh evidence; no owner answer is recorded."""
         digest = _identity(identifier)
         plan = {"path": "", "revision": digest, "actions": actions, "triage_id": identifier}
         return self._finish(self._apply(plan, retry=True))
 
+    @storage.header_indexes()
     def apply(self, plan: Mapping[str, Any]) -> dict[str, Any]:
         return self._finish(self._apply(plan))
 
@@ -484,12 +462,13 @@ class Batch:
 
     def _run_step(
         self, action: Action, source: dict[str, str], incoming: Path, raw: bytes | None,
-        chained: RevisionChain, owner_answer: Mapping[str, Any] | None,
+        chained: RevisionChain, owner_answer: Mapping[str, Any] | None, effects: list[tuple[Any, ...]],
     ) -> Action:
         base = {"kind": action["kind"], "line": action["line"], "quote": action["quote"]}
         try:
-            return {**base, **self._step(action, source, incoming, raw, chained, owner_answer)}
+            return {**base, **self._step(action, source, incoming, raw, chained, owner_answer, effects)}
         except (ValueError, FileNotFoundError) as error:
+            effects.clear()
             code = inbox_core.retry_code(action, str(error))
             return {**base, "kind": "triage", "reason": str(error),
                     **({"reasonCode": code, "retryable": True} if code else {})}
@@ -606,11 +585,19 @@ class Batch:
                 self._append(receipt, digest, event, label)
                 job = {**event, "steps": {}}
             chained: RevisionChain = {}
+            # Only these two actions leave all other files untouched. Flush their
+            # individual journal entries together before the next external effect.
+            pending: list[tuple[Mapping[str, Any], str]] = []
             for index, action in enumerate(job["actions"]):
+                receipt_only = window is not None and action["kind"] in ("context", "triage") and "same_as" not in action
+                if pending and not receipt_only:
+                    self.inbox.append_review_locked(receipt, digest, pending)
+                    pending.clear()
                 result = job["steps"].get(index)
                 if result is None:
                     owner_answer = None if job.get("retry") else questions.get(name)
-                    result = self._run_step(action, source, incoming, raw, chained, owner_answer)
+                    effects: list[tuple[Any, ...]] = []
+                    result = self._run_step(action, source, incoming, raw, chained, owner_answer, effects)
                     label = ""
                     if result["kind"] == "triage":
                         result.update(id=question_id(digest, name, index), path=job["path"],
@@ -628,13 +615,22 @@ class Batch:
                         label = f'- {link} · {field} · строка {result["line"]} — {storage.markdown_label(result["quote"])}'
                     elif result["kind"] == "transcript":
                         label = storage.markdown_link("Расшифровка для разбора", self.root / result["path"], receipt.parent)
-                    self._append(receipt, digest, {"op": "step", "job": name, "index": index,
-                                                  "result": result}, label)
+                    step = {"op": "step", "job": name, "index": index, "result": result}
+                    if receipt_only:
+                        pending.append((step, label))
+                    elif effects:
+                        self.inbox.append_review_locked(receipt, digest, [(step, label)], effects=effects)
+                    else:
+                        self._append(receipt, digest, step, label)
                     job["steps"][index] = result
                 if result["kind"] in PROJECT_ACTIONS:
-                    chained[(result["project"], result["initial_revision"])] = result["chain_revision"]
+                    chained[("project", result["project"], result["initial_revision"])] = result["chain_revision"]
                 elif result["kind"] in DIRECTION_ACTIONS:
                     chained[("direction", result["direction"], result["initial_revision"])] = result["chain_revision"]
+                if "projection" in result:
+                    remember_projections(chained, action, result)
+            if pending:
+                self.inbox.append_review_locked(receipt, digest, pending)
             if window is not None:
                 rem_after = sorted(n for n in available_remaining if not window[0] <= n <= window[1])
                 job["remaining"] = rem_after

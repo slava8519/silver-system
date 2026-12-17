@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
@@ -62,12 +63,16 @@ def _paths(root: Path, *, include_inputs: bool) -> Iterator[tuple[str, Path]]:
                 yield rel.as_posix(), path
 
 
-def snapshot(root: Path, stage: Path) -> tuple[Images, str]:
-    """Only public work cards, intake rules and evidence. Never copy client config or personal records."""
-    originals = {}
-    manifest = {}
+def _prepare(stage: Path) -> None:
     for folder in (*CARDS, "Inbox", "Sources/Originals", "Sources/Processed", "Notes", "Settings/Intake"):
         (stage / folder).mkdir(parents=True, exist_ok=True)
+
+
+def snapshot(root: Path, stage: Path) -> tuple[Images, str]:
+    """Full correction preview includes every eligible input in its fingerprint."""
+    originals = {}
+    manifest = {}
+    _prepare(stage)
     for name, path in _paths(root, include_inputs=True):
         raw = path.read_bytes()
         dest = stage / name
@@ -77,6 +82,79 @@ def snapshot(root: Path, stage: Path) -> tuple[Images, str]:
         if _writable(Path(name)):
             originals[name] = raw
     return originals, digest(encode([str(root), manifest]))
+
+
+_CARD_ID = re.compile(rb"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
+_Versions = dict[str, tuple[int, ...]]
+
+
+def _versions(root: Path) -> _Versions:
+    versions: _Versions = {}
+    for name, path in _paths(root, include_inputs=True):
+        stat = path.lstat()
+        versions[name] = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+    return versions
+
+
+def _unused_notes(root: Path, referenced: set[bytes]) -> set[str]:
+    """Omit only unambiguous managed notes. Keep moved cards and every ID collision."""
+    counts: Counter[str] = Counter()
+    candidates = {}
+    for path, header in storage.managed_headers(root):
+        try:
+            identifiers = [storage.parse_scalar(line[3:].decode()) for line in header.splitlines() if line.startswith(b"id:")]
+            counts.update(identifiers)
+            name = path.relative_to(root).as_posix()
+            if name.startswith("Notes/") and len(identifiers) == 1:
+                record, _ = storage.parse_record(path, header)
+                identifier = record["id"].encode()
+                if record["type"] == "note" and _CARD_ID.fullmatch(identifier) and identifier not in referenced:
+                    candidates[name] = record["id"]
+        except ValueError:
+            continue
+    return {name for name, key in candidates.items() if counts[key] == 1}
+
+
+def intake_snapshot(root: Path, stage: Path) -> tuple[Images, _Versions]:
+    """Stage intake under the lock, retaining all evidence named by the journal and prior state."""
+    _prepare(stage)
+    versions = _versions(root)
+    originals: Images = {}
+    referenced: set[bytes] = set()
+    notes = []
+    explicit_notes = False
+    for name in versions:
+        if name.startswith("Notes/"):
+            notes.append(name)
+            continue
+        raw = (root / name).read_bytes()
+        dest = stage / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(raw)
+        if _writable(Path(name)):
+            originals[name] = raw
+        # The begin record already contains every proposed source, including path-only
+        # references. Keep the whole folder for those and legacy inline citations.
+        if not name.startswith(("Sources/Originals/", "Sources/Extracted/")):
+            explicit_notes |= b"notes/" in raw.lower()
+            referenced.update(_CARD_ID.findall(raw))
+    skip = _unused_notes(root, referenced) if notes and not explicit_notes else set()
+    for name in notes:
+        if name not in skip:
+            dest = stage / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes((root / name).read_bytes())
+    return originals, versions
+
+
+def intake_rows(root: Path, stage: Path, original: Images, versions: _Versions) -> list[tuple[Any, ...]]:
+    """Also guard unchanged sources, rules, directory membership and metadata-only writes."""
+    updated = changes(stage, original)
+    rows = [(storage.inside_vault(root, file), original.get(file), raw) for file, raw in updated.items()]
+    pairs = paired_cards(original, updated)
+    if _versions(root) != versions:
+        raise storage.ConflictError("Записи изменились во время сверки. Проверьте версии и основания.")
+    return paired_rows(root, rows, pairs)
 
 
 def changes(stage: Path, originals: Images) -> Images:

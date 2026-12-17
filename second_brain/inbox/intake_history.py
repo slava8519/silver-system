@@ -5,19 +5,21 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Iterator
+from typing import Any, Iterator
 
-from ..core import storage
+from ..core import linked_facts, storage
 from .inbox import Inbox
+from .linked_targets import TARGET_FIELDS
 from .routing import Routing
 from .receipt_authors import clarification_authors
 from .receipt_routes import receipt_routes
 from .event_sources import event_sources, fragment_log, quotes_overlap, verify_event_visibility
 from .inbox_core import read_journal
 from ..project_records.api import load_entries_state, load_stream_card, verify_source
-from .recovery_store import Row, digest, encode, snapshot, changes, paired_cards, paired_rows, staged_visibility
+from .recovery_store import Row, digest, encode, intake_snapshot as snapshot, intake_rows, staged_visibility
 
 EVENTS = ("project_event", "direction_event", "direction_desk")
+_RevisionChain = dict[tuple[str, str, str], str]
 
 
 def required(data: Row, key: str) -> str:
@@ -52,8 +54,8 @@ def validated_targets(action: Row) -> list[Row]:
     if not isinstance(targets, list) or len(targets) > 50:
         raise ValueError("Укажите до 50 адресатов факта.")
     for target in targets:
-        if not isinstance(target, dict) or target.keys() - {"id", "kind", "text", "summary", "plan_id", "revision"}:
-            raise ValueError("Для адресата допустимы id, kind, text, summary, plan_id, revision.")
+        if not isinstance(target, dict) or target.keys() - TARGET_FIELDS:
+            raise ValueError("Для адресата допустимы id, kind, text, summary, plan_id, revision, project_quote.")
         for field in target:
             required(target, field)
         required(target, "id")
@@ -65,7 +67,26 @@ def _history_path(root: Path, source: str, job: str) -> Path:
     return storage.inside_vault(root, "Settings/State/history_links/" + digest(encode([source, job])) + ".json")
 
 
-def _evidence_location(root: Path, source: str, action: Row, cache: dict[str, list[Row]]) -> Row:
+def _read_history(path: Path, job: Row) -> Row:
+    """Expand new references and keep old or deferred full results intact."""
+    data: Row = json.loads(path.read_bytes())
+    if any("step" in item for item in data["items"]):
+        expected = [i for i, step in job["steps"].items()
+                    if "projection" in step or step["kind"] in EVENTS
+                    or step["kind"] == "context" and "same_as" in job["actions"][i]]
+        if not job["done"] or len(expected) != len(data["items"]):
+            raise storage.ConflictError("Проверьте число завершённых шагов разбора.")
+        for i, index in enumerate(expected):
+            item = data["items"][i]
+            if "step" in item:
+                projection = job["steps"][index].get("projection")
+                if type(item["step"]) is not int or item != {"step": index} or not isinstance(projection, dict):
+                    raise storage.ConflictError("Проверьте связь истории с завершённым шагом разбора.")
+                data["items"][i] = projection
+    return data
+
+
+def _evidence_location(root: Path, source: str, action: Row, cache: dict[str, list[Row]], entry: str | None) -> Row:
     card_id = action.get("project") or action["direction"]
     field = "desk" if action["kind"] == "direction_desk" else "event"
     try:
@@ -74,7 +95,8 @@ def _evidence_location(root: Path, source: str, action: Row, cache: dict[str, li
             _, _, card, _ = load_stream_card(root, card_id)
             _, rows, _ = parse_layout(card, root=root, strict=True)
             cache[card_id] = [row for row, _, _ in rows]
-        matches = [e for e in cache[card_id] if e["field"] == field and e["text"] == (action.get("text") or action["quote"])
+        matches = [e for e in cache[card_id] if (not entry or e.get("entryId") == entry) and e["field"] == field
+                   and e["text"] == (action.get("text") or action["quote"])
                    and any((r["id"], r["line"], r["quote"]) == (source, action["line"], action["quote"])
                            for r in e["sources"])]
         if len(matches) == 1 and matches[0].get("entryId"):
@@ -95,7 +117,7 @@ def evidence_rows(root: Path, source: str) -> Iterator[Row]:
     for name, job in jobs.items():
         path = _history_path(root, source, name)
         if path.is_file():
-            for item in json.loads(path.read_bytes())["items"]:
+            for item in _read_history(path, job)["items"]:
                 yield {"kind": "sync", **item}
         for action, step in completed_steps({name: job}):
             kind = step["kind"]
@@ -107,7 +129,7 @@ def evidence_rows(root: Path, source: str) -> Iterator[Row]:
                        "cardId": action.get("project") or action["direction"], "line": step["line"],
                        "initialDate": action.get("date"), "direction": action["direction"],
                        **({"initialReportedOn": action["reported_on"]} if action.get("reported_on") else {}),
-                       **_evidence_location(root, source, action, cache),
+                       **_evidence_location(root, source, action, cache, None if route else step.get("projection", {}).get("entryId")),
                        **({"previousCardId": route["previousCardId"]} if route else {})}
             elif kind in ("context", "triage"):
                 yield {"kind": kind, "line": step["line"], "answered": ":" in name and not name.startswith("window:"),
@@ -139,7 +161,13 @@ def _saved_fact(root: Path, source: str, action: Row, options: Row) -> Row:
     text = action.get("text") or action["quote"]
     field = "desk" if action["kind"] == "direction_desk" else "event"
     entries = load_entries_state(root, card)
-    matches = [(key, e) for key, e in entries.items() if e["field"] == field and e.get("textSnapshot") == text
+    fact_id = intake_fact_id(source, action)
+    links = linked_facts.bindings(root, card["type"], origin)
+    reserved = links.get(fact_id, {}).get("entry")
+    claimed = {value["entry"] for value in links.values()}
+    matches = [(key, e) for key, e in entries.items()
+               if (key == reserved if reserved else key not in claimed)
+               and e["field"] == field and e.get("textSnapshot") == text
                and any((r["id"], r["line"], r["quote"]) == (source, action["line"], action["quote"])
                        for r in e["sources"])]
     if len(matches) != 1:
@@ -149,7 +177,7 @@ def _saved_fact(root: Path, source: str, action: Row, options: Row) -> Row:
         raise storage.ConflictError("Событие разделено. Укажите отдельный факт вместо исходной записи.")
     refs = [dict(verify_source(root, ref)) for ref in entry["sources"]]
     verify_event_visibility(root, refs)
-    return {"fact_id": intake_fact_id(source, action), "text": text, "date": entry.get("date"),
+    return {"fact_id": fact_id, "text": text, "date": entry.get("date"),
             "date_basis": entry.get("dateEvidence"), "sources": refs, "targets": validated_targets(options),
             "reported_on": entry.get("reportedOn"), "reported_basis": entry.get("reportedEvidence"),
             "origin_id": origin, "origin_entry_id": entry_id, "direction": action["direction"]}
@@ -157,6 +185,9 @@ def _saved_fact(root: Path, source: str, action: Row, options: Row) -> Row:
 
 def project_step(root: Path, source: str, action: Row, step: Row, override: Row | None = None) -> Row:
     fact = _saved_fact(root, source, action, override if override is not None else action)
+    # Only the initial projection may reserve a key just because it is present.
+    # A verified move attests the new entry in the receipt without editing its card.
+    fact["keyed"] = override is None and "fact_key" in action
     fact["recovering"] = override is not None
     result = project_fact(root, fact)
     for card in result["items"]:
@@ -172,7 +203,7 @@ def _current_destination(root: Path, source: str, event: str, recorded: Row) -> 
     return recorded
 
 
-def _corroborate(root: Path, source: str, options: Row) -> Row:
+def _corroborate(root: Path, source: str, options: Row, chain: _RevisionChain | None = None) -> Row:
     reference = options["same_as"]
     if options.get("reported_on") is not None or options.get("reported_basis") is not None:
         raise ValueError("Для даты отдельного сообщения нужна собственная запись без same_as.")
@@ -182,43 +213,126 @@ def _corroborate(root: Path, source: str, options: Row) -> Row:
     direction = required(options, "direction")
     if prior == source or options.get("visibility", "shared") != "shared":
         raise ValueError("Требуется общая цитата отдельного оригинала.")
-    saved = [(a, s) for a, s in completed_steps(journal(root, prior))
-             if s["kind"] in ("project_event", "direction_event") and s["eventId"] == event]
+    jobs = journal(root, prior)
+    saved = [(name, a) for name, job in jobs.items()
+             for a, s in completed_steps({name: job}) if s["kind"] in EVENTS and s["eventId"] == event]
     if len(saved) != 1:
         raise storage.ConflictError("Не найдено однозначное событие этого направления.")
-    original = _current_destination(root, prior, event, saved[0][0])
+    job_name, recorded = saved[0]
+    original = _current_destination(root, prior, event, recorded)
     if original["direction"] != direction:
         raise storage.ConflictError("Не найдено однозначное событие этого направления.")
+    desk = original["kind"] == "direction_desk"
+    if desk and original.get("project"):
+        raise storage.ConflictError("Проверьте назначение перенесённого пункта «На столе».")
     fact = _saved_fact(root, prior, original, options)
-    _, _, card, _ = load_stream_card(root, fact["origin_id"])
-    if required(options, "expected_revision") != card["revision"] and not any(
+    if desk:
+        # A newly opened question can have the same wording and citation as a closed one.
+        path = _history_path(root, prior, job_name)
+        history = _read_history(path, jobs[job_name])["items"] if path.is_file() else []
+        if [row.get("entryId") for row in history if row.get("eventId") == event] != [fact["origin_entry_id"]]:
+            raise storage.ConflictError("Сверьте ID открытого пункта «На столе» с исходной квитанцией.")
+    origin = fact["origin_id"]
+    kind = "project" if original.get("project") else "direction"
+    initial = required(options, "expected_revision")
+    key = (kind, origin, initial)
+    expected = chain.get(key, initial) if chain is not None else initial
+    _, _, card, _ = load_stream_card(root, origin)
+    if expected != card["revision"] and not any(
         ref["id"] == source and ref["line"] == options["line"] and ref["quote"] == options["quote"]
         for ref in fact["sources"]
     ):
         raise storage.ConflictError("Карточка изменилась. Перечитайте прежнее событие.")
     routing = Routing(root)
     rule = routing.rule(routing.direction(direction))
-    kind = "project" if original.get("project") else "direction"
+    permission = "desk" if desk else "event"
     if ("rule_revision" not in options or options["rule_revision"] != rule["revision"]
-            or "event" not in rule[kind + "_fields"]):
+            or permission not in rule[kind + "_fields"]):
         raise storage.ConflictError("Сверьте правило направления для нового подтверждения.")
     refs, _ = event_sources(root, {"id": source}, options)
     if options.get("date") and options["date"] != fact["date"]:
         raise storage.ConflictError("Даты не совпадают. Сначала уточните дату прежней записи.")
     # Verify the original entry before allowing attribution to any other card.
     project_fact(root, {**fact, "targets": []})
-    origin = fact.pop("origin_id")
-    if kind == "project":
-        fact["corroborating_project_id"] = origin
-    fact.pop("origin_entry_id")
-    if any(t["id"] == origin for t in fact["targets"]):
-        raise ValueError("Исходная карточка добавляется автоматически.")
-    fact["targets"].append({"kind": kind, "id": origin, "revision": required(options, "expected_revision")})
+    entry = fact["origin_entry_id"]
+    # A redundant address can only confirm the previously verified destination.
+    explicit = [t for t in fact["targets"] if t["id"] == origin]
+    if explicit and explicit != [{"kind": kind, "id": origin, "revision": initial}]:
+        raise ValueError("Исходная карточка добавляется автоматически. Уберите её из targets.")
+    fact["targets"] = [t for t in fact["targets"] if t["id"] != origin]
+    if desk:
+        # A desk item is an open question. Keep its exact ID as the only destination.
+        if fact["targets"]:
+            raise ValueError("Для подтверждения пункта «На столе» оставьте только исходное направление.")
+    else:
+        fact.pop("origin_id")
+        fact.pop("origin_entry_id")
+        if kind == "project":
+            fact["corroborating_project_id"] = origin
+    fact["targets"].append({"kind": kind, "id": origin, "revision": expected})
     fact["same_as"] = True
     for ref in refs:
         if not any(all(s[k] == ref[k] for k in ("id", "line", "quote")) for s in fact["sources"]):
             fact["sources"].append(ref)
-    return {**project_fact(root, fact), "eventId": event, "line": options["line"], "sameAs": reference}
+    result = project_fact(root, fact)
+    if chain is not None and expected == card["revision"]:
+        for item in result["items"]:
+            if (item["kind"] == kind and item["id"] == origin and item["history"] == "existing"
+                    and item.get("entry_id") == entry and item.get("sources_added", 0) > 0):
+                chain[key] = item["revision"]
+    return {**result, "eventId": event, "line": options["line"], "sameAs": reference}
+
+
+def remember_projections(chain: _RevisionChain, action: Row, result: Row) -> None:
+    """Only carry forward changes acknowledged by the journal of this batch."""
+    versions = {(t["kind"], t["id"]): t.get("revision") for t in action.get("targets", [])}
+    for item in result["projection"]["items"]:
+        if item["history"] != "added" and not item.get("sources_added") and item["summary"] != "updated":
+            continue
+        card = (item["kind"], item["id"])
+        initial = versions.get(card)
+        if "same_as" in action and card not in versions and item.get("sources_added"):
+            # The verified original is implicit in same_as, outside the list of targets.
+            initial = action["expected_revision"]
+        if initial:
+            chain[item["kind"], item["id"], initial] = item["revision"]
+
+
+def stage_shared_event(root: Path, action: Row, source: Row, chain: _RevisionChain, effects: list[tuple[Any, ...]]) -> Row:
+    """Rehearse the originating decision and every consequence together under Batch's lock."""
+    targets = validated_targets(action)
+    for target in targets:
+        if "revision" in target:
+            key = (target["kind"], target["id"], target["revision"])
+            target["revision"] = chain.get(key, target["revision"])
+    action = {**action, "targets": targets}
+    with TemporaryDirectory(prefix="second-brain-shared-") as directory:
+        stage = Path(directory).resolve()
+        original, versions = snapshot(root, stage)
+        with staged_visibility(root, stage) as visibility:
+            if action["kind"] == "context":
+                saved = {}
+                projection = _corroborate(stage, source["id"], action, dict(chain))
+            else:
+                router = Routing(stage)
+                project = action["kind"] == "project_event"
+                saved = (router.apply_project_event_locked(action, source) if project
+                         else router.apply_direction_event_locked(action, source))
+                projection = project_step(stage, source["id"], action, saved)
+            for item in projection["items"]:
+                if item["history"] not in ("added", "existing", "linked") or item["summary"] == "needs_review":
+                    raise storage.ConflictError(item.get("reason") or "Проверьте доступ и состояние всех адресатов события.")
+            if saved:
+                origin = action.get("project") or action["direction"]
+                revision = next(i["revision"] for i in projection["items"] if i["id"] == origin)
+                if saved["chain_revision"] == saved["revision"]:
+                    saved["chain_revision"] = revision
+                saved["revision"] = revision
+        rows = intake_rows(root, stage, original, versions)
+    visibility.recheck()
+    # Batch publishes the final revisions in the receipt alongside every changed card.
+    effects.extend(rows)
+    return {**saved, "projection": projection}
 
 
 def sync_intake(root: Path, result: Row) -> Row:
@@ -227,46 +341,61 @@ def sync_intake(root: Path, result: Row) -> Row:
     job = result["job"]
     path = _history_path(root, source, job)
     with storage.write_lock(root):
-        if path.exists():
-            previous: Row = json.loads(path.read_bytes())
-            return previous
         saved = journal(root, source)[job]
-        if not any(a.get("targets") or "same_as" in a for a in saved["actions"]):
+        if path.exists():
+            return _read_history(path, saved)
+        if not any((a.get("targets") or "same_as" in a or "fact_key" in a) and "projection" not in s
+                   for a, s in completed_steps({job: saved})):
             # A primary event was already verified by Routing. No secondary writes need staging.
-            out = _project_job(root, source, saved)
-            storage.publish_transaction(root, [(path, None, encode(out))])
+            out, encoded = _project_job(root, source, saved)
+            storage.publish_transaction(root, [(path, None, encoded)])
             return out
         with TemporaryDirectory(prefix="second-brain-intake-") as directory:
             stage = Path(directory).resolve()
-            original = snapshot(root, stage)[0]
+            original, versions = snapshot(root, stage)
             with staged_visibility(root, stage) as visibility:
-                out = _project_job(stage, source, saved)
-            updated = changes(stage, original)
-        rows = [(storage.inside_vault(root, file), original.get(file), raw) for file, raw in updated.items()]
+                out, encoded = _project_job(stage, source, saved)
+            rows = intake_rows(root, stage, original, versions)
         visibility.recheck()
-        storage.publish_transaction(root, paired_rows(root, [*rows, (path, None, encode(out))],
-                                                      paired_cards(original, updated)))
+        storage.publish_transaction(root, [*rows, (path, None, encoded)])
         return out
 
 
-def _project_job(stage: Path, source: str, saved: Row) -> Row:
+def _project_job(stage: Path, source: str, saved: Row) -> tuple[Row, bytes]:
     items = []
-    for action, step in completed_steps({saved["job"]: saved}):
+    stored: list[Row] = []
+    # Primary writes have already finished. Only carry forward their checked
+    # revisions and subsequent evidence additions within this one receipt.
+    job = {saved["job"]: saved}
+    chain: _RevisionChain = {}
+    for action, step in completed_steps(job):
+        if step["kind"] not in EVENTS or step["chain_revision"] != step["revision"]:
+            continue
+        kind = "project" if step["kind"] == "project_event" else "direction"
+        if step["initial_revision"] == action.get("expected_revision") and step[kind] == action.get(kind):
+            chain[kind, step[kind], step["initial_revision"]] = step["chain_revision"]
+    for index, step in saved["steps"].items():
+        action = saved["actions"][index]
+        if "projection" in step:
+            items.append(step["projection"])
+            stored.append({"step": index})
+            continue
         corroborate = step["kind"] == "context" and "same_as" in action
         if not corroborate and step["kind"] not in EVENTS:
             continue
         try:
-            item = (_corroborate(stage, source, action) if corroborate
+            item = (_corroborate(stage, source, action, chain) if corroborate
                     else project_step(stage, source, action, step))
         except (ValueError, FileNotFoundError) as error:
             item = {"eventId": step.get("eventId"), "line": action["line"], "factId": intake_fact_id(source, action),
                     "status": "needs_review", "reason": str(error)}
         items.append(item)
+        stored.append(item)
     review = sum(1 for item in items if item.get("status") == "needs_review"
                  or any("review" in row for row in item.get("items", [])))
     out = {"items": items, "needsReview": review, "facts": len({item["factId"] for item in items}),
            "cards": len({(i["id"], i.get("plan_id")) for item in items for i in item.get("items", [])})}
-    return out
+    return out, encode({**out, "items": stored})
 
 
 def _context(root: Path, source: str, jobs: dict[str, Row], options: Row) -> Row:

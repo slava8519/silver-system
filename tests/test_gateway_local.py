@@ -94,7 +94,46 @@ class LocalGatewayTests(TestCase):
             writer.execute("BEGIN IMMEDIATE")
             self.assertEqual(api.local_root(self.home, REV, session=self.session), self.root)
             self.assertEqual(api.active_revision(self.home), REV)
+            self.assertEqual(self.snapshot()["local"]["sessions"], {"daily": 1})
             self.assertIn("project", api.project_checks(self.home, self.root))
+
+    def test_worker_binding_rechecked_at_admission_and_before_send(self) -> None:
+        for gate in (api.local_check, api.local_send):
+            for wrong in ((self.root.parent, REV), (self.root, "b" * 64)):
+                with self.assertRaisesRegex(ValueError, "stale_profile"):
+                    gate(self.home, self.session, "record_write", "write", binding=wrong)
+        self.assertFalse(self.snapshot()["local"]["operations"])
+        binding = (self.root, REV)
+        api.local_check(self.home, self.session, "record_write", "write", binding=binding)
+        moved = self.root.rename(self.root.with_name("moved"))
+        self.root.mkdir()
+        with self.assertRaisesRegex(ValueError, "stale_profile"):
+            api.local_send(self.home, self.session, "record_write", "write", binding=binding)
+        self.root.rmdir()
+        moved.rename(self.root)
+        self.assertEqual(self.snapshot()["local"]["operations"][0]["sent"], 0)
+
+    def test_successes_only_define_the_percentile_and_unknown_requires_review(self) -> None:
+        for _ in range(19):
+            api.local_finish(self.home, self.send(), "ok")
+        api.local_finish(self.home, self.send(), "refused", "conflict")
+        api.local_check(self.home, self.session, "record_get", "read")
+        pending = self.send()
+        by_tool = {r["tool"]: r for r in self.snapshot()["local"]["operations"]}
+        self.assertEqual(by_tool["record_get"]["sent"], 0)
+        self.assertIsNone(by_tool["record_write"]["p95Ms"])
+        self.assertEqual(by_tool["record_write"]["pending"], 1)
+        self.now += .1
+        api.local_finish(self.home, pending, "ok")
+        operation = self.send()
+        self.now += 90
+        row = next(r for r in self.snapshot()["local"]["operations"] if r["tool"] == "record_write")
+        self.assertEqual((row["completed"], row["p95Ms"], row["unknown"]), (20, 0, 1))
+        reviewed = api.review(self.home, self.root, self.snapshot()["revision"], operation)
+        row = next(r for r in reviewed["local"]["operations"] if r["tool"] == "record_write")
+        self.assertEqual((row["unknown"], row["reviewed"]), (0, 1))
+        self.now += 86400
+        self.assertFalse(self.snapshot()["local"]["operations"])
 
     def test_gateway_home_must_stay_private_after_activation(self) -> None:
         if os.name == "posix":

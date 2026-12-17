@@ -244,7 +244,7 @@ def _collect_state_path_rewrites(
 ) -> tuple[list[tuple[Path, bytes, bytes]], list[str]]:
     pending_updates: list[tuple[Path, bytes, bytes]] = []
     updated_paths: list[str] = []
-    for s_kind, s_path in state_store.iter_state_files(root):
+    for s_kind, s_path in state_store.iter_state_files(root, include_captures=False):
         try:
             s_before = s_path.read_bytes()
             s_data: dict[str, Any] = dict(state_store.parse_state(root, s_path, s_before, expected_kind=s_kind))

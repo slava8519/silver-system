@@ -13,9 +13,10 @@ import uuid
 
 from ..core.card_fields import KR_FIELDS as KR_FIELDS
 from ..core.entry_dates import validate_due
-from ..core.types import Record
+from ..core.types import EvidenceRef, Record
 from ..core.text_utils import require_line as require_line
 from ..core import evidence, state_store, storage
+from ..people.visibility_api import require_shared_sources, resolve_event_source
 from ..work import api as plan_core
 from .contracts import CardEntry, Objective
 
@@ -135,7 +136,8 @@ def dated_observation(date: str, line: str, quote: str) -> tuple[str, str, dict[
 
 # Number roles are scoped to the clause in the source, even when the picker submits only "95%".
 TARGET_PATTERN = (r"(?:целев\w*|целью|цель|цели|порог(?:а|ом|е|у|ов\w*)?|ориентир\w*|"
-           r"план(?:а|у|ом|ов\w*)?|прогноз\w*|ожида\w*|target|threshold|goal|forecast|planned|expected)")
+           r"план(?:а|у|ом|ов\w*)?|прогноз\w*|ожида\w*|предварительная\s+оценка|оценка\s+готовности|"
+           r"target|threshold|goal|forecast|planned|expected|estimated|estimate)")
 ACTUAL_PATTERN = (r"(?:факт(?:ическ\w*)?|измер\w*|замер\w*|получ\w*|зафиксир\w*|составил\w*|"
            r"подтвержд\w*|выполн\w*|достиг\w*|actual|measured|observed)")
 UNATTAINED_PATTERN = (rf"(?:не\s+(?:(?:был[аио]?|удалось)\s+)?(?:{ACTUAL_PATTERN}|достичь|дошл\w*|набрал\w*)|"
@@ -227,6 +229,74 @@ def check_quote(
     raise ValueError("В цитате должны быть записаны измеренное значение и его единица рядом.")
 
 
+def verify_observation_source(root: Path, source: object) -> tuple[EvidenceRef, str]:
+    """Verify the quoted fragment and retain its full context for date and value checks."""
+    checked, line = evidence.verify_source_line(root, source, allow_originals=True)
+    require_shared_sources(root, [checked])
+    return checked, line
+
+
+def resolve_observation_source(
+    root: Path, source: Mapping[str, Any], *, records: dict[Path, Any],
+) -> EvidenceRef:
+    """Recheck receipts and current personal facts, including edits made after the measurement."""
+    return resolve_event_source(root, source, records=records, bind_section=False)
+
+
+def observation_reference(
+    root: Path, source: Mapping[str, Any], *, records: dict[Path, Any],
+) -> Mapping[str, Any]:
+    try:
+        return resolve_observation_source(root, source, records=records)
+    except (ValueError, OSError):
+        # A lost or restricted original can no longer authorize publication of the saved text.
+        if evidence.is_original_path(source["path"]):
+            source = {key: source[key] for key in ("path", "line", "id", "ref")}
+        return {**source, "unavailable": True}
+
+
+def protect_evidence_text(row: dict[str, Any]) -> dict[str, Any]:
+    """Withhold free text that can repeat a restricted original, including the prior version of an edit."""
+    def hidden(ref: Any) -> bool:
+        return bool(isinstance(ref, dict) and ref.get("unavailable")
+                    and isinstance(ref.get("path"), str) and evidence.is_original_path(ref["path"]))
+
+    if hidden(row.get("source")) or any(hidden(ref) for ref in row.get("sources") or ()):
+        for field in ("reason", "dueReason", "text"):
+            if row.get(field):
+                row[field] = ""
+        if row.get("field") in ("latest", "brief"):
+            row["after"] = ""
+        for field in ("dateEvidence", "reportedEvidence"):
+            row.pop(field, None)
+    if row.get("field") in ("latest", "brief") and any(hidden(ref) for ref in row.get("beforeSources") or ()):
+        row["before"] = ""
+    return row
+
+
+def visible_snapshot(root: Path, value: Any, *, compact_metrics: bool = False) -> Any:
+    """Copy the view, preserving sealed decisions while checking original excerpts at display time."""
+    records: dict[Path, Any] = {}
+
+    def project(item: Any) -> Any:
+        if isinstance(item, list):
+            return [project(v) for v in item]
+        if not isinstance(item, dict):
+            return item
+        if isinstance(item.get("path"), str) and evidence.is_original_path(item["path"]):
+            fields = ("path", "line", "id", "ref")
+            if item.get("unavailable") or not item.get("quote") or not all(item.get(k) for k in fields):
+                return {**{k: item[k] for k in fields if k in item}, "unavailable": True}
+            return dict(observation_reference(root, item, records=records))
+        # Skip only metric histories, retaining outcome decisions and unrelated journals.
+        omit: tuple[str, ...] = ()
+        if compact_metrics and ("criteria" in item or "primary" in item):
+            omit = ("history", "baselineHistory", "resolutionHistory", "targetHistory")
+        return protect_evidence_text({key: project(v) for key, v in item.items() if key not in omit})
+
+    return project(value)
+
+
 def measurement_to_state(row: Mapping[str, Any]) -> dict[str, Any]:
     source = {k: v for k, v in row["source"].items() if k != "href"}
     return {"date": row["date"], "value": row["value"], "source": source}
@@ -248,7 +318,7 @@ def read_ledger(
                     raise ValueError
                 date = measured_date(item["date"])
                 value = parse_number(item["value"])
-                source = evidence.linked_source(item["source"])
+                source = evidence.linked_source(item["source"], allow_originals=True)
                 check_quote(value, record["unit"], date, source["quote"], allow_counts=True)
             except (KeyError, ValueError, TypeError) as error:
                 raise storage.ConflictError(
@@ -257,6 +327,14 @@ def read_ledger(
             chronological.append({"date": date, "value": value, "source": source})
         return [(None, row) for row in reversed(chronological)], None
     return [], None
+
+
+def check_write_base(root: Path, entry: CardEntry, before: bytes | None) -> None:
+    """Don't combine a just-edited state file with an older validated prefix."""
+    path, data, record, _ = entry
+    actual = state_store.effective_revision(root, "key_result", record["id"], record["md_revision"], state_bytes=before)
+    if path.is_symlink() or path.read_bytes() != data or actual != record["revision"]:
+        raise storage.ConflictError("Карточка ключевого результата изменилась. Перечитайте её.")
 
 
 def check_revision(record: Mapping[str, Any], revision: str) -> None:
@@ -272,11 +350,11 @@ def valid_revision(revision: object) -> None:
 def observation_replayed(
     newest_first: Iterable[Mapping[str, Any]], observation: Mapping[str, Any], *, fresh_revision: bool,
 ) -> bool:
+    cited = evidence.source_identity(observation["source"])
     for previous in newest_first:
         if previous["date"] != observation["date"]:
             continue
-        if previous["value"] == observation["value"] and all(
-                previous["source"][key] == observation["source"][key] for key in ("id", "ref", "quote")):
+        if previous["value"] == observation["value"] and evidence.source_identity(previous["source"]) == cited:
             return True
         if fresh_revision:
             break

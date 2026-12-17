@@ -11,12 +11,16 @@ from .plan_outcomes import project_outcome as project_outcome
 from .okr import KeyResults as KeyResults
 from .okr_core import KR_FIELDS as KR_FIELDS
 from .okr_core import measured_date as measured_date
+from .okr_core import observation_reference as observation_reference
 from .okr_core import parse_key_result as parse_key_result
 from .okr_core import parse_number as parse_number
 from .okr_core import plan_task_ids as plan_task_ids
+from .okr_core import protect_evidence_text as protect_evidence_text
 from .okr_core import read_ledger as read_ledger
 from .okr_core import require_line as require_line
+from .okr_core import resolve_observation_source as resolve_observation_source
 from .okr_core import valid_revision as valid_revision
+from .okr_core import visible_snapshot as visible_snapshot
 from .okr_criteria import criterion_id as criterion_id
 from .okr_criteria import event_to_state as event_to_state
 from .okr_criteria import read_criteria as read_criteria
@@ -64,6 +68,7 @@ __all__ = [
     "event_to_state",
     "manual_wording",
     "measured_date",
+    "observation_reference",
     "metric_bindings",
     "metric_task_ids",
     "effective_outcome",
@@ -76,6 +81,7 @@ __all__ = [
     "progress_page",
     "read_criteria",
     "read_events",
+    "protect_evidence_text",
     "read_ledger",
     "read_readings",
     "read_weights",
@@ -83,8 +89,10 @@ __all__ = [
     "rename",
     "replay_event",
     "require_line",
+    "resolve_observation_source",
     "strip_legacy_project_markers",
     "valid_revision",
+    "visible_snapshot",
     "validate_progress_scope",
     "validate_resolution_state",
     "weight_fields",

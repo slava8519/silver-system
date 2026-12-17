@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import AbstractSet, Any
 
 from ..core import brief, state_store, storage
+from ..project_records.api import visible_originals
 from . import direction_overview, project_layout
 from .direction_activity import all_stream_events, validate_range
 from .direction_suggestions_scope import (
@@ -34,16 +35,18 @@ def collect_direction_initiative_candidates(
     direction_streams: dict[str, tuple[Path, Record, list[dict[str, Any]]]] = {}
     empty_stems: frozenset[str] = frozenset()
 
+    records: dict[Path, Any] = {}
     for did, (d_path, d_rec) in sorted(scope.directions.items(), key=lambda pair: pair[1][1]["title"].casefold()):
         desk, events = all_stream_events(root, d_path, d_rec, start=start, end=end)
         live_items: list[dict[str, Any]] = []
         for item in desk:
-            live_items.append({**item, "_kind": "desk"})
+            if visible_originals(root, item["sources"], records):
+                live_items.append({**item, "_kind": "desk"})
         for ev in events:
             txt = str(ev.get("text") or "")
             if txt.startswith("Выделен проект ") or txt.startswith("Закрыто со стола:"):
                 continue
-            if ev.get("archiveId"):
+            if ev.get("archiveId") or not visible_originals(root, ev["sources"], records):
                 continue
             live_items.append({**ev, "_kind": "event"})
         direction_streams[did] = (d_path, d_rec, live_items)
@@ -290,6 +293,7 @@ def suggest_projects_for_krs(
     empty_stems: frozenset[str] = frozenset()
     empty_excl: frozenset[tuple[str, str]] = frozenset()
 
+    records: dict[Path, Any] = {}
     for pid, (p_path, p_rec) in scope.projects.items():
         if direction_overview.is_closed_project_status(p_rec.get("status")):
             continue
@@ -302,7 +306,7 @@ def suggest_projects_for_krs(
         try:
             _, p_entries, _ = project_layout.parse_layout(p_rec, root=root)
             for e, _, _ in p_entries:
-                if e["field"] == "brief" and e.get("text"):
+                if e["field"] == "brief" and e.get("text") and visible_originals(root, e["sources"], records):
                     brief_text = str(e["text"])
                     break
         except ValueError:

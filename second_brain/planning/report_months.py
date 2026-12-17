@@ -9,9 +9,9 @@ import re
 from typing import Any, Iterable, Mapping
 from urllib.parse import quote
 
-from ..core import evidence, storage
+from ..core import storage
 from ..core.citations import line_ref
-from ..okr.api import KeyResults
+from ..okr.api import KeyResults, resolve_observation_source, visible_snapshot
 from ..work.api import task_is_inactive
 from .cycle_snapshots import closed_metadata
 from .gantt import Gantt
@@ -135,7 +135,7 @@ def _journal(root: Path, record: Mapping[str, Any], path: Path, lines: list[str]
     for row in rows:
         if row.get("sources") and _outcome_label(row["text"]):
             try:
-                row["sources"] = [dict(evidence.resolve_source(root, ref, records=cache, allow_originals=True))
+                row["sources"] = [dict(resolve_observation_source(root, ref, records=cache))
                                   for ref in row["sources"]]
             except (OSError, ValueError):
                 # The owner can review the original entry on the card. Do not
@@ -152,8 +152,8 @@ def _journal(root: Path, record: Mapping[str, Any], path: Path, lines: list[str]
 def _journals(gantt: Gantt, view: Row, tasks: dict[str, Row], snapshot: Row | None = None) -> dict[str, list[Row]]:
     if snapshot is not None:
         if "reportEvents" in snapshot:
-            return dict(snapshot["reportEvents"])
-        saved = snapshot.get("groupJournals", {}).get("key_result", {})
+            return dict(visible_snapshot(gantt.root, snapshot["reportEvents"]))
+        saved = visible_snapshot(gantt.root, snapshot.get("groupJournals", {}).get("key_result", {}))
         return {key: value["latest"] for key, value in saved.items()}
     roots = {goal["id"] for goal in view["objectives"] if not goal.get("exclusion")}
     included = {kr["id"]: kr.get("revision") for goal in view["objectives"] if goal["id"] in roots

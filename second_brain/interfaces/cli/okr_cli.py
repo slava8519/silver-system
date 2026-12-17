@@ -241,16 +241,7 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
         return create_initiative(service, args.id, title=args.title, project=args.project,
                                  revision=args.revision, request_id=args.request_id)
     if args.command == "okr-criterion-show":
-        card = service.show(args.id)
-        item = next((c for c in card["criteria"] if c["id"] == args.criterion_id), None)
-        if item is None:
-            raise FileNotFoundError("Критерий не найден в указанном КР.")
-        detail = {"id": card["id"], "path": card["path"], "revision": card["revision"],
-                  "criterion": criterion_summary(item), **assessment_summary(card)}
-        if args.history:
-            field = {"measurements": "history", "baselines": "baselineHistory", "targets": "targetHistory"}[args.history]
-            detail.update(core.page(reversed(item[field]), args.limit, args.offset))
-        return detail
+        return service.criterion_page(args.id, args.criterion_id, history=args.history, limit=args.limit, offset=args.offset)
     if args.command.startswith("okr-criterion-"):
         return _criterion_write(service, args)
     if args.command == "okr-plan":

@@ -1,7 +1,7 @@
 ---
 type: doc
 schema_version: 1
-updated: 2026-12-12
+updated: 2026-12-17
 status: active
 ---
 
@@ -10,6 +10,14 @@ status: active
 [Русский](quick-capture.md) · English
 
 Save a thought, screenshot or PDF to `Inbox/`. Extract text from attachments to search and cite it. Review the original before relying on an OCR result.
+
+## Repeatable text capture and verification
+
+Choose one stable key of up to 128 characters before calling `inbox_manage(action="capture_text", text=..., title=..., request_id=...)`. The standalone CLI accepts `inbox-text --request-id`. The key is optional. Different keys permit two intentional arrivals of identical text before processing. Changing the title or text with the same key causes a conflict.
+
+The file, request fingerprint and receipt in `Settings/State/arrivals/` are committed together. A replay returns the original path and revision. If someone renamed the file, locate it by revision in the queue. After verified processing the receipt points to the original with `alreadyProcessed=true`. For Gateway `unknown` or `accounting_failed`, keep the operation number and reconcile the result before further action. Never automatically repeat the write.
+
+Finish a partial row with `start=n, column=nextColumn, limit=1` until the column cursor disappears. Then resume at the initial page’s `nextStart` without a column offset. After reading the rest, provide an explicit decision for a partial `prepare_chunk` row or request a new complete window with a larger `max_chars`. The UTF-8 budget applies after masking private text.
 
 ## Local screenshot and PDF extraction (macOS Vision & PDFKit)
 

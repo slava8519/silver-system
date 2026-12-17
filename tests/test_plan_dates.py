@@ -83,7 +83,7 @@ class DeadlineTests(unittest.TestCase):
         stale = history("2020-03-08T04:30Z")["items"][1]["sources"][0]
         self.assertTrue(stale["unavailable"])
         self.assertNotIn("href", stale)
-        self.assertEqual(stale["quote"], ref["quote"])
+        self.assertNotIn("quote", stale)
         self.assertIsNone(stale["evidenceAt"])
         self.assertIsNone(stale["receivedByCutoff"])
 

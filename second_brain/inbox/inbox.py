@@ -39,15 +39,21 @@ OriginalText = tuple[Path, list[str]]
 Directions = dict[str, tuple[str, Path]]
 
 
+def _check_range(start: int, limit: int) -> None:
+    if type(start) is not int or start < 1 or type(limit) is not int or limit < 1:
+        raise ValueError("Укажите положительные целые числа для первой строки и количества строк.")
+
+
 def _page(lines: Sequence[str], start: int, limit: int) -> dict[str, Any]:
-    if type(start) is not int or start < 1 or type(limit) is not int or not 1 <= limit <= 80:
-        raise ValueError("Укажите первую строку от 1 и количество строк от 1 до 80.")
+    _check_range(start, limit)
     if start > max(1, len(lines)):
         raise ValueError(f"В документе только {len(lines)} строк.")
     offset = start - 1
-    return {"total": len(lines), "lines": [
-        {"n": number, "text": text} for number, text in enumerate(lines[offset:offset + limit], start)
-    ]}
+    rows = [{"n": number, "text": text} for number, text in enumerate(lines[offset:offset + limit], start)]
+    page: dict[str, Any] = {"total": len(lines), "lines": rows}
+    if offset + limit < len(lines):
+        page["nextStart"] = start + limit
+    return page
 
 
 class Inbox:
@@ -116,11 +122,12 @@ class Inbox:
         return result
 
     def preview(self, path: str, start: int = 1, limit: int = 30) -> dict[str, Any]:
-        file = self.incoming(path)
-        data = file.read_bytes()
-        revision = bytes_digest(data)
-        return {"path": file.relative_to(self.root).as_posix(), "revision": revision,
-                **self._review_status(revision), **_page(decode_lines(data), start, limit)}
+        with storage.vault_lock(self.root, write=False):
+            file = self.incoming(path)
+            data = file.read_bytes()
+            revision = bytes_digest(data)
+            return {"path": file.relative_to(self.root).as_posix(), "revision": revision,
+                    **self._review_status(revision), **_page(decode_lines(data), start, limit)}
 
     def _facts(self, items: object, lines: Sequence[str]) -> tuple[list[dict[str, Any]], Directions]:
         if not isinstance(items, list) or not items:
@@ -188,6 +195,52 @@ class Inbox:
         if len(inbox_paths) > 1 or (inbox_paths and not inbox_core.is_stored_path(inbox_paths[0], "Inbox")):
             raise storage.ConflictError("У существующего разбора указан некорректный путь входящего.")
         return data
+
+    def append_review_locked(
+        self, path: Path, digest: str, entries: Sequence[tuple[Mapping[str, Any], str]],
+        *, effects: Sequence[tuple[Any, ...]] = (),
+    ) -> None:
+        """Publish a reviewed step and its staged consequences as one transaction."""
+        if not entries:
+            return
+        event, _ = entries[0]
+        previous = self.receipt_bytes(path, digest)
+        retiring_remainder = (
+            event["op"] == "begin"
+            and (event["job"] == inbox_core.INITIAL_JOB or inbox_core.parse_window_job(event["job"]) is not None)
+        )
+        if previous is None:
+            if event["op"] != "begin":
+                raise storage.ConflictError("Разбор удалён во время записи.")
+            relative = json.dumps(event["path"], ensure_ascii=False)
+            original = storage.markdown_link("Оригинал", self.root / event["source_path"], path.parent)
+            text = ('---\ntype: processed_source\nschema_version: 1\n'
+                    f'source_id: "{digest}"\ninbox_path: {relative}\n---\n\n# Разбор входящего\n\n{original}\n')
+        else:
+            text = previous.decode("utf-8")
+            if retiring_remainder and inbox_core.REMAINDER_MARKER in text:
+                # Publish the batch job and retire the manual selection in the same receipt write.
+                text = inbox_core.without_remainder(text)
+        existing_state = inbox_core.load_receipt_state(self.root, digest) or {}
+        events = list(existing_state.get("events", [])) if isinstance(existing_state.get("events"), list) else []
+        events.extend(row for row, _ in entries)
+        domains: dict[str, object] = {"events": events}
+        if retiring_remainder and existing_state.get("remaining") is not None:
+            domains["remaining"] = None
+        s_path, s_before, s_after = state_store.prepare_domains(self.root, "receipt", digest, domains)
+        labels = [label for _, label in entries if label]
+        md_changed = previous is None or bool(labels) or (retiring_remainder and text != previous.decode("utf-8"))
+        tx: list[tuple[Path, bytes | None, bytes] | tuple[Path, bytes | None, bytes, Path | None]] = []
+        if md_changed:
+            newline = storage.header_newline(previous or b"")
+            if not text.endswith(("\n", "\r")):
+                text += newline
+            suffix = "".join(newline + label + newline for label in labels)
+            content = (text + suffix).encode("utf-8")
+            tx.append((path, previous, content))
+        if s_after != s_before:
+            tx.append((s_path, s_before, s_after, path if md_changed else None))
+        storage.publish_transaction(self.root, [*effects, *tx])
 
     def _save_receipt(
         self, path: Path, previous: bytes | None, incoming: Path, source: Mapping[str, str],
@@ -331,8 +384,7 @@ class Inbox:
     def remaining(self, source_id: str, start: int = 1, limit: int = 20) -> dict[str, Any]:
         with storage.vault_lock(self.root, write=False):
             path, lines = self.original_text(source_id)
-            if type(start) is not int or start < 1 or type(limit) is not int or not 1 <= limit <= 80:
-                raise ValueError("Укажите положительный номер строки и размер страницы от 1 до 80.")
+            _check_range(start, limit)
             queue = manual_remainder(self.receipt_bytes(self.receipt(source_id), source_id), root=self.root, digest=source_id)
             if queue is None:
                 raise storage.ConflictError("У этого материала нет оставшихся строк для разбора.")

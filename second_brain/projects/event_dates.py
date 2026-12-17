@@ -7,6 +7,7 @@ from typing import Any, Mapping
 
 from ..core import evidence, state_store, storage
 from ..core.entry_dates import validate_due
+from ..core.project_layout import MAX_STREAM_SOURCES
 from ..core.types import Record
 from ..inbox.api import (
     Inbox, Routing, additional_event_source, calendar_witnesses, confirmed_date_basis,
@@ -45,8 +46,8 @@ def _merged_sources(
             raise ValueError("Нужно независимое основание даты события.")
         if not any(all(ref[k] == checked[k] for k in ("id", "line", "ref", "quote")) for ref in refs):
             refs.append(checked)
-    if len(refs) > 8:
-        raise ValueError("Сохраните все прежние ссылки. У события может быть не более восьми оснований.")
+    if len(refs) > MAX_STREAM_SOURCES:
+        raise ValueError(f"Сохраните все прежние ссылки. У события может быть не более {MAX_STREAM_SOURCES} оснований.")
     return refs
 
 

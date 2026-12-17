@@ -1,7 +1,7 @@
 ---
 type: doc
 schema_version: 1
-updated: 2026-12-15
+updated: 2026-12-17
 status: active
 ---
 
@@ -324,6 +324,14 @@ When projects have similar names, quote each exact title or alias separately. Fo
 
 Use ordinary search for current state. Add `--history` to `search` (or `history="only"` in `vault_search`) to retrieve earlier wording. For example, `search "первая поставка" --history` searches marked history sections and quarterly project archives. Dates in an ordinary note do not by themselves put it in historical search. Use `--include-history` or `history="include"` to search both current and historical content.
 
+### One event across projects
+
+Approving a sample completes formulation, makes bottle testing possible and provides material for the fragrance description. Each project gets its own entry and summary. Procurement stays unchanged. An event can change summaries alone. Project status needs separate evidence and permission.
+
+During Inbox review the assistant chooses the originating project and lists each additional project and affected task in the `targets` of one `project_event`. Each additional project needs its own consequence, current revision and a `project_quote` containing its unique name or alias from a verified shared original. The assistant checks whether the mention actually implies an effect. Crossing directions requires permission in both directions, shared originals only and a live link back to the originating project in the receiving card. Use a list item with a relative Markdown link under `## Related projects` or `## Связанные проекты`.
+
+A stale revision stops the joint event write. Review the current versions before retrying. A later `same_as` confirmation can supply more evidence and add newly affected projects. Period summaries count a verified `factId` once and retain the individual `effects` within the selected scope. Event and reporting dates are distinct. Closed reviews and older entries without verified links remain as recorded.
+
 ### Quarterly project archive
 
 In the full card choose **Archive history**. The preview lists quarters and entry counts. After confirmation, entries over 60 days old from the journal, status history and latest events move to `Archive/ProjectHistory/`. The five newest dated entries in each section stay on the card. Undated entries and entries whose links cannot be preserved also stay. Open the quarter from the card or search with history enabled. A vault check verifies the quarterly files against the hashes stored in the project.
@@ -351,6 +359,8 @@ In **Projects and Gantt**, filter by **With OKRs** and select a plan name to ope
 In the [plan Gantt](gantt.en.md#initiatives-and-metrics), select the count beside an initiative to see its work. A KR criterion can be displayed on the objective with several dated checkpoints. For a meeting, open the [monthly report](gantt.en.md#monthly-report), select a date and objective, review the three months and switch to presentation mode.
 
 **KR check** shows the latest measurement of the primary metric. For a KR with criteria, it also counts how many conditions have a recorded result and how many were met. Numeric criteria compare the most recent dated measurement against the threshold. Qualitative criteria use a yes/no answer. The baseline records the starting point. Even 100% initiative progress still requires a separate check of the outcome.
+
+During Inbox review, the assistant can [update progress](gantt.en.md#progress-on-the-timeline) from new work reported in email, meetings, chat, documents or verified screenshot text. For a KR metric, criterion or baseline, MCP and CLI accept a shared line of the saved original with the observed value. No intermediate note is needed. If the source changes or access to the quotation is restricted, check the measurement history.
 
 In an open plan, follow the **KR check** link. Under **Criteria and measurements**, choose **Record measurement or check**, select the condition and enter the observation date and value. Select the supporting line of a note or project. In **Exact quotation from selected line**, retain the relevant phrase if the line describes several checks. The saved result appears on the board. Choose **Record as baseline** for the starting value of a numeric criterion. [Criteria and recording commands](../.agents/skills/brain-plan/references/okr-progress.md#достигнут-ли-результат)
 
@@ -383,6 +393,8 @@ Ask Codex, **“In local/OKRLab, what database recovery time did Маяк achiev
 Open **Inbox → Materials**, paste your text, optionally enter a title, then choose **Save text** or press `Ctrl+Enter` or `⌘Enter`. Use **Choose files** or drag documents and images into the form. Paste a screenshot with `⌘V` or `Ctrl+V`. The receipt gives its exact vault path. [Open Inbox](http://127.0.0.1:8766/#inbox)
 
 Search by filename or choose **To review**, **Reviewed** or **Attachments**. Material with lines still awaiting review stays under **To review**. Open **Questions for the owner** for clarifications and personalization proposals. If you visit that tab or **Area rules** and return to **Materials**, the form keeps the title and text you typed.
+
+For a long meeting, try **“Review the whole transcript in large blocks.”** The assistant can change the number of lines between blocks. The default is up to 40 lines per block. If the requested block exceeds the response budget, the server returns the part that fits. After saving, the assistant continues from the first unreviewed line without asking you to approve the block size.
 
 Ask your assistant to review related tasks, projects, key results and plans when processing Inbox. It checks which cards a decision affects and proposes a summary for each that needs one. Review updates the history of linked work automatically. A meeting heading dated `2026-12-14` can establish the date of a decision made in that meeting. An earlier incident discussed there needs its own evidence. Check the undated count alongside any weekly results.
 

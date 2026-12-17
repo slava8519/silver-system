@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .line_reader import validate_read_path as validate_read_path
+from .line_reader import document_text as document_text
 from .source_visibility import PRIVATE_MARKER as PRIVATE_MARKER, private_source_lines as private_source_lines
 from .query import (
     ProjectEntrySources as ProjectEntrySources,
@@ -30,6 +31,7 @@ from .search_index import (
 )
 
 __all__ = [
+    "document_text",
     "validate_read_path",
     "private_source_lines",
     "PRIVATE_MARKER",

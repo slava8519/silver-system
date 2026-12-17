@@ -11,6 +11,7 @@ from ..core import project_layout
 from ..core.types import Citation
 from ..inbox import api as inbox
 from ..people import api as people
+from ..project_records.api import redact_card
 from ..core.citations import line_ref, source_link, state_sources, open_card_citation, source_fragment
 from ..core.markdown_sections import quote_is_visible
 from .search_sections import visible_body_lines
@@ -155,4 +156,15 @@ class WorkspaceQuery:
                     self._verify_person_source(source, {fact["personId"]: {fact["id"]: fact}}, {})
                     return record, source
             raise FileNotFoundError("Подтверждённый общий факт не найден.")
-        return open_card_citation(self.root, data, direction_ids=self.direction_ids)
+        card, source = open_card_citation(self.root, data, direction_ids=self.direction_ids)
+        visible = redact_card(self.root, card)
+        if visible.get("restricted"):
+            # A public link also returns nearby text and the web view uses the full card.
+            first = card["body_start"]
+            hidden = {n for n, (before, after) in enumerate(
+                zip(card["body"].splitlines(), visible["body"].splitlines()), first
+            ) if before != after}
+            if source["start"] in hidden:
+                raise storage.ConflictError("Основание записи недоступно.")
+            source["lines"] = [row for row in source["lines"] if row["n"] not in hidden]
+        return visible, source

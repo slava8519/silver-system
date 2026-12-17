@@ -8,7 +8,7 @@ from typing import Any, Mapping
 from datetime import datetime, timezone
 
 from ..core import plan_transaction, state_store, storage
-from .cycle_snapshots import closed_metadata, frozen_rows
+from .cycle_snapshots import SNAPSHOT_ROW, closed_metadata, frozen_rows
 from .dependencies import predecessor_line
 from ..core.evidence import linked_source, require_event_date, verify_sources
 from .gantt_metrics import plan_metrics
@@ -38,7 +38,7 @@ from .gantt_core import (
     section_window,
     write_entry,
 )
-from ..okr.api import KeyResults, current_readiness, current_resolution
+from ..okr.api import KeyResults, current_readiness, current_resolution, visible_snapshot
 from .plan_core import TASK_SCALARS, current_field, validate_due
 from .plan_tree_core import outline as plan_outline
 from .planning import Planning
@@ -78,8 +78,11 @@ class Gantt:
             raise ValueError("Неизвестный источник строки Ганта.")
         if line is None:
             raise FileNotFoundError("Строка больше не найдена в записи.")
+        text = raw.decode("utf-8").splitlines()[line - 1]
+        if kind == "snapshot":  # Old plans embedded unfiltered machine state after the visible row.
+            text = text.partition(SNAPSHOT_ROW)[0]
         return {"title": record["title"], "path": path.relative_to(self.root).as_posix(),
-                "start": line, "text": raw.decode("utf-8").splitlines()[line - 1]}
+                "start": line, "text": text}
 
     def _detail(self, path: Path, record: Mapping[str, Any], *, all_entries: bool = False) -> dict[str, Any]:
         dates = schedule_history(record, path.relative_to(self.root).as_posix(), root=self.root)
@@ -88,9 +91,9 @@ class Gantt:
                 "readiness": current_readiness(self.root, record),
                 **({"resolution": resolution} if resolution else {}),
                 "scheduleHistory": list(resolved_history(self.root, reversed(dates[-8:]))), "scheduleHistoryTotal": len(dates),
-                **row_fields(record, all_entries=all_entries, root=self.root)}
+                **visible_snapshot(self.root, row_fields(record, all_entries=all_entries, root=self.root))}
 
-    def edit(self, data: dict[str, Any], *, accepted_manual_revision: str | None = None) -> dict[str, Any]:
+    def edit(self, data: dict[str, Any], *, accepted_manual_revision: str | None = None, distinct: bool = False) -> dict[str, Any]:
         if not isinstance(data, dict) or data.get("actor") not in ("ai", "manual"):
             raise ValueError("Укажите автора правки: manual или ai.")
         field, actor = data.get("field"), data["actor"]
@@ -130,7 +133,7 @@ class Gantt:
                 change = {"before": previous_start, "after": start}
             else:
                 change = write_entry(self.root, path, data, lines, newline, updated, accepted_manual_revision,
-                                     record=record, state_out=state_out)
+                                     record=record, state_out=state_out, distinct=distinct)
             if change is None:
                 return current
             history_entry = {**change, "field": field, "actor": actor, "updated": updated}

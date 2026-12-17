@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from pathlib import Path
 from time import monotonic
@@ -13,13 +13,12 @@ from second_brain.gateway import api
 
 from .bundle import Bundle, Json
 from .diagnostics import InputError, input_advice
-from .effects import requires_approval
 from .installation import Installation
 from .local import LocalSession
 from .policy import compact, digest
 
 _FAILURES = {
-    "queue_full", "queue_timeout", "timeout", "upstream", "response_size", "schema", "stale_profile",
+    "confirmation_queue_full", "queue_full", "queue_timeout", "timeout", "upstream", "response_size", "schema", "stale_profile",
     "preview_required", "paused", "duplicate", "retry_limit", "scope", "arguments", "concurrency", "revision_required",
 }
 
@@ -32,7 +31,6 @@ def failure(
     if problem is not None:
         reason = problem.reason
         action, advice = input_advice(problem)
-        advice += " Request not sent. Do not retry automatically."
     elif code == "stale_profile":
         if session_issue in ("profile_changed", "session_ended"):
             reason, action = session_issue, "restart_session"
@@ -44,6 +42,18 @@ def failure(
         else:
             advice = ("Check the vault binding, client revision and active profile before suggesting changes. "
                       "Do not retry automatically.")
+    elif code == "confirmation_queue_full":
+        code, action = "queue_full", "review_confirmations"
+        advice = ("Request not sent. Review pending approvals in Connections or wait for them to expire. "
+                  "Authorized reads remain available. Do not retry automatically.")
+    elif code in ("queue_full", "queue_timeout", "concurrency"):
+        reason, action = ("transport_queue_full" if code == "queue_full" else code), "wait_for_capacity"
+        advice = ("Request not sent. The execution queue is busy. Wait for in-flight work to finish. "
+                  "Do not retry automatically.")
+    elif code == "duplicate":
+        action = "reconcile"
+        advice = ("Request not sent. An identical write is in flight or awaiting review. "
+                  "Check the result by independent read only and review Connections. Do not retry.")
     elif code == "confirmation_required":
         action = "review_change"
         advice = ("Review this exact change in Connections before applying. "
@@ -65,12 +75,44 @@ def failure(
     else:
         advice = "Not applied by this request. Stop and check Connections. Do not retry automatically."
     detail = {"code": code, "reason": reason, "action": action}
+    if code == "unknown":
+        detail["operation"] = operation
     if problem and problem.field:
         detail["field"] = problem.field
-    labels = " ".join(f"{key}={value}" for key, value in detail.items() if key != "code")
+    labels = " ".join(f"{key}={value}" for key, value in detail.items() if key not in ("code", "operation"))
     message = f"gateway/{code}. {labels}. {advice}"
     return {"isError": True, "content": [{"type": "text", "text": message}],
             "_meta": {"second-brain/gateway": detail}}
+
+
+def _fingerprints(name: str, args: Json) -> tuple[str, Iterable[str]]:
+    """Changing the reply format cannot bypass a pending capture, even for an old journal entry."""
+    if name != "inbox_manage" or args.get("action") != "capture_text":
+        return digest([name, args]), ()
+    original = {k: v for k, v in args.items() if k != "compact"}
+    variants = [dict(original, compact=True), dict(original, compact=False)]
+    if args.get("request_id"):
+        key = digest([name, "capture_text", args["request_id"]])
+        variants.append(original)
+    else:
+        key = digest([name, original])
+    # Compute old whole-request digests only when the ledger has an outstanding write.
+    return key, (digest([name, variant]) for variant in variants)
+
+
+def _accounting_warning(reply: Json, operation: str, effect: str) -> None:
+    """Keep the original receipt and any prior unknown outcome intact."""
+    meta = reply.setdefault("_meta", {})
+    detail = meta.setdefault("second-brain/gateway", {
+        "code": "accounting_failed", "reason": "accounting_failed",
+        "action": "reconcile" if effect == "write" else "check_connections",
+    })
+    detail.update(accounting="failed", operation=operation)
+    advice = ("Keep this receipt. Check by independent read only if available. "
+              "Report the operation number, object ID, revision and any unverified fields. "
+              "Accounting still needs review in Connections. Do not retry." if effect == "write" else
+              "Check Connections before continuing. Do not retry automatically.")
+    reply["content"].append({"type": "text", "text": f"gateway/accounting_failed. Operation {operation}. {advice}"})
 
 
 class Daily:
@@ -197,12 +239,7 @@ class Daily:
         try:
             self.finish(operation, outcome, reason)
         except Exception:
-            # The direct receipt is authoritative even when the ledger cannot commit it.
-            advice = ("Keep this receipt. Check by independent read only if available. "
-                      "Report the operation number, object ID, revision and any unverified fields. "
-                      "Accounting still needs review in Connections. Do not retry." if effect == "write" else
-                      "Check Connections before continuing. Do not retry automatically.")
-            reply["content"].append({"type": "text", "text": f"gateway/accounting_failed. Operation {operation}. {advice}"})
+            _accounting_warning(reply, operation, effect)
         if self.mode == "investigation" and refused:
             return failure("scope")
         if not refused:
@@ -214,19 +251,23 @@ class Daily:
             return failure("stale_profile")
         effect = "read"
         try:
-            effect = self.bundle.check(self.mode, name, args, root=self.root)
+            effect, approval = self.bundle.decision(self.mode, name, args, root=self.root)
             if self._read_only and effect != "read":
                 return self.reject(name, effect, "read_only")
-            approval = effect == "write" and requires_approval(name, args)
-            fingerprint = digest([name, args])
+            fingerprint, legacy = _fingerprints(name, args)
             cascade = approval and args.get("action") == "close_with_cascade"
             preview = digest([name, dict(args, dry_run=False)]) if cascade else ""
             expires, revision = self.previews.get(preview, (0.0, ""))
             if preview and expires <= monotonic():
                 raise ValueError("preview_required")
             intent = [name, dict(args, cascadeRevision=revision) if preview else args]
-            confirmation = digest(intent) if approval else ""
+            confirmation = ""
+            if approval:
+                # Approve the complete intent even when the duplicate key omits presentation fields.
+                confirmation = digest(intent) if cascade or legacy else fingerprint
         except InputError as problem:
+            if self.mode == "daily":
+                problem.check_inbox_size(name, args.get("action"))
             return self.reject(name, effect, problem.code, problem)
         except Exception as exc:
             code = str(exc) if isinstance(exc, ValueError) and str(exc) in _FAILURES else "arguments"
@@ -234,6 +275,7 @@ class Daily:
         operation = ""
         checking = False
         session = self.session
+        binding = (self.root, self.bundle.revision)
 
         def send() -> None:
             nonlocal operation, checking
@@ -241,32 +283,37 @@ class Daily:
                 raise ValueError("preview_required")
             checking = True
             operation = api.local_send(self.home, session, name, effect, fingerprint=fingerprint,
-                                       confirmation=confirmation)
+                                       confirmation=confirmation, binding=binding, legacy_fingerprints=legacy)
             if preview:
                 self.previews.pop(preview, None)
 
         try:
             checking = True
-            api.local_check(self.home, session, name, effect)
+            api.local_check(self.home, session, name, effect, binding=binding)
             checking = False
             if self.channel.session != session:
                 # The previous worker cannot serve a replacement grant. A new
                 # child repeats the binding, installation and catalog checks.
                 await self._connect()
-            reply = await self.channel.call(name, args, send, cascade_revision=revision, approval=approval)
+            reply = await self.channel.call(name, args, send, cascade_revision=revision, approval=approval,
+                                            bound_admission=True)
         except (Exception, asyncio.CancelledError) as exc:
             cancelled = isinstance(exc, asyncio.CancelledError)
             raw = str(exc) if isinstance(exc, ValueError) else ""
             reason = raw if raw in _FAILURES else ("cancelled" if cancelled else "unavailable")
             if operation:
                 uncertain = effect == "write"
-                with suppress(Exception):
+                outcome = failure("unknown" if uncertain else reason, operation=operation)
+                try:
                     self.finish(operation, "unknown" if uncertain else "error", reason)
+                except Exception:
+                    _accounting_warning(outcome, operation, effect)
+                else:
+                    if not uncertain and reason == "stale_profile":
+                        return self.stale_profile()
                 if cancelled:
                     raise
-                if not uncertain and reason == "stale_profile":
-                    return self.stale_profile()
-                return failure("unknown" if uncertain else reason, operation=operation)
+                return outcome
             if not checking:
                 self.reject(name, effect, reason)
             if cancelled:

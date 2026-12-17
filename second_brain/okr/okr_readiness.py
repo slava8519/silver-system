@@ -26,7 +26,9 @@ from .okr_core import (
     is_reported_quantity,
     latest_observation,
     measured_date,
+    observation_reference,
     parse_number,
+    protect_evidence_text,
     require_line,
 )
 
@@ -161,7 +163,7 @@ def weight_fields(record: Mapping[str, Any], *, root: Path | None = None) -> dic
             "taskWeights": {key: item[1] for (kind, key), item in rows.items() if kind == "task"}}
 
 
-def validate_reading(data: object, *, line: int, error_message: str, visible: str | None = None) -> dict[str, Any]:
+def validate_reading(data: object, *, line: int, error_message: str | None, visible: str | None = None) -> dict[str, Any]:
     try:
         if not isinstance(data, dict):
             raise ValueError
@@ -188,6 +190,9 @@ def validate_reading(data: object, *, line: int, error_message: str, visible: st
             raise ValueError
         return {**data, "line": line}
     except (KeyError, TypeError, ValueError) as error:
+        if error_message is None:
+            detail = str(error) if isinstance(error, ValueError) and str(error) else "Проверьте параметры оценки."
+            raise ValueError(f"Готовность не сохранена. {detail}") from error
         raise storage.ConflictError(error_message) from error
 
 
@@ -200,16 +205,35 @@ def legacy_readings(record: Mapping[str, Any]) -> list[dict[str, Any]]:
     return sorted(rows, key=lambda row: row["date"])
 
 
+def state_readings(raw: object, location: str) -> list[dict[str, Any]]:
+    """Validate all stored readings, preserving the order of same-day corrections."""
+    error_msg = f"Проверьте готовность в файле состояния {location}."
+    if not isinstance(raw, list):
+        raise storage.ConflictError(error_msg)
+    return sorted((validate_reading(item, line=0, error_message=error_msg) for item in raw), key=lambda row: row["date"])
+
+
+def diagnose_readings(root: Path, identifier: str) -> dict[str, Any]:
+    """Expose positions only. Never return raw text or guess which decision still applies."""
+    present, raw = state_store.get_domain(root, "task", identifier, "readiness")
+    if not present or not isinstance(raw, list):
+        raise storage.ConflictError("Проверьте формат истории готовности задачи.")
+    invalid = []
+    for index, row in enumerate(raw, 1):
+        try:
+            validate_reading(row, line=0, error_message="readiness")
+        except storage.ConflictError:
+            invalid.append(index)
+    return {"status": "invalid_readiness", "readOnly": True, "statePath": state_store.relative_path(root, "task", identifier),
+            "storedRows": len(raw), "invalidRows": invalid[:100], "invalidTotal": len(invalid),
+            "message": "Сохраните исходную ревизию и проверьте указанные записи. История не менялась."}
+
+
 def read_readings(record: Mapping[str, Any], *, root: Path | None = None) -> list[dict[str, Any]]:
     if root is not None:
         present, raw = state_store.get_domain(root, "task", record["id"], "readiness")
         if present:
-            location = state_store.relative_path(root, "task", record["id"])
-            error_msg = f"Проверьте готовность в файле состояния {location}."
-            if not isinstance(raw, list):
-                raise storage.ConflictError(error_msg)
-            rows = [validate_reading(item, line=0, error_message=error_msg) for item in raw]
-            return sorted(rows, key=lambda row: row["date"])
+            return state_readings(raw, state_store.relative_path(root, "task", record["id"]))
     return legacy_readings(record)
 
 
@@ -227,12 +251,8 @@ def resolve_reading(
         return None
     if row["source"] is None:
         return dict(row)
-    source: Mapping[str, Any]
-    try:
-        source = evidence.resolve_source(root, row["source"], records=sources, allow_originals=True)
-    except (ValueError, OSError):
-        source = {**row["source"], "unavailable": True}
-    return {**row, "source": source}
+    source = observation_reference(root, row["source"], records=sources if sources is not None else {})
+    return protect_evidence_text({**row, "source": source})
 
 
 def current_readiness(
@@ -301,11 +321,10 @@ def current_resolution(
             entry = validate_resolution_state(raw, state_store.relative_path(root, kind, record["id"]))
             if entry["status"] == yaml_res:
                 if entry["source"] is not None:
-                    try:
-                        entry["source"] = evidence.resolve_source(root, entry["source"], records=sources, allow_originals=True)
-                    except (ValueError, OSError):
-                        entry["source"] = {**entry["source"], "unavailable": True}
-                return entry
+                    entry["source"] = observation_reference(
+                        root, entry["source"], records=sources if sources is not None else {},
+                    )
+                return protect_evidence_text(entry)
     # A directly edited header can supersede the last tracked decision. Its
     # author, date and evidence cannot be inferred from that earlier decision.
     return {

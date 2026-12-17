@@ -95,7 +95,7 @@ class MCPTaskHistoryTests(MCPServerFixture):
         first = self.change("forecast", "2020-04-08", sources=[source])
         done = self.change("completed", "2020-04-06", sources=[source])
         second = self.change("forecast", None, sources=[source])
-        with patch("second_brain.planning.schedule.resolve_source", wraps=evidence.resolve_source) as resolve:
+        with patch("second_brain.core.evidence.resolve_source", wraps=evidence.resolve_source) as resolve:
             page = self.read(field="forecast", limit=1, offset=1)
             self.assertEqual(resolve.call_count, 1)
         event, = page["items"]
@@ -177,7 +177,7 @@ class MCPTaskHistoryTests(MCPServerFixture):
         seen = {key: [] for key in expected}
         offsets = dict.fromkeys(expected, 0)
         for _ in range(sum(map(len, expected.values()))):
-            with patch("second_brain.planning.schedule.resolve_source", wraps=evidence.resolve_source) as resolve:
+            with patch("second_brain.core.evidence.resolve_source", wraps=evidence.resolve_source) as resolve:
                 page = self.read(field="all", as_of=cutoff, limit=10, history_offsets=offsets, max_chars=1900)
             self.assertLessEqual(len(json.dumps(page, ensure_ascii=False, separators=(",", ":")).encode()), 1900)
             self.assertEqual(resolve.call_count, len(page["histories"]["forecast"]["items"]))

@@ -11,7 +11,7 @@ from . import okr_links
 from .contracts import CardEntry, ResultService
 from ..core import plan_transaction, state_store, storage
 from ..work import api as plan_core
-from .okr_core import check_revision, require_line, valid_revision
+from .okr_core import require_line, valid_revision
 from ..people.api import marker_bounds, ensure_section
 
 
@@ -137,15 +137,12 @@ def create_initiative(
         raise ValueError("Укажите ключ запроса на создание инициативы.")
     result_id = require_line(result_id, "ID ключевого результата")
     key = str(uuid.uuid5(uuid.NAMESPACE_URL, "second-brain/initiative/" + result_id + "/" + request_id))
-    task_id = str(uuid.uuid5(uuid.NAMESPACE_URL, "second-brain/task/" + key))
     with storage.write_lock(service.root):
         entry = _active_result(service, result_id)
-        kr_path, _, record, _ = entry
-        members, _ = plan_core.membership(record["body"], root=service.root, record=record, card_path=kr_path)
-        if task_id not in members:
-            check_revision(record, revision)
+        record = entry[2]
         options = {"project": project, "direction": None if project else record["direction"]}
         identifier, task_path, task_data, task_record = service.planning.prepare_create("task", title, options, key)
+        # prepare_connection checks the membership and revision together and accepts an exact retry.
         linked_override = {
             "id": identifier,
             "title": task_record["title"],

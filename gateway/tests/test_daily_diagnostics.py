@@ -25,7 +25,13 @@ class DailyDiagnostics(DailyHarness):
             if key in detail:
                 self.assertIn(f"{key}={detail[key]}", text)
         self.assertNotIn("Connections", text)
-        self.assertIn("Do not retry automatically", text)
+        if action == "adjust_inbox_size":
+            self.assertIn("Request not sent.", text)
+            self.assertIn("once without asking for confirmation", text)
+            self.assertIn("Do not retry the unchanged request.", text)
+            self.assertNotIn("Do not retry automatically", text)
+        else:
+            self.assertIn("Do not retry automatically", text)
         for marker in (_MARKER, str(self.vault), str(self.home), "Traceback"):
             self.assertNotIn(marker, compact(reply))
         return reply
@@ -48,6 +54,47 @@ class DailyDiagnostics(DailyHarness):
                 self.assertIn(f"minimum={lower} maximum={upper}", text)
                 self.assertNotIn(str(invalid), compact(reply))
         self.assert_no_sends(3)
+
+    async def test_inbox_size_correction_is_advice_only_before_dispatch(self) -> None:
+        catalog = {tool["name"]: tool["inputSchema"]["properties"] for tool in reviewed_catalog()}
+        cases = (
+            ("prepare_chunk", "window_size", -712, "minimum"),
+            ("prepare_chunk", "max_chars", 5432198, "maximum"),
+            ("read", "limit", -712, "minimum"),
+            ("read", "max_chars", 5432198, "maximum"),
+            ("original", "limit", -712, "minimum"),
+            ("original", "max_chars", 5432198, "maximum"),
+        )
+        for tool in ("inbox_read", "inbox_manage"):
+            for action, field, invalid, bound in cases:
+                with self.subTest(tool=tool, action=action, field=field):
+                    target = "source_id" if action == "original" else "path"
+                    args = {"action": action, target: _MARKER, field: invalid}
+                    reply = await self.refusal(tool, args, "schema", "invalid_value", field, "adjust_inbox_size")
+                    words = reply["content"][0]["text"].replace(".", " ").split()
+                    self.assertIn(f"{bound}={catalog[tool][field][bound]}", words)
+                    self.assertNotIn(str(invalid), compact(reply))
+        self.assert_no_sends(2 * len(cases))
+
+    async def test_inbox_size_advice_excludes_writes_other_fields_and_bad_types(self) -> None:
+        cases = (
+            ("apply_chunk", "window_size", -712, "invalid_value"),
+            ("apply_chunk", "max_chars", 5432198, "invalid_value"),
+            ("capture_text", "limit", -712, "invalid_value"),
+            ("list", "limit", -712, "invalid_value"),
+            ("rules", "max_chars", 5432198, "invalid_value"),
+            ("read", "window_size", -712, "invalid_value"),
+            ("original", "start", -712, "invalid_value"),
+            ("prepare_chunk", "limit", -712, "invalid_value"),
+            ("prepare_chunk", "overlap", -712, "invalid_value"),
+            ("prepare_chunk", "start_line", -712, "invalid_value"),
+            ("prepare_chunk", "window_size", _MARKER, "invalid_type"),
+            ("read", "max_chars", False, "invalid_type"),
+        )
+        for action, field, invalid, reason in cases:
+            with self.subTest(action=action, field=field):
+                await self.refusal("inbox_manage", {"action": action, field: invalid}, "schema", reason, field)
+        self.assert_no_sends(len(cases))
 
     async def test_declared_fields_and_types_for_all_daily_tools(self) -> None:
         catalog = reviewed_catalog()

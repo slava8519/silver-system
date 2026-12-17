@@ -11,12 +11,10 @@ import re
 from typing import Any, Iterable, Iterator, Mapping, Sequence, cast
 from urllib.parse import unquote, urlsplit
 
-from ..core import archive_reader, evidence, state_store, storage
+from ..core import archive_reader, evidence, linked_facts, project_layout, state_store, storage
 from ..planning import api as planning
-from ..planning.api import GROUP_FIELDS, GROUP_FOLDER, schedule_history
 from ..projects import api as projects
 from ..project_records import api as project_records
-from ..core import project_layout
 from ..inbox import api as routing
 from ..okr import api as okr_api
 from ..people import api as people_api
@@ -29,10 +27,9 @@ _FOLDERS = (*storage.KINDS.values(), "Tasks", "Plans", "People", "Reports",
             reports.TEMPLATES, reports.SERIES)
 _FIELDS: dict[str, tuple[str, ...]] = {
     **dict.fromkeys(storage.KINDS, ()),
-    "person": (*storage.PERSON_OPTIONAL_SCALARS, "contacts"),
-    "team": storage.TEAM_OPTIONAL_SCALARS,
+    "person": (*storage.PERSON_OPTIONAL_SCALARS, "contacts"), "team": storage.TEAM_OPTIONAL_SCALARS,
     "task": planning.TASK_SCALARS,
-    "plan": (planning.CYCLE_SEAL,), "objective": ("plan_id",), "key_result": okr_api.KR_FIELDS, "gantt_group": GROUP_FIELDS,
+    "plan": (planning.CYCLE_SEAL,), "objective": ("plan_id",), "key_result": okr_api.KR_FIELDS, "gantt_group": planning.GROUP_FIELDS,
     "report_issue": reports.ISSUE_FIELDS, "report_series": reports.SERIES_FIELDS,
     "weekly_review": ("plan_id",), "report_template": reports.TEMPLATE_FIELDS,
 }
@@ -40,7 +37,7 @@ _SCOPES: dict[str, tuple[str, ...]] = {
     **dict.fromkeys(storage.KINDS, tuple(storage.KINDS.values())),
     "task": ("Tasks",), "plan": ("Plans",), "person": ("People",), "team": ("People",),
     "key_result": ("Plans/OKR",), "objective": ("Plans/OKR",),
-    "gantt_group": (GROUP_FOLDER,),
+    "gantt_group": (planning.GROUP_FOLDER,),
     "weekly_review": ("Reports",), "report_issue": ("Reports",),
     "report_series": (reports.SERIES,), "report_template": (reports.TEMPLATES,),
 }
@@ -185,20 +182,17 @@ def _archive_references(root: Path, path: Path, data: bytes) -> Iterator[tuple[P
 
 
 def _check_sources(
-    root: Path,
-    path: Path,
-    source_lines: Iterable[tuple[int, Mapping[str, Any]]],
-    report: Any,
-    *,
-    prefix: str = "okr",
-    subject: str = "измерения КР",
-    allow_originals: bool = False,
+    root: Path, path: Path, source_lines: Iterable[tuple[int, Mapping[str, Any]]], report: Any,
+    *, prefix: str = "okr", subject: str = "измерения КР", allow_originals: bool = False,
 ) -> None:
-    records: dict[Path, Record] = {}
+    records: dict[Path, Any] = {}
     for number, source in source_lines:
         location = f'{source["path"]}, строка {source["line"]}'
         try:
-            evidence.resolve_source(root, source, records=records, allow_originals=allow_originals)
+            if allow_originals and prefix in ("okr", "readiness", "resolution"):
+                okr_api.resolve_observation_source(root, source, records=records)
+            else:
+                evidence.resolve_source(root, source, records=records, allow_originals=allow_originals)
         except (FileNotFoundError, ValueError):
             report.add(
                 f"{prefix}.source_unavailable", path, number,
@@ -284,7 +278,7 @@ def _task_body_links(
     planning.read_history(record, relative, root=root)
     planning.dependency_history(record, relative, root=root)
     completion_sources = (
-        (change["line"], source) for change in schedule_history(record, relative, root=root)
+        (change["line"], source) for change in planning.schedule_history(record, relative, root=root)
         if change["field"] == "completed" for source in change["sources"]
     )
     _check_sources(root, path, completion_sources, report, prefix="completion", subject="завершения задачи", allow_originals=True)
@@ -467,13 +461,18 @@ def _check_state_files(root: Path, report: Any, identities: Mapping[str, Sequenc
             continue
         try:
             data = state_store.parse_state(root, state_path, raw, expected_kind=kind)
-        except storage.ConflictError:
-            report.add("state.structure", state_path, 0, "Проверьте формат файла структурированного состояния.")
+            if "linkedFacts" in data:
+                linked_facts.validate_bindings(data["linkedFacts"])
+        except storage.ConflictError as error:
+            report.add("state.structure", state_path, 0, str(error))
             continue
         if kind == "owner":
             owner_file = storage.inside_vault(root, people_api.OWNER_PROFILE_PATH)
             if data["id"] != "profile" or not owner_file.is_file():
                 report.add("state.orphan", state_path, 0, "Не найден профиль владельца для файла структурированного состояния.")
+            continue
+        if kind == "capture":
+            # A request outlives its Inbox path, including a manual rename or removal.
             continue
         if kind == "receipt":
             receipt_file = storage.inside_vault(root, f"Sources/Processed/{data['id']}.md")

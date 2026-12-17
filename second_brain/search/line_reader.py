@@ -7,10 +7,13 @@ import stat
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
-from ..core import storage
-from ..core.originals import bytes_digest
+from ..core import archive_reader, storage
+from ..core.card_fields import TASK_SCALARS
+from ..planning.api import redact_task
+from ..project_records.api import redact_card
+from ..core.originals import bytes_digest, PendingArrivals
 from ..core.storage import KINDS
-from .source_visibility import PRIVATE_MARKER, original_matches, private_source_lines
+from .source_visibility import PRIVATE_MARKER, original_matches, private_source_lines, redact_report
 
 _READ_MD_FOLDERS = frozenset({*KINDS.values(), "Tasks", "Plans", "Reports"})
 _READ_TEXT_EXTENSIONS = frozenset({".md", ".txt"})
@@ -20,7 +23,6 @@ MAX_READ_BYTES = 16 * 1024 * 1024
 
 def validate_read_path(path: Any) -> tuple[str, str]:
     """Validate and categorize a vault-relative path for safe line reading."""
-    from ..core import archive_reader
     if not isinstance(path, (str, Path)):
         raise ValueError("Укажите относительный путь к файлу хранилища.")
     raw = path.as_posix() if isinstance(path, Path) else path
@@ -93,6 +95,28 @@ def _read_regular_text(target: Path, relative_posix: str) -> tuple[str, bytes]:
     return text, data
 
 
+def document_text(
+    root: Path, relative: str, *, records: dict[Path, Any] | None = None,
+) -> tuple[str, str]:
+    """Return original and currently shareable wording at identical line coordinates."""
+    path = storage.inside_vault(root, relative)
+    raw, data = _read_regular_text(path, relative)
+    if relative.startswith("Reports/"):
+        return raw, redact_report(root, path, raw)
+    if archive_reader.archive_path(relative):
+        archived = archive_reader.read_path(root, relative)
+        return archived["raw"], redact_card(root, archived, records=records)["raw"]
+    try:
+        parsed, _ = storage.parse_record(
+            path, data, kinds=("project", "direction", "task"), optional_scalars=TASK_SCALARS,
+        )
+    except storage.UnmanagedMarkdown:
+        return raw, raw
+    record = dict(parsed, raw=raw)
+    redact = redact_task if record["type"] == "task" else redact_card
+    return raw, redact(root, record, records=records)["raw"]
+
+
 def read_lines(root: Path, path: str, start: int, end: int, *, numbered: bool = False) -> dict[str, Any]:
     """Safely read 1..200 lines from an allowed vault path or confirmed shared fact."""
     if type(start) is not int or type(end) is not int:
@@ -127,18 +151,21 @@ def read_lines(root: Path, path: str, start: int, end: int, *, numbered: bool = 
                     rendered = f"{start}: {fact['text']}" if numbered else fact["text"]
                     return {"path": relative_posix, "start": start, "end": start, "text": rendered}
         raise ValueError("Укажите одну подтверждённую общую строку карточки человека.")
-    text, data = _read_regular_text(target, relative_posix)
-    if category == "archive":
-        from ..core import archive_reader
-        lines = archive_reader.read_path(resolved_root, relative_posix)["raw"].splitlines()
-    else:
-        lines = text.splitlines()
+    original = relative_posix.startswith(("Inbox/", "Sources/Originals/", "Sources/Extracted/"))
+    with storage.vault_lock(resolved_root, write=False):
+        if original:
+            if relative_posix.startswith("Inbox/") and target in PendingArrivals(resolved_root):
+                raise storage.ConflictError("Приём не завершён. Проверьте состояние операции перед продолжением.")
+            text, data = _read_regular_text(target, relative_posix)
+        else:
+            _, text = document_text(resolved_root, relative_posix)
+    lines = text.splitlines()
     total = len(lines)
     if start > total:
         raise ValueError(f"В файле только {total} строк.")
     actual_end = min(end, total)
     slice_lines = lines[start - 1 : actual_end]
-    if relative_posix.startswith(("Inbox/", "Sources/Originals/", "Sources/Extracted/")):
+    if original:
         digest = bytes_digest(data)
         if not original_matches(relative_posix, digest):
             raise storage.ConflictError("Архивный оригинал изменился.")

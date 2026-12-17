@@ -57,7 +57,9 @@ class InboxTests(unittest.TestCase):
         for path in ("Inbox/../Home.md", "Home.md", str(self.path), "Inbox/Linked.md", "Inbox/Remote/name.md"):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 self.inbox.preview(path)
-        for start, limit in ((0, 5), (2, 81), (True, 1), (9, 2)):
+        self.assertEqual(view["nextStart"], 3)
+        self.assertEqual(len(self.inbox.preview("Inbox/Встреча.md", start=2, limit=100)["lines"]), 2)
+        for start, limit in ((0, 5), (2, 0), (2, True), (True, 1), (9, 2)):
             with self.subTest(start=start, limit=limit), self.assertRaises(ValueError):
                 self.inbox.preview("Inbox/Встреча.md", start, limit)
 

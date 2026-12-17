@@ -11,7 +11,7 @@ from typing import Any, Iterator, Mapping
 from urllib.parse import quote, unquote
 
 from ..core import brief, plan_transaction, state_store, storage
-from ..okr.api import KeyResults, manual_wording
+from ..okr.api import KeyResults, manual_wording, visible_snapshot
 from ..work.api import CardEntry, GroupEntry
 from .cycle_snapshots import closed_metadata, frozen_rows
 from .gantt_core import empty_brief, prepare_history, row_fields, write_entry
@@ -167,18 +167,18 @@ class GanttGroups:
         with storage.vault_lock(self.root, write=False):
             entry = self._plan(plan_id, kind)
             identity, fields = self._contents(entry, kind, identifier)
-            return {**identity, **_display(fields, offset=offset, limit=limit, manual=manual)}
+            return {**identity, **visible_snapshot(self.root, _display(fields, offset=offset, limit=limit, manual=manual))}
 
     def history(self, plan_id: str | None, kind: str, identifier: str, *, limit: int = 5, offset: int = 0) -> dict[str, Any]:
         _arguments(kind, identifier, limit, offset)
         with storage.vault_lock(self.root, write=False):
             entry = self._plan(plan_id, kind)
             identity, fields = self._contents(entry, kind, identifier)
-            return {**identity, "updated": _updated(fields), **brief.page(fields["history"], limit, offset), "limit": limit, "offset": offset}
+            return {**identity, "updated": _updated(fields), **visible_snapshot(self.root, brief.page(fields["history"], limit, offset)), "limit": limit, "offset": offset}
 
     def edit(
         self, plan_id: str | None, kind: str, identifier: str, data: dict[str, Any], *,
-        accepted_manual_revision: str | None = None,
+        accepted_manual_revision: str | None = None, distinct: bool = False,
     ) -> dict[str, Any]:
         _arguments(kind, identifier, 5, 0)
         if not isinstance(data, dict) or data.get("field") not in ("brief", "latest") or data.get("actor") not in ("manual", "ai"):
@@ -201,7 +201,7 @@ class GanttGroups:
             updated = datetime.now(timezone.utc).isoformat(timespec="microseconds")
             state_out: dict[str, Any] = {}
             change = write_entry(self.root, path, data, lines, newline, updated, accepted_manual_revision,
-                                 record=record, state_out=state_out)
+                                 record=record, state_out=state_out, distinct=distinct)
             if change is not None:
                 if data["actor"] == "ai" and data["field"] == "brief" and change["after"] != change["before"]:
                     from .gantt_brief_format import validate_group_brief
@@ -228,7 +228,7 @@ class GanttGroups:
                 values = _fields(record, root=self.root)
             result = _metadata(self.root, kind, identifier, plan_id, path, record)
             return {**result, "readOnly": False, "stored": before is not None or change is not None,
-                    **_display(values, limit=5, offset=0)}
+                    **visible_snapshot(self.root, _display(values, limit=5, offset=0))}
 
     def snapshot(self, plan_entry: CardEntry) -> dict[str, Any]:
         journals: dict[str, dict[str, Any]] = {}

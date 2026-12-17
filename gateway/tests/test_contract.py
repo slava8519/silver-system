@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from catalog_table import GUIDE, render
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from second_brain.core import api as core
@@ -26,6 +27,8 @@ class ContractTest(unittest.IsolatedAsyncioTestCase):
                 live = [t.model_dump(mode="json", by_alias=True, exclude_none=True)
                         for t in (await client.list_tools()).tools]
                 self.assertEqual(live, reviewed_catalog())
+                guide = GUIDE.read_text(encoding="utf-8")
+                self.assertEqual(render(guide, live), guide)
                 handlers = build_tool_handlers(vault, default_lang=None, effective_lang=lambda: "ru",
                                                server_diagnostics=dict, open_web=dict)
                 self.assertEqual(set(handlers), {t["name"] for t in live})

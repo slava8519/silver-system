@@ -231,7 +231,7 @@ class PlanStore(PlanCards):
         closed = closed_metadata(plan)
         result = self.plan_summary(path, plan, closed)
         if closed is not None:
-            result["items"] = frozen_rows(plan, closed)
+            result["items"] = self.readiness.visible_snapshot(self.root, frozen_rows(plan, closed))
             if closed.get("exclusions"):
                 result["exclusions"] = closed["exclusions"]
             if closed.get("includedProjects"):

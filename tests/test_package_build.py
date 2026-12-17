@@ -37,7 +37,7 @@ class PackageBuildTests(unittest.TestCase):
                     for name in ("AGENTS.md", "CLAUDE.md", install.BASE):
                         self.assertEqual((vault / name).read_bytes(), (target / name).read_bytes())
                     instructions = (vault / "AGENTS.md").read_text(encoding="utf-8")
-                    for token in ("second-brain-gateway", "arrival_view='boundary'", "'table'",
+                    for token in ("second-brain-gateway", "adjust_inbox_size", "arrival_view='boundary'", "'table'",
                                   "project_title", "direction_title", "details='calculation'", "inbox_read list",
                                   "plan_read summary", "People/*.md", "Settings/Owner.md", "personal=false"):
                         self.assertIn(token, instructions)

@@ -16,7 +16,7 @@ from urllib.parse import urlencode
 
 from . import arrival_view as views, inbox_core
 from ..core import brief, state_store, storage
-from ..core.originals import parse_cutoff, read_metadata as read_metadata, receipt_name, timestamp
+from ..core.originals import parse_cutoff, read_metadata as read_metadata, receipt_name, timestamp, PendingArrivals
 from .arrival_scope import ArrivalScope
 from .inbox_core import EXTENSIONS, ARCHIVE_SUFFIX, file_digest
 
@@ -87,20 +87,29 @@ def record_arrival(
     root: Path, path: str, digest: str, *, received_at: datetime | None = None, basis: str = "capture",
 ) -> None:
     """Keep the first recorded intake date. Called under the writer's vault lock."""
+    entry = prepare_arrival(root, path, digest, received_at=received_at, basis=basis)
+    if entry:
+        storage.replace_bytes(*entry)
+
+
+def prepare_arrival(
+    root: Path, path: str, digest: str, *, received_at: datetime | None = None, basis: str = "capture",
+) -> tuple[Path, None, bytes] | None:
+    """Prepare the first arrival for standalone publication or a keyed capture transaction."""
     if not _DIGEST.fullmatch(digest):
         raise ValueError("Некорректный SHA-256 входящего.")
     if basis == "capture" and storage.inside_vault(root, f"Sources/Processed/{digest}.md").is_file():
-        return  # A new upload cannot date an earlier review, including an unfinished one.
+        return None  # A new upload cannot date an earlier review, including an unfinished one.
     folder = storage.inside_vault(root, "Sources/Arrivals")
     folder.mkdir(parents=True, exist_ok=True)
     record = storage.inside_vault(folder, digest + ".md")
     if record.exists():
-        return
+        return None
     received_at = received_at or datetime.now().astimezone()
     body = ("---\ntype: inbox_arrival\nschema_version: 1\n"
             f'source_id: "{digest}"\ninbox_path: {json.dumps(path, ensure_ascii=False)}\n'
             f'received_at: "{received_at.isoformat()}"\ndate_basis: {basis}\n---\n')
-    storage.replace_bytes(record, None, body.encode())
+    return record, None, body.encode()
 
 
 def remember_inbox_date(root: Path, incoming: Path, digest: str) -> None:
@@ -126,7 +135,10 @@ def _headers(
     root: Path, relative: str, kind: str, known: set[str] | None = None,
 ) -> Iterator[tuple[str, Path, dict[str, str]]]:
     folder = storage.inside_vault(root, relative)
+    pending = PendingArrivals(root) if relative == "Sources/Arrivals" else ()
     for path in sorted(folder.glob("*.md")):
+        if path in pending:
+            continue
         if known is not None and _DIGEST.fullmatch(path.stem):
             known.add(path.stem)
         if path.is_symlink() or not _DIGEST.fullmatch(path.stem) or not path.is_file():

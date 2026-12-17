@@ -119,6 +119,12 @@ class DailyFaults(unittest.IsolatedAsyncioTestCase):
             item = reply["structuredContent"]
             self.assertEqual(json.loads(reply["content"][0]["text"]), item)
             self.assertIn("accounting_failed", reply["content"][1]["text"])
+            incident, = self.state()["unknown"]
+            self.assertEqual(reply["_meta"]["second-brain/gateway"], {
+                "code": "accounting_failed", "reason": "accounting_failed",
+                "action": "reconcile", "operation": incident["id"], "accounting": "failed",
+            })
+            self.assertIn(incident["id"], reply["content"][1]["text"])
             self.assertNotIn("sensitive", str(reply))
             self.assertEqual(self.state()["unresolved"], 1)
             self.assertNotEqual(session.session, original)
@@ -140,6 +146,19 @@ class DailyFaults(unittest.IsolatedAsyncioTestCase):
             record = await fresh.invoke("record_get", {"id": item["id"]})
             self.assertEqual(record["structuredContent"]["revision"], item["revision"])
             self.assertIn("gateway/duplicate", str(await fresh.invoke("record_write", self.create)))
+
+    async def test_unknown_outcome_and_failed_accounting_are_both_reported(self) -> None:
+        async with self.session().open() as session:
+            with patch.object(local, "MAX_REPLY", 10), patch.object(api, "local_finish", side_effect=OSError("private")):
+                reply = await session.invoke("record_write", self.create)
+            incident, = self.state()["unknown"]
+            self.assertEqual(reply["_meta"]["second-brain/gateway"], {
+                "code": "unknown", "reason": "unknown", "action": "reconcile", "operation": incident["id"],
+                "accounting": "failed",
+            })
+            self.assertIn("gateway/unknown", reply["content"][0]["text"])
+            self.assertIn("gateway/accounting_failed", reply["content"][1]["text"])
+            self.assertNotIn("private", str(reply))
 
     async def test_no_readback_without_a_live_ledger(self) -> None:
         async with self.session().open() as session:

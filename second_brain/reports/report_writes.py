@@ -99,8 +99,11 @@ def save_issue(root: Path | str, *, title: str, body: str, template_id: str, tem
         if first > last:
             raise ValueError("Конец периода должен быть не раньше начала.")
     version = version_number(template_version)
-    identifier = request_identity("report-issue", request_id)
-    if series_id is not None:
+    if series_id is None:
+        identifier = request_identity("report-issue", request_id)
+    else:
+        if request_id is not None:
+            checked_text(request_id, "Идентификатор запроса", 128, line=True)
         identifier = str(uuid.uuid5(uuid.NAMESPACE_URL, f"second-brain/report-period/{checked_id(series_id)}/{start}"))
     if draft_attempt is not None:
         checked_id(draft_attempt)

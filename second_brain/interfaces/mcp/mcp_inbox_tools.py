@@ -10,9 +10,12 @@ from ...inbox.api import (
     Batch,
     Capture,
     DEFAULT_MAX_PAGES,
+    DEFAULT_WINDOW_SIZE,
     Inbox,
     import_file,
+    MAX_INBOX_BUDGET,
     MAX_PAGES_LIMIT,
+    MIN_INBOX_BUDGET,
     Routing,
     apply_chunk,
     archive_inbox,
@@ -22,7 +25,7 @@ from ...inbox.api import (
 )
 from ...vault.api import history_operation
 from ..cli import intake_cli
-from . import mcp_budgets, mcp_plan_budgets
+from . import mcp_plan_budgets
 from .mcp_arguments import int_arg
 from .mcp_schemas import int_param, optional_bool, optional_str, pick_id, require_dict, require_str
 
@@ -46,21 +49,14 @@ def inbox_capture_file(root: Path, args: dict[str, Any], *, lang: str) -> dict[s
     return saved
 
 
-def inbox_chunk_action(root: Path, action: str, args: dict[str, Any]) -> dict[str, Any]:
+def inbox_chunk_action(root: Path, action: str, args: dict[str, Any], *, budget: int) -> dict[str, Any]:
     if action == "prepare_chunk":
         start_line = args.get("start_line")
         if start_line is not None and (type(start_line) is not int or start_line < 1):
             raise ValueError("Parameter 'start_line' must be a positive integer.")
-        window_size = int_arg(args, "window_size", 40, minimum=10, maximum=60)
+        window_size = int_arg(args, "window_size", DEFAULT_WINDOW_SIZE, minimum=1)
         overlap = int_arg(args, "overlap", 5, minimum=0, maximum=10)
         include_catalog = args.get("include_catalog", "auto")
-        max_chars = int_param(
-            args,
-            "max_chars",
-            mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS,
-            minimum=mcp_budgets.MIN_BUDGET_CHARS,
-            maximum=mcp_budgets.MAX_BUDGET_CHARS,
-        )
         return prepare_chunk(
             root,
             path=optional_str(args, "path"),
@@ -70,7 +66,7 @@ def inbox_chunk_action(root: Path, action: str, args: dict[str, Any]) -> dict[st
             direction=optional_str(args, "direction"),
             include_krs=optional_bool(args, "include_krs", True),
             include_catalog=include_catalog,
-            max_chars=max_chars,
+            max_chars=budget,
         )
     actions = args.get("actions")
     if not isinstance(actions, list) or not all(isinstance(item, dict) for item in actions):
@@ -150,17 +146,12 @@ def tool_inbox_manage(
     default_compact: bool = False,
 ) -> dict[str, Any]:
     action = require_str(args, "action")
-    max_limit = 80 if action in ("read", "original") else 100
+    max_limit = None if action in ("read", "original") else 100
     limit = int_arg(args, "limit", 10, minimum=1, maximum=max_limit)
     offset = int_arg(args, "offset", 0, minimum=0)
     compact = optional_bool(args, "compact", default_compact)
-    max_chars = int_param(
-        args,
-        "max_chars",
-        None,
-        minimum=mcp_budgets.MIN_BUDGET_CHARS,
-        maximum=mcp_budgets.MAX_BUDGET_CHARS,
-    )
+    max_chars = int_param(args, "max_chars", minimum=MIN_INBOX_BUDGET, maximum=MAX_INBOX_BUDGET)
+    budget = max_chars if max_chars is not None else mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS
     if action.startswith("history_"):
         return history_operation(root, args)
     if action == "retry":
@@ -172,6 +163,7 @@ def tool_inbox_manage(
         captured_text: dict[str, Any] = Capture(root).save_text(
             require_str(args, "text"),
             optional_str(args, "title"),
+            request_id=require_str(args, "request_id") if "request_id" in args else None,
         )
         return captured_text
     if action == "capture_file":
@@ -196,25 +188,24 @@ def tool_inbox_manage(
         return brief.page(Inbox(root).list_items(), limit, offset)
     if action == "new":
         return brief.page(Batch(root).pending(), limit, offset)
-    if action == "read":
+    if action in ("read", "original"):
         start = int_arg(args, "start", 1, minimum=1)
         column = int_arg(args, "column", 1, minimum=1)
-        page = Inbox(root).preview(require_str(args, "path"), start, limit)
-        read_out: dict[str, Any] = intake_cli.excerpt_page(root, page, column)
-        budget = max_chars if max_chars is not None else mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS
-        return mcp_plan_budgets.budget_inbox_excerpt(read_out, max_chars=budget)
-    if action == "original":
-        source_id = pick_id(args, "source_id", "id")
-        start = int_arg(args, "start", 1, minimum=1)
-        column = int_arg(args, "column", 1, minimum=1)
-        remaining_only = optional_bool(args, "remaining", False)
+        # Even empty rows need these bytes. One extra row gives the exact next cursor.
+        limit = min(limit, budget // len('{"n":1,"text":""}') + 1)
         svc = Inbox(root)
-        page = svc.remaining(source_id, start, limit) if remaining_only else svc.original(source_id, start, limit)
-        orig_out: dict[str, Any] = intake_cli.excerpt_page(root, page, column)
-        budget = max_chars if max_chars is not None else mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS
-        return mcp_plan_budgets.budget_inbox_excerpt(orig_out, max_chars=budget)
+        if action == "read":
+            page = svc.preview(require_str(args, "path"), start, limit)
+        else:
+            source_id = pick_id(args, "source_id", "id")
+            read = svc.remaining if optional_bool(args, "remaining", False) else svc.original
+            page = read(source_id, start, limit)
+        if column > 1 and (not page["lines"] or page["lines"][0]["n"] != start):
+            raise ValueError("Для продолжения укажите start исходной строки и её nextColumn.")
+        visible = intake_cli.excerpt_page(root, page, column, excerpt_length=None)
+        return mcp_plan_budgets.budget_inbox_excerpt(visible, max_chars=budget)
     if action in ("prepare_chunk", "apply_chunk"):
-        return inbox_chunk_action(root, action, args)
+        return inbox_chunk_action(root, action, args, budget=budget)
     if action in ("process", "apply", "save_rule"):
         return inbox_process_or_apply(root, action, args)
     if action == "triage":
@@ -235,7 +226,6 @@ def tool_inbox_manage(
         rows = Routing(root).rules()
         paged = brief.page((r for r in rows if not direction or r["direction"] == direction), limit, offset)
         if compact or max_chars is not None:
-            budget = max_chars if max_chars is not None else mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS
             return mcp_plan_budgets.budget_inbox_rules(
                 paged,
                 compact=compact,

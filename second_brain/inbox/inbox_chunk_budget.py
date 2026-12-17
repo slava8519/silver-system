@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 import json
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from . import inbox_chunk_plan
 
@@ -217,6 +218,29 @@ def shrink_catalog_for_budget(
         response["keyResults"] = response["keyResults"][:8]
 
 
+def _largest_prefix(limit: int, fits: Callable[[int], bool]) -> int:
+    low, high = 0, limit
+    while low < high:
+        mid = (low + high + 1) // 2
+        if fits(mid):
+            low = mid
+        else:
+            high = mid - 1
+    return low
+
+
+def _fit_context(context: list[dict[str, Any]], room: int) -> list[dict[str, Any]]:
+    """Keep the closest complete lines. The empty array is already in the budget."""
+    start = len(context)
+    while start:
+        cost = json_bytes(context[start - 1]) + int(start < len(context))
+        if cost > room:
+            break
+        room -= cost
+        start -= 1
+    return context[start:]
+
+
 def fit_window_to_budget(
     response: dict[str, Any],
     window_data: dict[str, Any],
@@ -224,66 +248,59 @@ def fit_window_to_budget(
     *,
     max_chars: int,
 ) -> bool:
-    """Trim trailing window lines in-place so the entire prepare_chunk payload stays <= max_chars."""
-    if json_bytes(response) <= max_chars:
+    """Maximize complete review rows, then overlap. Persist the exact displayed bounds."""
+    context = response["contextBefore"]
+    page = {**response, "contextBefore": []}
+    room = max_chars - json_bytes(page)
+    if room >= 0:
+        response["contextBefore"] = window_data["context_before"] = _fit_context(context, room)
         return False
 
-    # First trim contextBefore if it is huge (keep last 2 lines)
-    ctx = list(response.get("contextBefore") or ())
-    if len(ctx) > 2:
-        response["contextBefore"] = ctx[-2:]
-        if json_bytes(response) <= max_chars:
-            return False
-
-    w_lines = list(response.get("lines") or ())
-    if not w_lines:
-        return False
-
+    error = "Увеличьте max_chars для метаданных окна и первой строки с курсором. Сессия разбора не создана."
+    rows = response["lines"]
+    if not rows:
+        raise ValueError(error)
     file_meta = response["file"]
-    win_start = int(file_meta["window"]["start"])
+    start = int(file_meta["window"]["start"])
+    first = bisect_left(remaining_lines, start)
 
-    # Binary search / greedy shrink on how many lines fit (always keep >= 1 line)
-    kept: list[dict[str, Any]] = []
-    # Measure empty-lines shell
-    response["lines"] = []
-    file_meta["budgetTruncated"] = True
-    base = json_bytes(response)
-    used = base
-    for idx, row in enumerate(w_lines):
-        row_b = json_bytes(row) + (1 if idx > 0 else 0)
-        if kept and used + row_b > max_chars:
-            break
-        kept.append(row)
-        used += row_b
+    def prefix(count: int) -> dict[str, Any]:
+        # reviewLines, cursor and counts must describe this prefix even with blank
+        # rows, already reviewed gaps, or an explicitly selected later window.
+        end = rows[count - 1]["n"]
+        after = bisect_right(remaining_lines, end, lo=first)
+        next_start = remaining_lines[after] if after < len(remaining_lines) else (remaining_lines[0] if first else None)
+        meta = {
+            **file_meta, "window": {"start": start, "end": end}, "budgetTruncated": True,
+            "reviewLines": list(remaining_lines[first:after]),
+            "remainingAfter": len(remaining_lines) - (after - first), "nextStart": next_start,
+        }
+        return {**page, "file": meta, "lines": rows[:count]}
 
-    # If even 1 single line exceeds max_chars, clip its displayed text cleanly
-    if len(kept) == 1 and used > max_chars:
-        row = dict(kept[0])
-        avail = max(80, max_chars - base - 40)
-        raw_text = str(row.get("text") or "")
-        # Shrink UTF-8 bytes conservatively
-        clipped = raw_text
-        while len(clipped.encode("utf-8")) > avail and len(clipped) > 40:
-            clipped = clipped[: max(40, int(len(clipped) * 0.75))]
-        if clipped != raw_text:
-            row["text"] = clipped.rstrip() + "…"
-            row["lineTruncated"] = True
-        kept = [row]
+    count = _largest_prefix(len(rows) - 1, lambda n: json_bytes(prefix(n)) <= max_chars)
+    fitted = prefix(count or 1)
+    if not count:
+        # Keep a literal prefix so inbox_read(read, start=n, column=nextColumn,
+        # limit=1) can resume at the next Unicode character without guessing.
+        row = rows[0]
+        text = row["text"]
 
-    new_win_end = int(kept[-1]["n"])
-    new_review = [n for n in remaining_lines if win_start <= n <= new_win_end]
-    new_remaining_after = [n for n in remaining_lines if not win_start <= n <= new_win_end]
-    next_after = next((n for n in new_remaining_after if n > new_win_end), None)
+        def fragment(length: int) -> dict[str, Any]:
+            return {**row, "text": text[:length], "lineTruncated": True, "nextColumn": length + 1}
 
-    response["lines"] = kept
-    file_meta["window"] = {"start": win_start, "end": new_win_end}
-    file_meta["reviewLines"] = new_review
-    file_meta["remainingAfter"] = len(new_remaining_after)
-    file_meta["nextStart"] = next_after if next_after is not None else (new_remaining_after[0] if new_remaining_after else None)
-    file_meta["budgetTruncated"] = True
+        space = max_chars - json_bytes({**fitted, "lines": []})
+        length = _largest_prefix(min(len(text) - 1, space), lambda n: json_bytes(fragment(n)) <= space)
+        if not length:
+            raise ValueError(error)
+        fitted["lines"] = [fragment(length)]
 
-    window_data["win_end"] = new_win_end
-    window_data["window_review"] = new_review
-    window_data["remaining_after"] = new_remaining_after
-    window_data["window_lines"] = kept
+    fitted["contextBefore"] = _fit_context(context, max_chars - json_bytes(fitted))
+    response.update(fitted)
+    meta = fitted["file"]
+    after = first + len(meta["reviewLines"])
+    window_data.update(
+        win_end=meta["window"]["end"], window_review=meta["reviewLines"],
+        remaining_after=[*remaining_lines[:first], *remaining_lines[after:]],
+        window_lines=fitted["lines"], context_before=fitted["contextBefore"],
+    )
     return True

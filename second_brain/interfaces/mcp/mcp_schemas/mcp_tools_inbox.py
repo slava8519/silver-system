@@ -4,6 +4,46 @@ from __future__ import annotations
 
 from typing import Any
 
+from ....inbox.api import DEFAULT_WINDOW_SIZE, MAX_INBOX_BUDGET, MIN_INBOX_BUDGET
+
+
+def _window_fields() -> dict[str, Any]:
+    return {
+        "start_line": {"type": "integer", "minimum": 1},
+        "window_size": {
+            "type": "integer", "minimum": 1, "default": DEFAULT_WINDOW_SIZE,
+            "description": "Requested lines for prepare_chunk. Increase for long transcripts. "
+                           "Follow nextColumn on the same row before nextStart. A partial row requires an explicit "
+                           "decision after reading the rest. Then follow the apply_chunk receipt.",
+        },
+        "overlap": {"type": "integer", "minimum": 0, "maximum": 10, "default": 5},
+        "include_krs": {"type": "boolean", "default": True},
+        "include_catalog": {
+            "type": ["string", "boolean"],
+            "default": "auto",
+            "description": "For 'prepare_chunk': 'auto' reuses D/P/U/K catalog on subsequent windows of the same file (emitting only catalogDelta), true forces full catalog, false omits catalog.",
+        },
+        "compact": {"type": "boolean", "description": "Return compact rules summaries (default true on inbox_read when direction is omitted)."},
+        "max_chars": {
+            "type": "integer", "minimum": MIN_INBOX_BUDGET, "maximum": MAX_INBOX_BUDGET,
+            "description": "UTF-8 byte budget for prepare_chunk/read/original/rules (default 8800). "
+                           "Increase with window_size or limit for larger blocks.",
+        },
+        "limit": {
+            "type": "integer", "minimum": 1,
+            "description": "Lines for read/original (follow nextStart and per-line nextColumn). "
+                           "At most 100 items for other actions.",
+        },
+    }
+
+
+def _list_limit() -> dict[str, Any]:
+    """Only document excerpts have a byte budget in place of the item limit."""
+    return {
+        "if": {"properties": {"action": {"enum": ["read", "original"]}}},
+        "else": {"properties": {"limit": {"maximum": 100}}},
+    }
+
 
 def tool_inbox_manage() -> dict[str, Any]:
     return {
@@ -12,7 +52,10 @@ def tool_inbox_manage() -> dict[str, Any]:
             "Capture text or files into Inbox (optionally running text/OCR extraction via ocr=true), "
             "extract text from images, PDF, XLSX, DOCX, PPTX, or Keynote (.key) in Inbox/, Sources/Originals/, or Sources/Attachments/ (action='extract_text'), inspect pending items/originals/triage/rules, "
             "run compact windowed triage (action='prepare_chunk' -> action='apply_chunk' with D/P/U/K aliases and line+anchor), "
-            "Apply events with sources and targets, retry technical stops, resolve owner questions, save rules or archive. "
+            "Apply one event with sources and explicit targets. For each additional project use kind=project, id, revision, "
+            "project_quote (unique title or alias quoted in the original), text and optional summary. "
+            "List affected tasks separately. Use context + same_as for corroboration. "
+            "Retry technical stops, resolve owner questions, save rules or archive. "
             "For history_apply pass the reviewed actions, preview revision and request_id. For history_undo use receipt revision."
         ),
         "inputSchema": {
@@ -51,24 +94,15 @@ def tool_inbox_manage() -> dict[str, Any]:
                               "or a file under SECOND_BRAIN_IMPORT_DIR on a standalone server."},
                 "path": {"type": "string"},
                 "chunk_id": {"type": "string"},
-                "start_line": {"type": "integer", "minimum": 1},
-                "window_size": {"type": "integer", "minimum": 10, "maximum": 60, "default": 40},
-                "overlap": {"type": "integer", "minimum": 0, "maximum": 10, "default": 5},
-                "include_krs": {"type": "boolean", "default": True},
-                "include_catalog": {
-                    "type": ["string", "boolean"],
-                    "default": "auto",
-                    "description": "For 'prepare_chunk': 'auto' reuses D/P/U/K catalog on subsequent windows of the same file (emitting only catalogDelta), true forces full catalog, false omits catalog.",
-                },
-                "compact": {"type": "boolean", "description": "Return compact rules summaries (default true on inbox_read when direction is omitted)."},
-                "max_chars": {"type": "integer", "minimum": 1000, "maximum": 40000, "description": "UTF-8 byte budget for prepare_chunk/read/original/rules (default ~8800 B to stay inline)."},
+                **_window_fields(),
                 "default_context": {"type": "boolean", "default": False},
                 "suggestions": {"type": "array", "items": {"type": "object"}},
                 "ocr": {"type": "boolean", "default": False},
                 "force": {"type": "boolean", "default": False},
                 "max_pages": {"type": "integer", "minimum": 1, "maximum": 200},
                 "id": {"type": "string"},
-                "request_id": {"type": "string"},
+                "request_id": {"type": "string", "description": "For capture_text supply a stable key (1–128 "
+                               "characters) per intended arrival. Reuse only with the same title and text."},
                 "source_id": {"type": "string"},
                 "clarification": {"type": "string"},
                 "clarification_revision": {"type": "string"},
@@ -98,10 +132,13 @@ def tool_inbox_manage() -> dict[str, Any]:
                 "apply": {"type": "boolean", "default": False},
                 "start": {"type": "integer", "minimum": 1},
                 "column": {"type": "integer", "minimum": 1},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                 "offset": {"type": "integer", "minimum": 0},
             },
             "required": ["action"],
+            "allOf": [{"if": {"properties": {"action": {"const": "capture_text"}}},
+                       "then": {"required": ["text"], "properties": {
+                           "text": {"pattern": r"\S"}, "request_id": {"pattern": r"\S", "maxLength": 128}}}}],
+            **_list_limit(),
         },
     }
 
@@ -129,21 +166,11 @@ def tool_inbox_read() -> dict[str, Any]:
                 "actions": {"type": "array", "items": {"type": "object"}},
                 "remaining": {"type": "boolean", "default": False},
                 "start": {"type": "integer", "minimum": 1},
-                "start_line": {"type": "integer", "minimum": 1},
-                "window_size": {"type": "integer", "minimum": 10, "maximum": 60, "default": 40},
-                "overlap": {"type": "integer", "minimum": 0, "maximum": 10, "default": 5},
-                "include_krs": {"type": "boolean", "default": True},
-                "include_catalog": {
-                    "type": ["string", "boolean"],
-                    "default": "auto",
-                    "description": "For 'prepare_chunk': 'auto' reuses D/P/U/K catalog on subsequent windows of the same file (emitting only catalogDelta), true forces full catalog, false omits catalog.",
-                },
-                "compact": {"type": "boolean", "description": "Return compact rules summaries (default true on inbox_read when direction is omitted)."},
-                "max_chars": {"type": "integer", "minimum": 1000, "maximum": 40000, "description": "UTF-8 byte budget for prepare_chunk/read/original/rules (default ~8800 B to stay inline)."},
+                **_window_fields(),
                 "column": {"type": "integer", "minimum": 1},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                 "offset": {"type": "integer", "minimum": 0},
             },
             "required": ["action"],
+            **_list_limit(),
         },
     }

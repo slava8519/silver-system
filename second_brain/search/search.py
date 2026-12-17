@@ -8,6 +8,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Iterable, Optional
 
 from . import card_names, query_parser, search_index
+from .candidate_visibility import register_line_filter
 from .line_reader import MAX_READ_LINES as _MAX_READ_LINES, read_lines as read_lines
 from .search_index import rebuild as rebuild
 from .search_sections import visible_body_lines as visible_body_lines
@@ -80,6 +81,7 @@ def _results(db: sqlite3.Connection, expression: str, limit: int, record_id: str
             FROM fragments JOIN lines l ON l.key=fragments.rowid JOIN documents d ON d.key=l.document
             WHERE fragments MATCH ? AND l.history=? AND d.type IN ('direction','project','note','person','project_history','direction_history')
                   AND (? IS NULL OR d.id = ? OR d.project_id = ? OR (d.type = 'direction_history' AND d.direction = ?))
+                  AND (d.type IN ('note','person') OR shared_line(d.path, l.line))
                   AND rank MATCH 'bm25(4,7,3,1)'
         )
         SELECT path, id, title, line AS start, line AS end, text FROM candidates WHERE position = 1
@@ -105,6 +107,7 @@ def search(root: Path, query: str, limit: int = 5, *, record_id: Optional[str] =
     root = Path(root).resolve()
     name = "\x1f" + " ".join(word_stems(query)) + "\x1f"
     def read_results(db: sqlite3.Connection) -> list[dict[str, Any]]:
+        register_line_filter(root, db)
         hits = _results(db, expression, limit, record_id, name, history)
         if warnings is not None:
             skipped = search_index.skipped_people(db)
@@ -121,16 +124,19 @@ def search(root: Path, query: str, limit: int = 5, *, record_id: Optional[str] =
         return read_results(db)
 
 
+def _shared_fragment(root: Path, relative: Path, start: int, end: int) -> str:
+    result = read_lines(root, relative.as_posix(), start, end)
+    if result["end"] != end:
+        raise ValueError(f"В файле только {result['totalLines']} строк.")
+    return str(result["text"])
+
+
 def fragment(root: Path, path: str, start: int, end: int) -> str:
     """Read a note range or one explicitly scoped person, team or profile citation."""
     relative = Path(path)
     from ..core import archive_reader
     if archive_reader.archive_path(relative):
-        record = archive_reader.read_path(root, relative)
-        lines = record["raw"].splitlines()
-        if not 1 <= start <= end <= len(lines) or end - start + 1 > _MAX_READ_LINES:
-            raise ValueError(f"Укажите существующий диапазон до {_MAX_READ_LINES} строк.")
-        return "\n".join(lines[start-1:end])
+        return _shared_fragment(root, relative, start, end)
     if relative.as_posix() == "Settings/Owner.md" or relative.parts[:1] == ("People",):
         from ..people.api import Teams
         if ".." in relative.parts:
@@ -154,6 +160,8 @@ def fragment(root: Path, path: str, start: int, end: int) -> str:
             raise ValueError("Путь к фрагменту содержит символическую ссылку.")
     if start < 1 or end < start or end - start + 1 > _MAX_READ_LINES:
         raise ValueError(f"Укажите диапазон от 1 до {_MAX_READ_LINES} строк, начиная с первой или позднее.")
+    if relative.parts[0] in ("Projects", "Directions"):
+        return _shared_fragment(root, relative, start, end)
     excerpt = []
     number = 0
     with current.open(encoding="utf-8") as stream:
@@ -341,6 +349,8 @@ def _unified_results(
               AND {history_clause}
               AND d.type IN ({placeholders})
               {extra_sql}
+              AND ((d.type NOT IN ('project','direction','project_history','direction_history','task','task_history')
+                   AND d.path NOT GLOB 'Reports/*') OR shared_line(d.path, l.line))
         ),
         filtered AS (
             SELECT doc_key, line_key, path, original_revision, resolved_direction, line,
@@ -475,6 +485,7 @@ def unified_search_page(
                 last_score = scorer(key)
             return last_score
 
+        register_line_filter(root, db)
         db.create_function("exact_stems", 4, lambda *args: score_row(*args)[0])
         db.create_function("exact_full_fn", 4, lambda *args: int(score_row(*args)[1]))
         db.create_function("body_stems", 1, lambda b: scorer((b,))[0])

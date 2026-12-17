@@ -10,7 +10,7 @@ import uuid
 from ..people.visibility_api import require_shared_sources
 from ..core import entry_matcher, state_store, storage
 from ..core.event_calendar import remap_event_basis
-from ..core.evidence import require_event_date, verify_sources
+from ..core.evidence import SourceIdentity, require_event_date, source_identity, verify_sources
 from .gantt_entries import (
     card_base_dir,
     empty_brief as empty_brief,
@@ -35,9 +35,8 @@ MAX_LATEST, MAX_HISTORY = 12, 5
 STRUCTURAL_ROW = re.compile(r"( <!-- (?:brain-plan-parent|okr-edge-weight|task-readiness): )\{.*\} -->\s*$")
 
 
-def source_keys(sources: Sequence[Mapping[str, Any]]) -> set[tuple[Any, Any, Any]]:
-    # A file rename or inserted lines leave the cited passage and its stable ID intact.
-    return {(s["id"], s["ref"], s["quote"]) for s in sources}
+def source_keys(sources: Sequence[Mapping[str, Any]]) -> set[SourceIdentity]:
+    return {source_identity(s) for s in sources}
 
 
 def section_window(lines: Sequence[str], field: str, code: set[int], base: int) -> tuple[int, int] | None:
@@ -446,6 +445,7 @@ def write_entry(
     *,
     record: Mapping[str, Any] | None = None,
     state_out: dict[str, Any] | None = None,
+    distinct: bool = False,
 ) -> dict[str, Any] | None:
     field, actor, entry_id = data["field"], data["actor"], data.get("entryId")
     text = _entry_text(data.get("text"), field, actor)
@@ -480,7 +480,7 @@ def write_entry(
                 and candidate.get("date") == entry.get("date") and source_keys(candidate["sources"]) == source_keys(sources))
 
     candidates = [previous] if old or entry_id is not None else [e for e, _, _ in entries]
-    if any(same_as(candidate) for candidate in candidates):
+    if not distinct and any(same_as(candidate) for candidate in candidates):
         return None
     if actor == "ai" and field == "latest":
         _check_ai_event(root, record, lines, code, entry, entry_id, entries, previous, accepted)

@@ -11,6 +11,7 @@ from typing import Any, Iterator, Mapping, Sequence
 
 from ..catalog import api as catalog
 from ..core import evidence, receipts, storage
+from ..core.types import EvidenceRef
 from .people import People
 
 
@@ -71,6 +72,17 @@ def private_fact_lines(root: Path, source_id: str, *, cache: dict[Path, Any] | N
         if cache is not None:
             cache[key] = refs
     return set(refs.get(source_id, ()))
+
+
+def resolve_event_source(
+    root: Path, reference: Mapping[str, Any], *, records: dict[Path, Any] | None = None, bind_section: bool = True,
+) -> EvidenceRef:
+    """Check current access before displaying a saved event or observation."""
+    item = evidence.resolve_source(root, reference, records=records, allow_originals=True, bind_section=bind_section)
+    if (evidence.is_original_path(item["path"])
+            and item["line"] in private_fact_lines(root, item["id"], cache=records)):
+        require_shared_sources(root, [item])
+    return item
 
 
 def protect_fact_excerpts(root: Path, source_id: str, protected: dict[int, list[str]]) -> None:

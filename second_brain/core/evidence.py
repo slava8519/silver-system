@@ -6,7 +6,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import stat
-from typing import Any, Iterator, Mapping, Sequence, cast
+from typing import Any, Iterator, Mapping, Optional, Sequence, cast
 from urllib.parse import quote
 
 from . import archive_reader, citations, storage
@@ -71,6 +71,15 @@ def _is_nested_original(relative: str) -> bool:
 def is_original_path(relative: str | PurePosixPath | Path) -> bool:
     rel_posix = relative.as_posix() if isinstance(relative, (PurePosixPath, Path)) else relative
     return _ORIGINAL.fullmatch(rel_posix) is not None or _is_nested_original(rel_posix)
+
+
+SourceIdentity = tuple[str, str, str, Optional[int]]
+
+
+def source_identity(source: Mapping[str, Any]) -> SourceIdentity:
+    """An immutable original keeps its line numbers. Editable Markdown can move."""
+    line = source["line"] if is_original_path(source.get("path", "")) else None
+    return source["id"], source["ref"], source["quote"], line
 
 
 def _read_nested_original(
@@ -267,6 +276,39 @@ def _completion_statements(line: str, dates: Mapping[tuple[int, int], str]) -> I
         start = stop.end()
 
 
+# The Inbox reviewer identifies the work and its extent. Reject obvious non-results
+# in context without requiring any particular vocabulary for the work itself.
+_NOT_WORK = re.compile(
+    r"\b(?:план(?= на|\s*[:—-])|будем|буду|намерен\w*|предстоит|завтра|собираемся|надо|нужно|пересказ|повторяю|цитирую|"
+    r"обсудили|созвон|состоялась встреча|прошла встреча|готов[аы]?\s+\w+ть|оценка готовности|"
+    r"plan(?:ned)?|tomorrow|discussed|meeting held|forwarded|quoted|withdrawn|estimated|ready to)\b", re.I)
+
+
+def reports_work(line: str, quote: str, day: str) -> bool:
+    """Check a linked work report, including a negation outside the selected words."""
+    dates = date_spans(line)
+    pos = line.find(quote)
+    stop = pos + len(quote)
+    if (pos < 0 or line.find(quote, pos + 1) >= 0 or line.lstrip().startswith(">")
+            or _WITHDRAWAL.search(line) or set(dates.values()) - {day}
+            or (pos and line[pos - 1].isalnum() and quote[0].isalnum())
+            or (stop < len(line) and line[stop].isalnum() and quote[-1].isalnum())):
+        return False
+    for start, end in _completion_statements(line, dates):
+        if end <= pos or start >= stop:
+            continue
+        fragment = line[max(start, pos):min(end, stop)]
+        if len(re.findall(r"[^\W\d_]+", fragment)) < 2:
+            continue
+        # The primary quote should start with the result itself. Work still to
+        # do in later sentences neither proves nor negates that result.
+        return not _NOT_WORK.search(line, start, end) and all(
+            re.fullmatch(r"частичн\w*|наполовину|partially", m[0], re.I)
+            for m in _TENTATIVE_RESULT.finditer(line, start, end)
+        )
+    return False
+
+
 def _completion_date_in_quote(date: str, quote: str, line: str) -> bool:
     """Check the result and its date together, including the context outside a shortened quote."""
     dates = date_spans(line)
@@ -311,9 +353,11 @@ def verify_sources(
     allow_originals: bool = False,
     completion_date: str | None = None,
     clear_completion: bool = False,
+    max_sources: int = 8,
 ) -> list[EvidenceRef]:
-    if not isinstance(provided, list) or len(provided) > 8:
-        raise ValueError("Укажите до восьми ссылок на отдельные строки.")
+    if not isinstance(provided, list) or len(provided) > max_sources:
+        raise ValueError("Укажите до восьми ссылок на отдельные строки." if max_sources == 8
+                         else f"Укажите до {max_sources} ссылок на отдельные строки.")
     sources: list[EvidenceRef] = []
     confirmed_date = False
     withdrawn = False

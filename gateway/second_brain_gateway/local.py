@@ -39,6 +39,7 @@ class _Job:
     reply: asyncio.Future[Json]
     expiry: asyncio.TimerHandle
     handshake: bool
+    bound_admission: bool
 
 
 @dataclass
@@ -126,8 +127,15 @@ class LocalSession:
 
     def check(self) -> None:
         """Permanently invalidate this launch if the vault, session or installation changed."""
+        self._verify(bound_admission=False)
+
+    def _verify(self, *, bound_admission: bool) -> None:
+        # Only Daily tool calls check this exact path and revision inside both
+        # admission transactions. Standalone transport, startup, extensions and
+        # heartbeat still need the independent binding lookup.
         try:
-            if self._closed or api.local_root(self.home, self.revision, session=self.session) != self.vault:
+            if self._closed or (not bound_admission and
+                                api.local_root(self.home, self.revision, session=self.session) != self.vault):
                 raise ValueError("stale_profile")
             if self.verify:
                 self.verify()
@@ -262,11 +270,13 @@ class LocalSession:
             return
         if job.reply.done():
             return
-        self.check()
+        self._verify(bound_admission=job.bound_admission)
         if not job.handshake:
             try:
                 job.before_send()
             except Exception as exc:
+                if job.bound_admission and isinstance(exc, ValueError) and str(exc) == "stale_profile":
+                    self._revoke()
                 _error(job, exc)
                 return
         try:
@@ -286,8 +296,10 @@ class LocalSession:
                 _error(job, ValueError("upstream"))
                 await self._disconnect()
 
-    async def _submit(self, operation: Operation, before_send: Check, *, handshake: bool = False) -> Json:
-        self.check()
+    async def _submit(
+        self, operation: Operation, before_send: Check, *, handshake: bool = False, bound_admission: bool = False,
+    ) -> Json:
+        self._verify(bound_admission=bound_admission)
         if not self._worker or self._worker.done():
             raise ValueError("stale_profile")
         if len(self._queue) >= MAX_WAITING:
@@ -300,7 +312,7 @@ class LocalSession:
                 reply.set_exception(ValueError("queue_timeout"))
 
         timer = loop.call_later(QUEUE_TIMEOUT, expire)
-        job = _Job(operation, before_send, reply, timer, handshake)
+        job = _Job(operation, before_send, reply, timer, handshake, bound_admission)
         self._queue.append(job)
         self._pending.set()
         try:
@@ -312,6 +324,7 @@ class LocalSession:
 
     async def call(
         self, name: str, args: Json, before_send: Check, *, cascade_revision: str = "", approval: bool = False,
+        bound_admission: bool = False,
     ) -> Json:
         if name not in self._names or (self.restricted and (
             name != "record_get" or not {"id", "source_key"} <= args.keys()
@@ -334,7 +347,7 @@ class LocalSession:
                 reply = await client.call_tool(name, args)
             return reply.model_dump(mode="json", by_alias=True, exclude_none=True)
 
-        return await self._submit(send, before_send)
+        return await self._submit(send, before_send, bound_admission=bound_admission)
 
     async def extension(self, request: types.ClientRequestType | None, before_send: Check) -> Json:
         if self.restricted:

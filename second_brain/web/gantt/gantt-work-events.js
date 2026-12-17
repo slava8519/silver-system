@@ -6,18 +6,31 @@ export function eventCard(ui, item, {path, markdownLink, evidence, authorText, s
   const {node, button} = ui;
   const card = node("article", "gantt-event");
   const heading = node("div", "gantt-event-head");
-  const operation = /^(сводка|прогноз|готовность|заметка|старт|план|риск(?: снят)?|зависимость) · /i.exec(item.text);
+  const grouped = item.effects?.length > 1;
+  const operation = !grouped && /^(сводка|прогноз|готовность|заметка|старт|план|риск(?: снят)?|зависимость) · /i.exec(item.text);
   if (operation) heading.append(node("strong", "gantt-event-kind", operation[1]));
   const date = node(item.date ? "time" : "span", "gantt-event-date", dateText(item.date));
   if (item.date) date.dateTime = item.date;
   heading.append(date);
-  if (selectMember) heading.append(button(item.taskTitle, "gantt-action", () => selectMember(item.taskId)));
+  if (selectMember && !grouped) heading.append(button(item.taskTitle, "gantt-action", () => selectMember(item.taskId)));
   const author = authorText(item);
   if (author) heading.append(node("span", "gantt-byline", author));
   if (onEditEvent) heading.append(button(uiText("Исправить"), "gantt-action", event => onEditEvent(item, event.currentTarget)));
+  card.append(heading);
+  if (grouped) {
+    const separateSources = item.effects.some(effect => effect.sources);
+    for (const effect of item.effects) {
+      card.append(selectMember ? button(effect.taskTitle, "gantt-action", () => selectMember(effect.taskId))
+        : node("strong", "", effect.taskTitle));
+      card.append(inspectorText(ui, "gantt-event-text", effect.text, effect.taskPath, markdownLink, {eventDate: item.date}));
+      if (separateSources) card.append(evidence(effect.sources ? effect : item));
+    }
+    if (!separateSources) card.append(evidence(item));
+    return card;
+  }
   const body = inspectorText(ui, "gantt-event-text", item.text.slice(operation?.[0].length || 0),
     path, markdownLink, {journalEntry: !!operation, eventDate: item.date});
-  card.append(heading, body, evidence(item));
+  card.append(body, evidence(item));
   return card;
 }
 

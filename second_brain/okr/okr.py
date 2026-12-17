@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from copy import deepcopy
 from pathlib import Path
 from typing import Any, Collection, Iterator, List, Mapping, Sequence
 
@@ -12,7 +11,6 @@ from .plan_outcomes import outcome_events, project_outcome
 from . import okr_core, okr_criteria, okr_links, okr_readiness
 from ..core.types import Record
 from ..core import (
-    evidence,
     state_store,
     storage,
 )
@@ -193,17 +191,11 @@ class KeyResults:
             if closed is not None:
                 plan = self.planning.plan_view(path, record)
                 # Board enrichment and history projection must not alter a cached sealed snapshot.
-                structure = deepcopy(closed.get("okr"))
+                structure = okr_core.visible_snapshot(self.root, closed.get("okr"), compact_metrics=not metric_history)
                 okr_readiness.enrich_frozen_contributions(plan["items"], structure)
                 if structure and not metric_history:
                     # Preserve the compact shape of ordinary OKR reads after closing a plan.
                     structure.pop("metricBindings", None)
-                    for goal in structure["objectives"]:
-                        for kr in goal["results"]:
-                            kr.pop("history", None)
-                            for criterion in kr.get("criteria", ()):
-                                for field in ("history", "baselineHistory", "resolutionHistory", "targetHistory"):
-                                    criterion.pop(field, None)
             else:
                 plan, structure = self.active_board(path, record, metric_history=metric_history)
             okr_readiness.add_board_shares(structure)
@@ -235,9 +227,10 @@ class KeyResults:
     def summarize(
         self, path: Path, record: Record, detailed: bool = False, parent: Objective | None = None,
         project_cache: dict[str, dict[str, Any]] | None = None, *, catalog: storage.HeaderCatalog | None = None,
-        metric_history: bool = False,
+        metric_history: bool = False, criteria: dict[str, dict[str, Any]] | None = None,
+        ledger: list[tuple[None, dict[str, Any]]] | None = None,
     ) -> dict[str, Any]:
-        rows, _ = read_ledger(record, root=self.root)
+        rows = read_ledger(record, root=self.root)[0] if ledger is None else ledger
         # Markdown shows the newest first. When two observations share a date,
         # the one added last sits above its predecessor.
         history = sorted((row for _, row in reversed(rows)), key=lambda row: row["date"])
@@ -246,12 +239,9 @@ class KeyResults:
             history = [measurement] if measurement else []
         elif not detailed:
             history = okr_core.effective_history(history)
+        records: dict[Path, Any] = {}
         for row in history:
-            source = row["source"]
-            try:
-                row["source"] = evidence.resolve_source(self.root, source)
-            except (ValueError, OSError):
-                row["source"] = {**source, "unavailable": True}
+            row["source"] = okr_core.observation_reference(self.root, row["source"], records=records)
         result: dict[str, Any] = {"id": record["id"], "title": record["title"], "objective": record["objective"],
                                   "direction": record["direction"], "unit": record["unit"]}
         result.update(objectiveId=record.get("objective_id"), planId=None)
@@ -278,7 +268,8 @@ class KeyResults:
             result["tasks"] = [tasks.get(k, {"id": k, "title": None, "path": None, "missing": True}) for k in ids]
             result["history"] = history
         result["contextProjects"] = okr_links.context_projects(self.root, record, project_cache, catalog=catalog)
-        result.update(okr_criteria.summarize(self.root, record, history, detailed, include_history=metric_history),
+        result.update(okr_criteria.summarize(self.root, record, history, detailed, include_history=metric_history,
+                                             records=records, criteria=criteria),
                       **okr_readiness.weight_fields(record, root=self.root))
         if metric_history and history and not any(c["primary"] for c in result["criteria"]):
             result["history"] = history
@@ -342,6 +333,13 @@ class KeyResults:
         with storage.vault_lock(self.root, write=False):
             path, _, record, _ = self.find(identifier)
             return self.summarize(path, record, detailed=True)
+
+    def criterion_page(
+        self, identifier: str, criterion_id: str, *, history: str | None = None, limit: int = 20, offset: int = 0,
+    ) -> dict[str, Any]:
+        with storage.vault_lock(self.root, write=False):
+            path, _, record, _ = self.find(identifier)
+            return okr_criteria.criterion_page(self.root, path, record, criterion_id, history, limit, offset)
 
     def show_objective(self, identifier: str) -> dict[str, Any]:
         with storage.vault_lock(self.root, write=False):
@@ -504,8 +502,11 @@ class KeyResults:
             path, _, record, _ = entry
             if not record["unit"]:
                 raise ValueError("У этого результата нет основной числовой метрики. Выберите критерий.")
-            checked, full_line = evidence.verify_source_line(self.root, source)
+            checked, full_line = okr_core.verify_observation_source(self.root, source)
             check_quote(value, record["unit"], date, checked["quote"], full_line=full_line, allow_counts=True)
+            # The journal must also be readable without the surrounding text. Clipping a
+            # longer identifier can turn its suffix into a different date in the saved excerpt.
+            check_quote(value, record["unit"], date, checked["quote"], allow_counts=True)
             rows, _ = read_ledger(record, root=self.root)
             observation = {"value": value, "date": date, "source": checked}
             if observation_replayed((past for _, past in rows), observation,
@@ -514,7 +515,12 @@ class KeyResults:
             check_revision(record, revision)
             chronological = [measurement_to_state(past) for _, past in reversed(rows)]
             chronological.append(measurement_to_state(observation))
-            _, state_bytes = state_store.write_domain(self.root, "key_result", record["id"], "measurements", chronological)
-            saved = record.copy()
-            state_store.apply_revision(self.root, saved, state_bytes=state_bytes)
-            return self.summarize(path, saved, detailed=True)
+            target, before, after = state_store.prepare_domains(
+                self.root, "key_result", identifier, {"measurements": chronological},
+            )
+            saved = state_store.apply_revision(self.root, record.copy(), state_bytes=after)
+            receipt = self.summarize(path, saved, detailed=True, ledger=[(None, observation), *rows])
+            okr_core.check_write_base(self.root, entry, before)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            storage.replace_bytes(target, before, after)
+            return receipt

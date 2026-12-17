@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import hashlib
+import json
 from html import escape
 import mimetypes
 from pathlib import Path, PurePosixPath
@@ -17,7 +18,7 @@ from .guide_web import handbook
 from .source_html import render_source_lines
 from ...inbox.api import Batch, Inbox, Routing
 from ...people.api import People, list_people
-from ...planning.api import Gantt, Planning
+from ...planning.api import Gantt, Planning, Schedule, redact_task
 from ...reports.api import read_issue_source
 from ...search.api import WorkspaceQuery, visible_body_lines
 
@@ -220,14 +221,16 @@ def show_source_document(
             visible: Any = [(source["start"], source["text"])]
         elif kind == "task":
             path, raw, record, _ = Planning(root).find("task", record_id)
-            if params.get("state", [None])[0] == "1":
+            state = params.get("state", [None])[0] == "1"
+            if state:
                 state_raw = core.read_bytes(root, "task", record["id"])
                 if state_raw is None:
                     raise FileNotFoundError("Файл состояния работы не найден.")
                 path = core.state_path(root, "task", record["id"])
                 lines = state_raw.decode("utf-8").splitlines()
             else:
-                lines = raw.decode("utf-8").splitlines()
+                visible_task = redact_task(root, {**record, "raw": raw.decode("utf-8")})
+                lines = visible_task["raw"].splitlines()
             if not number or not ref:
                 raise ValueError("Для источника работы нужны строка и её отпечаток.")
             if number > len(lines) or line_ref(lines[number - 1]) != ref:
@@ -235,6 +238,14 @@ def show_source_document(
                 if len(matches) != 1:
                     raise core.ConflictError("Строка работы изменилась. Обновите обзор.")
                 number = matches[0]
+            if state:
+                # The weekly report links only to a currently visible completion reason.
+                # A suitable hash alone does not grant access to arbitrary state lines.
+                reasons = {'"reason": ' + json.dumps(change["reason"], ensure_ascii=False)
+                           for change in Schedule(root).history(record_id)
+                           if change["field"] == "completed" and change.get("reason")}
+                if lines[number - 1].strip().removesuffix(",") not in reasons:
+                    raise core.ConflictError("Основание завершения недоступно.")
             source = {"start": number, "path": path.relative_to(root).as_posix()}
             visible = [(number, lines[number - 1])]
         else:

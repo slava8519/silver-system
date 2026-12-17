@@ -167,9 +167,10 @@ def _agents_instructions(language: str) -> bytes:
             "max_chars <= 40000.\n\n"
             "Never read `People/*.md` or `Settings/Owner.md` directly. Only people_read (personal=false, owner_context for "
             "owner/team) or standalone CLI people / person / owner-context / person-review.\n\n"
-            "Never bypass Gateway. On denial stop the affected operation and explain the field, path or access issue. No "
-            "automatic retries. Use vault_inspect for rename/delete previews. Never repeat an uncertain write. Report "
-            "operation number, verified ID, revision and ledger status separately.\n"
+            "Never bypass Gateway. Only for gateway/schema with action=adjust_inbox_size, correct the size once without "
+            "asking. On other denials stop the affected operation, explain why and do not retry. Use vault_inspect for "
+            "rename/delete previews. Never repeat an uncertain write. Report operation number, verified ID, revision "
+            "and ledger status separately.\n"
         )
     else:
         text = (
@@ -204,9 +205,10 @@ def _agents_instructions(language: str) -> bytes:
             "max_chars до 40000.\n\n"
             "Не читай `People/*.md` и `Settings/Owner.md` напрямую. Только people_read (personal=false, owner_context для "
             "владельца и команды) или автономный CLI people / person / owner-context / person-review.\n\n"
-            "Не обходи Gateway. При отказе останови операцию, объясни ограничение поля, пути или доступа. Без "
-            "автоматических повторов. Для предпросмотра переименования и удаления используй vault_inspect. При неизвестном "
-            "исходе не повторяй запись. Сообщи номер операции, проверенный ID, ревизию и отдельно статус учёта.\n"
+            "Не обходи Gateway. Только при gateway/schema с action=adjust_inbox_size сам исправь размер один раз. При "
+            "других отказах остановись без повтора и объясни причину. Предпросмотр переименования и удаления — "
+            "vault_inspect. При неизвестном исходе не повторяй запись. Сообщи номер операции, проверенный ID, ревизию и "
+            "отдельно статус учёта.\n"
         )
     return text.encode("utf-8")
 

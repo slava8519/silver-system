@@ -185,8 +185,7 @@ HELD_LOCKS = threading.local()
 
 @contextmanager
 def vault_lock(root: str | Path, *, write: bool) -> Iterator[None]:
-    # A separate lock inode survives replacement of the record; the OS releases
-    # the lock on process exit, even if the process is killed.
+    # A separate lock inode survives record replacement and is released on process exit.
     lock = inside_vault(root, ".second-brain.lock")
     held = getattr(HELD_LOCKS, "files", {})
     mode = os.O_CREAT | os.O_RDWR if write else os.O_RDONLY
@@ -200,8 +199,7 @@ def vault_lock(root: str | Path, *, write: bool) -> Iterator[None]:
         return
     locked_nt = False
     try:
-        # A relative path, symlink to the vault or different spelling on APFS
-        # can address a lock we already hold. Locking it twice can deadlock.
+        # Spelling, symlinks or APFS aliases can identify a held lock. Relocking can deadlock.
         info = os.fstat(fd)
         key = (info.st_dev, info.st_ino) if info.st_ino else lock.resolve()
         if key in held:
@@ -374,6 +372,11 @@ def tx_allowed_path(rel: Path, *, original_hash: str | None = None) -> bool:
         return False
     if rel.parts[:2] in (("Settings", "State"), ("Archive", "State")) and rel.suffix.lower() == ".json":
         return True
+    if original_hash and rel.suffix == ".md":  # Keyed capture can only create, never edit or remove.
+        if rel.parts[0] == "Inbox":
+            return len(rel.parts) == 2
+        if rel.parts[:2] == ("Sources", "Arrivals"):
+            return len(rel.parts) == 3 and bool(re.fullmatch(r"[a-f0-9]{64}", rel.stem))
     if rel.parts[:2] == ("Sources", "Originals"):
         # A text original may be created only at its content address, never rewritten.
         return len(rel.parts) == 3 and rel.suffix in (".md", ".txt") and rel.stem == original_hash
@@ -535,9 +538,7 @@ def publish_files(root: str | Path, changes: Sequence[tuple[Any, ...]], replace_
             raise ValueError(f"Недопустимый путь для транзакционной записи: {rel.as_posix()}")
         if before is None and after is None:
             continue
-        # A journal is also used after a crash. Only describe a verified starting
-        # generation, otherwise rollback can mistake another writer's identical
-        # file for our own creation, update or deletion.
+        # Verify the starting generation so rollback cannot mistake another writer's file for ours.
         inside_vault(root, rel)
         if before is None:
             if path.exists():
@@ -603,7 +604,6 @@ def publish_files(root: str | Path, changes: Sequence[tuple[Any, ...]], replace_
     except BaseException:
         recover_files(root, replace_bytes, untouched=untouched)
         raise
-
 
 
 def visible_version(path: Path, current: bytes | None, versions: PreviousVersions) -> bytes | None:

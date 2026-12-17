@@ -12,14 +12,14 @@ from .contracts import CardEntry, ResultService
 from ..people.visibility_api import require_shared_sources
 from ..core.types import Record
 from ..core import evidence, plan_transaction, state_store, storage
-from .okr_core import (check_revision, measured_date, observation_replayed, parse_key_result,
+from .okr_core import (check_revision, check_write_base, measured_date, observation_replayed, parse_key_result,
                        parse_number, require_line, valid_revision)
 from .okr_criteria_events import (
-    check_comparison, check_observation, criterion_id as criterion_id, event_to_state as event_to_state,
+    Criteria, check_comparison, check_observation, criterion_id as criterion_id, event_to_state as event_to_state,
     read_events as read_events, replay_event as replay_event, weight_value,
     read_criteria as read_criteria,
 )
-from .okr_criteria_summary import summarize as summarize
+from .okr_criteria_summary import criterion_page as criterion_page, summarize as summarize
 
 
 def _active_weight(criteria: dict[str, dict[str, Any]]) -> Decimal:
@@ -34,17 +34,16 @@ def _active_weight(criteria: dict[str, dict[str, Any]]) -> Decimal:
 
 def _save(
     service: ResultService, entry: CardEntry, existing_events: list[dict[str, Any]],
-    new_events: list[dict[str, Any]], *, target: str | None = None,
+    check: Criteria, new_events: list[dict[str, Any]], *, target: str | None = None,
 ) -> dict[str, Any]:
     path, original, record, header = entry
-    all_events = [event_to_state(e) for e in existing_events] + [event_to_state(e) for e in new_events]
-    # Validate full event stream in memory before touching disk.
-    check: dict[str, dict[str, Any]] = {}
-    for item in all_events[:len(existing_events)]:
-        replay_event(check, item)
+    # The caller has already replayed the entire prefix under this write lock.
+    all_events = list(existing_events)
     previous = _active_weight(check)
-    for item in all_events[len(existing_events):]:
+    for event in new_events:
+        item = event_to_state(event)
         replay_event(check, item)
+        all_events.append(item)
     # Restoring a cancelled criterion also restores its original weight. Permit
     # repairs to older overweight sets, but never increase an excess.
     if _active_weight(check) > max(Decimal(1), previous):
@@ -52,17 +51,21 @@ def _save(
     s_path, s_before, s_after = state_store.prepare_domains(
         service.root, "key_result", record["id"], {"criteriaEvents": all_events}
     )
+    updated = original
+    saved = record.copy()
     if target is not None:
         header = storage.patch_header(header, record, {"target": target})
         updated = header + record["body"].encode("utf-8")
         saved, _ = parse_key_result(path, updated)
+    state_store.apply_revision(service.root, saved, state_bytes=s_after)
+    receipt = service.summarize(path, saved, detailed=True, criteria=check)
+    check_write_base(service.root, entry, s_before)
+    if target is not None:
         plan_transaction.publish(service.root, [(path, original, updated), (s_path, s_before, s_after, path)])
     else:
         s_path.parent.mkdir(parents=True, exist_ok=True)
         storage.replace_bytes(s_path, s_before, s_after)
-        saved = record.copy()
-    state_store.apply_revision(service.root, saved, state_bytes=s_after)
-    return service.summarize(path, saved, detailed=True)
+    return receipt
 
 
 def _active(service: ResultService, record: Record) -> None:
@@ -122,7 +125,7 @@ def add_criterion(
         if cid in criteria:
             if criteria[cid]["requestHash"] != definition["requestHash"]:
                 raise storage.ConflictError("Ключ запроса использован с другими параметрами критерия.")
-            return service.summarize(path, record, detailed=True)
+            return service.summarize(path, record, detailed=True, criteria=criteria)
         if primary and any(c["primary"] for c in criteria.values()):
             raise ValueError("Для основной метрики КР уже определён критерий.")
         check_revision(record, revision)
@@ -131,7 +134,7 @@ def add_criterion(
             change = {"id": cid, "event": "target", "changedAt": datetime.now(timezone.utc).isoformat(),
                       "fromOperator": None, "fromTarget": record["target"], "operator": operator, "target": target}
             new_events.insert(0, change)
-        return _save(service, entry, existing_events, [definition, *new_events], target=target if primary else None)
+        return _save(service, entry, existing_events, criteria, [definition, *new_events], target=target if primary else None)
 
 
 def observe_criterion(
@@ -155,10 +158,10 @@ def observe_criterion(
         obs = check_observation(service.root, c, value, date, source)
         history = c["baselineHistory" if baseline else "history"]
         if observation_replayed(reversed(history), obs, fresh_revision=revision == record["revision"]):
-            return service.summarize(path, record, detailed=True)
+            return service.summarize(path, record, detailed=True, criteria=criteria)
         check_revision(record, revision)
         event = {"event": "baseline" if baseline else "measure", "id": criterion_id, **obs}
-        return _save(service, entry, existing_events, [event])
+        return _save(service, entry, existing_events, criteria, [event])
 
 
 def set_criterion_target(
@@ -177,12 +180,12 @@ def set_criterion_target(
             raise ValueError("Выберите числовой критерий для изменения ориентира.")
         old_target = record.get("target") if c["primary"] else c["target"]
         if c["operator"] == operator and old_target == target:
-            return service.summarize(path, record, detailed=True)
+            return service.summarize(path, record, detailed=True, criteria=criteria)
         check_revision(record, revision)
         _active(service, record)
         change = {"id": criterion_id, "event": "target", "changedAt": datetime.now(timezone.utc).isoformat(),
                   "fromTarget": old_target, "fromOperator": c["operator"], "operator": operator, "target": target}
-        return _save(service, entry, existing_events, [change], target=target if c["primary"] else None)
+        return _save(service, entry, existing_events, criteria, [change], target=target if c["primary"] else None)
 
 
 def set_criterion_weight(
@@ -199,11 +202,11 @@ def set_criterion_weight(
         if c is None:
             raise FileNotFoundError("Критерий не найден в указанном КР.")
         if c.get("weight") == weight:
-            return service.summarize(path, record, detailed=True)
+            return service.summarize(path, record, detailed=True, criteria=criteria)
         check_revision(record, revision)
         _active(service, record)
         change = {"id": cid, "event": "weight", "weight": weight, "changedAt": datetime.now(timezone.utc).isoformat()}
-        return _save(service, entry, existing_events, [change])
+        return _save(service, entry, existing_events, criteria, [change])
 
 
 def resolve_criterion(
@@ -249,7 +252,7 @@ def resolve_criterion(
                     same_day["actor"] == "ai" and not same_day["ownerConfirmed"])
                 if (not confirmed_now and same_day["status"] == status
                         and same_day.get("reason") == reason and last_src == checked_source):
-                    return service.summarize(path, record, detailed=True)
+                    return service.summarize(path, record, detailed=True, criteria=criteria)
             if actor == "ai" and not owner_confirmed and any(
                 row["actor"] == "manual" or row["ownerConfirmed"] for row in (hist[-1], same_day) if row
             ):
@@ -267,4 +270,4 @@ def resolve_criterion(
             "source": checked_source,
             "changedAt": datetime.now(timezone.utc).isoformat(),
         }
-        return _save(service, entry, existing_events, [event])
+        return _save(service, entry, existing_events, criteria, [event])

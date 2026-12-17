@@ -27,13 +27,13 @@ def validate_applied_inbox_events(data: object) -> dict[str, dict[str, Any]]:
     for entry_id, entry in data.items():
         if not isinstance(entry_id, str) or not isinstance(entry, dict):
             raise ValueError("Проверьте запись отметки разбора Inbox в структурированном состоянии.")
-        kind = entry.get("kind")
-        key = entry.get("key")
+        kind, _, key = entry_id.partition(":")
+        if ("kind" in entry or "key" in entry) and (entry.get("kind"), entry.get("key")) != (kind, key):
+            raise ValueError("Проверьте поля отметки разбора Inbox в структурированном состоянии.")
         signature = entry.get("signature")
         md_hash = entry.get("mdHash")
         if (kind not in ("event", "change")
-                or not isinstance(key, str) or not _HEX64.fullmatch(key)
-                or entry_id != f"{kind}:{key}"
+                or not _HEX64.fullmatch(key)
                 or not isinstance(signature, str) or not _HEX64.fullmatch(signature)
                 or not isinstance(md_hash, str) or not _HEX64.fullmatch(md_hash)):
             raise ValueError("Проверьте поля отметки разбора Inbox в структурированном состоянии.")
@@ -145,8 +145,6 @@ def save_marked_state(
     merged = {**existing, **(extra_state or {}), "appliedInboxEvents": applied}
     state_hash = _state_without_entry(record["type"], record["id"], merged, entry_id)
     entry = {
-        "kind": kind_tag,
-        "key": key,
         "signature": signature,
         "mdHash": bytes_digest(content),
         "stateHash": state_hash,

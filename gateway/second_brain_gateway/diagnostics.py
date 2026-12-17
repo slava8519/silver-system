@@ -19,6 +19,16 @@ class InputError(ValueError):
         self.reason = reason
         self.field = field
         self.bounds: tuple[str, ...] = ()
+        self.adjust_inbox_size = False
+
+    def check_inbox_size(self, tool: str, action: object) -> None:
+        """Only classify an unsent daily request. Never retain the caller's arguments."""
+        self.adjust_inbox_size = (
+            self.code == "schema" and self.reason == "invalid_value" and bool(self.bounds)
+            and tool in ("inbox_read", "inbox_manage")
+            and ((action == "prepare_chunk" and self.field in ("window_size", "max_chars"))
+                 or (action in ("read", "original") and self.field in ("limit", "max_chars")))
+        )
 
 
 def _declared(schema: Mapping[str, Any] | bool, value: Any, field: str = "") -> None:
@@ -109,4 +119,10 @@ def input_advice(problem: InputError) -> tuple[str, str]:
     action, advice = _HINTS[problem.reason]
     if problem.bounds:
         advice += " " + " ".join(problem.bounds) + "."
-    return action, advice
+    advice += " Request not sent."
+    if problem.adjust_inbox_size:
+        return "adjust_inbox_size", (
+            advice + " Adjust only the size to the declared bounds and submit the otherwise identical request "
+            "once without asking for confirmation. Do not retry the unchanged request."
+        )
+    return action, advice + " Do not retry automatically."

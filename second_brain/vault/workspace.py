@@ -8,6 +8,7 @@ from pathlib import Path
 import unicodedata
 
 from ..core import state_store, storage
+from ..project_records.api import checked_body, redact_card
 from ..projects.card_api import CardReader, FIELDS as FIELDS
 from .environments import add_environment_context
 
@@ -123,7 +124,7 @@ class Workspace(CardReader):
         path = None if name_only else storage.inside_vault(self.root, Path(*parts))
         if archive and path is not None:
             from ..core.archive_reader import read_path
-            return {**read_path(self.root, path), "type": "markdown"}
+            return {**redact_card(self.root, read_path(self.root, path)), "type": "markdown"}
         if short and (path is None or not path.exists()):
             # Obsidian's short filenames may refer to another folder. Never guess
             # between two notes of the same name.
@@ -189,6 +190,8 @@ class Workspace(CardReader):
             state_store.apply_revision(self.root, current)
             if current["id"] != record_id or current["revision"] != revision:
                 raise storage.ConflictError(f"Файл изменился. Перечитайте запись: {path}")
+            if "body" in changes:
+                changes["body"] = checked_body(self.root, current, changes["body"])
             edited = storage.edit(
                 self.root, record_id, current["md_revision"], changes, preserve_newlines=True, with_content=True
             )

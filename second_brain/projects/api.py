@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..project_records.api import redact_card as redact_card
 from .cascade_close import close_with_cascade as close_with_cascade
 from .cascade_close import resolve_item as resolve_item
 from .direction_analytics import period_events as period_events
@@ -56,6 +57,7 @@ __all__ = [
     "project_status_group",
     "read_members",
     "read_updates",
+    "redact_card",
     "refresh_projects",
     "resolve_item",
     "set_event_date",

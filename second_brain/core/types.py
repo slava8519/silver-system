@@ -5,6 +5,8 @@ Layer 0 module: pure stdlib typing definitions with zero internal second_brain i
 
 from __future__ import annotations
 
+import json
+import re
 from typing import Any, Literal, TypedDict, cast
 
 
@@ -248,6 +250,7 @@ class StateDocument(_StateDocumentRequired, total=False):
     predecessors: list[dict[str, Any]]
     ganttEntries: dict[str, Any]
     ganttHistory: list[dict[str, Any]]
+    linkedFacts: dict[str, dict[str, str]]
     entries: dict[str, dict[str, Any]]
     briefHistory: list[dict[str, Any]]
     refreshState: dict[str, Any]
@@ -311,3 +314,75 @@ class PlanRow(_PlanRowRequired, total=False):
     snapshotLine: int
     exclusion: dict[str, Any]
     excludedFromCalculation: bool
+
+
+def parse_scalar(value: str) -> str:
+    """Read simple YAML strings used for the record's own fields."""
+    value = value.strip()
+    if value.startswith('"'):
+        parsed, pos = json.JSONDecoder().raw_decode(value)
+        if not value[pos:].strip() or value[pos:].lstrip().startswith("#"):
+            return str(parsed)
+        raise ValueError(f"Некорректное строковое поле: {value}")
+    if value.startswith("'"):
+        match = re.fullmatch(r"'((?:[^']|'')*)'(?:\s+#.*)?", value)
+        if not match:
+            raise ValueError(f"Некорректное строковое поле: {value}")
+        return match[1].replace("''", "'")
+    return re.split(r"\s+#", value, maxsplit=1)[0].strip()
+
+
+def parse_aliases(value: str) -> list[str]:
+    """Accept a flat YAML flow sequence of strings; block lists are read below."""
+    if (not value.strip() or value.lstrip().startswith("#")
+            or re.fullmatch(r"\s*(?:null|~)(?:\s+#.*)?\s*", value, re.I)):
+        return []
+    sequence = re.fullmatch(r"\s*\[(.*)\]\s*(?:#.*)?", value)
+    if not sequence:
+        raise ValueError(f"Ожидался список aliases: {value}")
+    items = sequence[1].strip()
+    aliases = []
+    while items:
+        item = re.match(r'''("(?:\\.|[^"\\])*"|'(?:''|[^'])*'|[^,'"[\]]+)\s*(,|$)''', items)
+        if not item:
+            raise ValueError(f"Некорректный алиас: {items}")
+        aliases.append(parse_scalar(item[1]))
+        items = items[item.end():].lstrip()
+    return aliases
+
+
+def parse_contacts_inline(value: str) -> str | list[str] | dict[str, str] | None:
+    """Parse an inline YAML contacts field: scalar string, flow list, flow dict, or empty."""
+    stripped = value.strip()
+    if (not stripped or stripped.startswith("#")
+            or re.fullmatch(r"(?:null|~)(?:\s+#.*)?", stripped, re.I)):
+        return None
+    if stripped.startswith("["):
+        return parse_aliases(value) or None
+    if stripped.startswith("{"):
+        text = re.sub(r"\s+#[^\"']*$", "", stripped)
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, dict):
+                return validate_contacts(parsed)
+        except ValueError:
+            pass
+        inner = re.fullmatch(r"\{(.*)\}", text)
+        if not inner:
+            raise ValueError(f"Некорректный словарь contacts: {value}")
+        body = inner[1].strip()
+        if not body:
+            return None
+        mapping = {}
+        while body:
+            pair = re.match(
+                r'''("(?:\\.|[^"\\])*"|'(?:''|[^'])*'|[^:,{}\s]+)\s*:\s*("(?:\\.|[^"\\])*"|'(?:''|[^'])*'|[^,{}]+?)\s*(,|$)''',
+                body,
+            )
+            if not pair:
+                raise ValueError(f"Некорректный словарь contacts: {value}")
+            mapping[parse_scalar(pair[1])] = parse_scalar(pair[2])
+            body = body[pair.end():].lstrip()
+        return validate_contacts(mapping)
+    scalar = parse_scalar(value)
+    return validate_contacts(scalar)
